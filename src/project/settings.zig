@@ -259,6 +259,16 @@ pub const Rendering = struct {
     /// lit once, by the surface in front, however many are behind it - at
     /// the price of their corners worked out twice. See `render/renderer3d.zig`.
     depth_prepass: bool = false,
+    /// What the 3D layer leaves out beyond what the camera cannot see - see
+    /// `render/culling.zig`: the meshes that stand still kept in a tree of
+    /// boxes, a branch off the camera and the shadows passed over whole; a
+    /// mesh hidden behind the near walls; one fewer pixels across on the
+    /// picture than `small_object_pixels`, nought for none; and still meshes
+    /// of a material merged into one draw a few metres round.
+    culling_tree: bool = true,
+    occlusion_culling: bool = true,
+    small_object_pixels: f32 = 0,
+    merge_static_meshes: bool = false,
     /// What a phone and a page in a browser draw the 3D world with, in place
     /// of the settings above of the same names: their GPUs do less.
     mobile: Mobile = .{},
@@ -453,6 +463,10 @@ pub const Rendering = struct {
         .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "How many pixels a dense mesh's coarser level may differ from the whole before the finer one is drawn; nought draws every mesh whole." } },
         .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower." } },
         .depth_prepass = .{ attr.Advanced{}, attr.Doc{ .text = "Draw the solid surfaces' depth before their light: each pixel lit once, by what is in front, for their corners worked out twice. Faster where many surfaces stand behind each other and the light is dear." } },
+        .culling_tree = .{ attr.Label{ .text = "Culling tree" }, attr.Doc{ .text = "Keep the meshes that stand still in a tree of boxes: a part of the world off the camera, and out of every shadow's view, is passed over whole." } },
+        .occlusion_culling = .{ attr.Doc{ .text = "Leave out what is hidden behind the near walls, floors and boxes: they are drawn small on the CPU first, and what is behind them is not drawn - its shadow still is." } },
+        .small_object_pixels = .{ attr.Range{ .min = 0, .max = 32 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "Leave out a mesh fewer pixels across than this on the picture, and its shadow; nought draws everything however small." } },
+        .merge_static_meshes = .{ attr.Advanced{}, attr.Doc{ .text = "Merge the meshes that stand still into one draw for each material a few metres round: fewer draws for a level of many small things, each a mesh of its own, though each is then left out only with the rest." } },
         .mobile = .{attr.Doc{ .text = "What a phone and a page in a browser draw the 3D world with, in place of the settings above." }},
     };
 };

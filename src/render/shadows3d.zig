@@ -170,6 +170,9 @@ pub const View = struct {
     reach: ?math.Sphere = null,
     /// Its tile's place in the cache.
     key: Cache.Key = .{ .light = 0, .face = 0 },
+    /// For a sun's, the way its light goes: what casts a shadow that falls
+    /// nowhere the camera sees is left out of it.
+    shine: ?Vec3 = null,
 };
 
 /// Square tiles of sizes that are powers of two, taken and given back: a
@@ -516,6 +519,7 @@ fn addCascade(gpa: Allocator, out: *Plan, camera: View3D, toward: Vec3, start: f
     const render = box.matrix(options.clip).mul(turn);
     const lookup = atlasOf(tile, options).mul(box.matrix(.d3d)).mul(turn);
     try add(gpa, out, render, lookup, tile, .{ near, far, texel, 0 }, null, options);
+    out.views.items[out.views.items.len - 1].shine = shine;
 }
 
 const Box = struct {

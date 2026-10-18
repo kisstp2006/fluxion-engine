@@ -76,6 +76,8 @@ const components3d = @import("render3d_components.zig");
 const lightmaps = @import("lightmaps.zig");
 const mesh = @import("mesh.zig");
 const post3d = @import("post3d.zig");
+const culling = @import("culling.zig");
+const merge3d = @import("merge3d.zig");
 const reflection_probes = @import("reflection_probes.zig");
 const probe_volumes = @import("probe_volumes.zig");
 const screenFlip = @import("material.zig").screenFlip;
@@ -165,6 +167,21 @@ fn lodOf(made: *const mesh.Mesh, bounds: math.Aabb, model: math.Mat4, view: View
         chosen = at;
     }
     return chosen;
+}
+
+/// How many pixels across `box` is on `view`'s picture at most: its
+/// diagonal, at its nearest side's distance. Endless for a box the camera
+/// is in.
+fn pixelsAcross(box: math.Aabb, view: View3D) f32 {
+    const per_metre = switch (view.projection) {
+        .perspective => per: {
+            const far = distanceTo(box, view.position);
+            if (!(far > 0)) return std.math.inf(f32);
+            break :per view.height / (2 * far * @tan(view.fov / 2));
+        },
+        .orthogonal => view.height / (2 * @max(view.size, 1e-6)),
+    };
+    return box.max.sub(box.min).len() * per_metre;
 }
 
 /// How far `point` is from the nearest side of `box`: nought inside it.
@@ -623,6 +640,38 @@ pub const Renderer3D = struct {
     /// How many bindings the last draw did not write, as each pass had
     /// them bound already: see `Binder`.
     bindings_skipped: u32 = 0,
+    /// What the draws leave out beyond the camera's frustum: see
+    /// `render/culling.zig`. The project's rendering settings', each draw,
+    /// unless `culling_override` says otherwise.
+    culling: culling.Settings = .{},
+    culling_override: ?culling.Settings = null,
+    /// The meshes that stand still, in their tree; those that moved this
+    /// frame, and what a search of the tree found.
+    statics: culling.Still = .{},
+    moving: std.ArrayList(Moving) = .empty,
+    found: std.ArrayList(u32) = .empty,
+    /// The near walls drawn small on the CPU, and whether the frame has any;
+    /// the meshes that could be among them, the largest first.
+    occlusion: culling.Occlusion = .{},
+    occlusion_ready: bool = false,
+    /// What the camera of the draw sees: a sun's shadow falling nowhere in
+    /// it is not cast.
+    seen_frustum: math.Frustum = .{ .planes = @splat(.{ .normal = .zero, .d = 0 }) },
+    occluder_order: std.ArrayList(Occluder) = .empty,
+    /// What the last gather left out for being too small on the picture or
+    /// hidden behind the near walls, and how many of those it drew.
+    left_small: u32 = 0,
+    left_hidden: u32 = 0,
+    occluders_drawn: u32 = 0,
+    /// The still meshes merged, by what they share; the parts of the one
+    /// being made, and the lightmap they were made under.
+    batches: std.ArrayList(merge3d.Batch) = .empty,
+    batch_of: std.AutoHashMapUnmanaged(merge3d.Key, u32) = .empty,
+    merge_parts: std.ArrayList(MergePart) = .empty,
+    batches_baked: ?*const lightmaps.Lightmap = null,
+    /// How many batches the last gather drew, and of how many meshes.
+    batches_drawn: u32 = 0,
+    merged_drawn: u32 = 0,
     /// What every draw of the frame drew together - each render view's, and
     /// the screen's - and of the frame before, which `tick` ends.
     this_frame: Totals = .{},
@@ -799,6 +848,15 @@ pub const Renderer3D = struct {
 
     pub fn deinit(self: *Renderer3D, gpa: Allocator) void {
         const device = self.device;
+        self.statics.deinit(gpa);
+        self.moving.deinit(gpa);
+        self.found.deinit(gpa);
+        self.occlusion.deinit(gpa);
+        self.occluder_order.deinit(gpa);
+        for (self.batches.items) |*batch| batch.deinit(gpa, device);
+        self.batches.deinit(gpa);
+        self.batch_of.deinit(gpa);
+        self.merge_parts.deinit(gpa);
         if (self.billboards) |*held| held.deinit(gpa);
         if (self.post) |*held| held.deinit(gpa);
         if (self.plain) |*held| held.deinit(device);
@@ -973,6 +1031,12 @@ pub const Renderer3D = struct {
         }
         if (self.reflections) |*held| try held.show(app, view.position, frustum, self.baked);
         if (self.volumes) |*held| try held.show(app, view.position, self.baked, self.frame_data.ambient[0..3].*);
+        self.culling = self.culling_override orelse .{
+            .tree = rendering.culling_tree,
+            .occlusion = rendering.occlusion_culling,
+            .small_pixels = rendering.small_object_pixels,
+            .merge = rendering.merge_static_meshes,
+        };
         try self.gather(app, drawn_view, frustum, self.plan.views.items.len > 0, rendering.lod_threshold);
         try self.gatherShadowItems(gpa);
         try sortStable(Item, gpa, &self.items, &self.sorted_items, &self.sort_order, Item.lessThan);
@@ -1579,7 +1643,9 @@ pub const Renderer3D = struct {
 
     /// What every surface of every mesh the camera sees is drawn as,
     /// unsorted - and with `casting`, what every mesh that casts a shadow
-    /// casts it with.
+    /// casts it with. With `culling.tree`, the meshes that stand still are
+    /// found in a tree of their boxes - a branch off the camera and every
+    /// shadow's view passed over whole - and the rest one by one.
     fn gather(self: *Renderer3D, app: *App, view: View3D, frustum: math.Frustum, casting: bool, lod_threshold: f32) !void {
         const gpa = app.gpa;
         self.gathered.clearRetainingCapacity();
@@ -1594,91 +1660,491 @@ pub const Renderer3D = struct {
         self.skins.clearRetainingCapacity();
         self.skin_revisions.clearRetainingCapacity();
         self.skin_found.clearRetainingCapacity();
-        const alpha = app.time.alpha();
-        const forward = view.forward();
+        self.occlusion_ready = false;
+        self.seen_frustum = frustum;
+        self.left_small = 0;
+        self.left_hidden = 0;
+        self.occluders_drawn = 0;
+        self.batches_drawn = 0;
+        self.merged_drawn = 0;
+        const gathering: Gathering = .{ .app = app, .view = view, .frustum = frustum, .casting = casting, .lod_threshold = lod_threshold, .alpha = app.time.alpha() };
 
         var it = try ecs.Query(.{ Transform3D, MeshInstance3D }).over(&app.world);
-        while (it.next()) |chunk| {
-            for (chunk.slice(Transform3D), chunk.slice(MeshInstance3D), chunk.entities) |local, instance, entity| {
-                if (instance.layers & view.cull_mask == 0) continue;
-                if (!self.worlds.admits(app, entity)) continue;
-                const looks = app.inherited.of(gpa, &app.world, entity);
-                if (!looks.visible) continue;
-                const front = (instance.layers | looks.render_layers) & view.front_layers != 0;
-                const kept: *mesh.Kept = try app.meshDrawnBy(entity, instance) orelse continue;
-                if (kept.mesh.indices.len == 0 and !kept.released) continue;
-                // A mesh a skeleton bends is drawn in the skeleton's space,
-                // its box made from its bones' as they are now.
-                const bent: ?Bent = if (!instance.skeleton.isNone() and kept.mesh.skin.len > 0) try self.bentBy(app, instance.skeleton, &kept.mesh, alpha) else null;
-                const model = if (bent) |held| held.model else (hierarchy.resolve3D(&app.world, &app.snapshots3d, entity, local, alpha) orelse continue).matrix();
-                const bounds = if (bent) |held| kept.mesh.bentBounds(held.bones).transformed(model) else kept.mesh.bounds.transformed(model);
-                // Past its range, neither it nor its shadow.
-                if (instance.visibility_range > 0 and distanceTo(bounds, view.position) > instance.visibility_range) {
-                    self.culled += 1;
-                    continue;
-                }
-                // A shadow alone is never seen; none, never cast.
-                const seen = looks.shadows != .only and frustum.testAabb(bounds) != .outside;
-                const casts = casting and instance.cast_shadow and looks.shadows != .none and !front;
-                if (!seen) self.culled += 1;
-                if (!seen and !casts) continue;
-                // A still mesh the lightmap holds: a baked sun's live shadow
-                // leaves it out.
-                const still = casts and self.sun_baked and instance.gi_mode == .static and self.inBake(app, entity);
-                kept.used = app.meshes.clock;
-                const gpu = try kept.uploaded(self.device);
-                const depth = bounds.center().sub(view.position).dot(forward);
-                const near = distanceTo(bounds, view.position);
-                const own: MaterialHandle = if (app.world.get(entity, Material3D)) |held| held.material else .none;
-                // Far off, a coarser level in its place.
-                const level = lodOf(&kept.mesh, bounds, model, view, lod_threshold * @max(instance.lod_bias, 0));
-                const surfaces = if (level) |l| kept.mesh.lods[l].surfaces else kept.mesh.surfaces;
-                const index_buffer = if (level) |l| gpu.lods[l] else gpu.indices;
-                if (level) |l| self.lod_levels[l + 1] += 1 else self.lod_levels[0] += 1;
-                const at: u32 = @intCast(self.gathered.items.len);
-                try self.gathered.append(gpa, .{
-                    .model = .{ model.cols[0].array(), model.cols[1].array(), model.cols[2].array(), model.cols[3].array() },
-                    .tint = linear(looks.tint(.white)),
-                    .lights = if (seen) self.lampsFor(bounds) else @splat(@splat(-1)),
-                    .gi = if (seen) self.giOf(app, entity, instance.gi_mode, bounds) else @splat(0),
-                });
-                for (surfaces) |surface| {
-                    if (surface.index_count == 0) continue;
-                    const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
-                    const drawn = try self.surfaceLookOf(app, chosen);
-                    var compiled = drawn.compiled;
-                    // Bent with the shader's skinned variant: where that
-                    // does not compile, the mesh is drawn as it was made.
-                    var skin: u32 = no_skin;
-                    if (bent) |held| if (compiled.skinnedOf(self.device)) |skinned| {
-                        compiled = skinned;
-                        skin = held.skin;
-                    };
-                    const item: Item = .{
-                        .way = drawn.way,
-                        .transparent = drawn.blend,
-                        .front = front,
-                        .compiled = compiled,
-                        .gpu = gpu,
-                        .index_buffer = index_buffer,
-                        .first_index = surface.first_index,
-                        .index_count = surface.index_count,
-                        .textures = drawn.textures,
-                        .sampler = drawn.sampler,
-                        .look = drawn.look,
-                        .params = try self.paramSetOf(app, compiled, chosen, entity),
-                        .depth = depth,
-                        .near = near,
-                        .instance = at,
-                        .skin = skin,
-                        .solid = drawn.solid and compiled.solid != null,
-                    };
-                    const blend = drawn.blend;
-                    if (seen) try self.items.append(gpa, item);
-                    // What is laid over what is behind it casts no shadow.
-                    if (casts and !blend) try self.casters.append(gpa, .{ .item = item, .bounds = bounds, .still = still });
+        if (!self.culling.tree) {
+            while (it.next()) |chunk| {
+                for (chunk.slice(Transform3D), chunk.slice(MeshInstance3D), chunk.entities) |local, instance, entity| {
+                    try self.gatherEntity(gathering, entity, local, instance, null, null);
                 }
             }
+            return;
+        }
+
+        // Each mesh told whether it stood still: what moves is gathered as
+        // before - after the near walls are drawn, so they hide it too.
+        const statics = &self.statics;
+        statics.begin();
+        self.moving.clearRetainingCapacity();
+        while (it.next()) |chunk| {
+            for (chunk.slice(Transform3D), chunk.slice(MeshInstance3D), chunk.entities) |local, instance, entity| {
+                if (try statics.sync(gpa, &app.world, entity, local, instance, !instance.skeleton.isNone())) continue;
+                try self.moving.append(gpa, .{ .entity = entity, .local = local, .instance = instance });
+            }
+        }
+        try statics.sweep(gpa);
+        var built = false;
+        if (statics.wantsBuild()) {
+            try statics.build(gpa, Placing{ .renderer = self, .app = app }, Placing.place);
+            built = true;
+        }
+        try self.recheckStatics(app);
+        // The batches made again with the tree, or under another lightmap,
+        // or let go of when merging is turned off.
+        if (built or self.batches_baked != self.baked or (!self.culling.merge and self.batches.items.len > 0)) try self.regroup(app);
+        // What of the tree the camera sees, the near walls of it drawn.
+        self.found.clearRetainingCapacity();
+        try statics.tree.inFrustum(frustum, Finding{ .list = &self.found, .gpa = gpa }, Finding.add);
+        if (self.culling.occlusion) try self.drawOccluders(app, view);
+        for (self.moving.items) |held| try self.gatherEntity(gathering, held.entity, held.local, held.instance, null, null);
+        var visited: usize = 0;
+        // Each batch in its members' place, while they all stand as they
+        // stood when it was made.
+        for (self.batches.items, 0..) |*batch, number| {
+            batch.now = false;
+            if (!batch.live) continue;
+            for (batch.members.items) |member| {
+                const entry = &statics.entries.items[member];
+                if (!entry.alive or !entry.in_tree or entry.batch != number) {
+                    batch.live = false;
+                    break;
+                }
+            }
+            if (!batch.live) continue;
+            if (frustum.testAabb(batch.bounds) == .outside and !(casting and self.inShadowViews(batch.bounds))) {
+                // Off the camera and every shadow's view: its members too.
+                batch.now = true;
+                continue;
+            }
+            if (!try self.membersAsMade(app, view, batch)) continue;
+            batch.now = true;
+            visited += batch.members.items.len;
+            const first = &statics.entries.items[batch.members.items[0]];
+            try self.gatherEntity(gathering, first.entity, first.local, first.instance, null, batch);
+        }
+        for (self.found.items) |at| {
+            const entry = &statics.entries.items[at];
+            if (!entry.in_tree) continue;
+            if (entry.batch != culling.Still.none and self.batches.items[entry.batch].now) continue;
+            entry.gathered = statics.stamp;
+            visited += 1;
+            try self.gatherEntity(gathering, entry.entity, entry.local, entry.instance, placedOf(entry), null);
+        }
+        // What of it is off the camera but casts into a shadow's view.
+        if (casting) for (self.plan.views.items) |shadow_view| {
+            self.found.clearRetainingCapacity();
+            const shadowed: ?culling.Tree.Shadowed = if (shadow_view.shine) |shine| .{ .seen = frustum, .shine = shine } else null;
+            try statics.tree.search(shadow_view.frustum, shadowed, Finding{ .list = &self.found, .gpa = gpa }, Finding.add);
+            for (self.found.items) |at| {
+                const entry = &statics.entries.items[at];
+                if (!entry.in_tree or entry.gathered == statics.stamp) continue;
+                if (entry.batch != culling.Still.none and self.batches.items[entry.batch].now) continue;
+                if (!self.takes(shadow_view, entry.bounds)) continue;
+                entry.gathered = statics.stamp;
+                visited += 1;
+                try self.gatherEntity(gathering, entry.entity, entry.local, entry.instance, placedOf(entry), null);
+            }
+        };
+        // The rest of the tree, passed over whole.
+        self.culled += @intCast(statics.held() -| visited);
+    }
+
+    /// Whether `box` is in any view of the shadows' atlas.
+    fn inShadowViews(self: *const Renderer3D, box: math.Aabb) bool {
+        for (self.plan.views.items) |shadow_view| if (self.takes(shadow_view, box)) return true;
+        return false;
+    }
+
+    /// Whether a mesh in `box` casts into some view of the atlas: what one
+    /// that is not seen is gathered for.
+    fn castsInto(self: *const Renderer3D, box: math.Aabb) bool {
+        return self.inShadowViews(box);
+    }
+
+    /// Whether `shadow_view` takes what casts from `box`: in its frustum, as
+    /// far as its lamp reaches - and, for a sun's, with its shadow falling
+    /// somewhere the camera sees.
+    fn takes(self: *const Renderer3D, shadow_view: shadows3d.View, box: math.Aabb) bool {
+        if (shadow_view.reach) |reach| if (!reach.intersectsAabb(box)) return false;
+        if (shadow_view.frustum.testAabb(box) == .outside) return false;
+        if (shadow_view.shine) |shine| if (culling.shadowMisses(self.seen_frustum, box, shine)) return false;
+        return true;
+    }
+
+    /// Whether every member of `batch` is drawn by `view` and looks as it
+    /// did when the batch was made: otherwise they are drawn one by one.
+    fn membersAsMade(self: *Renderer3D, app: *App, view: View3D, batch: *const merge3d.Batch) !bool {
+        if (batch.key.layers & view.cull_mask == 0) return false;
+        for (batch.members.items) |member| {
+            const entry = &self.statics.entries.items[member];
+            if (!self.worlds.admits(app, entry.entity)) return false;
+            if (!merge3d.looksAlike(app.inherited.of(app.gpa, &app.world, entry.entity), batch.looks)) return false;
+            const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+            if (!own.isNone() and !std.meta.eql(own, batch.key.material)) return false;
+        }
+        return true;
+    }
+
+    /// One mesh of a batch: what it is and where.
+    const MergePart = struct { vertices: []const mesh.Vertex, indices: []const u32, model: math.Mat4 };
+
+    /// The still meshes in the tree sorted into batches by what they share,
+    /// and each batch whose members changed made again: one of fewer than
+    /// two let go, its member drawn alone.
+    fn regroup(self: *Renderer3D, app: *App) !void {
+        const gpa = app.gpa;
+        const statics = &self.statics;
+        for (self.batches.items) |*batch| batch.members.clearRetainingCapacity();
+        for (statics.entries.items, 0..) |*entry, at| {
+            entry.batch = culling.Still.none;
+            if (!self.culling.merge or !entry.alive or !entry.in_tree) continue;
+            const key = try self.mergeKeyOf(app, entry) orelse continue;
+            const found = try self.batch_of.getOrPut(gpa, key);
+            if (!found.found_existing) {
+                found.value_ptr.* = @intCast(self.batches.items.len);
+                try self.batches.append(gpa, .{ .key = key });
+            }
+            try self.batches.items[found.value_ptr.*].members.append(gpa, @intCast(at));
+        }
+        for (self.batches.items, 0..) |*batch, number| {
+            if (batch.members.items.len < 2) {
+                batch.drop(gpa, self.device);
+                continue;
+            }
+            // What it is made of: each member, where it stands, its mesh.
+            var hash: std.hash.Wyhash = .init(batch.members.items.len);
+            for (batch.members.items) |member| {
+                const entry = &statics.entries.items[member];
+                hash.update(std.mem.asBytes(&member));
+                hash.update(std.mem.asBytes(&entry.entity));
+                hash.update(std.mem.asBytes(&entry.model));
+                hash.update(std.mem.asBytes(&entry.mesh_bounds));
+            }
+            const made_of = hash.final();
+            if (batch.kept == null or batch.made_of != made_of) {
+                batch.drop(gpa, self.device);
+                if (!try self.makeBatch(app, batch)) continue;
+                batch.made_of = made_of;
+            }
+            batch.live = true;
+            for (batch.members.items) |member| statics.entries.items[member].batch = @intCast(number);
+        }
+        self.batches_baked = self.baked;
+    }
+
+    /// What a still mesh shares with those it can be merged with, or null
+    /// for one that cannot be: see `merge3d`.
+    fn mergeKeyOf(self: *Renderer3D, app: *App, entry: *const culling.Still.Entry) !?merge3d.Key {
+        const instance = entry.instance;
+        if (!instance.skeleton.isNone() or instance.visibility_range > 0) return null;
+        if (instance.gi_mode == .static and self.inBake(app, entry.entity)) return null;
+        const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, instance) orelse return null;
+        const made = &kept.mesh;
+        if (kept.released or made.vertices.len == 0 or made.vertices.len > merge3d.most_vertices) return null;
+        if (made.lods.len > 0 or made.skin.len > 0 or made.surfaces.len != 1) return null;
+        const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+        const chosen = if (!own.isNone() and app.materials.get(own) != null) own else made.surfaces[0].material;
+        const look = materialOf(app, chosen);
+        if (look.transparency != .disabled or !look.shader.isNone()) return null;
+        const looks = app.inherited.of(app.gpa, &app.world, entry.entity);
+        if (!looks.visible or !std.meta.eql(looks.modulate, Color.white)) return null;
+        return .{
+            .cell = merge3d.cellOf(entry.bounds),
+            .material = chosen,
+            .layers = instance.layers,
+            .cast_shadow = instance.cast_shadow,
+            .gi_mode = @intFromEnum(instance.gi_mode),
+            .render_layers = looks.render_layers,
+            .shadows = @intFromEnum(looks.shadows),
+            .unshaded = looks.unshaded,
+        };
+    }
+
+    /// `batch`'s mesh made of its members': false where one has none now.
+    fn makeBatch(self: *Renderer3D, app: *App, batch: *merge3d.Batch) !bool {
+        const gpa = app.gpa;
+        self.merge_parts.clearRetainingCapacity();
+        for (batch.members.items) |member| {
+            const entry = &self.statics.entries.items[member];
+            const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, entry.instance) orelse return false;
+            if (kept.released) return false;
+            try self.merge_parts.append(gpa, .{ .vertices = kept.mesh.vertices, .indices = kept.mesh.indices, .model = entry.model });
+        }
+        const made = merge3d.merge(gpa, self.merge_parts.items, batch.key.material) catch |err| switch (err) {
+            error.BadMesh => return false,
+            else => |other| return other,
+        };
+        batch.kept = .{ .mesh = made, .stamp = app.meshes.stamp() };
+        batch.bounds = made.bounds;
+        batch.looks = app.inherited.of(gpa, &app.world, self.statics.entries.items[batch.members.items[0]].entity);
+        return true;
+    }
+
+    /// What `gather` gathers each mesh with.
+    const Gathering = struct {
+        app: *App,
+        view: View3D,
+        frustum: math.Frustum,
+        casting: bool,
+        lod_threshold: f32,
+        alpha: f32,
+    };
+
+    /// A mesh that moved this frame, gathered after the near walls are drawn.
+    const Moving = struct { entity: ecs.Entity, local: Transform3D, instance: MeshInstance3D };
+
+    /// Where a still mesh is kept as standing, and its box there - and the
+    /// mesh's own box they were worked out of.
+    const Placed = struct { model: math.Mat4, bounds: math.Aabb, mesh_bounds: math.Aabb };
+
+    fn placedOf(entry: *const culling.Still.Entry) Placed {
+        return .{ .model = entry.model, .bounds = entry.bounds, .mesh_bounds = entry.mesh_bounds };
+    }
+
+    /// What a tree's search gives, listed.
+    const Finding = struct {
+        list: *std.ArrayList(u32),
+        gpa: Allocator,
+
+        fn add(self: Finding, at: u32) anyerror!void {
+            try self.list.append(self.gpa, at);
+        }
+    };
+
+    /// A still mesh's place and box worked out as it goes into the tree:
+    /// false for one whose place is still being eased towards where it
+    /// stopped, or that draws nothing.
+    const Placing = struct {
+        renderer: *Renderer3D,
+        app: *App,
+
+        fn place(self: Placing, entry: *culling.Still.Entry) anyerror!bool {
+            const app = self.app;
+            const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, entry.instance) orelse return false;
+            const now = hierarchy.resolve3D(&app.world, &app.snapshots3d, entry.entity, entry.local, 1) orelse return false;
+            const before = hierarchy.resolve3D(&app.world, &app.snapshots3d, entry.entity, entry.local, 0) orelse return false;
+            const model = now.matrix();
+            if (!std.meta.eql(model, before.matrix())) return false;
+            entry.model = model;
+            entry.mesh_bounds = kept.mesh.bounds;
+            entry.bounds = kept.mesh.bounds.transformed(model);
+            return true;
+        }
+    };
+
+    /// A few of the tree's meshes each frame, their place worked out again:
+    /// one whose mesh changed under it - a shape's size, a mesh loaded in
+    /// its place - goes out of the tree and back in where it now is, though
+    /// it is off the camera and never visited.
+    fn recheckStatics(self: *Renderer3D, app: *App) !void {
+        const statics = &self.statics;
+        const count = statics.entries.items.len;
+        if (count == 0) return;
+        const each = @max(count / culling.Still.recheck_frames, 1);
+        for (0..@min(each, count)) |_| {
+            statics.recheck_at = (statics.recheck_at + 1) % @as(u32, @intCast(count));
+            const entry = &statics.entries.items[statics.recheck_at];
+            if (!entry.alive or !entry.in_tree) continue;
+            // Its material may have changed: whether it hides what is
+            // behind it is worked out again.
+            entry.occluder = .unknown;
+            const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, entry.instance) orelse {
+                statics.leave(entry);
+                continue;
+            };
+            if (!std.meta.eql(kept.mesh.bounds, entry.mesh_bounds)) statics.leave(entry);
+        }
+    }
+
+    /// The tree's meshes big and solid enough to hide what is behind them,
+    /// the largest on the picture first, drawn into `occlusion`: what is
+    /// gathered after is tested against it.
+    fn drawOccluders(self: *Renderer3D, app: *App, view: View3D) !void {
+        const gpa = app.gpa;
+        const statics = &self.statics;
+        self.occluder_order.clearRetainingCapacity();
+        for (self.found.items) |at| {
+            const entry = &statics.entries.items[at];
+            if (!entry.in_tree) continue;
+            if (entry.occluder == .unknown) entry.occluder = if (try self.canOcclude(app, entry)) .yes else .no;
+            if (entry.occluder == .no) continue;
+            const across = pixelsAcross(entry.bounds, view);
+            if (across < occluder_pixels) continue;
+            // What this view does not draw hides nothing in it.
+            const instance = entry.instance;
+            if (instance.layers & view.cull_mask == 0 or !self.worlds.admits(app, entry.entity)) continue;
+            const looks = app.inherited.of(gpa, &app.world, entry.entity);
+            if (!looks.visible or (instance.layers | looks.render_layers) & view.front_layers != 0) continue;
+            try self.occluder_order.append(gpa, .{ .at = at, .across = across });
+        }
+        if (self.occluder_order.items.len == 0) return;
+        std.mem.sort(Occluder, self.occluder_order.items, {}, Occluder.larger);
+        try self.occlusion.begin(gpa, view.matrix(.gl), view.position, view.forward());
+        for (self.occluder_order.items[0..@min(self.occluder_order.items.len, max_occluders)]) |held| {
+            const entry = &statics.entries.items[held.at];
+            const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, entry.instance) orelse continue;
+            self.occlusion.drawMesh(kept.mesh.vertices, kept.mesh.indices, entry.model);
+            self.occluders_drawn += 1;
+        }
+        self.occlusion_ready = self.occluders_drawn > 0;
+    }
+
+    /// How many pixels across on the picture a mesh is at least to hide
+    /// others, and how many of them are drawn at most.
+    const occluder_pixels = 48;
+    const max_occluders = 48;
+    /// How many triangles an occluder has at most: a wall, a floor, a box.
+    const occluder_triangles = 256;
+
+    const Occluder = struct {
+        at: u32,
+        across: f32,
+
+        fn larger(_: void, a: Occluder, b: Occluder) bool {
+            return a.across > b.across;
+        }
+    };
+
+    /// Whether a still mesh hides what is behind it wherever it is drawn:
+    /// few triangles, each surface solid, drawn on its front side alone and
+    /// by the plain shader - which moves no vertex - and its whole mesh
+    /// drawn, not a part of it by a shadow alone.
+    fn canOcclude(self: *Renderer3D, app: *App, entry: *const culling.Still.Entry) !bool {
+        _ = self;
+        const instance = entry.instance;
+        if (!instance.skeleton.isNone()) return false;
+        const looks = app.inherited.of(app.gpa, &app.world, entry.entity);
+        if (looks.shadows == .only) return false;
+        const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, instance) orelse return false;
+        if (kept.mesh.indices.len == 0 or kept.mesh.indices.len > occluder_triangles * 3) return false;
+        const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+        for (kept.mesh.surfaces) |surface| {
+            const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
+            const look = materialOf(app, chosen);
+            if (look.transparency != .disabled or look.cull != .back or !look.shader.isNone()) return false;
+        }
+        return true;
+    }
+
+    /// What every surface of `entity`'s mesh is drawn as, and what it casts
+    /// a shadow with: where it is worked out now, or `placed`.
+    fn gatherEntity(self: *Renderer3D, gathering: Gathering, entity: ecs.Entity, local: Transform3D, instance: MeshInstance3D, still_placed: ?Placed, merged: ?*merge3d.Batch) !void {
+        const app = gathering.app;
+        const gpa = app.gpa;
+        const view = gathering.view;
+        const frustum = gathering.frustum;
+        const casting = gathering.casting;
+        const lod_threshold = gathering.lod_threshold;
+        const alpha = gathering.alpha;
+        const forward = view.forward();
+        if (instance.layers & view.cull_mask == 0) return;
+        if (!self.worlds.admits(app, entity)) return;
+        const looks = app.inherited.of(gpa, &app.world, entity);
+        if (!looks.visible) return;
+        const front = (instance.layers | looks.render_layers) & view.front_layers != 0;
+        // A batch is drawn as its first member, of its own mesh.
+        const kept: *mesh.Kept = if (merged) |batch| &batch.kept.? else try app.meshDrawnBy(entity, instance) orelse return;
+        if (kept.mesh.indices.len == 0 and !kept.released) return;
+        const placed: ?Placed = if (merged) |batch| .{ .model = .identity, .bounds = batch.bounds, .mesh_bounds = kept.mesh.bounds } else still_placed;
+        // A mesh a skeleton bends is drawn in the skeleton's space,
+        // its box made from its bones' as they are now.
+        const bent: ?Bent = if (!instance.skeleton.isNone() and kept.mesh.skin.len > 0) try self.bentBy(app, instance.skeleton, &kept.mesh, alpha) else null;
+        // A still mesh's place and box are kept with it, while the mesh
+        // they were worked out of is the one it has.
+        const cached: ?Placed = if (placed) |held| (if (std.meta.eql(held.mesh_bounds, kept.mesh.bounds)) held else null) else null;
+        const model = if (bent) |held| held.model else if (cached) |held| held.model else (hierarchy.resolve3D(&app.world, &app.snapshots3d, entity, local, alpha) orelse return).matrix();
+        const bounds = if (bent) |held| kept.mesh.bentBounds(held.bones).transformed(model) else if (cached) |held| held.bounds else kept.mesh.bounds.transformed(model);
+        // Past its range, neither it nor its shadow.
+        if (instance.visibility_range > 0 and distanceTo(bounds, view.position) > instance.visibility_range) {
+            self.culled += 1;
+            return;
+        }
+        // Too small on the picture to be worth its draw: neither it nor its
+        // shadow.
+        if (self.culling.small_pixels > 0 and pixelsAcross(bounds, view) < self.culling.small_pixels) {
+            self.culled += 1;
+            self.left_small += 1;
+            return;
+        }
+        // A shadow alone is never seen; none, never cast. Behind what was
+        // drawn of the near walls, not seen - but its shadow is still cast.
+        var seen = looks.shadows != .only and frustum.testAabb(bounds) != .outside;
+        if (seen and self.occlusion_ready and !front and self.occlusion.hides(bounds)) {
+            seen = false;
+            self.left_hidden += 1;
+        }
+        // Unseen, it is gathered only for a shadow that falls where some
+        // view of the atlas takes it.
+        const casts = casting and instance.cast_shadow and looks.shadows != .none and !front and (seen or self.castsInto(bounds));
+        if (!seen) self.culled += 1;
+        if (!seen and !casts) return;
+        // A still mesh the lightmap holds: a baked sun's live shadow
+        // leaves it out.
+        const still = casts and self.sun_baked and instance.gi_mode == .static and self.inBake(app, entity);
+        kept.used = app.meshes.clock;
+        const gpu = try kept.uploaded(self.device);
+        const depth = bounds.center().sub(view.position).dot(forward);
+        const near = distanceTo(bounds, view.position);
+        const own: MaterialHandle = if (merged) |batch| batch.key.material else if (app.world.get(entity, Material3D)) |held| held.material else .none;
+        if (merged) |batch| {
+            self.batches_drawn += 1;
+            self.merged_drawn += @intCast(batch.members.items.len);
+        }
+        // Far off, a coarser level in its place.
+        const level = lodOf(&kept.mesh, bounds, model, view, lod_threshold * @max(instance.lod_bias, 0));
+        const surfaces = if (level) |l| kept.mesh.lods[l].surfaces else kept.mesh.surfaces;
+        const index_buffer = if (level) |l| gpu.lods[l] else gpu.indices;
+        if (level) |l| self.lod_levels[l + 1] += 1 else self.lod_levels[0] += 1;
+        const at: u32 = @intCast(self.gathered.items.len);
+        try self.gathered.append(gpa, .{
+            .model = .{ model.cols[0].array(), model.cols[1].array(), model.cols[2].array(), model.cols[3].array() },
+            .tint = linear(looks.tint(.white)),
+            .lights = if (seen) self.lampsFor(bounds) else @splat(@splat(-1)),
+            .gi = if (seen) self.giOf(app, entity, instance.gi_mode, bounds) else @splat(0),
+        });
+        for (surfaces) |surface| {
+            if (surface.index_count == 0) return;
+            const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
+            const drawn = try self.surfaceLookOf(app, chosen);
+            var compiled = drawn.compiled;
+            // Bent with the shader's skinned variant: where that
+            // does not compile, the mesh is drawn as it was made.
+            var skin: u32 = no_skin;
+            if (bent) |held| if (compiled.skinnedOf(self.device)) |skinned| {
+                compiled = skinned;
+                skin = held.skin;
+            };
+            const item: Item = .{
+                .way = drawn.way,
+                .transparent = drawn.blend,
+                .front = front,
+                .compiled = compiled,
+                .gpu = gpu,
+                .index_buffer = index_buffer,
+                .first_index = surface.first_index,
+                .index_count = surface.index_count,
+                .textures = drawn.textures,
+                .sampler = drawn.sampler,
+                .look = drawn.look,
+                .params = try self.paramSetOf(app, compiled, chosen, entity),
+                .depth = depth,
+                .near = near,
+                .instance = at,
+                .skin = skin,
+                .solid = drawn.solid and compiled.solid != null,
+            };
+            const blend = drawn.blend;
+            if (seen) try self.items.append(gpa, item);
+            // What is laid over what is behind it casts no shadow.
+            if (casts and !blend) try self.casters.append(gpa, .{ .item = item, .bounds = bounds, .still = still });
         }
     }
 
@@ -1880,8 +2346,7 @@ pub const Renderer3D = struct {
             const baked_sun = self.sun_baked and shadow_view.key.light == shadows3d.sunKey(0);
             for (self.casters.items) |caster| {
                 if (baked_sun and caster.still) continue;
-                if (shadow_view.reach) |reach| if (!reach.intersectsAabb(caster.bounds)) continue;
-                if (shadow_view.frustum.testAabb(caster.bounds) == .outside) continue;
+                if (!self.takes(shadow_view, caster.bounds)) continue;
                 try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = caster.item });
             }
         }

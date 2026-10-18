@@ -646,6 +646,8 @@ test {
     _ = @import("render/render_test.zig");
     _ = @import("render/render3d_test.zig");
     _ = @import("render/csg_test.zig");
+    _ = @import("render/culling.zig");
+    _ = @import("render/merge3d.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/lods.zig");
     _ = @import("render/lightmap_uv.zig");

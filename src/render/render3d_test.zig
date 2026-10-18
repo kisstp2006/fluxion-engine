@@ -1000,3 +1000,101 @@ test "the targets made again - as a full card has them made - leave the next dra
     _ = try app.step();
     try testing.expect(app.renderer3d.screen_ao != null);
 }
+
+/// Frames enough for the meshes that stand still to go into their tree.
+fn settle(app: *App) !void {
+    for (0..40) |_| _ = try app.step();
+}
+
+test "still meshes found in their tree are drawn as those gathered one by one, and one that moves or goes as it does" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    var boxes: [100]@import("fluxion_ecs").Entity = undefined;
+    for (0..10) |x| for (0..10) |z| {
+        boxes[x * 10 + z] = try boxAt(app, @as(f32, @floatFromInt(x)) * 4 - 18, 0, @as(f32, @floatFromInt(z)) * 4 - 30);
+    };
+    // One by one, the way it always was.
+    app.renderer3d.culling_override = .{ .tree = false, .occlusion = false };
+    _ = try app.step();
+    const drawn = app.renderer3d.drawn;
+    const culled = app.renderer3d.culled;
+    try testing.expect(drawn > 0 and culled > 0);
+
+    app.renderer3d.culling_override = .{ .tree = true, .occlusion = false };
+    try settle(app);
+    try testing.expectEqual(@as(usize, 100), app.renderer3d.statics.held());
+    try testing.expectEqual(drawn, app.renderer3d.drawn);
+    try testing.expectEqual(culled, app.renderer3d.culled);
+
+    // One behind the camera brought in front of it: drawn that frame.
+    const behind = try boxAt(app, 0, 0, 20);
+    try settle(app);
+    try testing.expectEqual(drawn, app.renderer3d.drawn);
+    app.world.get(behind, Transform3D).?.position = .init(0, 0, 2);
+    _ = try app.step();
+    try testing.expectEqual(drawn + 1, app.renderer3d.drawn);
+    // One the camera sees gone: not drawn that frame.
+    app.world.despawn(behind);
+    _ = try app.step();
+    try testing.expectEqual(drawn, app.renderer3d.drawn);
+    // One hidden while it stands in the tree: not drawn either.
+    var hidden: ?@import("fluxion_ecs").Entity = null;
+    for (boxes) |box| {
+        const at = app.world.get(box, Transform3D).?.position;
+        if (@abs(at.x) < 3 and at.z < 0 and at.z > -10) hidden = box;
+    }
+    try app.world.add(hidden.?, Appearance{ .visible = false });
+    _ = try app.step();
+    try testing.expectEqual(drawn - 1, app.renderer3d.drawn);
+}
+
+test "a wall near the camera hides what is behind it from the draw, not what is beside it, and not once it is hidden itself" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    app.renderer3d.culling_override = .{ .tree = true, .occlusion = true };
+    const wall = try app.world.spawnWith(.{ Transform3D{ .scale = .init(6, 4, 0.2) }, MeshInstance3D{}, PrimitiveMesh3D{} });
+    _ = try boxAt(app, 0, 0, -5);
+    _ = try boxAt(app, 7, 0, -5);
+    try settle(app);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.occluders_drawn);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.left_hidden);
+    try testing.expectEqual(@as(u32, 2), app.renderer3d.drawn);
+
+    try app.world.add(wall, Appearance{ .visible = false });
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 0), app.renderer3d.left_hidden);
+    try testing.expectEqual(@as(u32, 2), app.renderer3d.drawn);
+}
+
+test "still meshes of one material near each other are merged into one draw, and drawn one by one again while one moves" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    app.renderer3d.culling_override = .{ .tree = true, .occlusion = false, .merge = true };
+    var first: @import("fluxion_ecs").Entity = undefined;
+    // Each a mesh of its own: instancing cannot join them. All in one of
+    // the cells they are merged by.
+    for (0..4) |k| {
+        const s = 0.3 + @as(f32, @floatFromInt(k)) * 0.1;
+        const box = try app.world.spawnWith(.{ Transform3D.at(@as(f32, @floatFromInt(k)) * 0.8 + 0.3, 0, 0), MeshInstance3D{}, PrimitiveMesh3D{ .size = .splat(s) } });
+        if (k == 0) first = box;
+    }
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 4), app.renderer3d.draw_calls);
+    try settle(app);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.batches_drawn);
+    try testing.expectEqual(@as(u32, 4), app.renderer3d.merged_drawn);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.draw_calls);
+    try testing.expectEqual(@as(u64, 4 * 12), app.renderer3d.last_frame.triangles);
+
+    app.world.get(first, Transform3D).?.position.y = 0.5;
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 0), app.renderer3d.batches_drawn);
+    try testing.expectEqual(@as(u32, 4), app.renderer3d.drawn);
+    // Still again, merged again where it now stands.
+    try settle(app);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.batches_drawn);
+    try testing.expectEqual(@as(u32, 4), app.renderer3d.merged_drawn);
+}

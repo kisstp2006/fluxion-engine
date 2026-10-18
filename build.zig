@@ -152,6 +152,11 @@ pub fn build(b: *std.Build) void {
             .about = "The 3D layer: shapes made from numbers, a camera going round them, the sun",
         },
         .{
+            .name = "stress",
+            .step = "example-stress",
+            .about = "A building of rooms full of things, walked through: what the 3D layer leaves out, measured",
+        },
+        .{
             .name = "light",
             .step = "example-light",
             .about = "The light from everywhere: a room baked, a probe volume - baked or realtime - and a reflection probe",
@@ -176,7 +181,10 @@ pub fn build(b: *std.Build) void {
             .root_module = exe_mod,
         });
         b.installArtifact(exe);
-        example_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
+        const install = b.addInstallArtifact(exe, .{});
+        example_step.dependOn(&install.step);
+        // One example alone, built and installed without the rest.
+        b.step(b.fmt("{s}-only", .{example.name}), b.fmt("Build and install only the {s} example", .{example.name})).dependOn(&install.step);
         // The tests compile them too, so a change to the engine that breaks
         // one is found where the change is made.
         test_step.dependOn(&exe.step);
