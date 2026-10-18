@@ -56,6 +56,10 @@ pub const Flags = struct {
     /// `ssao`, `ssr`, `glow`, `fog`, `tonemap`, `sun_effects`,
     /// `indirect_light`.
     effects_off: ?[]const u8 = null,
+    /// `--gpu-debug on`: the graphics API's validation on - Vulkan's
+    /// validation layer where it is installed, Direct3D's debug layer,
+    /// OpenGL's debug output - its every complaint in the log. Slower.
+    gpu_debug: ?bool = null,
 
     /// How long a capture runs when `--frames` does not say: two seconds.
     pub const capture_frames = 120;
@@ -82,6 +86,7 @@ pub const Flags = struct {
         if (self.stats) |path| out.stats = path;
         if (self.vsync) |mode| out.vsync_mode = mode;
         if (self.debug_view) |view| out.debug_3d.view = view;
+        if (self.gpu_debug) |on| out.gpu_debug = on;
         if (self.effects_off) |list| out.debug_3d.on = debug3d.parseOff(list) catch blk: {
             log.warn("--effects-off: \"{s}\" names an effect there is none of; the effects are: shadows, ssao, ssr, glow, fog, tonemap, sun_effects, indirect_light", .{list});
             break :blk .initFull();
@@ -193,6 +198,11 @@ fn flagValue(comptime V: type, text: []const u8) FlagError!V {
     return switch (@typeInfo(V)) {
         .int => std.fmt.parseInt(V, text, 10) catch error.InvalidValue,
         .@"enum" => std.meta.stringToEnum(V, text) orelse error.InvalidValue,
-        else => @compileError("fluxion-engine: a flag holds text, a whole number or an enum, not " ++ @typeName(V)),
+        .bool => for ([_][]const u8{ "on", "true", "yes", "1" }) |yes| {
+            if (std.ascii.eqlIgnoreCase(text, yes)) break true;
+        } else for ([_][]const u8{ "off", "false", "no", "0" }) |no| {
+            if (std.ascii.eqlIgnoreCase(text, no)) break false;
+        } else error.InvalidValue,
+        else => @compileError("fluxion-engine: a flag holds text, a whole number, on or off, or an enum, not " ++ @typeName(V)),
     };
 }

@@ -221,6 +221,9 @@ pub const Options = struct {
     /// effects turned off, one light alone. See `render/debug3d.zig`.
     debug_3d: @import("../render/debug3d.zig").Debug = .{},
 
+    /// The graphics API's validation on: see `Flags.gpu_debug`.
+    gpu_debug: bool = false,
+
     /// A key that ends the game, handled after the `.input` stage. Null leaves
     /// every key to the game.
     quit_key: ?platform.Key = null,

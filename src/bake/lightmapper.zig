@@ -66,6 +66,8 @@ pub const Instance = struct {
     /// How many texels across its lightmap UVs need at least: what keeps
     /// their charts apart.
     least_texels: u32,
+    /// How many times `Settings.texels_per_unit` it is baked with.
+    scale: f32 = 1,
 };
 
 /// One triangle, in the world.
@@ -187,12 +189,14 @@ pub const Result = struct {
     /// Each instance's place in the picture: its lightmap UVs times `x`
     /// and `y`, moved by `z` and `w`. Nought for one not in it.
     places: [][4]f32,
-    /// How much of `Settings.texels_per_unit` the instance given least of
-    /// it was given: one where all of them fit at it, less where the
-    /// picture, at its `max_size`, held them only smaller - and a shadow
-    /// narrower than a texel then is lost. And how many with lightmap UVs did not fit
-    /// at all, and have no place.
+    /// How much of `Settings.texels_per_unit` every instance was given: one
+    /// where all of them fit at it, less where the picture, at its
+    /// `max_size`, held them only smaller - and a shadow narrower than a
+    /// texel then is lost. How many were cut further, to the picture's
+    /// side, being larger than it at that; and how many with lightmap UVs
+    /// did not fit at all, and have no place.
     density: f32 = 1,
+    cut: u32 = 0,
     left_out: u32 = 0,
     probes: Probes,
     /// The scene's probe volumes, in its order.
@@ -372,7 +376,7 @@ pub fn bake(gpa: Allocator, scene: Scene, settings: Settings, control: *Control)
             (@as(f32, @floatFromInt(rect.y)) + 0.5) / size,
         };
     }
-    return .{ .width = atlas.size, .height = atlas.size, .pixels = pixels, .places = places, .probes = probes, .volumes = volumes, .density = atlas.scale, .left_out = atlas.left_out };
+    return .{ .width = atlas.size, .height = atlas.size, .pixels = pixels, .places = places, .probes = probes, .volumes = volumes, .density = atlas.scale, .cut = atlas.cut, .left_out = atlas.left_out };
 }
 
 // -------------------------------------------------------------------------
@@ -706,9 +710,10 @@ const Atlas = struct {
     size: u32,
     rects: []Rect,
     texels: std.ArrayList(Texel),
-    /// The least of what each square was given of what it wanted: see
-    /// `Result.density`.
+    /// What every square was made, to fit, and how many were cut further:
+    /// see `Result.density`.
     scale: f32 = 1,
+    cut: u32 = 0,
     left_out: u32 = 0,
     /// Each pixel's texel, or none.
     owner: []u32,
@@ -746,7 +751,7 @@ const Atlas = struct {
                 a.* = 0;
                 continue;
             }
-            const across = settings.texels_per_unit * @as(f32, @floatCast(@sqrt(wa / ma)));
+            const across = settings.texels_per_unit * std.math.clamp(instance.scale, 0.0625, 16) * @as(f32, @floatCast(@sqrt(wa / ma)));
             a.* = @max(@ceil(across), @as(f32, @floatFromInt(@max(instance.least_texels, 8))));
             w.* = std.math.clamp(@as(u32, @intFromFloat(@ceil(across))), @max(instance.least_texels, 8), settings.max_size);
         }
@@ -765,36 +770,54 @@ const Atlas = struct {
         };
         std.mem.sort(u32, order, @as([]const u32, wanted), Larger.lessThan);
         const max_size = @max(settings.max_size, 16);
+        const skyline = try gpa.alloc(Span, count + 2);
+        defer gpa.free(skyline);
         var scale: f32 = 1;
         var size: u32 = 0;
         var left_out: u32 = 0;
-        for (0..40) |_| {
+        for (0..40) |step| {
             var side: u32 = @min(256, max_size);
-            while (side < max_size and !pack(order, wanted, rects, side, scale, false)) side = @min(side * 2, max_size);
-            if (pack(order, wanted, rects, side, scale, false)) {
+            while (side < max_size and !pack(order, wanted, rects, side, scale, false, skyline)) side = @min(side * 2, max_size);
+            if (pack(order, wanted, rects, side, scale, false, skyline)) {
                 size = side;
+                // Between this and the last that did not fit, the largest
+                // that does: a few halvings of the step.
+                if (step > 0 and side == max_size) {
+                    var fits = scale;
+                    var fails = scale / 0.85;
+                    for (0..6) |_| {
+                        const middle = (fits + fails) / 2;
+                        if (pack(order, wanted, rects, side, middle, false, skyline)) fits = middle else fails = middle;
+                    }
+                    scale = fits;
+                    _ = pack(order, wanted, rects, side, scale, false, skyline);
+                }
                 break;
             }
             scale *= 0.85;
         } else {
             size = max_size;
-            _ = pack(order, wanted, rects, size, scale, true);
+            _ = pack(order, wanted, rects, size, scale, true, skyline);
             for (wanted, rects) |w, r| {
                 if (w > 0 and r.size == 0) left_out += 1;
             }
         }
-        // What the most shrunk of them was given of what it wanted: a
-        // square larger than the picture is cut to it, past `scale`.
+        // What all of them were given of what they asked - `scale`, and
+        // less where the picture's own size held them in - and those a
+        // square larger than the picture was cut to it, past that.
         var least: f32 = 1;
+        var cut: u32 = 0;
         for (asked, rects) |a, r| {
             if (a == 0 or r.size == 0) continue;
-            least = @min(least, @as(f32, @floatFromInt(r.size)) / a);
+            const given = @as(f32, @floatFromInt(r.size)) / a;
+            if (given < scale * 0.75) cut += 1 else least = @min(least, given);
         }
+        if (cut > 0 and least == 1) least = scale;
 
         const owner = try gpa.alloc(u32, @as(usize, size) * size);
         errdefer gpa.free(owner);
         @memset(owner, none);
-        var self: Atlas = .{ .size = size, .rects = rects, .texels = .empty, .owner = owner, .scale = least, .left_out = left_out };
+        var self: Atlas = .{ .size = size, .rects = rects, .texels = .empty, .owner = owner, .scale = least, .cut = cut, .left_out = left_out };
         errdefer self.texels.deinit(gpa);
         try self.raster(gpa, world, world_area, map_area);
         return self;
@@ -806,29 +829,70 @@ const Atlas = struct {
         gpa.free(self.owner);
     }
 
-    /// Put each wanted square, times `scale`, in `order`, on shelves
-    /// `side` across: whether they all fit. With `leave_out`, one that does
-    /// not is left out, and the rest go on.
-    fn pack(order: []const u32, wanted: []const u32, rects: []Rect, side: u32, scale: f32, leave_out: bool) bool {
-        var x: u32 = 0;
-        var y: u32 = 0;
-        var shelf: u32 = 0;
+    /// A run of the skyline: what is packed so far, seen from above, as
+    /// spans each as high as the squares under it reach.
+    const Span = struct { x: u32, y: u32, width: u32 };
+
+    /// Put each wanted square, times `scale`, in `order`, `side` across:
+    /// each as low as it goes on the skyline of those before it, the
+    /// leftmost of its lowest places - so a large square leaves no room
+    /// beside it unused, as a shelf as tall as it would. Whether they all
+    /// fit. With `leave_out`, one that does not is left out, and the rest
+    /// go on. `skyline` has room for a span more than there are squares.
+    fn pack(order: []const u32, wanted: []const u32, rects: []Rect, side: u32, scale: f32, leave_out: bool, skyline: []Span) bool {
         for (rects) |*r| r.* = .{};
+        var count: usize = 1;
+        skyline[0] = .{ .x = 0, .y = 0, .width = side };
         for (order) |i| {
             if (wanted[i] == 0) continue;
             const s = @min(scaled(wanted[i], scale), side);
-            if (x + s > side) {
-                y += shelf;
-                x = 0;
-                shelf = 0;
+            var best_y: u32 = std.math.maxInt(u32);
+            var best_at: usize = 0;
+            for (0..count) |at| {
+                // The spans are in order across: one starting this far over
+                // has no room for it, nor any after.
+                if (skyline[at].x + s > side) break;
+                var y: u32 = 0;
+                var width: u32 = 0;
+                var k = at;
+                while (width < s) : (k += 1) {
+                    y = @max(y, skyline[k].y);
+                    width += skyline[k].width;
+                }
+                if (y + s <= side and y < best_y) {
+                    best_y = y;
+                    best_at = at;
+                }
             }
-            if (y + s > side) {
+            if (best_y == std.math.maxInt(u32)) {
                 if (leave_out) continue;
                 return false;
             }
-            rects[i] = .{ .x = x, .y = y, .size = s };
-            x += s;
-            shelf = @max(shelf, s);
+            const x = skyline[best_at].x;
+            rects[i] = .{ .x = x, .y = best_y, .size = s };
+            // The spans it lies on whole give way to one at its top; one it
+            // lies on part of keeps the rest.
+            var covered: u32 = 0;
+            var k = best_at;
+            while (k < count and covered + skyline[k].width <= s) : (k += 1) covered += skyline[k].width;
+            var made: [2]Span = undefined;
+            made[0] = .{ .x = x, .y = best_y + s, .width = s };
+            var added: usize = 1;
+            if (covered < s) {
+                const cut = s - covered;
+                made[1] = .{ .x = skyline[k].x + cut, .y = skyline[k].y, .width = skyline[k].width - cut };
+                added = 2;
+                k += 1;
+            }
+            const removed = k - best_at;
+            const tail = skyline[k..count];
+            if (added > removed) {
+                std.mem.copyBackwards(Span, skyline[best_at + added ..][0..tail.len], tail);
+            } else if (added < removed) {
+                std.mem.copyForwards(Span, skyline[best_at + added ..][0..tail.len], tail);
+            }
+            @memcpy(skyline[best_at..][0..added], made[0..added]);
+            count = count + added - removed;
         }
         return true;
     }
@@ -1776,8 +1840,48 @@ test "a small box's shadow on a floor is in the lightmap at the texels asked, an
     try testing.expect(floorAt(result, -0.2, 0) < 0.2 * floorAt(result, 1, 1));
     try testing.expect(floorAt(result, 0.25, 0) > 0.8 * floorAt(result, 1, 1));
 
-    // Held to sixteen texels across, the floor is given a quarter of them.
+    // Held to sixteen texels across, the floor - larger than that - is cut
+    // to it, and the box made smaller beside it.
     var small = try bake(testing.allocator, scene, .{ .texels_per_unit = 16, .max_size = 16, .rays = 4, .bounces = 1, .denoise = false }, &control);
     defer small.deinit(testing.allocator);
-    try testing.expect(small.density < 0.5);
+    try testing.expect(small.density < 1);
+    try testing.expectEqual(@as(u32, 1), small.cut);
+}
+
+test "a large square leaves the room beside it to smaller ones: the skyline packs what shelves could not" {
+    var wanted: [8]u32 = undefined;
+    wanted[0] = 100;
+    for (wanted[1..]) |*w| w.* = 28;
+    var order: [8]u32 = undefined;
+    for (&order, 0..) |*o, i| o.* = @intCast(i);
+    var rects: [8]Rect = undefined;
+    var skyline: [10]Atlas.Span = undefined;
+    // On shelves 128 across, the 100 makes the first one 100 tall: one of
+    // the 28s goes beside it and four under it, and two do not fit. Packed
+    // low, four go beside it and three under it.
+    try testing.expect(Atlas.pack(&order, &wanted, &rects, 128, 1, false, &skyline));
+    for (rects, 0..) |a, i| {
+        try testing.expect(a.size > 0 and a.x + a.size <= 128 and a.y + a.size <= 128);
+        for (rects[i + 1 ..]) |b| try testing.expect(a.x + a.size <= b.x or b.x + b.size <= a.x or a.y + a.size <= b.y or b.y + b.size <= a.y);
+    }
+}
+
+test "a mesh baked with twice the texels a unit is given a square twice as large" {
+    var triangles: std.ArrayList(Triangle) = .empty;
+    defer triangles.deinit(testing.allocator);
+    try quad(&triangles, .{ .{ -1, 0, 1 }, .{ 1, 0, 1 }, .{ 1, 0, -1 }, .{ -1, 0, -1 } }, .{ 0, 1, 0 }, 0, 0);
+    try quad(&triangles, .{ .{ 2, 0, 1 }, .{ 4, 0, 1 }, .{ 4, 0, -1 }, .{ 2, 0, -1 } }, .{ 0, 1, 0 }, 1, 0);
+    const scene: Scene = .{
+        .triangles = triangles.items,
+        .instances = &.{ .{ .lit = true, .least_texels = 8 }, .{ .lit = true, .least_texels = 8, .scale = 2 } },
+        .materials = &.{.{}},
+        .images = &.{},
+        .lights = &.{},
+    };
+    var control: Control = .{};
+    var result = try bake(testing.allocator, scene, .{ .texels_per_unit = 16, .rays = 1, .bounces = 0, .denoise = false }, &control);
+    defer result.deinit(testing.allocator);
+    // A place is its square less a texel round it: 31 of 32, 63 of 64.
+    const size: f32 = @floatFromInt(result.width);
+    try testing.expectApproxEqAbs((result.places[0][0] * size + 1) * 2, result.places[1][0] * size + 1, 1e-3);
 }

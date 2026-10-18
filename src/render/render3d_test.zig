@@ -1143,8 +1143,10 @@ test "a debug view tells the shader what to show, an effect turned off is off, a
 }
 
 test "the command line asks for a debug view and turns effects off" {
-    const flags = try App.parseFlags(App.Flags, &.{ "game", "--debug-view", "shadow_atlas", "--effects-off", "ssao,glow" });
+    const flags = try App.parseFlags(App.Flags, &.{ "game", "--debug-view", "shadow_atlas", "--effects-off", "ssao,glow", "--gpu-debug", "on" });
     const options = flags.apply(.{});
+    try testing.expect(options.gpu_debug);
+    try testing.expectError(error.InvalidValue, App.parseFlags(App.Flags, &.{ "game", "--gpu-debug", "maybe" }));
     try testing.expectEqual(debug3d.View.shadow_atlas, options.debug_3d.view);
     try testing.expect(!options.debug_3d.on.contains(.ssao) and !options.debug_3d.on.contains(.glow) and options.debug_3d.on.contains(.shadows));
 }

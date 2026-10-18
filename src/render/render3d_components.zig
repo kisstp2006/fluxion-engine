@@ -63,6 +63,9 @@ pub const MeshInstance3D = extern struct {
     /// How soon a dense mesh's coarser levels are drawn, times the project's
     /// `lod_threshold`: two as soon again, nought always the whole mesh.
     lod_bias: f32 = 1,
+    /// How many times the lightmap's texels a unit it is baked with: more
+    /// for a thing whose small shadows matter, less for a large plain one.
+    lightmap_scale: f32 = 1,
 
     pub const reflect_name = "MeshInstance3D";
     pub const reflect_fields = .{
@@ -73,6 +76,7 @@ pub const MeshInstance3D = extern struct {
         .skeleton = .{ attr.Group{ .name = "Skeleton" }, attr.Doc{ .text = "The entity whose Skeleton3D bends its skin; it is drawn in that entity's space" } },
         .visibility_range = .{ attr.Group{ .name = "Visibility" }, attr.Range{ .min = 0, .max = 100_000 }, attr.Unit{ .text = "m" }, attr.Doc{ .text = "How far from the camera it is drawn, to its nearest side; nought for however far" } },
         .lod_bias = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soon its coarser levels are drawn, times the project's lod_threshold; nought for the whole mesh always" } },
+        .lightmap_scale = .{ attr.Group{ .name = "Global illumination" }, attr.Range{ .min = 0.0625, .max = 16 }, attr.Doc{ .text = "How many times the lightmap's texels a unit this mesh is baked with: more for a thing whose small shadows matter, less for a large plain one" } },
     };
 };
 

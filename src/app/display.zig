@@ -92,6 +92,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
         // Only OpenGL wants the context; Direct3D takes the window handle at
         // surface time instead.
         .gl = if (wants_gl and app.window != null) app.window.?.hooks() else null,
+        .debug = options.gpu_debug,
     });
     errdefer app.device.deinit();
 

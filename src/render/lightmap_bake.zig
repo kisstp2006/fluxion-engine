@@ -105,6 +105,7 @@ pub const LightmapBake = struct {
         if (result.density < 0.99) {
             log.warn("the lightmap holds its meshes at {d:.0}% of the texels a unit asked - {d:.1} where {d:.1} was: a larger max_size, or fewer texels a unit, keeps small things' shadows", .{ result.density * 100, self.texels_per_unit * result.density, self.texels_per_unit });
         }
+        if (result.cut > 0) log.warn("{d} meshes are larger than the lightmap at the texels a unit asked, and hold fewer: a larger max_size, or the mesh cut into smaller ones, keeps their detail", .{result.cut});
         if (result.left_out > 0) log.warn("{d} meshes did not fit in the lightmap at all, and are lit by the probes: a larger max_size gives them room", .{result.left_out});
         const handle = try keep(app, self.path, try lightmaps.fromBaked(app.gpa, result, self.uuids, self.volume_uuids, self.volume_light_uuids));
         if (app.world.get(self.gi, LightmapGI)) |gi| gi.data = handle;
@@ -338,7 +339,7 @@ const Gathering = struct {
                     try self.note("{s}: its mesh has no lightmap UVs, so it is lit by the probes", .{app.nameOf(entity) orelse "A mesh"});
                 }
                 const at: u32 = @intCast(self.instances.items.len);
-                try self.instances.append(self.gpa, .{ .lit = made.uv2_texels > 0, .least_texels = made.uv2_texels });
+                try self.instances.append(self.gpa, .{ .lit = made.uv2_texels > 0, .least_texels = made.uv2_texels, .scale = instance.lightmap_scale });
                 try self.uuids.append(self.gpa, try app.ensureUuid(entity));
                 for (made.surfaces) |surface| {
                     const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
