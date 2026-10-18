@@ -165,7 +165,13 @@ pub const Frame = extern struct {
     cloud_shape: [4]f32 = @splat(0),
     /// How much of the screen's occlusion darkens the lights' own light.
     ao_light: f32 = 0,
-    ao_light_pad: [3]f32 = @splat(0),
+    /// What the surfaces show in place of their light: see
+    /// `render/debug3d.zig`. Nought for their light.
+    debug_view: f32 = 0,
+    /// The light from everywhere times this: nought where a debug view
+    /// turned it off.
+    indirect: f32 = 1,
+    ao_light_pad: f32 = 0,
 };
 
 /// What a material tells the shader, per draw, as its `Material` block says.
@@ -310,6 +316,8 @@ const engine_head =
     \\    vec4 CLOUD_SHAPE;
     \\    // How much of the screen's occlusion darkens the lights' own light.
     \\    float AO_LIGHT;
+    \\    float DEBUG_VIEW;
+    \\    float INDIRECT;
     \\}
     \\
     \\uniform Material : 1 {
@@ -919,6 +927,22 @@ const engine_tail =
     \\
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
     \\// with what it gives off, in the fog and the fog volumes.
+    \\// How much of lamp `which`'s light its shadow lets through to `p`: one
+    \\// for none, or where it does not reach.
+    \\float lampVisibility(float which, vec3 p, vec3 ng, float turn) {
+    \\    if (which < 0.0) {
+    \\        return 1.0;
+    \\    }
+    \\    int at = int(which + 0.5);
+    \\    vec4 place = LIGHT_PLACES[at];
+    \\    vec3 to = place.xyz - p;
+    \\    float d = length(to);
+    \\    if (d >= place.w || d <= 0.0) {
+    \\        return 1.0;
+    \\    }
+    \\    return lampShadow(at, p, ng, to / d, turn);
+    \\}
+    \\
     \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
     \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at) {
     \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
@@ -959,7 +983,7 @@ const engine_tail =
     \\    float occluded = screenAo(p);
     \\    light = light * mix(1.0, occluded, AO_LIGHT);
     \\    vec3 f0 = mix(vec3(0.04), albedo, m);
-    \\    vec3 around = indirect(p, n, v, gi_at);
+    \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    // What it mirrors: the reflection probes' light round it, where they
     \\    // hold it - hidden below its own horizon - and the light from
     \\    // everywhere where they do not.
@@ -972,6 +996,42 @@ const engine_tail =
     \\            float horizon = clamp(1.0 + dot(r, ng), 0.0, 1.0);
     \\            mirrored = seen.rgb * (f0 * ab.x + vec3(ab.y)) * (horizon * horizon) + mirrored * (1.0 - seen.a);
     \\        }
+    \\    }
+    \\    // A debug view: one part of the light alone, in its place.
+    \\    if (DEBUG_VIEW > 0.5) {
+    \\        int shown = int(DEBUG_VIEW + 0.5);
+    \\        if (shown == 1) {
+    \\            return light;
+    \\        }
+    \\        if (shown == 2) {
+    \\            return (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
+    \\        }
+    \\        if (shown == 3) {
+    \\            float seen = min(min(sunShadow(0, p, ng, turn), sunShadow(1, p, ng, turn)), min(sunShadow(2, p, ng, turn), sunShadow(3, p, ng, turn)));
+    \\            seen = min(seen, min(min(lampVisibility(lamps_0.x, p, ng, turn), lampVisibility(lamps_0.y, p, ng, turn)), min(lampVisibility(lamps_0.z, p, ng, turn), lampVisibility(lamps_0.w, p, ng, turn))));
+    \\            seen = min(seen, min(min(lampVisibility(lamps_1.x, p, ng, turn), lampVisibility(lamps_1.y, p, ng, turn)), min(lampVisibility(lamps_1.z, p, ng, turn), lampVisibility(lamps_1.w, p, ng, turn))));
+    \\            return vec3(seen);
+    \\        }
+    \\        if (shown == 4) {
+    \\            return n * 0.5 + vec3(0.5);
+    \\        }
+    \\        if (shown == 5) {
+    \\            return albedo;
+    \\        }
+    \\        if (shown == 6) {
+    \\            return vec3(occluded);
+    \\        }
+    \\        if (shown == 7) {
+    \\            return around;
+    \\        }
+    \\        vec3 white = vec3(1.0);
+    \\        vec3 on = sun(0, p, ng, n, v, white, 0.0, roughness, turn) * baked_sun + sun(1, p, ng, n, v, white, 0.0, roughness, turn)
+    \\            + sun(2, p, ng, n, v, white, 0.0, roughness, turn) + sun(3, p, ng, n, v, white, 0.0, roughness, turn);
+    \\        on = on + lamp(lamps_0.x, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_0.y, p, ng, n, v, white, 0.0, roughness, turn)
+    \\            + lamp(lamps_0.z, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_0.w, p, ng, n, v, white, 0.0, roughness, turn);
+    \\        on = on + lamp(lamps_1.x, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_1.y, p, ng, n, v, white, 0.0, roughness, turn)
+    \\            + lamp(lamps_1.z, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_1.w, p, ng, n, v, white, 0.0, roughness, turn);
+    \\        return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\    }
     \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
     \\    vec3 color = mix(light, albedo, FEEL.x) + emission;
@@ -1719,7 +1779,7 @@ fn checkLayout(module: *const shader.Module) void {
         .{ "SUN_DIRECTIONS", "sun_directions" },   .{ "SUN_COLORS", "sun_colors" },           .{ "AMBIENT", "ambient" },
         .{ "FOG_COLOR", "fog_color" },             .{ "FOG_HEIGHT", "fog_height" },           .{ "SCREEN", "screen" },
         .{ "TIME", "time" },                       .{ "CLOUDS", "clouds" },                   .{ "CLOUD_SHAPE", "cloud_shape" },
-        .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },         .{ "AO_LIGHT", "ao_light" },
+        .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },         .{ "AO_LIGHT", "ao_light" },         .{ "DEBUG_VIEW", "debug_view" },         .{ "INDIRECT", "indirect" },
     }) |pair| std.debug.assert(frame.offsetOf(pair[0]).? == @offsetOf(Frame, pair[1]));
     std.debug.assert(frame.size <= @sizeOf(Frame));
     const look = module.block("Material").?;

@@ -26,6 +26,7 @@ const Environment = components.Environment;
 const Sky3D = components.Sky3D;
 const RenderView = components.RenderView;
 const renderer3d = @import("renderer3d.zig");
+const debug3d = @import("debug3d.zig");
 const helpers = @import("../test_helpers.zig");
 const Assets = @import("../assets/assets.zig");
 const image = @import("fluxion_image");
@@ -1097,4 +1098,53 @@ test "still meshes of one material near each other are merged into one draw, and
     try settle(app);
     try testing.expectEqual(@as(u32, 1), app.renderer3d.batches_drawn);
     try testing.expectEqual(@as(u32, 4), app.renderer3d.merged_drawn);
+}
+
+test "a debug view tells the shader what to show, an effect turned off is off, and one light is lit alone" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    _ = try app.world.spawnWith(.{Environment{ .ssao = true }});
+    const left = try app.world.spawnWith(.{ Transform3D.at(-1, 1, 1), PointLight3D{ .range = 6 } });
+    _ = try app.world.spawnWith(.{ Transform3D.at(1, 1, 1), PointLight3D{ .range = 6 } });
+    var above: Transform3D = .at(0, 4, 0);
+    above.lookAt(.zero, .unit_z);
+    _ = try app.world.spawnWith(.{ above, SpotLight3D{ .range = 10, .shadow = true } });
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0), app.renderer3d.frame_data.debug_view);
+    try testing.expectEqual(@as(f32, 1), app.renderer3d.frame_data.indirect);
+    try testing.expect(app.renderer3d.screen_ao != null);
+    try testing.expectEqual(@as(u32, 3), app.renderer3d.lamps_kept);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.shadow_views);
+
+    app.setDebugView3D(.normals);
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 4), app.renderer3d.frame_data.debug_view);
+    try testing.expectEqual(debug3d.View.normals, app.debugView3D());
+
+    app.setEffect3D(.ssao, false);
+    app.setEffect3D(.shadows, false);
+    app.setEffect3D(.indirect_light, false);
+    _ = try app.step();
+    try testing.expect(app.renderer3d.screen_ao == null);
+    try testing.expectEqual(@as(u32, 0), app.renderer3d.shadow_views);
+    try testing.expectEqual(@as(f32, 0), app.renderer3d.frame_data.indirect);
+    try testing.expect(!app.effect3D(.ssao));
+
+    app.isolateLight3D(left);
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.lamps_kept);
+    app.isolateLight3D(.none);
+    app.setEffect3D(.shadows, true);
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 3), app.renderer3d.lamps_kept);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.shadow_views);
+}
+
+test "the command line asks for a debug view and turns effects off" {
+    const flags = try App.parseFlags(App.Flags, &.{ "game", "--debug-view", "shadow_atlas", "--effects-off", "ssao,glow" });
+    const options = flags.apply(.{});
+    try testing.expectEqual(debug3d.View.shadow_atlas, options.debug_3d.view);
+    try testing.expect(!options.debug_3d.on.contains(.ssao) and !options.debug_3d.on.contains(.glow) and options.debug_3d.on.contains(.shadows));
 }

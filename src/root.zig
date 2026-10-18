@@ -313,6 +313,8 @@ pub const drawing = @import("render/drawing.zig");
 pub const Particles2D = particles.Particles2D;
 pub const particles = @import("render/particles.zig");
 pub const particles3d = @import("render/particles3d.zig");
+/// What the 3D layer shows of itself while a game runs: see `App.setDebugView3D`.
+pub const debug3d = @import("render/debug3d.zig");
 pub const billboards = @import("render/billboards.zig");
 pub const fog_volumes = @import("render/fog_volumes.zig");
 pub const decals = @import("render/decals.zig");
@@ -648,6 +650,7 @@ test {
     _ = @import("render/csg_test.zig");
     _ = @import("render/culling.zig");
     _ = @import("render/merge3d.zig");
+    _ = @import("render/debug3d.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/lods.zig");
     _ = @import("render/lightmap_uv.zig");

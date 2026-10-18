@@ -169,6 +169,7 @@ pub fn build(b: *std.Build) void {
     };
 
     const example_step = b.step("examples", "Build every example");
+    var shadows_example: ?*std.Build.Step.Compile = null;
     // An Android program is the runtime's library, and a page's its module:
     // none of these is one.
     if (!android and !web) for (examples) |example| {
@@ -186,6 +187,7 @@ pub fn build(b: *std.Build) void {
             .root_module = exe_mod,
         });
         b.installArtifact(exe);
+        if (std.mem.eql(u8, example.name, "shadows")) shadows_example = exe;
         const install = b.addInstallArtifact(exe, .{});
         example_step.dependOn(&install.step);
         // One example alone, built and installed without the rest.
@@ -199,6 +201,46 @@ pub fn build(b: *std.Build) void {
         if (b.args) |args| run.addArgs(args);
         b.step(example.step, example.about).dependOn(&run.step);
     };
+
+    // zig build visual-test: the shadows example drawn under each kind of
+    // light on each backend this machine has, each picture held against its
+    // reference in tests/visual - a shadow gone, moved or turned over fails
+    // it, an edge a little softer does not. `-Dvisual-backends` names the
+    // backends; `-Dvisual-update` makes the references anew from what is
+    // drawn.
+    const visual_step = b.step("visual-test", "Draw the shadows example under each light on each backend here, and hold each picture to its reference in tests/visual");
+    if (shadows_example) |shadows| {
+        const host = b.graph.host;
+        const compare = b.addExecutable(.{
+            .name = "compare-pictures",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/compare_pictures.zig"),
+                .target = host,
+                .optimize = .ReleaseSafe,
+                .imports = &.{.{ .name = "fluxion_image", .module = b.dependency("fluxion_image", .{ .target = host, .optimize = .ReleaseSafe }).module("fluxion_image") }},
+            }),
+        });
+        const compare_tests = b.addTest(.{ .root_module = compare.root_module });
+        test_step.dependOn(&b.addRunArtifact(compare_tests).step);
+        const default_backends = if (target.result.os.tag == .windows) "d3d11,d3d12,gl,gles,vulkan" else "gl,gles,vulkan";
+        const backends = b.option([]const u8, "visual-backends", "The backends zig build visual-test draws with, joined by commas") orelse default_backends;
+        const update = b.option(bool, "visual-update", "Make zig build visual-test's references anew from what it draws") orelse false;
+        var names = std.mem.tokenizeScalar(u8, backends, ',');
+        while (names.next()) |backend| for ([_][]const u8{ "point", "spot", "sun", "all" }) |light| {
+            const draw = b.addRunArtifact(shadows);
+            draw.has_side_effects = true;
+            draw.setEnvironmentVariable("FLUXION_SHADOW_LIGHT", light);
+            draw.addArgs(&.{ "--backend", backend, "--width", "640", "--height", "360", "--frames", "120", "--capture" });
+            const drawn = draw.addOutputFileArg(b.fmt("{s}-{s}.png", .{ light, backend }));
+            const check = b.addRunArtifact(compare);
+            check.has_side_effects = true;
+            check.addArg(b.pathFromRoot(b.fmt("tests/visual/shadows-{s}.png", .{light})));
+            check.addFileArg(drawn);
+            check.addArg(b.fmt("shadows, {s} light, {s}", .{ light, backend }));
+            if (update) check.addArg("--update");
+            visual_step.dependOn(&check.step);
+        };
+    }
 }
 
 /// The engine's module for `target`, and the packages it is made of. The

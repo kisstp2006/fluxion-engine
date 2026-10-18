@@ -289,6 +289,38 @@ const occlusion_blur_source = vertex_part ++
     \\}
 ;
 
+/// A picture the frame drew, in place of the frame: a debug view - see
+/// `render/debug3d.zig`. `KNOBS.x` says what it holds: one a depth,
+/// nearest dark; two a single number; three the geometry pass's facings;
+/// four its distances - read from `GEOMETRY`, which is given the same
+/// picture.
+const show_source = vertex_part ++
+    \\texture2d SOURCE : 0;
+    \\
+++ geometry_part ++
+    \\fragment {
+    \\    vec4 t = sample_level(SOURCE, UV, 0.0);
+    \\    vec4 g = sample_level(GEOMETRY, UV, 0.0);
+    \\    vec3 c = vec3(t.r);
+    \\    if (KNOBS.x < 1.5) {
+    \\        c = vec3(1.0 - pow(clamp(1.0 - t.r, 0.0, 1.0), 0.25));
+    \\    }
+    \\    if (KNOBS.x > 2.5 && KNOBS.x < 3.5) {
+    \\        c = vec3(0.0);
+    \\        if (g.z > 0.0) {
+    \\            c = normalFrom(g.xy) * 0.5 + vec3(0.5);
+    \\        }
+    \\    }
+    \\    if (KNOBS.x > 3.5) {
+    \\        c = vec3(1.0);
+    \\        if (g.z > 0.0) {
+    \\            c = vec3(1.0 - exp(-g.z * 0.1));
+    \\        }
+    \\    }
+    \\    target = vec4(c, 1.0);
+    \\}
+;
+
 /// The light, with what smooth surfaces reflect of the screen added:
 /// `KNOBS.x` how far a reflection is looked for, `KNOBS.y` how strong.
 const reflect_source = vertex_part ++
@@ -829,6 +861,8 @@ pub const Post3D = struct {
     smooth: Stage = .{},
     occlusion: Stage = .{},
     occlusion_blur: Stage = .{},
+    /// A picture the frame drew, shown in its place: see `show`.
+    show_stage: Stage = .{},
     reflect: Stage = .{},
     shafts: Stage = .{},
     rays: Stage = .{},
@@ -877,6 +911,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.shafts, shafts_source, light_format, false, "3D sun's rays");
         try self.compile(gpa, &self.rays, rays_source, light_format, false, "3D light in the air");
         try self.compile(gpa, &self.rays_blur, rays_blur_source, light_format, false, "3D light in the air, smoothed");
+        try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
         return self;
     }
 
@@ -886,7 +921,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1103,6 +1138,17 @@ pub const Post3D = struct {
         try self.run(gpa);
     }
 
+    /// `picture` drawn over all of `into`, `mode` saying what it holds: a
+    /// debug view of one of the frame's pictures - see `render/debug3d.zig`.
+    pub fn show(self: *Post3D, gpa: Allocator, into: rhi.RenderTarget, width: u32, height: u32, picture: rhi.Texture, mode: f32) !void {
+        self.passes.clearRetainingCapacity();
+        try self.queueReading(gpa, self.show_stage.pipeline, into, width, height, .dont_care, &.{ picture, picture }, 0b11, .{
+            .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), material.screenFlip(self.device), 0 },
+            .knobs = .{ mode, 0, 0, 0 },
+        });
+        try self.run(gpa);
+    }
+
     /// The geometry pass's targets, at the targets' size, one sample a
     /// pixel: made the first time.
     pub fn geometryOf(self: *Post3D, targets: *Targets) !struct { color: rhi.Texture, depth: rhi.Texture } {
@@ -1302,7 +1348,7 @@ fn whiteOf(temperature: f32) [4]f32 {
 }
 
 test "every pass's shader compiles for every backend, and its numbers are laid out as the engine writes them" {
-    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, reflect_source, shafts_source, rays_source, rays_blur_source }) |source| {
+    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {

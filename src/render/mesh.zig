@@ -1476,3 +1476,13 @@ test "a primitive's mesh is made once for its numbers, and let go once it is not
     }
     try testing.expectEqual(@as(usize, 1), meshes.primitives.count());
 }
+
+test "every shape made from numbers has lightmap UVs, so a still one is baked into the lightmap" {
+    inline for (.{ Primitive.Shape.box, .plane, .sphere, .cylinder, .capsule }) |shape| {
+        var made = try (Primitive{ .shape = shape }).build(testing.allocator);
+        defer made.deinit(testing.allocator);
+        try testing.expect(made.uv2_texels > 0);
+        // Every corner somewhere on its square.
+        for (made.vertices) |v| try testing.expect(v.uv2[0] >= 0 and v.uv2[0] <= 1 and v.uv2[1] >= 0 and v.uv2[1] <= 1);
+    }
+}

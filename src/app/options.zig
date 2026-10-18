@@ -217,6 +217,10 @@ pub const Options = struct {
     /// `--capture`.
     fixed_frame_time: bool = false,
 
+    /// What the 3D layer shows of itself: a view in place of the picture,
+    /// effects turned off, one light alone. See `render/debug3d.zig`.
+    debug_3d: @import("../render/debug3d.zig").Debug = .{},
+
     /// A key that ends the game, handled after the `.input` stage. Null leaves
     /// every key to the game.
     quit_key: ?platform.Key = null,

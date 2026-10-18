@@ -19,6 +19,11 @@
 //! light's own, in its shadow's texels; `FLUXION_SHADOW_MOVE` sets the
 //! lamp moving too.
 //!
+//! While it runs, F1 steps through the 3D layer's debug views - the parts
+//! of the light, the shadows' atlas, what each surface is - F2 turns the
+//! shadows off and on, F3 lights it by each light alone in turn, and F4
+//! turns the light from everywhere off and on. See `render/debug3d.zig`.
+//!
 //! At the end it prints where on the picture the floor is beside the
 //! standing box's foot, a centimetre at a time away from it on the side its
 //! shadow falls: a tool reads the picture there to see whether the shadow
@@ -110,16 +115,18 @@ fn spawn(app: *App) !void {
     if (which == .point or which == .all) {
         lamp = try app.world.spawnWith(.{ Transform3D{ .position = point_at }, fx.PointLight3D{ .energy = 3, .range = 8, .shadow = true, .shadow_bias = bias, .shadow_normal_bias = normal_bias, .bake = .none } });
     }
+    if (which == .point or which == .all) lights[0] = lamp;
     if (which == .spot or which == .all) {
         var aim: Transform3D = .at(-1.5, 3.5, 2.5);
         aim.lookAt(.init(0.3, 0, 0), .unit_y);
         const spot = try app.world.spawnWith(.{ aim, fx.SpotLight3D{ .energy = 4, .range = 9, .angle = std.math.degreesToRadians(40.0), .shadow = true, .shadow_bias = bias, .shadow_normal_bias = normal_bias, .bake = .none } });
         if (lamp.isNone()) lamp = spot;
+        lights[1] = spot;
     }
     if (which == .sun or which == .all) {
         var sun: Transform3D = .{};
         sun.lookAt(.init(-0.5, -1, -0.35), .unit_y);
-        _ = try app.world.spawnWith(.{ sun, fx.DirectionalLight3D{ .energy = if (which == .all) 0.5 else 1.5, .shadow = true, .shadow_bias = bias, .shadow_normal_bias = normal_bias } });
+        lights[2] = try app.world.spawnWith(.{ sun, fx.DirectionalLight3D{ .energy = if (which == .all) 0.5 else 1.5, .shadow = true, .shadow_bias = bias, .shadow_normal_bias = normal_bias } });
     }
     _ = try app.world.spawnWith(.{fx.Environment{ .ambient_color = .hex(0x404850), .ambient_energy = 0.25 }});
     // From the side, as a game sees it - or with `FLUXION_SHADOW_VIEW=top`
@@ -141,6 +148,30 @@ fn spawn(app: *App) !void {
 
 /// Frames gone, for the lamp's way.
 var frames: u32 = 0;
+
+/// The lights, for lighting it by each alone.
+var lights: [3]fx.Entity = @splat(.none);
+var isolated: usize = lights.len;
+
+/// The debug keys: see the top.
+fn keys(app: *App) !void {
+    if (app.keyJustPressed(.f1)) {
+        app.setDebugView3D(app.debugView3D().next());
+        std.log.info("debug view: {t}", .{app.debugView3D()});
+    }
+    if (app.keyJustPressed(.f2)) app.setEffect3D(.shadows, !app.effect3D(.shadows));
+    if (app.keyJustPressed(.f4)) app.setEffect3D(.indirect_light, !app.effect3D(.indirect_light));
+    if (app.keyJustPressed(.f3)) {
+        // The next light there is, and after the last, all of them.
+        var next = isolated;
+        while (true) {
+            next = if (next >= lights.len) 0 else next + 1;
+            if (next >= lights.len or !lights[next].isNone()) break;
+        }
+        isolated = next;
+        app.isolateLight3D(if (next < lights.len) lights[next] else .none);
+    }
+}
 
 /// One fixed step a frame, so a capture is the same every run.
 fn move(app: *App) !void {
@@ -198,6 +229,7 @@ pub fn main(init: std.process.Init) !void {
     try app.registerComponents(.{Round});
     try app.addSystem(.startup, "spawn", spawn);
     try app.addSystem(.update, "move", move);
+    try app.addSystem(.update, "keys", keys);
     app.run() catch |err| {
         if (app.schedule.failed) |failure| try out.print("{f}\n", .{failure});
         try out.flush();

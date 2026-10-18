@@ -78,6 +78,7 @@ const mesh = @import("mesh.zig");
 const post3d = @import("post3d.zig");
 const culling = @import("culling.zig");
 const merge3d = @import("merge3d.zig");
+const debug3d = @import("debug3d.zig");
 const reflection_probes = @import("reflection_probes.zig");
 const probe_volumes = @import("probe_volumes.zig");
 const screenFlip = @import("material.zig").screenFlip;
@@ -645,6 +646,9 @@ pub const Renderer3D = struct {
     /// unless `culling_override` says otherwise.
     culling: culling.Settings = .{},
     culling_override: ?culling.Settings = null,
+    /// What is shown in place of the picture, which effects are off, and
+    /// which light alone is drawn: see `render/debug3d.zig`.
+    debug: debug3d.Debug = .{},
     /// The meshes that stand still, in their tree; those that moved this
     /// frame, and what a search of the tree found.
     statics: culling.Still = .{},
@@ -994,7 +998,8 @@ pub const Renderer3D = struct {
             return;
         };
         const post = &self.post.?;
-        const environment = environmentIn(app, self.worlds);
+        var environment = environmentIn(app, self.worlds);
+        if (environment) |*held| self.debugEffects(held);
         var background = clear;
         if (environment) |held| if (clear != null and held.background == .color) {
             background = held.background_color;
@@ -1025,7 +1030,7 @@ pub const Renderer3D = struct {
             first.color = .{ now.light[0], now.light[1], now.light[2], 1 };
             if (first.shadow) |*shadow| shadow.toward = now.toward;
         };
-        if (lighting.shadows) try self.planShadows(gpa, view, rendering) else {
+        if (lighting.shadows and self.debug.has(.shadows)) try self.planShadows(gpa, view, rendering) else {
             self.plan.views.clearRetainingCapacity();
             self.plan.block = .none();
         }
@@ -1219,6 +1224,17 @@ pub const Renderer3D = struct {
             return;
         }
         try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null);
+        // A debug view of one of the frame's pictures, over it: where this
+        // frame drew that picture.
+        if (self.debug.view.picture()) |picture| {
+            const shown: ?rhi.Texture = switch (picture) {
+                .shadow_atlas => if (self.shadow_views > 0) self.atlas else null,
+                .raw_occlusion => if (self.screen_ao != null) targets.occlusion[0] else null,
+                .smoothed_occlusion => if (self.screen_ao != null) targets.occlusion[1] else null,
+                .geometry_normals, .geometry_depth => if (self.geometry_drawn) targets.geometry else null,
+            };
+            if (shown) |texture| try post.show(gpa, into, width, height, texture, picture.mode());
+        }
         // What goes over it with a depth test reads its depth: where it is
         // one sample a pixel, and as large as the picture.
         self.last_depth = if (samples == 1 and drawn_width == width and drawn_height == height) targets.depth else null;
@@ -1463,6 +1479,8 @@ pub const Renderer3D = struct {
                 frame.ambient = .{ from_sky[0], from_sky[1], from_sky[2], 1 };
             }
         }
+        frame.debug_view = self.debug.view.inShader();
+        frame.indirect = if (self.debug.has(.indirect_light)) 1 else 0;
         try self.device.updateBuffer(self.frame, 0, std.mem.asBytes(&frame));
         self.frame_data = frame;
         try self.device.updateBuffer(self.shadows, 0, std.mem.asBytes(&self.plan.block));
@@ -1553,6 +1571,7 @@ pub const Renderer3D = struct {
                     // Baked whole: its light is in the lightmap.
                     if (light.bake == .all and self.baked != null) continue;
                     if (!self.worlds.admits(app, entity)) continue;
+                    if (!self.lightShown(entity)) continue;
                     const placed = placedLight(app, entity) orelse continue;
                     var lamp = lampOf(placed.position, light.color, light.energy, light.range, light.attenuation, light.falloff);
                     lamp.specular = @max(light.specular, 0);
@@ -1579,6 +1598,7 @@ pub const Renderer3D = struct {
                 for (chunk.slice(SpotLight3D), chunk.entities) |light, entity| {
                     if (light.bake == .all and self.baked != null) continue;
                     if (!self.worlds.admits(app, entity)) continue;
+                    if (!self.lightShown(entity)) continue;
                     const placed = placedLight(app, entity) orelse continue;
                     var lamp = lampOf(placed.position, light.color, light.energy, light.range, light.attenuation, light.falloff);
                     lamp.specular = @max(light.specular, 0);
@@ -1639,6 +1659,28 @@ pub const Renderer3D = struct {
         var out: [2][4]f32 = @splat(@splat(-1));
         for (which[0..count], 0..) |at, slot| out[slot / 4][slot % 4] = @floatFromInt(at);
         return out;
+    }
+
+    /// The environment with the effects `debug` turned off, off.
+    fn debugEffects(self: *const Renderer3D, environment: *Environment) void {
+        const on = self.debug;
+        if (!on.has(.ssao)) environment.ssao = false;
+        if (!on.has(.ssr)) environment.ssr = false;
+        if (!on.has(.glow)) environment.glow = false;
+        if (!on.has(.fog)) environment.fog = false;
+        if (!on.has(.tonemap)) environment.tonemap = .linear;
+        if (!on.has(.sun_effects)) {
+            environment.sun_shafts = false;
+            environment.god_rays = false;
+            environment.lens_flare = false;
+        }
+        if (!on.has(.indirect_light)) environment.ambient_energy = 0;
+    }
+
+    /// Whether `entity`'s light is drawn: every light's, unless `debug`
+    /// isolates one.
+    fn lightShown(self: *const Renderer3D, entity: ecs.Entity) bool {
+        return self.debug.light == 0 or entity.toInt() == self.debug.light;
     }
 
     /// What every surface of every mesh the camera sees is drawn as,
@@ -2226,6 +2268,7 @@ pub const Renderer3D = struct {
                 if (self.suns.items.len == shader3d.most_suns) return;
                 if (light.bake == .all and self.baked != null) continue;
                 if (!self.worlds.admits(app, entity)) continue;
+                if (!self.lightShown(entity)) continue;
                 const placed = placedLight(app, entity) orelse continue;
                 const toward = placed.back().tryNorm() orelse continue;
                 const c = linear(light.color);

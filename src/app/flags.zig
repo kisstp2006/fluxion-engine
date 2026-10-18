@@ -9,6 +9,8 @@ const Options = @import("options.zig").Options;
 const Backend = @import("options.zig").Backend;
 const WindowMode = @import("../platform/window.zig").Mode;
 const VsyncMode = @import("../platform/window.zig").VsyncMode;
+const debug3d = @import("../render/debug3d.zig");
+const log = std.log.scoped(.fluxion_engine);
 
 /// The command-line flags the engine understands, read with `parseFlags` and
 /// laid over a game's `Options` with `apply`. A flag that was not given
@@ -47,6 +49,13 @@ pub const Flags = struct {
     /// `--root ../my-game`: the project's root, which `res://` paths are
     /// from.
     root: ?[]const u8 = null,
+    /// `--debug-view shadow_atlas`: what the 3D layer shows in place of the
+    /// picture. See `render/debug3d.zig`.
+    debug_view: ?debug3d.View = null,
+    /// `--effects-off ssao,glow`: the 3D effects turned off - `shadows`,
+    /// `ssao`, `ssr`, `glow`, `fog`, `tonemap`, `sun_effects`,
+    /// `indirect_light`.
+    effects_off: ?[]const u8 = null,
 
     /// How long a capture runs when `--frames` does not say: two seconds.
     pub const capture_frames = 120;
@@ -72,6 +81,11 @@ pub const Flags = struct {
         if (self.root) |root| out.root = root;
         if (self.stats) |path| out.stats = path;
         if (self.vsync) |mode| out.vsync_mode = mode;
+        if (self.debug_view) |view| out.debug_3d.view = view;
+        if (self.effects_off) |list| out.debug_3d.on = debug3d.parseOff(list) catch blk: {
+            log.warn("--effects-off: \"{s}\" names an effect there is none of; the effects are: shadows, ssao, ssr, glow, fog, tonemap, sun_effects, indirect_light", .{list});
+            break :blk .initFull();
+        };
         if (self.capture != null) {
             out.frames = out.frames orelse capture_frames;
             out.fixed_frame_time = true;

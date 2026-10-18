@@ -124,6 +124,7 @@ const drawn_corners = @import("render/drawn_corners.zig");
 const drawing = @import("render/drawing.zig");
 const particle_emitters = @import("render/particles.zig");
 const particles_3d = @import("render/particles3d.zig");
+const debug3d = @import("render/debug3d.zig");
 const lights = @import("render/lights.zig");
 const shading = @import("render/shaders.zig");
 const view_textures = @import("render/view_textures.zig");
@@ -982,6 +983,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
     errdefer self.sprites.deinit(gpa);
     self.renderer3d = try .init(gpa, &self.device);
     errdefer self.renderer3d.deinit(gpa);
+    self.renderer3d.debug = options.debug_3d;
     self.screen_texture = try .init(gpa, &self.device);
     errdefer self.screen_texture.deinit();
     self.sprites.texts = &self.texts;
@@ -4102,6 +4104,36 @@ pub fn shadowAtlasSize(self: *const App) Project.Rendering.ShadowAtlasSize {
     return self.renderingNow().shadow_atlas_size;
 }
 
+/// What the 3D layer shows in place of the picture, from the next frame:
+/// one part of the light, what a surface is, or one of the pictures a frame
+/// draws on the way - `none` for the picture. See `render/debug3d.zig`.
+pub fn setDebugView3D(self: *App, view: debug3d.View) void {
+    self.renderer3d.debug.view = view;
+}
+
+/// What the 3D layer shows in place of the picture.
+pub fn debugView3D(self: *const App) debug3d.View {
+    return self.renderer3d.debug.view;
+}
+
+/// Turn one of the 3D layer's effects off, or on again, from the next
+/// frame - the lights' shadows, an environment's effects, the light from
+/// everywhere - to see what it does to the picture. Not saved.
+pub fn setEffect3D(self: *App, effect: debug3d.Effect, on: bool) void {
+    self.renderer3d.debug.on.setPresent(effect, on);
+}
+
+/// Whether one of the 3D layer's effects is on.
+pub fn effect3D(self: *const App, effect: debug3d.Effect) bool {
+    return self.renderer3d.debug.on.contains(effect);
+}
+
+/// Draw `light`'s light alone - a point, spot or directional light's
+/// entity - and no other's, from the next frame; `.none` for all of them.
+pub fn isolateLight3D(self: *App, light: ecs.Entity) void {
+    self.renderer3d.debug.light = if (light.isNone()) 0 else light.toInt();
+}
+
 /// How a shadow's edge is smoothed, from the next frame, in place of the
 /// project's `shadow_filter`: `hard` reads the shadows once a pixel, the
 /// soft ones more often.
@@ -6882,6 +6914,11 @@ pub const reflect_methods = .{
     .setShadowAtlasSize = .{attr.Params{ .names = &.{"size"} }},
     .shadowAtlasSize = .{},
     .setShadowFilter = .{attr.Params{ .names = &.{"filter"} }},
+    .setDebugView3D = .{attr.Params{ .names = &.{"view"} }},
+    .debugView3D = .{},
+    .setEffect3D = .{attr.Params{ .names = &.{ "effect", "on" } }},
+    .effect3D = .{attr.Params{ .names = &.{"effect"} }},
+    .isolateLight3D = .{attr.Params{ .names = &.{"light"} }},
     .shadowFilter = .{},
     .setReflectionProbeSize = .{attr.Params{ .names = &.{"size"} }},
     .reflectionProbeSize = .{},
