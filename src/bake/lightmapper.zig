@@ -187,6 +187,13 @@ pub const Result = struct {
     /// Each instance's place in the picture: its lightmap UVs times `x`
     /// and `y`, moved by `z` and `w`. Nought for one not in it.
     places: [][4]f32,
+    /// How much of `Settings.texels_per_unit` the instance given least of
+    /// it was given: one where all of them fit at it, less where the
+    /// picture, at its `max_size`, held them only smaller - and a shadow
+    /// narrower than a texel then is lost. And how many with lightmap UVs did not fit
+    /// at all, and have no place.
+    density: f32 = 1,
+    left_out: u32 = 0,
     probes: Probes,
     /// The scene's probe volumes, in its order.
     volumes: []Volume = &.{},
@@ -365,7 +372,7 @@ pub fn bake(gpa: Allocator, scene: Scene, settings: Settings, control: *Control)
             (@as(f32, @floatFromInt(rect.y)) + 0.5) / size,
         };
     }
-    return .{ .width = atlas.size, .height = atlas.size, .pixels = pixels, .places = places, .probes = probes, .volumes = volumes };
+    return .{ .width = atlas.size, .height = atlas.size, .pixels = pixels, .places = places, .probes = probes, .volumes = volumes, .density = atlas.scale, .left_out = atlas.left_out };
 }
 
 // -------------------------------------------------------------------------
@@ -699,6 +706,10 @@ const Atlas = struct {
     size: u32,
     rects: []Rect,
     texels: std.ArrayList(Texel),
+    /// The least of what each square was given of what it wanted: see
+    /// `Result.density`.
+    scale: f32 = 1,
+    left_out: u32 = 0,
     /// Each pixel's texel, or none.
     owner: []u32,
 
@@ -726,12 +737,17 @@ const Atlas = struct {
         errdefer gpa.free(rects);
         const wanted = try gpa.alloc(u32, count);
         defer gpa.free(wanted);
-        for (scene.instances, wanted, world_area, map_area) |instance, *w, wa, ma| {
+        // And what each asked for before the picture's size held it in.
+        const asked = try gpa.alloc(f32, count);
+        defer gpa.free(asked);
+        for (scene.instances, wanted, asked, world_area, map_area) |instance, *w, *a, wa, ma| {
             if (!instance.lit or ma <= 0 or wa <= 0) {
                 w.* = 0;
+                a.* = 0;
                 continue;
             }
             const across = settings.texels_per_unit * @as(f32, @floatCast(@sqrt(wa / ma)));
+            a.* = @max(@ceil(across), @as(f32, @floatFromInt(@max(instance.least_texels, 8))));
             w.* = std.math.clamp(@as(u32, @intFromFloat(@ceil(across))), @max(instance.least_texels, 8), settings.max_size);
         }
 
@@ -751,6 +767,7 @@ const Atlas = struct {
         const max_size = @max(settings.max_size, 16);
         var scale: f32 = 1;
         var size: u32 = 0;
+        var left_out: u32 = 0;
         for (0..40) |_| {
             var side: u32 = @min(256, max_size);
             while (side < max_size and !pack(order, wanted, rects, side, scale, false)) side = @min(side * 2, max_size);
@@ -762,12 +779,22 @@ const Atlas = struct {
         } else {
             size = max_size;
             _ = pack(order, wanted, rects, size, scale, true);
+            for (wanted, rects) |w, r| {
+                if (w > 0 and r.size == 0) left_out += 1;
+            }
+        }
+        // What the most shrunk of them was given of what it wanted: a
+        // square larger than the picture is cut to it, past `scale`.
+        var least: f32 = 1;
+        for (asked, rects) |a, r| {
+            if (a == 0 or r.size == 0) continue;
+            least = @min(least, @as(f32, @floatFromInt(r.size)) / a);
         }
 
         const owner = try gpa.alloc(u32, @as(usize, size) * size);
         errdefer gpa.free(owner);
         @memset(owner, none);
-        var self: Atlas = .{ .size = size, .rects = rects, .texels = .empty, .owner = owner };
+        var self: Atlas = .{ .size = size, .rects = rects, .texels = .empty, .owner = owner, .scale = least, .left_out = left_out };
         errdefer self.texels.deinit(gpa);
         try self.raster(gpa, world, world_area, map_area);
         return self;
@@ -1706,4 +1733,51 @@ test "bilinear lightmap sampling at UV endpoints never blends a neighbouring dar
             try testing.expectApproxEqAbs(@as(f32, if (instance == 0) 1 else 0), sampled, 0.001);
         }
     }
+}
+
+test "a small box's shadow on a floor is in the lightmap at the texels asked, and one too small for them says how much coarser it baked" {
+    var triangles: std.ArrayList(Triangle) = .empty;
+    defer triangles.deinit(testing.allocator);
+    // A floor four across, and a box twenty centimetres across on it.
+    try quad(&triangles, .{ .{ -2, 0, 2 }, .{ 2, 0, 2 }, .{ 2, 0, -2 }, .{ -2, 0, -2 } }, .{ 0, 1, 0 }, 0, 0);
+    const h: f32 = 0.1;
+    try quad(&triangles, .{ .{ -h, 2 * h, h }, .{ h, 2 * h, h }, .{ h, 2 * h, -h }, .{ -h, 2 * h, -h } }, .{ 0, 1, 0 }, 1, 0);
+    try quad(&triangles, .{ .{ -h, 0, h }, .{ h, 0, h }, .{ h, 2 * h, h }, .{ -h, 2 * h, h } }, .{ 0, 0, 1 }, 1, 0);
+    try quad(&triangles, .{ .{ h, 0, -h }, .{ -h, 0, -h }, .{ -h, 2 * h, -h }, .{ h, 2 * h, -h } }, .{ 0, 0, -1 }, 1, 0);
+    try quad(&triangles, .{ .{ h, 0, h }, .{ h, 0, -h }, .{ h, 2 * h, -h }, .{ h, 2 * h, h } }, .{ 1, 0, 0 }, 1, 0);
+    try quad(&triangles, .{ .{ -h, 0, -h }, .{ -h, 0, h }, .{ -h, 2 * h, h }, .{ -h, 2 * h, -h } }, .{ -1, 0, 0 }, 1, 0);
+    const scene: Scene = .{
+        .triangles = triangles.items,
+        .instances = &.{ .{ .lit = true, .least_texels = 8 }, .{ .lit = true, .least_texels = 8 } },
+        .materials = &.{.{ .albedo = .{ 0.5, 0.5, 0.5 } }},
+        .images = &.{},
+        // The sun half way up the sky to +x: the box's shadow falls as
+        // long as it is high, toward -x.
+        .lights = &.{.{ .kind = .sun, .direction = .{ 0.7071, 0.7071, 0 }, .color = .{ 1, 1, 1 }, .direct = true }},
+    };
+    var control: Control = .{};
+    var result = try bake(testing.allocator, scene, .{ .texels_per_unit = 16, .rays = 8, .bounces = 1, .denoise = false }, &control);
+    defer result.deinit(testing.allocator);
+    try testing.expectEqual(@as(f32, 1), result.density);
+    try testing.expectEqual(@as(u32, 0), result.left_out);
+    // The floor in the box's shadow, beside it away from the sun: dark. On
+    // its sunny side, and a metre off: the sun's light.
+    const floorAt = struct {
+        fn f(r: Result, x: f32, z: f32) f32 {
+            const place = r.places[0];
+            const size: f32 = @floatFromInt(r.width);
+            const u = (x + 2) / 4;
+            const v = (2 - z) / 4;
+            const px: usize = @intFromFloat((u * place[0] + place[2]) * size);
+            const py: usize = @intFromFloat((v * place[1] + place[3]) * size);
+            return r.pixels[py * r.width + px][0];
+        }
+    }.f;
+    try testing.expect(floorAt(result, -0.2, 0) < 0.2 * floorAt(result, 1, 1));
+    try testing.expect(floorAt(result, 0.25, 0) > 0.8 * floorAt(result, 1, 1));
+
+    // Held to sixteen texels across, the floor is given a quarter of them.
+    var small = try bake(testing.allocator, scene, .{ .texels_per_unit = 16, .max_size = 16, .rays = 4, .bounces = 1, .denoise = false }, &control);
+    defer small.deinit(testing.allocator);
+    try testing.expect(small.density < 0.5);
 }

@@ -24,6 +24,7 @@
 //! probes; `notes` says which.
 
 const std = @import("std");
+const log = std.log.scoped(.fluxion_engine);
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
@@ -75,6 +76,8 @@ pub const LightmapBake = struct {
     /// What was left out of the lightmap, or lit otherwise, and why: a line
     /// each.
     notes: std.ArrayList([]u8) = .empty,
+    /// The texels a unit it was asked to bake at.
+    texels_per_unit: f32 = 0,
 
     pub fn progress(self: *const LightmapBake) Progress {
         return self.job.progress();
@@ -97,6 +100,12 @@ pub const LightmapBake = struct {
         defer self.destroy();
         var result = try self.job.finish();
         defer result.deinit(self.gpa);
+        // Said where it was not baked as asked: a shadow smaller than a
+        // texel of what was baked is lost in it.
+        if (result.density < 0.99) {
+            log.warn("the lightmap holds its meshes at {d:.0}% of the texels a unit asked - {d:.1} where {d:.1} was: a larger max_size, or fewer texels a unit, keeps small things' shadows", .{ result.density * 100, self.texels_per_unit * result.density, self.texels_per_unit });
+        }
+        if (result.left_out > 0) log.warn("{d} meshes did not fit in the lightmap at all, and are lit by the probes: a larger max_size gives them room", .{result.left_out});
         const handle = try keep(app, self.path, try lightmaps.fromBaked(app.gpa, result, self.uuids, self.volume_uuids, self.volume_light_uuids));
         if (app.world.get(self.gi, LightmapGI)) |gi| gi.data = handle;
         return handle;
@@ -237,6 +246,7 @@ pub fn start(app: *App, gi: ecs.Entity, path: []const u8) !*LightmapBake {
         .volume_light_uuids = volume_light_uuids,
         .gi = gi,
         .path = owned_path,
+        .texels_per_unit = settings.texels_per_unit,
         .notes = gathering.notes,
     };
     gathering.notes = .empty;

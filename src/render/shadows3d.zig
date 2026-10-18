@@ -173,6 +173,11 @@ pub const View = struct {
     /// For a sun's, the way its light goes: what casts a shadow that falls
     /// nowhere the camera sees is left out of it.
     shine: ?Vec3 = null,
+    /// Whether the camera sees anything through it. A point light's face
+    /// that looks where the camera does not is kept - the shader picks a
+    /// face by the way alone - but at the smallest tile, and nothing is
+    /// cast into it: no pixel on the picture reads it.
+    seen: bool = true,
 };
 
 /// Square tiles of sizes that are powers of two, taken and given back: a
@@ -301,18 +306,23 @@ pub const Cache = struct {
     /// had, where they are near that size, or new ones - smaller where there
     /// is no room, once what no view of this plan uses is given up.
     pub fn tilesFor(self: *Cache, gpa: Allocator, light: u64, count: u32, size: u32, out: []Tile) Allocator.Error!bool {
+        var sizes: [6]u32 = @splat(size);
+        return self.tilesSized(gpa, light, sizes[0..count], out);
+    }
+
+    /// `tilesFor`, each view about a size of its own: `sizes[face]`. Where
+    /// there is no room, every one is halved together.
+    pub fn tilesSized(self: *Cache, gpa: Allocator, light: u64, sizes: []const u32, out: []Tile) Allocator.Error!bool {
+        const count = sizes.len;
         const views = out[0..count];
         kept: {
-            var held_size: u32 = 0;
-            for (0..count) |face| {
+            for (sizes, 0..) |size, face| {
                 const entry = self.entries.getPtr(.{ .light = light, .face = @intCast(face) }) orelse break :kept;
-                if (face > 0 and entry.tile.size != held_size) break :kept;
-                held_size = entry.tile.size;
+                // Within twice or half what it wants, it keeps what it has -
+                // and whatever it wants, once a frame has sized it.
+                const held = entry.tile.size;
+                if (entry.sized != self.frame and (held * 2 < size or held > size * 2)) break :kept;
             }
-            // Within twice or half what it wants, it keeps what it has - and
-            // whatever it wants, once a frame has sized it.
-            const first = self.entries.getPtr(.{ .light = light, .face = 0 }).?;
-            if (first.sized != self.frame and (held_size * 2 < size or held_size > size * 2)) break :kept;
             for (views, 0..) |*tile, face| {
                 const entry = self.entries.getPtr(.{ .light = light, .face = @intCast(face) }).?;
                 entry.used = self.draw;
@@ -320,18 +330,26 @@ pub const Cache = struct {
             }
             return true;
         }
-        try self.forget(gpa, light, count);
-        var want = size;
-        while (want >= self.tiles.unit) {
-            if (try self.tiles.takeMany(gpa, want, views)) {
+        try self.forget(gpa, light, @intCast(count));
+        var shrink: u5 = 0;
+        while (true) {
+            var smallest: u32 = std.math.maxInt(u32);
+            for (sizes) |size| smallest = @min(smallest, size >> shrink);
+            if (smallest < self.tiles.unit and shrink > 0) return false;
+            var taken: usize = 0;
+            for (views, sizes) |*tile, size| {
+                tile.* = (try self.tiles.take(gpa, @max(size >> shrink, self.tiles.unit))) orelse break;
+                taken += 1;
+            }
+            if (taken == count) {
                 for (views, 0..) |tile, face| {
                     try self.entries.put(gpa, .{ .light = light, .face = @intCast(face) }, .{ .tile = tile, .used = self.draw, .sized = self.frame });
                 }
                 return true;
             }
-            if (!try self.giveUpOldest(gpa)) want /= 2;
+            for (views[0..taken]) |tile| try self.tiles.give(gpa, tile);
+            if (!try self.giveUpOldest(gpa)) shrink += 1;
         }
-        return false;
     }
 
     /// The tiles of `light`'s first `count` views - and any after - given back.
@@ -422,23 +440,81 @@ pub fn plan(gpa: Allocator, out: *Plan, cache: *Cache, camera: View3D, suns: []c
         block.sun_softness[sun.index] = .{ sun.settings.blur * options.filter.radius(), sun.settings.size, reach * 0.9, reach };
     }
 
+    // What the camera sees, as a matrix: a lamp's view that meets none of
+    // it lights nothing on the picture.
+    const sight = camera.matrix(.gl);
     for (lamps) |lamp| {
         const faces: u32 = if (lamp.spot == null) 6 else 1;
         const first = out.views.items.len;
         if (first + faces > most_views) break;
-        const base = if (lamp.spot == null) options.atlas / 16 else options.atlas / 8;
-        const wanted = lampTile(base, lamp.range, lamp.distance);
-        // Every face of a point light is one size.
-        if (!try cache.tilesFor(gpa, lamp.light, faces, wanted, &tiles)) continue;
+        // A face of a point light covers a quarter of a spot's widest cone:
+        // both are given as many texels across - an eighth of the atlas,
+        // for a lamp lighting what is near the camera - as only the faces
+        // the camera looks through take room.
+        const wanted = lampTile(options.atlas / 8, lamp.range, lamp.distance);
+        var sizes: [6]u32 = @splat(wanted);
+        var looked: [6]bool = @splat(true);
+        if (lamp.spot) |spot| {
+            if (!meets(sight, perspectiveOf(lamp, spot.aim, widened(std.math.clamp(spot.angle, 0.001, std.math.degreesToRadians(89.9)), cache.tiles.unit)))) continue;
+        } else {
+            var any = false;
+            for (&looked, &sizes, 0..) |*sees, *tile_size, face| {
+                sees.* = meets(sight, perspectiveOf(lamp, face_ways[face], widened(std.math.pi / 4.0, cache.tiles.unit)));
+                if (!sees.*) tile_size.* = cache.tiles.unit;
+                any = any or sees.*;
+            }
+            if (!any) continue;
+        }
+        if (!try cache.tilesSized(gpa, lamp.light, sizes[0..faces], &tiles)) continue;
         if (lamp.spot) |spot| {
             try addSpot(gpa, out, lamp, spot.aim, spot.angle, tiles[0], options);
         } else for (0..faces) |face| {
             try addFace(gpa, out, lamp, @intCast(face), tiles[face], options);
+            out.views.items[out.views.items.len - 1].seen = looked[face];
         }
         for (out.views.items[first..], 0..) |*made, face| made.key = .{ .light = lamp.light, .face = @intCast(face) };
         block.lamps[lamp.index] = .{ @floatFromInt(first), @floatFromInt(faces), lamp.settings.bias, lamp.settings.normal_bias };
         block.lamp_softness[lamp.index] = .{ lamp.settings.blur * options.filter.radius(), lamp.settings.size, 0, 0 };
     }
+}
+
+/// A lamp's view `way` from it, `half_angle` to each side, in OpenGL's
+/// clip space: what `meets` is asked of.
+fn perspectiveOf(lamp: Lamp, way: Vec3, half_angle: f32) Mat4 {
+    const look = math.proj.lookTowards(lamp.place, way, upFor(way), .right);
+    const near = nearOf(lamp.range);
+    const lens: Lens = .{ .fov = 2 * half_angle, .near = near, .far = @max(lamp.range, near + 0.01) };
+    return lens.matrix(.gl).mul(look);
+}
+
+/// Whether the two views `a` and `b` - each a view and projection in
+/// OpenGL's clip space - see any of the same place: no side of either has
+/// every corner of the other outside it. It may say they meet where they
+/// only come close, never that they do not where they do.
+pub fn meets(a: Mat4, b: Mat4) bool {
+    return !apart(a, b) and !apart(b, a);
+}
+
+/// Whether some side of view `of` has every corner of view `other` outside.
+fn apart(of: Mat4, other: Mat4) bool {
+    const back = other.inverse() orelse return false;
+    var corners: [8]Vec3 = undefined;
+    for (&corners, 0..) |*corner, at| {
+        const ndc: Vec3 = .init(if (at & 1 == 0) -1 else 1, if (at & 2 == 0) -1 else 1, if (at & 4 == 0) -1 else 1);
+        corner.* = back.project(ndc) orelse return false;
+    }
+    const sides: math.Frustum = .fromViewProjection(of, .gl);
+    for (sides.planes) |side| {
+        var outside = true;
+        for (corners) |corner| {
+            if (side.distance(corner) >= 0) {
+                outside = false;
+                break;
+            }
+        }
+        if (outside) return true;
+    }
+    return false;
 }
 
 /// How large a lamp's tile is: `base` for one whose light reaches the
@@ -726,7 +802,14 @@ test "a point light's six faces each see the side the shader picks for them" {
         const uv = seen(&out.block, face, p);
         try testing.expect(inside(&out.block, face, uv));
         try testing.expect(uv.z > 0 and uv.z < 1);
-        try testing.expectEqual(out.views.items[0].tile.size, out.views.items[face].tile.size);
+        // The faces the camera looks through are one size; the rest the
+        // smallest there is.
+        const view = out.views.items[face];
+        var looked: u32 = 0;
+        for (out.views.items) |other| if (other.seen) {
+            looked = other.tile.size;
+        };
+        try testing.expectEqual(if (view.seen) looked else cache.tiles.unit, view.tile.size);
     }
 }
 
@@ -770,10 +853,47 @@ test "a point light that does not fit at its size gets six smaller faces" {
     lamps[63] = .{ .index = 63, .light = 63, .place = .zero, .range = 5, .settings = .{}, .distance = 0 };
     var cache: Cache = try .init(testing.allocator, 1024);
     defer cache.deinit(testing.allocator);
-    try plan(testing.allocator, &out, &cache, .{}, &.{}, &lamps, .{ .atlas = 1024, .filter = .soft_low, .clip = .d3d, .bottom_left = false });
+    // Seen from in front, every face and spot light looks where it does.
+    const camera: View3D = .{ .position = .init(0, 0, 5) };
+    try plan(testing.allocator, &out, &cache, camera, &.{}, &lamps, .{ .atlas = 1024, .filter = .soft_low, .clip = .d3d, .bottom_left = false });
     try testing.expectEqual(@as(usize, 63 + 6), out.views.items.len);
     try testing.expectEqual(@as(f32, 63), out.block.lamps[63][0]);
     const face = out.views.items[63].tile.size;
     try testing.expect(face < 64);
     for (out.views.items[63..]) |view| try testing.expectEqual(face, view.tile.size);
+}
+
+test "two views meet where they see the same place, and not where one looks away from the other" {
+    const lens = math.perspective(.{ .fov_y = 1.2, .aspect = 1.5, .near = 0.1, .far = 50, .clip = .gl });
+    const ahead = lens.mul(math.lookAt(.zero, .init(0, 0, -1), .unit_y, .right));
+    const behind = lens.mul(math.lookAt(.init(0, 0, 5), .init(0, 0, 10), .unit_y, .right));
+    const across = lens.mul(math.lookAt(.init(10, 0, -10), .init(0, 0, -10), .unit_y, .right));
+    try testing.expect(meets(ahead, ahead));
+    try testing.expect(!meets(ahead, behind));
+    try testing.expect(meets(ahead, across));
+}
+
+test "a point light's faces the camera does not look through keep the smallest tile, and the rest the larger" {
+    var out: Plan = .{};
+    defer out.deinit(testing.allocator);
+    var cache: Cache = try .init(testing.allocator, 4096);
+    defer cache.deinit(testing.allocator);
+    // The camera stands four in front of the light and looks away from it,
+    // along +z: the light's +z face looks where it does; its -z face, the
+    // other way, nowhere it does.
+    var camera: View3D = .{ .position = .init(0, 0, 4), .fov = 1.0, .width = 16, .height = 9 };
+    camera.rotation = math.Quat.fromAxisAngle(.init(0, 1, 0), std.math.pi);
+    const lamp: Lamp = .{ .index = 0, .light = 5, .place = .zero, .range = 6, .settings = .{}, .distance = 4 };
+    try plan(testing.allocator, &out, &cache, camera, &.{}, &.{lamp}, .{ .atlas = 4096, .filter = .soft_medium, .clip = .gl, .bottom_left = false });
+    try testing.expectEqual(@as(usize, 6), out.views.items.len);
+    try testing.expect(out.views.items[4].seen);
+    try testing.expectEqual(@as(u32, 512), out.views.items[4].tile.size);
+    try testing.expect(!out.views.items[5].seen);
+    try testing.expectEqual(cache.tiles.unit, out.views.items[5].tile.size);
+    // A lamp whose every face looks away from the camera casts nothing.
+    out.views.clearRetainingCapacity();
+    const behind: Lamp = .{ .index = 1, .light = 6, .place = .init(0, 0, -3), .range = 2, .settings = .{}, .distance = 7 };
+    try plan(testing.allocator, &out, &cache, camera, &.{}, &.{behind}, .{ .atlas = 4096, .filter = .soft_medium, .clip = .gl, .bottom_left = false });
+    try testing.expectEqual(@as(usize, 0), out.views.items.len);
+    try testing.expectEqual(@as(f32, -1), out.block.lamps[1][0]);
 }

@@ -1773,6 +1773,7 @@ pub const Renderer3D = struct {
     /// far as its lamp reaches - and, for a sun's, with its shadow falling
     /// somewhere the camera sees.
     fn takes(self: *const Renderer3D, shadow_view: shadows3d.View, box: math.Aabb) bool {
+        if (!shadow_view.seen) return false;
         if (shadow_view.reach) |reach| if (!reach.intersectsAabb(box)) return false;
         if (shadow_view.frustum.testAabb(box) == .outside) return false;
         if (shadow_view.shine) |shine| if (culling.shadowMisses(self.seen_frustum, box, shine)) return false;
@@ -2293,6 +2294,8 @@ pub const Renderer3D = struct {
         self.shadow_lamps.clearRetainingCapacity();
         for (self.lamps.items, 0..) |lamp, at| {
             const settings = lamp.shadow orelse continue;
+            // A lamp with no light has no shadow to cast.
+            if (lamp.color[0] + lamp.color[1] + lamp.color[2] <= 0) continue;
             try self.shadow_lamps.append(gpa, .{
                 .index = @intCast(at),
                 .light = lamp.entity,

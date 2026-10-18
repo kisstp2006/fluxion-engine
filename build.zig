@@ -157,6 +157,11 @@ pub fn build(b: *std.Build) void {
             .about = "A building of rooms full of things, walked through: what the 3D layer leaves out, measured",
         },
         .{
+            .name = "shadows",
+            .step = "example-shadows",
+            .about = "What a shadow has to get right, set out to be measured: a box on the floor, a can, a pole, a ball, the edge of a point light's faces, under each kind of light",
+        },
+        .{
             .name = "light",
             .step = "example-light",
             .about = "The light from everywhere: a room baked, a probe volume - baked or realtime - and a reflection probe",
