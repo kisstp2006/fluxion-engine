@@ -19,8 +19,9 @@ const log = std.log.scoped(.fluxion_engine);
 /// made again where it does not - no platform lets a window change its mind
 /// about an OpenGL context. What this attempt made is undone where it fails.
 pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, backend: Backend) !void {
-    const wants_gl = backend == .gl;
-    if (app.window) |*w| if (w.has_gl_context != wants_gl) {
+    const wants_gl = backend == .gl or backend == .gles;
+    const wants_es = backend == .gles;
+    if (app.window) |*w| if (w.has_gl_context != wants_gl or w.has_gl_es != wants_es) {
         w.close();
         app.window = null;
     };
@@ -36,9 +37,17 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
             // Shown once it is in its place, so it is never seen elsewhere.
             .visible = false,
             .gl = wants_gl,
+            .gl_es = wants_es,
             .present_mode = resolved.vsync_mode.present(),
         }) catch |err| {
             app.window = null;
+            // A window there could be, but no OpenGL ES context on it: the
+            // driver has no ES profile. Not the display's absence - the next
+            // backend is tried.
+            if (wants_es and err == error.Unavailable) {
+                log.warn("OpenGL ES: the driver gives no OpenGL ES 3.0 context here (on Windows, it needs WGL_EXT_create_context_es2_profile)", .{});
+                return error.NoDevice;
+            }
             if (Window.isAbsent(err)) {
                 log.info("no window could be opened: {t}", .{err});
                 return error.NoDisplay;
@@ -72,6 +81,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
     app.device = try .init(gpa, .{
         .backend = switch (backend) {
             .gl => .gl,
+            .gles => .gles,
             .d3d11 => .d3d11,
             .d3d12 => .d3d12,
             .vulkan => .vulkan,

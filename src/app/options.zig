@@ -29,8 +29,12 @@ pub const Backend = enum {
     /// compatibility renderer's: Direct3D 11 on Windows, OpenGL on Linux,
     /// macOS and Android, WebGL in a browser.
     auto,
-    /// OpenGL 3.3.
+    /// OpenGL 3.3 - and on Android, where the driver has nothing else,
+    /// OpenGL ES 3.0.
     gl,
+    /// OpenGL ES 3.0 on Windows and Linux, through the driver's ES profile:
+    /// what a game made for a phone draws with on the machine it is made on.
+    gles,
     /// Direct3D 11. Windows only.
     d3d11,
     /// Direct3D 12. Windows only. Experimental: see `experimental`.
@@ -54,6 +58,7 @@ pub const Backend = enum {
     pub fn of(tag: rhi.Backend) Backend {
         return switch (tag) {
             .gl => .gl,
+            .gles => .gles,
             .d3d11 => .d3d11,
             .d3d12 => .d3d12,
             .vulkan => .vulkan,

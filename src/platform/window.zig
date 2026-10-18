@@ -158,8 +158,10 @@ pub const Desc = struct {
     visible: bool = true,
     /// Open maximised. Only a resizable window can be.
     maximized: bool = false,
-    /// Ask for an OpenGL context. Only the `gl` backend needs one.
+    /// Ask for an OpenGL context. Only the `gl` and `gles` backends need one.
     gl: bool = true,
+    /// Make it an OpenGL ES 3.0 one: the `gles` backend's.
+    gl_es: bool = false,
     /// How frames are shown against the refresh.
     present_mode: PresentMode = .enabled,
 };
@@ -200,6 +202,8 @@ focused: bool = true,
 content_scale: f32 = 1,
 
 has_gl_context: bool = false,
+/// Whether that context is OpenGL ES.
+has_gl_es: bool = false,
 
 /// How frames are shown, as last asked: the swap interval's, on a GL context.
 present_mode: PresentMode = .enabled,
@@ -217,6 +221,7 @@ pub fn open(self: *Window, gpa: Allocator, desc: Desc) Error!void {
         .width = desc.width,
         .height = desc.height,
         .has_gl_context = desc.gl,
+        .has_gl_es = desc.gl and desc.gl_es,
     };
     errdefer self.ctx.deinit();
 
@@ -228,7 +233,7 @@ pub fn open(self: *Window, gpa: Allocator, desc: Desc) Error!void {
         .decorated = desc.decorated,
         .visible = desc.visible,
         .maximized = desc.maximized,
-        .gl = if (desc.gl) .{ .major = 3, .minor = 3, .profile = .core } else null,
+        .gl = if (desc.gl) contextFor(desc.gl_es) else null,
     });
     errdefer self.handle.destroy();
     if (comptime builtin.abi.isAndroid()) try self.awaitSurface();
@@ -377,6 +382,11 @@ pub fn scrollLines(self: *Window) platform.ScrollLines {
     return self.ctx.scrollLines();
 }
 
+/// The context a window is made with: OpenGL 3.3 core, or OpenGL ES 3.0.
+fn contextFor(es: bool) platform.gl.Config {
+    return if (es) .{ .api = .opengl_es, .major = 3, .minor = 0 } else .{ .major = 3, .minor = 3, .profile = .core };
+}
+
 /// Another window of this one's context, for a `ToolWindow`: with a GL
 /// context sharing this one's objects when this one has one.
 pub fn openBeside(self: *Window, desc: Desc) Error!platform.Window {
@@ -385,7 +395,7 @@ pub fn openBeside(self: *Window, desc: Desc) Error!platform.Window {
         .width = desc.width,
         .height = desc.height,
         .resizable = desc.resizable,
-        .gl = if (self.has_gl_context) .{ .major = 3, .minor = 3, .profile = .core } else null,
+        .gl = if (self.has_gl_context) contextFor(self.has_gl_es) else null,
         .share_gl_with = if (self.has_gl_context) self.handle else null,
     });
     // Whatever making it did, this window's context is the one drawn in.

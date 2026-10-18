@@ -60,7 +60,8 @@ pub const header: settings_file.Header = .{ .header = "fluxion_project", .versio
 
 /// Which family of graphics APIs a project is drawn with.
 pub const Renderer = enum {
-    /// Direct3D 11 and OpenGL 3.3, and WebGL 2 in a browser: what there is.
+    /// Direct3D 11, OpenGL 3.3 and OpenGL ES 3.0, and WebGL 2 in a
+    /// browser: what there is.
     compatibility,
     /// Direct3D 12 and Vulkan. Experimental: see `experimental`. Where it has
     /// no backend - a browser, macOS - a project that asks for it opens no
@@ -70,7 +71,7 @@ pub const Renderer = enum {
     /// The graphics APIs it means, in words, for a person choosing one.
     pub fn apis(self: Renderer) []const u8 {
         return switch (self) {
-            .compatibility => "Direct3D 11 and OpenGL",
+            .compatibility => "Direct3D 11, OpenGL and OpenGL ES",
             .modern => "Direct3D 12 and Vulkan",
         };
     }
@@ -87,9 +88,11 @@ pub const Renderer = enum {
     pub fn backends(self: Renderer, os: std.Target.Os.Tag) []const App.Backend {
         return switch (self) {
             .compatibility => switch (os) {
-                .windows => &.{ .d3d11, .gl },
+                .windows => &.{ .d3d11, .gl, .gles },
                 .freestanding, .emscripten, .wasi => &.{.webgl},
-                else => &.{.gl},
+                // No OpenGL ES on a Mac's drivers.
+                .macos => &.{.gl},
+                else => &.{ .gl, .gles },
             },
             .modern => switch (os) {
                 .windows => &.{ .d3d12, .vulkan },
@@ -374,17 +377,20 @@ pub const Rendering = struct {
     pub const ScreenSpaceAa = enum { disabled, fxaa };
 
     /// A Compatibility backend, or `auto` for the renderer's best on the
-    /// system: Direct3D 11 on Windows, OpenGL elsewhere.
+    /// system: Direct3D 11 on Windows, OpenGL elsewhere. OpenGL ES is a
+    /// desktop driver's ES profile, for a game made for phones.
     pub const CompatibilityBackend = enum {
         auto,
         d3d11,
         gl,
+        gles,
 
         pub fn backend(self: CompatibilityBackend) ?App.Backend {
             return switch (self) {
                 .auto => null,
                 .d3d11 => .d3d11,
                 .gl => .gl,
+                .gles => .gles,
             };
         }
     };
@@ -447,7 +453,7 @@ pub const Rendering = struct {
 
     pub const reflect_fields = .{
         .renderer = .{ attr.Restart{}, attr.Doc{ .text = "The family of graphics APIs the game is drawn with. Modern - Direct3D 12 and Vulkan - is experimental." } },
-        .compatibility_backend = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Which of the Compatibility renderer's backends the game is drawn with where there is a choice: Direct3D 11 or OpenGL on Windows. Auto is the best the system has." } },
+        .compatibility_backend = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Which of the Compatibility renderer's backends the game is drawn with: Direct3D 11 (Windows), OpenGL or OpenGL ES (Windows and Linux) - ES for a game made for phones, drawn as a phone's driver draws it. Auto is the best the system has." } },
         .modern_backend = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Which of the Modern renderer's backends the game is drawn with where there is a choice: Direct3D 12 or Vulkan on Windows. Auto is the best the system has." } },
         .fall_back = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Where the backend chosen cannot open on a machine, try the renderer's others." } },
         .fall_back_to_compatibility = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Where no Modern backend opens on a machine, draw with the Compatibility renderer instead." } },
@@ -1091,8 +1097,8 @@ test "a project is made in a folder that was not there, and not over one that is
 }
 
 test "a renderer's backends, best first, on each system" {
-    try testing.expectEqualSlices(App.Backend, &.{ .d3d11, .gl }, Renderer.compatibility.backends(.windows));
-    try testing.expectEqualSlices(App.Backend, &.{.gl}, Renderer.compatibility.backends(.linux));
+    try testing.expectEqualSlices(App.Backend, &.{ .d3d11, .gl, .gles }, Renderer.compatibility.backends(.windows));
+    try testing.expectEqualSlices(App.Backend, &.{ .gl, .gles }, Renderer.compatibility.backends(.linux));
     try testing.expectEqualSlices(App.Backend, &.{.gl}, Renderer.compatibility.backends(.macos));
     try testing.expectEqualSlices(App.Backend, &.{.webgl}, Renderer.compatibility.backends(.emscripten));
     try testing.expectEqualSlices(App.Backend, &.{ .d3d12, .vulkan }, Renderer.modern.backends(.windows));

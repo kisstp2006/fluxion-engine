@@ -312,25 +312,28 @@ fn expectBackends(wanted: Backend, rendering: Project.Rendering, os: std.Target.
 }
 
 test "auto opens the best of the project's renderer and falls back through the rest, and a backend asked for is the only one" {
-    try expectBackends(.auto, .{}, .windows, &.{ .d3d11, .gl });
-    try expectBackends(.auto, .{}, .linux, &.{.gl});
+    try expectBackends(.auto, .{}, .windows, &.{ .d3d11, .gl, .gles });
+    try expectBackends(.auto, .{}, .linux, &.{ .gl, .gles });
     try expectBackends(.auto, .{}, .macos, &.{.gl});
     try expectBackends(.auto, .{}, .emscripten, &.{.webgl});
     try expectBackends(.gl, .{}, .windows, &.{.gl});
 
     // The modern renderer: Direct3D 12 first on Windows, Vulkan elsewhere,
     // and where none of it opens, the compatibility renderer.
-    try expectBackends(.auto, .{ .renderer = .modern }, .windows, &.{ .d3d12, .vulkan, .d3d11, .gl });
-    try expectBackends(.auto, .{ .renderer = .modern }, .linux, &.{ .vulkan, .gl });
+    try expectBackends(.auto, .{ .renderer = .modern }, .windows, &.{ .d3d12, .vulkan, .d3d11, .gl, .gles });
+    try expectBackends(.auto, .{ .renderer = .modern }, .linux, &.{ .vulkan, .gl, .gles });
     try testing.expect(Backend.vulkan.experimental() and !Backend.d3d11.experimental());
 
     // A backend chosen within its renderer comes first; with no falling
     // back, it is the only one.
-    try expectBackends(.auto, .{ .renderer = .modern, .modern_backend = .vulkan }, .windows, &.{ .vulkan, .d3d12, .d3d11, .gl });
+    try expectBackends(.auto, .{ .renderer = .modern, .modern_backend = .vulkan }, .windows, &.{ .vulkan, .d3d12, .d3d11, .gl, .gles });
     try expectBackends(.auto, .{ .compatibility_backend = .gl, .fall_back = false }, .windows, &.{.gl});
+    // OpenGL ES chosen beside the other two, on Windows and on Linux.
+    try expectBackends(.auto, .{ .compatibility_backend = .gles, .fall_back = false }, .windows, &.{.gles});
+    try expectBackends(.auto, .{ .compatibility_backend = .gles }, .linux, &.{ .gles, .gl });
     try expectBackends(.auto, .{ .renderer = .modern, .fall_back = false, .fall_back_to_compatibility = false }, .windows, &.{.d3d12});
     // One the system has not got is the renderer's best.
-    try expectBackends(.auto, .{ .compatibility_backend = .d3d11 }, .linux, &.{.gl});
+    try expectBackends(.auto, .{ .compatibility_backend = .d3d11 }, .linux, &.{ .gl, .gles });
 
     // None here, and no falling back to the other renderer: refused, not
     // drawn with something else - unless asked for.
@@ -340,6 +343,8 @@ test "auto opens the best of the project's renderer and falls back through the r
 
     const flags = try App.parseFlags(App.Flags, &.{ "game", "--backend", "gl" });
     try testing.expectEqual(Backend.gl, flags.apply(.{}).backend);
+    const gles = try App.parseFlags(App.Flags, &.{ "game", "--backend", "gles" });
+    try testing.expectEqual(Backend.gles, gles.apply(.{}).backend);
     const vulkan = try App.parseFlags(App.Flags, &.{ "game", "--backend", "vulkan" });
     try testing.expectEqual(Backend.vulkan, vulkan.apply(.{}).backend);
 }
