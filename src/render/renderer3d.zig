@@ -1034,6 +1034,7 @@ pub const Renderer3D = struct {
             if (look.ssao) {
                 self.screen_ao = try post.occlusionOf(gpa, targets, look);
                 self.frame_data.ao_strength = 1;
+                self.frame_data.ao_light = look.ssao_light_affect;
                 try device.updateBuffer(self.frame, 0, std.mem.asBytes(&self.frame_data));
             }
         }

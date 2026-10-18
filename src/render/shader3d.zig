@@ -163,6 +163,9 @@ pub const Frame = extern struct {
     /// The sky's clouds, as `sky.cloudsOf` says them: nought for none.
     clouds: [4]f32 = @splat(0),
     cloud_shape: [4]f32 = @splat(0),
+    /// How much of the screen's occlusion darkens the lights' own light.
+    ao_light: f32 = 0,
+    ao_light_pad: [3]f32 = @splat(0),
 };
 
 /// What a material tells the shader, per draw, as its `Material` block says.
@@ -305,6 +308,8 @@ const engine_head =
     \\    // size, where the wind has taken them, and how dark their shadow is.
     \\    vec4 CLOUDS;
     \\    vec4 CLOUD_SHAPE;
+    \\    // How much of the screen's occlusion darkens the lights' own light.
+    \\    float AO_LIGHT;
     \\}
     \\
     \\uniform Material : 1 {
@@ -949,6 +954,10 @@ const engine_tail =
     \\        + lamp(lamps_0.z, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_0.w, p, ng, n, v, albedo, m, roughness, turn);
     \\    light = light + lamp(lamps_1.x, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_1.y, p, ng, n, v, albedo, m, roughness, turn)
     \\        + lamp(lamps_1.z, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_1.w, p, ng, n, v, albedo, m, roughness, turn);
+    \\    // The screen's occlusion: all of it on the light from everywhere, and
+    \\    // `AO_LIGHT` of it on the lights' own.
+    \\    float occluded = screenAo(p);
+    \\    light = light * mix(1.0, occluded, AO_LIGHT);
     \\    vec3 f0 = mix(vec3(0.04), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at);
     \\    // What it mirrors: the reflection probes' light round it, where they
@@ -964,7 +973,7 @@ const engine_tail =
     \\            mirrored = seen.rgb * (f0 * ab.x + vec3(ab.y)) * (horizon * horizon) + mirrored * (1.0 - seen.a);
     \\        }
     \\    }
-    \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * screenAo(p));
+    \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
     \\    vec3 color = mix(light, albedo, FEEL.x) + emission;
     \\    float far = length(p - CAMERA_POSITION.xyz);
     \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
@@ -1710,7 +1719,7 @@ fn checkLayout(module: *const shader.Module) void {
         .{ "SUN_DIRECTIONS", "sun_directions" },   .{ "SUN_COLORS", "sun_colors" },           .{ "AMBIENT", "ambient" },
         .{ "FOG_COLOR", "fog_color" },             .{ "FOG_HEIGHT", "fog_height" },           .{ "SCREEN", "screen" },
         .{ "TIME", "time" },                       .{ "CLOUDS", "clouds" },                   .{ "CLOUD_SHAPE", "cloud_shape" },
-        .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },
+        .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },         .{ "AO_LIGHT", "ao_light" },
     }) |pair| std.debug.assert(frame.offsetOf(pair[0]).? == @offsetOf(Frame, pair[1]));
     std.debug.assert(frame.size <= @sizeOf(Frame));
     const look = module.block("Material").?;
@@ -1743,7 +1752,7 @@ fn checkLayout(module: *const shader.Module) void {
 // -------------------------------------------------------------------------
 
 test "the blocks and an instance are laid out as the shader reads them" {
-    try testing.expectEqual(@as(usize, 336), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 352), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 6144), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.

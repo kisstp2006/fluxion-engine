@@ -429,12 +429,14 @@ test "screen effects draw the geometry pass first, and the screen's occlusion on
     _ = try boxAt(app, 0, 0, 0);
     _ = try app.step();
     try testing.expect(!app.renderer3d.geometry_drawn);
-    _ = try app.world.spawnWith(.{Environment{ .ssao = true, .ssr = true, .sun_shafts = true }});
+    _ = try app.world.spawnWith(.{Environment{ .ssao = true, .ssao_light_affect = 0.4, .ssr = true, .sun_shafts = true }});
     _ = try app.step();
     try testing.expect(app.renderer3d.geometry_drawn);
     try testing.expectEqual(@as(u32, 1), app.renderer3d.geometry_draws);
     try testing.expect(app.renderer3d.screen_ao != null);
     try testing.expectEqual(@as(f32, 1), app.renderer3d.frame_data.ao_strength);
+    // And on the lights' own light, as much as it says.
+    try testing.expectEqual(@as(f32, 0.4), app.renderer3d.frame_data.ao_light);
 }
 
 test "a sky is drawn behind the world, and a hidden one is not" {

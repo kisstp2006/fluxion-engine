@@ -1138,6 +1138,10 @@ pub const Environment = extern struct {
     ssao: bool = false,
     ssao_radius: f32 = 0.6,
     ssao_intensity: f32 = 1,
+    /// How much of it darkens the light from the lights too, not only the
+    /// light from everywhere: nought is none, as a real corner is lit; more
+    /// for a scene lit by its lamps alone, which has little else to darken.
+    ssao_light_affect: f32 = 0,
     /// Reflections from the screen on smooth surfaces: what is on the
     /// screen seen in them, up to `ssr_distance` metres away.
     ssr: bool = false,
@@ -1204,6 +1208,7 @@ pub const Environment = extern struct {
         .ssao = .{ attr.Group{ .name = "Screen effects" }, attr.Label{ .text = "SSAO" }, attr.Doc{ .text = "Ambient occlusion from the screen: the light from everywhere kept out of corners and creases" } },
         .ssao_radius = .{ attr.Label{ .text = "SSAO radius" }, attr.Unit{ .text = "m" }, attr.Range{ .min = 0.05, .max = 8 }, attr.Doc{ .text = "How far from what hides it a surface is darkened" } },
         .ssao_intensity = .{ attr.Label{ .text = "SSAO intensity" }, attr.Range{ .min = 0, .max = 4 }, attr.Doc{ .text = "How dark the occlusion is" } },
+        .ssao_light_affect = .{ attr.Label{ .text = "SSAO light affect" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of the occlusion darkens the lights' own light too: nought for the light from everywhere alone, more for a scene lit by its lamps alone" } },
         .ssr = .{ attr.Label{ .text = "SSR" }, attr.Doc{ .text = "Reflections from the screen on smooth surfaces" } },
         .ssr_intensity = .{ attr.Label{ .text = "SSR intensity" }, attr.Range{ .min = 0, .max = 4 }, attr.Doc{ .text = "How strong the reflections are" } },
         .ssr_distance = .{ attr.Label{ .text = "SSR distance" }, attr.Unit{ .text = "m" }, attr.Range{ .min = 1, .max = 500 }, attr.Doc{ .text = "How far a reflection is looked for" } },
