@@ -266,9 +266,9 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const shader = b.dependency("fluxion_shader", .{ .target = target, .optimize = optimize });
     const math = b.dependency("fluxion_math", .{ .target = target, .optimize = optimize });
     const id = b.dependency("fluxion_id", .{ .target = target, .optimize = optimize });
-    // Without its renderer, which is built below from its source with this
-    // package's rhi and shader.
-    const debugdraw = b.dependency("fluxion_debugdraw", .{ .target = target, .optimize = optimize, .renderer = false });
+    // Its renderer is built below from its source with this package's rhi and
+    // shader: the package does not publish one.
+    const debugdraw = b.dependency("fluxion_debugdraw", .{ .target = target, .optimize = optimize });
     const ui = b.dependency("fluxion_ui", .{ .target = target, .optimize = optimize });
     const json = b.dependency("fluxion_json", .{ .target = target, .optimize = optimize });
     const physics = b.dependency("fluxion_physics", .{ .target = target, .optimize = optimize });
