@@ -310,7 +310,7 @@ pub const Bake = struct {
 
     /// Wait for it, and let it go: what it baked, the caller's.
     pub fn finish(self: *Bake) (Allocator.Error || error{Cancelled})!Result {
-        if (self.thread) |thread| thread.join();
+        if (!builtin.single_threaded) if (self.thread) |thread| thread.join();
         const outcome = self.outcome;
         self.gpa.destroy(self);
         return outcome;

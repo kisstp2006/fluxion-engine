@@ -102,13 +102,15 @@ pub fn MipMaker(comptime Handle: type) type {
         /// The thread stopped after the picture it is on, and what was asked
         /// or made and not taken let go of.
         pub fn deinit(self: *Self) void {
-            if (self.thread) |thread| {
+            // Only a threaded build has a thread to stop. A page's has none,
+            // and no atomics a join could wait with: it is not built there.
+            if (comptime threaded) if (self.thread) |thread| {
                 self.mutex.lockUncancelable(self.io);
                 self.stopping = true;
                 self.waiting.broadcast(self.io);
                 self.mutex.unlock(self.io);
                 thread.join();
-            }
+            };
             for (self.asked.items[self.next..]) |job| self.gpa.free(job.source);
             self.asked.deinit(self.gpa);
             for (self.made.items) |*made| made.deinit(self.gpa);
