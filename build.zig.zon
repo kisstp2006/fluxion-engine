@@ -130,8 +130,8 @@
         // Networked play: a script's `net` global - a server players join
         // over UDP, sealed, and the servers of a LAN found.
         .fluxion_session = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-session#8d91715a67dae2ec504dca1237a24106705356ea",
-            .hash = "fluxion_session-0.2.0-jOHNlyxpAgBdgkqcOLhcYnZMKDfgxpBz4lba1lFvwEpI",
+            .url = "git+https://github.com/kisstp2006/fluxion-session#8bd5fdf05f6170b096b80539cedd6f6199e03210",
+            .hash = "fluxion_session-0.2.1-jOHNl3R6AgBq_-RCbULmejDP0Wx5s_ETYgZ-Vz1XfpBM",
         },
 
         // Generational handles: what the asset tables hand out, and what a
