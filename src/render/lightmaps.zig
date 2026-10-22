@@ -548,11 +548,11 @@ pub const Lightmaps = struct {
     };
 
     fn toId(handle: LightmapHandle) Inner.Handle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     fn fromId(handle: Inner.Handle) LightmapHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     pub fn deinit(self: *Lightmaps, gpa: Allocator, device: *rhi.Device) void {

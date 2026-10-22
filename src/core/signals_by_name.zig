@@ -30,7 +30,7 @@ const MethodInfo = signals.MethodInfo;
 /// under - `hit`, or `Health.hit` when two of them declare `hit` - for what
 /// was not compiled against the game: an editor, a console, a scene.
 pub fn signalNamed(app: *App, entity: Entity, name: []const u8) Error!Signal {
-    if (std.mem.lastIndexOfScalar(u8, name, '.')) |dot| {
+    if (std.mem.findScalarLast(u8, name, '.')) |dot| {
         if (std.mem.eql(u8, name[0..dot], script_component)) {
             return scriptSignal(app, entity, name[dot + 1 ..]) orelse error.NoSuchSignal;
         }
@@ -191,7 +191,7 @@ pub fn methodsOf(app: *App, receiver: Entity, found: []MethodInfo) []MethodInfo 
 /// components lists in `reflect_methods` - `Text2D.set` names the one -
 /// or its script declares - `Script.hit` - else one given to `addMethod`.
 pub fn callMethodOn(app: *App, receiver: Entity, name: []const u8, args: []const reflect.Value) anyerror!void {
-    const dot = std.mem.indexOfScalar(u8, name, '.');
+    const dot = std.mem.findScalar(u8, name, '.');
     const component: ?[]const u8 = if (dot) |at| name[0..at] else null;
     const method = if (dot) |at| name[at + 1 ..] else name;
 
@@ -224,7 +224,7 @@ pub fn callMethodOn(app: *App, receiver: Entity, name: []const u8, args: []const
 /// Whether a connection naming `name` would find a method on `receiver`:
 /// one of its components', its script's, or one given to `addMethod`.
 pub fn hasMethod(app: *App, receiver: Entity, name: []const u8) bool {
-    const dot = std.mem.indexOfScalar(u8, name, '.');
+    const dot = std.mem.findScalar(u8, name, '.');
     const method = if (dot) |at| name[at + 1 ..] else name;
     var held: [64]registry.ComponentValue = undefined;
     for (app.componentsOf(receiver, &held)) |found| {
@@ -251,7 +251,7 @@ fn scriptHasMethod(app: *App, entity: Entity, name: []const u8) bool {
 /// build did not know when it was made, as it was written.
 pub fn signalWritten(app: *App, c: Connection) []const u8 {
     if (!c.known) return c.signal;
-    const dot = std.mem.lastIndexOfScalar(u8, c.signal, '.') orelse return c.signal;
+    const dot = std.mem.findScalarLast(u8, c.signal, '.') orelse return c.signal;
     const component = c.signal[0..dot];
     const name = c.signal[dot + 1 ..];
     if (app.componentOf(c.source, component) == null) return c.signal;

@@ -101,7 +101,7 @@ pub const ProjectFile = struct {
     /// Whether a file of `kind` is one it takes.
     pub fn takes(self: ProjectFile, kind: AssetKind) bool {
         if (self.kinds.len == 0) return true;
-        return std.mem.indexOfScalar(AssetKind, self.kinds, kind) != null;
+        return std.mem.findScalar(AssetKind, self.kinds, kind) != null;
     }
 };
 

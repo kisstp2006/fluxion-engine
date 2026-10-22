@@ -124,7 +124,7 @@ pub fn Iterator(comptime T: type) type {
 /// Every type of event sent, by type: what `App.send` sends into and
 /// `App.events` reads from.
 pub const Channels = struct {
-    by_type: std.AutoArrayHashMapUnmanaged(usize, Channel) = .empty,
+    by_type: std.array_hash_map.Auto(usize, Channel) = .empty,
 
     pub fn deinit(self: *Channels, gpa: Allocator) void {
         for (self.by_type.values()) |channel| channel.deinit(channel.events, gpa);

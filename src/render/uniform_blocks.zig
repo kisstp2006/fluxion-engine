@@ -64,8 +64,8 @@ test "blocks are placed where a block is bound from, and the buffer grows to hol
     defer blocks.deinit(testing.allocator, &device);
     const alignment = device.caps().limits.uniform_offset_alignment;
 
-    try testing.expectEqual(@as(u32, 0), try blocks.place(testing.allocator, &device, &(.{1} ** 16)));
-    try testing.expectEqual(alignment, try blocks.place(testing.allocator, &device, &(.{2} ** 32)));
+    try testing.expectEqual(@as(u32, 0), try blocks.place(testing.allocator, &device, &(@as([16]u8, @splat(1)))));
+    try testing.expectEqual(alignment, try blocks.place(testing.allocator, &device, &(@as([32]u8, @splat(2)))));
     // What lies between two blocks is zero.
     try testing.expectEqual(@as(u8, 0), blocks.bytes.items[16]);
     try blocks.upload(&device);
@@ -74,7 +74,7 @@ test "blocks are placed where a block is bound from, and the buffer grows to hol
 
     // A frame with more than there is room for gets a larger buffer.
     blocks.clear();
-    for (0..20) |_| _ = try blocks.place(testing.allocator, &device, &(.{3} ** 64));
+    for (0..20) |_| _ = try blocks.place(testing.allocator, &device, &(@as([64]u8, @splat(3))));
     try blocks.upload(&device);
     try testing.expect(blocks.room >= 19 * alignment + 64);
 }

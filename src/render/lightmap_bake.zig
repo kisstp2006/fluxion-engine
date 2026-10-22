@@ -315,7 +315,7 @@ const Gathering = struct {
     }
 
     fn note(self: *Gathering, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-        try self.notes.append(self.gpa, try std.fmt.allocPrint(self.gpa, fmt, args));
+        try self.notes.append(self.gpa, try self.gpa.print(fmt, args));
     }
 
     fn gatherMeshes(self: *Gathering) !void {

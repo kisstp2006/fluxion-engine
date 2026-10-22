@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const repeated = @import("../test_helpers.zig").repeated;
 
 const scene = @import("scene.zig");
 const App = @import("../App.zig");
@@ -110,14 +111,14 @@ test "a UI label keeps its words through a scene round trip, however long" {
     try source.setText(words, Label, "text", "Hello UI");
     const field = try source.world.spawnWith(.{LineEdit{}});
     try source.setName(field, "field");
-    const long = "Player " ** 100;
+    const long = repeated("Player ", 100);
     try source.setText(field, LineEdit, "text", long);
     try source.setText(field, LineEdit, "placeholder_text", "Name");
 
     const text = try write(source, testing.allocator, .{});
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"text\": \"Hello UI\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"placeholder_text\": \"Name\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"text\": \"Hello UI\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"placeholder_text\": \"Name\"") != null);
 
     const copy = try headless();
     defer copy.destroy();
@@ -167,8 +168,8 @@ test "a map writes its tiles with itself, and its chunks are not in the scene" {
     const text = try write(source, testing.allocator, .{});
     defer testing.allocator.free(text);
     // Two chunks of tiles, and no entity of their own for either.
-    try testing.expect(std.mem.indexOf(u8, text, "\"cells\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"TileChunk\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"cells\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"TileChunk\"") == null);
     // A kilobyte of tiles is a line, not a thousand numbers.
     try testing.expect(text.len < 4000);
 
@@ -196,7 +197,7 @@ test "a map keeps the tile set it was saved with" {
 
     const text = try write(source, testing.allocator, .{});
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "res://terrain.tileset") != null);
+    try testing.expect(std.mem.find(u8, text, "res://terrain.tileset") != null);
 }
 
 test "every entity written is given a UUID, and keeps it" {
@@ -243,13 +244,13 @@ test "a scene comes back as it went, from JSON and from CBOR" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var dir_buf: [128]u8 = undefined;
-    const dir = try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const dir = try std.mem.print(&dir_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var png_buf: [160]u8 = undefined;
-    const png = try std.fmt.bufPrint(&png_buf, "{s}/hero.png", .{dir});
+    const png = try std.mem.print(&png_buf, "{s}/hero.png", .{dir});
     try image.png.writeFile(testing.allocator, testing.io, png, .{
         .width = 2,
         .height = 2,
-        .pixels = &(.{255} ** 16),
+        .pixels = &(@as([16]u8, @splat(255))),
         .row_pitch = 8,
     }, .{ .keep_alpha = true });
 
@@ -287,18 +288,18 @@ test "a scene comes back as it went, from JSON and from CBOR" {
     // Saved once first, which gives the texture its `.uid` file, so what is
     // written below names it by that as a copy will.
     var first_buf: [160]u8 = undefined;
-    try source.saveScene(try std.fmt.bufPrint(&first_buf, "{s}/first.json", .{dir}), .{});
+    try source.saveScene(try std.mem.print(&first_buf, "{s}/first.json", .{dir}), .{});
     const expected = try write(source, testing.allocator, .{});
     defer testing.allocator.free(expected);
-    try testing.expect(std.mem.indexOf(u8, expected, "\"filter\": \"linear\"") != null);
-    try testing.expect(std.mem.indexOf(u8, expected, "\"autoplay\": \"walk\"") != null);
-    try testing.expect(std.mem.indexOf(u8, expected, "playing") == null);
-    try testing.expect(std.mem.indexOf(u8, expected, "frame_count") == null);
-    try testing.expect(std.mem.indexOf(u8, expected, "\"uid\": \"uid://") != null);
+    try testing.expect(std.mem.find(u8, expected, "\"filter\": \"linear\"") != null);
+    try testing.expect(std.mem.find(u8, expected, "\"autoplay\": \"walk\"") != null);
+    try testing.expect(std.mem.find(u8, expected, "playing") == null);
+    try testing.expect(std.mem.find(u8, expected, "frame_count") == null);
+    try testing.expect(std.mem.find(u8, expected, "\"uid\": \"uid://") != null);
 
     for ([_]json.Format{ .json, .cbor }) |format| {
         var path_buf: [160]u8 = undefined;
-        const path = try std.fmt.bufPrint(&path_buf, "{s}/level.{t}", .{ dir, format });
+        const path = try std.mem.print(&path_buf, "{s}/level.{t}", .{ dir, format });
         try source.saveScene(path, .{ .format = format });
 
         const copy = try headless();
@@ -336,13 +337,13 @@ const Game = struct {
     }
 
     fn at(game: *Game) ![]const u8 {
-        game.root = try std.fmt.bufPrint(&game.buffer, ".zig-cache/tmp/{s}", .{game.tmp.sub_path});
+        game.root = try std.mem.print(&game.buffer, ".zig-cache/tmp/{s}", .{game.tmp.sub_path});
         return game.root;
     }
 
     fn picture(game: *Game, path: []const u8) !void {
         var buffer: [192]u8 = undefined;
-        const file = try std.fmt.bufPrint(&buffer, "{s}/{s}", .{ game.root, path });
+        const file = try std.mem.print(&buffer, "{s}/{s}", .{ game.root, path });
         try image.png.writeFile(testing.allocator, testing.io, file, .{ .width = 1, .height = 1, .pixels = &.{ 255, 255, 255, 255 }, .row_pitch = 4 }, .{});
     }
 
@@ -361,16 +362,16 @@ test "a project's file is written by its res:// path and its UUID, and found by 
     defer source.destroy();
     // By the operating system's path: kept by the project's all the same.
     var buffer: [192]u8 = undefined;
-    const hero = try source.assets.loadTexture(try std.fmt.bufPrint(&buffer, "{s}/art/hero.png", .{game.root}), .{});
+    const hero = try source.assets.loadTexture(try std.mem.print(&buffer, "{s}/art/hero.png", .{game.root}), .{});
     _ = try source.world.spawnWith(.{ Transform2D.at(1, 2), Sprite.of(hero) });
     try source.saveScene("res://levels/meadow.json", .{});
     const uid = source.project.knownUid("res://art/hero.png").?;
 
     var saved_buffer: [2048]u8 = undefined;
     const saved = try game.tmp.dir.readFile(testing.io, "levels/meadow.json", &saved_buffer);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"texture\": \"res://art/hero.png\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"texture\": \"res://art/hero.png\"") != null);
     var line: [64]u8 = undefined;
-    try testing.expect(std.mem.indexOf(u8, saved, try std.fmt.bufPrint(&line, "\"uid\": \"uid://{f}\"", .{uid})) != null);
+    try testing.expect(std.mem.find(u8, saved, try std.mem.print(&line, "\"uid\": \"uid://{f}\"", .{uid})) != null);
 
     // Moved and renamed, with its `.uid` file.
     try game.tmp.dir.createDirPath(testing.io, "art/people");
@@ -573,10 +574,10 @@ test "a component nothing here knows is written back as it was read, from JSON a
     // Written after the registered ones, in the order read.
     const text = try write(app, testing.allocator, .{ .indent = 0 });
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"Transform2D\":{\"x\":5.0},\"Mystery\":" ++ mystery ++ ",\"Later\":7}") != null);
+    try testing.expect(std.mem.find(u8, text, "\"Transform2D\":{\"x\":5.0},\"Mystery\":" ++ mystery ++ ",\"Later\":7}") != null);
     const one = try json.stringify(testing.allocator, EntityJson{ .app = app, .entity = odd }, .{});
     defer testing.allocator.free(one);
-    try testing.expect(std.mem.indexOf(u8, one, "\"Later\":7") != null);
+    try testing.expect(std.mem.find(u8, one, "\"Later\":7") != null);
 
     // Through CBOR and back, every digit and every character stays.
     const bytes = try write(app, testing.allocator, .{ .format = .cbor });
@@ -598,8 +599,8 @@ test "a component nothing here knows is written back as it was read, from JSON a
     _ = try app.addComponentNamed(odd, "Later");
     const known = try write(app, testing.allocator, .{ .indent = 0 });
     defer testing.allocator.free(known);
-    try testing.expect(std.mem.indexOf(u8, known, "\"Later\":{}") != null);
-    try testing.expect(std.mem.indexOf(u8, known, "\"Later\":7") == null);
+    try testing.expect(std.mem.find(u8, known, "\"Later\":{}") != null);
+    try testing.expect(std.mem.find(u8, known, "\"Later\":7") == null);
 
     // Taken off by name, and forgotten with the entity or the world.
     try app.removeComponentNamed(odd, "Mystery");
@@ -809,7 +810,7 @@ test "an empty scene is a scene, with nothing in it, in either format" {
         const loaded = try read(app, bytes, .{});
         try testing.expectEqual(@as(usize, 0), loaded.entities);
         // An empty list rather than none, for a person reading it.
-        if (format == .json) try testing.expect(std.mem.indexOf(u8, bytes, "\"entities\": []") != null);
+        if (format == .json) try testing.expect(std.mem.find(u8, bytes, "\"entities\": []") != null);
     }
     try testing.expectEqual(@as(usize, 0), app.world.count());
 }
@@ -895,7 +896,7 @@ test "a font of a collection is written as its file and member, and read back as
 
     const text = try write(source, testing.allocator, .{});
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"member\": 1") != null);
+    try testing.expect(std.mem.find(u8, text, "\"member\": 1") != null);
 
     const copy = try headless();
     defer copy.destroy();

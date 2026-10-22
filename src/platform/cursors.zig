@@ -5,6 +5,7 @@
 //! for - told to the window only when it changes.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const math = @import("fluxion_math");
@@ -23,7 +24,7 @@ const log = std.log.scoped(.fluxion_engine);
 pub const Cursors = struct {
     /// The picture the game gave each of the pointer's shapes, if it gave
     /// one.
-    custom: [@typeInfo(CursorShape).@"enum".fields.len]?Custom = @splat(null),
+    custom: [fx_meta.enumFields(@typeInfo(CursorShape).@"enum").len]?Custom = @splat(null),
     /// What the pointer is where nothing asks for another shape.
     default_shape: CursorShape = .arrow,
     /// The shape the last frame's interface asked for.
@@ -44,7 +45,7 @@ pub const Cursors = struct {
     /// from the top - which are copied; null gives the shape back to the
     /// system.
     pub fn setPixels(self: *Cursors, gpa: Allocator, picture: ?platform.CursorImage, shape: CursorShape) !void {
-        const slot = &self.custom[@intFromEnum(shape)];
+        const slot = &self.custom[@backingInt(shape)];
         const given = picture orelse {
             if (slot.*) |held| gpa.free(held.pixels);
             slot.* = null;
@@ -75,7 +76,7 @@ pub const Cursors = struct {
             if (shown.shape == shape and shown.generation == self.generation) return;
         }
         self.shown = .{ .shape = shape, .generation = self.generation };
-        if (self.custom[@intFromEnum(shape)]) |custom| {
+        if (self.custom[@backingInt(shape)]) |custom| {
             window.setCursorImage(.{ .pixels = custom.pixels, .width = custom.width, .height = custom.height, .hot_x = custom.hot_x, .hot_y = custom.hot_y }) catch |err| {
                 log.warn("the pointer's picture was not taken: {t}", .{err});
             };

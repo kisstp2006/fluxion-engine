@@ -114,7 +114,7 @@ pub const Binding = union(enum) {
                 .left => try w.writeAll("Left Mouse"),
                 .right => try w.writeAll("Right Mouse"),
                 .middle => try w.writeAll("Middle Mouse"),
-                else => try w.print("Mouse {d}", .{@intFromEnum(held.button) + 1}),
+                else => try w.print("Mouse {d}", .{@backingInt(held.button) + 1}),
             },
             .pad_button => |held| {
                 try w.writeAll(padButtonName(held.button));
@@ -380,7 +380,7 @@ fn appendUnique(gpa: Allocator, into: *std.ArrayList(Binding), bindings: []const
 
 /// A key's name in words: `Space`, `Left Shift`, `Keypad 7`, `F5`.
 fn writeKey(w: *std.Io.Writer, key: platform.Key) std.Io.Writer.Error!void {
-    if (!key.named() or key == .unknown) return w.print("Key {d}", .{@intFromEnum(key)});
+    if (!key.named() or key == .unknown) return w.print("Key {d}", .{@backingInt(key)});
     var name = @tagName(key);
     if (std.mem.startsWith(u8, name, "kp_")) {
         try w.writeAll("Keypad ");
@@ -447,7 +447,7 @@ test "an input reads as a player would say it" {
         .{ .padAxisOf(.right_trigger, .positive), "Right Trigger" },
     };
     for (cases) |case| {
-        try testing.expectEqualStrings(case[1], try std.fmt.bufPrint(&buffer, "{f}", .{case[0]}));
+        try testing.expectEqualStrings(case[1], try std.mem.print(&buffer, "{f}", .{case[0]}));
     }
 }
 
@@ -487,8 +487,8 @@ test "a player's input map is written, and read back over the game's own" {
     try actions.bind(testing.allocator, "jump", .{ .pad_axis = .{ .axis = .right_trigger, .pad = 0 } });
     const text = try actions.write(testing.allocator);
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"type\": \"key\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"physical\": false") != null);
+    try testing.expect(std.mem.find(u8, text, "\"type\": \"key\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"physical\": false") != null);
 
     var other: Actions = .{};
     defer other.deinit(testing.allocator);

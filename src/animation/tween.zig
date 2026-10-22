@@ -119,7 +119,7 @@ pub const Plan = struct {
 
 /// Every tween's plan: `app.tweens`.
 pub const Tweens = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Plan) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Plan) = .empty,
     /// The tweens done this pass, to say so after it.
     ended: std.ArrayList(Entity) = .empty,
 

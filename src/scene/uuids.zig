@@ -29,7 +29,7 @@ pub const UuidError = error{
 } || Allocator.Error;
 
 pub const Uuids = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Uuid) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Uuid) = .empty,
     by_uuid: std.AutoHashMapUnmanaged(Uuid, Entity) = .empty,
     /// What `new` draws from: seeded by the operating system, or with no
     /// `Io` by a constant, so a test makes the same ones every run.

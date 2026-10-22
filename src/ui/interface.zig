@@ -13,6 +13,7 @@
 //! ```
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -629,7 +630,7 @@ fn lookKey(field: platform.text.Field) u64 {
     std.hash.autoHash(&hasher, field.look != null);
     if (field.look) |look| {
         inline for (.{ look.field, look.button }) |box| {
-            inline for (std.meta.fields(platform.text.Box)) |part| std.hash.autoHash(&hasher, @as(u32, @bitCast(@field(box, part.name))));
+            inline for (fx_meta.fields(platform.text.Box)) |part| std.hash.autoHash(&hasher, @as(u32, @bitCast(@field(box, part.name))));
         }
         std.hash.autoHash(&hasher, look.bar);
         std.hash.autoHash(&hasher, look.hint_color);
@@ -666,7 +667,7 @@ fn keyOn(physical: platform.Key, virtual: platform.Key, mods: platform.Mods) pla
         .window = .none,
         .key = physical,
         .virtual = virtual,
-        .scancode = @enumFromInt(0),
+        .scancode = @fromBackingInt(0),
         .action = .press,
         .mods = mods,
     } };

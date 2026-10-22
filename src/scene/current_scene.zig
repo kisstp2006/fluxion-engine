@@ -23,7 +23,7 @@ pub const CurrentScene = struct {
     /// The scene opened last; `.none` before one has.
     handle: SceneHandle = .none,
     /// Its roots: what the next scene takes away.
-    roots: std.ArrayListUnmanaged(Entity) = .empty,
+    roots: std.ArrayList(Entity) = .empty,
     /// The scene asked for, to open at the end of the frame.
     next: ?SceneHandle = null,
 

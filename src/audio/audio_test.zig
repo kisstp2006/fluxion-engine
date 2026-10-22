@@ -278,7 +278,7 @@ test "a scene writes a player's clip as its file, and reads it back" {
     defer testing.allocator.free(file);
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "beep.wav", .data = file });
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });
     defer app.destroy();
 
@@ -289,8 +289,8 @@ test "a scene writes a player's clip as its file, and reads it back" {
     _ = try app.world.spawnWith(.{player});
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"clip\": \"res://beep.wav\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"bus\": \"Music\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"clip\": \"res://beep.wav\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"bus\": \"Music\"") != null);
 
     app.clearWorld();
     _ = try scene.read(app, written, .{});

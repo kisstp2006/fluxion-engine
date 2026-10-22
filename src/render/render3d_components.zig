@@ -598,7 +598,7 @@ pub const LightmapGI = extern struct {
         x8192,
 
         pub fn texels(self: MaxSize) u32 {
-            return @as(u32, 512) << @intCast(@intFromEnum(self));
+            return @as(u32, 512) << @intCast(@backingInt(self));
         }
     };
 
@@ -610,7 +610,7 @@ pub const LightmapGI = extern struct {
 
         /// How many rays a texel sends for the light bounced to it.
         pub fn rays(self: Quality) u32 {
-            const step: u5 = @intCast(@intFromEnum(self));
+            const step: u5 = @intCast(@backingInt(self));
             return @as(u32, 16) << (2 * step);
         }
     };

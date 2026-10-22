@@ -99,7 +99,7 @@ refused: std.AutoHashMapUnmanaged(Entity, void) = .empty,
 /// Pairs of bodies kept from touching, with how many times each was asked:
 /// the collision exceptions, by entity, so they outlast a body made anew.
 /// The physics is told of each pair once, while both bodies are there.
-exceptions: std.AutoArrayHashMapUnmanaged(EntityPair, u32) = .empty,
+exceptions: std.array_hash_map.Auto(EntityPair, u32) = .empty,
 tile_bodies: std.AutoHashMapUnmanaged(Entity, TileBody) = .empty,
 
 /// Two entities, the lower first, so either order names the pair.

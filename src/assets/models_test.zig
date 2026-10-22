@@ -39,7 +39,7 @@ const Folder = struct {
     /// Where it is, from the working folder: in its own buffer, so only
     /// once it is where it stays.
     fn root(self: *Folder) []const u8 {
-        return std.fmt.bufPrint(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
+        return std.mem.print(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
     }
 
     fn init(folder: *Folder) !void {
@@ -50,7 +50,7 @@ const Folder = struct {
         var pixels: [2 * 2 * 4]u8 = undefined;
         for (0..4) |at| pixels[at * 4 ..][0..4].* = .{ 220, 40, 40, 255 };
         var path: [200]u8 = undefined;
-        try image.png.writeFile(testing.allocator, testing.io, try std.fmt.bufPrint(&path, "{s}/models/red.png", .{folder.root()}), .{ .width = 2, .height = 2, .pixels = &pixels, .row_pitch = 8 }, .{});
+        try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&path, "{s}/models/red.png", .{folder.root()}), .{ .width = 2, .height = 2, .pixels = &pixels, .row_pitch = 8 }, .{});
     }
 
     fn deinit(self: *Folder) void {
@@ -77,7 +77,7 @@ fn triangle() ![]const u8 {
     @memcpy(raw[36..], std.mem.asBytes(&uvs));
     var coded: [std.base64.standard.Encoder.calcSize(raw.len)]u8 = undefined;
     _ = std.base64.standard.Encoder.encode(&coded, &raw);
-    return std.fmt.bufPrint(&triangle_text,
+    return std.mem.print(&triangle_text,
         \\{{
         \\  "asset": {{ "version": "2.0" }},
         \\  "scenes": [{{ "nodes": [0, 2, 3] }}],
@@ -765,7 +765,7 @@ test "a picture a material or a scene names is sampled as the project says, unle
     var pixels: [2 * 2 * 4]u8 = @splat(255);
     var path: [200]u8 = undefined;
     for ([_][]const u8{ "blue", "green" }) |name| {
-        try image.png.writeFile(testing.allocator, testing.io, try std.fmt.bufPrint(&path, "{s}/models/{s}.png", .{ folder.root(), name }), .{ .width = 2, .height = 2, .pixels = &pixels, .row_pitch = 8 }, .{});
+        try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&path, "{s}/models/{s}.png", .{ folder.root(), name }), .{ .width = 2, .height = 2, .pixels = &pixels, .row_pitch = 8 }, .{});
     }
     try folder.put("models/floor.mat3d", "{ \"albedo_texture\": \"res://models/red.png\" }");
     try folder.put("models/two.json",
@@ -794,8 +794,8 @@ test "a picture a material or a scene names is sampled as the project says, unle
     // Written again, only what is not the project's is said.
     const text = try @import("../scene/scene_write.zig").write(app, testing.allocator, .{});
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"nearest\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"linear\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"nearest\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"linear\"") == null);
 }
 
 test "a picture read in the background has its .uid file read with it, so the game's thread never reads one" {
@@ -815,7 +815,7 @@ test "a picture read in the background has its .uid file read with it, so the ga
     try testing.expect(app.assets.findTexture("res://models/red.png") != null);
     const uid = (try app.project.uidOf("res://models/red.png")).?;
     var text: [36]u8 = undefined;
-    try testing.expectEqualStrings("6f1c2a1e-5b7d-4e3a-9c2f-0a1b2c3d4e5f", std.fmt.bufPrint(&text, "{f}", .{uid}) catch unreachable);
+    try testing.expectEqualStrings("6f1c2a1e-5b7d-4e3a-9c2f-0a1b2c3d4e5f", std.mem.print(&text, "{f}", .{uid}) catch unreachable);
 }
 
 test "streaming skips resident picture decoding and recovers eviction during preparation" {

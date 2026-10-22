@@ -38,7 +38,7 @@ pub const Instance = struct {
 };
 
 pub const Instances = struct {
-    by_root: std.AutoArrayHashMapUnmanaged(Entity, Instance) = .empty,
+    by_root: std.array_hash_map.Auto(Entity, Instance) = .empty,
 
     pub fn deinit(self: *Instances, gpa: Allocator) void {
         for (self.by_root.values()) |held| held.deinit(gpa);

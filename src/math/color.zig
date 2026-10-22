@@ -78,8 +78,8 @@ pub const Color = extern struct {
     /// not opaque. In `buffer`.
     pub fn hexText(self: Color, buffer: *[9]u8) []const u8 {
         const bytes = [4]u8{ byteOf(self.r), byteOf(self.g), byteOf(self.b), byteOf(self.a) };
-        if (bytes[3] == 255) return std.fmt.bufPrint(buffer, "#{x:0>2}{x:0>2}{x:0>2}", .{ bytes[0], bytes[1], bytes[2] }) catch unreachable;
-        return std.fmt.bufPrint(buffer, "#{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ bytes[0], bytes[1], bytes[2], bytes[3] }) catch unreachable;
+        if (bytes[3] == 255) return std.mem.print(buffer, "#{x:0>2}{x:0>2}{x:0>2}", .{ bytes[0], bytes[1], bytes[2] }) catch unreachable;
+        return std.mem.print(buffer, "#{x:0>2}{x:0>2}{x:0>2}{x:0>2}", .{ bytes[0], bytes[1], bytes[2], bytes[3] }) catch unreachable;
     }
 
     fn byteOf(value: f32) u8 {

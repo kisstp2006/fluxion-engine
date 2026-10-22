@@ -83,7 +83,7 @@ test "a scene holds an instance of another, made from it, with what it says of i
     const big_uuid: Uuid = .parseComptime("20000000-0000-4000-8000-000000000002");
     const wing_uuid = Uuid.fromName(big_uuid, &wing_in_file.bytes).toString();
     var buffer: [1024]u8 = undefined;
-    const level = try std.fmt.bufPrint(&buffer,
+    const level = try std.mem.print(&buffer,
         \\{{ "fluxion_scene": 3, "entities": [
         \\  {{ "uuid": "20000000-0000-4000-8000-000000000001", "name": "Cave", "Transform2D": {{}} }},
         \\  {{ "uuid": "20000000-0000-4000-8000-000000000002", "parent": "20000000-0000-4000-8000-000000000001", "name": "Big bat",
@@ -113,9 +113,9 @@ test "a scene holds an instance of another, made from it, with what it says of i
     // Written as it was read: the instance, and what differs from its scene.
     const saved = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(saved);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"instance\": \"res://bat.json\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"removed\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"Wing\"") == null);
+    try testing.expect(std.mem.find(u8, saved, "\"instance\": \"res://bat.json\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"removed\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"Wing\"") == null);
     app.clearWorld();
     _ = try scene.read(app, saved, .{});
     try check(app);
@@ -132,8 +132,8 @@ test "an instance's root changed in the world is saved as what differs from its 
     const saved = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(saved);
     // Its sprite is the scene's, so the file says nothing of it.
-    try testing.expect(std.mem.indexOf(u8, saved, "\"Sprite\"") == null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"Area2D\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"Sprite\"") == null);
+    try testing.expect(std.mem.find(u8, saved, "\"Area2D\"") != null);
 
     app.clearWorld();
     _ = try scene.read(app, saved, .{});
@@ -162,7 +162,7 @@ test "a branch is saved as a scene of its own, with nothing it hangs from" {
     defer info.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 2), info.entities);
     try testing.expectEqual(@as(usize, 1), info.roots);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"Sky\"") == null);
+    try testing.expect(std.mem.find(u8, saved, "\"Sky\"") == null);
 
     // And so it is a scene an instance can be made of.
     const branch = try app.addScene("res://cave.json", saved);
@@ -222,7 +222,7 @@ const Folder = struct {
     }
 
     fn at(folder: *Folder) ![]const u8 {
-        folder.root = try std.fmt.bufPrint(&folder.buffer, ".zig-cache/tmp/{s}", .{folder.tmp.sub_path});
+        folder.root = try std.mem.print(&folder.buffer, ".zig-cache/tmp/{s}", .{folder.tmp.sub_path});
         return folder.root;
     }
 
@@ -270,7 +270,7 @@ test "a scene read in the background has its pictures made when it is taken" {
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Loading" } });
     var pixels: [4 * 4 * 4]u8 = @splat(200);
     var path_buffer: [200]u8 = undefined;
-    const picture_path = try std.fmt.bufPrint(&path_buffer, "{s}/hero.png", .{root});
+    const picture_path = try std.mem.print(&path_buffer, "{s}/hero.png", .{root});
     try image.png.writeFile(testing.allocator, testing.io, picture_path, .{ .width = 4, .height = 4, .pixels = &pixels, .row_pitch = 16 }, .{});
     try folder.put("level.json", "{ \"fluxion_scene\": 3, \"entities\": [ { \"name\": \"Hero\", \"Transform2D\": {}, \"Sprite\": { \"texture\": \"res://hero.png\" } } ] }");
 
@@ -328,7 +328,7 @@ test "a picture, a sound, and a scene's sounds are read in the background, and t
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Loading" } });
     var pixels: [4 * 4 * 4]u8 = @splat(90);
     var path_buffer: [200]u8 = undefined;
-    const picture_path = try std.fmt.bufPrint(&path_buffer, "{s}/hero.png", .{root});
+    const picture_path = try std.mem.print(&path_buffer, "{s}/hero.png", .{root});
     try image.png.writeFile(testing.allocator, testing.io, picture_path, .{ .width = 4, .height = 4, .pixels = &pixels, .row_pitch = 16 }, .{});
     const wav = silence();
     try folder.put("step.wav", &wav);

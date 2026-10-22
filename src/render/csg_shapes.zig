@@ -34,6 +34,7 @@
 //! UVs of its own.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const csg = @import("fluxion_csg");
@@ -114,11 +115,11 @@ pub const CSGShape3D = extern struct {
     }
 
     comptime {
-        for (std.meta.fields(CSGShape3D)) |field| {
+        for (fx_meta.fields(CSGShape3D)) |field| {
             const tag = @field(Field, field.name);
-            var found = std.mem.indexOfScalar(Field, &common_fields, tag) != null;
+            var found = std.mem.findScalar(Field, &common_fields, tag) != null;
             for (std.enums.values(Shape)) |kind| {
-                if (std.mem.indexOfScalar(Field, activeFields(kind), tag) != null) found = true;
+                if (std.mem.findScalar(Field, activeFields(kind), tag) != null) found = true;
             }
             if (!found) @compileError("CSGShape3D." ++ field.name ++ " is in no shape's activeFields nor in common_fields");
         }
@@ -203,7 +204,7 @@ pub const settle_frames = 30;
 
 /// The mesh of every `CSGShape3D` at the top, by its entity.
 pub const Shapes = struct {
-    of_top: std.AutoArrayHashMapUnmanaged(Entity, Made) = .empty,
+    of_top: std.array_hash_map.Auto(Entity, Made) = .empty,
     /// How many meshes have been made: one more each time a shape changed.
     made: u64 = 0,
 
@@ -353,7 +354,7 @@ const Building = struct {
         const arena = self.arena;
         const material = if (shape.material.isNone()) inherited else shape.material;
         const tag = try self.tagOf(material);
-        const affine: csg.Affine = .ofColumns(@bitCast(place));
+        const affine: csg.Affine = .ofColumns(place.array());
         const radius: f64 = @abs(shape.radius);
         const sides = std.math.clamp(shape.sides, min_sides, max_sides);
         var solid: csg.Solid = switch (shape.shape) {

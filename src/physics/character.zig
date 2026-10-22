@@ -76,7 +76,7 @@ pub const Collision = struct {
 /// What each character's last `moveAndSlide` met, in order: a wall, then
 /// the floor it slid down onto.
 pub const Slides = struct {
-    by_entity: std.AutoArrayHashMapUnmanaged(Entity, std.ArrayList(Collision)) = .empty,
+    by_entity: std.array_hash_map.Auto(Entity, std.ArrayList(Collision)) = .empty,
 
     pub fn deinit(self: *Slides, gpa: std.mem.Allocator) void {
         for (self.by_entity.values()) |*met| met.deinit(gpa);

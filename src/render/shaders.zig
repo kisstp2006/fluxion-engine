@@ -205,11 +205,11 @@ fn readParams(loading: *Loading) anyerror!void {
 const Table = id.handle.Table(Shader);
 
 fn toId(handle: ShaderHandle) Table.Handle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 fn fromId(handle: Table.Handle) ShaderHandle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 /// Every `.shader` file read, compiled for the 2D layer.
@@ -424,7 +424,7 @@ pub const Param = struct {
 
 /// Numbers given to a shader, by the names of the fields they fill: an
 /// entity's, or a material's.
-pub const ParamList = std.ArrayListUnmanaged(Param);
+pub const ParamList = std.ArrayList(Param);
 
 /// The number a list gives a field, or null for none.
 pub fn paramIn(list: []const Param, name: []const u8) ?[]const f32 {
@@ -482,7 +482,7 @@ pub fn copyParams(gpa: Allocator, list: []const Param) Allocator.Error!ParamList
 /// The numbers each entity's material gives its shader, kept beside the
 /// world as its words are, and gone with it.
 pub const Params = struct {
-    of_entity: std.AutoHashMapUnmanaged(Entity, std.ArrayListUnmanaged(Param)) = .empty,
+    of_entity: std.AutoHashMapUnmanaged(Entity, std.ArrayList(Param)) = .empty,
 
     pub fn deinit(self: *Params, gpa: Allocator) void {
         self.freeAll(gpa);

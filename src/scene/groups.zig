@@ -16,7 +16,7 @@ const Entity = ecs.Entity;
 
 pub const Groups = struct {
     /// Each group's members, in the order they joined. Each name is owned.
-    by_name: std.StringArrayHashMapUnmanaged(std.ArrayListUnmanaged(Entity)) = .empty,
+    by_name: std.array_hash_map.String(std.ArrayList(Entity)) = .empty,
 
     pub fn deinit(self: *Groups, gpa: Allocator) void {
         self.freeAll(gpa);
@@ -97,7 +97,7 @@ pub const Groups = struct {
         for (self.by_name.values()) |*held| dropDead(held, &app.world);
     }
 
-    fn dropDead(held: *std.ArrayListUnmanaged(Entity), world: *const ecs.World) void {
+    fn dropDead(held: *std.ArrayList(Entity), world: *const ecs.World) void {
         var at = held.items.len;
         while (at > 0) {
             at -= 1;

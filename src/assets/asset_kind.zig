@@ -145,7 +145,7 @@ pub const AssetKind = enum {
     /// `.json` is a scene only when it says so inside, which its name cannot
     /// tell: it is left for the caller to look into.
     pub fn ofPath(path: []const u8) ?AssetKind {
-        const ending = std.fs.path.extension(path);
+        const ending = std.Io.Dir.path.extension(path);
         if (std.ascii.eqlIgnoreCase(ending, ".json")) return null;
         for (std.enums.values(AssetKind)) |kind| {
             for (kind.extensions()) |known| {

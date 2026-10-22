@@ -43,7 +43,7 @@ over: Entity = .none,
 hit: Entity = .none,
 hit_shape: Entity = .none,
 /// The objects mouse buttons went down on and are not up yet.
-holding: std.AutoArrayHashMapUnmanaged(Entity, ButtonMask) = .empty,
+holding: std.array_hash_map.Auto(Entity, ButtonMask) = .empty,
 
 pub fn deinit(self: *Picking3D, gpa: Allocator) void {
     self.holding.deinit(gpa);

@@ -184,7 +184,7 @@ test "a scene writes a player's library as its file, and an animation from Flux"
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "ui.anim", .data = library_text });
     var buffer: [128]u8 = undefined;
-    const root_dir = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root_dir = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root_dir, .fixed_delta = 0.25 });
     defer app.destroy();
     app.time.source = .{ .fixed = 0.25 };
@@ -210,8 +210,8 @@ test "a scene writes a player's library as its file, and an animation from Flux"
 
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"library\": \"res://ui.anim\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"autoplay\": \"blink\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"library\": \"res://ui.anim\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"autoplay\": \"blink\"") != null);
 
     try app.world.add(root, script.Script.of(handle));
     for (0..6) |_| _ = try app.step();
@@ -292,7 +292,7 @@ test "a bone's track moves that bone of the skeleton it names, and is written wi
 
     const text = try app.animation_libraries.textOf(app, testing.allocator, app.findAnimations("rig.anim").?);
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"bone\": \"Arm\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"bone\": \"Arm\"") != null);
     const copy = app.animation_libraries.edit(try app.addAnimations("copy.anim", text)).?;
     const track = copy.animations.items[0].boneTrackOf("Rig", "Arm", "rotation").?;
     try testing.expectEqual(@as(usize, 2), track.keys.items.len);

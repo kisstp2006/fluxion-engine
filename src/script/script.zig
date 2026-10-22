@@ -173,6 +173,7 @@ const assetValue = @import("script_host.zig").assetValue;
 const classAsked = @import("script_service.zig").classAsked;
 const classFor = @import("script_service.zig").classFor;
 const clockKey = @import("time_access.zig").clockKey;
+const clockOfKey = @import("time_access.zig").clockOfKey;
 const expected = @import("script_service.zig").expected;
 const loadImport = @import("script_service.zig").loadImport;
 const scriptValueOf = @import("script_host.zig").scriptValueOf;
@@ -270,11 +271,11 @@ pub const ScriptHandle = extern struct {
     }
 
     fn toId(self: ScriptHandle) FileId {
-        return @bitCast(self);
+        return .{ .index = self.index, .generation = self.generation };
     }
 
     fn fromId(handle: FileId) ScriptHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -341,7 +342,7 @@ pub const Script = extern struct {
 
     /// The struct's name as written: up to the first zero byte.
     pub fn structName(self: *const Script) []const u8 {
-        const end = std.mem.indexOfScalar(u8, &self.struct_name, 0) orelse self.struct_name.len;
+        const end = std.mem.findScalar(u8, &self.struct_name, 0) orelse self.struct_name.len;
         return self.struct_name[0..end];
     }
 };
@@ -384,13 +385,13 @@ pub fn appOf(vm: *flux.Vm) *App {
 /// asked.
 pub fn describe(vm: *flux.Vm, bound: actions.Binding) []const u8 {
     const scripts: *Scripts = @ptrCast(@alignCast(vm.host.?));
-    return std.fmt.bufPrint(&scripts.described, "{f}", .{bound}) catch "";
+    return std.mem.print(&scripts.described, "{f}", .{bound}) catch "";
 }
 
 /// A type's name as a script writes it, without the file it is in.
 pub fn shortName(t: *const reflect.Type) []const u8 {
     const full = t.name.slice();
-    const dot = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    const dot = std.mem.findScalarLast(u8, full, '.') orelse return full;
     return full[dot + 1 ..];
 }
 
@@ -485,7 +486,7 @@ const Instance = struct {
     methods: std.EnumArray(Lifecycle, ?flux.Value) = .initFill(null),
     readied: bool = false,
     /// The methods whose failure has been said. The rest are only counted.
-    said: std.EnumSet(Lifecycle) = .initEmpty(),
+    said: std.EnumSet(Lifecycle) = .empty,
 };
 
 /// What the engine calls in `Scripts`, through pointers `App.useScripts`
@@ -579,7 +580,7 @@ pub const Scripts = struct {
     was_in_front: ?bool = null,
     files: FileTable = .empty,
     /// Each entity's instance, in the order they were made.
-    instances: std.AutoArrayHashMapUnmanaged(Entity, Instance) = .empty,
+    instances: std.array_hash_map.Auto(Entity, Instance) = .empty,
     /// Each instance's entity, by the instance: whose signal an emit is.
     entity_of: std.AutoHashMapUnmanaged(*flux.object.Obj, Entity) = .empty,
     /// The handle each entity is to the scripts, held from the first time
@@ -847,7 +848,7 @@ pub const Scripts = struct {
         while (modules.next()) |entry| {
             const module = entry.value_ptr.*;
             if (module == old) continue;
-            if (std.mem.indexOfScalar(*flux.object.Module, module.imports.items, old) != null) try importers.append(gpa, module);
+            if (std.mem.findScalar(*flux.object.Module, module.imports.items, old) != null) try importers.append(gpa, module);
         }
         for (importers.items) |module| {
             var files = self.files.iterator();
@@ -1057,7 +1058,7 @@ pub const Scripts = struct {
         // afresh, and each failure said again.
         self.refused.clearRetainingCapacity();
         for (self.instances.values()) |*inst| {
-            inst.said = .initEmpty();
+            inst.said = .empty;
             self.lookUp(inst);
         }
         // A signal the new code declares may have connections waiting: on
@@ -1547,11 +1548,11 @@ pub const Scripts = struct {
             for (0..platform.GamepadButton.count) |i| {
                 const went_down = state.pressed.isSet(i);
                 const came_up = state.released.isSet(i);
-                if (went_down) try events.append(gpa, .{ .pad_button = .{ .button = @enumFromInt(i), .pad = @intCast(slot), .pressed = true } });
-                if (came_up) try events.append(gpa, .{ .pad_button = .{ .button = @enumFromInt(i), .pad = @intCast(slot), .pressed = false } });
+                if (went_down) try events.append(gpa, .{ .pad_button = .{ .button = @fromBackingInt(@intCast(i)), .pad = @intCast(slot), .pressed = true } });
+                if (came_up) try events.append(gpa, .{ .pad_button = .{ .button = @fromBackingInt(@intCast(i)), .pad = @intCast(slot), .pressed = false } });
             }
             for (state.axes, state.axes_before, 0..) |now, before, i| {
-                if (now != before) try events.append(gpa, .{ .pad_axis = .{ .axis = @enumFromInt(i), .pad = @intCast(slot), .value = now } });
+                if (now != before) try events.append(gpa, .{ .pad_axis = .{ .axis = @fromBackingInt(@intCast(i)), .pad = @intCast(slot), .value = now } });
             }
         }
     }
@@ -1696,7 +1697,7 @@ pub const Scripts = struct {
 
         const name = class.as(flux.object.Class).name.bytes();
         var spelled: [64]u8 = undefined;
-        const own = std.mem.eql(u8, name, std.fs.path.stem(source)) or std.mem.eql(u8, name, expected(source, &spelled));
+        const own = std.mem.eql(u8, name, std.Io.Dir.path.stem(source)) or std.mem.eql(u8, name, expected(source, &spelled));
         return data_file.write(self.app.gpa, source, if (own) "" else name, values);
     }
 
@@ -1922,7 +1923,7 @@ pub const Scripts = struct {
         defer due.deinit(self.app.gpa);
         var it = self.clock_signals.iterator();
         while (it.next()) |entry| {
-            const handle: ClockHandle = @bitCast(entry.key_ptr.*);
+            const handle = clockOfKey(entry.key_ptr.*);
             const clock = self.app.clocks.get(handle) orelse continue;
             const counts = [3]u64{ clock.passed.minutes, clock.passed.hours, clock.passed.days };
             for (entry.value_ptr.*, counts) |signal, count| {
@@ -1942,7 +1943,7 @@ pub const Scripts = struct {
 
     pub fn bridgeOf(self: *Scripts, source: Entity, component: []const u8, name: []const u8, arity: usize) flux.Vm.Error!flux.Value {
         const gpa = self.app.gpa;
-        const key = try std.fmt.allocPrint(gpa, "{s}.{s}", .{ component, name });
+        const key = try gpa.print("{s}.{s}", .{ component, name });
         for (self.bridges.items) |held| {
             if (held.source.eql(source) and std.mem.eql(u8, held.key, key)) {
                 gpa.free(key);
@@ -2077,7 +2078,7 @@ pub const Scripts = struct {
         for (signalsOf(self, entity, &found)) |info| {
             const key: signals.Key = .{ .component = component_name, .name = info.name };
             var buffer: [128]u8 = undefined;
-            if (std.fmt.bufPrint(&buffer, component_name ++ ".{s}", .{info.name})) |dotted| {
+            if (std.mem.print(&buffer, component_name ++ ".{s}", .{info.name})) |dotted| {
                 try self.app.signals.know(entity, dotted, key);
             } else |_| {}
             // By its bare name, unless a component of the entity says it too.
@@ -2131,7 +2132,7 @@ pub const Scripts = struct {
 
     /// The signal of `app`'s, made the first time a script reaches for it.
     pub fn appSignal(self: *Scripts, which: AppSignal) flux.Vm.Error!flux.Value {
-        const held = &self.app_signals[@intFromEnum(which)];
+        const held = &self.app_signals[@backingInt(which)];
         if (held.tag != .signal) {
             const made = try self.vm.newSignal(@tagName(which), which.params());
             try self.vm.hold(made);
@@ -2141,7 +2142,7 @@ pub const Scripts = struct {
     }
 
     fn sayAppSignal(self: *Scripts, which: AppSignal, args: []const flux.Value) void {
-        const signal = self.app_signals[@intFromEnum(which)];
+        const signal = self.app_signals[@backingInt(which)];
         if (signal.tag != .signal) return;
         self.vm.setBudget(self.options.budget);
         self.vm.emitSignalValue(signal, args) catch |err| switch (err) {
@@ -2161,9 +2162,9 @@ pub const Scripts = struct {
 
     /// The signal of `net`'s, made the first time a script reaches for it.
     pub fn netSignal(self: *Scripts, which: NetAccess.Signal) flux.Vm.Error!flux.Value {
-        const held = &self.net_signals[@intFromEnum(which)];
+        const held = &self.net_signals[@backingInt(which)];
         if (held.tag != .signal) {
-            const made = try self.vm.newSignal(@tagName(which), @intCast(NetAccess.signal_args[@intFromEnum(which)].fields().len));
+            const made = try self.vm.newSignal(@tagName(which), @intCast(NetAccess.signal_args[@backingInt(which)].fields().len));
             try self.vm.hold(made);
             held.* = made;
         }
@@ -2183,7 +2184,7 @@ pub const Scripts = struct {
                 .joined => .joined,
                 .left => .left,
             };
-            const signal = self.net_signals[@intFromEnum(which)];
+            const signal = self.net_signals[@backingInt(which)];
             if (signal.tag != .signal) continue;
             vm.setBudget(self.options.budget);
             self.sayNet(signal, event) catch |err| switch (err) {
@@ -2528,7 +2529,7 @@ const Printed = struct {
             if (self.len == self.line.len) {
                 const cut = wholeCharacters(self.line[0..self.len]);
                 said.info("{s}", .{self.line[0..cut]});
-                std.mem.copyForwards(u8, self.line[0 .. self.len - cut], self.line[cut..self.len]);
+                @memmove(self.line[0 .. self.len - cut], self.line[cut..self.len]);
                 self.len -= cut;
             }
             self.line[self.len] = c;
@@ -2562,8 +2563,8 @@ test "a file's own struct is the one named after it, in CamelCase" {
     try testing.expectEqualStrings("Gate", Script.named(.none, "Gate").structName());
     try testing.expectEqualStrings("", Script.of(.none).structName());
     // Cut at the last whole character: 47 bytes, then one of two.
-    const long = "a" ** 47 ++ "é";
-    try testing.expectEqualStrings("a" ** 47, Script.named(.none, long).structName());
+    const long = &@as([47:0]u8, @splat('a')) ++ "é";
+    try testing.expectEqualStrings(&@as([47:0]u8, @splat('a')), Script.named(.none, long).structName());
 }
 
 test "what a script prints is said a line at a time" {
@@ -2648,7 +2649,7 @@ pub fn jsonOf(doc: *json.Document, value: flux.Value) json.EditError!json.Value 
                 var digits: [24]u8 = undefined;
                 const name: []const u8 = switch (entry.key.tag) {
                     .string => entry.key.as(flux.object.String).bytes(),
-                    .int => std.fmt.bufPrint(&digits, "{d}", .{entry.key.asInt()}) catch unreachable,
+                    .int => std.mem.print(&digits, "{d}", .{entry.key.asInt()}) catch unreachable,
                     .enum_value => flux.object.EnumType.from(entry.key.obj()).members[entry.key.extra].bytes(),
                     else => continue,
                 };

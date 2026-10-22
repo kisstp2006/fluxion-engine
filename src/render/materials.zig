@@ -77,11 +77,11 @@ pub const Materials = struct {
     };
 
     fn toId(handle: MaterialHandle) Inner.Handle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     fn fromId(handle: Inner.Handle) MaterialHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     pub fn deinit(self: *Materials, gpa: Allocator) void {

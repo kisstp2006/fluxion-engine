@@ -89,8 +89,8 @@ const Obstacle = struct {
 /// How the map is made: how far apart two regions' edges may be and still
 /// meet, and how far from a mesh a link's ends may be.
 settings: Map.Settings = .{},
-agents: std.AutoArrayHashMapUnmanaged(Entity, Agent) = .empty,
-obstacles: std.AutoArrayHashMapUnmanaged(Entity, Obstacle) = .empty,
+agents: std.array_hash_map.Auto(Entity, Agent) = .empty,
+obstacles: std.array_hash_map.Auto(Entity, Obstacle) = .empty,
 /// Counts up each time an obstacle that affects ways has moved far enough
 /// for the ways round it to be found again.
 obstacle_moves: u32 = 0,

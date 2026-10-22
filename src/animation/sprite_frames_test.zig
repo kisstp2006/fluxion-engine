@@ -28,7 +28,7 @@ const quarterSecondApp = @import("../test_helpers.zig").quarterSecondApp;
 /// them at four frames a second: `walk`, round and round; `once`, three
 /// frames once; `swing`, three frames back and forth; `none`, no frames.
 fn rigged(app: *App) !sprite_frames.SpriteFramesHandle {
-    const sheet = try app.assets.textureFromPixels(16, 4, &(.{255} ** (16 * 4 * 4)), .{});
+    const sheet = try app.assets.textureFromPixels(16, 4, &(@as([16 * 4 * 4]u8, @splat(255))), .{});
     return app.addGridFrames("strip.frames", sheet, 4, 1, &.{
         .{ .name = "walk", .cells = &.{ 0, 1, 2, 3 }, .speed = 4 },
         .{ .name = "once", .cells = &.{ 0, 1, 2 }, .speed = 4, .loop = .none },
@@ -156,9 +156,9 @@ test "sprite frames are written as they are, and read back so" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root_dir = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root_dir = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var png_buffer: [192]u8 = undefined;
-    try image.png.writeFile(testing.allocator, testing.io, try std.fmt.bufPrint(&png_buffer, "{s}/sheet.png", .{root_dir}), .{ .width = 8, .height = 4, .pixels = &(.{255} ** 128), .row_pitch = 32 }, .{});
+    try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&png_buffer, "{s}/sheet.png", .{root_dir}), .{ .width = 8, .height = 4, .pixels = &(@as([128]u8, @splat(255))), .row_pitch = 32 }, .{});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "hero.frames", .data =
         \\{ "fluxion_frames": 2, "animations": [
         \\    { "name": "walk", "speed": 8, "frames": [
@@ -182,10 +182,10 @@ test "sprite frames are written as they are, and read back so" {
 
     const text = try app.sprite_frames.textOf(app, testing.allocator, handle);
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"fluxion_frames\": 2") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"loop\": \"pingpong\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"duration\": 2") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"texture\": \"res://sheet.png\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"fluxion_frames\": 2") != null);
+    try testing.expect(std.mem.find(u8, text, "\"loop\": \"pingpong\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"duration\": 2") != null);
+    try testing.expect(std.mem.find(u8, text, "\"texture\": \"res://sheet.png\"") != null);
 
     // Read again from what was written: the same frames.
     const copy = try app.addSpriteFrames("copy.frames", text);
@@ -376,16 +376,16 @@ test "writing the animation, the frame or the frames does what their setters do"
     try testing.expect(!of(app, e).isPlaying());
     try testing.expectEqual(@as(i32, 0), of(app, e).frame);
     const said = Heard.said();
-    try testing.expect(std.mem.indexOfScalar(u8, said, 's') != null);
-    try testing.expect(std.mem.indexOfScalar(u8, said, 'a') != null);
+    try testing.expect(std.mem.findScalar(u8, said, 's') != null);
+    try testing.expect(std.mem.findScalar(u8, said, 'a') != null);
 
     // Written as a field, the frames are the same too.
     of(app, e).sprite_frames = strip;
     _ = try app.step();
     try testing.expectEqualStrings("walk", of(app, e).animationName());
     const again = Heard.said();
-    try testing.expect(std.mem.indexOfScalar(u8, again, 's') != null);
-    try testing.expect(std.mem.indexOfScalar(u8, again, 'a') != null);
+    try testing.expect(std.mem.findScalar(u8, again, 's') != null);
+    try testing.expect(std.mem.findScalar(u8, again, 'a') != null);
 }
 
 test "an animation with no frames does not play, and a frame without a texture shows nothing" {
@@ -464,9 +464,9 @@ test "a scene keeps what it is, and not what the engine works out while it plays
     try steps(app, 4);
     const text = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(text);
-    try testing.expect(std.mem.indexOf(u8, text, "\"autoplay\": \"swing\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"autoplay\": \"swing\"") != null);
     for ([_][]const u8{ "playing", "custom_speed", "seen", "told", "frame_count", "started", "check_" }) |kept| {
-        try testing.expect(std.mem.indexOf(u8, text, kept) == null);
+        try testing.expect(std.mem.find(u8, text, kept) == null);
     }
 }
 
@@ -490,7 +490,7 @@ test "a script plays it, leaving arguments out, writes it through its setters, a
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root_dir = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root_dir = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root_dir, .fixed_delta = 0.25 });
     defer app.destroy();
     app.time.source = .{ .fixed = 0.25 };

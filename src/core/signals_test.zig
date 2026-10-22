@@ -421,7 +421,7 @@ test "a component added later does not make one connection two signals" {
     // And a scene says which, and is read back as the same one.
     const bytes = try write(app, testing.allocator, .{});
     defer testing.allocator.free(bytes);
-    try testing.expect(std.mem.indexOf(u8, bytes, "\"signal\": \"Health.hit\"") != null);
+    try testing.expect(std.mem.find(u8, bytes, "\"signal\": \"Health.hit\"") != null);
     const copy = try App.create(testing.allocator, .{ .headless = true });
     defer copy.destroy();
     try copy.registerComponents(.{ Health, Armour });
@@ -469,7 +469,7 @@ test "a bare name two components declare is kept as written, and never heard" {
 
     const saved = try write(app, testing.allocator, .{});
     defer testing.allocator.free(saved);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"signal\": \"hit\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"signal\": \"hit\"") != null);
 
     // Taken away by the name the listing gave it.
     app.disconnectNamed(knight, "hit", .method(listed[0].callable.named.target, "_on_hit"));
@@ -619,7 +619,7 @@ test "a connection goes through a scene and back, flags, unbinds and binds and a
         const bytes = try write(app, testing.allocator, .{ .format = format });
         defer testing.allocator.free(bytes);
         // The bare name, which only Health declares on the player.
-        if (format == .json) try testing.expect(std.mem.indexOf(u8, bytes, "\"signal\": \"hit\"") != null);
+        if (format == .json) try testing.expect(std.mem.find(u8, bytes, "\"signal\": \"hit\"") != null);
 
         const copy = try App.create(testing.allocator, .{ .headless = true });
         defer copy.destroy();
@@ -675,10 +675,10 @@ test "a connection this build knows nothing of is kept through a load and a save
 
     const saved = try write(app, testing.allocator, .{});
     defer testing.allocator.free(saved);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"signal\": \"Inventory.dropped\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"method\": \"_on_dropped\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"easy\"") != null);
-    try testing.expect(std.mem.indexOf(u8, saved, "_on_opened") == null);
+    try testing.expect(std.mem.find(u8, saved, "\"signal\": \"Inventory.dropped\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"method\": \"_on_dropped\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"easy\"") != null);
+    try testing.expect(std.mem.find(u8, saved, "_on_opened") == null);
 }
 
 test "an event sent inside a query is read once, by each reader" {

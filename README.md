@@ -9,11 +9,11 @@
 
 <p align="center">
   <strong>A window, a world, and the loop between them.</strong><br>
-  A game engine for Zig 0.16: an ECS in the middle, a 2D and a 3D renderer, an interface layer, physics, scripts, and scenes kept as JSON or CBOR.
+  A game engine for Zig 0.17: an ECS in the middle, a 2D and a 3D renderer, an interface layer, physics, scripts, and scenes kept as JSON or CBOR.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Zig-0.16-F7A41D?logo=zig&logoColor=white" alt="Zig 0.16">
+  <img src="https://img.shields.io/badge/Zig-0.17-F7A41D?logo=zig&logoColor=white" alt="Zig 0.17">
   <img src="https://img.shields.io/badge/licence-BSD--3--Clause-blue" alt="Licence: BSD-3-Clause">
   <img src="https://img.shields.io/badge/renderer-OpenGL%20%7C%20Direct3D%2011%20%7C%20Direct3D%2012%20%7C%20Vulkan-5c6bc0" alt="Renderer: OpenGL, Direct3D 11, Direct3D 12 or Vulkan">
   <img src="https://img.shields.io/badge/tests-no%20window%2C%20no%20GPU-2ea44f" alt="Tests run with no window and no GPU">

@@ -504,7 +504,7 @@ test "a script read again runs its new code in the instances it has, which keep 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "mover.flux", .data = mover_before });
 
     const app = try scriptedAt(root);
@@ -540,7 +540,7 @@ test "every script under a folder is read again, the imported ones too, as an ed
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "addons/kit");
     try tmp.dir.createDirPath(testing.io, "addons/kitchen");
 
@@ -589,7 +589,7 @@ test "a file loaded after another imported it is the module the import made: its
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "scripts/night");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "scripts/night/night.flux", .data =
         \\struct Night {
@@ -634,7 +634,7 @@ test "a script an editor changes is compiled afresh with those importing it, so 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "scripts/night");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "scripts/night/night.flux", .data =
         \\struct Night {
@@ -662,9 +662,9 @@ test "a script an editor changes is compiled afresh with those importing it, so 
     try testing.expectEqual(now, scripts.vm.moduleNamed("res://scripts/night/night.flux").?);
     // The table's importer, and the one only imported, hold the new module.
     const office_module = scripts.moduleOf(office).?;
-    try testing.expect(std.mem.indexOfScalar(*flux.object.Module, office_module.imports.items, now) != null);
+    try testing.expect(std.mem.findScalar(*flux.object.Module, office_module.imports.items, now) != null);
     const walker = scripts.vm.moduleNamed("res://scripts/night/walker.flux").?;
-    try testing.expect(std.mem.indexOfScalar(*flux.object.Module, walker.imports.items, now) != null);
+    try testing.expect(std.mem.findScalar(*flux.object.Module, walker.imports.items, now) != null);
     for ([_]ScriptHandle{ night, office }) |handle| {
         const image = try app.compiledScript(handle, testing.allocator, .{});
         testing.allocator.free(image);
@@ -675,7 +675,7 @@ test "a script imports the file beside it, and calls another entity's script" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "scripts");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "scripts/numbers.flux", .data =
         \\fn twice(x: int) int { return x * 2; }
@@ -728,7 +728,7 @@ test "a script saved while the game runs is read again when the watch next looks
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "mover.flux", .data = mover_before });
 
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root, .fixed_delta = 0.25 });
@@ -759,7 +759,7 @@ test "a scene keeps an entity's script by its file and struct, and reading it lo
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.flux", .data = door_script });
 
     const app = try scriptedAt(root);
@@ -769,8 +769,8 @@ test "a scene keeps an entity's script by its file and struct, and reading it lo
     try app.setName(door, "front door");
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"res://door.flux\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"Door\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"res://door.flux\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"Door\"") != null);
 
     const copy = try scriptedAt(root);
     defer copy.destroy();
@@ -791,7 +791,7 @@ test "a scene keeps an entity's script by its file and struct, and reading it lo
     try tmp.dir.access(testing.io, "door.flux.uid", .{});
     const saved = try tmp.dir.readFileAlloc(testing.io, "level.json", testing.allocator, .limited(1 << 16));
     defer testing.allocator.free(saved);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"uid\": \"uid://") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"uid\": \"uid://") != null);
 }
 
 test "an editor's analysis compiles a script as the game does, with app and self.entity" {
@@ -1186,7 +1186,7 @@ test "a scene keeps a connection to a script's signal, and it is heard after rea
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.flux", .data = door_signals });
 
     const app = try scriptedAt(root);
@@ -1197,7 +1197,7 @@ test "a scene keeps a connection to a script's signal, and it is heard after rea
     try app.connectNamed(door, "opened", .method(listener, "_on_opened"), .{ .flags = .{ .persist = true } });
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"opened\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"opened\"") != null);
 
     const copy = try scriptedAt(root);
     defer copy.destroy();
@@ -1404,12 +1404,12 @@ test "a script reads the game's files and keeps a save in the player's, and reac
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "levels.txt", .data = "meadow" });
 
     const app = try scriptedAt(root);
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ root, "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ root, "saves" });
     const file = try app.addScript("saver.flux",
         \\const json = @import("json");
         \\var level = "";
@@ -1463,7 +1463,7 @@ test "a script reads the game's files and keeps a save in the player's, and reac
 
     const saved = try app.readText(testing.allocator, "user://slots/one.json");
     defer testing.allocator.free(saved);
-    try testing.expect(std.mem.indexOf(u8, saved, "\"level\": 3") != null);
+    try testing.expect(std.mem.find(u8, saved, "\"level\": 3") != null);
     const kept = try tmp.dir.readFileAlloc(testing.io, "levels.txt", testing.allocator, .limited(64));
     defer testing.allocator.free(kept);
     try testing.expectEqualStrings("meadow", kept);
@@ -1492,7 +1492,7 @@ test "a script asks for the game's actions, and holds one down as a button on th
         \\}
     );
     _ = try app.world.spawnWith(.{Script.of(file)});
-    app.input.apply(.{ .key = .{ .window = .none, .key = .right, .scancode = @enumFromInt(0), .action = .press, .mods = .{} } });
+    app.input.apply(.{ .key = .{ .window = .none, .key = .right, .scancode = @fromBackingInt(0), .action = .press, .mods = .{} } });
     _ = try app.step();
 
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
@@ -1507,7 +1507,7 @@ test "an editor's analysis offers the project's scripts to import, and a name on
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "project.fluxion", .data =
         \\{ "fluxion_project": 2, "application": { "name": "Shop" } }
     });
@@ -1523,16 +1523,16 @@ test "an editor's analysis offers the project's scripts to import, and a name on
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const quoted = "const c = @import(\"\");\n";
-    const files = try flux.service.complete(testing.allocator, arena, "res://shop.flux", quoted, @intCast(std.mem.indexOf(u8, quoted, "\"\"").? + 1), app.scriptSetup());
+    const files = try flux.service.complete(testing.allocator, arena, "res://shop.flux", quoted, @intCast(std.mem.find(u8, quoted, "\"\"").? + 1), app.scriptSetup());
     var labels: std.ArrayList(u8) = .empty;
     for (files.items) |item| try labels.print(arena, "{s} ", .{item.label});
-    try testing.expect(std.mem.indexOf(u8, labels.items, "res://lib/coins.flux ") != null);
-    try testing.expect(std.mem.indexOf(u8, labels.items, "math ") != null);
-    try testing.expect(std.mem.indexOf(u8, labels.items, "secret") == null);
-    try testing.expect(std.mem.indexOf(u8, labels.items, "res://shop.flux ") == null);
+    try testing.expect(std.mem.find(u8, labels.items, "res://lib/coins.flux ") != null);
+    try testing.expect(std.mem.find(u8, labels.items, "math ") != null);
+    try testing.expect(std.mem.find(u8, labels.items, "secret") == null);
+    try testing.expect(std.mem.find(u8, labels.items, "res://shop.flux ") == null);
 
     const typed = "struct Shop {\n    fn ready(self) {\n        const c = Coi\n    }\n}\n";
-    const names = try flux.service.complete(testing.allocator, arena, "res://shop.flux", typed, @intCast(std.mem.indexOf(u8, typed, "Coi\n").? + 3), app.scriptSetup());
+    const names = try flux.service.complete(testing.allocator, arena, "res://shop.flux", typed, @intCast(std.mem.find(u8, typed, "Coi\n").? + 3), app.scriptSetup());
     const coin = for (names.items) |item| {
         if (std.mem.eql(u8, item.label, "Coin")) break item;
     } else return error.NotOffered;
@@ -1545,7 +1545,7 @@ test "an editor's analysis offers the project's actions inside the quotes of a c
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "project.fluxion", .data =
         \\{ "fluxion_project": 2, "application": { "name": "Keys" },
         \\  "input": { "actions": [ { "name": "jump", "bindings": [ { "type": "key", "key": "space" } ] } ] } }
@@ -1565,7 +1565,7 @@ test "an editor's analysis offers the project's actions inside the quotes of a c
         .{ .source = "struct Hero { fn ready(self) { app.pressAction(\"jump\", \"$\"); } }", .offered = false },
         .{ .source = "struct Hero { fn ready(self) { _ = app.find(\"$\"); } }", .offered = false },
     }) |case| {
-        const where = std.mem.indexOfScalar(u8, case.source, '$').?;
+        const where = std.mem.findScalar(u8, case.source, '$').?;
         const source = try std.mem.concat(arena, u8, &.{ case.source[0..where], case.source[where + 1 ..] });
         const found = try flux.service.complete(testing.allocator, arena, "hero.flux", source, @intCast(where), app.scriptSetup());
         var jump: ?flux.service.Item = null;
@@ -1623,7 +1623,7 @@ test "an editor's analysis knows the engine's calls and types: app's, an entity'
         .{ "struct H { fn ready(self) { self.entity.get(AnimatedSprite2D).sprite_frames.$ } }", "addAnimation" },
         .{ "struct H { fn input(self, event) { if (event is KeyEvent) event.$ } }", "isActionPressed" },
     }) |case| {
-        const where = std.mem.indexOfScalar(u8, case[0], '$').?;
+        const where = std.mem.findScalar(u8, case[0], '$').?;
         const text = try std.mem.concat(arena, u8, &.{ case[0][0..where], case[0][where + 1 ..] });
         const found = try flux.service.complete(testing.allocator, arena, "hero.flux", text, @intCast(where), app.scriptSetup());
         const item = for (found.items) |item| {
@@ -1638,7 +1638,7 @@ test "an editor's analysis knows the engine's calls and types: app's, an entity'
     // An event's fields, once `is` says its kind; the methods the engine
     // calls, whole, where a struct's member is written.
     const fields = "struct H { fn input(self, event) { if (event is MouseButtonEvent) event.$ } }";
-    const at = std.mem.indexOfScalar(u8, fields, '$').?;
+    const at = std.mem.findScalar(u8, fields, '$').?;
     const found = try flux.service.complete(testing.allocator, arena, "hero.flux", try std.mem.concat(arena, u8, &.{ fields[0..at], fields[at + 1 ..] }), @intCast(at), app.scriptSetup());
     for ([_][]const u8{ "button", "position", "double_click" }) |name| {
         for (found.items) |item| {
@@ -1653,7 +1653,7 @@ test "an editor's analysis knows the engine's calls and types: app's, an entity'
         .{ "struct H { fn input(self, event: InputEvent) { if (event is KeyE$) {} } }", "KeyEvent" },
         .{ "struct H { fn ready(self) { const k = Ke$ } }", "Key" },
     }) |case| {
-        const cut = std.mem.indexOfScalar(u8, case[0], '$').?;
+        const cut = std.mem.findScalar(u8, case[0], '$').?;
         const got = try flux.service.complete(testing.allocator, arena, "hero.flux", try std.mem.concat(arena, u8, &.{ case[0][0..cut], case[0][cut + 1 ..] }), @intCast(cut), app.scriptSetup());
         for (got.items) |item| {
             if (std.mem.eql(u8, item.label, case[1])) break;
@@ -1663,7 +1663,7 @@ test "an editor's analysis knows the engine's calls and types: app's, an entity'
         }
     }
     const hooks = "struct H {\n    fn upd$\n}\n";
-    const hook_at = std.mem.indexOfScalar(u8, hooks, '$').?;
+    const hook_at = std.mem.findScalar(u8, hooks, '$').?;
     const offered = try flux.service.complete(testing.allocator, arena, "hero.flux", try std.mem.concat(arena, u8, &.{ hooks[0..hook_at], hooks[hook_at + 1 ..] }), @intCast(hook_at), app.scriptSetup());
     const update = for (offered.items) |item| {
         if (std.mem.eql(u8, item.label, "update")) break item;
@@ -1845,7 +1845,7 @@ test "an editor's analysis knows time's calls and what they give" {
     try testing.expectEqualStrings("`date` takes 3 to 6 arguments, and is given 1", said.items[0]);
 
     const text = "fn f() { time.now().$ }";
-    const where = std.mem.indexOfScalar(u8, text, '$').?;
+    const where = std.mem.findScalar(u8, text, '$').?;
     const shown = try std.mem.concat(arena, u8, &.{ text[0..where], text[where + 1 ..] });
     const found = try flux.service.complete(testing.allocator, arena, "calendar.flux", shown, @intCast(where), app.scriptSetup());
     for ([_][]const u8{ "formatStyle", "addDays", "relative", "year" }) |wanted| {
@@ -1862,7 +1862,7 @@ test "a script makes entities and scenes, takes them out, and calls what it defe
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "crate.json", .data =
         \\{ "fluxion_scene": 3, "entities": [ { "uuid": "00000000-0000-4000-8000-00000000000a", "name": "crate", "Counter": { "value": 7 } } ] }
     });
@@ -1905,7 +1905,7 @@ test "a file is a value of its kind to a script, made from its path where one is
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.flux", .data = "struct Door {}" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "ball.json", .data =
         \\{ "fluxion_scene": 3, "entities": [ { "uuid": "00000000-0000-4000-8000-0000000000b1", "name": "Ball" } ] }
@@ -1963,7 +1963,7 @@ test "a script's @exports hold files, lists of anything and maps, from a scene a
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.flux", .data = "struct Door {}" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "chest.flux", .data =
         \\enum Metal { tin, gold }
@@ -2050,7 +2050,7 @@ test "a scene gives a script's @exports their values before its ready, and write
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "guard.flux", .data = guard_script });
     const app = try scriptedAt(root);
     defer app.destroy();
@@ -2085,9 +2085,9 @@ test "a scene gives a script's @exports their values before its ready, and write
 
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"exports\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"hp\": 42") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"mood\": \"angry\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"exports\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"hp\": 42") != null);
+    try testing.expect(std.mem.find(u8, written, "\"mood\": \"angry\"") != null);
 }
 
 test "a default a script's field has is what a scene would write of it" {
@@ -2104,7 +2104,7 @@ test "a default a script's field has is what a scene would write of it" {
 }
 
 fn keyed(key: @import("fluxion_platform").Key, action: @import("fluxion_platform").Action) @import("fluxion_platform").Event {
-    return .{ .key = .{ .window = .none, .key = key, .virtual = key, .scancode = @enumFromInt(0), .action = action, .mods = .{} } };
+    return .{ .key = .{ .window = .none, .key = key, .virtual = key, .scancode = @fromBackingInt(0), .action = action, .mods = .{} } };
 }
 
 test "a script hears the player's input, takes it from the scripts after it, and rebinds an action from it" {
@@ -2206,14 +2206,14 @@ test "a script hears a controller's buttons and its sticks as they move, and a k
     _ = try app.world.spawnWith(.{Script.of(player)});
     _ = try app.step();
 
-    slots[0].state.buttons[@intFromEnum(platform.GamepadButton.a)] = true;
-    slots[0].state.axes[@intFromEnum(platform.GamepadAxis.left_x)] = -0.75;
+    slots[0].state.buttons[@backingInt(platform.GamepadButton.a)] = true;
+    slots[0].state.axes[@backingInt(platform.GamepadAxis.left_x)] = -0.75;
     app.input.readPads(&slots);
     _ = try app.step();
     // Held still: no news.
     app.input.readPads(&slots);
     _ = try app.step();
-    slots[0].state.axes[@intFromEnum(platform.GamepadAxis.left_x)] = 0.25;
+    slots[0].state.axes[@backingInt(platform.GamepadAxis.left_x)] = 0.25;
     app.input.readPads(&slots);
     app.input.apply(keyed(.escape, .press));
     _ = try app.step();
@@ -2333,7 +2333,7 @@ test "a data file is its struct, made anew from Flux with the file's values" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "line.flux", .data =
         \\enum Mood { calm, angry }
         \\struct Line {
@@ -2388,10 +2388,10 @@ test "a script gives the pointer a picture and a default shape" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var name: [160]u8 = undefined;
-    const pixels = [_]u8{ 0, 0, 255, 255 } ** (8 * 8);
-    try @import("fluxion_image").png.writeFile(testing.allocator, testing.io, try std.fmt.bufPrint(&name, "{s}/hand.png", .{root}), .{ .width = 8, .height = 8, .pixels = &pixels, .row_pitch = 32 }, .{});
+    const pixels = @as([(8 * 8) * 4]u8, @bitCast(@as([8 * 8][4]u8, @splat(.{ 0, 0, 255, 255 }))));
+    try @import("fluxion_image").png.writeFile(testing.allocator, testing.io, try std.mem.print(&name, "{s}/hand.png", .{root}), .{ .width = 8, .height = 8, .pixels = &pixels, .row_pitch = 32 }, .{});
     const app = try scriptedAt(root);
     defer app.destroy();
     const file = try app.addScript("pointer.flux",
@@ -2409,16 +2409,16 @@ test "a script gives the pointer a picture and a default shape" {
     _ = try app.step();
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
     try testing.expect(global(app, file, "crosshair").asBool());
-    const hand = app.cursors.custom[@intFromEnum(App.CursorShape.pointing_hand)].?;
+    const hand = app.cursors.custom[@backingInt(App.CursorShape.pointing_hand)].?;
     try testing.expectEqual(@as(u32, 2), hand.hot_x);
-    try testing.expect(app.cursors.custom[@intFromEnum(App.CursorShape.arrow)] != null);
+    try testing.expect(app.cursors.custom[@backingInt(App.CursorShape.arrow)] != null);
 }
 
 test "a script keeps its saves in the player's files: added to, copied, told of, sealed, and as settings and data" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "save.flux", .data =
         \\struct Save {
         \\    @export var name: string = "";
@@ -2430,7 +2430,7 @@ test "a script keeps its saves in the player's files: added to, copied, told of,
     });
     const app = try scriptedAt(root);
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ root, "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ root, "saves" });
     app.secret_cost = .cheapest;
     const file = try app.addScript("keeper.flux",
         \\const saves = @import("res://save.flux");
@@ -2544,18 +2544,18 @@ test "a script keeps its saves in the player's files: added to, copied, told of,
     // The data file names its script and the struct by the file's name.
     const data = try app.readText(testing.allocator, "user://slot.data");
     defer testing.allocator.free(data);
-    try testing.expect(std.mem.indexOf(u8, data, "\"script\": \"res://save.flux\"") != null);
-    try testing.expect(std.mem.indexOf(u8, data, "scratch") == null);
+    try testing.expect(std.mem.find(u8, data, "\"script\": \"res://save.flux\"") != null);
+    try testing.expect(std.mem.find(u8, data, "scratch") == null);
 }
 
 test "a script makes, changes and saves a picture, and draws it as a texture" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const app = try scriptedAt(root);
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ root, "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ root, "saves" });
     const file = try app.addScript("painter.flux",
         \\var white = 0.0;
         \\var part = 0;
@@ -2615,18 +2615,18 @@ test "a script asks the player for a file of theirs, hears the files let go over
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "elsewhere");
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "elsewhere/note.txt", .data = "hello" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "elsewhere/other.txt", .data = "dropped" });
     // The player's files are outside the project.
-    const project = try std.fs.path.join(testing.allocator, &.{ root, "game" });
+    const project = try std.Io.Dir.path.join(testing.allocator, &.{ root, "game" });
     defer testing.allocator.free(project);
     try tmp.dir.createDirPath(testing.io, "game");
-    const note = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/elsewhere/note.txt", .{tmp.sub_path}), testing.allocator);
+    const note = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.mem.print(&buffer, ".zig-cache/tmp/{s}/elsewhere/note.txt", .{tmp.sub_path}), testing.allocator);
     defer testing.allocator.free(note);
     var other_buffer: [128]u8 = undefined;
-    const other = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.fmt.bufPrint(&other_buffer, ".zig-cache/tmp/{s}/elsewhere/other.txt", .{tmp.sub_path}), testing.allocator);
+    const other = try std.Io.Dir.cwd().realPathFileAlloc(testing.io, try std.mem.print(&other_buffer, ".zig-cache/tmp/{s}/elsewhere/other.txt", .{tmp.sub_path}), testing.allocator);
     defer testing.allocator.free(other);
     // Spelt with forward slashes, so the script can write it in a string.
     std.mem.replaceScalar(u8, note, '\\', '/');
@@ -2634,8 +2634,7 @@ test "a script asks the player for a file of theirs, hears the files let go over
 
     const app = try scriptedAt(project);
     defer app.destroy();
-    const source = try std.fmt.allocPrint(testing.allocator,
-        \\var before = "";
+    const source = try testing.allocator.print(\\var before = "";
         \\var chosen = 0;
         \\var text = "";
         \\var heard = "";

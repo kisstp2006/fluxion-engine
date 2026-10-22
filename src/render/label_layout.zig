@@ -44,7 +44,7 @@ pub const Face = enum(u8) {
     pub const fallback = 2;
 
     pub fn fallbackAt(index: usize) Face {
-        return @enumFromInt(fallback + index);
+        return @fromBackingInt(@intCast(fallback + index));
     }
 };
 
@@ -76,7 +76,7 @@ pub const Faces = struct {
             .own => self.own,
             .bold => self.bold orelse self.own,
             _ => {
-                const index = @intFromEnum(face) - Face.fallback;
+                const index = @backingInt(face) - Face.fallback;
                 return if (index < self.fallback_count) self.fallbacks[index] else self.own;
             },
         };

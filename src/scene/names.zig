@@ -33,10 +33,10 @@ pub const NameError = error{
 
 pub const Names = struct {
     /// Every named entity's name.
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, []const u8) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, []const u8) = .empty,
     /// Every name's entities, in the order they were given it: `find`'s
     /// answer is the first living one.
-    by_name: std.StringHashMapUnmanaged(std.ArrayListUnmanaged(Entity)) = .empty,
+    by_name: std.StringHashMapUnmanaged(std.ArrayList(Entity)) = .empty,
 
     pub fn deinit(self: *Names, gpa: Allocator) void {
         self.of_entity.deinit(gpa);
@@ -88,7 +88,7 @@ pub const Names = struct {
         const base = wanted[0..@min(wanted.len, buffer.len -| 8)];
         var number: usize = 2;
         while (number < 100_000) : (number += 1) {
-            const tried = std.fmt.bufPrint(buffer, "{s} {d}", .{ base, number }) catch break;
+            const tried = std.mem.print(buffer, "{s} {d}", .{ base, number }) catch break;
             if (self.siblingNamed(world, parent, tried, except) == null) return tried;
         }
         return wanted;
@@ -114,7 +114,7 @@ pub const Names = struct {
         const known = self.by_name.getPtr(name);
         const copy = if (known == null) try gpa.dupe(u8, name) else null;
         errdefer if (copy) |text| gpa.free(text);
-        var fresh: std.ArrayListUnmanaged(Entity) = .empty;
+        var fresh: std.ArrayList(Entity) = .empty;
         errdefer fresh.deinit(gpa);
         if (known) |holders| try holders.ensureUnusedCapacity(gpa, 1) else try fresh.ensureTotalCapacity(gpa, 1);
 

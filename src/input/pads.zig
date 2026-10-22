@@ -15,17 +15,17 @@ const Vec2 = math.Vec2;
 const max_pads = Input.max_pads;
 
 /// The fifteen buttons a mapped controller has, one bit each.
-pub const PadButtons = std.StaticBitSet(platform.GamepadButton.count);
+pub const PadButtons = std.bit_set.Static(platform.GamepadButton.count);
 
 /// One controller slot, as it stood at the top of this frame. Built by
 /// `readPads`, with the same levels and edges as a key.
 pub const PadState = struct {
     connected: bool = false,
-    down: PadButtons = .initEmpty(),
-    pressed: PadButtons = .initEmpty(),
-    released: PadButtons = .initEmpty(),
-    fixed_pressed: PadButtons = .initEmpty(),
-    fixed_released: PadButtons = .initEmpty(),
+    down: PadButtons = .empty,
+    pressed: PadButtons = .empty,
+    released: PadButtons = .empty,
+    fixed_pressed: PadButtons = .empty,
+    fixed_released: PadButtons = .empty,
     /// With no dead zone: a stick from -1 to 1 on each axis, up negative, and
     /// a trigger from 0 to 1.
     axes: [platform.GamepadAxis.count]f32 = @splat(0),
@@ -62,7 +62,7 @@ pub const Pad = struct {
 
     /// Is this button held down now?
     pub fn down(self: Pad, button: platform.GamepadButton) bool {
-        const i = @intFromEnum(button);
+        const i = @backingInt(button);
         for (self.states()) |state| {
             if (state.down.isSet(i)) return true;
         }
@@ -72,7 +72,7 @@ pub const Pad = struct {
     /// Did it go down this frame - or, in a `.fixed` system, since the last
     /// fixed step?
     pub fn justPressed(self: Pad, button: platform.GamepadButton) bool {
-        const i = @intFromEnum(button);
+        const i = @backingInt(button);
         for (self.states()) |*state| {
             const edges = if (self.input.clock == .fixed) &state.fixed_pressed else &state.pressed;
             if (edges.isSet(i)) return true;
@@ -82,7 +82,7 @@ pub const Pad = struct {
 
     /// Did it come up this frame - or since the last fixed step?
     pub fn justReleased(self: Pad, button: platform.GamepadButton) bool {
-        const i = @intFromEnum(button);
+        const i = @backingInt(button);
         for (self.states()) |*state| {
             const edges = if (self.input.clock == .fixed) &state.fixed_released else &state.released;
             if (edges.isSet(i)) return true;
@@ -104,8 +104,8 @@ pub const Pad = struct {
         for (self.states()) |state| {
             if (!state.connected) continue;
             const leaning = roundDeadzone(
-                state.axes[@intFromEnum(axes[0])],
-                state.axes[@intFromEnum(axes[1])],
+                state.axes[@backingInt(axes[0])],
+                state.axes[@backingInt(axes[1])],
                 self.input.stick_deadzone,
             );
             if (leaning.lenSq() > furthest.lenSq()) furthest = leaning;
@@ -130,7 +130,7 @@ pub const Pad = struct {
         var most: f32 = 0;
         for (self.states()) |state| {
             if (!state.connected) continue;
-            const raw = state.axes[@intFromEnum(which)];
+            const raw = state.axes[@backingInt(which)];
             if (raw <= dead) continue;
             most = @max(most, @min((raw - dead) / (1 - dead), 1));
         }
@@ -177,7 +177,7 @@ pub const AxisBinding = extern struct {
     pad_positive: u8 = no_pad_input,
 
     /// No key: `Key.unknown`'s number, which is never down.
-    pub const no_key: i32 = @intFromEnum(platform.Key.unknown);
+    pub const no_key: i32 = @backingInt(platform.Key.unknown);
     /// Every connected controller at once. See `Input.anyPad`.
     pub const any_pad: u8 = 0xFF;
     /// No axis or button. Past the end of both lists, so an out-of-range
@@ -187,16 +187,16 @@ pub const AxisBinding = extern struct {
     /// Two keys: the first pushes towards -1, the second towards 1.
     pub fn keys(negative: platform.Key, positive: platform.Key) AxisBinding {
         return .{
-            .negative = .{ @intFromEnum(negative), no_key },
-            .positive = .{ @intFromEnum(positive), no_key },
+            .negative = .{ @backingInt(negative), no_key },
+            .positive = .{ @backingInt(positive), no_key },
         };
     }
 
     /// A second pair of keys on the same axis.
     pub fn orKeys(self: AxisBinding, negative: platform.Key, positive: platform.Key) AxisBinding {
         var out = self;
-        out.negative[1] = @intFromEnum(negative);
-        out.positive[1] = @intFromEnum(positive);
+        out.negative[1] = @backingInt(negative);
+        out.positive[1] = @backingInt(positive);
         return out;
     }
 
@@ -221,9 +221,9 @@ pub const AxisBinding = extern struct {
     ) AxisBinding {
         var out = self;
         out.pad = slot;
-        out.pad_axis = @intFromEnum(axis);
-        out.pad_negative = @intFromEnum(negative);
-        out.pad_positive = @intFromEnum(positive);
+        out.pad_axis = @backingInt(axis);
+        out.pad_negative = @backingInt(negative);
+        out.pad_positive = @backingInt(positive);
         return out;
     }
 };

@@ -19,6 +19,7 @@
 //! an outline stays on its sprite on a fast screen.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 
 const ecs = @import("fluxion_ecs");
@@ -68,7 +69,7 @@ const reach = 16;
 const arrow_seconds = 0.1;
 
 pub fn any(self: DebugViews) bool {
-    inline for (std.meta.fields(DebugViews)) |field| {
+    inline for (fx_meta.fields(DebugViews)) |field| {
         if (@field(self, field.name)) return true;
     }
     return false;
@@ -433,7 +434,7 @@ test "the stats view writes in screen pixels" {
 test "an editor's menu finds every view by walking the struct" {
     var views: DebugViews = .{};
     try testing.expect(!views.any());
-    inline for (std.meta.fields(DebugViews)) |field| @field(views, field.name) = true;
+    inline for (fx_meta.fields(DebugViews)) |field| @field(views, field.name) = true;
     try testing.expect(views.any());
     try testing.expect(views.colliders and views.stats);
 }

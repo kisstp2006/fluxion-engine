@@ -107,7 +107,7 @@ pub const FogBackdrop = struct {
         const arena = self.module.arena.allocator();
         const names = try arena.alloc([:0]const u8, fog_volumes.slot + 1);
         @memset(names, "");
-        for (self.module.blocks) |block| names[block.slot] = try arena.dupeZ(u8, block.name);
+        for (self.module.blocks) |block| names[block.slot] = try arena.dupeSentinel(u8, block.name, 0);
         const pipeline = device.createPipeline(.{
             .shader = self.gpu,
             .attributes = &.{.{ .location = 0, .format = .float3, .offset = 0 }},

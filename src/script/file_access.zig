@@ -276,7 +276,7 @@ pub const FileAccess = struct {
     pub fn stem(self: *FileAccess, vm: *flux.Vm, path: []const u8) anyerror!flux.Value {
         _ = self;
         const name = fileNameOf(path);
-        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return vm.string(name);
+        const dot = std.mem.findScalarLast(u8, name, '.') orelse return vm.string(name);
         return vm.string(if (dot == 0) name else name[0..dot]);
     }
 
@@ -285,7 +285,7 @@ pub const FileAccess = struct {
     pub fn extension(self: *FileAccess, vm: *flux.Vm, path: []const u8) anyerror!flux.Value {
         _ = self;
         const name = fileNameOf(path);
-        const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return vm.string("");
+        const dot = std.mem.findScalarLast(u8, name, '.') orelse return vm.string("");
         return vm.string(if (dot == 0) "" else name[dot + 1 ..]);
     }
 
@@ -305,12 +305,12 @@ pub const FileAccess = struct {
         defer vm.gpa.free(made);
         var len: usize = 0;
         for (name[0..@min(name.len, 200)]) |c| {
-            made[len] = if (c < 0x20 or std.mem.indexOfScalar(u8, forbidden_in_names, c) != null) '_' else c;
+            made[len] = if (c < 0x20 or std.mem.findScalar(u8, forbidden_in_names, c) != null) '_' else c;
             len += 1;
         }
         while (len > 0 and (made[len - 1] == '.' or made[len - 1] == ' ')) len -= 1;
         if (len == 0 or reservedName(made[0..len])) {
-            std.mem.copyBackwards(u8, made[1 .. len + 1], made[0..len]);
+            @memmove(made[1 .. len + 1], made[0..len]);
             made[0] = '_';
             len += 1;
         }
@@ -430,7 +430,7 @@ const forbidden_in_names = "/\\:*?\"<>|";
 
 fn validFileName(name: []const u8) bool {
     if (name.len == 0 or name.len > 255) return false;
-    for (name) |c| if (c < 0x20 or std.mem.indexOfScalar(u8, forbidden_in_names, c) != null) return false;
+    for (name) |c| if (c < 0x20 or std.mem.findScalar(u8, forbidden_in_names, c) != null) return false;
     if (name[name.len - 1] == '.' or name[name.len - 1] == ' ') return false;
     return !reservedName(name);
 }
@@ -438,7 +438,7 @@ fn validFileName(name: []const u8) bool {
 /// A name Windows keeps for a device, with an extension or without:
 /// `nul.txt` is refused too.
 fn reservedName(name: []const u8) bool {
-    const base = name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
+    const base = name[0 .. std.mem.findScalar(u8, name, '.') orelse name.len];
     inline for (.{ "CON", "PRN", "AUX", "NUL" }) |kept| if (std.ascii.eqlIgnoreCase(base, kept)) return true;
     if (base.len == 4 and (std.ascii.startsWithIgnoreCase(base, "COM") or std.ascii.startsWithIgnoreCase(base, "LPT"))) {
         return base[3] >= '1' and base[3] <= '9';
@@ -449,7 +449,7 @@ fn reservedName(name: []const u8) bool {
 /// Whether a path starts from somewhere of its own: a scheme, a root, a
 /// drive.
 fn isRooted(path: []const u8) bool {
-    if (std.mem.indexOf(u8, path, "://") != null) return true;
+    if (std.mem.find(u8, path, "://") != null) return true;
     if (path.len > 0 and (path[0] == '/' or path[0] == '\\')) return true;
     return path.len > 1 and path[1] == ':' and std.ascii.isAlphabetic(path[0]);
 }
@@ -457,14 +457,14 @@ fn isRooted(path: []const u8) bool {
 /// Where a path's last step starts: after its scheme, and after its last
 /// `/` or `\`.
 fn lastStep(path: []const u8) usize {
-    const after_scheme = if (std.mem.indexOf(u8, path, "://")) |at| at + 3 else 0;
-    const cut = std.mem.lastIndexOfAny(u8, path[after_scheme..], "/\\") orelse return after_scheme;
+    const after_scheme = if (std.mem.find(u8, path, "://")) |at| at + 3 else 0;
+    const cut = std.mem.findLastAny(u8, path[after_scheme..], "/\\") orelse return after_scheme;
     return after_scheme + cut + 1;
 }
 
 fn dirNameOf(path: []const u8) []const u8 {
     const step = lastStep(path);
-    const after_scheme = if (std.mem.indexOf(u8, path, "://")) |at| at + 3 else 0;
+    const after_scheme = if (std.mem.find(u8, path, "://")) |at| at + 3 else 0;
     if (step <= after_scheme) return path[0..after_scheme];
     return path[0 .. step - 1];
 }

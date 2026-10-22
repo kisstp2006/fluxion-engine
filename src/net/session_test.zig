@@ -260,7 +260,7 @@ test "across NATs: a public server listed by the rendezvous, found and joined by
     var rendezvous: fs.Rendezvous = .init(testing.allocator, socket.transport(), .{}, 9);
     defer rendezvous.deinit();
     var at_buffer: [32]u8 = undefined;
-    const at = try std.fmt.bufPrint(&at_buffer, "127.0.0.1:{d}", .{socket.port()});
+    const at = try std.mem.print(&at_buffer, "127.0.0.1:{d}", .{socket.port()});
     for ([_]bool{ false, true }) |through| {
         const server = try headless();
         defer server.destroy();

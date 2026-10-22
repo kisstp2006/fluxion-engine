@@ -237,7 +237,7 @@ pub const NetAccess = struct {
         const where = self.app.sessionAddress(@intCast(peer)) orelse return vm.string("");
         var buffer: [80]u8 = undefined;
         var host_buffer: [64]u8 = undefined;
-        const said = std.fmt.bufPrint(&buffer, "{s}:{d}", .{ sessions.hostText(where, &host_buffer), where.getPort() }) catch "";
+        const said = std.mem.print(&buffer, "{s}:{d}", .{ sessions.hostText(where, &host_buffer), where.getPort() }) catch "";
         return vm.string(said);
     }
 
@@ -289,7 +289,7 @@ pub const NetAccess = struct {
                 values[6] = .float(@as(f64, @floatFromInt(one.ping_ns)) / std.time.ns_per_s);
                 // A rendezvous's, by its id; "" for one on the LAN.
                 var id_buffer: [16]u8 = undefined;
-                values[7] = try vm.string(if (one.id == 0) "" else std.fmt.bufPrint(&id_buffer, "{x}", .{one.id}) catch "");
+                values[7] = try vm.string(if (one.id == 0) "" else std.mem.print(&id_buffer, "{x}", .{one.id}) catch "");
                 try vm.pushRoot(values[7]);
                 rooted += 1;
                 for (keys, &key_values) |key, *into| {
@@ -347,7 +347,7 @@ pub const NetAccess = struct {
     pub fn publicId(self: *NetAccess, vm: *flux.Vm) flux.Vm.Error!flux.Value {
         const listing = self.app.sessionListing() orelse return vm.string("");
         var buffer: [16]u8 = undefined;
-        return vm.string(std.fmt.bufPrint(&buffer, "{x}", .{listing[0]}) catch "");
+        return vm.string(std.mem.print(&buffer, "{x}", .{listing[0]}) catch "");
     }
 
     /// The address the world sees a public server at, `203.0.113.7:27015`;
@@ -356,7 +356,7 @@ pub const NetAccess = struct {
         const listing = self.app.sessionListing() orelse return vm.string("");
         var buffer: [80]u8 = undefined;
         var host_buffer: [64]u8 = undefined;
-        return vm.string(std.fmt.bufPrint(&buffer, "{s}:{d}", .{ sessions.hostText(listing[1], &host_buffer), listing[1].getPort() }) catch "");
+        return vm.string(std.mem.print(&buffer, "{s}:{d}", .{ sessions.hostText(listing[1], &host_buffer), listing[1].getPort() }) catch "");
     }
 
     /// Whether `peer` is reached through the rendezvous, not directly.
@@ -442,10 +442,10 @@ pub fn pack(vm: *flux.Vm, out: *std.ArrayList(u8), value: flux.Value, depth: u32
     if (depth > most_depth) return error.TooDeep;
     const gpa = vm.gpa;
     switch (value.tag) {
-        .null => try out.append(gpa, @intFromEnum(Tag.null)),
-        .bool => try out.append(gpa, @intFromEnum(if (value.asBool()) Tag.true else Tag.false)),
+        .null => try out.append(gpa, @backingInt(Tag.null)),
+        .bool => try out.append(gpa, @backingInt(if (value.asBool()) Tag.true else Tag.false)),
         .int => {
-            try out.append(gpa, @intFromEnum(Tag.int));
+            try out.append(gpa, @backingInt(Tag.int));
             const n = value.asInt();
             try varint(gpa, out, @bitCast((n << 1) ^ (n >> 63)));
         },
@@ -453,40 +453,40 @@ pub fn pack(vm: *flux.Vm, out: *std.ArrayList(u8), value: flux.Value, depth: u32
             const x = value.asFloat();
             const narrow: f32 = @floatCast(x);
             if (@as(f64, narrow) == x or std.math.isNan(x)) {
-                try out.append(gpa, @intFromEnum(Tag.float32));
+                try out.append(gpa, @backingInt(Tag.float32));
                 try floats(gpa, out, &.{narrow});
             } else {
-                try out.append(gpa, @intFromEnum(Tag.float64));
+                try out.append(gpa, @backingInt(Tag.float64));
                 try out.appendSlice(gpa, &std.mem.toBytes(std.mem.nativeToLittle(u64, @bitCast(x))));
             }
         },
         .string => try text(gpa, out, value.as(flux.object.String).bytes()),
         .enum_value => try text(gpa, out, flux.object.EnumType.from(value.obj()).members[value.extra].bytes()),
         .vec2 => {
-            try out.append(gpa, @intFromEnum(Tag.vec2));
+            try out.append(gpa, @backingInt(Tag.vec2));
             try floats(gpa, out, &value.asVec2());
         },
         .vec3 => {
-            try out.append(gpa, @intFromEnum(Tag.vec3));
+            try out.append(gpa, @backingInt(Tag.vec3));
             try floats(gpa, out, &value.asVec3());
         },
         .color => {
-            try out.append(gpa, @intFromEnum(Tag.color));
+            try out.append(gpa, @backingInt(Tag.color));
             try floats(gpa, out, &value.as(flux.object.Color).rgba);
         },
         .quat => {
-            try out.append(gpa, @intFromEnum(Tag.quat));
+            try out.append(gpa, @backingInt(Tag.quat));
             try floats(gpa, out, &value.as(flux.object.Quat).xyzw);
         },
         .list => {
             const items = value.as(flux.object.List).items.items;
-            try out.append(gpa, @intFromEnum(Tag.list));
+            try out.append(gpa, @backingInt(Tag.list));
             try varint(gpa, out, items.len);
             for (items) |item| try pack(vm, out, item, depth + 1);
         },
         .map => {
             const table = &value.as(flux.object.Map).table;
-            try out.append(gpa, @intFromEnum(Tag.map));
+            try out.append(gpa, @backingInt(Tag.map));
             try varint(gpa, out, table.count());
             var it = table.iterator();
             while (it.next()) |entry| {
@@ -499,7 +499,7 @@ pub fn pack(vm: *flux.Vm, out: *std.ArrayList(u8), value: flux.Value, depth: u32
             const instance = value.as(flux.object.Instance);
             var count: usize = 0;
             for (instance.class.fields) |f| count += @intFromBool(!f.is_signal and !f.host);
-            try out.append(gpa, @intFromEnum(Tag.map));
+            try out.append(gpa, @backingInt(Tag.map));
             try varint(gpa, out, count);
             for (instance.class.fields, instance.fields()) |f, x| {
                 if (f.is_signal or f.host) continue;
@@ -522,7 +522,7 @@ fn floats(gpa: Allocator, out: *std.ArrayList(u8), xs: []const f32) error{OutOfM
 }
 
 fn text(gpa: Allocator, out: *std.ArrayList(u8), bytes: []const u8) error{OutOfMemory}!void {
-    try out.append(gpa, @intFromEnum(Tag.string));
+    try out.append(gpa, @backingInt(Tag.string));
     try varint(gpa, out, bytes.len);
     try out.appendSlice(gpa, bytes);
 }

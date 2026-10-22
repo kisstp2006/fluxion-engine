@@ -49,12 +49,12 @@ pub fn despawnOrphans(app: *App) !void {
 
 pub const Tree = struct {
     /// Each placed entity's rank among its siblings.
-    ranks: std.AutoArrayHashMapUnmanaged(Entity, u64) = .empty,
+    ranks: std.array_hash_map.Auto(Entity, u64) = .empty,
     /// The next rank given out.
     next_rank: u64 = 0,
     /// Each parent's children, a run of `order`: `.none` for the roots.
     families: std.AutoHashMapUnmanaged(Entity, Family) = .empty,
-    order: std.ArrayListUnmanaged(Entity) = .empty,
+    order: std.ArrayList(Entity) = .empty,
     /// The world's `structure` when the families were built; null when
     /// something has changed that the world does not count.
     built: ?u64 = null,
@@ -104,7 +104,7 @@ pub const Tree = struct {
     fn build(self: *Tree, gpa: Allocator, world: *ecs.World) Allocator.Error!void {
         if (self.built == world.structure) return;
         const Member = struct { parent: Entity, rank: u64, entity: Entity };
-        var members: std.ArrayListUnmanaged(Member) = .empty;
+        var members: std.ArrayList(Member) = .empty;
         defer members.deinit(gpa);
         try members.ensureTotalCapacity(gpa, world.count());
         for (world.archetypeSlice()) |*archetype| {

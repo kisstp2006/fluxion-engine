@@ -36,7 +36,7 @@ pub const threaded = background_load.threaded;
 /// The bytes of the picture `source` names: a file, or - `model.glb#image/3`
 /// - a picture inside a model, read out of the model's file.
 pub fn readPicture(gpa: Allocator, files: Project.Files, source: []const u8, limit: usize) ![]u8 {
-    const at = std.mem.indexOf(u8, source, "#image/") orelse return files.read(gpa, source, .limited(limit));
+    const at = std.mem.find(u8, source, "#image/") orelse return files.read(gpa, source, .limited(limit));
     const file = source[0..at];
     const index = try std.fmt.parseInt(usize, source[at + "#image/".len ..], 10);
     const bytes = try files.read(gpa, file, .limited(@max(limit, 1 << 30)));
@@ -60,10 +60,10 @@ pub fn MipMaker(comptime Handle: type) type {
         mutex: std.Io.Mutex = .init,
         waiting: std.Io.Condition = .init,
         /// Asked for and not yet read, the first asked first.
-        asked: std.ArrayListUnmanaged(Job) = .empty,
+        asked: std.ArrayList(Job) = .empty,
         next: usize = 0,
         /// Read and decoded, waiting for the game's thread.
-        made: std.ArrayListUnmanaged(Made) = .empty,
+        made: std.ArrayList(Made) = .empty,
         thread: ?std.Thread = null,
         stopping: bool = false,
         /// Whether the thread is reading one now: taken from `asked`, not yet
@@ -213,7 +213,7 @@ test "a picture asked for is read off the thread and taken when ready; a file th
     try files.picture("art/one.png");
     {
         var buffer: [192]u8 = undefined;
-        const none = try std.fmt.bufPrint(&buffer, "{s}/art/none.png", .{try files.at()});
+        const none = try std.mem.print(&buffer, "{s}/art/none.png", .{try files.at()});
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = none, .data = "not a picture" });
     }
 

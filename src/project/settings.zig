@@ -33,7 +33,9 @@
 //! project with no name: each is an error with where it is.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
+const repeated = @import("../test_helpers.zig").repeated;
 const Allocator = std.mem.Allocator;
 
 const json = @import("fluxion_json");
@@ -421,7 +423,7 @@ pub const Rendering = struct {
         var count: usize = 0;
         const add = struct {
             fn add(into: *[max_backends]App.Backend, at: *usize, backend: App.Backend) void {
-                if (std.mem.indexOfScalar(App.Backend, into[0..at.*], backend) != null) return;
+                if (std.mem.findScalar(App.Backend, into[0..at.*], backend) != null) return;
                 into[at.*] = backend;
                 at.* += 1;
             }
@@ -432,7 +434,7 @@ pub const Rendering = struct {
         };
         const own = self.renderer.backends(os);
         if (first_wanted) |wanted| {
-            if (std.mem.indexOfScalar(App.Backend, own, wanted) != null) add(buffer, &count, wanted);
+            if (std.mem.findScalar(App.Backend, own, wanted) != null) add(buffer, &count, wanted);
         }
         for (own, 0..) |backend, i| {
             if (count > 0 and !self.fall_back) break;
@@ -447,7 +449,7 @@ pub const Rendering = struct {
     }
 
     /// Every backend there is, which is the most `backendsFor` can list.
-    pub const max_backends = @typeInfo(App.Backend).@"enum".fields.len;
+    pub const max_backends = fx_meta.enumFields(@typeInfo(App.Backend).@"enum").len;
 
     pub const default_clear_color: Color = .hex(0x0E1013);
 
@@ -663,8 +665,8 @@ test "a project's actions are written as the inputs they are, and read back the 
     settings.input.actions = &.{.{ .name = "look", .deadzone = 0.25, .bindings = &.{ .padAxisOf(.right_x, .negative), .{ .key = .{ .key = .q, .physical = false } } } }};
     const written = try settings_file.stringify(Settings, header, testing.allocator, &settings);
     defer testing.allocator.free(written);
-    try testing.expect(std.mem.indexOf(u8, written, "\"type\": \"pad_axis\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"direction\": \"negative\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"type\": \"pad_axis\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"direction\": \"negative\"") != null);
 
     var back = try settings_file.parse(Settings, header, testing.allocator, written, file_name, null);
     defer back.deinit();
@@ -787,7 +789,7 @@ pub const CreateError = error{
 /// none. What went wrong, and where, goes into `diagnostics`, under the
 /// file's path: `games/meadow/project.fluxion:3:14: ...`.
 pub fn read(gpa: Allocator, io: std.Io, dir: []const u8, diagnostics: ?*json.Diagnostics) ReadError!Settings {
-    const path = try std.fs.path.join(gpa, &.{ dir, file_name });
+    const path = try std.Io.Dir.path.join(gpa, &.{ dir, file_name });
     defer gpa.free(path);
     if (diagnostics) |d| {
         d.* = .{};
@@ -837,7 +839,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, name: []const u8, diagnostics: ?
 /// leaves the old file whole. Folders on the way are made. Only what differs
 /// from the defaults is written.
 pub fn write(gpa: Allocator, io: std.Io, dir: []const u8, settings: Settings) WriteError!void {
-    const path = try std.fs.path.join(gpa, &.{ dir, file_name });
+    const path = try std.Io.Dir.path.join(gpa, &.{ dir, file_name });
     defer gpa.free(path);
     try settings_file.save(Settings, header, io, path, &settings);
 }
@@ -851,7 +853,7 @@ pub fn text(gpa: Allocator, settings: *const Settings) WriteError![]u8 {
 /// missing, and its project file. `error.ProjectExists` when the folder has
 /// one already, which is left as it was.
 pub fn create(gpa: Allocator, io: std.Io, dir: []const u8, settings: Settings) CreateError!void {
-    const path = try std.fs.path.join(gpa, &.{ dir, file_name });
+    const path = try std.Io.Dir.path.join(gpa, &.{ dir, file_name });
     defer gpa.free(path);
     if (std.Io.Dir.cwd().access(io, path, .{})) |_| {
         return error.ProjectExists;
@@ -877,7 +879,7 @@ const Folder = struct {
     }
 
     fn at(self: *Folder, inside: []const u8) ![]const u8 {
-        return std.fmt.bufPrint(&self.buffer, ".zig-cache/tmp/{s}{s}", .{ self.tmp.sub_path, inside });
+        return std.mem.print(&self.buffer, ".zig-cache/tmp/{s}{s}", .{ self.tmp.sub_path, inside });
     }
 
     fn put(self: *Folder, content: []const u8) !void {
@@ -937,8 +939,8 @@ test "a project file is written and read back as it was, saying only what differ
     var kept: [2048]u8 = undefined;
     const written = try folder.tmp.dir.readFile(testing.io, file_name, &kept);
     try testing.expect(std.mem.startsWith(u8, written, "{\n  \"fluxion_project\": 2,\n  \"application\": {"));
-    try testing.expect(std.mem.indexOf(u8, written, "\"height\"") == null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"rendering\"") == null);
+    try testing.expect(std.mem.find(u8, written, "\"height\"") == null);
+    try testing.expect(std.mem.find(u8, written, "\"rendering\"") == null);
 
     // A theme that is not the project's is not written.
     try testing.expectError(error.WrongType, write(testing.allocator, testing.io, try folder.at(""), .{ .application = .{ .name = "Out" }, .gui = .{ .theme = "C:/elsewhere.theme" } }));
@@ -970,9 +972,9 @@ test "the window's, the renderer's and the rest of the newer settings are writte
     });
     var kept: [4096]u8 = undefined;
     const written = try folder.tmp.dir.readFile(testing.io, file_name, &kept);
-    try testing.expect(std.mem.indexOf(u8, written, "\"mode\": \"exclusive_fullscreen\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"vsync_mode\": \"mailbox\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"modern_backend\": \"vulkan\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"mode\": \"exclusive_fullscreen\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"vsync_mode\": \"mailbox\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"modern_backend\": \"vulkan\"") != null);
 
     var settings = try read(testing.allocator, testing.io, try folder.at(""), null);
     defer settings.deinit();
@@ -1026,8 +1028,8 @@ test "what a project file leaves out takes its default, and a key it does not kn
     try write(testing.allocator, testing.io, try folder.at(""), settings);
     var kept: [1024]u8 = undefined;
     const written = try folder.tmp.dir.readFile(testing.io, file_name, &kept);
-    try testing.expect(std.mem.indexOf(u8, written, "\"my_game\"") != null);
-    try testing.expect(std.mem.indexOf(u8, written, "\"colour\"") == null);
+    try testing.expect(std.mem.find(u8, written, "\"my_game\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"colour\"") == null);
 }
 
 test "a project file that is wrong says what and where, and one that is not there says so" {
@@ -1060,7 +1062,7 @@ test "a project file that is wrong says what and where, and one that is not ther
         },
         .{
             .text = "{ \"fluxion_project\": 2, \"application\": { \"name\": \"Many\" }, \"layer_names\": { \"physics_2d\": [" ++
-                ("\"\", " ** 32) ++ "\"thirty-third\"] } }",
+                repeated("\"\", ", 32) ++ "\"thirty-third\"] } }",
             .err = error.WrongType,
             .message = "there are 32 physics layers, and \"layer_names.physics_2d\" names more",
         },
@@ -1126,7 +1128,7 @@ test "on a phone or in a browser the mobile settings take the place of their own
 fn undescribed(comptime T: type, comptime at: []const u8) []const []const u8 {
     comptime {
         var missing: []const []const u8 = &.{};
-        for (std.meta.fields(T)) |field| {
+        for (fx_meta.fields(T)) |field| {
             const place = at ++ "." ++ field.name;
             var said = false;
             if (@hasDecl(T, "reflect_fields") and @hasField(@TypeOf(T.reflect_fields), field.name)) {
@@ -1152,7 +1154,7 @@ fn undescribed(comptime T: type, comptime at: []const u8) []const []const u8 {
 test "every setting of a project says what it is, for the Project Settings to show it by" {
     @setEvalBranchQuota(200_000);
     var count: usize = 0;
-    inline for (std.meta.fields(Settings)) |section| {
+    inline for (fx_meta.fields(Settings)) |section| {
         if (@typeInfo(section.type) != .@"struct" or !@hasDecl(section.type, "reflect_fields")) continue;
         for (comptime undescribed(section.type, section.name)) |place| {
             std.debug.print("the setting {s} says nothing of what it is\n", .{place});

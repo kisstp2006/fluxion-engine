@@ -23,6 +23,7 @@
 //! change apart, and a system can ask about both.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const reflect = @import("fluxion_reflect");
@@ -58,7 +59,7 @@ pub const Value = struct {
     value: u32,
 
     pub fn of(value: anytype) Value {
-        return .{ .key = keyOf(@TypeOf(value)), .value = @intFromEnum(value) };
+        return .{ .key = keyOf(@TypeOf(value)), .value = @backingInt(value) };
     }
 
     pub fn eql(a: Value, b: Value) bool {
@@ -84,14 +85,14 @@ fn check(comptime T: type) void {
         .@"enum" => |info| info,
         else => @compileError("fluxion-engine: a state is an enum, and " ++ @typeName(T) ++ " is not one"),
     };
-    if (!info.is_exhaustive) @compileError("fluxion-engine: a state is an exhaustive enum, and " ++ @typeName(T) ++ " is not");
-    if (info.fields.len == 0) @compileError("fluxion-engine: a state needs a value to be in, and " ++ @typeName(T) ++ " has none");
+    if (!(info.mode == .exhaustive)) @compileError("fluxion-engine: a state is an exhaustive enum, and " ++ @typeName(T) ++ " is not");
+    if (fx_meta.enumFields(info).len == 0) @compileError("fluxion-engine: a state needs a value to be in, and " ++ @typeName(T) ++ " has none");
     if (@bitSizeOf(info.tag_type) > 32) @compileError("fluxion-engine: " ++ @typeName(T) ++ "'s values do not fit in 32 bits");
 }
 
 /// The value a state starts in unless told otherwise: its first.
 fn firstOf(comptime T: type) T {
-    return @field(T, @typeInfo(T).@"enum".fields[0].name);
+    return @field(T, fx_meta.enumFields(@typeInfo(T).@"enum")[0].name);
 }
 
 pub fn deinit(self: *States, gpa: Allocator) void {
@@ -114,7 +115,7 @@ pub fn slotFor(self: *States, gpa: Allocator, comptime T: type) Allocator.Error!
         .key = key,
         .name = comptime nameOf(T),
         .type = reflect.typeOf(T),
-        .current = @intFromEnum(firstOf(T)),
+        .current = @backingInt(firstOf(T)),
     });
     return &self.slots.items[self.slots.items.len - 1];
 }
@@ -132,22 +133,22 @@ pub fn named(self: *const States, name: []const u8) ?usize {
 fn nameOf(comptime T: type) []const u8 {
     if (@hasDecl(T, "reflect_name")) return T.reflect_name;
     const full = @typeName(T);
-    const end = std.mem.indexOfScalar(u8, full, '(') orelse full.len;
-    const start = if (std.mem.lastIndexOfScalar(u8, full[0..end], '.')) |dot| dot + 1 else 0;
+    const end = std.mem.findScalar(u8, full, '(') orelse full.len;
+    const start = if (std.mem.findScalarLast(u8, full[0..end], '.')) |dot| dot + 1 else 0;
     return full[start..];
 }
 
 /// `T`'s value now, or its first for a state nothing has named yet.
 pub fn get(self: *const States, comptime T: type) T {
     const i = self.find(keyOf(T)) orelse return firstOf(T);
-    return @enumFromInt(self.slots.items[i].current);
+    return @fromBackingInt(@intCast(self.slots.items[i].current));
 }
 
 /// Change `value`'s state to it at the top of the next frame. The last asked
 /// for wins.
 pub fn set(self: *States, gpa: Allocator, value: anytype) Allocator.Error!void {
     const slot = try self.slotFor(gpa, @TypeOf(value));
-    slot.pending = @intFromEnum(value);
+    slot.pending = @backingInt(value);
 }
 
 /// Whether a state has this value now.

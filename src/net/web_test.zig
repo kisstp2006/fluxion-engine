@@ -34,7 +34,7 @@ const Server = struct {
     }
 
     fn url(s: *const Server, buffer: []u8, path: []const u8) []const u8 {
-        return std.fmt.bufPrint(buffer, "http://127.0.0.1:{d}{s}", .{ s.port, path }) catch unreachable;
+        return std.mem.print(buffer, "http://127.0.0.1:{d}{s}", .{ s.port, path }) catch unreachable;
     }
 
     fn serve(s: *Server) void {
@@ -138,7 +138,7 @@ const Fixture = struct {
         const path = root[0..try f.tmp.dir.realPath(testing.io, &root)];
         try f.tmp.dir.createDirPath(testing.io, "user");
         try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "beside.txt", .data = "left by a launcher" });
-        const user = try std.fs.path.join(testing.allocator, &.{ path, "user" });
+        const user = try std.Io.Dir.path.join(testing.allocator, &.{ path, "user" });
         defer testing.allocator.free(user);
         f.app = try App.create(testing.allocator, .{
             .headless = true,

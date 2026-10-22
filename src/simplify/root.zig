@@ -516,7 +516,7 @@ const Work = struct {
         for (from_fan) |t| for (self.corners[t]) |v| {
             const q = self.place[v];
             if (q == from or q == to) continue;
-            if (std.mem.indexOfScalar(u32, mine[0..n], q) != null) continue;
+            if (std.mem.findScalar(u32, mine[0..n], q) != null) continue;
             if (n == mine.len) return false;
             mine[n] = q;
             n += 1;
@@ -526,11 +526,11 @@ const Work = struct {
         for (to_fan) |t| for (self.corners[t]) |v| {
             const q = self.place[v];
             if (q == from or q == to) continue;
-            if (std.mem.indexOfScalar(u32, theirs[0..m], q) != null) continue;
+            if (std.mem.findScalar(u32, theirs[0..m], q) != null) continue;
             if (m == theirs.len) return false;
             theirs[m] = q;
             m += 1;
-            if (std.mem.indexOfScalar(u32, mine[0..n], q) != null) shared += 1;
+            if (std.mem.findScalar(u32, mine[0..n], q) != null) shared += 1;
         };
         return shared == on_edge;
     }
@@ -790,7 +790,7 @@ test "the error allowed stops it before the target, and a flat sheet's edge shor
     // The same square: its area, and its four corners.
     try testing.expectApproxEqAbs(@as(f64, 256), areaOf(flat.indices, positions.items), 1e-6);
     for ([_]u32{ 0, 16, 16 * 17, 17 * 17 - 1 }) |corner| {
-        try testing.expect(std.mem.indexOfScalar(u32, flat.indices, corner) != null);
+        try testing.expect(std.mem.findScalar(u32, flat.indices, corner) != null);
     }
 
     // A ball with no error allowed keeps nearly all it had.
@@ -860,8 +860,8 @@ test "groups made fewer together stay apart, and meet along the same line with n
     for (left) |v| try testing.expect(positions.items[v][0] <= 8);
     for (right) |v| try testing.expect(positions.items[v][0] >= 8);
     // The corners on the line between them are the same on both sides.
-    for (left) |v| if (positions.items[v][0] == 8) try testing.expect(std.mem.indexOfScalar(u32, right, v) != null);
-    for (right) |v| if (positions.items[v][0] == 8) try testing.expect(std.mem.indexOfScalar(u32, left, v) != null);
+    for (left) |v| if (positions.items[v][0] == 8) try testing.expect(std.mem.findScalar(u32, right, v) != null);
+    for (right) |v| if (positions.items[v][0] == 8) try testing.expect(std.mem.findScalar(u32, left, v) != null);
 }
 
 test "a ball with a seam down one side is made as few as one without, and no triangle crosses the seam" {

@@ -16,9 +16,9 @@ const mesh = @import("../render/mesh.zig");
 const log = std.log.scoped(.fluxion_engine);
 
 pub const Streams = struct {
-    entries: std.ArrayListUnmanaged(Entry) = .empty,
+    entries: std.ArrayList(Entry) = .empty,
     index: std.StringHashMapUnmanaged(usize) = .empty,
-    resources: std.ArrayListUnmanaged(Resource) = .empty,
+    resources: std.ArrayList(Resource) = .empty,
     resident_bytes: usize = 0,
     memory_budget: usize = 2 * 1024 * 1024 * 1024,
     max_inflight: usize = 8,
@@ -47,9 +47,9 @@ pub const Streams = struct {
         distance: f32 = std.math.inf(f32),
         last_near: f64 = 0,
         bytes: usize = 0,
-        dependencies: std.ArrayListUnmanaged(usize) = .empty,
+        dependencies: std.ArrayList(usize) = .empty,
         retained: bool = false,
-        users: std.ArrayListUnmanaged(ecs.Entity) = .empty,
+        users: std.ArrayList(ecs.Entity) = .empty,
     };
     const Resource = struct {
         source: []u8,
@@ -74,7 +74,7 @@ pub const Streams = struct {
 
     fn entryFor(self: *Streams, app: *App, key: []const u8) !usize {
         if (self.index.get(key)) |at| return at;
-        if (key.len == 0 or std.mem.startsWith(u8, key, "res://") or std.mem.indexOf(u8, key, "..") != null)
+        if (key.len == 0 or std.mem.startsWith(u8, key, "res://") or std.mem.find(u8, key, "..") != null)
             return error.BadStreamPath;
         const owned = try app.gpa.dupe(u8, key);
         errdefer app.gpa.free(owned);
@@ -138,7 +138,7 @@ pub const Streams = struct {
         if (!entry.owned_mesh and !entry.retained) return;
         entry.owned_mesh = false;
         var name: [1024]u8 = undefined;
-        if (std.fmt.bufPrint(&name, "{s}#material/0", .{entry.source})) |path| {
+        if (std.mem.print(&name, "{s}#material/0", .{entry.source})) |path| {
             if (app.materials.find(path)) |handle| app.unloadMaterial(handle);
         } else |_| {}
         if (app.scenes.find(entry.source)) |handle| app.unloadScene(handle);
@@ -299,7 +299,7 @@ pub const Streams = struct {
                     self.uploads += 1;
                     if (committed) {
                         var name: [1024]u8 = undefined;
-                        const path = try std.fmt.bufPrint(&name, "{s}#mesh/0", .{entry.source});
+                        const path = try std.mem.print(&name, "{s}#mesh/0", .{entry.source});
                         entry.mesh_handle = app.findMesh(path) orelse .none;
                         entry.owned_mesh = true;
                         bind(app, entry);
@@ -329,7 +329,7 @@ pub const Streams = struct {
             if (nearest) |at| if (inflight < self.max_inflight and self.resident_bytes < self.memory_budget) {
                 const entry = &self.entries.items[at];
                 var name: [1024]u8 = undefined;
-                const path = try std.fmt.bufPrint(&name, "{s}#mesh/0", .{entry.source});
+                const path = try std.mem.print(&name, "{s}#mesh/0", .{entry.source});
                 if (app.findMesh(path)) |cached| {
                     entry.mesh_handle = cached;
                     bind(app, entry);

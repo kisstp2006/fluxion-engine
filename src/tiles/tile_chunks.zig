@@ -92,7 +92,7 @@ fn writeCells(saving: *Saving, w: *json.Writer) json.Writer.Error!void {
         }
         var name: [32]u8 = undefined;
         var text: [chunk_text_len]u8 = undefined;
-        try w.key(std.fmt.bufPrint(&name, "{d},{d}", .{ chunk.x, chunk.y }) catch unreachable);
+        try w.key(std.mem.print(&name, "{d},{d}", .{ chunk.x, chunk.y }) catch unreachable);
         try w.writeString(std.base64.standard.Encoder.encode(&text, std.mem.asBytes(&chunk.cells)));
     }
     if (any) try w.endObject();
@@ -113,7 +113,7 @@ fn readCells(loading: *Loading) anyerror!void {
     try loading.open(.object_begin, "the map's tiles, which is an object of its chunks");
     while (try loading.key()) |name| {
         const mark = loading.path.push("{s}", .{name});
-        const comma = std.mem.indexOfScalar(u8, name, ',') orelse
+        const comma = std.mem.findScalar(u8, name, ',') orelse
             return loading.fail(error.WrongType, "\"{s}\" is not a chunk's place, which is written \"x,y\"", .{name});
         const x = std.fmt.parseInt(i32, name[0..comma], 10) catch
             return loading.fail(error.WrongType, "\"{s}\" is not a chunk's place, which is written \"x,y\"", .{name});
@@ -146,7 +146,7 @@ fn makeRead(app: *App, pending: *const Pending, made: *std.ArrayList(Entity)) an
 }
 
 pub const TileChunks = struct {
-    by_key: std.AutoArrayHashMapUnmanaged(ChunkKey, Entity) = .empty,
+    by_key: std.array_hash_map.Auto(ChunkKey, Entity) = .empty,
 
     pub fn deinit(self: *TileChunks, gpa: Allocator) void {
         self.by_key.deinit(gpa);

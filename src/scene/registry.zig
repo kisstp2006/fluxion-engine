@@ -210,7 +210,7 @@ pub const Registry = struct {
 pub const Unknown = struct {
     /// Each entity's, in the order its scene had them. An array map, so that
     /// `forgetDead` can walk it by index while removing from it.
-    by_entity: std.AutoArrayHashMapUnmanaged(Entity, std.ArrayList(Component)) = .empty,
+    by_entity: std.array_hash_map.Auto(Entity, std.ArrayList(Component)) = .empty,
 
     pub const Component = struct {
         name: []const u8,
@@ -323,8 +323,8 @@ pub fn nameOf(comptime T: type) []const u8 {
         else => {},
     }
     const full = @typeName(T);
-    const end = std.mem.indexOfScalar(u8, full, '(') orelse full.len;
-    const start = if (std.mem.lastIndexOfScalar(u8, full[0..end], '.')) |dot| dot + 1 else 0;
+    const end = std.mem.findScalar(u8, full, '(') orelse full.len;
+    const start = if (std.mem.findScalarLast(u8, full[0..end], '.')) |dot| dot + 1 else 0;
     return full[start..];
 }
 

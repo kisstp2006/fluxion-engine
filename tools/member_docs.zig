@@ -30,8 +30,8 @@ pub fn main(init: std.process.Init) !u8 {
     var entries: std.ArrayList(Entry) = .empty;
     for (args[2..]) |path| {
         const source = try std.Io.Dir.cwd().readFileAllocOptions(io, path, arena, .limited(16 << 20), .of(u8), 0);
-        var tree = try Ast.parse(arena, source, .zig);
-        const stem = std.fs.path.stem(path);
+        var tree = try Ast.parse(arena, source, .{});
+        const stem = std.Io.Dir.path.stem(path);
         const own = reflectName(tree, tree.rootDecls()) orelse if (hasFields(tree, tree.rootDecls())) stem else null;
         try container(arena, tree, own, tree.rootDecls(), &entries);
     }
@@ -85,13 +85,13 @@ fn container(arena: Allocator, tree: Ast, owner: ?[]const u8, members: []const A
             if (f.visib_token == null) continue;
             const name_token = f.name_token orelse continue;
             if (try docOf(arena, tree, tree.firstToken(node))) |text| {
-                try out.append(arena, .{ .key = try std.fmt.allocPrint(arena, "{s}.{s}", .{ type_name, tree.tokenSlice(name_token) }), .text = text });
+                try out.append(arena, .{ .key = try arena.print("{s}.{s}", .{ type_name, tree.tokenSlice(name_token) }), .text = text });
             }
             continue;
         }
         if (tree.fullContainerField(node)) |f| {
             if (try docOf(arena, tree, tree.firstToken(node))) |text| {
-                try out.append(arena, .{ .key = try std.fmt.allocPrint(arena, "{s}.{s}", .{ type_name, tree.tokenSlice(f.ast.main_token) }), .text = text });
+                try out.append(arena, .{ .key = try arena.print("{s}.{s}", .{ type_name, tree.tokenSlice(f.ast.main_token) }), .text = text });
             }
         }
     }
@@ -111,7 +111,7 @@ fn signals(arena: Allocator, tree: Ast, type_name: []const u8, init_node: Ast.No
         const own = try lineCommentBefore(arena, tree, dot);
         last = own orelse if (blankBefore(tree, dot)) null else last;
         const text = last orelse continue;
-        try out.append(arena, .{ .key = try std.fmt.allocPrint(arena, "{s}.{s}", .{ type_name, name }), .text = text });
+        try out.append(arena, .{ .key = try arena.print("{s}.{s}", .{ type_name, name }), .text = text });
     }
 }
 
@@ -136,7 +136,7 @@ fn lineCommentBefore(arena: Allocator, tree: Ast, at: Ast.TokenIndex) !?[]const 
     var lines: std.ArrayList([]const u8) = .empty;
     var rest = std.mem.trimEnd(u8, tree.source[begin..end], " \t\r\n");
     while (rest.len > 0) {
-        const cut = if (std.mem.lastIndexOfScalar(u8, rest, '\n')) |n| n + 1 else 0;
+        const cut = if (std.mem.findScalarLast(u8, rest, '\n')) |n| n + 1 else 0;
         const line = std.mem.trim(u8, rest[cut..], " \t\r");
         if (!std.mem.startsWith(u8, line, "//") or std.mem.startsWith(u8, line, "///")) break;
         try lines.append(arena, std.mem.trim(u8, line["//".len..], " "));
@@ -157,7 +157,7 @@ fn reflectName(tree: Ast, members: []const Ast.Node.Index) ?[]const u8 {
         if (tree.nodeTag(init_node) != .string_literal) return null;
         const quoted = tree.tokenSlice(tree.nodeMainToken(init_node));
         const text = quoted[1 .. quoted.len - 1];
-        const dot = std.mem.lastIndexOfScalar(u8, text, '.') orelse return text;
+        const dot = std.mem.findScalarLast(u8, text, '.') orelse return text;
         return text[dot + 1 ..];
     }
     return null;

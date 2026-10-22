@@ -280,11 +280,11 @@ pub const Library = struct {
 const Table = id.handle.Table(Library);
 
 fn toId(handle: AnimationLibraryHandle) Table.Handle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 fn fromId(handle: Table.Handle) AnimationLibraryHandle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 // -------------------------------------------------------------------------
@@ -851,9 +851,9 @@ const Bound = struct {
 /// What each player's tracks are bound to, for the library's revision and
 /// the animation it plays: `app.animation_players`.
 pub const Players = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Binding) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Binding) = .empty,
     /// The same, for what each player fades out of.
-    fading: std.AutoArrayHashMapUnmanaged(Entity, Binding) = .empty,
+    fading: std.array_hash_map.Auto(Entity, Binding) = .empty,
     /// Signals to say after the pass.
     said: std.ArrayList(Said) = .empty,
     /// While a change fades: what the animation it fades out of says, by
@@ -870,7 +870,7 @@ pub const Players = struct {
     };
 
     pub fn deinit(self: *Players, gpa: Allocator) void {
-        for ([_]*std.AutoArrayHashMapUnmanaged(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
+        for ([_]*std.array_hash_map.Auto(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
             for (map.values()) |*binding| binding.tracks.deinit(gpa);
             map.deinit(gpa);
         }
@@ -879,14 +879,14 @@ pub const Players = struct {
     }
 
     pub fn clear(self: *Players, app: *App) void {
-        for ([_]*std.AutoArrayHashMapUnmanaged(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
+        for ([_]*std.array_hash_map.Auto(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
             for (map.values()) |*binding| binding.tracks.deinit(app.gpa);
             map.clearRetainingCapacity();
         }
     }
 
     pub fn forgetDead(self: *Players, app: *App) void {
-        for ([_]*std.AutoArrayHashMapUnmanaged(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
+        for ([_]*std.array_hash_map.Auto(Entity, Binding){ &self.of_entity, &self.fading }) |map| {
             var at = map.count();
             while (at > 0) {
                 at -= 1;
@@ -1076,7 +1076,7 @@ fn timeIn(animation: *const Animation, position: f32) f32 {
 /// A player's tracks of the animation called `name` bound to what they
 /// move, in `map`, again after a change to the library or to the name, or
 /// when an entity bound is gone.
-fn bindingOf(app: *App, map: *std.AutoArrayHashMapUnmanaged(Entity, Players.Binding), e: Entity, handle: AnimationLibraryHandle, name: *const [name_len]u8, library: *const Library, animation: *const Animation) !*Players.Binding {
+fn bindingOf(app: *App, map: *std.array_hash_map.Auto(Entity, Players.Binding), e: Entity, handle: AnimationLibraryHandle, name: *const [name_len]u8, library: *const Library, animation: *const Animation) !*Players.Binding {
     const entry = try map.getOrPut(app.gpa, e);
     if (!entry.found_existing) entry.value_ptr.* = .{};
     const binding = entry.value_ptr;

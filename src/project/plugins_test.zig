@@ -70,7 +70,7 @@ test "a plugin's singleton opens before the project's autoloads, and reads its s
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     for (files) |f| {
-        if (std.fs.path.dirname(f[0])) |parent| try tmp.dir.createDirPath(testing.io, parent);
+        if (std.Io.Dir.path.dirname(f[0])) |parent| try tmp.dir.createDirPath(testing.io, parent);
         try tmp.dir.writeFile(testing.io, .{ .sub_path = f[0], .data = f[1] });
     }
     var root: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -105,7 +105,7 @@ test "a host's own scripts read a plugin's settings in their own VM" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     for (files) |f| {
-        if (std.fs.path.dirname(f[0])) |parent| try tmp.dir.createDirPath(testing.io, parent);
+        if (std.Io.Dir.path.dirname(f[0])) |parent| try tmp.dir.createDirPath(testing.io, parent);
         try tmp.dir.writeFile(testing.io, .{ .sub_path = f[0], .data = f[1] });
     }
     var root: [std.Io.Dir.max_path_bytes]u8 = undefined;

@@ -23,7 +23,7 @@ pub const State = theme_file.State;
 pub const Entity = ecs.Entity;
 
 pub fn idOf(buffer: []u8, entity: Entity) []const u8 {
-    return std.fmt.bufPrint(buffer, "control-{d}-{d}", .{ entity.index, entity.generation }) catch "control";
+    return std.mem.print(buffer, "control-{d}-{d}", .{ entity.index, entity.generation }) catch "control";
 }
 
 /// Where something sits across the room it has: words in a label, a

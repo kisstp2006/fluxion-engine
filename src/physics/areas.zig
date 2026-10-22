@@ -52,10 +52,10 @@ const ObjectPair = struct { area: Entity, object: Entity };
 const Count = struct { shapes: u32, is_area: bool };
 
 /// Every sensor shape pair an area is in, reported or not.
-pairs: std.AutoArrayHashMapUnmanaged(ShapePair, Between) = .empty,
+pairs: std.array_hash_map.Auto(ShapePair, Between) = .empty,
 /// How many reported shape pairs each object pair has: entered at the first,
 /// exited after the last. The questions are answered from this.
-objects: std.AutoArrayHashMapUnmanaged(ObjectPair, Count) = .empty,
+objects: std.array_hash_map.Auto(ObjectPair, Count) = .empty,
 /// Areas already told that a question with `monitoring` off is empty.
 warned: std.AutoHashMapUnmanaged(Entity, void) = .empty,
 /// What `overlappingList` hands out.

@@ -24,7 +24,7 @@ pub const OpenError = vfs.Pack.Error || error{ OutOfMemory, NoGame };
 /// when there is none.
 pub fn openPack(gpa: std.mem.Allocator, io: Io, path: ?[]const u8) OpenError!vfs.Pack {
     if (path) |named| return vfs.Pack.openFile(gpa, io, named, .{});
-    if (comptime @import("builtin").abi.isAndroid()) {
+    if (comptime @import("builtin").target.abi.isAndroid()) {
         const bundled = platform.bundle.open(android_pack) catch return error.NoGame;
         errdefer bundled.file.close(io);
         var pack = try vfs.Pack.fromFileRegion(gpa, io, bundled.file, bundled.start, bundled.len, .{});
@@ -48,16 +48,16 @@ pub fn openPack(gpa: std.mem.Allocator, io: Io, path: ?[]const u8) OpenError!vfs
 /// The pack beside the program at `program`: its name without its ending,
 /// and `.fxpack`.
 pub fn besidePath(gpa: std.mem.Allocator, program: []const u8) error{OutOfMemory}![]u8 {
-    const folder = program[0 .. program.len - std.fs.path.basename(program).len];
-    return std.mem.concat(gpa, u8, &.{ folder, std.fs.path.stem(program), pack_extension });
+    const folder = program[0 .. program.len - std.Io.Dir.path.basename(program).len];
+    return std.mem.concat(gpa, u8, &.{ folder, std.Io.Dir.path.stem(program), pack_extension });
 }
 
 test "the pack beside a program is named after it" {
     const gpa = std.testing.allocator;
     for ([_][2][]const u8{ .{ "Game.exe", "Game.fxpack" }, .{ "Secret_Game.x86_64", "Secret_Game.fxpack" } }) |case| {
-        const program = try std.fs.path.join(gpa, &.{ "games", "secret", case[0] });
+        const program = try std.Io.Dir.path.join(gpa, &.{ "games", "secret", case[0] });
         defer gpa.free(program);
-        const want = try std.fs.path.join(gpa, &.{ "games", "secret", case[1] });
+        const want = try std.Io.Dir.path.join(gpa, &.{ "games", "secret", case[1] });
         defer gpa.free(want);
         const beside = try besidePath(gpa, program);
         defer gpa.free(beside);

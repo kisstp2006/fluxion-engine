@@ -217,7 +217,7 @@ test "a navigation mesh baked into a file is read back by another app, and a sce
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [160]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Walked" } });
     {
         const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });

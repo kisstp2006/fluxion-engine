@@ -79,7 +79,7 @@ test "renaming frees the old name, and the text is copied" {
 
     const thing = try app.world.spawn();
     var buffer: [16]u8 = undefined;
-    try app.setName(thing, try std.fmt.bufPrint(&buffer, "player {d}", .{2}));
+    try app.setName(thing, try std.mem.print(&buffer, "player {d}", .{2}));
     @memset(&buffer, 'x');
     try testing.expect(app.find("player 2").?.eql(thing));
 
@@ -107,8 +107,8 @@ test "a rename that runs out of memory keeps the old name" {
     var old_text: [16]u8 = undefined;
     var new_text: [16]u8 = undefined;
     for (1..24) |round| {
-        const old = try std.fmt.bufPrint(&old_text, "name {d}", .{round - 1});
-        const new = try std.fmt.bufPrint(&new_text, "name {d}", .{round});
+        const old = try std.mem.print(&old_text, "name {d}", .{round - 1});
+        const new = try std.mem.print(&new_text, "name {d}", .{round});
 
         var fail_after: usize = 0;
         while (true) : (fail_after += 1) {
@@ -126,7 +126,7 @@ test "a rename that runs out of memory keeps the old name" {
         try testing.expect(app.find(new).?.eql(thing));
 
         const filler = try app.world.spawn();
-        try app.setName(filler, try std.fmt.bufPrint(&new_text, "filler {d}", .{round}));
+        try app.setName(filler, try std.mem.print(&new_text, "filler {d}", .{round}));
     }
 }
 

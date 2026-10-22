@@ -71,7 +71,7 @@ pub const Way = struct {
 
     /// One number for each way.
     fn key(self: Way) u32 {
-        return @as(u32, @intFromEnum(self.blend)) | @as(u32, @intFromEnum(self.depth)) << 2 | @as(u32, @intFromBool(self.cull)) << 4;
+        return @as(u32, @backingInt(self.blend)) | @as(u32, @backingInt(self.depth)) << 2 | @as(u32, @intFromBool(self.cull)) << 4;
     }
 
     pub const Depth = enum(u2) {
@@ -844,7 +844,7 @@ fn blockNames(module: *shader.Module) ![]const [:0]const u8 {
     const arena = module.arena.allocator();
     const names = try arena.alloc([:0]const u8, fog_volumes.slot + 1);
     @memset(names, "");
-    for (module.blocks) |block| names[block.slot] = try arena.dupeZ(u8, block.name);
+    for (module.blocks) |block| names[block.slot] = try arena.dupeSentinel(u8, block.name, 0);
     return names;
 }
 

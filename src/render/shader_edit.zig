@@ -189,9 +189,9 @@ pub fn analyzeAs(gpa: Allocator, arena: Allocator, kind: Kind, text: []const u8)
                 .start = 0,
                 .end = 0,
                 .message = if (at == null)
-                    try std.fmt.allocPrint(arena, "the engine's part of the fragment stage: {s}", .{p.message})
+                    try arena.print("the engine's part of the fragment stage: {s}", .{p.message})
                 else
-                    try std.fmt.allocPrint(arena, "the engine's part, {d}:{d}: {s}", .{ line, p.column, p.message }),
+                    try arena.print("the engine's part, {d}:{d}: {s}", .{ line, p.column, p.message }),
             });
         }
     }
@@ -270,13 +270,13 @@ test "a file's colours are its own, and the engine's names are completed with th
     try testing.expectEqual(@as(usize, 0), a.problems.len);
     for (a.tokens) |t| try testing.expect(t.start + t.len <= text.len);
     // `UV` is a varying the engine declares.
-    const uv: u32 = @intCast(std.mem.indexOf(u8, text, "UV").?);
+    const uv: u32 = @intCast(std.mem.find(u8, text, "UV").?);
     const coloured = for (a.tokens) |t| {
         if (t.start == uv) break t;
     } else return error.TestExpectedEqual;
     try testing.expectEqual(TokenKind.varying, coloured.kind);
 
-    const at: u32 = @intCast(std.mem.indexOf(u8, text, "target").?);
+    const at: u32 = @intCast(std.mem.find(u8, text, "target").?);
     const found = (try complete(arena.allocator(), &a, at + 1)).?;
     var saw: struct { time: bool = false, screen: bool = false, corner: bool = false, vertex: bool = false } = .{};
     for (found.items) |item| {
@@ -312,13 +312,13 @@ test "a 3D shader's names are offered in its fragment stage, at the file's own p
     try testing.expectEqual(@as(usize, 0), a.problems.len);
     // Every colour is on the file's own text, and `TIME` is where it is.
     for (a.tokens) |t| try testing.expect(t.start + t.len <= text.len);
-    const time: u32 = @intCast(std.mem.indexOf(u8, text, "TIME").?);
+    const time: u32 = @intCast(std.mem.find(u8, text, "TIME").?);
     const coloured = for (a.tokens) |t| {
         if (t.start == time) break t;
     } else return error.TestExpectedEqual;
     try testing.expectEqual(@as(u32, 4), coloured.len);
 
-    const at: u32 = @intCast(std.mem.indexOf(u8, text, "ROUGHNESS").?);
+    const at: u32 = @intCast(std.mem.find(u8, text, "ROUGHNESS").?);
     const found = (try complete(arena.allocator(), &a, at + 1)).?;
     try testing.expectEqual(at, found.start);
     var saw: struct { metallic: bool = false, normal_map: bool = false, camera: bool = false, lamp: bool = false, feel: bool = false } = .{};
@@ -339,7 +339,7 @@ test "a 3D shader's names are offered in its fragment stage, at the file's own p
     const wrong = "fragment {\n    ALBEDO = vec2(1.0);\n}\n";
     const w = try analyzeFile(testing.allocator, arena.allocator(), "w.shader3d", wrong);
     try testing.expect(w.problems.len > 0);
-    const line_start: u32 = @intCast(std.mem.indexOf(u8, wrong, "ALBEDO").?);
+    const line_start: u32 = @intCast(std.mem.find(u8, wrong, "ALBEDO").?);
     try testing.expect(w.problems[0].start >= line_start and w.problems[0].start < line_start + 19);
 }
 
@@ -360,5 +360,5 @@ test "a mistake is at the file's own place, a clash with the engine's part is sa
 
     const trespass = try analyze(testing.allocator, arena.allocator(), "vertex { position = vec4(1.0); }\nfragment { target = vec4(1.0); }\n");
     try testing.expectEqual(@as(u32, 0), trespass.problems[0].start);
-    try testing.expect(std.mem.indexOf(u8, trespass.problems[0].message, "is the engine's") != null);
+    try testing.expect(std.mem.find(u8, trespass.problems[0].message, "is the engine's") != null);
 }

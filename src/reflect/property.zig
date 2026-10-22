@@ -174,7 +174,7 @@ pub const Property = struct {
 
     /// The property `path` names. See the top of this file.
     pub fn compile(app: *App, path: []const u8) Error!Property {
-        const dot = std.mem.indexOfScalar(u8, path, '.') orelse return error.NoComponent;
+        const dot = std.mem.findScalar(u8, path, '.') orelse return error.NoComponent;
         const name = path[0..dot];
         const entries = app.scene_components.entries.items;
         const component = for (entries, 0..) |entry, at| {
@@ -183,7 +183,7 @@ pub const Property = struct {
         const owner = entries[component].type;
         const rest = path[dot + 1 ..];
 
-        if (std.mem.indexOfScalar(u8, rest, ',')) |comma| {
+        if (std.mem.findScalar(u8, rest, ',')) |comma| {
             const first = try leafAt(owner, rest[0..comma]);
             const second = try leafAt(owner, rest[comma + 1 ..]);
             if (!isNumber(first.scalar) or !isNumber(second.scalar)) return error.NotAVector;

@@ -7,6 +7,7 @@
 //! the project's, an animation.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const flux = @import("fluxion_script");
@@ -71,10 +72,10 @@ fn filesUnder(app: *App, arena: Allocator, folder: []const u8, kinds: []const As
         if (name[0] == '.') continue;
         if (std.mem.endsWith(u8, name, "/")) {
             if (std.mem.eql(u8, name, "zig-out/") or std.mem.eql(u8, name, "zig-pkg/")) continue;
-            try filesUnder(app, arena, try std.fmt.allocPrint(arena, "{s}{s}", .{ folder, name }), kinds, found, depth + 1);
+            try filesUnder(app, arena, try arena.print("{s}{s}", .{ folder, name }), kinds, found, depth + 1);
         } else if (isOfKinds(name, kinds)) {
             if (found.items.len >= 4096) return;
-            try found.append(arena, try std.fmt.allocPrint(arena, "{s}{s}", .{ folder, name }));
+            try found.append(arena, try arena.print("{s}{s}", .{ folder, name }));
         }
     }
 }
@@ -83,7 +84,7 @@ fn filesUnder(app: *App, arena: Allocator, folder: []const u8, kinds: []const As
 /// scene's may be `.json`, which `AssetKind.ofPath` leaves to what the file
 /// says inside.
 fn isOfKinds(name: []const u8, kinds: []const AssetKind) bool {
-    const ending = std.fs.path.extension(name);
+    const ending = std.Io.Dir.path.extension(name);
     const among: []const AssetKind = if (kinds.len == 0) std.enums.values(AssetKind) else kinds;
     for (among) |kind| for (kind.extensions()) |known| {
         if (std.ascii.eqlIgnoreCase(ending, known)) return true;
@@ -99,9 +100,9 @@ pub fn loadImport(context: ?*anyopaque, gpa: Allocator, from: []const u8, path: 
     const app: *App = @ptrCast(@alignCast(context.?));
     const importing = try app.project.canonical(gpa, from);
     defer gpa.free(importing);
-    const wanted = if (std.mem.indexOf(u8, path, "://") != null)
+    const wanted = if (std.mem.find(u8, path, "://") != null)
         try gpa.dupe(u8, path)
-    else if (std.mem.lastIndexOfScalar(u8, importing, '/')) |cut|
+    else if (std.mem.findScalarLast(u8, importing, '/')) |cut|
         // "res://Scripts/menu.flux" and "save.flux" are "res://Scripts/save.flux".
         try std.mem.concat(gpa, u8, &.{ importing[0 .. cut + 1], path })
     else
@@ -218,7 +219,7 @@ fn Places(comptime T: type) type {
 /// Whether `call` of `App`'s is one a script makes on an entity: its first
 /// parameter is the entity, which is then no argument.
 fn onEntity(comptime call: []const u8) bool {
-    const params = @typeInfo(@TypeOf(@field(App, call))).@"fn".params;
+    const params = fx_meta.fnParams(@typeInfo(@TypeOf(@field(App, call))).@"fn");
     return params.len > 1 and params[1].type == ecs.Entity;
 }
 
@@ -245,7 +246,7 @@ comptime {
     // A call added with a path or a group is named here, or left out by
     // name: no text the engine knows the names for goes without them.
     @setEvalBranchQuota(1_000_000);
-    for (@typeInfo(@TypeOf(App.reflect_methods)).@"struct".fields) |method| {
+    for (fx_meta.structFields(@typeInfo(@TypeOf(App.reflect_methods)).@"struct")) |method| {
         const names = Places(App).of(method.name).?;
         params: for (names) |name| {
             if (!std.mem.eql(u8, name, "path") and !std.mem.eql(u8, name, "group")) continue;
@@ -281,7 +282,7 @@ fn namingOf(argument: flux.service.StringArgument) ?Naming {
 /// Whether the argument is one of `T`'s calls' paths: a parameter called
 /// `path`, `from` or `to`.
 fn isPath(comptime T: type, argument: flux.service.StringArgument) bool {
-    inline for (@typeInfo(@TypeOf(T.reflect_methods)).@"struct".fields) |method| {
+    inline for (fx_meta.structFields(@typeInfo(@TypeOf(T.reflect_methods)).@"struct")) |method| {
         if (std.mem.eql(u8, method.name, argument.callee)) {
             const names = comptime Places(T).of(method.name).?;
             if (argument.arg >= names.len) return false;
@@ -378,7 +379,7 @@ fn groupNames(app: *App, arena: Allocator) Allocator.Error![]const flux.service.
     for (app.groups.by_name.keys(), app.groups.by_name.values()) |name, members| {
         try list.append(arena, .{
             .label = try arena.dupe(u8, name),
-            .detail = try std.fmt.allocPrint(arena, "{d} in it", .{members.items.len}),
+            .detail = try arena.print("{d} in it", .{members.items.len}),
         });
     }
     return list.items;
@@ -391,14 +392,14 @@ fn busNames(app: *App, arena: Allocator) Allocator.Error![]const flux.service.St
     for (app.audio.buses.items) |bus| try list.append(arena, .{ .label = try arena.dupe(u8, bus.name) });
     const project: []const @import("../audio/audio.zig").Bus = if (app.project.settings) |held| held.audio.buses else &.{};
     for (project) |bus| {
-        if (!said(list.items, bus.name)) try list.append(arena, .{ .label = bus.name, .detail = try std.fmt.allocPrint(arena, "into {s}", .{bus.send}) });
+        if (!said(list.items, bus.name)) try list.append(arena, .{ .label = bus.name, .detail = try arena.print("into {s}", .{bus.send}) });
     }
     return list.items;
 }
 
 /// The switches of `DebugViews`, which `setDebugView` turns by name.
 fn debugViewNames(arena: Allocator) Allocator.Error![]const flux.service.StringValue {
-    const fields = std.meta.fields(@import("../render/debug_views.zig"));
+    const fields = fx_meta.fields(@import("../render/debug_views.zig"));
     const list = try arena.alloc(flux.service.StringValue, fields.len);
     inline for (fields, list) |field, *value| value.* = .{ .label = field.name };
     return list;
@@ -480,7 +481,7 @@ pub fn classFor(vm: *flux.Vm, module: *flux.object.Module, script: *const Script
 /// file.
 pub fn classAsked(vm: *flux.Vm, module: *flux.object.Module, asked: []const u8, source: []const u8, spelled: *[64]u8) ?flux.Value {
     if (asked.len != 0) return classNamed(vm, module, asked);
-    if (classNamed(vm, module, std.fs.path.stem(source))) |found| return found;
+    if (classNamed(vm, module, std.Io.Dir.path.stem(source))) |found| return found;
     return classNamed(vm, module, expected(source, spelled));
 }
 
@@ -494,7 +495,7 @@ fn classNamed(vm: *flux.Vm, module: *flux.object.Module, name: []const u8) ?flux
 pub fn expected(source: []const u8, into: *[64]u8) []const u8 {
     var len: usize = 0;
     var upper = true;
-    for (std.fs.path.stem(source)) |c| {
+    for (std.Io.Dir.path.stem(source)) |c| {
         if (c == '_' or c == '-' or c == ' ') {
             upper = true;
             continue;

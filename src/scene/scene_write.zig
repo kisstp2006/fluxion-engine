@@ -5,6 +5,7 @@
 //! See `scene.zig` for the format.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const ecs = @import("fluxion_ecs");
@@ -166,7 +167,7 @@ pub const Saving = struct {
     /// Every entity, in the order a scene lists them.
     order: std.ArrayList(Entity) = .empty,
     /// Every file written, under the name it was written by, for `assets`.
-    files: std.StringArrayHashMapUnmanaged(TextureOptions) = .empty,
+    files: std.array_hash_map.String(TextureOptions) = .empty,
 
     fn deinit(saving: *Saving, gpa: Allocator) void {
         saving.order.deinit(gpa);
@@ -451,7 +452,7 @@ pub const Saving = struct {
             try w.beginObject();
             if (uid) |held| {
                 var text: [Project.uid_scheme.len + Uuid.string_len]u8 = undefined;
-                try w.field("uid", std.fmt.bufPrint(&text, Project.uid_scheme ++ "{f}", .{held}) catch unreachable);
+                try w.field("uid", std.mem.print(&text, Project.uid_scheme ++ "{f}", .{held}) catch unreachable);
             }
             if (sampled.filter) |filter| {
                 try w.key("filter");
@@ -552,7 +553,7 @@ pub fn writeComponent(saving: *Saving, w: *json.Writer, comptime T: type, value:
         const said = saving.app.textOf(saving.entity, T, text.name);
         if (said.len > 0 or saving.every_field) try w.field(text.name, said);
     }
-    inline for (@typeInfo(T).@"struct".fields) |field| {
+    inline for (fx_meta.structFields(@typeInfo(T).@"struct")) |field| {
         const held = &@field(value.*, field.name);
         const skip = (comptime isUnsaved(T, field.name)) or
             (if (field.defaultValue()) |default| !saving.every_field and std.meta.eql(held.*, default) else false);
@@ -641,10 +642,10 @@ fn writeValue(saving: *Saving, w: *json.Writer, comptime T: type, value: *const 
         .float => try w.writeFloat(value.*),
         .@"enum" => if (std.enums.tagName(T, value.*)) |name| {
             try w.writeString(name);
-        } else try w.writeInt(@intFromEnum(value.*)),
+        } else try w.writeInt(@backingInt(value.*)),
         .@"struct" => |info| {
             try w.beginObject();
-            inline for (info.fields) |field| {
+            inline for (fx_meta.structFields(info)) |field| {
                 try w.key(field.name);
                 try writeValue(saving, w, field.type, &@field(value.*, field.name));
             }
@@ -654,7 +655,7 @@ fn writeValue(saving: *Saving, w: *json.Writer, comptime T: type, value: *const 
             // A name kept in the component - a `Script`'saving struct, a player'saving
             // bus - is the text before its first zero.
             if (info.child == u8) {
-                const end = std.mem.indexOfScalar(u8, value, 0) orelse value.len;
+                const end = std.mem.findScalar(u8, value, 0) orelse value.len;
                 return w.writeString(value[0..end]);
             }
             try w.beginArray();

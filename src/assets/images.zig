@@ -297,7 +297,7 @@ pub const SaveOptions = struct {
 /// `.png`, and `error.UnknownImageFormat` for any other ending. Written
 /// beside the old and put in its place, as `writeText` does.
 pub fn save(app: *App, picture: Image, path: []const u8, options: SaveOptions) !void {
-    const ending = std.fs.path.extension(path);
+    const ending = std.Io.Dir.path.extension(path);
     const bytes = if (std.ascii.eqlIgnoreCase(ending, ".png"))
         try picture.encodePng(app.gpa)
     else if (std.ascii.eqlIgnoreCase(ending, ".jpg") or std.ascii.eqlIgnoreCase(ending, ".jpeg"))
@@ -331,7 +331,7 @@ pub fn ofTexture(app: *App, gpa: Allocator, texture: Assets.TextureHandle) !Imag
 pub fn toTexture(app: *App, picture: Image, options: Assets.LoadOptions) !Assets.TextureHandle {
     app.assets.images_made +%= 1;
     var name: [32]u8 = undefined;
-    const source = try std.fmt.bufPrint(&name, "image://{d}", .{app.assets.images_made});
+    const source = try std.mem.print(&name, "image://{d}", .{app.assets.images_made});
     return app.assets.adoptTexture(source, picture.width, picture.height, picture.pixels, options);
 }
 

@@ -25,6 +25,7 @@ const flate = std.compress.flate;
 const argon2 = std.crypto.pwhash.argon2;
 const Gcm = std.crypto.aead.aes_gcm.Aes256Gcm;
 const testing = std.testing;
+const repeated = @import("../test_helpers.zig").repeated;
 
 /// How hard a password is made to guess: Argon2id's passes, and the memory
 /// each guess takes. Written in the file, so it is read as it was sealed.
@@ -163,7 +164,7 @@ fn keyOf(gpa: Allocator, io: Io, password: []const u8, salt: *const [salt_length
 }
 
 test "compressed text comes back as it was, and is smaller" {
-    const text = "the same line again\n" ** 200;
+    const text = repeated("the same line again\n", 200);
     const small = try compress(testing.allocator, text);
     defer testing.allocator.free(small);
     try testing.expect(small.len < text.len / 10);
@@ -184,7 +185,7 @@ test "a sealed text opens with its password, and with nothing else" {
     const sealed = try seal(testing.allocator, io, text, "blue door", .cheapest);
     defer testing.allocator.free(sealed);
     try testing.expect(isSealed(sealed));
-    try testing.expect(std.mem.indexOf(u8, sealed, "gold") == null);
+    try testing.expect(std.mem.find(u8, sealed, "gold") == null);
 
     const back = try open(testing.allocator, io, sealed, "blue door", 1 << 20);
     defer testing.allocator.free(back);

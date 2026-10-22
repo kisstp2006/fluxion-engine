@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 //! What more than one test file uses: a key press as the platform sends it, a
-//! component to count with, systems that count while paused, and a project of a
-//! test's own.
+//! component to count with, systems that count while paused, a long text, and a
+//! project of a test's own.
 
 const std = @import("std");
 const testing = std.testing;
@@ -11,12 +11,22 @@ const App = @import("App.zig");
 const image = @import("fluxion_image");
 const platform = @import("fluxion_platform");
 
+/// `unit` written `times` over: the long texts some tests need.
+pub inline fn repeated(comptime unit: []const u8, comptime times: usize) *const [unit.len * times]u8 {
+    comptime {
+        var out: [unit.len * times]u8 = undefined;
+        for (0..times) |i| @memcpy(out[i * unit.len ..][0..unit.len], unit);
+        const done = out;
+        return &done;
+    }
+}
+
 /// A key going down, as the platform would deliver it.
 pub fn pressOf(key: platform.Key) platform.Event {
     return .{ .key = .{
         .window = .none,
         .key = key,
-        .scancode = @enumFromInt(0),
+        .scancode = @fromBackingInt(0),
         .action = .press,
         .mods = .{},
     } };
@@ -82,13 +92,13 @@ pub const Files = struct {
     /// The root, from the working directory. Made where the struct has come
     /// to rest, since it points into `buffer`.
     pub fn at(files: *Files) ![]const u8 {
-        files.root = try std.fmt.bufPrint(&files.buffer, ".zig-cache/tmp/{s}", .{files.tmp.sub_path});
+        files.root = try std.mem.print(&files.buffer, ".zig-cache/tmp/{s}", .{files.tmp.sub_path});
         return files.root;
     }
 
     pub fn picture(files: *Files, path: []const u8) !void {
         var buffer: [192]u8 = undefined;
-        const file = try std.fmt.bufPrint(&buffer, "{s}/{s}", .{ try files.at(), path });
+        const file = try std.mem.print(&buffer, "{s}/{s}", .{ try files.at(), path });
         try image.png.writeFile(testing.allocator, testing.io, file, .{ .width = 1, .height = 1, .pixels = &.{ 255, 255, 255, 255 }, .row_pitch = 4 }, .{});
     }
 

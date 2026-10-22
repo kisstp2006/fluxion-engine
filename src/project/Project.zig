@@ -213,8 +213,8 @@ pub fn init(gpa: Allocator, io: ?std.Io, root: ?[]const u8) InitError!Project {
     const cwd = if (io) |reach| try absoluteDirectory(gpa, reach, ".") else try gpa.dupe(u8, ".");
     errdefer gpa.free(cwd);
     const given = root orelse ".";
-    const at = if (std.mem.eql(u8, std.fs.path.basename(given), file_name))
-        std.fs.path.dirname(given) orelse "."
+    const at = if (std.mem.eql(u8, std.Io.Dir.path.basename(given), file_name))
+        std.Io.Dir.path.dirname(given) orelse "."
     else
         given;
     const absolute = if (io) |reach| try absoluteDirectory(gpa, reach, at) else try gpa.dupe(u8, at);
@@ -251,8 +251,8 @@ fn absoluteDirectory(gpa: Allocator, io: std.Io, path: []const u8) InitError![]u
     defer dir.close(io);
     // WASI has no real paths to ask for: a browser's files are one tree,
     // from `/`, and a path is what it says from there.
-    if (builtin.os.tag == .wasi) return std.fs.path.resolvePosix(gpa, &.{ "/", path });
-    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    if (builtin.target.os.tag == .wasi) return std.Io.Dir.path.resolveAllocPosix(gpa, &.{ "/", path });
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const len = try dir.realPath(io, &buffer);
     return gpa.dupe(u8, buffer[0..len]);
 }
@@ -283,7 +283,7 @@ pub fn isProjectPath(path: []const u8) bool {
 /// Whether a path names a part of a file rather than a file - a model's
 /// mesh, `res://robot.glb#mesh/0` - which has no UUID of its own.
 pub fn isPart(path: []const u8) bool {
-    return std.mem.indexOfScalar(u8, path, '#') != null;
+    return std.mem.findScalar(u8, path, '#') != null;
 }
 
 /// Whether this is a project path that could name a file: a `res://` one
@@ -293,7 +293,7 @@ pub fn isValidProjectPath(path: []const u8) bool {
     if (std.mem.startsWith(u8, path, uid_scheme)) return parseUid(path) != null;
     if (!std.mem.startsWith(u8, path, scheme)) return false;
     const inside = path[scheme.len..];
-    if (inside.len > 0 and std.fs.path.isSep(inside[0])) return false;
+    if (inside.len > 0 and std.Io.Dir.path.isSep(inside[0])) return false;
     if (inside.len > 1 and inside[1] == ':' and std.ascii.isAlphabetic(inside[0])) return false;
     var steps = std.mem.tokenizeAny(u8, inside, "/\\");
     while (steps.next()) |step| {
@@ -324,18 +324,18 @@ pub fn canonical(self: *Project, gpa: Allocator, path: []const u8) Error![]u8 {
     }
     // An address of a scheme the project does not know - a texture made
     // from an image, `image://3` - is a name, kept as it is.
-    if (std.mem.indexOf(u8, path, "://") != null) return gpa.dupe(u8, path);
+    if (std.mem.find(u8, path, "://") != null) return gpa.dupe(u8, path);
     if (self.io == null) return gpa.dupe(u8, path);
     // A pack is no folder: another path is the system's, whatever the
     // working directory is - on Android that is the root of it all, which
     // would take the system's fonts for the game's files.
     if (self.pack != null) return gpa.dupe(u8, path);
 
-    const absolute = try std.fs.path.resolve(gpa, &.{ self.cwd, path });
+    const absolute = try std.Io.Dir.path.resolveAlloc(gpa, &.{ self.cwd, path });
     const inside = self.within(absolute) orelse return absolute;
     defer gpa.free(absolute);
     const named = try std.mem.concat(gpa, u8, &.{ scheme, inside });
-    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, named, std.fs.path.sep, '/');
+    if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, named, std.Io.Dir.path.sep, '/');
     return named;
 }
 
@@ -394,7 +394,7 @@ pub fn usePack(self: *Project, pack: vfs.Pack) (Allocator.Error || PackError || 
     while (lines.next()) |line| {
         // The table is the exporter's, never a person's: a line it would not
         // write is damage.
-        const cut = std.mem.indexOfScalar(u8, line, ' ') orelse return error.Corrupt;
+        const cut = std.mem.findScalar(u8, line, ' ') orelse return error.Corrupt;
         const uid = parseUid(line[0..cut]) orelse return error.Corrupt;
         const path = line[cut + 1 ..];
         if (!std.mem.startsWith(u8, path, scheme)) return error.Corrupt;
@@ -462,7 +462,7 @@ pub fn packListing(self: *Project, gpa: Allocator, path: []const u8) Allocator.E
         const inner = if (inside.len == 0) rest else rest[1..];
         if (inner.len == 0) continue;
         found = true;
-        const cut = std.mem.indexOfScalar(u8, inner, '/');
+        const cut = std.mem.findScalar(u8, inner, '/');
         const name = if (cut) |at| inner[0 .. at + 1] else inner;
         if (names.items.len > 0 and std.mem.eql(u8, names.items[names.items.len - 1], name)) continue;
         try names.append(gpa, try gpa.dupe(u8, name));
@@ -517,8 +517,8 @@ pub fn underRoot(gpa: Allocator, root: []const u8, path: []const u8) Error![]u8 
 fn joinUnder(gpa: Allocator, base: []const u8, inside_given: []const u8) Error![]u8 {
     const inside = try tidy(gpa, inside_given);
     defer gpa.free(inside);
-    const joined = if (inside.len == 0) try gpa.dupe(u8, base) else try std.fs.path.join(gpa, &.{ base, inside });
-    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, joined, '/', std.fs.path.sep);
+    const joined = if (inside.len == 0) try gpa.dupe(u8, base) else try std.Io.Dir.path.join(gpa, &.{ base, inside });
+    if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, joined, '/', std.Io.Dir.path.sep);
     return joined;
 }
 
@@ -565,7 +565,7 @@ pub fn userRoot(self: *Project) Error![]const u8 {
         steps[1] = folderName(&names[0], self.gameName());
         count = 2;
     }
-    self.user_root = try std.fs.path.join(self.gpa, steps[0..count]);
+    self.user_root = try std.Io.Dir.path.join(self.gpa, steps[0..count]);
     return self.user_root.?;
 }
 
@@ -577,7 +577,7 @@ pub fn localPath(self: *Project, gpa: Allocator, path: []const u8) Error![]u8 {
     const named = try self.canonical(gpa, path);
     if (std.mem.startsWith(u8, named, user_scheme) or self.io == null) return named;
     const given = self.userRoot() catch return named;
-    const user = try std.fs.path.resolve(gpa, &.{ self.cwd, given });
+    const user = try std.Io.Dir.path.resolveAlloc(gpa, &.{ self.cwd, given });
     defer gpa.free(user);
     // A pack's files have no place on the disc to be inside the player's.
     const file = self.osPath(gpa, named) catch |err| switch (err) {
@@ -588,10 +588,10 @@ pub fn localPath(self: *Project, gpa: Allocator, path: []const u8) Error![]u8 {
         },
     };
     defer gpa.free(file);
-    const absolute = try std.fs.path.resolve(gpa, &.{ self.cwd, file });
+    const absolute = try std.Io.Dir.path.resolveAlloc(gpa, &.{ self.cwd, file });
     defer gpa.free(absolute);
 
-    const same = if (builtin.os.tag == .windows) std.ascii.eqlIgnoreCase(absolute, user) else std.mem.eql(u8, absolute, user);
+    const same = if (builtin.target.os.tag == .windows) std.ascii.eqlIgnoreCase(absolute, user) else std.mem.eql(u8, absolute, user);
     if (same) {
         gpa.free(named);
         return gpa.dupe(u8, user_scheme);
@@ -599,7 +599,7 @@ pub fn localPath(self: *Project, gpa: Allocator, path: []const u8) Error![]u8 {
     const inside = below(user, absolute) orelse return named;
     defer gpa.free(named);
     const out = try std.mem.concat(gpa, u8, &.{ user_scheme, inside });
-    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, out, std.fs.path.sep, '/');
+    if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, out, std.Io.Dir.path.sep, '/');
     return out;
 }
 
@@ -636,11 +636,11 @@ fn within(self: *const Project, absolute: []const u8) ?[]const u8 {
 fn below(root: []const u8, absolute: []const u8) ?[]const u8 {
     if (absolute.len <= root.len) return null;
     const head = absolute[0..root.len];
-    const same = if (builtin.os.tag == .windows) std.ascii.eqlIgnoreCase(head, root) else std.mem.eql(u8, head, root);
+    const same = if (builtin.target.os.tag == .windows) std.ascii.eqlIgnoreCase(head, root) else std.mem.eql(u8, head, root);
     if (!same) return null;
     // A root that is a drive or `/` ends in its separator already.
-    if (std.fs.path.isSep(root[root.len - 1])) return absolute[root.len..];
-    if (!std.fs.path.isSep(absolute[root.len])) return null;
+    if (std.Io.Dir.path.isSep(root[root.len - 1])) return absolute[root.len..];
+    if (!std.Io.Dir.path.isSep(absolute[root.len])) return null;
     return absolute[root.len + 1 ..];
 }
 
@@ -648,7 +648,7 @@ fn below(root: []const u8, absolute: []const u8) ?[]const u8 {
 /// `OutsideProject` for one that climbs out with `..` or starts from a root
 /// or a drive of its own.
 fn tidy(gpa: Allocator, inside: []const u8) Error![]u8 {
-    if (inside.len > 0 and std.fs.path.isSep(inside[0])) return error.OutsideProject;
+    if (inside.len > 0 and std.Io.Dir.path.isSep(inside[0])) return error.OutsideProject;
     if (inside.len > 1 and inside[1] == ':' and std.ascii.isAlphabetic(inside[0])) return error.OutsideProject;
 
     var out: std.ArrayList(u8) = .empty;
@@ -709,7 +709,7 @@ pub fn ensureUid(self: *Project, project_path: []const u8) (UidError || std.Io.D
     const kept = try std.mem.concat(self.gpa, u8, &.{ file, uid_extension });
     defer self.gpa.free(kept);
     var line: [uid_scheme.len + Uuid.string_len + 1]u8 = undefined;
-    const text = std.fmt.bufPrint(&line, uid_scheme ++ "{f}\n", .{uid}) catch unreachable;
+    const text = std.mem.print(&line, uid_scheme ++ "{f}\n", .{uid}) catch unreachable;
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = kept, .data = text });
     try self.remember(uid, project_path);
     return uid;
@@ -750,8 +750,8 @@ pub const UidRead = union(enum) { unknown, none, known: Uuid };
 /// the game's never waits on the disk for it. See `learnUid`.
 pub fn readUidWith(gpa: Allocator, through: Files, project_path: []const u8) UidRead {
     if (!isProjectPath(project_path) or isPart(project_path) or through.pack != null) return .unknown;
-    var name: [std.fs.max_path_bytes]u8 = undefined;
-    const path = std.fmt.bufPrint(&name, "{s}" ++ uid_extension, .{project_path}) catch return .unknown;
+    var name: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = std.mem.print(&name, "{s}" ++ uid_extension, .{project_path}) catch return .unknown;
     const text = through.read(gpa, path, .limited(256)) catch |err| return switch (err) {
         error.FileNotFound => .none,
         else => .unknown,
@@ -847,7 +847,7 @@ fn learn(self: *Project, io: std.Io, entry: std.Io.Dir.Walker.Entry) Allocator.E
     const inside = entry.path[0 .. entry.path.len - uid_extension.len];
     const project_path = try std.mem.concat(self.gpa, u8, &.{ scheme, inside });
     defer self.gpa.free(project_path);
-    if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, project_path, std.fs.path.sep, '/');
+    if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, project_path, std.Io.Dir.path.sep, '/');
     if (self.by_uid.get(uid)) |first| {
         if (!std.mem.eql(u8, first, project_path)) log.warn("{s} and {s} have one UUID; the first is kept", .{ first, project_path });
         return;
@@ -958,7 +958,7 @@ pub fn copyFile(self: *Project, from: []const u8, to: []const u8) !void {
             const inside = entry.path[0 .. entry.path.len - uid_extension.len];
             const named = try std.mem.concat(gpa, u8, &.{ new, "/", inside });
             defer gpa.free(named);
-            if (std.fs.path.sep != '/') std.mem.replaceScalar(u8, named, std.fs.path.sep, '/');
+            if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, named, std.Io.Dir.path.sep, '/');
             try self.giveNewUid(io, target, entry.path, named);
         } else try copyNew(io, entry.dir, entry.basename, target, entry.path),
         // A link is left out rather than followed out of the folder.
@@ -986,7 +986,7 @@ pub fn under(path: []const u8, folder: []const u8) ?[]const u8 {
     if (!std.mem.startsWith(u8, path, folder)) return null;
     const rest = path[folder.len..];
     if (rest.len == 0) return rest;
-    if (rest[0] == '/' or std.fs.path.isSep(rest[0])) return rest;
+    if (rest[0] == '/' or std.Io.Dir.path.isSep(rest[0])) return rest;
     return null;
 }
 
@@ -1016,7 +1016,7 @@ fn repoint(self: *Project, old: []const u8, new: ?[]const u8) Allocator.Error!vo
 fn giveNewUid(self: *Project, io: std.Io, dir: std.Io.Dir, sub_path: []const u8, project_path: []const u8) !void {
     const uid = self.newUid();
     var line: [uid_scheme.len + Uuid.string_len + 1]u8 = undefined;
-    const text = std.fmt.bufPrint(&line, uid_scheme ++ "{f}\n", .{uid}) catch unreachable;
+    const text = std.mem.print(&line, uid_scheme ++ "{f}\n", .{uid}) catch unreachable;
     try dir.writeFile(io, .{ .sub_path = sub_path, .data = text, .flags = .{ .exclusive = true } });
     if (std.mem.startsWith(u8, project_path, scheme)) try self.remember(uid, project_path);
 }
@@ -1034,7 +1034,7 @@ fn refuseTaken(io: std.Io, path: []const u8) !void {
 /// some - a Windows drive under WSL, FUSE, older NFS - and there the standard
 /// library takes the refusal for its own mistake, a panic in a debug build.
 /// So elsewhere the name is looked at first, and taken in the moment after.
-const atomic_new_names = builtin.os.tag == .windows;
+const atomic_new_names = builtin.target.os.tag == .windows;
 
 /// A rename that never replaces what is at `to`.
 fn renameNew(io: std.Io, from: []const u8, to: []const u8) !void {
@@ -1067,12 +1067,12 @@ const Scratch = struct {
     }
 
     fn at(self: *Scratch) ![]const u8 {
-        self.path = try std.fmt.bufPrint(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path});
+        self.path = try std.mem.print(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path});
         return self.path;
     }
 
     fn put(self: *Scratch, path: []const u8) !void {
-        if (std.fs.path.dirname(path)) |dir| try self.tmp.dir.createDirPath(testing.io, dir);
+        if (std.Io.Dir.path.dirname(path)) |dir| try self.tmp.dir.createDirPath(testing.io, dir);
         try self.tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = "bytes" });
     }
 };
@@ -1085,7 +1085,7 @@ test "a res:// path is under the root, and any other is the operating system's" 
 
     const hero = try project.osPath(testing.allocator, "res://art/./hero.png");
     defer testing.allocator.free(hero);
-    const expected = try std.fs.path.join(testing.allocator, &.{ project.root, "art", "hero.png" });
+    const expected = try std.Io.Dir.path.join(testing.allocator, &.{ project.root, "art", "hero.png" });
     defer testing.allocator.free(expected);
     try testing.expectEqualStrings(expected, hero);
 
@@ -1115,12 +1115,12 @@ test "a file inside the root is kept by its project path, however it was spelt" 
     // The operating system's spelling of the same file, relative and
     // absolute.
     var buffer: [160]u8 = undefined;
-    const relative = try std.fmt.bufPrint(&buffer, "{s}/art/hero.png", .{scratch.path});
+    const relative = try std.mem.print(&buffer, "{s}/art/hero.png", .{scratch.path});
     const from_cwd = try project.canonical(testing.allocator, relative);
     defer testing.allocator.free(from_cwd);
     try testing.expectEqualStrings("res://art/hero.png", from_cwd);
 
-    const absolute = try std.fs.path.join(testing.allocator, &.{ project.root, "art", "hero.png" });
+    const absolute = try std.Io.Dir.path.join(testing.allocator, &.{ project.root, "art", "hero.png" });
     defer testing.allocator.free(absolute);
     const from_root = try project.canonical(testing.allocator, absolute);
     defer testing.allocator.free(from_root);
@@ -1129,12 +1129,12 @@ test "a file inside the root is kept by its project path, however it was spelt" 
     // Outside the project, the absolute path it is.
     const outside = try project.canonical(testing.allocator, "build.zig");
     defer testing.allocator.free(outside);
-    try testing.expect(std.fs.path.isAbsolute(outside));
+    try testing.expect(std.Io.Dir.path.isAbsolute(outside));
     try testing.expect(std.mem.endsWith(u8, outside, "build.zig"));
 
     // A directory beside the root whose name starts with the root's is not
     // inside it.
-    const sibling = try std.mem.concat(testing.allocator, u8, &.{ project.root, "2", std.fs.path.sep_str, "hero.png" });
+    const sibling = try std.mem.concat(testing.allocator, u8, &.{ project.root, "2", std.Io.Dir.path.sep_str, "hero.png" });
     defer testing.allocator.free(sibling);
     const beside = try project.canonical(testing.allocator, sibling);
     defer testing.allocator.free(beside);
@@ -1190,7 +1190,7 @@ test "a file moved with its .uid file is found where it went" {
     try testing.expectEqualStrings("res://art/people/hero.png", (try after.pathOf(uid)).?);
 
     var buffer: [64]u8 = undefined;
-    const by_uid = try std.fmt.bufPrint(&buffer, uid_scheme ++ "{f}", .{uid});
+    const by_uid = try std.mem.print(&buffer, uid_scheme ++ "{f}", .{uid});
     const named = try after.canonical(testing.allocator, by_uid);
     defer testing.allocator.free(named);
     try testing.expectEqualStrings("res://art/people/hero.png", named);
@@ -1243,7 +1243,7 @@ test "user:// is a folder of the game's own, named as the project names the game
     project.user_root = try testing.allocator.dupe(u8, "saves-here");
     const path = try project.osPath(testing.allocator, "user://slots/./one.json");
     defer testing.allocator.free(path);
-    const expected = try std.fs.path.join(testing.allocator, &.{ "saves-here", "slots", "one.json" });
+    const expected = try std.Io.Dir.path.join(testing.allocator, &.{ "saves-here", "slots", "one.json" });
     defer testing.allocator.free(expected);
     try testing.expectEqualStrings(expected, path);
     try testing.expectError(error.OutsideProject, project.osPath(testing.allocator, "user://../escape.json"));
@@ -1263,8 +1263,8 @@ test "user:// is a folder of the game's own, named as the project names the game
         error.NoUserFolder => return, // a system that keeps none
         else => return err,
     };
-    try testing.expectEqualStrings("Night_ Shift", std.fs.path.basename(where));
-    try testing.expect(std.fs.path.isAbsolute(where));
+    try testing.expectEqualStrings("Night_ Shift", std.Io.Dir.path.basename(where));
+    try testing.expect(std.Io.Dir.path.isAbsolute(where));
 }
 
 test "a file moved takes its UUID along, and never goes over another or into itself" {

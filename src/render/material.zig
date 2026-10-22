@@ -274,7 +274,7 @@ pub const Whole = struct {
     pub fn trespassMessage(self: Whole, gpa: Allocator, text: []const u8) Allocator.Error!?[]u8 {
         const where = self.trespass orelse return null;
         const at = lineAndColumn(text, where.offset);
-        return try std.fmt.allocPrint(gpa, "{d}:{d}: {s} is the engine's: a material's shader is its fragment stage, and what that reads", .{ at.line, at.column, where.what });
+        return try gpa.print("{d}:{d}: {s} is the engine's: a material's shader is its fragment stage, and what that reads", .{ at.line, at.column, where.what });
     }
 };
 
@@ -341,7 +341,7 @@ fn scan(gpa: Allocator, text: []const u8) Allocator.Error!Scan {
 fn lineAndColumn(text: []const u8, offset: u32) struct { line: usize, column: usize } {
     const at = @min(offset, text.len);
     const line = std.mem.count(u8, text[0..at], "\n") + 1;
-    const start = if (std.mem.lastIndexOfScalar(u8, text[0..at], '\n')) |nl| nl + 1 else 0;
+    const start = if (std.mem.findScalarLast(u8, text[0..at], '\n')) |nl| nl + 1 else 0;
     return .{ .line = line, .column = at - start + 1 };
 }
 
@@ -471,10 +471,10 @@ pub fn tellOfLines(said: []const u8, engine_line: usize, out: *std.Io.Writer) vo
 
 /// `12:5:` at the start of a message: its line, its column, and how long it is.
 pub fn headOf(line: []const u8) ?struct { line: usize, column: usize, len: usize } {
-    const first = std.mem.indexOfScalar(u8, line, ':') orelse return null;
+    const first = std.mem.findScalar(u8, line, ':') orelse return null;
     const number = std.fmt.parseInt(usize, line[0..first], 10) catch return null;
     const rest = line[first + 1 ..];
-    const second = std.mem.indexOfScalar(u8, rest, ':') orelse return null;
+    const second = std.mem.findScalar(u8, rest, ':') orelse return null;
     const column = std.fmt.parseInt(usize, rest[0..second], 10) catch return null;
     return .{ .line = number, .column = column, .len = first + 1 + second + 1 };
 }
@@ -512,7 +512,7 @@ test "a file names what it reads, and only that is declared" {
     try testing.expectEqual(@as(?u32, null), glowing.texture_slot);
     try testing.expectEqual(@as(?u32, 0), glowing.screen_slot);
     try testing.expect(glowing.readsScreen());
-    try testing.expect(std.mem.indexOf(u8, glowing.module.glsl.vertex, "VIEW_UV = vec2(SCREEN_UV.x") != null);
+    try testing.expect(std.mem.find(u8, glowing.module.glsl.vertex, "VIEW_UV = vec2(SCREEN_UV.x") != null);
     const look = glowing.params.?;
     try testing.expectEqualStrings("strength", look.fields[0].name);
     try testing.expectEqualSlices(f32, &.{0.25}, look.fields[0].default.?);
@@ -537,7 +537,7 @@ test "a mistake is at the file's own line, and a clash with the engine's names i
         \\const float TIME = 1.0;
         \\fragment { target = vec4(TIME); }
     , "clash", &problems.writer, &sprite_blends));
-    try testing.expect(std.mem.indexOf(u8, problems.written(), "the engine's part") != null);
+    try testing.expect(std.mem.find(u8, problems.written(), "the engine's part") != null);
 
     problems.clearRetainingCapacity();
     try testing.expectError(error.ShaderFailed, compile(testing.allocator, &device,
@@ -551,5 +551,5 @@ test "a mistake is at the file's own line, and a clash with the engine's names i
         \\uniform Look : 2 { float strength; }
         \\fragment { target = vec4(strength); }
     , "slot", &problems.writer, &sprite_blends));
-    try testing.expect(std.mem.indexOf(u8, problems.written(), "one uniform block, at slot 1") != null);
+    try testing.expect(std.mem.find(u8, problems.written(), "one uniform block, at slot 1") != null);
 }

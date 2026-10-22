@@ -88,14 +88,14 @@ pub const imported_folder = "res://.fluxion/imported/";
 
 /// Whether the file at `path` is a model.
 pub fn isModel(path: []const u8) bool {
-    const ending = std.fs.path.extension(path);
+    const ending = std.Io.Dir.path.extension(path);
     for (extensions) |known| if (std.ascii.eqlIgnoreCase(ending, known)) return true;
     return false;
 }
 
 /// Whether a model is one an editor turns into glTF first.
 pub fn isConverted(path: []const u8) bool {
-    const ending = std.fs.path.extension(path);
+    const ending = std.Io.Dir.path.extension(path);
     return std.ascii.eqlIgnoreCase(ending, ".fbx") or std.ascii.eqlIgnoreCase(ending, ".blend");
 }
 
@@ -138,7 +138,7 @@ pub fn lodFileOf(gpa: Allocator, files: Project.Files, source: []const u8) Alloc
 /// The model a part's name is of - `res://robot.glb` of
 /// `res://robot.glb#mesh/0` - or null for a name that is not a part's.
 pub fn baseOf(path: []const u8) ?[]const u8 {
-    const hash = std.mem.indexOfScalar(u8, path, '#') orelse return null;
+    const hash = std.mem.findScalar(u8, path, '#') orelse return null;
     const base = path[0..hash];
     return if (isModel(base)) base else null;
 }
@@ -326,7 +326,7 @@ pub const Beside = struct {
 
 /// The folder part of a path, slashes either way.
 pub fn folderOf(path: []const u8) []const u8 {
-    const at = std.mem.lastIndexOfAny(u8, path, "/\\") orelse return ".";
+    const at = std.mem.findLastAny(u8, path, "/\\") orelse return ".";
     return path[0..at];
 }
 
@@ -396,7 +396,7 @@ pub fn makeLodFile(gpa: Allocator, files: Project.Files, source: []const u8) !us
     defer gpa.free(os_path);
     const bytes = try lods.write(gpa, entries);
     defer gpa.free(bytes);
-    if (std.fs.path.dirname(os_path)) |folder| try std.Io.Dir.cwd().createDirPath(io, folder);
+    if (std.Io.Dir.path.dirname(os_path)) |folder| try std.Io.Dir.cwd().createDirPath(io, folder);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = os_path, .data = bytes });
     return with;
 }
@@ -469,7 +469,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
             continue;
         }
         var name: [512]u8 = undefined;
-        const named = try std.fmt.bufPrint(&name, "{s}#image/{d}", .{ source, at });
+        const named = try std.mem.print(&name, "{s}#image/{d}", .{ source, at });
         if (app.assets.findTexture(named)) |held| {
             // As the model's import settings say now.
             if (app.assets.get(held)) |texture| {
@@ -511,7 +511,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         if (material.normal) |ref| look.normal_texture = pictures[ref.image];
         if (material.occlusion) |ref| look.occlusion_texture = pictures[ref.image];
         var name: [512]u8 = undefined;
-        out.* = try app.materials.add(gpa, try std.fmt.bufPrint(&name, "{s}#material/{d}", .{ source, at }), look);
+        out.* = try app.materials.add(gpa, try std.mem.print(&name, "{s}#material/{d}", .{ source, at }), look);
         // Drawn with a material file in its place where the import says so.
         if (prepared.settings.materialFor(material.name)) |file| {
             out.* = materialFile(app, file) catch |err| own: {
@@ -559,7 +559,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
             };
         } else gpa.free(skin);
         var name: [512]u8 = undefined;
-        _ = try app.meshes.add(gpa, &app.device, try std.fmt.bufPrint(&name, "{s}#mesh/{d}", .{ source, at }), made);
+        _ = try app.meshes.add(gpa, &app.device, try std.mem.print(&name, "{s}#mesh/{d}", .{ source, at }), made);
     }
 
     // Each skin a skeleton of its bones, in its order.
@@ -570,7 +570,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         var made = try skeletonOf(gpa, model, parents, skin);
         errdefer made.deinit(gpa);
         var name: [512]u8 = undefined;
-        _ = try app.skeletons.add(gpa, try std.fmt.bufPrint(&name, "{s}#skeleton/{d}", .{ source, at }), made);
+        _ = try app.skeletons.add(gpa, try std.mem.print(&name, "{s}#skeleton/{d}", .{ source, at }), made);
     }
 
     // Its animations, one library: what its root's player plays.
@@ -579,7 +579,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         defer made.deinitContent(gpa);
         try animationsOf(gpa, model, parents, prepared.settings, &made);
         var name: [512]u8 = undefined;
-        _ = try app.animation_libraries.adopt(gpa, try std.fmt.bufPrint(&name, "{s}#animations", .{source}), &made.animations);
+        _ = try app.animation_libraries.adopt(gpa, try std.mem.print(&name, "{s}#animations", .{source}), &made.animations);
     }
 
     const text = try sceneText(gpa, source, prepared);
@@ -682,7 +682,7 @@ fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
         // Cut to what a player holds, and made unlike the others.
         var name_buffer: [animation.name_len]u8 = undefined;
         var name = cutTo(given.name, animation.name_len);
-        if (into.find(name) != null) name = std.fmt.bufPrint(&name_buffer, "{s} {d}", .{ cutTo(given.name, animation.name_len - 8), at }) catch name;
+        if (into.find(name) != null) name = std.mem.print(&name_buffer, "{s} {d}", .{ cutTo(given.name, animation.name_len - 8), at }) catch name;
         const made = try into.addAnimation(gpa, name);
         made.length = given.length;
         const looped = settings.loop_animations or std.ascii.endsWithIgnoreCase(name, "loop");
@@ -961,9 +961,9 @@ const namespace: Uuid = .parseComptime("6f1d0c52-8a4e-4b3a-9d2e-3c7b9a6e5f10");
 fn uuidOf(source: []const u8, node: ?usize) [36]u8 {
     var name: [600]u8 = undefined;
     const text = if (node) |at|
-        std.fmt.bufPrint(&name, "{s}#node/{d}", .{ source, at }) catch source
+        std.mem.print(&name, "{s}#node/{d}", .{ source, at }) catch source
     else
-        std.fmt.bufPrint(&name, "{s}#root", .{source}) catch source;
+        std.mem.print(&name, "{s}#root", .{source}) catch source;
     return Uuid.fromName(namespace, text).toString();
 }
 
@@ -978,7 +978,7 @@ const ModelScene = struct {
 
     pub fn toJson(self: ModelScene, w: *json.Writer) json.Writer.Error!void {
         const model = &self.prepared.model;
-        const stem = std.fs.path.stem(if (std.mem.lastIndexOfScalar(u8, self.source, '/')) |at| self.source[at + 1 ..] else self.source);
+        const stem = std.Io.Dir.path.stem(if (std.mem.findScalarLast(u8, self.source, '/')) |at| self.source[at + 1 ..] else self.source);
         const root = uuidOf(self.source, null);
         try w.beginObject();
         try w.field("fluxion_scene", @as(u32, 3));
@@ -1007,7 +1007,7 @@ const ModelScene = struct {
             var name: [512]u8 = undefined;
             try w.key("AnimationPlayer");
             try w.beginObject();
-            try w.field("library", std.fmt.bufPrint(&name, "{s}#animations", .{self.source}) catch "");
+            try w.field("library", std.mem.print(&name, "{s}#animations", .{self.source}) catch "");
             try w.endObject();
         }
         try w.endObject();
@@ -1045,7 +1045,7 @@ const ModelScene = struct {
 
     fn skeletonField(self: ModelScene, w: *json.Writer, skin: u32) json.Writer.Error!void {
         var name: [512]u8 = undefined;
-        try w.field("skeleton", std.fmt.bufPrint(&name, "{s}#skeleton/{d}", .{ self.source, skin }) catch "");
+        try w.field("skeleton", std.mem.print(&name, "{s}#skeleton/{d}", .{ self.source, skin }) catch "");
     }
 
     /// The UUID of the entity skin `skin`'s skeleton is on.
@@ -1072,7 +1072,7 @@ const ModelScene = struct {
             }
             if (attachment == null) {
                 var name: [600]u8 = undefined;
-                const uuid = Uuid.fromName(namespace, std.fmt.bufPrint(&name, "{s}#bone/{d}", .{ self.source, at }) catch self.source).toString();
+                const uuid = Uuid.fromName(namespace, std.mem.print(&name, "{s}#bone/{d}", .{ self.source, at }) catch self.source).toString();
                 attachment = uuid;
                 try w.beginObject();
                 try w.field("uuid", @as([]const u8, &uuid));
@@ -1128,7 +1128,7 @@ const ModelScene = struct {
             var name: [512]u8 = undefined;
             try w.key("MeshInstance3D");
             try w.beginObject();
-            try w.field("mesh", std.fmt.bufPrint(&name, "{s}#mesh/{d}", .{ self.source, m }) catch "");
+            try w.field("mesh", std.mem.print(&name, "{s}#mesh/{d}", .{ self.source, m }) catch "");
             var moves = self.hangsFromBone(at, scene.parents);
             if (held.skin) |skin| if (model.skins[skin].joints.len > 0) {
                 const skeleton = self.skeletonEntity(skin, scene.parents);

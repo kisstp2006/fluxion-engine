@@ -45,6 +45,7 @@
 //! connections as a component's. See `script`.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -96,7 +97,7 @@ pub fn declsOf(comptime T: type) []const Decl {
     return comptime blk: {
         if (@typeInfo(T) != .@"struct" or !@hasDecl(T, "signals")) break :blk &.{};
         const listed = T.signals;
-        const fields = @typeInfo(@TypeOf(listed)).@"struct".fields;
+        const fields = fx_meta.structFields(@typeInfo(@TypeOf(listed)).@"struct");
         var decls: [fields.len]Decl = undefined;
         for (fields, 0..) |field, i| {
             const Args = @field(listed, field.name);
@@ -228,11 +229,11 @@ pub const Callable = union(enum) {
     /// struct - `fn (app: *App, args: Health.Hit) !void` - handed each as
     /// the emit gave it.
     pub fn function(comptime f: anytype) Callable {
-        const Args = @typeInfo(@TypeOf(f)).@"fn".params[1].type.?;
+        const Args = fx_meta.fnParams(@typeInfo(@TypeOf(f)).@"fn")[1].type.?;
         const Wrapper = struct {
             fn call(app: *App, _: Entity, args: []const reflect.Value) anyerror!void {
                 var typed: Args = undefined;
-                const fields = @typeInfo(Args).@"struct".fields;
+                const fields = fx_meta.structFields(@typeInfo(Args).@"struct");
                 if (args.len != fields.len) return error.WrongArguments;
                 inline for (fields, 0..) |field, i| {
                     reflect.Value.of(&@field(typed, field.name)).convertFrom(args[i]) catch return error.WrongArguments;
@@ -341,7 +342,7 @@ pub const Signal = struct {
     /// method takes as it is called, so `.{ .damage = 5 }` does for an
     /// `f32`; `App.emit` checks them as it is compiled instead.
     pub fn emit(self: Signal, args: anytype) Error!void {
-        const fields = @typeInfo(@TypeOf(args)).@"struct".fields;
+        const fields = fx_meta.structFields(@typeInfo(@TypeOf(args)).@"struct");
         // A literal's numbers have no type yet, and so no place: given one.
         var ints: [fields.len]i64 = undefined;
         var floats: [fields.len]f64 = undefined;
@@ -404,7 +405,7 @@ pub const MethodInfo = struct {
 /// `f`, a method for `App.addMethod`, kept with its parameters described.
 pub fn registered(comptime f: anytype) Registered {
     const described = comptime blk: {
-        const params = @typeInfo(@TypeOf(f)).@"fn".params;
+        const params = fx_meta.fnParams(@typeInfo(@TypeOf(f)).@"fn");
         var list: [params.len -| 2]reflect.Param = undefined;
         for (params[@min(2, params.len)..], &list) |p, *into| {
             into.* = .{ .type = reflect.typeOf(p.type.?), .is_noalias = p.is_noalias };
@@ -420,7 +421,7 @@ pub fn registered(comptime f: anytype) Registered {
 /// checked, when it is called.
 pub fn methodOf(comptime f: anytype) Method {
     const F = @TypeOf(f);
-    const params = @typeInfo(F).@"fn".params;
+    const params = fx_meta.fnParams(@typeInfo(F).@"fn");
     if (params.len < 2 or params[0].type != *App or params[1].type != Entity)
         @compileError("fluxion-engine: a method a signal calls is `fn (app: *App, self: Entity, ...) !void`");
     return struct {
@@ -468,7 +469,7 @@ pub const Signals = struct {
 
     /// Every connection, by the entity whose signal it is, each list in the
     /// order its connections were made: the order they are heard in.
-    from: std.AutoArrayHashMapUnmanaged(Entity, std.ArrayList(Connection)) = .empty,
+    from: std.array_hash_map.Auto(Entity, std.ArrayList(Connection)) = .empty,
 
     /// Entities whose emits do nothing.
     blocked: std.AutoHashMapUnmanaged(Entity, void) = .empty,
@@ -556,7 +557,7 @@ pub const Signals = struct {
         }
 
         const signal = if (known)
-            try std.fmt.allocPrint(self.gpa, "{s}.{s}", .{ key.component, key.name })
+            try self.gpa.print("{s}.{s}", .{ key.component, key.name })
         else
             try self.gpa.dupe(u8, key.name);
         errdefer self.gpa.free(signal);
@@ -595,7 +596,7 @@ pub const Signals = struct {
         const list = self.from.getPtr(source) orelse return;
         for (list.items) |*held| {
             if (held.known or !std.mem.eql(u8, held.signal, written)) continue;
-            const signal = try std.fmt.allocPrint(self.gpa, "{s}.{s}", .{ key.component, key.name });
+            const signal = try self.gpa.print("{s}.{s}", .{ key.component, key.name });
             self.gpa.free(held.signal);
             held.signal = signal;
             held.known = true;

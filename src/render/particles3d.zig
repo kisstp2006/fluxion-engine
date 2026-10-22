@@ -298,7 +298,7 @@ pub const Emitter = struct {
 
 /// Every 3D emitter's particles, by its entity.
 pub const Emitters = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Emitter) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Emitter) = .empty,
 
     pub fn deinit(self: *Emitters, gpa: Allocator) void {
         for (self.of_entity.values()) |*e| e.deinit(gpa);

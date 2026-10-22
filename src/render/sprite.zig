@@ -18,6 +18,7 @@
 //! what is unshaded drawn after it. See `lighting.zig`.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -170,7 +171,7 @@ const Item = struct {
         var out: u128 = @intFromBool(lit and self.unshaded);
         out = (out << 16) | (self.key >> 32);
         out = (out << 32) | orderBits(self.order);
-        out = (out << 4) | @intFromEnum(self.blend);
+        out = (out << 4) | @backingInt(self.blend);
         out = (out << 16) | @min(self.shader.index, 0xFFFF);
         out = (out << 24) | @min(self.params, 0xFF_FFFF);
         out = (out << 32) | (self.key & 0xFFFF_FFFF);
@@ -178,7 +179,7 @@ const Item = struct {
     }
 
     comptime {
-        std.debug.assert(@typeInfo(material.Blend).@"enum".fields.len <= 16);
+        std.debug.assert(fx_meta.enumFields(@typeInfo(material.Blend).@"enum").len <= 16);
     }
 
     fn sharesDrawWith(self: Item, other: Item) bool {
@@ -324,7 +325,7 @@ pub const Renderer = struct {
     /// Each label's letters as last laid out, by its entity: one whose
     /// words, font, size and atlas are as they were is only placed again.
     /// See `layOut`.
-    laid: std.AutoArrayHashMapUnmanaged(u64, Laid) = .empty,
+    laid: std.array_hash_map.Auto(u64, Laid) = .empty,
     /// A drawing's words, laid out each time they are drawn.
     loose: Laid = .{},
     /// Where the letters of the label being laid out go: worked out in, kept
@@ -987,7 +988,7 @@ pub const Renderer = struct {
                     self.items.shrinkRetainingCapacity(from);
                     self.culled = culled_from;
                     const face = self.full.?;
-                    if (std.mem.indexOfScalar(*Assets.Font, self.emptied.items, face) == null) {
+                    if (std.mem.findScalar(*Assets.Font, self.emptied.items, face) == null) {
                         face.atlas.clear();
                         try self.emptied.append(gpa, face);
                     } else if (!try assets.growAtlas(face)) {
@@ -1307,7 +1308,7 @@ pub const Renderer = struct {
     pub fn makeRoom(self: *Renderer, gpa: Allocator, assets: *Assets, emptied: *std.ArrayList(*Assets.Font)) !bool {
         const face = self.full orelse return false;
         self.full = null;
-        if (std.mem.indexOfScalar(*Assets.Font, emptied.items, face) == null) {
+        if (std.mem.findScalar(*Assets.Font, emptied.items, face) == null) {
             face.atlas.clear();
             try emptied.append(gpa, face);
             return true;

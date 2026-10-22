@@ -670,7 +670,7 @@ fn earsOf(corners: []const [2]f64, into: *[max_outline][3]u8) usize {
             if (!isEar(corners, left[0..n], a, b, c)) continue;
             into[count] = .{ a, b, c };
             count += 1;
-            std.mem.copyForwards(u8, left[i .. n - 1], left[i + 1 .. n]);
+            @memmove(left[i .. n - 1], left[i + 1 .. n]);
             n -= 1;
             cut = true;
             break;

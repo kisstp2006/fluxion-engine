@@ -129,10 +129,10 @@ pub fn rasterize(self: *Heightfield, gpa: Allocator, a: Vec3, b: Vec3, c: Vec3, 
 /// stood on when the triangle highest over the cell is `walkable`.
 pub fn rasterizeSolid(self: *Heightfield, gpa: Allocator, vertices: []const Vec3, triangles: []const [3]u32, max_slope: f32, merge: i32) Allocator.Error!void {
     const Extent = struct { lo: u16, hi: u16, area: u8 };
-    var columns: std.AutoArrayHashMapUnmanaged(u64, Extent) = .empty;
+    var columns: std.array_hash_map.Auto(u64, Extent) = .empty;
     defer columns.deinit(gpa);
     const Gather = struct {
-        columns: *std.AutoArrayHashMapUnmanaged(u64, Extent),
+        columns: *std.array_hash_map.Auto(u64, Extent),
         gpa: Allocator,
         area: u8,
         fn cell(g: *const @This(), x: u32, z: u32, lo: u16, hi: u16) Allocator.Error!void {
@@ -189,7 +189,7 @@ fn cover(self: *Heightfield, a: Vec3, b: Vec3, c: Vec3, ctx: anytype) Allocator.
     // A triangle starting before the grid is cut at its edge first.
     if (z0 < 0) {
         const cut = split(in, &buffers[1], &buffers[2], self.origin[2], 2);
-        std.mem.copyForwards(Vec3, buffers[0][0..cut.above.len], cut.above);
+        @memmove(buffers[0][0..cut.above.len], cut.above);
         in = buffers[0][0..cut.above.len];
     }
     while (z <= @min(z1, last_z)) : (z += 1) {
@@ -198,7 +198,7 @@ fn cover(self: *Heightfield, a: Vec3, b: Vec3, c: Vec3, ctx: anytype) Allocator.
         const row = row_cut.below;
         if (row.len >= 3) try self.coverRow(row, @intCast(z), last_x, ics, ich, by, &buffers[3], ctx);
         // What is left, for the next row.
-        std.mem.copyForwards(Vec3, buffers[0][0..row_cut.above.len], row_cut.above);
+        @memmove(buffers[0][0..row_cut.above.len], row_cut.above);
         in = buffers[0][0..row_cut.above.len];
     }
 }
@@ -216,13 +216,13 @@ fn coverRow(self: *Heightfield, row: []const Vec3, z: u32, last_x: i32, ics: f32
     if (x1 < 0 or x0 > last_x) return;
 
     var cells: []Vec3 = buffer[0..row.len];
-    std.mem.copyForwards(Vec3, cells, row);
+    @memmove(cells[0..row.len], row);
     var x = x0;
     if (x0 < 0) {
         var left: [7]Vec3 = undefined;
         var rest: [7]Vec3 = undefined;
         const cut = split(cells, &left, &rest, self.origin[0], 0);
-        std.mem.copyForwards(Vec3, buffer[0..cut.above.len], cut.above);
+        @memmove(buffer[0..cut.above.len], cut.above);
         cells = buffer[0..cut.above.len];
         x = 0;
     }
@@ -231,7 +231,7 @@ fn coverRow(self: *Heightfield, row: []const Vec3, z: u32, last_x: i32, ics: f32
         var cell: [7]Vec3 = undefined;
         var rest: [7]Vec3 = undefined;
         const cut = split(cells, &cell, &rest, cx + cs, 0);
-        std.mem.copyForwards(Vec3, buffer[0..cut.above.len], cut.above);
+        @memmove(buffer[0..cut.above.len], cut.above);
         cells = buffer[0..cut.above.len];
         if (cut.below.len < 3) continue;
 

@@ -24,6 +24,7 @@
 //! the parallelism is inside a system, in `Query.each`.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -46,7 +47,7 @@ pub const Stage = enum {
     ui,
     shutdown,
 
-    pub const count = @typeInfo(Stage).@"enum".fields.len;
+    pub const count = fx_meta.enumFields(@typeInfo(Stage).@"enum").len;
 };
 
 /// When a system may run, besides its stage coming round.
@@ -177,7 +178,7 @@ pub const Schedule = struct {
 
     /// `add`, with the conditions it runs under.
     pub fn addEntry(self: *Schedule, gpa: Allocator, stage: Stage, entry: Entry) Allocator.Error!void {
-        try self.stages[@intFromEnum(stage)].append(gpa, entry);
+        try self.stages[@backingInt(stage)].append(gpa, entry);
     }
 
     pub fn addHook(self: *Schedule, gpa: Allocator, hook: Hook) Allocator.Error!void {
@@ -191,12 +192,12 @@ pub const Schedule = struct {
     pub fn run(self: *Schedule, stage: Stage, app: *App) anyerror!void {
         // By index: a system may add systems, and the list may move.
         var at: usize = 0;
-        while (at < self.stages[@intFromEnum(stage)].items.len) : (at += 1) {
-            const entry = &self.stages[@intFromEnum(stage)].items[at];
+        while (at < self.stages[@backingInt(stage)].items.len) : (at += 1) {
+            const entry = &self.stages[@backingInt(stage)].items[at];
             if (!entry.mayRun(app)) continue;
             if (stage != .startup and stage != .shutdown and !entry.pause.allows(self.paused)) continue;
             const took = try self.call(stage, entry.*, app);
-            self.stages[@intFromEnum(stage)].items[at].time_this_frame.nanoseconds += took;
+            self.stages[@backingInt(stage)].items[at].time_this_frame.nanoseconds += took;
         }
     }
 
@@ -252,7 +253,7 @@ pub const Schedule = struct {
     }
 
     pub fn systemsIn(self: *const Schedule, stage: Stage) []const Entry {
-        return self.stages[@intFromEnum(stage)].items;
+        return self.stages[@backingInt(stage)].items;
     }
 
     pub fn format(self: Schedule, w: *std.Io.Writer) std.Io.Writer.Error!void {
@@ -333,7 +334,7 @@ test "a failing system stops the stage" {
     var buffer: [128]u8 = undefined;
     try testing.expectEqualStrings(
         "the 'guaranteed to fail' system in stage .update failed: Deliberate",
-        try std.fmt.bufPrint(&buffer, "{f}", .{schedule.failed.?}),
+        try std.mem.print(&buffer, "{f}", .{schedule.failed.?}),
     );
 }
 
@@ -367,13 +368,13 @@ test "the schedule prints every system's time over the last frame" {
     defer schedule.deinit(testing.allocator);
     try schedule.add(testing.allocator, .fixed, "move ball", idle.run);
     try schedule.add(testing.allocator, .update, "show score", idle.run);
-    schedule.stages[@intFromEnum(Stage.fixed)].items[0].time_last_frame = .fromNanoseconds(1_500_000);
+    schedule.stages[@backingInt(Stage.fixed)].items[0].time_last_frame = .fromNanoseconds(1_500_000);
 
     var buffer: [256]u8 = undefined;
     try testing.expectEqualStrings(
-        "fixed" ++ " " ** 5 ++ "move ball" ++ " " ** 16 ++ "1.5ms\n" ++
-            "update" ++ " " ** 4 ++ "show score" ++ " " ** 15 ++ "0ns\n",
-        try std.fmt.bufPrint(&buffer, "{f}", .{schedule}),
+        "fixed" ++ &@as([5:0]u8, @splat(' ')) ++ "move ball" ++ &@as([16:0]u8, @splat(' ')) ++ "1.5ms\n" ++
+            "update" ++ &@as([4:0]u8, @splat(' ')) ++ "show score" ++ &@as([15:0]u8, @splat(' ')) ++ "0ns\n",
+        try std.mem.print(&buffer, "{f}", .{schedule}),
     );
 }
 

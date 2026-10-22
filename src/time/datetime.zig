@@ -204,9 +204,9 @@ pub const Duration = extern struct {
             const hours = p.days * 24 + p.hours;
             const sign: []const u8 = if (p.negative) "-" else "";
             return (if (hours > 0)
-                std.fmt.bufPrint(buf, "{s}{d}:{d:0>2}:{d:0>2}", .{ sign, hours, p.minutes, p.seconds })
+                std.mem.print(buf, "{s}{d}:{d:0>2}:{d:0>2}", .{ sign, hours, p.minutes, p.seconds })
             else
-                std.fmt.bufPrint(buf, "{s}{d}:{d:0>2}", .{ sign, p.minutes, p.seconds })) catch "";
+                std.mem.print(buf, "{s}{d}:{d:0>2}", .{ sign, p.minutes, p.seconds })) catch "";
         }
         const width: Width = switch (style) {
             .wide => .wide,
@@ -228,7 +228,7 @@ pub const Duration = extern struct {
         }
         const listed = culture.list(buf[@min(buf.len, 1)..], items[0..n], width);
         if (!p.negative) {
-            std.mem.copyForwards(u8, buf[0..listed.len], listed);
+            @memmove(buf[0..listed.len], listed);
             return buf[0..listed.len];
         }
         if (buf.len == 0) return buf;
@@ -502,7 +502,7 @@ pub const DateTime = extern struct {
     }
 
     pub fn weekday(self: DateTime) Weekday {
-        return @enumFromInt(weekdayOfDays(self.days()));
+        return @fromBackingInt(weekdayOfDays(self.days()));
     }
 
     /// 1 for the first of January.
@@ -585,7 +585,7 @@ pub const DateTime = extern struct {
     /// The start of its week, which starts on `first` - 1 for Monday to 7
     /// for Sunday: a culture's `first_weekday`.
     pub fn startOfWeekFrom(self: DateTime, first: u3) DateTime {
-        const back = @mod(@as(i64, @intFromEnum(self.weekday())) - first, 7);
+        const back = @mod(@as(i64, @backingInt(self.weekday())) - first, 7);
         return atWall(self.zone, (self.days() - back) * us_per_day);
     }
 
@@ -803,9 +803,9 @@ pub const DateTime = extern struct {
             'd' => out.number(self.day, n),
             'D' => out.number(self.dayOfYear(), n),
             'F' => out.number((self.day - 1) / 7 + 1, n),
-            'E' => out.put(culture.weekdayName(@intFromEnum(self.weekday()), if (n == 4) .wide else if (n == 5) .narrow else .abbreviated, .format)),
+            'E' => out.put(culture.weekdayName(@backingInt(self.weekday()), if (n == 4) .wide else if (n == 5) .narrow else .abbreviated, .format)),
             'e', 'c' => {
-                const day = @intFromEnum(self.weekday());
+                const day = @backingInt(self.weekday());
                 if (n <= 2) {
                     out.number(@intCast(@mod(@as(i64, day) - culture.first_weekday, 7) + 1), n);
                 } else out.put(culture.weekdayName(day, width, if (letter == 'e') .format else .standalone));
@@ -819,7 +819,7 @@ pub const DateTime = extern struct {
             's' => out.number(self.second, n),
             'S' => {
                 var digits: [9]u8 = undefined;
-                _ = std.fmt.bufPrint(&digits, "{d:0>6}000", .{self.microsecond}) catch {};
+                _ = std.mem.print(&digits, "{d:0>6}000", .{self.microsecond}) catch {};
                 out.put(digits[0..@min(n, 9)]);
             },
             'A' => out.number(@intCast(@divFloor(self.wall() - self.days() * us_per_day, 1000)), n),
@@ -912,7 +912,7 @@ pub const DateTime = extern struct {
     /// Its weekday's name: `.wide`, `.abbreviated` or `.narrow`.
     pub fn weekdayName(self: DateTime, vm: *flux.Vm, width: Width) anyerror![]const u8 {
         const culture = try scriptsOf(vm).app.culture();
-        return culture.weekdayName(@intFromEnum(self.weekday()), width, .standalone);
+        return culture.weekdayName(@backingInt(self.weekday()), width, .standalone);
     }
 
     /// Its month's name, as it stands on its own: `szeptember`, `wrzesień`.
@@ -1012,7 +1012,7 @@ const Out = struct {
     /// At least `digits` of them, noughts in front.
     fn number(self: *Out, value: u64, digits: usize) void {
         var text: [24]u8 = undefined;
-        const plain = std.fmt.bufPrint(&text, "{d}", .{value}) catch return;
+        const plain = std.mem.print(&text, "{d}", .{value}) catch return;
         var pad = digits -| plain.len;
         while (pad > 0) : (pad -= 1) self.put("0");
         self.put(plain);

@@ -105,7 +105,7 @@ pub const ControlTree = struct {
     /// Whether the pointer was over each control and it had the keys, as of
     /// the frame it was last drawn: what its `mouse_entered` and the rest are
     /// said by.
-    seen: std.AutoArrayHashMapUnmanaged(Entity, Seen) = .empty,
+    seen: std.array_hash_map.Auto(Entity, Seen) = .empty,
     /// Moved on each frame, so a control not drawn in one is found.
     seen_mark: u32 = 0,
 
@@ -582,7 +582,7 @@ pub const ControlTree = struct {
         for (children_of, 0..) |child, index| {
             if (!app.world.has(child, Control)) continue;
             var id: [64]u8 = undefined;
-            const name = std.fmt.bufPrint(&id, "tab-{d}-{d}", .{ child.index, child.generation }) catch "tab";
+            const name = std.mem.print(&id, "tab-{d}-{d}", .{ child.index, child.generation }) catch "tab";
             const state: State = if (!own.interactive)
                 .normal
             else if (layout.isElementPressed(name))
@@ -847,7 +847,7 @@ fn stateOf(context: Context, entity: Entity) State {
     if (context.layout.isPointerOver(name)) return .hover;
     if (context.layout.isFocused(name)) return .focus;
     if (app.world.has(entity, LineEdit)) {
-        const input = std.fmt.bufPrint(&id, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch return .normal;
+        const input = std.mem.print(&id, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch return .normal;
         if (context.layout.isFocused(input)) return .focus;
     }
     return .normal;
@@ -949,7 +949,7 @@ fn lineEditContent(context: Context, entity: Entity, line: *LineEdit, style: Res
     const app = context.app;
     const layout = context.layout;
     var id: [48]u8 = undefined;
-    const name = std.fmt.bufPrint(&id, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch "control-input";
+    const name = std.mem.print(&id, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch "control-input";
     // What is not there yet is written the way anything disabled is.
     const quiet = ResolvedStyle.from(app.themes.styleOf(themeOf(app, entity).handle, .line_edit, .disabled, "")).text_color;
     const typed = app.textOf(entity, LineEdit, "text");
@@ -1103,7 +1103,7 @@ fn progressContent(context: Context, progress: *const ProgressBar, style: Resolv
     });
     defer layout.close();
     var text: [16]u8 = undefined;
-    layout.text(std.fmt.bufPrint(&text, "{d:.0}%", .{fraction * 100}) catch "", .{
+    layout.text(std.mem.print(&text, "{d:.0}%", .{fraction * 100}) catch "", .{
         .font = context.app.interface.addFont(style.font) catch 0,
         .font_size = style.font_size,
         .color = color(style.text_color),
@@ -1218,7 +1218,7 @@ pub fn rectOf(app: *App, entity: Entity) ?Rect2 {
 /// The name the element that takes a control's focus is declared with: a
 /// field's is the input inside it.
 pub fn focusIdOf(app: *App, buffer: []u8, entity: Entity) []const u8 {
-    if (app.world.has(entity, LineEdit)) return std.fmt.bufPrint(buffer, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch "control-input";
+    if (app.world.has(entity, LineEdit)) return std.mem.print(buffer, "control-{d}-{d}-input", .{ entity.index, entity.generation }) catch "control-input";
     return idOf(buffer, entity);
 }
 

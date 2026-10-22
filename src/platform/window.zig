@@ -236,7 +236,7 @@ pub fn open(self: *Window, gpa: Allocator, desc: Desc) Error!void {
         .gl = if (desc.gl) contextFor(desc.gl_es) else null,
     });
     errdefer self.handle.destroy();
-    if (comptime builtin.abi.isAndroid()) try self.awaitSurface();
+    if (comptime builtin.target.abi.isAndroid()) try self.awaitSurface();
 
     if (desc.gl) {
         try self.handle.makeContextCurrent();
@@ -414,7 +414,7 @@ pub fn openFileDialog(self: *Window, options: dialog.FileOptions) Error!dialog.I
             .filters = options.filters,
             .initial_folder = options.initial_folder,
         });
-        return @enumFromInt(@intFromEnum(id));
+        return @fromBackingInt(@backingInt(id));
     } else return error.Unavailable;
 }
 
@@ -426,7 +426,7 @@ pub fn openFolderDialog(self: *Window, options: dialog.FolderOptions) Error!dial
             .title = options.title,
             .initial_folder = options.initial_folder,
         });
-        return @enumFromInt(@intFromEnum(id));
+        return @fromBackingInt(@backingInt(id));
     } else return error.Unavailable;
 }
 

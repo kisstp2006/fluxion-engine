@@ -15,7 +15,7 @@ test "an image is saved and read, made a texture found by its name, changed, and
     defer files.tmp.cleanup();
     const app = try files.app();
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ try files.at(), "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ try files.at(), "saves" });
     const gpa = testing.allocator;
 
     var picture = try Image.init(gpa, 3, 2, .black);

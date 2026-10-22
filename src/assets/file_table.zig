@@ -62,11 +62,11 @@ pub fn Table(comptime H: type) type {
         const Inner = id.handle.Table(File);
 
         fn toId(handle: H) Inner.Handle {
-            return @bitCast(handle);
+            return .{ .index = handle.index, .generation = handle.generation };
         }
 
         fn fromId(handle: Inner.Handle) H {
-            return @bitCast(handle);
+            return .{ .index = handle.index, .generation = handle.generation };
         }
 
         pub fn deinit(self: *Self, gpa: Allocator) void {

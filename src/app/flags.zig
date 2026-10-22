@@ -4,6 +4,7 @@
 //! fields, and the engine's own laid over a game's `Options`.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 
 const Options = @import("options.zig").Options;
 const Backend = @import("options.zig").Backend;
@@ -89,7 +90,7 @@ pub const Flags = struct {
         if (self.gpu_debug) |on| out.gpu_debug = on;
         if (self.effects_off) |list| out.debug_3d.on = debug3d.parseOff(list) catch blk: {
             log.warn("--effects-off: \"{s}\" names an effect there is none of; the effects are: shadows, ssao, ssr, glow, fog, tonemap, sun_effects, indirect_light", .{list});
-            break :blk .initFull();
+            break :blk .full;
         };
         if (self.capture != null) {
             out.frames = out.frames orelse capture_frames;
@@ -147,7 +148,7 @@ pub fn parseKnown(comptime T: type, arguments: []const []const u8) FlagError!T {
             at += 1;
             continue;
         }
-        if (std.mem.indexOfScalar(u8, argument, '=')) |cut| {
+        if (std.mem.findScalar(u8, argument, '=')) |cut| {
             _ = try setFlag(T, &flags, argument[0..cut], argument[cut + 1 ..]);
             at += 1;
             continue;
@@ -166,7 +167,7 @@ pub fn parseKnown(comptime T: type, arguments: []const []const u8) FlagError!T {
 /// Set the field of `T` - or of a struct inside it - that `name` names.
 /// False when no field answers to it.
 fn setFlag(comptime T: type, into: *T, name: []const u8, value: []const u8) FlagError!bool {
-    inline for (@typeInfo(T).@"struct".fields) |field| {
+    inline for (fx_meta.structFields(@typeInfo(T).@"struct")) |field| {
         switch (@typeInfo(field.type)) {
             .@"struct" => if (try setFlag(field.type, &@field(into, field.name), name, value)) return true,
             .optional => |optional| if (std.mem.eql(u8, name, comptime flagName(field.name))) {

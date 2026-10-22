@@ -88,11 +88,11 @@ pub const TileSetHandle = extern struct {
     }
 
     fn toId(self: TileSetHandle) Table.Handle {
-        return @bitCast(self);
+        return .{ .index = self.index, .generation = self.generation };
     }
 
     fn fromId(handle: Table.Handle) TileSetHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -340,11 +340,11 @@ pub const TileSet = struct {
         for (self.sources.items) |*source| {
             var it = source.tiles.valueIterator();
             while (it.next()) |tile| {
-                std.mem.copyForwards(Value, tile.data[index .. max_data_layers - 1], tile.data[index + 1 ..]);
+                @memmove(tile.data[index .. max_data_layers - 1], tile.data[index + 1 ..]);
                 tile.data[max_data_layers - 1] = .{ .int = 0 };
             }
         }
-        std.mem.copyForwards(DataLayer, self.layers[index .. max_data_layers - 1], self.layers[index + 1 ..]);
+        @memmove(self.layers[index .. max_data_layers - 1], self.layers[index + 1 ..]);
         self.layer_count -= 1;
         self.layers[self.layer_count] = .{};
     }
@@ -969,9 +969,9 @@ test "a tile set's data layers and a tile's probability read, and write back as 
     try testing.expectEqual(@as(f32, 0.25), again.tileOf(.at(0, 1, 0)).probability);
     // What says nothing is not written: no collision of none, no probability
     // of one, no nought.
-    try testing.expect(std.mem.indexOf(u8, text, "\"none\"") == null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"probability\": 1") == null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"damage\": 0") == null);
+    try testing.expect(std.mem.find(u8, text, "\"none\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"probability\": 1") == null);
+    try testing.expect(std.mem.find(u8, text, "\"damage\": 0") == null);
 }
 
 test "a value for a layer the set has not got, or of the wrong kind, is passed over and the rest reads" {
@@ -1029,7 +1029,7 @@ test "a shape of fewer than three corners is no shape" {
 test "a sheet is cut past its margin, with the separation between tiles" {
     const app = try App.create(testing.allocator, .{ .headless = true });
     defer app.destroy();
-    const sheet = try app.assets.textureFromPixels(36, 20, &(.{255} ** (36 * 20 * 4)), .{});
+    const sheet = try app.assets.textureFromPixels(36, 20, &(@as([36 * 20 * 4]u8, @splat(255))), .{});
     var set: TileSet = .{ .source = "sheet", .on_disc = false, .tile_width = 8, .tile_height = 8 };
     defer set.deinitContent(testing.allocator);
     try set.sources.append(testing.allocator, .{ .id = 3, .texture = sheet, .margin_x = 2, .margin_y = 2, .separation_x = 1, .separation_y = 1 });

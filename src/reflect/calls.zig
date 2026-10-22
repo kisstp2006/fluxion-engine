@@ -23,6 +23,6 @@ pub fn call(receiver: reflect.Value, name: []const u8, args: []const reflect.Val
     const returned: reflect.Value = .init(returns, &held);
     try receiver.call(name, args, returned);
     const code = returns.info.error_union.ops.code(&held);
-    if (code != 0) return @errorFromInt(@as(std.meta.Int(.unsigned, @bitSizeOf(anyerror)), @intCast(code)));
+    if (code != 0) return @errorFromInt(@as(@Int(.unsigned, @bitSizeOf(anyerror)), @intCast(code)));
     if (result) |into| try into.convertFrom(returned.unwrap().?);
 }

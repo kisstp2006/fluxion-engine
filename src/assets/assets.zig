@@ -158,13 +158,13 @@ pub const TextureHandle = extern struct {
         return self.index == other.index and self.generation == other.generation;
     }
 
-    /// The same fields in the same order, so a reinterpretation.
+    /// The same fields, copied one by one: an extern struct is not @bitCast.
     fn toId(self: TextureHandle) Id {
-        return @bitCast(self);
+        return .{ .index = self.index, .generation = self.generation };
     }
 
     fn fromId(handle: Id) TextureHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -203,11 +203,11 @@ pub const FontHandle = extern struct {
     }
 
     fn toId(self: FontHandle) FontId {
-        return @bitCast(self);
+        return .{ .index = self.index, .generation = self.generation };
     }
 
     fn fromId(handle: FontId) FontHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -322,7 +322,7 @@ samplers: Samplers,
 mip_samplers: Samplers,
 /// The textures `wantMips` asked a chain for, made before the next frame
 /// is drawn.
-mips_wanted: std.ArrayListUnmanaged(TextureHandle) = .empty,
+mips_wanted: std.ArrayList(TextureHandle) = .empty,
 /// What reads the wanted pictures again, off this thread: started with the
 /// first asked.
 mip_maker: ?mip_maker_table.MipMaker(MipRequest) = null,
@@ -1088,7 +1088,7 @@ pub fn adoptTexture(self: *Assets, path: []const u8, width: u32, height: u32, rg
     errdefer self.gpa.free(source);
     self.learnUidRead(source, options.uid);
     // A file's own import settings; a model's picture has its model's.
-    const own: TextureSettings = if (options.mips and self.project.io != null and std.mem.indexOfScalar(u8, source, '#') == null) .of(self.gpa, self.project.files(), source) else .{};
+    const own: TextureSettings = if (options.mips and self.project.io != null and std.mem.findScalar(u8, source, '#') == null) .of(self.gpa, self.project.files(), source) else .{};
     return self.addTexture(width, height, rgba, .{
         .filter = options.filter orelse self.default_filter,
         .wrap = options.wrap,
@@ -1221,7 +1221,7 @@ fn addFont(self: *Assets, bytes: []const u8, options: FontOptions, source: []con
 /// and is right where this is not - a Japanese Windows, a Linux with neither
 /// font. A game that ships carries its own.
 pub fn systemFontPath() []const u8 {
-    return switch (@import("builtin").os.tag) {
+    return switch (@import("builtin").target.os.tag) {
         .windows => "C:/Windows/Fonts/segoeui.ttf",
         .macos => "/System/Library/Fonts/Supplemental/Arial.ttf",
         .linux => for (linux_font_paths) |path| {
@@ -1493,11 +1493,11 @@ fn moveSource(self: *Assets, source: *[]const u8, old: []const u8, new: []const 
     const moved = try std.mem.concat(self.gpa, u8, &.{ new, rest });
     // In the separators its kind of path is kept in: `/` in a project's, the
     // system's own in the system's.
-    if (std.fs.path.sep != '/') {
+    if (std.Io.Dir.path.sep != '/') {
         if (Project.isProjectPath(moved))
-            std.mem.replaceScalar(u8, moved, std.fs.path.sep, '/')
+            std.mem.replaceScalar(u8, moved, std.Io.Dir.path.sep, '/')
         else
-            std.mem.replaceScalar(u8, moved, '/', std.fs.path.sep);
+            std.mem.replaceScalar(u8, moved, '/', std.Io.Dir.path.sep);
     }
     self.gpa.free(source.*);
     source.* = moved;
@@ -1558,14 +1558,14 @@ test "a handle stops resolving when what it named is unloaded" {
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
 
-    const handle = try assets.textureFromPixels(2, 2, &(.{255} ** 16), .{});
+    const handle = try assets.textureFromPixels(2, 2, &(@as([16]u8, @splat(255))), .{});
     try testing.expect(assets.get(handle) != null);
 
     assets.unload(handle);
     try testing.expect(assets.get(handle) == null);
 
     // The slot is handed out again, and the old handle still says no.
-    const second = try assets.textureFromPixels(2, 2, &(.{128} ** 16), .{});
+    const second = try assets.textureFromPixels(2, 2, &(@as([16]u8, @splat(128))), .{});
     try testing.expect(assets.get(second) != null);
     try testing.expect(assets.get(handle) == null);
 }
@@ -1726,10 +1726,10 @@ test "a file inside the project is kept by its res:// path, and found by any spe
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.createDirPath(testing.io, "art");
     var png_buffer: [160]u8 = undefined;
-    const png = try std.fmt.bufPrint(&png_buffer, "{s}/art/hero.png", .{root});
+    const png = try std.mem.print(&png_buffer, "{s}/art/hero.png", .{root});
     try image.png.writeFile(testing.allocator, testing.io, png, .{ .width = 1, .height = 1, .pixels = &.{ 255, 255, 255, 255 }, .row_pitch = 4 }, .{});
 
     var device: rhi.Device = try .init(testing.allocator, .{ .backend = .none });
@@ -1752,7 +1752,7 @@ test "a file inside the project is kept by its res:// path, and found by any spe
     try testing.expect(assets.findTexture("res://art/./hero.png").?.eql(hero));
     try testing.expect(assets.findTexture(png).?.eql(hero));
     var by_uid: [64]u8 = undefined;
-    try testing.expect(assets.findTexture(try std.fmt.bufPrint(&by_uid, "uid://{f}", .{uid})).?.eql(hero));
+    try testing.expect(assets.findTexture(try std.mem.print(&by_uid, "uid://{f}", .{uid})).?.eql(hero));
     try testing.expect(assets.findTexture("res://art/villain.png") == null);
 }
 
@@ -1760,7 +1760,7 @@ test "a JPEG is a texture as a PNG is, and a picture is read by what it is, not 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     // Six by four, all one red, as Pillow writes it.
     const photo = [_]u8{
         0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
@@ -1806,7 +1806,7 @@ test "a JPEG is a texture as a PNG is, and a picture is read by what it is, not 
     };
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "photo.jpg", .data = &photo });
     var png_buffer: [160]u8 = undefined;
-    try writeSolid(try std.fmt.bufPrint(&png_buffer, "{s}/named wrong.jpeg", .{root}), 3, 5, 90);
+    try writeSolid(try std.mem.print(&png_buffer, "{s}/named wrong.jpeg", .{root}), 3, 5, 90);
 
     var device: rhi.Device = try .init(testing.allocator, .{ .backend = .none });
     defer device.deinit();
@@ -1841,9 +1841,9 @@ test "a texture read again keeps its handle and its sampling, at the file's new 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var png_buffer: [160]u8 = undefined;
-    const png = try std.fmt.bufPrint(&png_buffer, "{s}/hero.png", .{root});
+    const png = try std.mem.print(&png_buffer, "{s}/hero.png", .{root});
     // Use a private picture; the built-in white texel is shared.
     try writeSolid(png, 1, 1, 200);
 
@@ -1879,9 +1879,9 @@ test "a texture whose file no longer reads keeps what it had" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var png_buffer: [160]u8 = undefined;
-    const png = try std.fmt.bufPrint(&png_buffer, "{s}/hero.png", .{root});
+    const png = try std.mem.print(&png_buffer, "{s}/hero.png", .{root});
     try writeSolid(png, 2, 2, 255);
 
     var device: rhi.Device = try .init(testing.allocator, .{ .backend = .none });
@@ -1906,7 +1906,7 @@ test "what has no file has nothing to read again" {
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
 
-    const made = try assets.textureFromPixels(1, 1, &(.{255} ** 4), .{});
+    const made = try assets.textureFromPixels(1, 1, &(@as([4]u8, @splat(255))), .{});
     try testing.expect(!try assets.reloadTexture(made));
     assets.unload(made);
     try testing.expect(!try assets.reloadTexture(made));
@@ -1971,7 +1971,7 @@ test "a large mip replacement stays hidden until complete and a reload cancels i
     try testing.expectEqual(@as(usize, 0), assets.mipsPending());
 
     const other = try assets.adoptTexture("res://cancel.png", 1, 1, &.{ 1, 2, 3, 4 }, .{});
-    const next = [_]u8{100} ** (2 * 2 * 4);
+    const next = @as([2 * 2 * 4]u8, @splat(100));
     var cancelled: mip_maker_table.MipMaker(MipRequest).Made = .{ .handle = .{ .handle = other }, .picture = null, .chain = try makeChain(testing.allocator, 2, 2, &next, .{}) };
     defer cancelled.deinit(testing.allocator);
     try assets.beginMips(&cancelled);
@@ -1990,7 +1990,7 @@ test "identical pictures share storage but mutation and unload remain independen
     defer project.deinit();
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
-    const pixels = .{ 25, 50, 75, 255 } ** 4;
+    const pixels = @as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 25, 50, 75, 255 }))));
     const a = try assets.adoptTexture("res://a.png", 2, 2, &pixels, .{ .filter = .nearest });
     const b = try assets.adoptTexture("res://b.png", 2, 2, &pixels, .{ .filter = .linear, .wrap = .repeat });
     try testing.expect(!std.meta.eql(a, b));
@@ -2000,7 +2000,7 @@ test "identical pictures share storage but mutation and unload remain independen
     try testing.expectEqual(rhi.Filter.linear, assets.get(b).?.filter);
     const memory = assets.textureMemory();
     try testing.expectEqual(memory.logical_bytes - 16, memory.resident_bytes);
-    try assets.setTexturePixels(a, 2, 2, &(.{ 1, 2, 3, 255 } ** 4));
+    try assets.setTexturePixels(a, 2, 2, &(@as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 1, 2, 3, 255 }))))));
     try testing.expect(!std.meta.eql(shared, assets.get(a).?.gpu));
     try testing.expectEqual(shared, assets.get(b).?.gpu);
     assets.unload(a);
@@ -2020,8 +2020,8 @@ test "shared pictures detach for a resized update and render targets never share
     defer project.deinit();
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
-    const a = try assets.textureFromPixels(2, 2, &(.{ 25, 50, 75, 255 } ** 4), .{});
-    const b = try assets.textureFromPixels(2, 2, &(.{ 25, 50, 75, 255 } ** 4), .{});
+    const a = try assets.textureFromPixels(2, 2, &(@as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 25, 50, 75, 255 }))))), .{});
+    const b = try assets.textureFromPixels(2, 2, &(@as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 25, 50, 75, 255 }))))), .{});
     const old = assets.get(b).?.gpu;
     try assets.setTexturePixels(a, 1, 1, &.{ 1, 2, 3, 255 });
     try testing.expectEqual(@as(u32, 2), (try device.textureSize(old)).width);
@@ -2042,8 +2042,8 @@ test "shared mipmapped pictures keep the other asset pixels across writes and un
     defer project.deinit();
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
-    const red = .{ 255, 0, 0, 255 } ** 4;
-    const blue = .{ 0, 0, 255, 255 } ** 4;
+    const red = @as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 255, 0, 0, 255 }))));
+    const blue = @as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 0, 0, 255, 255 }))));
     // Four bytes a texel, to be read back.
     assets.texture_compression = false;
     const a = try assets.adoptTexture("res://first.png", 2, 2, &red, .{ .mips = true });
@@ -2076,7 +2076,7 @@ test "deferred mip upgrades converge on shared storage and preserve one-texel al
     defer project.deinit();
     var assets: Assets = try .init(testing.allocator, &device, null, &project);
     defer assets.deinit();
-    const pixels = .{ 123, 45, 67, 255 } ** 4;
+    const pixels = @as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 123, 45, 67, 255 }))));
     const a = try assets.adoptTexture("res://deferred-a.png", 2, 2, &pixels, .{});
     const b = try assets.adoptTexture("res://deferred-b.png", 2, 2, &pixels, .{});
     for ([_]TextureHandle{ a, b }) |handle| {
@@ -2142,7 +2142,7 @@ const DiskAssets = struct {
     fn open(self: *DiskAssets) !void {
         self.tmp = testing.tmpDir(.{});
         errdefer self.tmp.cleanup();
-        self.root = try std.fmt.bufPrint(&self.root_buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path});
+        self.root = try std.mem.print(&self.root_buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path});
         try self.tmp.dir.createDirPath(testing.io, "art");
         self.device = rhi.Device.init(testing.allocator, .{ .backend = .vulkan }) catch |err| switch (err) {
             error.NoDevice, error.Unsupported => return error.SkipZigTest,
@@ -2163,7 +2163,7 @@ const DiskAssets = struct {
     }
 
     fn path(self: *DiskAssets, buffer: []u8, name: []const u8) ![]const u8 {
-        return std.fmt.bufPrint(buffer, "{s}/art/{s}", .{ self.root, name });
+        return std.mem.print(buffer, "{s}/art/{s}", .{ self.root, name });
     }
 
     /// Every chain asked for made, as frames would make them.
@@ -2186,7 +2186,7 @@ test "a 3D surface's picture is kept as BC1, as BC3 with alpha and as BC5 for a 
     try writeSolid(try disk.path(&buffer, "leaf.png"), 16, 16, 200);
     // See-through: its alpha is not all 255.
     {
-        var pixels = [_]u8{ 50, 60, 70, 128 } ** (16 * 16);
+        var pixels = @as([(16 * 16) * 4]u8, @bitCast(@as([16 * 16][4]u8, @splat(.{ 50, 60, 70, 128 }))));
         try image.png.writeFile(testing.allocator, testing.io, try disk.path(&buffer, "glass.png"), .{ .width = 16, .height = 16, .pixels = &pixels, .row_pitch = 64 }, .{ .keep_alpha = true });
     }
     const wall = try disk.assets.loadTexture(try disk.path(&buffer, "wall.png"), .{ .mips = true });
@@ -2246,11 +2246,11 @@ test "a picture inside a model is read again out of the model's file" {
     try disk.open();
     defer disk.close();
     // A GLB with one PNG in its binary part.
-    const bin = try image.png.encodeAlloc(testing.allocator, .{ .width = 2, .height = 2, .pixels = &(.{ 9, 8, 7, 255 } ** 4), .row_pitch = 8 }, .{});
+    const bin = try image.png.encodeAlloc(testing.allocator, .{ .width = 2, .height = 2, .pixels = &(@as([16]u8, @bitCast(@as([4][4]u8, @splat(.{ 9, 8, 7, 255 }))))), .row_pitch = 8 }, .{});
     defer testing.allocator.free(bin);
     const padded = std.mem.alignForward(usize, bin.len, 4);
     var text_buffer: [256]u8 = undefined;
-    const text = try std.fmt.bufPrint(&text_buffer, "{{\"asset\":{{\"version\":\"2.0\"}},\"buffers\":[{{\"byteLength\":{d}}}],\"bufferViews\":[{{\"buffer\":0,\"byteLength\":{d}}}],\"images\":[{{\"bufferView\":0,\"mimeType\":\"image/png\"}}]}}", .{ padded, bin.len });
+    const text = try std.mem.print(&text_buffer, "{{\"asset\":{{\"version\":\"2.0\"}},\"buffers\":[{{\"byteLength\":{d}}}],\"bufferViews\":[{{\"buffer\":0,\"byteLength\":{d}}}],\"images\":[{{\"bufferView\":0,\"mimeType\":\"image/png\"}}]}}", .{ padded, bin.len });
     const text_len = std.mem.alignForward(usize, text.len, 4);
     var glb: std.ArrayList(u8) = .empty;
     defer glb.deinit(testing.allocator);

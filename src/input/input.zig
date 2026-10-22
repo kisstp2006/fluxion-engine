@@ -77,20 +77,20 @@ pub const key_span = 349;
 /// The buttons a `MouseButton` can be, which is eight.
 pub const button_span = platform.keys.MouseButton.max + 1;
 
-const Keys = std.StaticBitSet(key_span);
-const Buttons = std.StaticBitSet(button_span);
+const Keys = std.bit_set.Static(key_span);
+const Buttons = std.bit_set.Static(button_span);
 
 /// Keys held down right now.
-down: Keys = .initEmpty(),
+down: Keys = .empty,
 /// Keys that went down during this frame.
-pressed: Keys = .initEmpty(),
+pressed: Keys = .empty,
 /// Keys that came up during this frame.
-released: Keys = .initEmpty(),
+released: Keys = .empty,
 
 /// The same keys by what the layout calls them: `KeyEvent.virtual`. What an
 /// action bound to a key that is not `physical` reads.
-virtual_down: Keys = .initEmpty(),
-virtual_pressed: Keys = .initEmpty(),
+virtual_down: Keys = .empty,
+virtual_pressed: Keys = .empty,
 
 /// The game's actions, and where each one stands this frame. Freed with
 /// `deinit`; `App` fills it from the project.
@@ -101,16 +101,16 @@ actions: Actions = .{},
 last_device: Device = .keyboard,
 
 /// Mouse buttons, the same three ways.
-button_down: Buttons = .initEmpty(),
-button_pressed: Buttons = .initEmpty(),
-button_released: Buttons = .initEmpty(),
+button_down: Buttons = .empty,
+button_pressed: Buttons = .empty,
+button_released: Buttons = .empty,
 
 /// The edges again, counted since the last fixed step: what the questions
 /// below answer from while `clock` is `.fixed`.
-fixed_pressed: Keys = .initEmpty(),
-fixed_released: Keys = .initEmpty(),
-fixed_button_pressed: Buttons = .initEmpty(),
-fixed_button_released: Buttons = .initEmpty(),
+fixed_pressed: Keys = .empty,
+fixed_released: Keys = .empty,
+fixed_button_pressed: Buttons = .empty,
+fixed_button_released: Buttons = .empty,
 
 /// Which edges `justPressed` and the rest answer from. A mode rather than a
 /// second set of functions, so a `.fixed` system calling `justPressed` is
@@ -136,7 +136,7 @@ mods: platform.Mods = .{},
 
 /// Buttons whose press this frame was the second of a double click, by
 /// the system's own rule. See `doubleClicked`.
-button_double: Buttons = .initEmpty(),
+button_double: Buttons = .empty,
 
 /// How far the pointer has moved since the velocity was last worked out,
 /// and how long that has taken; and how long it has been still.
@@ -201,7 +201,7 @@ mouse_from_touch: bool = true,
 /// `touch.touch_from_mouse`.
 touch_from_mouse: bool = false,
 /// Whether this is a touch screen: Android, or a screen a finger touched.
-touchscreen: bool = builtin.abi.isAndroid(),
+touchscreen: bool = builtin.target.abi.isAndroid(),
 /// How many of the game area's pixels a density-independent pixel is - a 160th
 /// of an inch - so that a gesture is the same size under a finger on any
 /// screen. Set by `App`.
@@ -241,8 +241,8 @@ surface_lost: bool = false,
 
 /// The lifecycle's edges this frame, and ones told since the last frame
 /// ended, kept as the dialogs' answers are.
-happened: std.EnumSet(Happening) = .initEmpty(),
-happened_seen: std.EnumSet(Happening) = .initEmpty(),
+happened: std.EnumSet(Happening) = .empty,
+happened_seen: std.EnumSet(Happening) = .empty,
 /// `readPads` has run since the last `endFrame`: what it found is this
 /// frame's news, which `beginFrame` keeps - a test's controller, read
 /// between frames, as a key given between frames is.
@@ -389,7 +389,7 @@ pub const Typed = union(enum) {
 /// A key's bit, or null for none: `Key.unknown` is -1, and a negative index
 /// into a bit set is a crash.
 inline fn indexOf(key: platform.Key) ?usize {
-    const raw = @intFromEnum(key);
+    const raw = @backingInt(key);
     if (raw < 0 or raw >= key_span) return null;
     return @intCast(raw);
 }
@@ -444,19 +444,19 @@ pub fn justReleased(self: *const Input, key: platform.Key) bool {
 }
 
 pub fn buttonDown(self: *const Input, button: platform.MouseButton) bool {
-    const i = @intFromEnum(button);
+    const i = @backingInt(button);
     return i < button_span and self.button_down.isSet(i);
 }
 
 pub fn buttonJustPressed(self: *const Input, button: platform.MouseButton) bool {
     const edges = if (self.clock == .fixed) &self.fixed_button_pressed else &self.button_pressed;
-    const i = @intFromEnum(button);
+    const i = @backingInt(button);
     return i < button_span and edges.isSet(i);
 }
 
 pub fn buttonJustReleased(self: *const Input, button: platform.MouseButton) bool {
     const edges = if (self.clock == .fixed) &self.fixed_button_released else &self.button_released;
-    const i = @intFromEnum(button);
+    const i = @backingInt(button);
     return i < button_span and edges.isSet(i);
 }
 
@@ -476,12 +476,12 @@ pub fn axisOf(self: *const Input, binding: AxisBinding) f32 {
     // A number out of range - `no_pad_input`, or a save from a build with
     // more buttons - is no input rather than an enum that does not exist.
     if (binding.pad_axis < platform.GamepadAxis.count) {
-        sum += controller.axis(@enumFromInt(binding.pad_axis));
+        sum += controller.axis(@fromBackingInt(binding.pad_axis));
     }
-    if (binding.pad_positive < platform.GamepadButton.count and controller.down(@enumFromInt(binding.pad_positive))) {
+    if (binding.pad_positive < platform.GamepadButton.count and controller.down(@fromBackingInt(binding.pad_positive))) {
         sum += 1;
     }
-    if (binding.pad_negative < platform.GamepadButton.count and controller.down(@enumFromInt(binding.pad_negative))) {
+    if (binding.pad_negative < platform.GamepadButton.count and controller.down(@fromBackingInt(binding.pad_negative))) {
         sum -= 1;
     }
     return std.math.clamp(sum, -1, 1);
@@ -491,7 +491,7 @@ pub fn axisOf(self: *const Input, binding: AxisBinding) f32 {
 /// count once.
 fn anyKeyOf(self: *const Input, keys: [2]i32) f32 {
     for (keys) |raw| {
-        if (self.isDown(@enumFromInt(raw))) return 1;
+        if (self.isDown(@fromBackingInt(raw))) return 1;
     }
     return 0;
 }
@@ -576,7 +576,7 @@ pub fn describeAction(self: *const Input, buffer: []u8, name: []const u8) []cons
             break;
         }
     }
-    return std.fmt.bufPrint(buffer, "{f}", .{chosen}) catch buffer[0..0];
+    return std.mem.print(buffer, "{f}", .{chosen}) catch buffer[0..0];
 }
 
 /// Work out where every action stands from this frame's keys, buttons and
@@ -631,12 +631,12 @@ fn read(self: *const Input, binding: Binding, deadzone: f32) Reading {
             return .{ .strength = if (level.isSet(i)) 1 else 0, .tapped = edges.isSet(i) };
         },
         .mouse_button => |held| {
-            const i = @intFromEnum(held.button);
+            const i = @backingInt(held.button);
             if (i >= button_span) return .{};
             return .{ .strength = if (self.button_down.isSet(i)) 1 else 0, .tapped = self.button_pressed.isSet(i) };
         },
         .pad_button => |held| {
-            const i = @intFromEnum(held.button);
+            const i = @backingInt(held.button);
             var reading: Reading = .{};
             for (self.padStates(held.pad)) |state| {
                 if (state.down.isSet(i)) reading.strength = 1;
@@ -649,7 +649,7 @@ fn read(self: *const Input, binding: Binding, deadzone: f32) Reading {
             var furthest: f32 = 0;
             for (self.padStates(held.pad)) |state| {
                 if (!state.connected) continue;
-                furthest = @max(furthest, state.axes[@intFromEnum(held.axis)] * sign);
+                furthest = @max(furthest, state.axes[@backingInt(held.axis)] * sign);
             }
             if (furthest <= deadzone) return .{};
             return .{ .strength = @min((furthest - deadzone) / (1 - deadzone), 1) };
@@ -674,7 +674,7 @@ pub fn anyKeyDown(self: *const Input) bool {
 /// milliseconds within a few pixels. A third press starts again, and a
 /// `.fixed` system reads the frame's, not the step's.
 pub fn doubleClicked(self: *const Input, button: platform.MouseButton) bool {
-    const i = @intFromEnum(button);
+    const i = @backingInt(button);
     return i < button_span and self.button_double.isSet(i);
 }
 
@@ -713,7 +713,7 @@ pub fn pointerEvents(self: *const Input) []const events.InputEvent {
 pub fn buttonMask(self: *const Input) events.ButtonMask {
     var mask: events.ButtonMask = .none;
     for (0..@min(button_span, platform.MouseButton.max + 1)) |i| {
-        if (self.button_down.isSet(i)) mask = mask.with(@enumFromInt(@as(u8, @intCast(i))), true);
+        if (self.button_down.isSet(i)) mask = mask.with(@fromBackingInt(@as(u8, @intCast(i))), true);
     }
     return mask;
 }
@@ -851,19 +851,19 @@ pub fn anythingHeld(self: *const Input) bool {
 /// read. The fixed step's edges stay: a frame that runs no step passes them
 /// on. See `endFixedStep`.
 pub fn beginFrame(self: *Input) void {
-    self.pressed = .initEmpty();
-    self.released = .initEmpty();
-    self.virtual_pressed = .initEmpty();
+    self.pressed = .empty;
+    self.released = .empty;
+    self.virtual_pressed = .empty;
     for (self.actions.entries.items) |*entry| {
         entry.state.pressed = false;
         entry.state.released = false;
     }
-    self.button_pressed = .initEmpty();
-    self.button_released = .initEmpty();
-    self.button_double = .initEmpty();
+    self.button_pressed = .empty;
+    self.button_released = .empty;
+    self.button_double = .empty;
     if (!self.pads_fresh) for (&self.pads) |*state| {
-        state.pressed = .initEmpty();
-        state.released = .initEmpty();
+        state.pressed = .empty;
+        state.released = .empty;
         state.axes_before = state.axes;
     };
     self.pointer.dx = 0;
@@ -888,31 +888,31 @@ pub fn beginFrame(self: *Input) void {
     // The pointer events a whole frame has had go; one given between
     // frames stays for this one, as a dialog's answer does.
     const keys_unseen = self.key_events_len - self.key_events_seen;
-    std.mem.copyForwards(platform.event.KeyEvent, self.key_events[0..keys_unseen], self.key_events[self.key_events_seen..self.key_events_len]);
+    @memmove(self.key_events[0..keys_unseen], self.key_events[self.key_events_seen..self.key_events_len]);
     self.key_events_len = keys_unseen;
     self.key_events_seen = 0;
 
     const unseen = self.pointer_events_len - self.pointer_events_seen;
-    std.mem.copyForwards(events.InputEvent, self.pointer_events[0..unseen], self.pointer_events[self.pointer_events_seen..self.pointer_events_len]);
+    @memmove(self.pointer_events[0..unseen], self.pointer_events[self.pointer_events_seen..self.pointer_events_len]);
     self.pointer_events_len = unseen;
     self.pointer_events_seen = 0;
 
     // The answers a whole frame has had go; one given between frames - by a
     // test, for the person who is not there - stays for this one.
     const kept = self.answers_len - self.answers_seen;
-    std.mem.copyForwards(dialog.Answer, self.answers[0..kept], self.answers[self.answers_seen..self.answers_len]);
+    @memmove(self.answers[0..kept], self.answers[self.answers_seen..self.answers_len]);
     self.answers_len = kept;
     self.answers_seen = 0;
 
     // The drops, the same way.
     const still = self.drops_len - self.drops_seen;
-    std.mem.copyForwards(Dropped, self.drops[0..still], self.drops[self.drops_seen..self.drops_len]);
+    @memmove(self.drops[0..still], self.drops[self.drops_seen..self.drops_len]);
     self.drops_len = still;
     self.drops_seen = 0;
 
     // And the lifecycle's edges.
     self.happened = self.happened.differenceWith(self.happened_seen);
-    self.happened_seen = .initEmpty();
+    self.happened_seen = .empty;
 }
 
 /// Mark what this frame's systems have seen, for `beginFrame` to let go.
@@ -940,17 +940,17 @@ pub fn answerDialog(self: *Input, answer: dialog.Answer) void {
 /// Forget the edges a fixed step has just seen. Called by `App` after every
 /// fixed step, and on a frame that gave the fixed stage no time at all.
 pub fn endFixedStep(self: *Input) void {
-    self.fixed_pressed = .initEmpty();
-    self.fixed_released = .initEmpty();
+    self.fixed_pressed = .empty;
+    self.fixed_released = .empty;
     for (self.actions.entries.items) |*entry| {
         entry.state.fixed_pressed = false;
         entry.state.fixed_released = false;
     }
-    self.fixed_button_pressed = .initEmpty();
-    self.fixed_button_released = .initEmpty();
+    self.fixed_button_pressed = .empty;
+    self.fixed_button_released = .empty;
     for (&self.pads) |*state| {
-        state.fixed_pressed = .initEmpty();
-        state.fixed_released = .initEmpty();
+        state.fixed_pressed = .empty;
+        state.fixed_released = .empty;
     }
 }
 
@@ -961,8 +961,8 @@ pub fn readPads(self: *Input, devices: []const platform.Gamepad) void {
     // The first read since a frame ended: a new frame's edges, from where
     // the buttons and the sticks were then.
     if (!self.pads_fresh) for (&self.pads) |*state| {
-        state.pressed = .initEmpty();
-        state.released = .initEmpty();
+        state.pressed = .empty;
+        state.released = .empty;
         state.axes_before = state.axes;
     };
     self.pads_fresh = true;
@@ -970,7 +970,7 @@ pub fn readPads(self: *Input, devices: []const platform.Gamepad) void {
         const device: ?*const platform.Gamepad =
             if (slot < devices.len and devices[slot].connected) &devices[slot] else null;
 
-        var down: PadButtons = .initEmpty();
+        var down: PadButtons = .empty;
         var axes: [platform.GamepadAxis.count]f32 = @splat(0);
         if (device) |found| {
             for (found.state.buttons, 0..) |held, i| {
@@ -1012,7 +1012,7 @@ pub fn apply(self: *Input, ev: platform.Event) void {
     if (comptime dialog.available) {
         switch (ev) {
             .file_dialog => |answered| return self.answerDialog(.{
-                .id = @enumFromInt(@intFromEnum(answered.id)),
+                .id = @fromBackingInt(@backingInt(answered.id)),
                 .paths = answered.paths,
             }),
             else => {},
@@ -1066,7 +1066,7 @@ pub fn apply(self: *Input, ev: platform.Event) void {
                 self.pointer.x = self.frameX(b.x);
                 self.pointer.y = self.frameY(b.y);
             }
-            const i = @intFromEnum(b.button);
+            const i = @backingInt(b.button);
             if (i >= button_span) return;
             switch (b.action) {
                 .press => {
@@ -1237,9 +1237,9 @@ pub fn releaseEverything(self: *Input) void {
         self.button_released.set(i);
         self.fixed_button_released.set(i);
     }
-    self.down = .initEmpty();
-    self.virtual_down = .initEmpty();
-    self.button_down = .initEmpty();
+    self.down = .empty;
+    self.virtual_down = .empty;
+    self.button_down = .empty;
     for (self.fingers[0..self.finger_count]) |*held| {
         if (!held.down()) continue;
         held.released = true;

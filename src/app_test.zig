@@ -282,7 +282,7 @@ test "a project file that is wrong stops the start, and says what and where" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [160]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = Project.file_name, .data = "{ \"fluxion_project\": 9, \"application\": { \"name\": \"Later\" } }" });
 
     var diagnostics: json.Diagnostics = .{};
@@ -466,7 +466,7 @@ test "a project's file is read as it starts, and a root with none starts as befo
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffers: [2][160]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffers[0], ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffers[0], ".zig-cache/tmp/{s}", .{tmp.sub_path});
 
     const bare = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });
     try testing.expect(bare.project.settings == null);
@@ -478,7 +478,7 @@ test "a project's file is read as it starts, and a root with none starts as befo
         .physics_2d = .{ .default_gravity = 981, .default_linear_damp = 0.25 },
     });
     // By the folder, or by the file itself, as a file association gives it.
-    const file = try std.fmt.bufPrint(&buffers[1], "{s}/" ++ Project.file_name, .{root});
+    const file = try std.mem.print(&buffers[1], "{s}/" ++ Project.file_name, .{root});
     for ([_][]const u8{ root, file }) |given| {
         const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = given });
         defer app.destroy();
@@ -540,7 +540,7 @@ test "the window, the frame and the clock are the game's, then the project's, th
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [160]u8 = undefined;
-    const root = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try Project.writeSettings(testing.allocator, testing.io, root, said);
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });
     defer app.destroy();

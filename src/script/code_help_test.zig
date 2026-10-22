@@ -8,6 +8,7 @@
 //! here rather than by someone typing.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const flux = @import("fluxion_script");
 const reflect = @import("fluxion_reflect");
@@ -23,7 +24,7 @@ const Item = flux.service.Item;
 
 /// What is offered where the `$` is in `source`.
 fn offered(arena: std.mem.Allocator, app: *App, source: []const u8) ![]const Item {
-    const where = std.mem.indexOfScalar(u8, source, '$').?;
+    const where = std.mem.findScalar(u8, source, '$').?;
     const text = try std.mem.concat(arena, u8, &.{ source[0..where], source[where + 1 ..] });
     const found = try flux.service.complete(testing.allocator, arena, "help.flux", text, @intCast(where), app.scriptSetup());
     return found.items;
@@ -59,7 +60,7 @@ test "every call of app's is offered after `app.`, with its signature and what i
     const arena = arena_state.allocator();
 
     const items = try offered(arena, app, "fn f() { app.$ }");
-    inline for (@typeInfo(@TypeOf(App.reflect_methods)).@"struct".fields) |method| {
+    inline for (fx_meta.structFields(@typeInfo(@TypeOf(App.reflect_methods)).@"struct")) |method| {
         const item = try said(items, method.name, "app.");
         try testing.expect(std.mem.startsWith(u8, item.detail, "fn App." ++ method.name ++ "("));
     }
@@ -78,8 +79,8 @@ test "every component's members are offered after `get(C).`: its fields typed an
     var undocumented: usize = 0;
     for (app.scene_components.entries.items) |*entry| {
         const name = entry.name;
-        const where = try std.fmt.allocPrint(arena, "get({s}).", .{name});
-        const items = try offered(arena, app, try std.fmt.allocPrint(arena, "struct H {{ fn ready(self) {{ self.entity.get({s}).$ }} }}", .{name}));
+        const where = try arena.print("get({s}).", .{name});
+        const items = try offered(arena, app, try arena.print("struct H {{ fn ready(self) {{ self.entity.get({s}).$ }} }}", .{name}));
         for (entry.signals) |decl| {
             // A field or a method of the name is what a script would reach.
             if (entry.type.field(decl.name) != null or entry.type.method(decl.name) != null) {
@@ -88,7 +89,7 @@ test "every component's members are offered after `get(C).`: its fields typed an
             }
             const item = try said(items, decl.name, where);
             try testing.expectEqual(flux.service.Kind.signal, item.kind);
-            const head = try std.fmt.allocPrint(arena, "signal {s}.{s}(", .{ name, decl.name });
+            const head = try arena.print("signal {s}.{s}(", .{ name, decl.name });
             try testing.expect(std.mem.startsWith(u8, item.detail, head));
         }
         if (entry.type.kind != .@"struct") continue;
@@ -118,12 +119,12 @@ test "every kind of input event is told apart with `is`, and offers its fields a
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    inline for (@typeInfo(InputEvent).@"union".fields) |arm| {
+    inline for (fx_meta.unionFields(@typeInfo(InputEvent).@"union")) |arm| {
         const kind = arm.type.reflect_name;
         const where = "if (event is " ++ kind ++ ") event.";
         const items = try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event is " ++ kind ++ ") event.$ } }");
-        inline for (@typeInfo(arm.type).@"struct".fields) |field| _ = try said(items, field.name, where);
-        inline for (@typeInfo(@TypeOf(InputEvent.reflect_methods)).@"struct".fields) |method| _ = try said(items, method.name, where);
+        inline for (fx_meta.structFields(@typeInfo(arm.type).@"struct")) |field| _ = try said(items, field.name, where);
+        inline for (fx_meta.structFields(@typeInfo(@TypeOf(InputEvent.reflect_methods)).@"struct")) |method| _ = try said(items, method.name, where);
         // The name is offered where a kind is asked for.
         _ = named(try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event is $) {} } }"), kind) orelse return error.NotOffered;
     }
@@ -227,7 +228,7 @@ test "inside the quotes of a call, what its text names is offered: an entity, a 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buffer: [160]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Named" } });
     for ([_][]const u8{ "levels", "art", "scripts", ".hidden" }) |folder| try tmp.dir.createDirPath(testing.io, folder);
     for ([_][]const u8{ "levels/one.scene", "levels/two.json", "art/hero.png", "art/hero.png.uid", "scripts/door.flux", ".hidden/three.scene" }) |file| {

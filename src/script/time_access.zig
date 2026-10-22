@@ -212,8 +212,13 @@ pub const ClockRef = struct {
     }
 };
 
+/// A clock as a map key, and back: the generation above, the index below.
 pub fn clockKey(handle: ClockHandle) u64 {
-    return @bitCast(handle);
+    return @as(u64, handle.generation) << 32 | handle.index;
+}
+
+pub fn clockOfKey(key: u64) ClockHandle {
+    return .{ .index = @truncate(key), .generation = @truncate(key >> 32) };
 }
 
 /// The value a clock is to the scripts: one clock, one value.

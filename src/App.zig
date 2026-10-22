@@ -19,6 +19,7 @@
 //! with no window and no GPU, which is how every test here runs.
 
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const builtin = @import("builtin");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -942,7 +943,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
     const candidates = if (options.headless) blk: {
         buffer[0] = .none;
         break :blk buffer[0..1];
-    } else backendsToTry(options.backend, rendering, builtin.os.tag, &buffer);
+    } else backendsToTry(options.backend, rendering, builtin.target.os.tag, &buffer);
     if (candidates.len == 0) {
         log.err("the {t} renderer ({s}) has no backend here: set \"renderer\" to \"compatibility\" in {s}, or give --backend", .{ rendering.renderer, rendering.renderer.apis(), Project.file_name });
         return error.RendererNotBuilt;
@@ -954,7 +955,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
             log.warn("{t} did not open here ({t}): trying {t}", .{ backend, err, candidates[attempt + 1] });
             continue;
         };
-        if (!options.headless and options.backend == .auto and std.mem.indexOfScalar(Backend, rendering.renderer.backends(builtin.os.tag), backend) == null) {
+        if (!options.headless and options.backend == .auto and std.mem.findScalar(Backend, rendering.renderer.backends(builtin.target.os.tag), backend) == null) {
             log.warn("the {t} renderer did not open here: drawing with {t}, of the compatibility renderer", .{ rendering.renderer, backend });
         }
         break;
@@ -1253,7 +1254,7 @@ fn waitForNextFrame(self: *App, minimized: bool) !void {
 }
 
 /// Whether the program runs in a browser, the page calling `step`.
-const on_a_page = builtin.cpu.arch.isWasm();
+const on_a_page = builtin.target.cpu.arch.isWasm();
 
 /// On a page: whether this animation frame is one to run, by the frame cap.
 fn frameIsDue(self: *App) bool {
@@ -1395,7 +1396,7 @@ pub fn addSystemsIn(self: *App, value: anytype, register: *const fn (app: *App) 
 pub fn addState(self: *App, initial: anytype) Allocator.Error!void {
     if (self.started) return self.setState(initial);
     const slot = try self.states.slotFor(self.gpa, @TypeOf(initial));
-    slot.current = @intFromEnum(initial);
+    slot.current = @backingInt(initial);
 }
 
 /// A state's value now. One nothing has named yet is at its first value.
@@ -2484,7 +2485,7 @@ pub fn setText(self: *App, entity: ecs.Entity, comptime C: type, comptime proper
 /// try app.printText(score, fx.Text2D, "text", "{d} points", .{points});
 /// ```
 pub fn printText(self: *App, entity: ecs.Entity, comptime C: type, comptime property: []const u8, comptime format: []const u8, args: anytype) !void {
-    const made = try std.fmt.allocPrint(self.gpa, format, args);
+    const made = try self.gpa.print(format, args);
     defer self.gpa.free(made);
     try self.setText(entity, C, property, made);
 }
@@ -5119,7 +5120,7 @@ pub fn textureCompression(self: *const App) bool {
 /// light a sign or wet a floor.
 pub fn materialNumber(self: *App, path: []const u8, field: []const u8) !f32 {
     const held = self.materials.get(try self.loadMaterial(path)) orelse return error.NoSuchMaterial;
-    inline for (std.meta.fields(components3d.Material3DData)) |f| {
+    inline for (fx_meta.fields(components3d.Material3DData)) |f| {
         if (f.type == f32 and std.mem.eql(u8, f.name, field)) return @field(held, f.name);
     }
     return error.NoSuchNumber;
@@ -5129,7 +5130,7 @@ pub fn materialNumber(self: *App, path: []const u8, field: []const u8) !f32 {
 /// like - `value`: every mesh drawn with it shows it from the next frame.
 pub fn setMaterialNumber(self: *App, path: []const u8, field: []const u8, value: f32) !void {
     const held = self.materials.get(try self.loadMaterial(path)) orelse return error.NoSuchMaterial;
-    inline for (std.meta.fields(components3d.Material3DData)) |f| {
+    inline for (fx_meta.fields(components3d.Material3DData)) |f| {
         if (f.type == f32 and std.mem.eql(u8, f.name, field)) {
             @field(held, f.name) = value;
             return;
@@ -5142,7 +5143,7 @@ pub fn setMaterialNumber(self: *App, path: []const u8, field: []const u8, value:
 /// `color`, as `setMaterialNumber` does a number.
 pub fn setMaterialColor(self: *App, path: []const u8, field: []const u8, color: Color) !void {
     const held = self.materials.get(try self.loadMaterial(path)) orelse return error.NoSuchMaterial;
-    inline for (std.meta.fields(components3d.Material3DData)) |f| {
+    inline for (fx_meta.fields(components3d.Material3DData)) |f| {
         if (f.type == Color and std.mem.eql(u8, f.name, field)) {
             @field(held, f.name) = color;
             return;
@@ -5238,7 +5239,7 @@ pub fn bakeNavigationMesh(self: *App, region: ecs.Entity, path: ?[]const u8) !vo
     const handle = handle: {
         const where = path orelse {
             var buffer: [64]u8 = undefined;
-            const name = std.fmt.bufPrint(&buffer, "navmesh of {f}", .{region}) catch "navmesh";
+            const name = std.mem.print(&buffer, "navmesh of {f}", .{region}) catch "navmesh";
             kept = true;
             break :handle try self.addNavMesh(name, mesh);
         };
@@ -5265,7 +5266,7 @@ pub fn bakeNavigationMesh(self: *App, region: ecs.Entity, path: ?[]const u8) !vo
 /// Turn one of `debug_views` on or off by its name - `colliders`,
 /// `navigation`, `stats` - as a script or a console can.
 pub fn setDebugView(self: *App, name: []const u8, on: bool) error{NoSuchView}!void {
-    inline for (std.meta.fields(DebugViews)) |field| {
+    inline for (fx_meta.fields(DebugViews)) |field| {
         if (std.mem.eql(u8, field.name, name)) {
             @field(self.debug_views, field.name) = on;
             return;
@@ -5276,7 +5277,7 @@ pub fn setDebugView(self: *App, name: []const u8, on: bool) error{NoSuchView}!vo
 
 /// Whether the debug view called `name` is on.
 pub fn isDebugViewOn(self: *const App, name: []const u8) bool {
-    inline for (std.meta.fields(DebugViews)) |field| {
+    inline for (fx_meta.fields(DebugViews)) |field| {
         if (std.mem.eql(u8, field.name, name)) return @field(self.debug_views, field.name);
     }
     return false;
@@ -5766,7 +5767,7 @@ pub fn commandArgument(self: *const App, name: []const u8) ?[]const u8 {
 /// is no page.
 pub fn pageParameter(self: *const App, name: []const u8) ?[]const u8 {
     for (self.page) |given| {
-        const equals = std.mem.indexOfScalar(u8, given, '=') orelse continue;
+        const equals = std.mem.findScalar(u8, given, '=') orelse continue;
         if (std.mem.eql(u8, given[0..equals], name)) return given[equals + 1 ..];
     }
     return null;
@@ -6511,7 +6512,7 @@ pub fn openFolderDialog(self: *App, options: dialog.FolderOptions) dialog.Error!
 fn headlessDialog(self: *App) dialog.Id {
     defer self.next_dialog +%= 1;
     if (self.next_dialog == 0) self.next_dialog = 1;
-    return @enumFromInt(self.next_dialog);
+    return @fromBackingInt(self.next_dialog);
 }
 
 /// Put text on the system clipboard, for every other program to paste - or,
@@ -6552,20 +6553,20 @@ pub const Os = enum { windows, macos, linux, android, ios, web, other };
 /// Which system this is: for a touch layout on a phone, a quit button left
 /// out on the web.
 pub fn osName(_: *const App) Os {
-    return switch (builtin.os.tag) {
+    return switch (builtin.target.os.tag) {
         .windows => .windows,
         .macos => .macos,
-        .linux => if (builtin.abi.isAndroid()) .android else .linux,
+        .linux => if (builtin.target.abi.isAndroid()) .android else .linux,
         .ios => .ios,
         .emscripten, .wasi => .web,
-        else => if (builtin.cpu.arch.isWasm()) .web else .other,
+        else => if (builtin.target.cpu.arch.isWasm()) .web else .other,
     };
 }
 
 /// Whether the game was built for finding mistakes rather than for players:
 /// slower, with checks.
 pub fn isDebugBuild(_: *const App) bool {
-    return builtin.mode == .Debug;
+    return builtin.mode == .debug;
 }
 
 // -------------------------------------------------------------------------

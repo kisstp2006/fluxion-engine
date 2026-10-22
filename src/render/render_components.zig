@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const helpers = @import("../test_helpers.zig");
 
 const math = @import("fluxion_math");
 
@@ -408,7 +409,7 @@ test "a label's words are the app's, as long as they are, and gone with it" {
     try testing.expectEqualStrings("42 points", app.textOf(label, Text2D, "text"));
 
     // Far longer than any buffer a component could hold.
-    const long = "é" ** 400;
+    const long = helpers.repeated("é", 400);
     try app.setText(label, Text2D, "text", long);
     try testing.expectEqualStrings(long, app.textNamed(label, "Text2D", "text"));
     try testing.expectError(error.NoSuchText, app.setTextNamed(label, "Text2D", "words", "no"));

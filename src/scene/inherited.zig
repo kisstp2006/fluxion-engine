@@ -157,7 +157,7 @@ const max_depth = 256;
 
 /// What each entity came to, kept by its slot until `forget`.
 pub const Inherited = struct {
-    slots: std.ArrayListUnmanaged(Slot) = .empty,
+    slots: std.ArrayList(Slot) = .empty,
     /// Which working-out a slot belongs to; one that says another is stale.
     stamp: u32 = 1,
 

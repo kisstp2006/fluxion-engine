@@ -219,7 +219,7 @@ test "a check box that is ticked draws a tick, made once, and one that is not dr
     try app.run();
     const mark = app.control_tree.check_mark;
     try testing.expect(!mark.isNone());
-    try testing.expect(std.mem.indexOfScalar(rhi.Texture, app.control_tree.textures.items, app.assets.get(mark).?.gpu) != null);
+    try testing.expect(std.mem.findScalar(rhi.Texture, app.control_tree.textures.items, app.assets.get(mark).?.gpu) != null);
 
     // Solid on the stroke, clear in the corner.
     var pixels: [check_side * check_side * 4]u8 = undefined;
@@ -233,7 +233,7 @@ test "a control that names no theme is drawn with the project's, which the proje
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "game.theme", .data = "{ \"fluxion_theme\": 1, \"types\": { \"Panel\": { \"styles\": { \"normal\": { \"background\": \"#123456\" } } } } }" });
     try @import("../project/Project.zig").create(testing.allocator, testing.io, root, .{ .application = .{ .name = "Themed" }, .gui = .{ .theme = "res://game.theme" } });
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root, .width = 200, .height = 100, .frames = 1 });
@@ -258,7 +258,7 @@ test "a line edit with the keyboard says how a phone's bar is to look: as its th
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "game.theme", .data =
         \\{ "fluxion_theme": 1, "types": {
         \\  "LineEdit": { "styles": { "normal": { "background": "#204060", "border_color": "#a0b0c0", "border": 2, "corners": 5, "font_color": "#f0e0d0" } } },

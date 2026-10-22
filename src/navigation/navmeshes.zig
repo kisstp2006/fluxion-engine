@@ -45,11 +45,11 @@ pub const NavMeshes = struct {
     };
 
     fn toId(handle: NavMeshHandle) Inner.Handle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     fn fromId(handle: Inner.Handle) NavMeshHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     pub fn deinit(self: *NavMeshes, gpa: Allocator) void {

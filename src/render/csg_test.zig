@@ -228,8 +228,8 @@ test "a polygon is its outline drawn out, and a scene keeps only the corners it 
     // same.
     const written = try @import("../scene/scene.zig").write(app, testing.allocator, .{});
     defer testing.allocator.free(written);
-    const points = std.mem.indexOf(u8, written, "\"points\"").?;
-    const count = std.mem.indexOf(u8, written[points..], "\"point_count\"").?;
+    const points = std.mem.find(u8, written, "\"points\"").?;
+    const count = std.mem.find(u8, written[points..], "\"point_count\"").?;
     try testing.expectEqual(@as(usize, 6), std.mem.count(u8, written[points..][0..count], "\"x\""));
     app.clearWorld();
     _ = try @import("../scene/scene.zig").read(app, written, .{});
@@ -245,7 +245,7 @@ test "a polygon is its outline drawn out, and a scene keeps only the corners it 
     _ = try app.world.spawnWith(.{ Transform3D{}, CSGShape3D{} });
     const plain = try @import("../scene/scene.zig").write(app, testing.allocator, .{});
     defer testing.allocator.free(plain);
-    try testing.expect(std.mem.indexOf(u8, plain, "\"points\"") == null);
+    try testing.expect(std.mem.find(u8, plain, "\"points\"") == null);
 }
 
 test "only a shape's active fields remake its mesh, including every nested sibling" {

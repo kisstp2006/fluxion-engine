@@ -168,7 +168,7 @@ test "a system that fails on a change of state says so" {
     var buffer: [128]u8 = undefined;
     try testing.expectEqualStrings(
         "the 'build the menu' system, run on a change of state, failed: Deliberate",
-        try std.fmt.bufPrint(&buffer, "{f}", .{app.schedule.failed.?}),
+        try std.mem.print(&buffer, "{f}", .{app.schedule.failed.?}),
     );
 }
 

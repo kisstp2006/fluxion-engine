@@ -976,11 +976,11 @@ pub const Meshes = struct {
     }
 
     fn toId(handle: MeshHandle) Inner.Handle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     fn fromId(handle: Inner.Handle) MeshHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     pub fn deinit(self: *Meshes, gpa: Allocator, device: *rhi.Device) void {

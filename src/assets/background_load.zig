@@ -91,7 +91,7 @@ pub const Pool = struct {
     io: std.Io,
     mutex: std.Io.Mutex = .init,
     waiting: std.Io.Condition = .init,
-    queue: std.ArrayListUnmanaged(Step) = .empty,
+    queue: std.ArrayList(Step) = .empty,
     /// The next step to take: steps before it were taken.
     next: usize = 0,
     threads: [most_threads]?std.Thread = @splat(null),
@@ -276,23 +276,23 @@ pub const Load = struct {
 
     /// What it is on, in words, into `buffer`.
     pub fn current(self: *const Load, buffer: []u8) []const u8 {
-        if (self.done()) return std.fmt.bufPrint(buffer, "{s}", .{self.source}) catch buffer[0..0];
+        if (self.done()) return std.mem.print(buffer, "{s}", .{self.source}) catch buffer[0..0];
         // A model a scene names, once the scene's own steps are done.
         if (self.pending.load(.acquire) == 0) for (self.children) |child| {
             if (!child.done()) return child.current(buffer);
         };
         const at = self.latest.load(.acquire);
-        if (at == 0 or !self.named.load(.acquire)) return std.fmt.bufPrint(buffer, "Reading {s}", .{self.source}) catch buffer[0..0];
+        if (at == 0 or !self.named.load(.acquire)) return std.mem.print(buffer, "Reading {s}", .{self.source}) catch buffer[0..0];
         if (self.prepared) |*held| {
             const model = &held.model;
-            if (at <= model.images.len) return std.fmt.bufPrint(buffer, "{s}: decoding {s}", .{ self.source, model.images[at - 1].name }) catch buffer[0..0];
+            if (at <= model.images.len) return std.mem.print(buffer, "{s}: decoding {s}", .{ self.source, model.images[at - 1].name }) catch buffer[0..0];
             const m = at - 1 - model.images.len;
-            if (m < model.meshes.len) return std.fmt.bufPrint(buffer, "{s}: making {s}", .{ self.source, model.meshes[m].name }) catch buffer[0..0];
+            if (m < model.meshes.len) return std.mem.print(buffer, "{s}: making {s}", .{ self.source, model.meshes[m].name }) catch buffer[0..0];
         }
-        if (at <= self.pictures.len) return std.fmt.bufPrint(buffer, "Decoding {s}", .{self.pictures[at - 1]}) catch buffer[0..0];
+        if (at <= self.pictures.len) return std.mem.print(buffer, "Decoding {s}", .{self.pictures[at - 1]}) catch buffer[0..0];
         const s = at - 1 - self.pictures.len;
-        if (s < self.sounds.len) return std.fmt.bufPrint(buffer, "Reading {s}", .{self.sounds[s]}) catch buffer[0..0];
-        return std.fmt.bufPrint(buffer, "{s}", .{self.source}) catch buffer[0..0];
+        if (s < self.sounds.len) return std.mem.print(buffer, "Reading {s}", .{self.sounds[s]}) catch buffer[0..0];
+        return std.mem.print(buffer, "{s}", .{self.source}) catch buffer[0..0];
     }
 
     fn stepDone(self: *Load) void {
@@ -376,8 +376,8 @@ pub const Load = struct {
     /// Material IO and PNG/JPEG decoding belong to the worker, including
     /// native material overrides that ordinary glTF images do not cover.
     fn readStreamMaterials(self: *Load) !void {
-        var files: std.ArrayListUnmanaged(MaterialFile) = .empty;
-        var pictures: std.ArrayListUnmanaged([]u8) = .empty;
+        var files: std.ArrayList(MaterialFile) = .empty;
+        var pictures: std.ArrayList([]u8) = .empty;
         errdefer {
             for (files.items) |file| {
                 self.gpa.free(file.source);
@@ -429,10 +429,10 @@ pub const Load = struct {
         defer self.gpa.free(file);
         var suffix: u64 = undefined;
         self.files.io.random(std.mem.asBytes(&suffix));
-        const temp = try std.fmt.allocPrint(self.gpa, "{s}.{x}.tmp", .{ file, suffix });
+        const temp = try self.gpa.print("{s}.{x}.tmp", .{ file, suffix });
         defer self.gpa.free(temp);
         const dir = std.Io.Dir.cwd();
-        if (std.fs.path.dirname(file)) |folder| try dir.createDirPath(self.files.io, folder);
+        if (std.Io.Dir.path.dirname(file)) |folder| try dir.createDirPath(self.files.io, folder);
         defer dir.deleteFile(self.files.io, temp) catch {};
         try dir.writeFile(self.files.io, .{ .sub_path = temp, .data = bytes });
         try dir.rename(temp, dir, file, self.files.io);
@@ -441,9 +441,9 @@ pub const Load = struct {
     /// The pictures, sounds and models a scene names, wherever it names
     /// them: what takes the longest to make of it.
     fn findNamed(self: *Load) !void {
-        var pictures: std.ArrayListUnmanaged([]u8) = .empty;
-        var sounds: std.ArrayListUnmanaged([]u8) = .empty;
-        var named_models: std.ArrayListUnmanaged([]u8) = .empty;
+        var pictures: std.ArrayList([]u8) = .empty;
+        var sounds: std.ArrayList([]u8) = .empty;
+        var named_models: std.ArrayList([]u8) = .empty;
         defer named_models.deinit(self.gpa);
         defer for (named_models.items) |held| self.gpa.free(held);
         errdefer {
@@ -478,7 +478,7 @@ pub const Load = struct {
         self.heard = try self.gpa.alloc(?Read, self.sounds.len);
         @memset(self.heard, null);
         // Each model its own load, under this one.
-        var children: std.ArrayListUnmanaged(*Load) = .empty;
+        var children: std.ArrayList(*Load) = .empty;
         errdefer {
             for (children.items) |child| destroy(child);
             children.deinit(self.gpa);
@@ -583,7 +583,7 @@ fn destroy(load: *Load) void {
 
 /// Every file reading in the background, and the threads that read them.
 pub const Loads = struct {
-    list: std.ArrayListUnmanaged(*Load) = .empty,
+    list: std.ArrayList(*Load) = .empty,
     pool: ?*Pool = null,
 
     /// Every load let go of, done or not, and the threads stopped.

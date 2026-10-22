@@ -98,7 +98,7 @@ began_frame: std.ArrayList(Contact) = .empty,
 ended_frame: std.ArrayList(Contact) = .empty,
 mark: u32 = 0,
 refused: std.AutoHashMapUnmanaged(Entity, void) = .empty,
-exceptions: std.AutoArrayHashMapUnmanaged(EntityPair, u32) = .empty,
+exceptions: std.array_hash_map.Auto(EntityPair, u32) = .empty,
 /// Hulls and meshes made from the engine's meshes, by what they were made
 /// from, with how many shapes use each.
 hulls: std.AutoHashMapUnmanaged(MeshKey, Made(physics3d.Hull)) = .empty,

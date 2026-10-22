@@ -328,11 +328,11 @@ pub const Clip = struct {
 const Clips = id.handle.Table(Clip);
 
 fn toId(handle: AudioClipHandle) Clips.Handle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 fn fromId(handle: Clips.Handle) AudioClipHandle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 /// A bus as it is mixed: `app.audio.buses`, `Master` first.
@@ -369,7 +369,7 @@ pub const Audio = struct {
     clips: Clips = .empty,
     buses: std.ArrayList(MixedBus) = .empty,
     /// What each entity's player is playing.
-    voices: std.AutoArrayHashMapUnmanaged(Entity, Playing) = .empty,
+    voices: std.array_hash_map.Auto(Entity, Playing) = .empty,
     /// A clip an editor plays to be heard, of no entity's.
     preview: ?sound.Voice = null,
     /// Where a silent device's sound is mixed, and the part of a frame the
@@ -910,7 +910,7 @@ pub fn formatOf(name: []const u8, bytes: []const u8) ?sound.ClipFormat {
     if (bytes.len >= 4 and std.mem.eql(u8, bytes[0..4], "OggS")) return .vorbis;
     if (bytes.len >= 3 and std.mem.eql(u8, bytes[0..3], "ID3")) return .mp3;
     if (bytes.len >= 2 and bytes[0] == 0xFF and bytes[1] & 0xE0 == 0xE0) return .mp3;
-    const ending = std.fs.path.extension(name);
+    const ending = std.Io.Dir.path.extension(name);
     if (std.ascii.eqlIgnoreCase(ending, ".wav")) return .wav;
     if (std.ascii.eqlIgnoreCase(ending, ".ogg")) return .vorbis;
     if (std.ascii.eqlIgnoreCase(ending, ".mp3")) return .mp3;

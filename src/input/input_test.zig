@@ -133,7 +133,7 @@ const Controller = struct {
     fn poll(app: *App) anyerror!void {
         if (app.time.frame == 1) {
             slots[0].connected = true;
-            slots[0].state.buttons[@intFromEnum(platform.GamepadButton.a)] = true;
+            slots[0].state.buttons[@backingInt(platform.GamepadButton.a)] = true;
         }
         app.input.readPads(&slots);
     }
@@ -210,8 +210,8 @@ test "a headless dialog is never answered by itself, and a test's answer comes i
 
     // The ids go round after four billion, past `.none`.
     app.next_dialog = std.math.maxInt(u32);
-    try testing.expectEqual(@as(u32, std.math.maxInt(u32)), @intFromEnum(try app.openFileDialog(.{})));
-    try testing.expectEqual(@as(u32, 1), @intFromEnum(try app.openFileDialog(.{})));
+    try testing.expectEqual(@as(u32, std.math.maxInt(u32)), @backingInt(try app.openFileDialog(.{})));
+    try testing.expectEqual(@as(u32, 1), @backingInt(try app.openFileDialog(.{})));
 }
 
 test "a frame that fails still lets its dialog answers go" {
@@ -275,7 +275,7 @@ test "a project's actions are the game's, over the built-in ones, and the player
         \\    { "name": "jump", "bindings": [ { "type": "key", "key": "space" }, { "type": "pad_button", "button": "a" } ] },
         \\    { "name": "ui_accept", "bindings": [ { "type": "key", "key": "j" } ] } ] } }
     });
-    const saves = try std.fs.path.join(testing.allocator, &.{ try files.at(), "saves" });
+    const saves = try std.Io.Dir.path.join(testing.allocator, &.{ try files.at(), "saves" });
     defer testing.allocator.free(saves);
 
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = try files.at(), .user_root = saves });
@@ -283,7 +283,7 @@ test "a project's actions are the game's, over the built-in ones, and the player
     try testing.expectEqual(@as(usize, 2), app.input.actions.get("jump").?.bindings.len);
     try testing.expect(app.input.actions.get("ui_accept").?.bindings[0].eql(.keyOf(.j)));
 
-    app.input.apply(.{ .key = .{ .window = .none, .key = .space, .scancode = @enumFromInt(0), .action = .press, .mods = .{} } });
+    app.input.apply(.{ .key = .{ .window = .none, .key = .space, .scancode = @fromBackingInt(0), .action = .press, .mods = .{} } });
     _ = try app.step();
     try testing.expect(app.actionDown("jump"));
     try testing.expect(app.actionJustPressed("jump"));
@@ -316,7 +316,7 @@ fn keyEvent(key: platform.Key, action: platform.Action) platform.Event {
     return .{ .key = .{
         .window = .none,
         .key = key,
-        .scancode = @enumFromInt(0),
+        .scancode = @fromBackingInt(0),
         .action = action,
         .mods = .{},
     } };
@@ -428,12 +428,12 @@ fn emptySlots() [max_pads]platform.Gamepad {
 
 fn hold(device: *platform.Gamepad, button: platform.GamepadButton, held: bool) void {
     device.connected = true;
-    device.state.buttons[@intFromEnum(button)] = held;
+    device.state.buttons[@backingInt(button)] = held;
 }
 
 fn lean(device: *platform.Gamepad, which: platform.GamepadAxis, value: f32) void {
     device.connected = true;
-    device.state.axes[@intFromEnum(which)] = value;
+    device.state.axes[@backingInt(which)] = value;
 }
 
 test "a controller press is this frame's buttons against the last" {
@@ -683,7 +683,7 @@ test "the first finger's mouse is not heard when a project says so, and the mous
     input.apply(.{ .mouse_button = .{ .window = .none, .button = .left, .action = .release, .mods = .{}, .x = 15, .y = 20 } });
     try testing.expect(input.touchOf(mouse_as_finger).?.released);
     // A mouse is no touch screen.
-    try testing.expect(input.touchscreen == builtin.abi.isAndroid());
+    try testing.expect(input.touchscreen == builtin.target.abi.isAndroid());
 }
 
 /// A frame of the fingers: their events, then the gestures, a sixtieth of a
@@ -873,8 +873,8 @@ test "a locked pointer does not turn anything while the window is in the backgro
 
 test "a dialog's answer is there for the frame it came in, and one given between frames for the next" {
     var input: Input = .{};
-    const early: dialog.Id = @enumFromInt(1);
-    const late: dialog.Id = @enumFromInt(2);
+    const early: dialog.Id = @fromBackingInt(1);
+    const late: dialog.Id = @fromBackingInt(2);
 
     // Arrived with the frame's events: this frame's.
     input.beginFrame();
@@ -895,18 +895,18 @@ test "a dialog's answer is there for the frame it came in, and one given between
 test "a frame's dialog answers past what it holds are dropped, never written past the end" {
     var input: Input = .{};
     input.beginFrame();
-    for (0..answer_capacity + 3) |n| input.answerDialog(.{ .id = @enumFromInt(n + 1), .paths = &.{} });
+    for (0..answer_capacity + 3) |n| input.answerDialog(.{ .id = @fromBackingInt(@intCast(n + 1)), .paths = &.{} });
     try testing.expectEqual(@as(usize, answer_capacity), input.dialogAnswers().len);
-    try testing.expect(input.dialogAnswer(@enumFromInt(answer_capacity)) != null);
-    try testing.expect(input.dialogAnswer(@enumFromInt(answer_capacity + 1)) == null);
+    try testing.expect(input.dialogAnswer(@fromBackingInt(answer_capacity)) != null);
+    try testing.expect(input.dialogAnswer(@fromBackingInt(answer_capacity + 1)) == null);
 }
 
 test "the platform's answer to a dialog is folded in with the rest of the events" {
     if (comptime dialog.available) {
         var input: Input = .{};
         input.beginFrame();
-        input.apply(.{ .file_dialog = .{ .window = .none, .id = @enumFromInt(7), .paths = &.{"/art/hero.png"} } });
-        try testing.expectEqualStrings("/art/hero.png", input.dialogAnswer(@enumFromInt(7)).?[0]);
+        input.apply(.{ .file_dialog = .{ .window = .none, .id = @fromBackingInt(7), .paths = &.{"/art/hero.png"} } });
+        try testing.expectEqualStrings("/art/hero.png", input.dialogAnswer(@fromBackingInt(7)).?[0]);
     } else return error.SkipZigTest;
 }
 
@@ -1165,7 +1165,7 @@ test "what is held is said to be, a key, a button or a stick past its dead zone:
     try testing.expect(!input.anythingHeld());
     input.apply(pressOf(.w));
     try testing.expect(input.anythingHeld());
-    input.down = .initEmpty();
+    input.down = .empty;
     // A stick at rest is not held, however worn; one leaning is.
     input.pads[0].connected = true;
     input.pads[0].axes[0] = 0.1;

@@ -159,7 +159,7 @@ test "a scene keeps a material's numbers, and reads them back" {
 
     const bytes = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(bytes);
-    try testing.expect(std.mem.indexOf(u8, bytes, "\"params\"") != null);
+    try testing.expect(std.mem.find(u8, bytes, "\"params\"") != null);
 
     app.clearWorld();
     _ = try scene.read(app, bytes, .{});
@@ -691,7 +691,7 @@ test "a capture is saved as a PNG the size of the target" {
     try app.run();
 
     var buffer: [128]u8 = undefined;
-    const path = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/shot.png", .{tmp.sub_path});
+    const path = try std.mem.print(&buffer, ".zig-cache/tmp/{s}/shot.png", .{tmp.sub_path});
     try app.saveCapture(path);
 
     var decoded = try image.png.readFile(testing.allocator, testing.io, path, .{});
@@ -761,7 +761,7 @@ test "a repeating texture tiles across a region past its edge" {
     const app = try App.create(testing.allocator, .{ .headless = true, .frames = 1 });
     defer app.destroy();
 
-    const tile = try app.assets.textureFromPixels(2, 2, &(.{255} ** 16), .{ .wrap = .repeat });
+    const tile = try app.assets.textureFromPixels(2, 2, &(@as([16]u8, @splat(255))), .{ .wrap = .repeat });
     _ = try app.world.spawnWith(.{
         components.Transform2D.at(32, 32),
         components.Sprite{ .texture = tile, .region = .repeated(4, 2) },

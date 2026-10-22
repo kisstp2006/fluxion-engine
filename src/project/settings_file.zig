@@ -31,6 +31,7 @@
 //! build has no setting for is passed over with a warning.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -108,10 +109,10 @@ pub fn isSection(comptime name: []const u8) bool {
 
 /// The sections of `T`, in the order its fields are declared: what a file
 /// is written in and an editor lists.
-pub fn sections(comptime T: type) []const std.builtin.Type.StructField {
+pub fn sections(comptime T: type) []const fx_meta.StructField {
     comptime {
-        var out: []const std.builtin.Type.StructField = &.{};
-        for (@typeInfo(T).@"struct".fields) |f| {
+        var out: []const fx_meta.StructField = &.{};
+        for (fx_meta.structFields(@typeInfo(T).@"struct")) |f| {
             if (isSection(f.name)) out = out ++ .{f};
         }
         return out;
@@ -184,7 +185,7 @@ pub fn parse(comptime T: type, comptime kind: Header, gpa: Allocator, text: []co
 }
 
 fn hasField(comptime Section: type, name: []const u8) bool {
-    inline for (@typeInfo(Section).@"struct".fields) |g| {
+    inline for (fx_meta.structFields(@typeInfo(Section).@"struct")) |g| {
         if (std.mem.eql(u8, g.name, name)) return true;
     }
     return false;
@@ -195,7 +196,7 @@ fn hasField(comptime Section: type, name: []const u8) bool {
 fn check(comptime T: type, settings: *const T, diagnostics: ?*json.Diagnostics) ReadError!void {
     inline for (comptime sections(T)) |f| {
         const section = @field(settings.*, f.name);
-        inline for (@typeInfo(f.type).@"struct".fields) |g| {
+        inline for (fx_meta.structFields(@typeInfo(f.type).@"struct")) |g| {
             const value = @field(section, g.name);
             if (comptime attribute(f.type, g.name, attr.Required) != null) {
                 if (isEmpty(value)) return fail(diagnostics, error.MissingField, "\"" ++ f.name ++ "." ++ g.name ++ "\" has to say something, and says nothing", .{});
@@ -285,7 +286,7 @@ pub fn deepEql(a: anytype, b: @TypeOf(a)) bool {
     const T = @TypeOf(a);
     switch (@typeInfo(T)) {
         .@"struct" => |info| {
-            inline for (info.fields) |f| {
+            inline for (fx_meta.structFields(info)) |f| {
                 if (!deepEql(@field(a, f.name), @field(b, f.name))) return false;
             }
             return true;
@@ -360,10 +361,10 @@ test "a settings file says only what differs from the defaults, and keeps what i
     defer testing.allocator.free(text);
     // The header first, then only what was changed, then the rest as it was.
     try testing.expect(std.mem.startsWith(u8, text, "{\n  \"sample\": 3,"));
-    try testing.expect(std.mem.indexOf(u8, text, "\"width\"") == null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"vsync\": false") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"my_game\"") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"colour\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"width\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"vsync\": false") != null);
+    try testing.expect(std.mem.find(u8, text, "\"my_game\"") != null);
+    try testing.expect(std.mem.find(u8, text, "\"colour\"") == null);
 
     // A game's own section, read into its own type.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

@@ -35,7 +35,7 @@ fn buildPackWith(key: ?vfs.Pack.Key, more: []const vfs.Pack.Builder.Item) ![]u8 
     const level = try scene.writeEmpty(gpa, .{});
     defer gpa.free(level);
 
-    const options: vfs.Pack.Builder.Options = if (key) |k| .{ .seal = .{ .key = k, .salt = [_]u8{3} ** 16 } } else .{};
+    const options: vfs.Pack.Builder.Options = if (key) |k| .{ .seal = .{ .key = k, .salt = @as([16]u8, @splat(3)) } } else .{};
     var items: std.ArrayList(vfs.Pack.Builder.Item) = .empty;
     defer items.deinit(gpa);
     try items.appendSlice(gpa, &.{
@@ -50,7 +50,7 @@ fn buildPackWith(key: ?vfs.Pack.Key, more: []const vfs.Pack.Builder.Item) ![]u8 
 }
 
 fn userRoot(tmp: *testing.TmpDir, buffer: []u8) ![]const u8 {
-    return std.fmt.bufPrint(buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    return std.mem.print(buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
 }
 
 test "a game that shipped as a pack reads its project, pictures, scenes and text out of it" {
@@ -97,7 +97,7 @@ test "a game that shipped as a pack reads its project, pictures, scenes and text
 
     // A path that is the system's stays so, though the working directory
     // holds it: a system font is read from the disc, not from the pack.
-    const system_path = try std.fs.path.join(gpa, &.{ app.project.cwd, "some.ttf" });
+    const system_path = try std.Io.Dir.path.join(gpa, &.{ app.project.cwd, "some.ttf" });
     defer gpa.free(system_path);
     const kept = try app.project.canonical(gpa, system_path);
     defer gpa.free(kept);
@@ -115,11 +115,11 @@ test "a sealed pack is the project once it is opened with its key" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
-    const key = [_]u8{0x5C} ** 32;
+    const key = @as([32]u8, @splat(0x5C));
 
     const bytes = try buildPack(key);
     defer gpa.free(bytes);
-    try testing.expect(std.mem.indexOf(u8, bytes, hello_text) == null);
+    try testing.expect(std.mem.find(u8, bytes, hello_text) == null);
     try testing.expectError(error.KeyNeeded, vfs.Pack.fromBytes(gpa, bytes, .{}));
 
     const pack: vfs.Pack = try .fromBytes(gpa, bytes, .{ .key = key });
@@ -147,7 +147,7 @@ test "a script shipped compiled runs from the pack as its text did" {
         \\
     });
     var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const images = blk: {
         const editor = try App.create(gpa, .{ .headless = true, .io = io, .root = root, .user_root = try userRoot(&tmp, &buffer) });
         defer editor.destroy();
@@ -158,7 +158,7 @@ test "a script shipped compiled runs from the pack as its text did" {
         break :blk [2][]u8{ main, shared };
     };
     defer for (images) |held| gpa.free(held);
-    try testing.expect(std.mem.indexOf(u8, images[0], "greeting") != null);
+    try testing.expect(std.mem.find(u8, images[0], "greeting") != null);
 
     const bytes = try buildPackWith(null, &.{
         .{ .path = "main.flux", .bytes = images[0] },

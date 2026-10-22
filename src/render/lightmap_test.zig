@@ -22,7 +22,7 @@ const Folder = struct {
     buffer: [160]u8 = undefined,
 
     fn root(self: *Folder) []const u8 {
-        return std.fmt.bufPrint(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
+        return std.mem.print(&self.buffer, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}) catch unreachable;
     }
 
     fn init(folder: *Folder) !void {
@@ -188,7 +188,7 @@ test "a sun whose shadow is baked: the still walls take it from the lightmap, wh
     const bytes = try lightmaps.write(gpa, made);
     defer gpa.free(bytes);
     var path: [192]u8 = undefined;
-    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = try std.fmt.bufPrint(&path, "{s}/sunlit.lightmap", .{folder.root()}), .data = bytes });
+    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = try std.mem.print(&path, "{s}/sunlit.lightmap", .{folder.root()}), .data = bytes });
     app.world.get(gi, LightmapGI).?.data = try app.loadLightmap("res://sunlit.lightmap");
     app.unloadLightmap(reread);
 

@@ -1904,9 +1904,9 @@ pub const Renderer3D = struct {
             .material = chosen,
             .layers = instance.layers,
             .cast_shadow = instance.cast_shadow,
-            .gi_mode = @intFromEnum(instance.gi_mode),
+            .gi_mode = @backingInt(instance.gi_mode),
             .render_layers = looks.render_layers,
-            .shadows = @intFromEnum(looks.shadows),
+            .shadows = @backingInt(looks.shadows),
             .unshaded = looks.unshaded,
         };
     }
@@ -2396,7 +2396,7 @@ pub const Renderer3D = struct {
                 try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = caster.item });
             }
         }
-        if (std.debug.runtime_safety) std.debug.assert(std.sort.isSorted(ShadowItem, self.shadow_items.items, {}, ShadowItem.before));
+        if (@import("builtin").optimize.runtimeSafety()) std.debug.assert(std.sort.isSorted(ShadowItem, self.shadow_items.items, {}, ShadowItem.before));
         self.shadow_casters = @intCast(self.shadow_items.items.len);
     }
 
@@ -2589,7 +2589,7 @@ pub const Renderer3D = struct {
         }
         for (self.shone.items) |one| {
             if (one.picture.isNone() or self.cookie_tiles[one.tile.*] == one.picture.*) continue;
-            const free = std.mem.indexOfScalar(bool, &used, false) orelse {
+            const free = std.mem.findScalar(bool, &used, false) orelse {
                 // More pictures than tiles: this lamp shines plain, this
                 // decal is left out.
                 one.picture.* = .none;
@@ -2604,7 +2604,7 @@ pub const Renderer3D = struct {
                 other.tile.* = @intCast(free);
             };
         }
-        if (std.mem.indexOfScalar(bool, &drawn, true) == null and !fresh) return;
+        if (std.mem.findScalar(bool, &drawn, true) == null and !fresh) return;
 
         const copy = &self.cookie_copy.?;
         const list = device.begin();

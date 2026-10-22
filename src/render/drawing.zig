@@ -155,7 +155,7 @@ pub const Picture = struct {
 
 /// Every entity's picture: `app.drawings`.
 pub const Drawings = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Picture) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Picture) = .empty,
 
     pub fn deinit(self: *Drawings, gpa: Allocator) void {
         for (self.of_entity.values()) |*picture| picture.deinit(gpa);

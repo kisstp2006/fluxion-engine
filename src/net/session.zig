@@ -358,7 +358,7 @@ pub const Session = struct {
     fn message(self: *Session, gpa: std.mem.Allocator, kind: Wire, after: ?u32, data: []const u8) error{OutOfMemory}![]const u8 {
         self.outgoing.clearRetainingCapacity();
         try self.outgoing.ensureTotalCapacity(gpa, 5 + data.len);
-        self.outgoing.appendAssumeCapacity(@intFromEnum(kind));
+        self.outgoing.appendAssumeCapacity(@backingInt(kind));
         if (after) |n| {
             var bytes: [4]u8 = undefined;
             std.mem.writeInt(u32, &bytes, n, .little);
@@ -369,7 +369,7 @@ pub const Session = struct {
     }
 
     fn isOther(self: *const Session, peer: u32) bool {
-        return std.mem.indexOfScalar(u32, self.others.items, peer) != null;
+        return std.mem.findScalar(u32, self.others.items, peer) != null;
     }
 
     fn slotOf(self: *const Session, peer: u32) ?u16 {
@@ -396,7 +396,7 @@ fn nowOf(io: std.Io) u64 {
 }
 
 fn openSocket(io: std.Io, port: u16, broadcast: bool) Error!fs.transport.Udp {
-    if (builtin.cpu.arch.isWasm()) return error.Unsupported;
+    if (builtin.target.cpu.arch.isWasm()) return error.Unsupported;
     return fs.transport.Udp.open(io, .{ .ip4 = .unspecified(port) }, .{ .broadcast = broadcast }) catch |err| {
         log.warn("no UDP socket on port {d}: {t}", .{ port, err });
         return error.CannotListen;
@@ -470,7 +470,7 @@ pub fn setRendezvous(app: *App, text: []const u8) Error!void {
     // `host:port`: the port after the last colon, where it is one.
     var name = trimmed;
     var port: u16 = 27000;
-    if (std.mem.lastIndexOfScalar(u8, trimmed, ':')) |colon| {
+    if (std.mem.findScalarLast(u8, trimmed, ':')) |colon| {
         if (std.fmt.parseInt(u16, trimmed[colon + 1 ..], 10)) |given| {
             port = given;
             name = trimmed[0..colon];
@@ -812,8 +812,8 @@ fn serverNews(app: *App, now: u64) void {
             const from = s.peers[m.client];
             if (from == 0 or m.data.len == 0) continue;
             switch (m.data[0]) {
-                @intFromEnum(Wire.game) => s.happen(app.gpa, .{ .kind = .message, .peer = from, .channel = m.channel, .data = m.data[1..] }),
-                @intFromEnum(Wire.relay) => {
+                @backingInt(Wire.game) => s.happen(app.gpa, .{ .kind = .message, .peer = from, .channel = m.channel, .data = m.data[1..] }),
+                @backingInt(Wire.relay) => {
                     const to = numberIn(m.data) orelse continue;
                     const data = m.data[5..];
                     if (to == server_peer or to == everyone) s.happen(app.gpa, .{ .kind = .message, .peer = from, .channel = m.channel, .data = data });
@@ -835,7 +835,7 @@ fn serverNews(app: *App, now: u64) void {
 fn tellLeft(app: *App, peer: u32, reason: Reason) void {
     const s = &app.session;
     if (!s.relay) return;
-    const m = s.message(app.gpa, .peer_left, peer, &.{@intFromEnum(reason)}) catch return;
+    const m = s.message(app.gpa, .peer_left, peer, &.{@backingInt(reason)}) catch return;
     s.server.?.broadcast(.reliable, m);
 }
 
@@ -851,30 +851,30 @@ fn clientNews(app: *App, now: u64) void {
         .message => |m| {
             if (m.data.len == 0) continue;
             switch (m.data[0]) {
-                @intFromEnum(Wire.welcome) => if (s.role == .joining) {
+                @backingInt(Wire.welcome) => if (s.role == .joining) {
                     s.own_peer = numberIn(m.data) orelse continue;
                     s.role = .client;
                     s.happen(app.gpa, .{ .kind = .joined, .peer = s.own_peer });
                 },
                 // What came before the number is let go of: unreliable,
                 // it would have come again; nothing reliable comes first.
-                @intFromEnum(Wire.game) => if (s.role == .client) {
+                @backingInt(Wire.game) => if (s.role == .client) {
                     s.happen(app.gpa, .{ .kind = .message, .peer = server_peer, .channel = m.channel, .data = m.data[1..] });
                 },
-                @intFromEnum(Wire.peer_joined) => {
+                @backingInt(Wire.peer_joined) => {
                     const peer = numberIn(m.data) orelse continue;
                     if (s.isOther(peer)) continue;
                     s.others.append(app.gpa, peer) catch continue;
                     s.happen(app.gpa, .{ .kind = .peer_joined, .peer = peer });
                 },
-                @intFromEnum(Wire.peer_left) => {
+                @backingInt(Wire.peer_left) => {
                     const peer = numberIn(m.data) orelse continue;
-                    const at = std.mem.indexOfScalar(u32, s.others.items, peer) orelse continue;
+                    const at = std.mem.findScalar(u32, s.others.items, peer) orelse continue;
                     _ = s.others.swapRemove(at);
                     const reason: Reason = if (m.data.len > 5) std.enums.fromInt(Reason, m.data[5]) orelse .left else .left;
                     s.happen(app.gpa, .{ .kind = .peer_left, .peer = peer, .reason = reason });
                 },
-                @intFromEnum(Wire.relayed) => if (s.role == .client) {
+                @backingInt(Wire.relayed) => if (s.role == .client) {
                     const from = numberIn(m.data) orelse continue;
                     s.happen(app.gpa, .{ .kind = .message, .peer = from, .channel = m.channel, .data = m.data[5..] });
                 },
@@ -1090,7 +1090,7 @@ pub fn hostText(address: Address, buffer: []u8) []const u8 {
             a.format(&all) catch {};
             // `[::1]:27015`: what is between the brackets.
             const text = all.buffered();
-            const close = std.mem.lastIndexOfScalar(u8, text, ']') orelse text.len;
+            const close = std.mem.findScalarLast(u8, text, ']') orelse text.len;
             w.writeAll(text[@min(1, text.len)..close]) catch {};
         },
     }

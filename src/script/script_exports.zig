@@ -26,7 +26,7 @@ const App = @import("../App.zig");
 const Entity = ecs.Entity;
 
 pub const Exports = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, json.Document) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, json.Document) = .empty,
 
     pub fn deinit(self: *Exports, gpa: Allocator) void {
         self.freeAll();

@@ -252,11 +252,11 @@ pub const Skeletons = struct {
     };
 
     fn toId(handle: SkeletonHandle) Inner.Handle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     fn fromId(handle: Inner.Handle) SkeletonHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 
     pub fn deinit(self: *Skeletons, gpa: Allocator) void {
@@ -443,7 +443,7 @@ pub const Pose = struct {
 
 /// Every `Skeleton3D`'s pose, beside the world.
 pub const Poses = struct {
-    of_entity: std.AutoArrayHashMapUnmanaged(Entity, Pose) = .empty,
+    of_entity: std.array_hash_map.Auto(Entity, Pose) = .empty,
 
     pub fn deinit(self: *Poses, gpa: Allocator) void {
         for (self.of_entity.values()) |*pose| pose.deinit(gpa);

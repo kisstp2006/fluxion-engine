@@ -193,7 +193,7 @@ fn headersOf(vm: *flux.Vm, a: Allocator, headers: flux.Value) flux.Vm.Error![]co
         if (entry.key.tag != .string or entry.value.tag != .string) return vm.fail("a header's name and value are text", .{});
         const name = entry.key.as(flux.object.String).bytes();
         const value = entry.value.as(flux.object.String).bytes();
-        if (name.len == 0 or std.mem.indexOfAny(u8, name, ":\r\n") != null or std.mem.indexOfAny(u8, value, "\r\n") != null) {
+        if (name.len == 0 or std.mem.findAny(u8, name, ":\r\n") != null or std.mem.findAny(u8, value, "\r\n") != null) {
             return vm.fail("\"{s}\" is not a header a request can carry", .{name});
         }
         try out.append(a, .{ .name = try a.dupe(u8, name), .value = try a.dupe(u8, value) });
@@ -213,7 +213,7 @@ pub fn finish(scripts: *Scripts, waiting: Waiting, done: *net.Done) flux.Vm.Erro
         defer done.deinit();
         if (response.status < 200 or response.status >= 300) {
             var why: [64]u8 = undefined;
-            return vm.failTask(waiting.task, "HttpStatus", std.fmt.bufPrint(&why, "the server answered {d}", .{response.status}) catch null);
+            return vm.failTask(waiting.task, "HttpStatus", std.mem.print(&why, "the server answered {d}", .{response.status}) catch null);
         }
         return vm.finishTask(waiting.task, .int(@intCast(@min(response.size, std.math.maxInt(i64)))));
     }

@@ -1116,8 +1116,8 @@ fn enginePart(skinned: bool) []const u8 {
     if (!skinned) return engine_part;
     return comptime blk: {
         @setEvalBranchQuota(100_000);
-        const head_at = std.mem.indexOf(u8, engine_part, "attribute vec4 GI : 13;\n").? + "attribute vec4 GI : 13;\n".len;
-        const bend_at = std.mem.indexOf(u8, engine_part, skin_bend_at).? + skin_bend_at.len;
+        const head_at = std.mem.find(u8, engine_part, "attribute vec4 GI : 13;\n").? + "attribute vec4 GI : 13;\n".len;
+        const bend_at = std.mem.find(u8, engine_part, skin_bend_at).? + skin_bend_at.len;
         break :blk engine_part[0..head_at] ++ skin_head ++ engine_part[head_at..bend_at] ++ skin_bend ++ engine_part[bend_at..];
     };
 }
@@ -1220,7 +1220,7 @@ pub const Whole = struct {
     pub fn trespassMessage(self: Whole, gpa: Allocator, text: []const u8) Allocator.Error!?[]u8 {
         const where = self.trespass orelse return null;
         const at = lineAndColumn(text, where.offset);
-        return try std.fmt.allocPrint(gpa, "{d}:{d}: {s}: a 3D shader's fragment stage says what the surface is - ALBEDO, ALPHA and the rest - and the engine lights it", .{ at.line, at.column, where.what });
+        return try gpa.print("{d}:{d}: {s}: a 3D shader's fragment stage says what the surface is - ALBEDO, ALPHA and the rest - and the engine lights it", .{ at.line, at.column, where.what });
     }
 };
 
@@ -1316,7 +1316,7 @@ pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool
 fn lineAndColumn(text: []const u8, offset: u32) struct { line: usize, column: usize } {
     const at = @min(offset, text.len);
     const line = std.mem.count(u8, text[0..at], "\n") + 1;
-    const start = if (std.mem.lastIndexOfScalar(u8, text[0..at], '\n')) |nl| nl + 1 else 0;
+    const start = if (std.mem.findScalarLast(u8, text[0..at], '\n')) |nl| nl + 1 else 0;
     return .{ .line = line, .column = at - start + 1 };
 }
 
@@ -1330,11 +1330,11 @@ pub const Way = struct {
     pub const count = 6;
 
     pub fn index(self: Way) usize {
-        return @as(usize, @intFromEnum(self.cull)) * 2 + @intFromBool(self.blend);
+        return @as(usize, @backingInt(self.cull)) * 2 + @intFromBool(self.blend);
     }
 
     pub fn of(at: usize) Way {
-        return .{ .cull = @enumFromInt(at / 2), .blend = at % 2 == 1 };
+        return .{ .cull = @fromBackingInt(@intCast(at / 2)), .blend = at % 2 == 1 };
     }
 };
 
@@ -1458,7 +1458,7 @@ pub const Compiled = struct {
             self.geometry = .{ .module = made.module, .gpu = made.gpu };
         }
         const held = &self.geometry.?;
-        const pipeline = &held.pipelines[@intFromEnum(cull)];
+        const pipeline = &held.pipelines[@backingInt(cull)];
         if (!pipeline.isNone()) return pipeline.*;
         pipeline.* = makePipeline(device, &held.module, held.gpu, self.skin, .{
             .depth = .{ .test_enabled = true, .write = true, .compare = .less },
@@ -1526,7 +1526,7 @@ pub const Compiled = struct {
     pub fn depthFirstPipelineOf(self: *Compiled, device: *rhi.Device, depth_format: rhi.Format, samples: u32, cull: Material3DData.Cull, solid: bool) !rhi.Pipeline {
         const caster = self.casterFor(solid);
         const row = std.math.log2_int(u32, samples);
-        const held = &caster.depth_first[row][@intFromEnum(cull)];
+        const held = &caster.depth_first[row][@backingInt(cull)];
         if (!held.isNone()) return held.*;
         held.* = makePipeline(device, &caster.module, caster.gpu, self.skin, .{
             .depth = .{ .test_enabled = true, .write = true, .compare = .less },
@@ -1547,7 +1547,7 @@ pub const Compiled = struct {
     /// shadow itself.
     pub fn casterPipelineOf(self: *Compiled, device: *rhi.Device, depth_format: rhi.Format, cull: Material3DData.Cull, solid: bool) !rhi.Pipeline {
         const caster = self.casterFor(solid);
-        const held = &caster.pipelines[@intFromEnum(cull)];
+        const held = &caster.pipelines[@backingInt(cull)];
         if (!held.isNone()) return held.*;
         held.* = makePipeline(device, &caster.module, caster.gpu, self.skin, .{
             .depth = .{ .test_enabled = true, .write = true, .compare = .less, .slope_bias = caster_slope_bias },
@@ -1626,7 +1626,7 @@ fn blockNames(module: *shader.Module) ![]const [:0]const u8 {
     const arena = module.arena.allocator();
     const names = try arena.alloc([:0]const u8, @max(@max(@max(@max(@max(@max(shadows_slot, probes_slot), skin_slot), fog_volumes.slot), decals.slot), reflections_slot), volume_slot) + 1);
     @memset(names, "");
-    for (module.blocks) |block| names[block.slot] = try arena.dupeZ(u8, block.name);
+    for (module.blocks) |block| names[block.slot] = try arena.dupeSentinel(u8, block.name, 0);
     return names;
 }
 
@@ -1707,7 +1707,7 @@ fn compileWith(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []c
         .writes_normal_map = lit.writes_normal_map,
         .caster = .{ .module = caster.module, .gpu = caster.gpu },
         .solid = solid,
-        .reads_time = std.mem.indexOf(u8, text, "TIME") != null,
+        .reads_time = std.mem.find(u8, text, "TIME") != null,
         .skin = skinned,
         .gpa = gpa,
         .text = own_text,
@@ -1848,7 +1848,7 @@ test "a shader's skinned variant is compiled when first asked for, for every bac
     try testing.expectEqual(@as(u32, 2), found);
     try testing.expectEqual(@as(u32, skin_slot), skinned.module.block("Skin").?.slot);
     for ([_][]const u8{ skinned.module.glsl.vertex, skinned.module.glsl_es.vertex, skinned.module.hlsl.vertex }) |source| {
-        try testing.expect(std.mem.indexOf(u8, source, "BONES") != null);
+        try testing.expect(std.mem.find(u8, source, "BONES") != null);
     }
     try testing.expect(skinned.module.spirv.vertex.len > 0);
     try testing.expect(skinned.caster.module.block("Skin") != null);
@@ -1914,7 +1914,7 @@ test "a mistake is at the file's own line, and what is the engine's is said to b
         \\    target = vec4(1.0);
         \\}
     , "target", &problems.writer));
-    try testing.expect(std.mem.indexOf(u8, problems.written(), "2:5: `target` is the engine's") != null);
+    try testing.expect(std.mem.find(u8, problems.written(), "2:5: `target` is the engine's") != null);
 
     problems.clearRetainingCapacity();
     try testing.expectError(error.ShaderFailed, compile(testing.allocator, &device,
@@ -1926,5 +1926,5 @@ test "a mistake is at the file's own line, and what is the engine's is said to b
 
     problems.clearRetainingCapacity();
     try testing.expectError(error.ShaderFailed, compile(testing.allocator, &device, "const float X = 1.0;\n", "empty", &problems.writer));
-    try testing.expect(std.mem.indexOf(u8, problems.written(), "no fragment stage") != null);
+    try testing.expect(std.mem.find(u8, problems.written(), "no fragment stage") != null);
 }

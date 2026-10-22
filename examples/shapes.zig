@@ -69,7 +69,7 @@ fn spawn(app: *App) !void {
         shape.radius = 0.6;
         shape.size = .init(1.1, 1.1, 1.1);
         var name: [16]u8 = undefined;
-        const look = try app.addMaterial(try std.fmt.bufPrint(&name, "shape {d}", .{i}), .{ .albedo_color = made.color, .unshaded = i == 4 });
+        const look = try app.addMaterial(try std.mem.print(&name, "shape {d}", .{i}), .{ .albedo_color = made.color, .unshaded = i == 4 });
         _ = try app.world.spawnWith(.{
             Transform3D{ .position = .init(made.x, 0.3, 0) },
             fx.MeshInstance3D{},
@@ -140,7 +140,7 @@ fn pick(app: *App) !void {
         }
     }
     var words: [64]u8 = undefined;
-    const said = if (nearest) |shape| try std.fmt.bufPrint(&words, "That is a {t}", .{shape}) else "Nothing there";
+    const said = if (nearest) |shape| try std.mem.print(&words, "That is a {t}", .{shape}) else "Nothing there";
     var captions = try fx.ecs.Query(.{Caption}).over(&app.world);
     while (captions.next()) |chunk| for (chunk.entities) |entity| try app.setText(entity, fx.Text2D, "text", said);
 }

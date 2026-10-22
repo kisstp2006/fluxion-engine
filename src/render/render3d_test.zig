@@ -152,7 +152,7 @@ test "the project's 3D scale draws the 3D world smaller than the picture it goes
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const Project = @import("../project/Project.zig");
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Scaled" }, .rendering = .{ .scale_3d = 0.5 } });
     const app = try App.create(testing.allocator, .{ .headless = true, .width = 64, .height = 64, .io = testing.io, .root = root });
@@ -222,7 +222,7 @@ test "with the depth drawn first, every solid surface's depth is drawn before it
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var root_buffer: [128]u8 = undefined;
-    const root = try std.fmt.bufPrint(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const root = try std.mem.print(&root_buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     const Project = @import("../project/Project.zig");
     try Project.writeSettings(testing.allocator, testing.io, root, .{ .application = .{ .name = "Depth" }, .rendering = .{ .depth_prepass = true } });
     const app = try App.create(testing.allocator, .{ .headless = true, .width = 64, .height = 64, .io = testing.io, .root = root });
@@ -575,7 +575,7 @@ test "a surface's pictures are given a chain of levels, a few frames after the o
     defer files.tmp.cleanup();
     var path: [192]u8 = undefined;
     var pixels: [8 * 8 * 4]u8 = @splat(200);
-    try image.png.writeFile(testing.allocator, testing.io, try std.fmt.bufPrint(&path, "{s}/art/brick.png", .{try files.at()}), .{ .width = 8, .height = 8, .pixels = &pixels, .row_pitch = 8 * 4 }, .{});
+    try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&path, "{s}/art/brick.png", .{try files.at()}), .{ .width = 8, .height = 8, .pixels = &pixels, .row_pitch = 8 * 4 }, .{});
     const app = try files.app();
     defer app.destroy();
 

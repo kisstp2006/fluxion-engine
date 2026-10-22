@@ -340,11 +340,11 @@ pub const SpriteFrames = struct {
 const Table = id.handle.Table(SpriteFrames);
 
 fn toId(handle: SpriteFramesHandle) Table.Handle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 fn fromId(handle: Table.Handle) SpriteFramesHandle {
-    return @bitCast(handle);
+    return .{ .index = handle.index, .generation = handle.generation };
 }
 
 // -------------------------------------------------------------------------
@@ -491,7 +491,7 @@ pub const AllFrames = struct {
     pub fn addNew(self: *AllFrames, app: *App) !SpriteFramesHandle {
         const gpa = app.gpa;
         self.made += 1;
-        const source = try std.fmt.allocPrint(gpa, "(new sprite frames {d})", .{self.made});
+        const source = try gpa.print("(new sprite frames {d})", .{self.made});
         errdefer gpa.free(source);
         var made: SpriteFrames = .{ .source = source, .on_disc = false };
         errdefer made.deinitContent(gpa);

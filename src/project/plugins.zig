@@ -124,7 +124,7 @@ pub const Plugin = struct {
 
     /// A path of its manifest's, inside its folder: `res://addons/<id>/<relative>`.
     pub fn path(p: *const Plugin, gpa: Allocator, relative: []const u8) Allocator.Error![]u8 {
-        return std.fmt.allocPrint(gpa, "{s}/{s}", .{ p.root, std.mem.trimStart(u8, relative, "/") });
+        return gpa.print("{s}/{s}", .{ p.root, std.mem.trimStart(u8, relative, "/") });
     }
 
     /// What it is called: its manifest's name, or its folder's.
@@ -166,8 +166,8 @@ pub fn discover(app: *App, gpa: Allocator) Allocator.Error!Found {
     for (listing.names) |name| {
         if (!std.mem.endsWith(u8, name, "/")) continue;
         const id = try a.dupe(u8, name[0 .. name.len - 1]);
-        const root = try std.fmt.allocPrint(a, "{s}/{s}", .{ folder, id });
-        const manifest_path = try std.fmt.allocPrint(a, "{s}/{s}", .{ root, manifest_name });
+        const root = try a.print("{s}/{s}", .{ folder, id });
+        const manifest_path = try a.print("{s}/{s}", .{ root, manifest_name });
         const text = app.readText(a, manifest_path) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             // A folder with no manifest is no plugin.
@@ -350,7 +350,7 @@ pub fn ships(found: *const Found, enabled: []const []const u8, path: []const u8)
     const prefix = folder ++ "/";
     if (!std.mem.startsWith(u8, path, prefix)) return true;
     const rest = path[prefix.len..];
-    const cut = std.mem.indexOfScalar(u8, rest, '/') orelse return true;
+    const cut = std.mem.findScalar(u8, rest, '/') orelse return true;
     const id = rest[0..cut];
     const inside = rest[cut + 1 ..];
     const plugin = found.named(id) orelse return true;
@@ -471,9 +471,9 @@ test "a manifest written says its header and what is not a default, and reads ba
         .settings = .{ .section = "game_jolt", .script = "settings.flux" },
     };
     const text = try write(a, manifest);
-    try testing.expect(std.mem.indexOf(u8, text, "\"fluxion_plugin\": 1") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"icon\"") == null);
-    try testing.expect(std.mem.indexOf(u8, text, "\"requires\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"fluxion_plugin\": 1") != null);
+    try testing.expect(std.mem.find(u8, text, "\"icon\"") == null);
+    try testing.expect(std.mem.find(u8, text, "\"requires\"") == null);
     const back = try read(a, text);
     try testing.expectEqualStrings("Game Jolt API", back.name);
     try testing.expectEqualStrings("game_jolt.flux", back.autoload[0].path);

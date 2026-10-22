@@ -75,7 +75,7 @@ pub fn build(b: *std.Build) void {
     // build is found where the change is made.
     if (!web) {
         const browser = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
-        test_step.dependOn(&runtime(b, engine(b, browser, .ReleaseSmall, false, rhi_source), browser, .ReleaseSmall, null, false).step);
+        test_step.dependOn(&runtime(b, engine(b, browser, .small, false, rhi_source), browser, .small, null, false).step);
     }
 
     // What a page needs around the runtime's module, a folder the export
@@ -106,7 +106,7 @@ pub fn build(b: *std.Build) void {
     };
     for (noticed) |entry| _ = notices.addCopyFile(entry[1].path("LICENSE"), b.fmt("{s}.txt", .{entry[0]}));
     _ = notices.addCopyFile(audio.namedLazyPath("stb_vorbis.txt"), "stb_vorbis.txt");
-    _ = notices.addCopyFile(.{ .cwd_relative = zigLicense(b) }, "zig-standard-library.txt");
+    _ = notices.addCopyFile(zigLicense(b), "zig-standard-library.txt");
     b.addNamedLazyPath("notices", notices.getDirectory());
 
     // zig build docs -> zig-out/docs
@@ -198,7 +198,7 @@ pub fn build(b: *std.Build) void {
 
         const run = b.addRunArtifact(exe);
         run.step.dependOn(b.getInstallStep());
-        if (b.args) |args| run.addArgs(args);
+        run.addPassthruArgs();
         b.step(example.step, example.about).dependOn(&run.step);
     };
 
@@ -216,8 +216,8 @@ pub fn build(b: *std.Build) void {
             .root_module = b.createModule(.{
                 .root_source_file = b.path("tools/compare_pictures.zig"),
                 .target = host,
-                .optimize = .ReleaseSafe,
-                .imports = &.{.{ .name = "fluxion_image", .module = b.dependency("fluxion_image", .{ .target = host, .optimize = .ReleaseSafe }).module("fluxion_image") }},
+                .optimize = .safe,
+                .imports = &.{.{ .name = "fluxion_image", .module = b.dependency("fluxion_image", .{ .target = host, .optimize = .safe }).module("fluxion_image") }},
             }),
         });
         const compare_tests = b.addTest(.{ .root_module = compare.root_module });
@@ -231,11 +231,11 @@ pub fn build(b: *std.Build) void {
             draw.has_side_effects = true;
             draw.setEnvironmentVariable("FLUXION_SHADOW_LIGHT", light);
             draw.addArgs(&.{ "--backend", backend, "--width", "640", "--height", "360", "--frames", "120", "--capture" });
-            const drawn = draw.addOutputFileArg(b.fmt("{s}-{s}.png", .{ light, backend }));
+            const drawn = draw.addOutputFileArg2(b.fmt("{s}-{s}.png", .{ light, backend }), .{});
             const check = b.addRunArtifact(compare);
             check.has_side_effects = true;
-            check.addArg(b.pathFromRoot(b.fmt("tests/visual/shadows-{s}.png", .{light})));
-            check.addFileArg(drawn);
+            check.addArg(b.root.joinString(b.allocator, b.fmt("tests/visual/shadows-{s}.png", .{light})) catch @panic("out of memory"));
+            check.addFileArg2(drawn, .{});
             check.addArg(b.fmt("shadows, {s} light, {s}", .{ light, backend }));
             if (update) check.addArg("--update");
             visual_step.dependOn(&check.step);
@@ -246,7 +246,7 @@ pub fn build(b: *std.Build) void {
 /// The engine's module for `target`, and the packages it is made of. The
 /// build's own target's is the one a dependant imports (`exported`); another
 /// is for a check - the browser's, built by the tests.
-fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, exported: bool, rhi_source: ?[]const u8) Engine {
+fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, exported: bool, rhi_source: ?[]const u8) Engine {
     // A browser runs the program on the page's one thread: built without
     // threads, it has no atomics to ask for (wasm32 without them has none).
     const single_threaded: ?bool = if (target.result.cpu.arch.isWasm()) true else null;
@@ -258,7 +258,8 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     // several build modules owning the same file. Keep the pinned imports
     // and one Device type shared by the renderers below.
     if (rhi_source) |source| {
-        rhi.module("fluxion_rhi").root_source_file = .{ .cwd_relative = b.pathFromRoot(b.pathJoin(&.{ source, "src/root.zig" })) };
+        const root = b.pathJoin(&.{ source, "src/root.zig" });
+        rhi.module("fluxion_rhi").root_source_file = if (std.Io.Dir.path.isAbsolute(root)) b.graph.cwdRelativePath(root) else b.path(root);
     }
     const platform = b.dependency("fluxion_platform", .{ .target = target, .optimize = optimize });
     const image = b.dependency("fluxion_image", .{ .target = target, .optimize = optimize });
@@ -321,7 +322,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const lightmapper = b.createModule(.{
         .root_source_file = b.path("src/bake/lightmapper.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
         .single_threaded = single_threaded,
     });
 
@@ -330,7 +331,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const navmesh = b.createModule(.{
         .root_source_file = b.path("src/navmesh/root.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
         .single_threaded = single_threaded,
     });
 
@@ -339,7 +340,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const csg = b.createModule(.{
         .root_source_file = b.path("src/csg/root.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
         .single_threaded = single_threaded,
     });
 
@@ -347,7 +348,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const simplify = b.createModule(.{
         .root_source_file = b.path("src/simplify/root.zig"),
         .target = target,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
         .single_threaded = single_threaded,
     });
 
@@ -401,7 +402,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
         }),
     });
     const write_docs = b.addRunArtifact(member_docs);
-    const docs_zig = write_docs.addOutputFileArg("member_docs.zig");
+    const docs_zig = write_docs.addOutputFileArg2("member_docs.zig", .{});
     addSources(b, write_docs);
     mod.addAnonymousImport("member_docs", .{ .root_source_file = docs_zig });
 
@@ -460,7 +461,7 @@ const Engine = struct {
 /// opens a window and no console; the export can still turn a game's into
 /// one with a console. With `server`, `fluxion-server`: a dedicated server's
 /// build - no window, no sound, its console the terminal - always with one.
-fn runtime(b: *std.Build, e: Engine, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, ndk: ?[]const u8, server: bool) *std.Build.Step.Compile {
+fn runtime(b: *std.Build, e: Engine, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, ndk: ?[]const u8, server: bool) *std.Build.Step.Compile {
     const built = b.addOptions();
     built.addOption(bool, "server", server);
     const runtime_mod = b.createModule(.{
@@ -471,7 +472,7 @@ fn runtime(b: *std.Build, e: Engine, target: std.Build.ResolvedTarget, optimize:
         // A game as it ships carries no debug information: a debug build
         // is the one to find a fault with.
         // `-Dstrip=false` keeps it, for a profiler to name what is slow.
-        .strip = stripOption(b) orelse (optimize == .ReleaseFast or optimize == .ReleaseSmall),
+        .strip = stripOption(b) orelse (optimize == .fast or optimize == .small),
         .imports = &.{
             .{ .name = "fluxion_engine", .module = e.mod },
             .{ .name = "runtime_options", .module = built.createModule() },
@@ -485,7 +486,7 @@ fn runtime(b: *std.Build, e: Engine, target: std.Build.ResolvedTarget, optimize:
     else
         b.addExecutable(.{ .name = "fluxion-runtime", .root_module = runtime_mod });
     if (android) useAndroidNdk(b, program, ndk);
-    if (target.result.os.tag == .windows and optimize != .Debug and !server) program.subsystem = .windows;
+    if (target.result.os.tag == .windows and optimize != .debug and !server) program.subsystem = .windows;
     if (target.result.cpu.arch.isWasm()) {
         // A page's module, for wasm32-wasi: no `main` - the page calls
         // `init`, `frame` and `deinit` - its exports kept, and a reactor,
@@ -511,22 +512,25 @@ fn androidVersioned(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.R
 }
 
 /// Zig's own licence, for the standard library built into the runtime:
-/// beside the `lib` folder in Zig's own download, and where a system's
-/// package of Zig keeps its licences.
-fn zigLicense(b: *std.Build) []const u8 {
-    const lib = b.graph.zig_lib_directory.path orelse ".";
+/// beside the `zig` executable in Zig's own download, and where a system's
+/// package of Zig keeps its licences. Every place looked at is a dependency
+/// of the build's kept configuration, so a licence that comes or goes is seen.
+fn zigLicense(b: *std.Build) std.Build.LazyPath {
+    const bin = std.Io.Dir.path.dirname(b.graph.zig_exe) orelse ".";
     const places = [_][]const u8{
-        b.pathJoin(&.{ lib, "..", "LICENSE" }),
-        b.pathJoin(&.{ lib, "..", "..", "share", "licenses", "zig", "LICENSE" }),
-        b.pathJoin(&.{ lib, "..", "..", "share", "doc", "zig", "LICENSE" }),
+        b.pathJoin(&.{ bin, "LICENSE" }),
+        b.pathJoin(&.{ bin, "..", "share", "licenses", "zig", "LICENSE" }),
+        b.pathJoin(&.{ bin, "..", "share", "doc", "zig", "LICENSE" }),
         "/usr/share/licenses/zig/LICENSE",
         "/usr/share/doc/zig/LICENSE",
     };
     for (places) |place| {
+        const file = b.graph.cwdRelativePath(place);
+        b.dependOnFileMetadata(file);
         std.Io.Dir.cwd().access(b.graph.io, place, .{}) catch continue;
-        return place;
+        return file;
     }
-    return places[0];
+    return b.graph.cwdRelativePath(places[0]);
 }
 
 /// Build `library` against the Android NDK's C library and system
@@ -569,7 +573,7 @@ fn useAndroidNdk(b: *std.Build, library: *std.Build.Step.Compile, asked: ?[]cons
     // them: none may be laid on a smaller step.
     library.link_z_max_page_size = 16 << 10;
     library.link_z_common_page_size = 16 << 10;
-    library.root_module.addLibraryPath(.{ .cwd_relative = libraries });
+    library.root_module.addLibraryPath(b.graph.cwdRelativePath(libraries));
     library.root_module.linkSystemLibrary("log", .{});
     // LLVM and LLD, for a debug build too: Zig's own x86_64 code generator
     // and linker, which one would take, lay the segments on 4 KB and out of
@@ -615,7 +619,7 @@ pub fn newestVersion(b: *std.Build, folder: []const u8, prefix: []const u8) ?[]c
         if (entry.kind != .directory or !std.mem.startsWith(u8, entry.name, prefix)) continue;
         const version = looseVersion(entry.name[prefix.len..]) orelse continue;
         if (newest != null and version.order(newest_version) != .gt) continue;
-        newest = b.dupe(entry.name);
+        newest = b.graph.dupeString(entry.name);
         newest_version = version;
     }
     return newest;
@@ -633,17 +637,25 @@ fn looseVersion(text: []const u8) ?std.SemanticVersion {
 }
 
 /// Every source file of the engine but its tests, as the arguments of `run`.
+/// The build keeps its configuration from one run to the next, so every
+/// folder walked is a dependency of it: a file added or taken away in any of
+/// them makes the list again.
 fn addSources(b: *std.Build, run: *std.Build.Step.Run) void {
     const io = b.graph.io;
-    var dir = b.build_root.handle.openDir(io, "src", .{ .iterate = true }) catch |err| std.debug.panic("src: {t}", .{err});
+    var dir = b.root.openDir(io, "src", .{ .iterate = true }) catch |err| std.debug.panic("src: {t}", .{err});
     defer dir.close(io);
+    b.dependOnDirectoryContents(b.path("src"));
     var walker = dir.walk(b.allocator) catch @panic("out of memory");
     defer walker.deinit();
     while (walker.next(io) catch |err| std.debug.panic("src: {t}", .{err})) |entry| {
-        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig") or std.mem.endsWith(u8, entry.path, "_test.zig")) continue;
-        const path = b.dupe(entry.path);
+        const path = b.allocator.dupe(u8, entry.path) catch @panic("out of memory");
         std.mem.replaceScalar(u8, path, '\\', '/');
-        run.addFileArg(b.path(b.fmt("src/{s}", .{path})));
+        if (entry.kind == .directory) {
+            b.dependOnDirectoryContents(b.path(b.fmt("src/{s}", .{path})));
+            continue;
+        }
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig") or std.mem.endsWith(u8, entry.path, "_test.zig")) continue;
+        run.addFileArg2(b.path(b.fmt("src/{s}", .{path})), .{});
     }
 }
 
@@ -655,7 +667,7 @@ fn stripOption(b: *std.Build) ?bool {
     };
     if (!Memo.asked) {
         Memo.asked = true;
-        Memo.value = b.option(bool, "strip", "Leave the runtime's debug information out (default: in ReleaseFast and ReleaseSmall)");
+        Memo.value = b.option(bool, "strip", "Leave the runtime's debug information out (default: in fast and small builds)");
     }
     return Memo.value;
 }

@@ -60,7 +60,7 @@ test "a file thrown away goes to the trash with its UUID, which names nothing af
     }
     // A trash of the test's own: the person's is not the test's to fill.
     var trash_buffer: [160]u8 = undefined;
-    app.trash = try std.fmt.bufPrint(&trash_buffer, "{s}/Trash", .{try files.at()});
+    app.trash = try std.mem.print(&trash_buffer, "{s}/Trash", .{try files.at()});
     const uid = try app.project.ensureUid("res://art/hero.png");
 
     try app.moveToTrash("res://art/hero.png");
@@ -105,7 +105,7 @@ test "a game's files are read, written whole, listed and taken out, under user:/
     defer files.tmp.cleanup();
     const app = try files.app();
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ try files.at(), "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ try files.at(), "saves" });
 
     try testing.expect(!app.fileExists("user://slots/one.json"));
     try testing.expectError(error.FileNotFound, app.readText(testing.allocator, "user://slots/one.json"));
@@ -144,7 +144,7 @@ test "a config file keeps a game's settings in user://, and is empty until there
     defer files.tmp.cleanup();
     const app = try files.app();
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ try files.at(), "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ try files.at(), "saves" });
 
     var config = try ConfigFile.load(app, "user://settings.cfg");
     defer config.deinit();
@@ -162,7 +162,7 @@ test "a file is added to, told of, hashed, and kept compressed or sealed" {
     defer files.tmp.cleanup();
     const app = try files.app();
     defer app.destroy();
-    app.project.user_root = try std.fs.path.join(testing.allocator, &.{ try files.at(), "saves" });
+    app.project.user_root = try std.Io.Dir.path.join(testing.allocator, &.{ try files.at(), "saves" });
     app.secret_cost = .cheapest;
 
     try app.appendText("user://logs/run.txt", "one\n");
@@ -185,7 +185,7 @@ test "a file is added to, told of, hashed, and kept compressed or sealed" {
     std.crypto.hash.sha2.Sha256.hash("one\ntwo\n", &expected, .{});
     try testing.expectEqualSlices(u8, &expected, &(try app.fileSha256("user://logs/run.txt")));
 
-    const big = "a line of a save\n" ** 300;
+    const big = helpers.repeated("a line of a save\n", 300);
     try app.writeCompressed("user://big.gz", big);
     try testing.expect((try app.fileInfo("user://big.gz")).size < big.len / 10);
     const unpacked = try app.readCompressed(testing.allocator, "user://big.gz");
@@ -196,7 +196,7 @@ test "a file is added to, told of, hashed, and kept compressed or sealed" {
     try app.writeSecret("user://progress.sav", "{\"gold\": 9}", "a password");
     const on_disc = try app.readText(testing.allocator, "user://progress.sav");
     defer testing.allocator.free(on_disc);
-    try testing.expect(std.mem.indexOf(u8, on_disc, "gold") == null);
+    try testing.expect(std.mem.find(u8, on_disc, "gold") == null);
     const opened = try app.readSecret(testing.allocator, "user://progress.sav", "a password");
     defer testing.allocator.free(opened);
     try testing.expectEqualStrings("{\"gold\": 9}", opened);
@@ -233,5 +233,5 @@ test "user:// is the folder the project names, a step or more, each a name any s
         error.NoUserFolder => return error.SkipZigTest,
         else => return err,
     };
-    try testing.expect(std.mem.endsWith(u8, where, "Tiny Studio" ++ std.fs.path.sep_str ++ "Night_ Two"));
+    try testing.expect(std.mem.endsWith(u8, where, "Tiny Studio" ++ std.Io.Dir.path.sep_str ++ "Night_ Two"));
 }

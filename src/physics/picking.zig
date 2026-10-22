@@ -50,18 +50,18 @@ const Hit = struct {
 };
 
 /// The objects the pointer is over, as of the last pass.
-over: std.AutoArrayHashMapUnmanaged(Entity, void) = .empty,
+over: std.array_hash_map.Auto(Entity, void) = .empty,
 /// The colliders it is over, each with the object it belongs to.
-over_shapes: std.AutoArrayHashMapUnmanaged(Entity, Entity) = .empty,
+over_shapes: std.array_hash_map.Auto(Entity, Entity) = .empty,
 /// What one pass found, sorted; kept to be used again rather than grown
 /// every frame.
 hits: std.ArrayList(Hit) = .empty,
 /// What that pass is over, filled as the hits are walked.
-found: std.AutoArrayHashMapUnmanaged(Entity, void) = .empty,
-found_shapes: std.AutoArrayHashMapUnmanaged(Entity, Entity) = .empty,
+found: std.array_hash_map.Auto(Entity, void) = .empty,
+found_shapes: std.array_hash_map.Auto(Entity, Entity) = .empty,
 /// The objects mouse buttons went down on and are not up yet, with which:
 /// they hear each come up, wherever it does.
-holding: std.AutoArrayHashMapUnmanaged(Entity, ButtonMask) = .empty,
+holding: std.array_hash_map.Auto(Entity, ButtonMask) = .empty,
 /// Set by `App.setInputAsHandled` while an `input_event` is heard: the
 /// objects under the one that took it do not hear it.
 taken: bool = false,

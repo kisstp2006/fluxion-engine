@@ -245,14 +245,14 @@ pub const Progress = struct {
 
 /// How a bake is followed and stopped from another thread.
 pub const Control = struct {
-    stage: std.atomic.Value(u8) = .init(@intFromEnum(Stage.preparing)),
+    stage: std.atomic.Value(u8) = .init(@backingInt(Stage.preparing)),
     done: std.atomic.Value(u64) = .init(0),
     total: std.atomic.Value(u64) = .init(0),
     cancelled: std.atomic.Value(bool) = .init(false),
 
     pub fn progress(self: *const Control) Progress {
         return .{
-            .stage = @enumFromInt(self.stage.load(.acquire)),
+            .stage = @fromBackingInt(self.stage.load(.acquire)),
             .done = self.done.load(.acquire),
             .total = self.total.load(.acquire),
         };
@@ -261,7 +261,7 @@ pub const Control = struct {
     fn begin(self: *Control, stage: Stage, total: u64) void {
         self.done.store(0, .release);
         self.total.store(total, .release);
-        self.stage.store(@intFromEnum(stage), .release);
+        self.stage.store(@backingInt(stage), .release);
     }
 };
 
@@ -291,7 +291,7 @@ pub const Bake = struct {
 
     fn run(self: *Bake) void {
         self.outcome = bake(self.gpa, self.scene, self.settings, &self.control);
-        self.control.stage.store(@intFromEnum(Stage.done), .release);
+        self.control.stage.store(@backingInt(Stage.done), .release);
         self.finished.store(true, .release);
     }
 
@@ -886,11 +886,7 @@ const Atlas = struct {
             }
             const removed = k - best_at;
             const tail = skyline[k..count];
-            if (added > removed) {
-                std.mem.copyBackwards(Span, skyline[best_at + added ..][0..tail.len], tail);
-            } else if (added < removed) {
-                std.mem.copyForwards(Span, skyline[best_at + added ..][0..tail.len], tail);
-            }
+            if (added != removed) @memmove(skyline[best_at + added ..][0..tail.len], tail);
             @memcpy(skyline[best_at..][0..added], made[0..added]);
             count = count + added - removed;
         }

@@ -158,7 +158,7 @@ pub const Light = struct {
 /// `agents/models/ctm_sas/ctm_sas.vmdl_c` - is still one entity, and the
 /// tracks of the bones under it still find them.
 fn pathSafe(a: Allocator, name: []const u8) Allocator.Error![]const u8 {
-    if (std.mem.indexOfScalar(u8, name, '/') == null) return name;
+    if (std.mem.findScalar(u8, name, '/') == null) return name;
     const out = try a.dupe(u8, name);
     std.mem.replaceScalar(u8, out, '/', '_');
     return out;
@@ -229,7 +229,7 @@ pub const Model = struct {
     skins: []Skin = &.{},
     animations: []Animation = &.{},
     /// What was left out, in words: one line each.
-    notes: std.ArrayListUnmanaged([]const u8) = .empty,
+    notes: std.ArrayList([]const u8) = .empty,
     /// Kept for `buildMesh`: the document and its buffers.
     doc: Doc = .{},
     buffers: [][]const u8 = &.{},
@@ -259,7 +259,7 @@ pub const Model = struct {
     }
 
     fn note(self: *Model, comptime fmt: []const u8, args: anytype) Allocator.Error!void {
-        try self.notes.append(self.arena.allocator(), try std.fmt.allocPrint(self.arena.allocator(), fmt, args));
+        try self.notes.append(self.arena.allocator(), try self.arena.allocator().print(fmt, args));
     }
 
     /// The triangles of every mesh, built.
@@ -533,7 +533,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
     // The pictures, as stored.
     model.images = try a.alloc(Image, doc.images.len);
     for (doc.images, model.images, 0..) |given, *out, at| {
-        out.* = .{ .name = if (given.name.len > 0) given.name else try std.fmt.allocPrint(a, "Image {d}", .{at}) };
+        out.* = .{ .name = if (given.name.len > 0) given.name else try a.print("Image {d}", .{at}) };
         if (given.bufferView) |view| {
             out.bytes = try viewBytes(&model, view);
         } else if (given.uri) |uri| {
@@ -548,7 +548,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
     // The materials, their pictures by index.
     model.materials = try a.alloc(Material, doc.materials.len);
     for (doc.materials, model.materials, 0..) |given, *out, at| {
-        out.* = .{ .name = if (given.name.len > 0) given.name else try std.fmt.allocPrint(a, "Material {d}", .{at}), .look = try materialOf(&model, given) };
+        out.* = .{ .name = if (given.name.len > 0) given.name else try a.print("Material {d}", .{at}), .look = try materialOf(&model, given) };
         if (given.pbrMetallicRoughness.baseColorTexture) |info| out.albedo = textureRef(&model, info);
         if (given.emissiveTexture) |info| out.emission = textureRef(&model, info);
         if (given.pbrMetallicRoughness.metallicRoughnessTexture) |info| out.metallic_roughness = textureRef(&model, info);
@@ -558,7 +558,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
 
     model.meshes = try a.alloc(MeshData, doc.meshes.len);
     for (doc.meshes, model.meshes, 0..) |given, *out, at| {
-        out.* = .{ .name = if (given.name.len > 0) given.name else try std.fmt.allocPrint(a, "Mesh {d}", .{at}) };
+        out.* = .{ .name = if (given.name.len > 0) given.name else try a.print("Mesh {d}", .{at}) };
     }
 
     model.cameras = try a.alloc(Camera, doc.cameras.len);
@@ -589,7 +589,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
         if (given.mesh) |held| if (held >= doc.meshes.len) return error.BadModel;
         if (given.camera) |held| if (held >= doc.cameras.len) return error.BadModel;
         out.* = .{
-            .name = if (given.name.len > 0) try pathSafe(a, given.name) else try std.fmt.allocPrint(a, "Node {d}", .{at}),
+            .name = if (given.name.len > 0) try pathSafe(a, given.name) else try a.print("Node {d}", .{at}),
             .transform = transformOf(given),
             .mesh = given.mesh,
             .skin = if (given.skin) |held| if (held < doc.skins.len) held else null else null,
@@ -618,7 +618,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
         for (doc.nodes) |node| for (node.children) |child| {
             held[child] = true;
         };
-        var roots: std.ArrayListUnmanaged(u32) = .empty;
+        var roots: std.ArrayList(u32) = .empty;
         for (held, 0..) |is_child, at| if (!is_child) try roots.append(a, @intCast(at));
         model.roots = roots.items;
     }
@@ -633,7 +633,7 @@ fn readSkins(model: *Model) Error!void {
     model.skins = try a.alloc(Skin, doc.skins.len);
     for (doc.skins, model.skins, 0..) |given, *out, at| {
         for (given.joints) |joint| if (joint >= doc.nodes.len) return error.BadModel;
-        const name = if (given.name.len > 0) given.name else try std.fmt.allocPrint(a, "Skin {d}", .{at});
+        const name = if (given.name.len > 0) given.name else try a.print("Skin {d}", .{at});
         if (given.joints.len > mesh.max_bones) {
             try model.note("the skin {s} has {d} bones, more than {d}: its meshes are drawn as they were made", .{ name, given.joints.len, mesh.max_bones });
             out.* = .{ .name = name, .joints = &.{}, .inverse_binds = &.{} };
@@ -660,10 +660,10 @@ fn readSkins(model: *Model) Error!void {
 fn readAnimations(model: *Model) Error!void {
     const doc = model.doc;
     const a = model.arena.allocator();
-    var animations: std.ArrayListUnmanaged(Animation) = .empty;
+    var animations: std.ArrayList(Animation) = .empty;
     var weights_noted = false;
     for (doc.animations, 0..) |given, at| {
-        var channels: std.ArrayListUnmanaged(Channel) = .empty;
+        var channels: std.ArrayList(Channel) = .empty;
         var length: f32 = 0;
         for (given.channels) |channel| {
             const node = channel.target.node orelse continue;
@@ -700,7 +700,7 @@ fn readAnimations(model: *Model) Error!void {
             if (times.len > 0) length = @max(length, times[times.len - 1]);
             try channels.append(a, .{ .node = node, .path = path, .interpolation = interpolation, .times = times, .values = values });
         }
-        const name = if (given.name.len > 0) given.name else try std.fmt.allocPrint(a, "Animation {d}", .{at});
+        const name = if (given.name.len > 0) given.name else try a.print("Animation {d}", .{at});
         try animations.append(a, .{ .name = name, .channels = channels.items, .length = length });
     }
     model.animations = animations.items;
@@ -775,7 +775,7 @@ fn viewBytes(model: *const Model, at: u32) Error![]const u8 {
 /// A data URI's bytes, or the file it names beside the model's.
 fn fromUri(a: Allocator, uri: []const u8, fetch: ?Fetch) ![]const u8 {
     if (std.mem.startsWith(u8, uri, "data:")) {
-        const comma = std.mem.indexOfScalar(u8, uri, ',') orelse return error.BadModel;
+        const comma = std.mem.findScalar(u8, uri, ',') orelse return error.BadModel;
         if (!std.mem.endsWith(u8, uri[0..comma], ";base64")) return error.BadModel;
         const coded = uri[comma + 1 ..];
         const decoder = std.base64.standard.Decoder;
@@ -791,8 +791,8 @@ fn fromUri(a: Allocator, uri: []const u8, fetch: ?Fetch) ![]const u8 {
 
 /// `%20` and the like, as a URI spells them, made what they are.
 fn percentDecoded(a: Allocator, uri: []const u8) Allocator.Error![]const u8 {
-    if (std.mem.indexOfScalar(u8, uri, '%') == null) return uri;
-    var out: std.ArrayListUnmanaged(u8) = .empty;
+    if (std.mem.findScalar(u8, uri, '%') == null) return uri;
+    var out: std.ArrayList(u8) = .empty;
     var at: usize = 0;
     while (at < uri.len) : (at += 1) {
         if (uri[at] == '%' and at + 2 < uri.len) {
@@ -915,20 +915,20 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     if (held.built) return;
     const gpa = model.gpa;
     const given = model.doc.meshes[at];
-    var vertices: std.ArrayListUnmanaged(mesh.Vertex) = .empty;
+    var vertices: std.ArrayList(mesh.Vertex) = .empty;
     defer vertices.deinit(gpa);
-    var indices: std.ArrayListUnmanaged(u32) = .empty;
+    var indices: std.ArrayList(u32) = .empty;
     defer indices.deinit(gpa);
-    var surfaces: std.ArrayListUnmanaged(mesh.Surface) = .empty;
+    var surfaces: std.ArrayList(mesh.Surface) = .empty;
     defer surfaces.deinit(gpa);
-    var materials: std.ArrayListUnmanaged(?u32) = .empty;
+    var materials: std.ArrayList(?u32) = .empty;
     defer materials.deinit(gpa);
     // Whether every part brings its lightmap UVs: one that does not leaves
     // the rest's on top of its own.
     var all_second = true;
     // Bent by a skin where any part names its bones: each vertex's bones
     // beside it, on the first bone where a part names none.
-    var skin: std.ArrayListUnmanaged(mesh.SkinVertex) = .empty;
+    var skin: std.ArrayList(mesh.SkinVertex) = .empty;
     defer skin.deinit(gpa);
     const skinned = for (given.primitives) |primitive| {
         if (primitive.attributes.JOINTS_0 != null and primitive.attributes.WEIGHTS_0 != null) break true;
@@ -996,7 +996,7 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         }
 
         // The corners, as triangles.
-        var corners: std.ArrayListUnmanaged(u32) = .empty;
+        var corners: std.ArrayList(u32) = .empty;
         defer corners.deinit(gpa);
         if (primitive.indices) |n| {
             const view = try viewOf(model, n, "indices");
@@ -1078,7 +1078,7 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
 
 /// A primitive with no normals made flat, as glTF says it is: each of its
 /// triangles' corners a vertex of its own, facing the triangle's way.
-fn flatten(gpa: Allocator, vertices: *std.ArrayListUnmanaged(mesh.Vertex), indices: *std.ArrayListUnmanaged(u32), skin: ?*std.ArrayListUnmanaged(mesh.SkinVertex), base: u32, first: u32) Allocator.Error!void {
+fn flatten(gpa: Allocator, vertices: *std.ArrayList(mesh.Vertex), indices: *std.ArrayList(u32), skin: ?*std.ArrayList(mesh.SkinVertex), base: u32, first: u32) Allocator.Error!void {
     const corners = try gpa.dupe(u32, indices.items[first..]);
     defer gpa.free(corners);
     const shared = try gpa.dupe(mesh.Vertex, vertices.items[base..]);
@@ -1117,8 +1117,7 @@ fn triangleGltf(gpa: Allocator, extra_nodes: []const u8) ![]u8 {
     @memcpy(raw[36..], std.mem.asBytes(&indices));
     var coded: [std.base64.standard.Encoder.calcSize(raw.len)]u8 = undefined;
     _ = std.base64.standard.Encoder.encode(&coded, &raw);
-    return std.fmt.allocPrint(gpa,
-        \\{{
+    return gpa.print(\\{{
         \\  "asset": {{ "version": "2.0" }},
         \\  "scene": 0,
         \\  "scenes": [{{ "nodes": [0] }}],
@@ -1269,8 +1268,7 @@ pub fn skinnedGltf(gpa: Allocator) ![]u8 {
     const coded = try gpa.alloc(u8, std.base64.standard.Encoder.calcSize(raw.items.len));
     defer gpa.free(coded);
     _ = std.base64.standard.Encoder.encode(coded, raw.items);
-    return std.fmt.allocPrint(gpa,
-        \\{{
+    return gpa.print(\\{{
         \\  "asset": {{ "version": "2.0" }},
         \\  "extensionsRequired": ["KHR_mesh_quantization"],
         \\  "scene": 0,

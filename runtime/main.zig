@@ -49,8 +49,8 @@ const shipped = fx.shipped;
 const log = std.log.scoped(.game);
 /// Whether this is `fluxion-server`: see the build.
 const server = @import("runtime_options").server;
-const android = builtin.abi.isAndroid();
-const web = builtin.cpu.arch.isWasm();
+const android = builtin.target.abi.isAndroid();
+const web = builtin.target.cpu.arch.isWasm();
 
 pub const std_options: std.Options = .{ .logFn = logFn };
 
@@ -241,7 +241,7 @@ const Journal = struct {
         const root = app.project.userRoot() catch return;
         var folder = std.Io.Dir.cwd().createDirPathOpen(io, root, .{}) catch return;
         defer folder.close(io);
-        folder.createDirPath(io, std.fs.path.dirname(name).?) catch return;
+        folder.createDirPath(io, std.Io.Dir.path.dirname(name).?) catch return;
         const file = folder.createFile(io, name, .{}) catch return;
         self.lock.lockUncancelable(io);
         defer self.lock.unlock(io);
@@ -275,7 +275,7 @@ fn logFn(
 ) void {
     const prefix = if (scope == .default) ": " else "(" ++ @tagName(scope) ++ "): ";
     var buffer: [2048]u8 = undefined;
-    const line = std.fmt.bufPrint(&buffer, level.asText() ++ prefix ++ format ++ "\n", args) catch cut: {
+    const line = std.mem.print(&buffer, level.asText() ++ prefix ++ format ++ "\n", args) catch cut: {
         @memcpy(buffer[buffer.len - 4 ..], "...\n");
         break :cut &buffer;
     };

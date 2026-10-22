@@ -36,6 +36,7 @@
 //! `tileset.zig`, whose shape this follows.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -80,11 +81,11 @@ pub const ThemeHandle = extern struct {
     }
 
     fn toId(self: ThemeHandle) Table.Handle {
-        return @bitCast(self);
+        return .{ .index = self.index, .generation = self.generation };
     }
 
     fn fromId(handle: Table.Handle) ThemeHandle {
-        return @bitCast(handle);
+        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -184,7 +185,7 @@ pub const Style = struct {
     /// leaves unsaid `under` keeps. The order every part of the lookup uses.
     pub fn over(self: Style, under: Style) Style {
         var out = under;
-        inline for (@typeInfo(Style).@"struct".fields) |field| {
+        inline for (fx_meta.structFields(@typeInfo(Style).@"struct")) |field| {
             if (@field(self, field.name)) |value| @field(out, field.name) = value;
         }
         return out;
@@ -192,7 +193,7 @@ pub const Style = struct {
 
     /// Whether nothing at all is said here.
     pub fn isEmpty(self: Style) bool {
-        inline for (@typeInfo(Style).@"struct".fields) |field| {
+        inline for (fx_meta.structFields(@typeInfo(Style).@"struct")) |field| {
             if (@field(self, field.name) != null) return false;
         }
         return true;
@@ -209,10 +210,10 @@ pub const Type = struct {
     /// What holds in every state.
     shared: Style = .{},
     /// What holds in one state, over `shared`.
-    states: [@typeInfo(State).@"enum".fields.len]Style = @splat(.{}),
+    states: [fx_meta.enumFields(@typeInfo(State).@"enum").len]Style = @splat(.{}),
 
     pub fn state(self: *const Type, which: State) Style {
-        return self.states[@intFromEnum(which)];
+        return self.states[@backingInt(which)];
     }
 };
 
@@ -709,7 +710,7 @@ fn read(app: *App, into: *Theme, text: []const u8) !void {
                     log.warn("{s}: `{s}` is not a state of {s}", .{ into.source, state_name, name });
                     continue;
                 };
-                made.states[@intFromEnum(which)] = try readStyle(app, into, style);
+                made.states[@backingInt(which)] = try readStyle(app, into, style);
             }
         }
         try into.types.append(arena, made);
@@ -776,8 +777,8 @@ fn colorOf(source: []const u8, given: json.Value) ?Color {
 }
 
 fn stateNamed(name: []const u8) ?State {
-    inline for (@typeInfo(State).@"enum".fields) |field| {
-        if (std.mem.eql(u8, field.name, name)) return @enumFromInt(field.value);
+    inline for (fx_meta.enumFields(@typeInfo(State).@"enum")) |field| {
+        if (std.mem.eql(u8, field.name, name)) return @fromBackingInt(field.value);
     }
     return null;
 }
@@ -819,7 +820,7 @@ const Document = struct {
         if (any) {
             try w.key("styles");
             try w.beginObject();
-            inline for (@typeInfo(State).@"enum".fields) |field| {
+            inline for (fx_meta.enumFields(@typeInfo(State).@"enum")) |field| {
                 const style = held.states[field.value];
                 if (!style.isEmpty()) {
                     try w.key(field.name);
@@ -863,9 +864,9 @@ pub fn hexOf(buffer: []u8, value: Color) []const u8 {
     const b = byteOf(value.b);
     const a = byteOf(value.a);
     return if (a == 255)
-        std.fmt.bufPrint(buffer, "#{X:0>2}{X:0>2}{X:0>2}", .{ r, g, b }) catch ""
+        std.mem.print(buffer, "#{X:0>2}{X:0>2}{X:0>2}", .{ r, g, b }) catch ""
     else
-        std.fmt.bufPrint(buffer, "#{X:0>2}{X:0>2}{X:0>2}{X:0>2}", .{ r, g, b, a }) catch "";
+        std.mem.print(buffer, "#{X:0>2}{X:0>2}{X:0>2}{X:0>2}", .{ r, g, b, a }) catch "";
 }
 
 fn emptyAsNull(text: []const u8) ?[]const u8 {

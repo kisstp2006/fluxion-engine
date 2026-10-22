@@ -6,6 +6,7 @@
 //! was. See `scene.zig` for the format.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const Allocator = std.mem.Allocator;
 
 const ecs = @import("fluxion_ecs");
@@ -204,7 +205,7 @@ const Told = struct {
     /// Each entity's UUID in the file, at its place in the list.
     uuids: std.ArrayList(?Uuid) = .empty,
     /// The places that are instances of another scene, with its path.
-    nested: std.AutoArrayHashMapUnmanaged(usize, []const u8) = .empty,
+    nested: std.array_hash_map.Auto(usize, []const u8) = .empty,
     /// Whether the entity at a place names a parent.
     parented: std.ArrayList(bool) = .empty,
     /// How many name none, and where the first of them is.
@@ -765,8 +766,8 @@ pub const Loading = struct {
     /// or draws with no theme, until a reload reads it.
     fn asset(loading: *Loading, comptime H: type, path: []const u8) anyerror!H {
         const kind = comptime AssetKind.of(H).?;
-        const seen = try std.fmt.allocPrint(loading.arena, "{t}\x00{s}", .{ kind, path });
-        if (loading.handles.get(seen)) |known| return @bitCast(known);
+        const seen = try loading.arena.print("{t}\x00{s}", .{ kind, path });
+        if (loading.handles.get(seen)) |known| return .{ .index = @truncate(known), .generation = @truncate(known >> 32) };
         const where, const info = try loading.file(path);
         // A picture read in the background is taken; what went wrong there
         // is found again below. A model's picture is made with the model.
@@ -779,14 +780,14 @@ pub const Loading = struct {
             else => loading.app.loadAsset(H, where) catch |err|
                 return loading.fail(err, "cannot read the {s} \"{s}\": {t}", .{ kind.label(), where, err }),
         };
-        try loading.handles.put(loading.arena, seen, @bitCast(handle));
+        try loading.handles.put(loading.arena, seen, @as(u64, handle.generation) << 32 | handle.index);
         return handle;
     }
 
     fn font(loading: *Loading, path: []const u8, member: u32) anyerror!FontHandle {
         // Kept by the file and the member: two fonts of one collection are
         // two fonts.
-        const name = if (member == 0) path else try std.fmt.allocPrint(loading.arena, "{s}\x00{d}", .{ path, member });
+        const name = if (member == 0) path else try loading.arena.print("{s}\x00{d}", .{ path, member });
         if (loading.fonts.get(name)) |known| return known;
         const where, _ = try loading.file(path);
         const assets = &loading.app.assets;
@@ -869,8 +870,8 @@ pub fn readComponent(loading: *Loading, comptime T: type, out: *T) anyerror!void
     if (T == components.Material3DData) loading.texture_mips = true;
     defer loading.texture_mips = previous_mips;
     try loading.open(.object_begin, "an object of the component's fields");
-    const fields = @typeInfo(T).@"struct".fields;
-    var seen: std.StaticBitSet(fields.len) = .initEmpty();
+    const fields = fx_meta.structFields(@typeInfo(T).@"struct");
+    var seen: std.bit_set.Static(fields.len) = .empty;
     // An instance's field left out keeps what its scene gave it.
     if (!loading.overriding) {
         // Words left out are none.
@@ -924,7 +925,7 @@ pub fn readComponent(loading: *Loading, comptime T: type, out: *T) anyerror!void
 }
 
 fn defaultTheRest(loading: *Loading, comptime T: type, out: *T, seen: anytype) anyerror!void {
-    inline for (@typeInfo(T).@"struct".fields, 0..) |field, i| {
+    inline for (fx_meta.structFields(@typeInfo(T).@"struct"), 0..) |field, i| {
         if (!seen.isSet(i)) {
             @field(out.*, field.name) = field.defaultValue() orelse
                 return loading.fail(error.MissingField, "{s} has no {s}, and it has no default to take", .{ nameOf(T), field.name });
@@ -1105,7 +1106,7 @@ const Path = struct {
 
     pub fn push(p: *Path, comptime fmt: []const u8, args: anytype) usize {
         const mark = p.len;
-        const written = std.fmt.bufPrint(p.buf[p.len..], "/" ++ fmt, args) catch "";
+        const written = std.mem.print(p.buf[p.len..], "/" ++ fmt, args) catch "";
         p.len += written.len;
         return mark;
     }

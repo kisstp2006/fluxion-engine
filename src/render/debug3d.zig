@@ -26,6 +26,7 @@
 //! off - shows the frame as it is.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 
 /// What is shown in place of the picture.
@@ -89,8 +90,8 @@ pub const View = enum(u8) {
 
     /// The next view, round to none: what a key steps through.
     pub fn next(self: View) View {
-        const at = @intFromEnum(self) + 1;
-        return if (at >= @typeInfo(View).@"enum".fields.len) .none else @enumFromInt(at);
+        const at = @backingInt(self) + 1;
+        return if (at >= fx_meta.enumFields(@typeInfo(View).@"enum").len) .none else @fromBackingInt(at);
     }
 };
 
@@ -136,14 +137,14 @@ pub const Effects = std.EnumSet(Effect);
 /// What is shown, what is off, and which light alone is drawn.
 pub const Debug = struct {
     view: View = .none,
-    on: Effects = .initFull(),
+    on: Effects = .full,
     /// The one light whose light is drawn - its entity's number - or
     /// nought for all of them.
     light: u64 = 0,
 
     /// Whether anything differs from the frame as the game made it.
     pub fn active(self: Debug) bool {
-        return self.view != .none or self.on.count() != Effects.initFull().count() or self.light != 0;
+        return self.view != .none or self.on.count() != Effects.full.count() or self.light != 0;
     }
 
     pub fn has(self: Debug, effect: Effect) bool {
@@ -154,7 +155,7 @@ pub const Debug = struct {
 /// The effects a list of names - `ssao,glow` - turns off: a name that is
 /// none of them is an error.
 pub fn parseOff(list: []const u8) error{UnknownEffect}!Effects {
-    var on: Effects = .initFull();
+    var on: Effects = .full;
     var names = std.mem.tokenizeAny(u8, list, ", ");
     while (names.next()) |name| {
         const effect = std.meta.stringToEnum(Effect, name) orelse return error.UnknownEffect;
@@ -172,8 +173,8 @@ test "a view is drawn by the shader or shown as a picture, and steps round to no
     try testing.expectEqual(View.none, View.geometry_depth.next());
     // Every view the shader draws has a number of its own.
     var seen: [16]bool = @splat(false);
-    inline for (@typeInfo(View).@"enum".fields) |field| {
-        const code = @as(View, @enumFromInt(field.value)).inShader();
+    inline for (fx_meta.enumFields(@typeInfo(View).@"enum")) |field| {
+        const code = @as(View, @fromBackingInt(field.value)).inShader();
         if (code > 0) {
             const at: usize = @intFromFloat(code);
             try testing.expect(!seen[at]);

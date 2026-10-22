@@ -122,7 +122,7 @@ pub fn appendText(project: *Project, path: []const u8, text: []const u8) !void {
     const io = project.io orelse return error.NoIo;
     const file = try project.osPath(project.gpa, path);
     defer project.gpa.free(file);
-    if (std.fs.path.dirname(file)) |folder| try std.Io.Dir.cwd().createDirPath(io, folder);
+    if (std.Io.Dir.path.dirname(file)) |folder| try std.Io.Dir.cwd().createDirPath(io, folder);
     var handle = try std.Io.Dir.cwd().createFile(io, file, .{ .truncate = false, .read = true });
     defer handle.close(io);
     const end = (try handle.stat(io)).size;

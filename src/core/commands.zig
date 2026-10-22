@@ -19,6 +19,7 @@
 //! order they were asked for, when the system returns.
 
 const std = @import("std");
+const fx_meta = @import("../fx_meta.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -62,7 +63,7 @@ pub fn deinit(self: *Commands) void {
 /// inside a parallel `Query.each` - because making the handle is a change to
 /// the world, if the smallest one.
 pub fn spawn(self: *Commands, values: anytype) (World.Error || Allocator.Error)!Entity {
-    const fields = @typeInfo(@TypeOf(values)).@"struct".fields;
+    const fields = fx_meta.structFields(@typeInfo(@TypeOf(values)).@"struct");
     comptime {
         for (fields, 0..) |a, i| {
             for (fields[i + 1 ..]) |b| {
