@@ -513,8 +513,7 @@ fn androidVersioned(b: *std.Build, target: std.Build.ResolvedTarget) std.Build.R
 
 /// Zig's own licence, for the standard library built into the runtime:
 /// beside the `zig` executable in Zig's own download, and where a system's
-/// package of Zig keeps its licences. Every place looked at is a dependency
-/// of the build's kept configuration, so a licence that comes or goes is seen.
+/// package of Zig keeps its licences.
 fn zigLicense(b: *std.Build) std.Build.LazyPath {
     const bin = std.Io.Dir.path.dirname(b.graph.zig_exe) orelse ".";
     const places = [_][]const u8{
@@ -525,12 +524,34 @@ fn zigLicense(b: *std.Build) std.Build.LazyPath {
         "/usr/share/doc/zig/LICENSE",
     };
     for (places) |place| {
-        const file = b.graph.cwdRelativePath(place);
-        b.dependOnFileMetadata(file);
-        std.Io.Dir.cwd().access(b.graph.io, place, .{}) catch continue;
-        return file;
+        if (lookFor(b, place, .file)) return b.graph.cwdRelativePath(place);
     }
     return b.graph.cwdRelativePath(places[0]);
+}
+
+/// Whether `path` is there. The build keeps its configuration from one run to
+/// the next, so the look is a dependency of it: a file that is there by
+/// itself, a folder by what it holds, and a path that is not there by the
+/// nearest folder above it that is, where it would appear. A look at a path
+/// that is not there does not make every run configure the build again.
+/// Public for a build that looks for the Android SDK as the engine does.
+pub fn lookFor(b: *std.Build, path: []const u8, kind: enum { file, folder }) bool {
+    const io = b.graph.io;
+    const at = std.Io.Dir.path.resolveAlloc(b.allocator, &.{path}) catch @panic("OOM");
+    if (std.Io.Dir.cwd().access(io, at, .{})) |_| {
+        switch (kind) {
+            .file => b.dependOnFileMetadata(b.graph.cwdRelativePath(at)),
+            .folder => b.dependOnDirectoryContents(b.graph.cwdRelativePath(at)),
+        }
+        return true;
+    } else |_| {}
+    var above = std.Io.Dir.path.dirname(at);
+    while (above) |folder| : (above = std.Io.Dir.path.dirname(folder)) {
+        std.Io.Dir.cwd().access(io, folder, .{}) catch continue;
+        b.dependOnDirectoryContents(b.graph.cwdRelativePath(folder));
+        break;
+    }
+    return false;
 }
 
 /// Build `library` against the Android NDK's C library and system
@@ -600,7 +621,7 @@ pub fn findAndroidSdk(b: *std.Build) ?[]const u8 {
         .macos => b.pathJoin(&.{ env.get("HOME") orelse return null, "Library", "Android", "sdk" }),
         else => b.pathJoin(&.{ env.get("HOME") orelse return null, "Android", "Sdk" }),
     };
-    std.Io.Dir.cwd().access(b.graph.io, sdk, .{}) catch return null;
+    if (!lookFor(b, sdk, .folder)) return null;
     return sdk;
 }
 
@@ -610,6 +631,7 @@ pub fn findAndroidSdk(b: *std.Build) ?[]const u8 {
 /// three numbers.
 pub fn newestVersion(b: *std.Build, folder: []const u8, prefix: []const u8) ?[]const u8 {
     const io = b.graph.io;
+    if (!lookFor(b, folder, .folder)) return null;
     var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return null;
     defer dir.close(io);
     var newest: ?[]const u8 = null;
