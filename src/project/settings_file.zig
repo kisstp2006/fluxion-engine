@@ -107,11 +107,15 @@ pub fn isSection(comptime name: []const u8) bool {
     return !std.mem.eql(u8, name, "kept");
 }
 
+/// A section of a settings struct as `sections` lists it: the field's name,
+/// its type and its default.
+pub const SectionField = fx_meta.StructField;
+
 /// The sections of `T`, in the order its fields are declared: what a file
 /// is written in and an editor lists.
-pub fn sections(comptime T: type) []const fx_meta.StructField {
+pub fn sections(comptime T: type) []const SectionField {
     comptime {
-        var out: []const fx_meta.StructField = &.{};
+        var out: []const SectionField = &.{};
         for (fx_meta.structFields(@typeInfo(T).@"struct")) |f| {
             if (isSection(f.name)) out = out ++ .{f};
         }

@@ -1001,13 +1001,13 @@ fn readValue(loading: *Loading, comptime T: type, out: *T) anyerror!void {
         .@"union" => |info| {
             const token = try loading.next();
             switch (token) {
-                .string => |arm| inline for (info.fields) |field| {
+                .string => |arm| inline for (fx_meta.unionFields(info)) |field| {
                     if (field.type == void and std.mem.eql(u8, arm, field.name)) {
                         out.* = @unionInit(T, field.name, {});
                         return;
                     }
                 },
-                .object_begin => if (try loading.key()) |arm| inline for (info.fields) |field| {
+                .object_begin => if (try loading.key()) |arm| inline for (fx_meta.unionFields(info)) |field| {
                     if (std.mem.eql(u8, arm, field.name)) {
                         var payload: field.type = undefined;
                         if (field.type == void) try loading.reader.skipValue() else try readValue(loading, field.type, &payload);
