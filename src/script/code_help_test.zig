@@ -119,18 +119,46 @@ test "every kind of input event is told apart with `is`, and offers its fields a
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
+    const kinds = try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event is $) {} } }");
     inline for (fx_meta.unionFields(@typeInfo(InputEvent).@"union")) |arm| {
         const kind = arm.type.reflect_name;
         const where = "if (event is " ++ kind ++ ") event.";
         const items = try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event is " ++ kind ++ ") event.$ } }");
         inline for (fx_meta.structFields(@typeInfo(arm.type).@"struct")) |field| _ = try said(items, field.name, where);
         inline for (fx_meta.structFields(@typeInfo(@TypeOf(InputEvent.reflect_methods)).@"struct")) |method| _ = try said(items, method.name, where);
-        // The name is offered where a kind is asked for.
-        _ = named(try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event is $) {} } }"), kind) orelse return error.NotOffered;
+        // The name is offered where a kind is asked for, before the types
+        // an event cannot be.
+        const offer = named(kinds, kind) orelse return error.NotOffered;
+        try testing.expectEqual(@as(u8, 0), offer.rank);
     }
+    for ([_][]const u8{ "Key", "App", "InputEvent" }) |other| try testing.expectEqual(@as(u8, 1), named(kinds, other).?.rank);
     // Before `is`, what every event has.
     const any = try offered(arena, app, "struct H { fn input(self, event: InputEvent) { event.$ } }");
     for ([_][]const u8{ "isActionPressed", "isActionReleased", "isAction", "isPressed", "isKeyPressed", "describe" }) |call| _ = try said(any, call, "event.");
+}
+
+test "an event is completed as a hook is typed at the end of its file, its blocks and its condition not closed yet" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io });
+    defer app.destroy();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const hook = "struct Player {\n    fn input(self, event: InputEvent) {\n        ";
+    const Case = struct { []const u8, []const u8 };
+    for ([_]Case{
+        .{ hook ++ "if (event is KeyEvent) {\n            event.$", "key" },
+        .{ hook ++ "if (event is KeyEvent and event.$", "pressed" },
+        .{ hook ++ "if (event is MouseButtonEvent and event.button == .$", "left" },
+        .{ hook ++ "if (!(event is KeyEvent)) return;\n        event.$", "echo" },
+        .{ hook ++ "if (event is $", "KeyEvent" },
+        .{ hook ++ "if (event.$", "isActionPressed" },
+    }) |case| {
+        _ = named(try offered(arena, app, case[0]), case[1]) orelse {
+            std.debug.print("{s} is not offered in `{s}`\n", .{ case[1], case[0] });
+            return error.NotOffered;
+        };
+    }
 }
 
 test "a lambda connected to a signal is given what the signal says, typed: offered after its `.`" {
@@ -301,6 +329,45 @@ test "inside the quotes of a call, what its text names is offered: an entity, a 
     try testing.expectEqual(@as(usize, 1), items.len);
     // Text that names nothing of the engine's is offered nothing.
     try testing.expectEqual(@as(usize, 0), (try offered(arena, app, "fn f() { files.writeText(\"user://a.txt\", \"$\"); }")).len);
+
+    // Whose call it is is the compiler's to say, not the name written: `app`
+    // under another name, a method of the script's that shares a name with
+    // one of the engine's.
+    items = try offered(arena, app, "fn f() { const a = app; a.find(\"$\"); }");
+    try testing.expectEqual(@as(usize, 1), labelled(items, "Player"));
+    try testing.expectEqual(@as(usize, 0), (try offered(arena, app, "struct Box { fn childNamed(self, name: string) {} }\nfn f(b: Box) { b.childNamed(\"$\"); }")).len);
+    // Where the compiler cannot say - a value of no type known - the name
+    // is gone by.
+    items = try offered(arena, app, "fn f(e) { e.childNamed(\"$\"); }");
+    try testing.expectEqual(@as(usize, 1), labelled(items, "Door"));
+}
+
+test "an event's actions are offered in the quotes of its calls that take one, as `app`'s are" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io });
+    defer app.destroy();
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const on_app = try offered(arena, app, "fn f() { if (app.actionDown(\"$\")) {} }");
+    try testing.expect(named(on_app, "ui_accept") != null);
+    for ([_][]const u8{
+        "struct H { fn input(self, event: InputEvent) { if (event.isActionPressed(\"$\")) {} } }",
+        "struct H { fn input(self, event: InputEvent) { if (event.isActionReleased(\"ui_$\")) {} } }",
+        "struct H { fn input(self, event: InputEvent) { if (event is KeyEvent and event.isAction(\"$\")) {} } }",
+        "struct H { fn unhandled_input(self, event: InputEvent) { const yes = event.isAction(\"$\"); } }",
+        // Being typed at the end of the file: the quote, the call and the
+        // blocks open.
+        "struct H {\n    fn input(self, event: InputEvent) {\n        if (event.isActionPressed(\"$",
+    }) |source| {
+        const items = try offered(arena, app, source);
+        if (items.len != on_app.len or named(items, "ui_accept") == null) {
+            std.debug.print("{d} actions offered in `{s}`, and app.actionDown offers {d}\n", .{ items.len, source, on_app.len });
+            return error.NotOffered;
+        }
+    }
+    // Not where the call takes something else.
+    try testing.expectEqual(@as(usize, 0), (try offered(arena, app, "struct H { fn input(self, event: InputEvent) { if (event.isKeyPressed(\"$\")) {} } }")).len);
 }
 
 test "where a call takes a component by name only the engine's types are offered, and where it takes a choice, the choices first" {

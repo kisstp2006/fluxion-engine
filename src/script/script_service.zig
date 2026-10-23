@@ -18,6 +18,9 @@ const AssetKind = @import("../assets/asset_kind.zig").AssetKind;
 const Project = @import("../project/Project.zig");
 const FileAccess = @import("file_access.zig").FileAccess;
 const ImagesAccess = @import("image_access.zig").ImagesAccess;
+const InputEvent = @import("../input/input_event.zig").InputEvent;
+const AnimatedSprite2D = @import("../animation/sprite_frames.zig").AnimatedSprite2D;
+const AnimationPlayer = @import("../animation/animation.zig").AnimationPlayer;
 
 const Script = @import("script.zig").Script;
 const install = @import("script_host.zig").install;
@@ -129,6 +132,10 @@ const Naming = union(enum) {
     debug_view,
     /// An animation of a player's libraries.
     animation,
+    /// An animation of the sprite frames read.
+    sprite_animation,
+    /// An animation of either, where what the call is on is not known.
+    any_animation,
     /// A file of the project's, of these kinds - of any, with none.
     file: []const AssetKind,
 };
@@ -262,10 +269,67 @@ comptime {
 }
 
 /// What the text `argument` is in names, or null for one the engine has no
-/// names for. A call on `app` is `App`'s; on `files` or `images`, a path
-/// is a file's; on anything else it is taken for an entity's, since what a
-/// call is on is not known to a completion.
+/// names for. The language service says whose call it is and which of its
+/// parameters the text is given for - an alias of `app`, an event's
+/// `isActionPressed` - and where it cannot, the names written are all there
+/// is: `namingByName`.
 fn namingOf(argument: flux.service.StringArgument) ?Naming {
+    return switch (argument.known) {
+        .host => |call| namingIn(call.of, argument.callee, call.param),
+        .other => null,
+        .unknown => namingByName(argument),
+    };
+}
+
+/// What the parameter `param` of `call`, a method of the host's type the
+/// script knows as `of`, names. An entity's calls are `App`'s, the entity
+/// their first parameter.
+fn namingIn(of: []const u8, call: []const u8, param: []const u8) ?Naming {
+    const eql = std.mem.eql;
+    if (eql(u8, of, App.reflect_name)) {
+        for (named) |each| if (eql(u8, each.call, call) and eql(u8, each.param, param)) return each.what;
+        return null;
+    }
+    for (by_type) |each| if (eql(u8, each.of, of) and eql(u8, each.param, param)) return each.what;
+    return null;
+}
+
+/// The host's types other than `App` whose calls take a text naming
+/// something the engine knows of, by the parameter's name: every call of
+/// theirs with a parameter of that name.
+const ByType = struct { of: []const u8, param: []const u8, what: Naming };
+const by_type = [_]ByType{
+    .{ .of = InputEvent.reflect_name, .param = "action", .what = .action },
+    .{ .of = FileAccess.reflect_name, .param = "path", .what = .{ .file = &.{} } },
+    .{ .of = FileAccess.reflect_name, .param = "from", .what = .{ .file = &.{} } },
+    .{ .of = FileAccess.reflect_name, .param = "to", .what = .{ .file = &.{} } },
+    .{ .of = ImagesAccess.reflect_name, .param = "path", .what = .{ .file = &.{.texture} } },
+    .{ .of = AnimatedSprite2D.reflect_name, .param = "name", .what = .sprite_animation },
+    .{ .of = AnimationPlayer.reflect_name, .param = "name", .what = .animation },
+};
+
+comptime {
+    // A parameter `by_type` names is one of its type's calls'.
+    for (.{ .{ InputEvent, "action" }, .{ FileAccess, "path" }, .{ ImagesAccess, "path" }, .{ AnimatedSprite2D, "name" }, .{ AnimationPlayer, "name" } }) |each| {
+        if (!takesParam(each[0], each[1])) @compileError(@typeName(each[0]) ++ " has no call that takes a " ++ each[1]);
+    }
+}
+
+/// Whether one of `T`'s calls a script makes takes a parameter `param`.
+fn takesParam(comptime T: type, comptime param: []const u8) bool {
+    @setEvalBranchQuota(100_000);
+    for (fx_meta.structFields(@typeInfo(@TypeOf(T.reflect_methods)).@"struct")) |method| {
+        for (Places(T).of(method.name).?) |name| if (std.mem.eql(u8, name, param)) return true;
+    }
+    return false;
+}
+
+/// What the text names, by the names written - for code that does not
+/// compile as far as the call, or a call on a value of no type known. A
+/// call on `app` is `App`'s; on `files` or `images`, a path is a file's;
+/// `play` and `queue` take an animation; on anything else it is taken for
+/// an entity's.
+fn namingByName(argument: flux.service.StringArgument) ?Naming {
     const receiver = argument.receiver orelse return null;
     if (std.mem.eql(u8, receiver, "files")) return if (isPath(FileAccess, argument)) .{ .file = &.{} } else null;
     if (std.mem.eql(u8, receiver, "images")) return if (isPath(ImagesAccess, argument)) .{ .file = &.{.texture} } else null;
@@ -276,6 +340,10 @@ fn namingOf(argument: flux.service.StringArgument) ?Naming {
             if (place.arg == argument.arg) return place.what;
         } else if (place.on_entity and place.arg == argument.arg + 1) return place.what;
     }
+    if (argument.arg != 0) return null;
+    // A sprite's or a player's: both have `play` and `playBackwards`.
+    if (std.mem.eql(u8, argument.callee, "play") or std.mem.eql(u8, argument.callee, "playBackwards")) return .any_animation;
+    if (std.mem.eql(u8, argument.callee, "queue")) return .animation;
     return null;
 }
 
@@ -300,7 +368,7 @@ fn isPath(comptime T: type, argument: flux.service.StringArgument) bool {
 /// that set it off; an entity's, with where it is; a file's, with its kind.
 fn stringValues(context: ?*anyopaque, arena: Allocator, argument: flux.service.StringArgument) Allocator.Error![]const flux.service.StringValue {
     const app: *App = @ptrCast(@alignCast(context.?));
-    return switch (namingOf(argument) orelse return spriteAnimationNames(app, arena, argument)) {
+    return switch (namingOf(argument) orelse return &.{}) {
         .action => actionNames(app, arena),
         .entity => entityNames(app, arena, false),
         .entity_path => entityNames(app, arena, true),
@@ -308,6 +376,8 @@ fn stringValues(context: ?*anyopaque, arena: Allocator, argument: flux.service.S
         .bus => busNames(app, arena),
         .debug_view => debugViewNames(arena),
         .animation => playerAnimationNames(app, arena),
+        .sprite_animation => spriteAnimationNames(app, arena),
+        .any_animation => std.mem.concat(arena, flux.service.StringValue, &.{ try spriteAnimationNames(app, arena), try playerAnimationNames(app, arena) }),
         .file => |kinds| fileNames(app, arena, kinds),
     };
 }
@@ -421,23 +491,13 @@ fn fileNames(app: *App, arena: Allocator, kinds: []const AssetKind) Allocator.Er
     return list;
 }
 
-/// The first string of a sprite's `play` and `playBackwards` and a player's
-/// `play` and `queue`: the name of an animation of the sprite frames and
-/// the animation libraries read, each with the file it is in. What the call
-/// is on is not known to a completion, so both kinds are offered.
-fn spriteAnimationNames(app: *App, arena: Allocator, argument: flux.service.StringArgument) Allocator.Error![]const flux.service.StringValue {
-    if (argument.receiver == null or argument.arg != 0) return &.{};
-    const callee = argument.callee;
-    const of_sprites = std.mem.eql(u8, callee, "play") or std.mem.eql(u8, callee, "playBackwards");
-    const of_players = std.mem.eql(u8, callee, "play") or std.mem.eql(u8, callee, "queue");
+/// The animations of the sprite frames read, each with its file.
+fn spriteAnimationNames(app: *App, arena: Allocator) Allocator.Error![]const flux.service.StringValue {
     var list: std.ArrayList(flux.service.StringValue) = .empty;
-    if (of_sprites) {
-        var it = app.sprite_frames.table.iterator();
-        while (it.next()) |entry| for (entry.value.animations.items) |clip| {
-            try list.append(arena, .{ .label = clip.name, .detail = entry.value.source });
-        };
-    }
-    if (of_players) try list.appendSlice(arena, try playerAnimationNames(app, arena));
+    var it = app.sprite_frames.table.iterator();
+    while (it.next()) |entry| for (entry.value.animations.items) |clip| {
+        try list.append(arena, .{ .label = clip.name, .detail = entry.value.source });
+    };
     return list.items;
 }
 
