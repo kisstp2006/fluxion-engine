@@ -93,6 +93,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
         // surface time instead.
         .gl = if (wants_gl and app.window != null) app.window.?.hooks() else null,
         .debug = options.gpu_debug,
+        .shader_cache = if (app.shader_cache) |*folder| folder.cache() else null,
     });
     errdefer app.device.deinit();
 

@@ -61,6 +61,9 @@ pub const Flags = struct {
     /// validation layer where it is installed, Direct3D's debug layer,
     /// OpenGL's debug output - its every complaint in the log. Slower.
     gpu_debug: ?bool = null,
+    /// `--shader-cache <folder>`: where the compiled shaders are kept
+    /// between runs - see `Options.shader_cache`.
+    shader_cache: ?[]const u8 = null,
 
     /// How long a capture runs when `--frames` does not say: two seconds.
     pub const capture_frames = 120;
@@ -88,6 +91,7 @@ pub const Flags = struct {
         if (self.vsync) |mode| out.vsync_mode = mode;
         if (self.debug_view) |view| out.debug_3d.view = view;
         if (self.gpu_debug) |on| out.gpu_debug = on;
+        if (self.shader_cache) |path| out.shader_cache = path;
         if (self.effects_off) |list| out.debug_3d.on = debug3d.parseOff(list) catch blk: {
             log.warn("--effects-off: \"{s}\" names an effect there is none of; the effects are: shadows, ssao, ssr, glow, fog, tonemap, sun_effects, indirect_light", .{list});
             break :blk .full;

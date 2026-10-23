@@ -925,8 +925,6 @@ const engine_tail =
     \\    return vec4(octahedral(n), depth, smoothness);
     \\}
     \\
-    \\// A surface lit: by the suns, its lamps and the light from everywhere,
-    \\// with what it gives off, in the fog and the fog volumes.
     \\// How much of lamp `which`'s light its shadow lets through to `p`: one
     \\// for none, or where it does not reach.
     \\float lampVisibility(float which, vec3 p, vec3 ng, float turn) {
@@ -943,10 +941,9 @@ const engine_tail =
     \\    return lampShadow(at, p, ng, to / d, turn);
     \\}
     \\
-    \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
-    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at) {
-    \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
-    \\    vec3 ng = normalize(normal);
+    \\// Which way a surface faces: its normal `ng` turned to the camera, for
+    \\// one drawn from both sides, and bent by its normal map.
+    \\vec3 facingOf(vec3 ng, vec3 v, vec3 normal_map, vec4 tangent) {
     \\    vec3 n = ng;
     \\    if (FACING.x > 0.5 && dot(n, v) < 0.0) {
     \\        n = -n;
@@ -957,14 +954,16 @@ const engine_tail =
     \\        vec3 tilt = normal_map * 2.0 - vec3(1.0);
     \\        n = normalize(t * (tilt.x * SURFACE.z) + b * (tilt.y * SURFACE.z) + n * tilt.z);
     \\    }
-    \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    float turn = pixelTurn(p);
-    \\    // A still surface's own baked shadow of the first sun, where the
-    \\    // lightmap holds it: what stands between the two for good hides the
-    \\    // sun however coarse, far or biased the live shadow is there. Where
-    \\    // the sun's shadow is the bake's alone (`GI_ENERGY.z`), what moves
-    \\    // takes it from the probes round it: the sun's live shadow is then
-    \\    // cast by what moves alone.
+    \\    return n;
+    \\}
+    \\
+    \\// A still surface's own baked shadow of the first sun, where the
+    \\// lightmap holds it: what stands between the two for good hides the
+    \\// sun however coarse, far or biased the live shadow is there. Where the
+    \\// sun's shadow is the bake's alone (`GI_ENERGY.z`), what moves takes it
+    \\// from the probes round it: the sun's live shadow is then cast by what
+    \\// moves alone.
+    \\float bakedSun(vec4 gi_at) {
     \\    float baked_sun = 1.0;
     \\    if (GI_ENERGY.y > 0.5 && gi_at.w > 0.5 && gi_at.w < 1.5) {
     \\        baked_sun = sample_level(LIGHTMAP_SUN, gi_at.xy, 0.0).r;
@@ -972,21 +971,46 @@ const engine_tail =
     \\    if (GI_ENERGY.z > 0.5 && gi_at.w > 1.5) {
     \\        baked_sun = gi_at.x;
     \\    }
-    \\    vec3 light = sun(0, p, ng, n, v, albedo, m, roughness, turn) * baked_sun + sun(1, p, ng, n, v, albedo, m, roughness, turn)
-    \\        + sun(2, p, ng, n, v, albedo, m, roughness, turn) + sun(3, p, ng, n, v, albedo, m, roughness, turn);
-    \\    light = light + lamp(lamps_0.x, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_0.y, p, ng, n, v, albedo, m, roughness, turn)
-    \\        + lamp(lamps_0.z, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_0.w, p, ng, n, v, albedo, m, roughness, turn);
-    \\    light = light + lamp(lamps_1.x, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_1.y, p, ng, n, v, albedo, m, roughness, turn)
-    \\        + lamp(lamps_1.z, p, ng, n, v, albedo, m, roughness, turn) + lamp(lamps_1.w, p, ng, n, v, albedo, m, roughness, turn);
-    \\    // The screen's occlusion: all of it on the light from everywhere, and
-    \\    // `AO_LIGHT` of it on the lights' own.
-    \\    float occluded = screenAo(p);
-    \\    light = light * mix(1.0, occluded, AO_LIGHT);
-    \\    vec3 f0 = mix(vec3(0.04), albedo, m);
-    \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
-    \\    // What it mirrors: the reflection probes' light round it, where they
-    \\    // hold it - hidden below its own horizon - and the light from
-    \\    // everywhere where they do not.
+    \\    return baked_sun;
+    \\}
+    \\
+    \\// Lamp `k` of the eight a surface is lit by, from its two lists of
+    \\// four.
+    \\float lampAt(vec4 lamps_0, vec4 lamps_1, int k) {
+    \\    vec4 four = k < 4 ? lamps_0 : lamps_1;
+    \\    int at = k < 4 ? k : k - 4;
+    \\    if (at == 0) {
+    \\        return four.x;
+    \\    }
+    \\    if (at == 1) {
+    \\        return four.y;
+    \\    }
+    \\    if (at == 2) {
+    \\        return four.z;
+    \\    }
+    \\    return four.w;
+    \\}
+    \\
+    \\// The suns' light on a surface, the first's cut by its baked shadow,
+    \\// and its eight lamps'. Each is a loop kept a loop: unrolled, a light
+    \\// and its shadow written out twelve times over takes d3dcompiler
+    \\// seconds to compile.
+    \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness, float turn,
+    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1) {
+    \\    vec3 light = vec3(0.0);
+    \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
+    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, turn) * (s == 0 ? baked_sun : 1.0);
+    \\    }
+    \\    [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
+    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, turn);
+    \\    }
+    \\    return light;
+    \\}
+    \\
+    \\// What a surface mirrors: the reflection probes' light round it, where
+    \\// they hold it - hidden below its own horizon - and the light from
+    \\// everywhere, `around`, where they do not.
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
     \\    vec3 mirrored = f0 * around;
     \\    if (REFLECTION_INFO.x > 0.5) {
     \\        vec3 r = reflect(-v, n);
@@ -997,48 +1021,80 @@ const engine_tail =
     \\            mirrored = seen.rgb * (f0 * ab.x + vec3(ab.y)) * (horizon * horizon) + mirrored * (1.0 - seen.a);
     \\        }
     \\    }
-    \\    // A debug view: one part of the light alone, in its place.
-    \\    if (DEBUG_VIEW > 0.5) {
-    \\        int shown = int(DEBUG_VIEW + 0.5);
-    \\        if (shown == 1) {
-    \\            return light;
-    \\        }
-    \\        if (shown == 2) {
-    \\            return (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
-    \\        }
-    \\        if (shown == 3) {
-    \\            float seen = min(min(sunShadow(0, p, ng, turn), sunShadow(1, p, ng, turn)), min(sunShadow(2, p, ng, turn), sunShadow(3, p, ng, turn)));
-    \\            seen = min(seen, min(min(lampVisibility(lamps_0.x, p, ng, turn), lampVisibility(lamps_0.y, p, ng, turn)), min(lampVisibility(lamps_0.z, p, ng, turn), lampVisibility(lamps_0.w, p, ng, turn))));
-    \\            seen = min(seen, min(min(lampVisibility(lamps_1.x, p, ng, turn), lampVisibility(lamps_1.y, p, ng, turn)), min(lampVisibility(lamps_1.z, p, ng, turn), lampVisibility(lamps_1.w, p, ng, turn))));
-    \\            return vec3(seen);
-    \\        }
-    \\        if (shown == 4) {
-    \\            return n * 0.5 + vec3(0.5);
-    \\        }
-    \\        if (shown == 5) {
-    \\            return albedo;
-    \\        }
-    \\        if (shown == 6) {
-    \\            return vec3(occluded);
-    \\        }
-    \\        if (shown == 7) {
-    \\            return around;
-    \\        }
-    \\        vec3 white = vec3(1.0);
-    \\        vec3 on = sun(0, p, ng, n, v, white, 0.0, roughness, turn) * baked_sun + sun(1, p, ng, n, v, white, 0.0, roughness, turn)
-    \\            + sun(2, p, ng, n, v, white, 0.0, roughness, turn) + sun(3, p, ng, n, v, white, 0.0, roughness, turn);
-    \\        on = on + lamp(lamps_0.x, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_0.y, p, ng, n, v, white, 0.0, roughness, turn)
-    \\            + lamp(lamps_0.z, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_0.w, p, ng, n, v, white, 0.0, roughness, turn);
-    \\        on = on + lamp(lamps_1.x, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_1.y, p, ng, n, v, white, 0.0, roughness, turn)
-    \\            + lamp(lamps_1.z, p, ng, n, v, white, 0.0, roughness, turn) + lamp(lamps_1.w, p, ng, n, v, white, 0.0, roughness, turn);
-    \\        return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
-    \\    }
+    \\    return mirrored;
+    \\}
+    \\
+    \\// A surface lit: by the suns, its lamps and the light from everywhere,
+    \\// with what it gives off, in the fog and the fog volumes.
+    \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at) {
+    \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
+    \\    vec3 ng = normalize(normal);
+    \\    vec3 n = facingOf(ng, v, normal_map, tangent);
+    \\    float m = clamp(metallic, 0.0, 1.0);
+    \\    float turn = pixelTurn(p);
+    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, turn, bakedSun(gi_at), lamps_0, lamps_1);
+    \\    // The screen's occlusion: all of it on the light from everywhere, and
+    \\    // `AO_LIGHT` of it on the lights' own.
+    \\    float occluded = screenAo(p);
+    \\    light = light * mix(1.0, occluded, AO_LIGHT);
+    \\    vec3 f0 = mix(vec3(0.04), albedo, m);
+    \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
+    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around);
     \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
     \\    vec3 color = mix(light, albedo, FEEL.x) + emission;
     \\    float far = length(p - CAMERA_POSITION.xyz);
     \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
     \\    float fog = (1.0 - exp(-thick * far)) * FOG_HEIGHT.z;
     \\    return clamp(fogVolumes(mix(color, FOG_COLOR.rgb, clamp(fog, 0.0, 1.0)), p), vec3(0.0), vec3(1024.0));
+    \\}
+    \\
+    \\// One part of a surface's light alone, in place of all of it: what the
+    \\// debug variant draws, as `DEBUG_VIEW` says - one of
+    \\// `debug3d.View.inShader`'s, never nought.
+    \\vec3 litDebug(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at) {
+    \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
+    \\    vec3 ng = normalize(normal);
+    \\    vec3 n = facingOf(ng, v, normal_map, tangent);
+    \\    float m = clamp(metallic, 0.0, 1.0);
+    \\    float turn = pixelTurn(p);
+    \\    float baked_sun = bakedSun(gi_at);
+    \\    float occluded = screenAo(p);
+    \\    vec3 f0 = mix(vec3(0.04), albedo, m);
+    \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
+    \\    int shown = int(DEBUG_VIEW + 0.5);
+    \\    if (shown == 1) {
+    \\        return direct(p, ng, n, v, albedo, m, roughness, turn, baked_sun, lamps_0, lamps_1) * mix(1.0, occluded, AO_LIGHT);
+    \\    }
+    \\    if (shown == 2) {
+    \\        return (albedo * (1.0 - m) * around + mirroredOf(p, ng, n, v, roughness, f0, around)) * (ao * occluded);
+    \\    }
+    \\    if (shown == 3) {
+    \\        float seen = 1.0;
+    \\        [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
+    \\            seen = min(seen, sunShadow(s, p, ng, turn));
+    \\        }
+    \\        [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
+    \\            seen = min(seen, lampVisibility(lampAt(lamps_0, lamps_1, k), p, ng, turn));
+    \\        }
+    \\        return vec3(seen);
+    \\    }
+    \\    if (shown == 4) {
+    \\        return n * 0.5 + vec3(0.5);
+    \\    }
+    \\    if (shown == 5) {
+    \\        return albedo;
+    \\    }
+    \\    if (shown == 6) {
+    \\        return vec3(occluded);
+    \\    }
+    \\    if (shown == 7) {
+    \\        return around;
+    \\    }
+    \\    // The light on it alone, as though it were white and not metal.
+    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, turn, baked_sun, lamps_0, lamps_1);
+    \\    return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\}
     \\
     \\vertex {
@@ -1148,6 +1204,11 @@ const epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
 
 pub const epilogue_len: u32 = epilogue.len;
 
+/// What the debug variant's ends with: the part of the light a debug view
+/// shows, in place of all of it.
+const debug_epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
+    " target = vec4(litDebug(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT), mix(1.0, ALPHA, FACING.y)); ";
+
 /// What a shadow caster's ends with: only what its alpha leaves out. It is
 /// compiled to give no colour at all.
 const caster_epilogue = " if (ALPHA < FEEL.z) { discard; } ";
@@ -1166,7 +1227,10 @@ const geometry_epilogue = " if (ALPHA < FEEL.z) { discard; } target = geometryOf
 ///
 /// `geometry` draws what the screen's effects read: which way a surface
 /// faces, how far it is and how smooth, into `geometry_format`.
-pub const Variant = enum { lit, caster, solid, geometry };
+///
+/// `debug` is the surface as a debug view shows it - one part of its light
+/// alone: compiled only once one is on, so that `lit` carries none of them.
+pub const Variant = enum { lit, caster, solid, geometry, debug };
 
 /// What the geometry pass draws into.
 pub const geometry_format: rhi.Format = .rgba16_float;
@@ -1299,6 +1363,7 @@ pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool
             .caster => caster_epilogue,
             .solid => "",
             .geometry => geometry_epilogue,
+            .debug => debug_epilogue,
         }) catch return error.OutOfMemory;
         w.writeAll(text[end..]) catch return error.OutOfMemory;
     } else w.writeAll(text) catch return error.OutOfMemory;
@@ -1373,6 +1438,10 @@ pub const Compiled = struct {
     /// drawn there, by the side culled.
     geometry: ?Caster = null,
     geometry_refused: bool = false,
+    /// The surface as a debug view shows it (`Variant.debug`): compiled the
+    /// first time it is drawn with one on, with pipelines of its own.
+    shown: ?Shown = null,
+    shown_refused: bool = false,
     /// That variant of it, compiled the first time a skinned mesh is drawn
     /// with it; see `skinnedOf`.
     skinned: ?*Compiled = null,
@@ -1391,6 +1460,14 @@ pub const Compiled = struct {
         /// and side culled.
         depth_first: [sample_counts][3]rhi.Pipeline = @splat(@splat(.none)),
         refused: bool = false,
+    };
+
+    /// The debug variant, and its pipelines as the lit one's are.
+    pub const Shown = struct {
+        module: shader.Module,
+        gpu: rhi.Shader,
+        pipelines: [sample_counts][Way.count]rhi.Pipeline = @splat(@splat(.none)),
+        after_depth: [sample_counts][Way.count]rhi.Pipeline = @splat(@splat(.none)),
     };
 
     pub fn deinit(self: *Compiled, device: *rhi.Device) void {
@@ -1412,6 +1489,12 @@ pub const Compiled = struct {
         }
         if (self.geometry) |*held| {
             for (held.pipelines) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
+            device.destroyShader(held.gpu);
+            held.module.deinit();
+        }
+        if (self.shown) |*held| {
+            for (held.pipelines) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
+            for (held.after_depth) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
             device.destroyShader(held.gpu);
             held.module.deinit();
         }
@@ -1480,18 +1563,7 @@ pub const Compiled = struct {
         const row = std.math.log2_int(u32, samples);
         const held = &self.pipelines[row][way.index()];
         if (!held.isNone()) return held.*;
-        const see_through = way.blend;
-        held.* = makePipeline(device, &self.module, self.gpu, self.skin, .{
-            .blend = if (see_through) .alpha else .solid,
-            // See-through meshes are tested against the solid ones and
-            // write no depth: one behind another still shows through.
-            .depth = .{ .test_enabled = true, .write = !see_through, .compare = .less },
-            .cull = cullOf(way.cull),
-            .color_format = color_format,
-            .depth_format = depth_format,
-            .samples = samples,
-            .label = "3D",
-        }) catch |err| {
+        held.* = makePipeline(device, &self.module, self.gpu, self.skin, litWay(color_format, depth_format, samples, way, "3D")) catch |err| {
             self.refused = true;
             log.err("the graphics driver refused a 3D shader's pipeline: {s}", .{device.diagnostics()});
             return err;
@@ -1507,18 +1579,43 @@ pub const Compiled = struct {
         const row = std.math.log2_int(u32, samples);
         const held = &self.after_depth[row][way.index()];
         if (!held.isNone()) return held.*;
-        held.* = makePipeline(device, &self.module, self.gpu, self.skin, .{
-            .depth = .{ .test_enabled = true, .write = false, .compare = .less_equal },
-            .cull = cullOf(way.cull),
-            .color_format = color_format,
-            .depth_format = depth_format,
-            .samples = samples,
-            .label = "3D after its depth",
-        }) catch |err| {
+        held.* = makePipeline(device, &self.module, self.gpu, self.skin, afterDepthWay(color_format, depth_format, samples, way, "3D after its depth")) catch |err| {
             log.err("the graphics driver refused a 3D shader's pipeline: {s}", .{device.diagnostics()});
             return err;
         };
         return held.*;
+    }
+
+    /// `pipelineOf`, or `afterDepthPipelineOf` with `after_depth`, for the
+    /// surface as a debug view shows it: the debug variant, compiled the
+    /// first time.
+    pub fn shownPipelineOf(self: *Compiled, device: *rhi.Device, color_format: rhi.Format, depth_format: rhi.Format, samples: u32, way: Way, after_depth: bool) !rhi.Pipeline {
+        if (self.shown == null) {
+            if (self.shown_refused) return error.ShaderFailed;
+            var problems: std.Io.Writer.Allocating = .init(self.gpa);
+            defer problems.deinit();
+            const made = compileAs(self.gpa, device, self.text, self.label, .debug, self.skin, &problems.writer) catch |err| {
+                self.shown_refused = true;
+                log.err("a 3D shader's debug variant did not compile: {s}", .{problems.written()});
+                return err;
+            };
+            self.shown = .{ .module = made.module, .gpu = made.gpu };
+        }
+        const held = &self.shown.?;
+        const after = after_depth and !way.blend;
+        const row = std.math.log2_int(u32, samples);
+        const pipeline = if (after) &held.after_depth[row][way.index()] else &held.pipelines[row][way.index()];
+        if (!pipeline.isNone()) return pipeline.*;
+        const described = if (after)
+            afterDepthWay(color_format, depth_format, samples, way, "3D debug view after its depth")
+        else
+            litWay(color_format, depth_format, samples, way, "3D debug view");
+        pipeline.* = makePipeline(device, &held.module, held.gpu, self.skin, described) catch |err| {
+            self.shown_refused = true;
+            log.err("the graphics driver refused a 3D shader's debug pipeline: {s}", .{device.diagnostics()});
+            return err;
+        };
+        return pipeline.*;
     }
 
     /// The pipeline a solid surface's depth is drawn with before its light,
@@ -1584,6 +1681,34 @@ const PipelineWay = struct {
     samples: u32 = 1,
     label: []const u8,
 };
+
+/// How a lit surface is drawn `way`: see-through ones tested against the
+/// solid ones, writing no depth - one behind another still shows through.
+fn litWay(color_format: rhi.Format, depth_format: rhi.Format, samples: u32, way: Way, label: []const u8) PipelineWay {
+    const see_through = way.blend;
+    return .{
+        .blend = if (see_through) .alpha else .solid,
+        .depth = .{ .test_enabled = true, .write = !see_through, .compare = .less },
+        .cull = cullOf(way.cull),
+        .color_format = color_format,
+        .depth_format = depth_format,
+        .samples = samples,
+        .label = label,
+    };
+}
+
+/// How a solid surface is lit after its depth was drawn: where it is that
+/// very depth, writing none.
+fn afterDepthWay(color_format: rhi.Format, depth_format: rhi.Format, samples: u32, way: Way, label: []const u8) PipelineWay {
+    return .{
+        .depth = .{ .test_enabled = true, .write = false, .compare = .less_equal },
+        .cull = cullOf(way.cull),
+        .color_format = color_format,
+        .depth_format = depth_format,
+        .samples = samples,
+        .label = label,
+    };
+}
 
 fn makePipeline(device: *rhi.Device, module: *shader.Module, gpu: rhi.Shader, skinned: bool, way: PipelineWay) !rhi.Pipeline {
     var attributes: [16]rhi.VertexAttribute = undefined;
@@ -1857,6 +1982,40 @@ test "a shader's skinned variant is compiled when first asked for, for every bac
     _ = try skinned.casterPipelineOf(&device, .depth32_float, .back, false);
     _ = try skinned.casterPipelineOf(&device, .depth32_float, .back, true);
     _ = try own.pipelineOf(&device, .rgba16_float, .depth32_float, 1, .{ .cull = .back, .blend = false });
+}
+
+/// The stage's entry and what follows it: what it calls, not every
+/// function the module has.
+fn entryOf(source: []const u8) []const u8 {
+    return source[std.mem.find(u8, source, " main(").?..];
+}
+
+test "the lit surface sums its lights in loops kept loops, and a debug view is a variant of its own, compiled when first drawn" {
+    var device = try rhi.Device.init(testing.allocator, .{ .backend = .none });
+    defer device.deinit();
+    var problems: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer problems.deinit();
+    var own = try compile(testing.allocator, &device, plain, "plain", &problems.writer);
+    defer own.deinit(&device);
+
+    // Its suns and its lamps, each a loop d3dcompiler keeps a loop, and none
+    // of the debug views.
+    try testing.expect(std.mem.count(u8, own.module.hlsl.fragment, "[loop] for (") >= 2);
+    try testing.expect(std.mem.find(u8, entryOf(own.module.hlsl.fragment), "litDebug(") == null);
+    try testing.expect(std.mem.find(u8, entryOf(own.module.hlsl.fragment), "lit(") != null);
+    try testing.expect(own.shown == null);
+
+    // The first pipeline of a debug view compiles its variant - for every
+    // backend - and every one after it is of the same.
+    const way: Way = .{ .cull = .back, .blend = false };
+    _ = try own.shownPipelineOf(&device, .rgba16_float, .depth32_float, 1, way, false);
+    const shown = own.shown.?;
+    try testing.expect(std.mem.find(u8, entryOf(shown.module.hlsl.fragment), "litDebug(") != null);
+    try testing.expect(std.mem.find(u8, entryOf(shown.module.glsl.fragment), "litDebug(") != null);
+    try testing.expect(shown.module.spirv.fragment.len > 0);
+    _ = try own.shownPipelineOf(&device, .rgba16_float, .depth32_float, 1, way, true);
+    _ = try own.shownPipelineOf(&device, .rgba16_float, .depth32_float, 1, .{ .cull = .back, .blend = true }, true);
+    try testing.expectEqual(shown.gpu, own.shown.?.gpu);
 }
 
 test "the engine's own shader and a file's compile for every backend, with the file's own numbers" {

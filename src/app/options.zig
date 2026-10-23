@@ -224,6 +224,13 @@ pub const Options = struct {
     /// The graphics API's validation on: see `Flags.gpu_debug`.
     gpu_debug: bool = false,
 
+    /// A folder the graphics device keeps what it compiles in between runs,
+    /// made when it is first written: Direct3D's HLSL, which is slow to
+    /// compile. `render/shader_cache.zig`'s `defaultFolder` is the one every
+    /// program on the engine can share. Null keeps nothing: every shader is
+    /// compiled every run.
+    shader_cache: ?[]const u8 = null,
+
     /// A key that ends the game, handled after the `.input` stage. Null leaves
     /// every key to the game.
     quit_key: ?platform.Key = null,

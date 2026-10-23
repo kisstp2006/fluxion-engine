@@ -191,6 +191,12 @@ fn start(gpa: std.mem.Allocator, io: std.Io, flags: Flags, arguments: []const []
         // faster: not a core spent spinning.
         if (options.max_fps == null) options.max_fps = 128;
     }
+    // What the device compiles is kept between runs, where every program on
+    // the engine keeps it, unless `--shader-cache` says where: a game's
+    // second start does not compile its shaders again. A server draws none.
+    const shared_cache = if (flags.app.shader_cache == null and !server) fx.render.shader_cache.defaultFolder(gpa, io) catch null else null;
+    defer if (shared_cache) |path| gpa.free(path);
+    if (shared_cache) |path| options.shader_cache = path;
     const app = App.create(gpa, options) catch |err| {
         log.err("the game did not start: {t}", .{err});
         return err;

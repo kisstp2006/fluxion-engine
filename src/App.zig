@@ -141,6 +141,7 @@ const models = @import("assets/models.zig");
 const components3d = @import("render/render3d_components.zig");
 const view3d = @import("render/view3d.zig");
 const rendering3d = @import("render/renderer3d.zig");
+const shader_cache_folder = @import("render/shader_cache.zig");
 const stretching = @import("render/stretch.zig");
 const DebugViews = @import("render/debug_views.zig");
 const View = @import("render/view.zig").View;
@@ -393,6 +394,9 @@ sprite_frames: sprite_animation.AllFrames = .{},
 // Drawing: `render/`.
 /// What everything is drawn with: the drawing API the backend opened.
 device: rhi.Device,
+/// Where the device keeps what it compiles between runs: `Options.shader_cache`.
+/// The device points at it, so it lives as long as the device does.
+shader_cache: ?shader_cache_folder.Folder = null,
 /// What the frame is drawn into: a swapchain image, or a texture when there
 /// is no window.
 surface: ?rhi.Surface = null,
@@ -949,6 +953,12 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
         return error.RendererNotBuilt;
     }
     errdefer if (self.window) |*w| w.close();
+    // Where the device keeps what it compiles: before it opens, which it is
+    // told of, and kept here, where it stays put.
+    if (options.shader_cache) |path| if (options.io) |io| {
+        self.shader_cache = try .init(gpa, io, path);
+    };
+    errdefer if (self.shader_cache) |*held| held.deinit();
     for (candidates, 0..) |backend, attempt| {
         display.open(self, gpa, options, resolved, backend) catch |err| {
             if (err == Error.NoDisplay or attempt + 1 == candidates.len) return err;
@@ -982,7 +992,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
 
     self.sprites = try .init(gpa, &self.device);
     errdefer self.sprites.deinit(gpa);
-    self.renderer3d = try .init(gpa, &self.device);
+    self.renderer3d = try .init(&self.device);
     errdefer self.renderer3d.deinit(gpa);
     self.renderer3d.debug = options.debug_3d;
     self.screen_texture = try .init(gpa, &self.device);
@@ -1104,6 +1114,7 @@ pub fn destroy(self: *App) void {
     if (self.offscreen) |t| self.device.destroyTexture(t);
     if (self.surface) |s| self.device.destroySurface(s);
     self.device.deinit();
+    if (self.shader_cache) |*held| held.deinit();
     if (self.window) |*w| w.close();
 
     gpa.destroy(self);

@@ -336,6 +336,18 @@ const app = try App.create(gpa, flags.apply(.{ .title = "game", .io = io }));
 `--capture shot.png` keeps the last frame, the same picture on every
 machine, and `--stats report.json` what each frame cost.
 
+**Shaders are compiled once, and only when they are needed.** The 3D
+renderer's shaders are compiled the first time anything 3D is drawn, so a
+2D game or a tool compiles none of them. Direct3D compiles HLSL at run time,
+slowly, so `Options.shader_cache` names a folder the device keeps each
+compiled stage in, by a hash of its source, and takes it from the next run:
+`render.shader_cache.defaultFolder` - `fluxion/shader-cache` in the system's
+cache folder - is the one the runtime and the editor share, and
+`--shader-cache <folder>` puts it elsewhere. The lit surface keeps its lights
+in loops (`[[dont_unroll]]`) and its debug views in a variant of their own,
+compiled only once one is on: unrolled, the one shader took d3dcompiler half
+a minute.
+
 **A dedicated server is the runtime built as `fluxion-server`.** It has no
 window and no sound, holds its frames to 128 a second, and its console is
 the terminal it was started in: each line typed there is the game's for a

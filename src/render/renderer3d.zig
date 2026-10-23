@@ -512,8 +512,12 @@ pub const Renderer3D = struct {
     /// Null where the device draws into no depth format, and nothing 3D is
     /// drawn.
     depth_format: ?rhi.Format,
-    /// The engine's own shader: a material with none of its own.
+    /// The engine's own shader: a material with none of its own. This and
+    /// the passes below are made by `prepare`, the first time anything 3D
+    /// is drawn: null until then.
     plain: ?shader3d.Compiled = null,
+    /// Whether `prepare` failed.
+    prepare_failed: bool = false,
     post: ?post3d.Post3D = null,
     /// What smooth surfaces reflect: see `render/reflection_probes.zig`.
     reflections: ?reflection_probes.Reflections = null,
@@ -739,7 +743,9 @@ pub const Renderer3D = struct {
     const cookie_size = 256;
     const cookie_across = 4;
 
-    pub fn init(gpa: Allocator, device: *rhi.Device) !Renderer3D {
+    /// What every draw needs and nothing has to compile: its buffers, its
+    /// pictures of one texel and its samplers. The rest is `prepare`'s.
+    pub fn init(device: *rhi.Device) !Renderer3D {
         const frame = try device.createBuffer(.{ .kind = .uniform, .size = @sizeOf(Frame), .dynamic = true, .label = "3D frame" });
         errdefer device.destroyBuffer(frame);
         const front_frame = try device.createBuffer(.{ .kind = .uniform, .size = @sizeOf(Frame), .dynamic = true, .label = "3D front frame" });
@@ -775,7 +781,7 @@ pub const Renderer3D = struct {
         errdefer device.destroySampler(comparing);
         const reading = try device.createSampler(.nearest);
         errdefer device.destroySampler(reading);
-        var self: Renderer3D = .{
+        const self: Renderer3D = .{
             .device = device,
             .depth_format = depthFormat(device),
             .frame = frame,
@@ -797,25 +803,52 @@ pub const Renderer3D = struct {
             .reading = reading,
         };
         if (atlas_format == null) log.warn("the {t} backend reads no depth here: 3D lights cast no shadows", .{device.info().backend});
-        const depth_format = self.depth_format orelse {
-            log.warn("the {t} backend draws into no depth format here: nothing 3D is drawn", .{device.info().backend});
-            return self;
-        };
+        if (self.depth_format == null) log.warn("the {t} backend draws into no depth format here: nothing 3D is drawn", .{device.info().backend});
+        return self;
+    }
+
+    /// The shaders and passes the 3D world is drawn with: made the first
+    /// time it is drawn, so that an app that draws nothing 3D - a project
+    /// manager, a 2D game - never compiles them. Nothing where the device
+    /// draws into no depth. One that fails fails every draw after it the
+    /// same way, rather than compile it all again each frame.
+    pub fn prepare(self: *Renderer3D, gpa: Allocator) !void {
+        if (self.plain != null) return;
+        if (self.prepare_failed) return error.ShaderFailed;
+        const depth_format = self.depth_format orelse return;
+        errdefer self.prepare_failed = true;
+        const device = self.device;
         var problems: std.Io.Writer.Allocating = .init(gpa);
         defer problems.deinit();
         self.plain = shader3d.compile(gpa, device, shader3d.plain, "3D", &problems.writer) catch |err| {
             log.err("the 3D shader: {s}", .{problems.written()});
             return err;
         };
-        errdefer self.plain.?.deinit(device);
+        errdefer {
+            self.plain.?.deinit(device);
+            self.plain = null;
+        }
         self.post = try .init(gpa, device, depth_format);
-        errdefer self.post.?.deinit(gpa);
+        errdefer {
+            self.post.?.deinit(gpa);
+            self.post = null;
+        }
         self.sky_draw = try .init(gpa, device);
-        errdefer self.sky_draw.?.deinit(gpa, device);
+        errdefer {
+            self.sky_draw.?.deinit(gpa, device);
+            self.sky_draw = null;
+        }
         self.billboards = try .init(gpa, device);
+        errdefer {
+            self.billboards.?.deinit(gpa);
+            self.billboards = null;
+        }
         self.reflections = try .init(gpa, device);
+        errdefer {
+            self.reflections.?.deinit();
+            self.reflections = null;
+        }
         self.volumes = try .init(gpa, device);
-        return self;
     }
 
     /// The most precise depth the device draws into and reads: what the
@@ -997,6 +1030,7 @@ pub const Renderer3D = struct {
             if (clear) |color| try clearOnly(device, into, color);
             return;
         };
+        try self.prepare(gpa);
         const post = &self.post.?;
         var environment = environmentIn(app, self.worlds);
         if (environment) |*held| self.debugEffects(held);
@@ -1187,17 +1221,12 @@ pub const Renderer3D = struct {
             };
             // A shader whose pipeline the device refuses is drawn as the
             // engine's own, and is not asked again.
-            const pipeline = (if (first.depth_first)
-                first.compiled.afterDepthPipelineOf(device, post.light_format, depth_format, samples, .of(first.way))
-            else
-                first.compiled.pipelineOf(device, post.light_format, depth_format, samples, .of(first.way))) catch |err| blk: {
+            const way: shader3d.Way = .of(first.way);
+            const pipeline = self.litPipelineOf(first.compiled, post.light_format, depth_format, samples, way, first.depth_first) catch |err| blk: {
                 const plain = &self.plain.?;
                 if (first.compiled == plain) return err;
                 first.params = no_params;
-                break :blk try if (first.depth_first)
-                    plain.afterDepthPipelineOf(device, post.light_format, depth_format, samples, .of(first.way))
-                else
-                    plain.pipelineOf(device, post.light_format, depth_format, samples, .of(first.way));
+                break :blk try self.litPipelineOf(plain, post.light_format, depth_format, samples, way, first.depth_first);
             };
             try bind.setPipeline(pipeline);
             try self.bindSurface(&bind, first, start, shadow_map);
@@ -2189,6 +2218,16 @@ pub const Renderer3D = struct {
             // What is laid over what is behind it casts no shadow.
             if (casts and !blend) try self.casters.append(gpa, .{ .item = item, .bounds = bounds, .still = still });
         }
+    }
+
+    /// The pipeline a surface is lit with by `compiled`: as a debug view in
+    /// the shader shows it while one is on, and after its depth where that
+    /// was drawn first.
+    fn litPipelineOf(self: *const Renderer3D, compiled: *shader3d.Compiled, color_format: rhi.Format, depth_format: rhi.Format, samples: u32, way: shader3d.Way, depth_first: bool) !rhi.Pipeline {
+        const device = self.device;
+        if (self.debug.view.inShader() > 0) return compiled.shownPipelineOf(device, color_format, depth_format, samples, way, depth_first);
+        if (depth_first) return compiled.afterDepthPipelineOf(device, color_format, depth_format, samples, way);
+        return compiled.pipelineOf(device, color_format, depth_format, samples, way);
     }
 
     /// What the material `chosen` is drawn as this draw: worked out the

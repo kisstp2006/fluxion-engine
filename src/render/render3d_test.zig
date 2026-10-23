@@ -100,6 +100,32 @@ test "the boxes a camera sees are drawn together, and one behind it is left out"
     try testing.expectEqual(@as(u32, 5), app.renderer3d.drawn);
 }
 
+test "the 3D passes are made the first time anything 3D is drawn, and a debug view's variant only once one is on" {
+    const app = try headless();
+    defer app.destroy();
+    try testing.expect(app.renderer3d.plain == null);
+    // A mesh with no camera to see it: nothing 3D drawn, nothing compiled.
+    _ = try boxAt(app, 0, 0, 0);
+    _ = try app.step();
+    try testing.expect(app.renderer3d.plain == null);
+    try testing.expect(app.renderer3d.post == null);
+    try testing.expect(app.renderer3d.reflections == null);
+
+    _ = try looking(app);
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.drawn);
+    try testing.expect(app.renderer3d.post != null);
+    try testing.expect(app.renderer3d.sky_draw != null);
+    try testing.expect(app.renderer3d.reflections != null);
+    try testing.expect(app.renderer3d.plain.?.shown == null);
+
+    // A debug view the shader draws: with the variant made for it.
+    app.renderer3d.debug.view = .direct_light;
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.drawn);
+    try testing.expect(app.renderer3d.plain.?.shown != null);
+}
+
 test "a mesh past its visibility range is not drawn, and every draw of a frame is counted together" {
     const app = try headless();
     defer app.destroy();
@@ -959,6 +985,8 @@ test "a reflection probe is given a place as it comes, read once it is captured,
     const app = try headless();
     defer app.destroy();
     const probe = try app.world.spawnWith(.{ Transform3D.at(0, 1, 0), components.ReflectionProbe3D{} });
+    // Made the first time anything 3D is drawn; here, before that.
+    try app.renderer3d.prepare(app.gpa);
     const reflections = &app.renderer3d.reflections.?;
     const everywhere: fmath.Frustum = .fromViewProjection(fmath.Mat4.identity, .gl);
     try reflections.show(app, .zero, everywhere, null);
