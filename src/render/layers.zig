@@ -37,6 +37,9 @@ pub fn target(app: *App) rhi.RenderTarget {
 
 /// Draw the layers, back to front, into one target.
 pub fn render(app: *App) !void {
+    // A window kept hidden shows nothing yet: a frame put on it would show
+    // it, on Wayland.
+    if (app.window) |*window| if (window.hidden) return;
     try drawLayers(app, target(app), @floatFromInt(app.width), @floatFromInt(app.height));
     if (app.surface) |surface| try app.device.present(surface);
 }

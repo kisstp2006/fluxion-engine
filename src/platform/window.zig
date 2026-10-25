@@ -190,6 +190,10 @@ close_pressed: bool = false,
 /// What the game asked the pointer to do.
 cursor_wanted: Cursor = .normal,
 
+/// Opened hidden and not shown yet. Nothing is drawn into it meanwhile:
+/// on Wayland the first frame shown would show the window.
+hidden: bool = false,
+
 /// Whether the window has the keyboard. Asked of the platform at `open`,
 /// because Windows gives a new window the keyboard only if its program had
 /// it.
@@ -221,6 +225,7 @@ pub fn open(self: *Window, gpa: Allocator, desc: Desc) Error!void {
         .width = desc.width,
         .height = desc.height,
         .has_gl_context = desc.gl,
+        .hidden = !desc.visible,
         .has_gl_es = desc.gl and desc.gl_es,
     };
     errdefer self.ctx.deinit();
@@ -531,6 +536,7 @@ pub fn keepAwake(self: *const Window) bool {
 /// Show a window opened hidden.
 pub fn show(self: *Window) void {
     self.handle.show();
+    self.hidden = false;
 }
 
 /// The screens attached, as the system lists them.
