@@ -191,6 +191,23 @@ pub const Registry = struct {
         return found[0..count];
     }
 
+    /// Whether `names`, registered components' names, are in the order they
+    /// were registered in.
+    pub fn inOrder(self: *const Registry, names: []const []const u8) bool {
+        var last: usize = 0;
+        for (names, 0..) |name, i| {
+            const at = self.indexOf(name) orelse continue;
+            if (i > 0 and at < last) return false;
+            last = at;
+        }
+        return true;
+    }
+
+    fn indexOf(self: *const Registry, name: []const u8) ?usize {
+        for (self.entries.items, 0..) |*entry, at| if (std.mem.eql(u8, entry.name, name)) return at;
+        return null;
+    }
+
     /// Put the component called `name` on an entity, holding its defaults,
     /// and hand it back; one it has already is handed back as it is.
     pub fn addNamed(self: *const Registry, world: *World, entity: Entity, name: []const u8) ComponentError!reflect.Value {
@@ -276,6 +293,90 @@ pub const Unknown = struct {
             gpa.free(kept.value);
         }
         list.deinit(gpa);
+    }
+};
+
+/// The order an entity's components are listed in, where it is not the
+/// order they were registered in: the order an editor's user put them in. A
+/// scene keeps it as the order it writes them in, and reading one gives it
+/// back, so it needs no field of its own. The names are the registry's,
+/// which last as long as it does.
+pub const ComponentOrder = struct {
+    /// An array map, so that `forgetDead` can walk it by index while
+    /// removing from it.
+    by_entity: std.array_hash_map.Auto(Entity, std.ArrayList([]const u8)) = .empty,
+
+    pub fn deinit(self: *ComponentOrder, gpa: Allocator) void {
+        for (self.by_entity.values()) |*list| list.deinit(gpa);
+        self.by_entity.deinit(gpa);
+    }
+
+    /// Every one forgotten: the world was cleared.
+    pub fn clear(self: *ComponentOrder, app: *App) void {
+        for (self.by_entity.values()) |*list| list.deinit(app.gpa);
+        self.by_entity.clearRetainingCapacity();
+    }
+
+    /// The names an entity's components are listed in first, in that
+    /// order; none for one in the registry's order.
+    pub fn of(self: *const ComponentOrder, entity: Entity) []const []const u8 {
+        const list = self.by_entity.getPtr(entity) orelse return &.{};
+        return list.items;
+    }
+
+    /// List `entity`'s components as `names` says, the registry's own names.
+    pub fn set(self: *ComponentOrder, gpa: Allocator, entity: Entity, names: []const []const u8) Allocator.Error!void {
+        const slot = try self.by_entity.getOrPut(gpa, entity);
+        if (!slot.found_existing) slot.value_ptr.* = .empty;
+        slot.value_ptr.clearRetainingCapacity();
+        try slot.value_ptr.appendSlice(gpa, names);
+    }
+
+    /// List `entity`'s components in the registry's order again.
+    pub fn forget(self: *ComponentOrder, gpa: Allocator, entity: Entity) void {
+        const at = self.by_entity.getIndex(entity) orelse return;
+        self.by_entity.values()[at].deinit(gpa);
+        self.by_entity.swapRemoveAt(at);
+    }
+
+    /// `listed`, an entity's components in the registry's order, put in
+    /// the entity's: those it names first, as it names them, and the rest
+    /// after, as they were.
+    pub fn sort(self: *const ComponentOrder, entity: Entity, listed: []ComponentValue) void {
+        const order = self.of(entity);
+        if (order.len == 0) return;
+        const rankOf = struct {
+            fn rank(names: []const []const u8, name: []const u8, at: usize) usize {
+                for (names, 0..) |named, i| if (std.mem.eql(u8, named, name)) return i;
+                return names.len + at;
+            }
+        }.rank;
+        // As they came: the rank of one not named is after every named one,
+        // and in the order it was listed.
+        var ranks: [64]usize = undefined;
+        const count = @min(listed.len, ranks.len);
+        for (listed[0..count], 0..) |component, at| ranks[at] = rankOf(order, component.name, at);
+        // Few enough to sort by inserting, which keeps equals in place.
+        var i: usize = 1;
+        while (i < count) : (i += 1) {
+            var j = i;
+            while (j > 0 and ranks[j - 1] > ranks[j]) : (j -= 1) {
+                std.mem.swap(usize, &ranks[j - 1], &ranks[j]);
+                std.mem.swap(ComponentValue, &listed[j - 1], &listed[j]);
+            }
+        }
+    }
+
+    /// Forget the order of every entity that has died. Once a frame, as the
+    /// names are.
+    pub fn forgetDead(self: *ComponentOrder, app: *App) void {
+        var at = self.by_entity.count();
+        while (at > 0) {
+            at -= 1;
+            if (app.world.isAlive(self.by_entity.keys()[at])) continue;
+            self.by_entity.values()[at].deinit(app.gpa);
+            self.by_entity.swapRemoveAt(at);
+        }
     }
 };
 

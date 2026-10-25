@@ -198,6 +198,7 @@ pub fn besideOf(comptime T: type) []const Beside {
 /// registered as. See `registry.zig`.
 pub const Registry = @import("registry.zig").Registry;
 pub const Unknown = @import("registry.zig").Unknown;
+pub const ComponentOrder = @import("registry.zig").ComponentOrder;
 pub const nameOf = @import("registry.zig").nameOf;
 
 /// Writing a world down: see `scene_write.zig`.

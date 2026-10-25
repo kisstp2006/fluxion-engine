@@ -254,14 +254,32 @@ pub const Saving = struct {
             try saving.writeOverrides(w, e, instance.template);
             return w.endObject();
         };
-        for (app.scene_components.entries.items) |entry| {
-            const id = entry.findIdIn(&app.world) orelse continue;
-            const cell = app.world.cellOf(e, id) orelse continue;
-            try w.key(entry.name);
-            try entry.write(saving, w, cell);
+        // In the order its components are listed in: one put in an order
+        // of its own is read back in it.
+        const order = app.component_order.of(e);
+        for (order) |name| {
+            const entry = app.scene_components.find(name) orelse continue;
+            try saving.writeComponent(w, e, entry);
+        }
+        for (app.scene_components.entries.items) |*entry| {
+            if (named(order, entry.name)) continue;
+            try saving.writeComponent(w, e, entry);
         }
         try saving.writeUnknown(w, e);
         try w.endObject();
+    }
+
+    fn writeComponent(saving: *Saving, w: *json.Writer, e: Entity, entry: *const scene.Registry.Entry) json.Writer.Error!void {
+        const app = saving.app;
+        const id = entry.findIdIn(&app.world) orelse return;
+        const cell = app.world.cellOf(e, id) orelse return;
+        try w.key(entry.name);
+        try entry.write(saving, w, cell);
+    }
+
+    fn named(names: []const []const u8, name: []const u8) bool {
+        for (names) |n| if (std.mem.eql(u8, n, name)) return true;
+        return false;
     }
 
     /// What an instance's root has that its scene did not give it: the

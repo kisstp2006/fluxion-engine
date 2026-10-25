@@ -462,6 +462,10 @@ pub const Loading = struct {
                 // Given once the whole entity is read, when its parent is,
                 // since a name is its own among its parent's children.
                 var given: ?[]const u8 = null;
+                // The order its components come in: the order they are
+                // listed in, where it is not the registry's.
+                var order: [64][]const u8 = undefined;
+                var ordered: usize = 0;
                 _ = try loading.next();
                 while (try loading.key()) |member| {
                     if (std.mem.eql(u8, member, "uuid") or std.mem.eql(u8, member, "instance")) {
@@ -528,6 +532,16 @@ pub const Loading = struct {
                     const cell = app.world.cellOf(e, entry.findIdIn(&app.world).?).?;
                     try entry.read(loading, cell);
                     loading.path.pop(mark);
+                    if (ordered < order.len) {
+                        order[ordered] = entry.name;
+                        ordered += 1;
+                    }
+                }
+                // An instance's root keeps its scene's order.
+                if (!loading.overriding) {
+                    if (app.scene_components.inOrder(order[0..ordered])) {
+                        app.component_order.forget(app.gpa, e);
+                    } else try app.component_order.set(app.gpa, e, order[0..ordered]);
                 }
                 // A root of the scene hangs from what it was read under.
                 if (!loading.told.?.parented.items[place] and !loading.parent.isNone()) try hang(app, e, loading.parent);

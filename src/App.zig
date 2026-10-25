@@ -287,6 +287,9 @@ scene_components: scene.Registry = .{},
 /// The components scenes held that nothing here is registered as, each kept
 /// with its entity and written back with it. See `unknownComponentsOf`.
 unknown_components: scene.Unknown = .{},
+/// The order each entity's components are listed in, where it is not the
+/// order they were registered in. See `moveComponent`.
+component_order: scene.ComponentOrder = .{},
 /// What every named entity is called. See `scene/names.zig`.
 names: Names = .{},
 /// Every entity's UUID, and what new ones are drawn from. See
@@ -620,14 +623,14 @@ random_source: std.Random.DefaultPrng,
 /// `clearWorld` and `forgetTheDead`. A table of an entity's is listed here,
 /// or a world cleared hands its old entries to the new world's entities.
 const entity_tables = .{
-    .names,            .uuids,       .tree,               .groups,
-    .slide_collisions, .instances,   .unknown_components, .exports,
-    .tweens,           .drawings,    .particles,          .texts,
-    .shader_params,    .views,       .animation_players,  .signals,
-    .current_scene,    .tile_chunks, .bodies,             .areas,
-    .picking,          .audio,       .control_tree,       .poses,
-    .bodies3d,         .areas3d,     .slide_collisions3d, .picking3d,
-    .navigation,       .particles3d, .csg,
+    .names,            .uuids,         .tree,               .groups,
+    .slide_collisions, .instances,     .unknown_components, .exports,
+    .component_order,  .tweens,        .drawings,           .particles,
+    .texts,            .shader_params, .views,              .animation_players,
+    .signals,          .current_scene, .tile_chunks,        .bodies,
+    .areas,            .picking,       .audio,              .control_tree,
+    .poses,            .bodies3d,      .areas3d,            .slide_collisions3d,
+    .picking3d,        .navigation,    .particles3d,        .csg,
 };
 
 /// The engine's own components: what every scene can hold from the start.
@@ -1062,6 +1065,7 @@ pub fn destroy(self: *App) void {
     self.uuids.deinit(gpa);
     self.scene_components.deinit(gpa);
     self.unknown_components.deinit(gpa);
+    self.component_order.deinit(gpa);
     self.exports.deinit(gpa);
     self.signals.deinit();
     self.event_channels.deinit(gpa);
@@ -1669,7 +1673,33 @@ pub fn componentOfType(self: *App, entity: ecs.Entity, t: *const reflect.Type) ?
 /// Every registered component an entity has, in the order they were
 /// registered - the engine's first - as many as `found` holds.
 pub fn componentsOf(self: *App, entity: ecs.Entity, found: []ComponentValue) []ComponentValue {
-    return self.scene_components.componentsOf(&self.world, entity, found);
+    const listed = self.scene_components.componentsOf(&self.world, entity, found);
+    self.component_order.sort(entity, listed);
+    return listed;
+}
+
+/// List an entity's component called `name` `to` a place among its
+/// components - before the one there now, counting it where it is - as an
+/// editor's user drags its card: the order `componentsOf` lists them in, a
+/// scene writes them in and reading it gives back. Nothing for a component
+/// it has not got.
+pub fn moveComponent(self: *App, entity: ecs.Entity, name: []const u8, to: usize) Allocator.Error!void {
+    var found: [64]ComponentValue = undefined;
+    const listed = self.componentsOf(entity, &found);
+    var names: [64][]const u8 = undefined;
+    for (listed, 0..) |component, at| names[at] = component.name;
+    const was = for (listed, 0..) |component, at| {
+        if (std.mem.eql(u8, component.name, name)) break at;
+    } else return;
+    var place = @min(to, listed.len);
+    if (place > was) place -= 1;
+    const moved = names[was];
+    std.mem.copyForwards([]const u8, names[was .. listed.len - 1], names[was + 1 .. listed.len]);
+    std.mem.copyBackwards([]const u8, names[place + 1 .. listed.len], names[place .. listed.len - 1]);
+    names[place] = moved;
+    // In the registry's order again, it keeps none.
+    if (self.scene_components.inOrder(names[0..listed.len])) return self.component_order.forget(self.gpa, entity);
+    try self.component_order.set(self.gpa, entity, names[0..listed.len]);
 }
 
 /// Put the component called `name` on an entity, holding its defaults, and

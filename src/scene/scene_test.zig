@@ -240,6 +240,41 @@ test "one entity is written as a scene writes it, or with every field for an ins
     try testing.expectEqual(@as(?bool, true), whole.get("Camera2D").get("active").asBool());
 }
 
+test "an entity's components moved into an order of their own are listed, written and read back in it" {
+    const app = try headless();
+    defer app.destroy();
+    const thing = try app.world.spawnWith(.{ Transform2D.at(1, 2), Sprite{}, Camera2D{} });
+    try app.setName(thing, "thing");
+    var found: [8]App.ComponentValue = undefined;
+    try testing.expectEqualStrings("Transform2D", app.componentsOf(thing, &found)[0].name);
+
+    // The camera's card dragged to the top, then the sprite's under it.
+    try app.moveComponent(thing, "Camera2D", 0);
+    try app.moveComponent(thing, "Sprite", 1);
+    const listed = app.componentsOf(thing, &found);
+    try testing.expectEqualStrings("Camera2D", listed[0].name);
+    try testing.expectEqualStrings("Sprite", listed[1].name);
+    try testing.expectEqualStrings("Transform2D", listed[2].name);
+
+    for ([_]json.Format{ .json, .cbor }) |format| {
+        const bytes = try write(app, testing.allocator, .{ .format = format });
+        defer testing.allocator.free(bytes);
+        app.clearWorld();
+        _ = try read(app, bytes, .{});
+        const back = app.componentsOf(app.find("thing").?, &found);
+        try testing.expectEqualStrings("Camera2D", back[0].name);
+        try testing.expectEqualStrings("Sprite", back[1].name);
+        try testing.expectEqualStrings("Transform2D", back[2].name);
+    }
+
+    // Put back in the registry's order, it keeps no order of its own.
+    const again = app.find("thing").?;
+    try app.moveComponent(again, "Transform2D", 0);
+    try app.moveComponent(again, "Sprite", 1);
+    try testing.expectEqual(@as(usize, 0), app.component_order.of(again).len);
+    try testing.expectEqualStrings("Camera2D", app.componentsOf(again, &found)[2].name);
+}
+
 test "a scene comes back as it went, from JSON and from CBOR" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
