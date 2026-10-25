@@ -43,6 +43,9 @@ pub const Desc = struct {
     height: u32 = 600,
     resizable: bool = true,
     visible: bool = true,
+    /// With the system's frame and title bar; without, a borderless one: a
+    /// splash screen.
+    decorated: bool = true,
 };
 
 /// What lays the window's interface out each frame, inside a root that
@@ -184,6 +187,8 @@ pub fn open(app: *App, desc: Desc) !*ToolWindow {
             .width = desc.width,
             .height = desc.height,
             .resizable = desc.resizable,
+            .decorated = desc.decorated,
+            .visible = desc.visible,
         });
         errdefer handle.destroy();
         tool.handle = handle;

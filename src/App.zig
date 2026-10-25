@@ -6279,6 +6279,15 @@ pub fn keepScreenOn(self: *const App) bool {
     return false;
 }
 
+/// Show the window `Options.hidden` kept hidden, in front. Nothing without
+/// a window, or with one shown already.
+pub fn showWindow(self: *App) void {
+    if (self.window) |*window| {
+        window.show();
+        window.handle.focus() catch {};
+    }
+}
+
 /// What the title bar says. Nothing without a window.
 pub fn setWindowTitle(self: *App, title: []const u8) Window.Error!void {
     if (self.window) |*window| try window.setTitle(title);

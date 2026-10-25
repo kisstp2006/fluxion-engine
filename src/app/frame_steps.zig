@@ -149,20 +149,18 @@ pub const order = [_]Step{
 /// What each of `order`'s steps is called, in its order: what a frame's
 /// stats name the step it spent longest in by.
 pub const order_names = [_][]const u8{
-    "tick", "fingers", "freshFrame", "feedInterface", "commands", "terminalLines", "States.changeAsked",
-    "bodiesBeforeTheSteps", "scriptsHearInput", "stage input", "engineKeys", "pointerSpeed", "picking",
-    "fixed steps", "freshInherited", "gameClocks", "frameTimers", "tween.update", "animation.update",
-    "ragdolls3d.update", "skeleton.update", "sprite_frames.update", "scriptsUpdate", "stage update",
-    "stage late", "deferredSignals", "current_scene.openAsked", "backgroundLoads",
-    "streaming.update", "tree.despawnOrphans", "tile_chunks.despawnOrphans", "sound",
-    "emitters", "scriptsEndOfFrame", "session.endOfFrame", "forgetTheDead", "sprite_frames.show", "cameras.follow", "debugViews",
-    "freshInherited", "layOut", "skeleton.update", "skeleton.drawBones", "textureMips", "draw",
+    "tick",                 "fingers",             "freshFrame",                 "feedInterface", "commands",         "terminalLines",           "States.changeAsked",
+    "bodiesBeforeTheSteps", "scriptsHearInput",    "stage input",                "engineKeys",    "pointerSpeed",     "picking",                 "fixed steps",
+    "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",  "animation.update", "ragdolls3d.update",       "skeleton.update",
+    "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",    "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
+    "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "sound",         "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
+    "forgetTheDead",        "sprite_frames.show",  "cameras.follow",             "debugViews",    "freshInherited",   "layOut",                  "skeleton.update",
+    "skeleton.drawBones",   "textureMips",         "draw",
 };
 
 comptime {
     std.debug.assert(order_names.len == order.len);
 }
-
 
 /// One fixed step.
 pub const fixed_step = [_]Step{

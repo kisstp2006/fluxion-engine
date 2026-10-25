@@ -395,6 +395,8 @@ pub fn openBeside(self: *Window, desc: Desc) Error!platform.Window {
         .width = desc.width,
         .height = desc.height,
         .resizable = desc.resizable,
+        .decorated = desc.decorated,
+        .visible = desc.visible,
         .gl = if (self.has_gl_context) contextFor(self.has_gl_es) else null,
         .share_gl_with = if (self.has_gl_context) self.handle else null,
     });

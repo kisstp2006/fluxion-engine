@@ -130,6 +130,11 @@ pub const Options = struct {
     /// file's `display.borderless`.
     borderless: ?bool = null,
 
+    /// Put in its place but not shown, till `App.showWindow`: for a program
+    /// that shows something else first - an editor's splash screen while its
+    /// project opens. Frames go on all the same.
+    hidden: bool = false,
+
     /// Kept over every window that is not kept so itself. Null is the
     /// project file's `display.always_on_top`.
     always_on_top: ?bool = null,

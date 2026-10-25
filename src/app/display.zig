@@ -62,7 +62,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
         // Before anything is sized from the window, so the swapchain is made
         // at its final size. None of it fatal: a game that cannot be put
         // where it asks still runs, and says why.
-        placeWindow(&app.window.?, resolved);
+        placeWindow(&app.window.?, resolved, options.hidden);
     }
 
     const width = if (app.window) |*w| w.width else resolved.width;
@@ -126,7 +126,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
 /// Put a window opened hidden where and how `resolved` says - its screen or
 /// its point, its frame, its stacking, its mode - and show it. Whatever the
 /// system will not do is said, and the rest done.
-fn placeWindow(w: *Window, resolved: Resolved) void {
+fn placeWindow(w: *Window, resolved: Resolved, hidden: bool) void {
     const screens = w.screens();
     switch (resolved.initial_position) {
         .center_of_primary_screen => if (w.primaryScreen()) |primary| w.centerOn(primary) catch |err| log.info("the window could not be centred: {t}", .{err}),
@@ -142,8 +142,9 @@ fn placeWindow(w: *Window, resolved: Resolved) void {
     // system that takes no mode for a window not shown yet is asked again.
     const wanted = resolved.window_mode;
     if (wanted != .windowed) w.setMode(wanted) catch {};
-    w.show();
-    if (wanted != .windowed and w.mode() != wanted) w.setMode(wanted) catch |err| log.warn("the window could not open {t}: {t}", .{ wanted, err });
+    // Hidden, `App.showWindow` shows it.
+    if (!hidden) w.show();
+    if (!hidden and wanted != .windowed and w.mode() != wanted) w.setMode(wanted) catch |err| log.warn("the window could not open {t}: {t}", .{ wanted, err });
     w.setKeepAwake(resolved.keep_screen_on) catch |err| switch (err) {
         // A phone, a page and Wayland keep their screens as they will.
         error.Unavailable => {},
