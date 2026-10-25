@@ -229,7 +229,9 @@ pub fn destroy(self: *ToolWindow, app: *App) void {
     if (self.surface) |surface| app.device.destroySurface(surface);
     if (self.offscreen) |texture| app.device.destroyTexture(texture);
     self.deinit(app.gpa);
-    if (self.handle) |handle| handle.destroy();
+    if (self.handle) |handle| {
+        if (app.window) |*main| main.closeBeside(handle) else handle.destroy();
+    }
     app.gpa.destroy(self);
 }
 

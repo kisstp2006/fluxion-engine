@@ -399,8 +399,22 @@ pub fn openBeside(self: *Window, desc: Desc) Error!platform.Window {
         .share_gl_with = if (self.has_gl_context) self.handle else null,
     });
     // Whatever making it did, this window's context is the one drawn in.
-    if (self.has_gl_context) self.handle.makeContextCurrent() catch {};
+    self.takeContextBack();
     return made;
+}
+
+/// Close a window `openBeside` made. Letting go of its context leaves no
+/// context current at all - EGL's, on Wayland - while the device goes on
+/// drawing as if this window's were: so this one's is made current again,
+/// or every frame after would draw nowhere and fail to be shown.
+pub fn closeBeside(self: *Window, other: platform.Window) void {
+    other.destroy();
+    self.takeContextBack();
+}
+
+/// This window's context made the one drawn in again.
+fn takeContextBack(self: *Window) void {
+    if (self.has_gl_context) self.handle.makeContextCurrent() catch {};
 }
 
 /// Open the system's file dialog, in front of this window and modal to it.
