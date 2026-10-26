@@ -117,3 +117,48 @@ test "a graph runs on the Flux VM as Flux does: it calls a Flux file's function,
 
     try testing.expectError(error.GraphHasProblems, app.loadScript("res://broken.fxgraph"));
 }
+
+test "the nodes an editor offers come from what the engine gives scripts, and a graph made of them runs" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .fixed_delta = 0.25 });
+    defer app.destroy();
+    app.time.source = .{ .fixed = 0.25 };
+    try app.useScripts(.{});
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var components: std.ArrayList([]const u8) = .empty;
+    for (app.scene_components.entries.items) |entry| try components.append(arena, entry.name);
+    const found = try script.flux.service.catalog(testing.allocator, arena, app.scriptSetup());
+    const nodes = try fluxion_graph.catalog.build(arena, found, null, .{ .components = components.items });
+    try testing.expect(nodes.find("call:global:app.find") != null);
+    const update = nodes.find("event:update").?;
+    try testing.expectEqualStrings("float", update.event.?[0].type);
+
+    // rotation = rotation + dt, from the catalog's nodes.
+    var graph: fluxion_graph.Graph = try .init(testing.allocator);
+    defer graph.deinit();
+    const f = try graph.addFunction("update", .event);
+    for (update.event.?) |p| try f.params.append(graph.allocator(), p);
+    const set_entry = nodes.find("set:component:Transform2D.rotation").?;
+    const get_entry = nodes.find("get:component:Transform2D.rotation").?;
+    const set = try graph.addNode(f, set_entry.made.kind, .{ 0, 0 });
+    f.node(set).?.call = set_entry.made.call;
+    const get = try graph.addNode(f, get_entry.made.kind, .{ 0, 0 });
+    f.node(get).?.call = get_entry.made.call;
+    const sum = try graph.addNode(f, "math.add", .{ 0, 0 });
+    try graph.connect(f, .{ .node = 1, .pin = "then" }, .{ .node = set, .pin = "run" });
+    try graph.connect(f, .{ .node = sum, .pin = "out" }, .{ .node = set, .pin = "value" });
+    try graph.connect(f, .{ .node = get, .pin = "out" }, .{ .node = sum, .pin = "a" });
+    try graph.connect(f, .{ .node = 1, .pin = "dt" }, .{ .node = sum, .pin = "b" });
+    try testing.expectEqual(@as(usize, 0), (try fluxion_graph.catalog.check(arena, &graph.file, &nodes)).len);
+
+    const written = try graph.write(testing.allocator);
+    defer testing.allocator.free(written);
+    const spin = try app.addScript("spin.fxgraph", written);
+    const Transform2D = @import("../scene/components.zig").Transform2D;
+    const entity = try app.world.spawnWith(.{ Transform2D{}, script.Script.of(spin) });
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqual(@as(f32, 0.25), app.world.getConst(entity, Transform2D).?.rotation);
+}

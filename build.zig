@@ -358,12 +358,16 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
     // and its renderer behind `lazy` so a consumer never downloads what it
     // does not use; an engine uses all of it by definition, and a game that
     // depends on this wants every one of them.
-    // Over this package's fluxion-json, so a `json.Value` is one type.
+    // Over this package's fluxion-json and fluxion-script, so a `json.Value`
+    // and a VM are one type each.
     const graph = b.createModule(.{
         .root_source_file = graph_package.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "fluxion_json", .module = json.module("fluxion_json") }},
+        .imports = &.{
+            .{ .name = "fluxion_json", .module = json.module("fluxion_json") },
+            .{ .name = "fluxion_script", .module = script.module("fluxion_script") },
+        },
     });
 
     const mod_options: std.Build.Module.CreateOptions = .{

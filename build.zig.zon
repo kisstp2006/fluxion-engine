@@ -118,8 +118,8 @@
         // fluxion-reflect and fluxion-json are pinned where these are, so a
         // `reflect.Value` is one type across the two.
         .fluxion_script = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-script#833aafb5e0eaf0b88a3b5b9529d4cef2727ce387",
-            .hash = "fluxion_script-0.2.1-rt2DKndKFQCxTPkPv4_FOWjIZOKI13es0tXGUyUddQFy",
+            .url = "git+https://github.com/kisstp2006/fluxion-script#6c01fa3aeaccc814eb7b23222563c641c6a1eec2",
+            .hash = "fluxion_script-0.2.1-rt2DKouVFQAbWOWASDHXb1MT4hJ7jJ_5-VpYnDu7GvWB",
         },
         // Web requests: a script's `web` global, each request on a thread of
         // its own and its answer handed over once a frame.
@@ -161,8 +161,8 @@
         // VM: a language of `script/languages.zig`. Built over this
         // package's fluxion-json, as fluxion-ui is over its own.
         .fluxion_graph = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-graph#f465365196cc7f9a03120e81ab64cdaf7f52da44",
-            .hash = "fluxion_graph-0.1.0-FZ-0m0QCAQDm36PnURrO7l-OjXjHKY4Tkly321YNZf6r",
+            .url = "git+https://github.com/kisstp2006/fluxion-graph#3d3ca73e2d37ec4912c770f082b238fe0d71a46f",
+            .hash = "fluxion_graph-0.1.0-FZ-0mxWcAQBZe08FQPhxDV5P2jQvXf6ef8dgkNCAP2Kt",
         },
     },
     .paths = .{
