@@ -8,6 +8,10 @@
 //! in a ring - is said in the log at its node, and the file is kept as one
 //! that does not compile is; what the Flux it is made into does not compile
 //! is said as Flux's is.
+//!
+//! A program that watches its game's graphs run - an editor's Play - sets
+//! `trail` before `App.useScripts`: each graph is then made with a call
+//! before each node that runs, and what ran is kept there till it is taken.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -25,6 +29,54 @@ pub const language: languages.Language = .{
     .translate = translate,
 };
 
+/// What ran of the graphs, while it is set: the program's, from before the
+/// scripts are made until after they are gone.
+pub var trail: ?*Trail = null;
+
+/// The call a graph is made with before each node that runs, while `trail`
+/// is set.
+pub const trace_call = "__graph_ran";
+
+pub const Trail = struct {
+    gpa: Allocator,
+    /// The graphs made, by the number their calls give: each one's path.
+    files: std.ArrayList([]const u8) = .empty,
+    /// The nodes that ran since what ran was last taken, each once.
+    ran: std.AutoArrayHashMapUnmanaged(Ran, void) = .empty,
+
+    pub const Ran = struct {
+        /// Its graph's place in `files`.
+        file: u32,
+        /// Its function's place in the graph's.
+        function: u32,
+        node: u32,
+    };
+
+    pub fn init(gpa: Allocator) Trail {
+        return .{ .gpa = gpa };
+    }
+
+    pub fn deinit(self: *Trail) void {
+        for (self.files.items) |path| self.gpa.free(path);
+        self.files.deinit(self.gpa);
+        self.ran.deinit(self.gpa);
+    }
+
+    /// The number of the graph at `path`: the one it had, if it was made
+    /// before.
+    fn fileOf(self: *Trail, path: []const u8) Allocator.Error!u32 {
+        for (self.files.items, 0..) |known, i| if (std.mem.eql(u8, known, path)) return @intCast(i);
+        try self.files.append(self.gpa, try self.gpa.dupe(u8, path));
+        return @intCast(self.files.items.len - 1);
+    }
+};
+
+/// What a graph's trace call does: the node kept as one that ran.
+pub fn ran(file: i64, function: i64, node: i64) void {
+    const t = trail orelse return;
+    t.ran.put(t.gpa, .{ .file = @intCast(file), .function = @intCast(function), .node = @intCast(node) }, {}) catch {};
+}
+
 /// The language added to the table, once.
 pub fn add() void {
     if (languages.named(language.id) != null) return;
@@ -39,7 +91,8 @@ fn translate(gpa: Allocator, path: []const u8, bytes: []const u8) anyerror![]u8 
     defer graph.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const made = try fluxion_graph.compile.compile(arena.allocator(), &graph.file, .{ .path = path });
+    const trace: ?fluxion_graph.compile.Options.Trace = if (trail) |t| .{ .call = trace_call, .file = try t.fileOf(path) } else null;
+    const made = try fluxion_graph.compile.compile(arena.allocator(), &graph.file, .{ .path = path, .trace = trace });
     for (made.problems) |problem| {
         const function = if (problem.function) |at| graph.file.functions.items[at].name else "the struct";
         log.warn("{s}: {s}, node {d}: {s}", .{ path, function, problem.node, problem.message });
@@ -184,4 +237,36 @@ test "the nodes an editor offers come from what the engine gives scripts, and a 
     _ = try app.step();
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
     try testing.expectEqual(@as(f32, 0.25), app.world.getConst(entity, Transform2D).?.rotation);
+}
+
+test "with a trail set, the nodes of a graph that ran are kept, and the way not taken is not" {
+    var trail_kept = Trail.init(testing.allocator);
+    defer trail_kept.deinit();
+    trail = &trail_kept;
+    defer trail = null;
+
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .fixed_delta = 0.25 });
+    defer app.destroy();
+    app.time.source = .{ .fixed = 0.25 };
+    try app.useScripts(.{});
+    // if (true) print("yes") else print("no")
+    const lamp = try app.addScript("lamp.fxgraph",
+        \\{ "fluxion_graph": 1, "functions": [{ "name": "update", "kind": "event", "params": [{ "name": "dt", "type": "float" }],
+        \\  "nodes": [
+        \\    { "id": 1, "kind": "entry" },
+        \\    { "id": 2, "kind": "flow.branch", "values": [{ "pin": "condition", "value": true }] },
+        \\    { "id": 3, "kind": "flow.print", "values": [{ "pin": "value", "value": "yes" }] },
+        \\    { "id": 4, "kind": "flow.print", "values": [{ "pin": "value", "value": "no" }] } ],
+        \\  "links": [
+        \\    { "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "run" } },
+        \\    { "from": { "node": 2, "pin": "true" }, "to": { "node": 3, "pin": "run" } },
+        \\    { "from": { "node": 2, "pin": "false" }, "to": { "node": 4, "pin": "run" } } ],
+        \\  "next_id": 5 }] }
+    );
+    _ = try app.world.spawnWith(.{script.Script.of(lamp)});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqualStrings("lamp.fxgraph", trail_kept.files.items[0]);
+    for ([_]u32{ 1, 2, 3 }) |node| try testing.expect(trail_kept.ran.contains(.{ .file = 0, .function = 0, .node = node }));
+    try testing.expect(!trail_kept.ran.contains(.{ .file = 0, .function = 0, .node = 4 }));
 }

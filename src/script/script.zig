@@ -675,6 +675,8 @@ pub const Scripts = struct {
             .web = try vm.handle(&self.web_access),
             .net = try vm.handle(&self.net_access),
         }, if (options.entities) .world else .host);
+        // What graphs made to be watched call.
+        if (graph_language.trail != null) try vm.defineFn(graph_language.trace_call, graph_language.ran);
         self.frame = try vm.newSignal("frame", 0);
         try vm.hold(self.frame);
         self.vm = vm;
