@@ -203,9 +203,10 @@ pub const Callable = union(enum) {
     named: Named,
     /// A Zig function. Never saved with a scene.
     zig: ZigFn,
-    /// The scripts' own signal for this one - what a script connects to and
-    /// awaits as `timer.timeout` - emitted as this is. Never saved.
-    script,
+    /// A runtime's own signal for this one - what a script connects to and
+    /// awaits as `timer.timeout` - emitted as this is: the runtime's place
+    /// in `App.runtimes`. Never saved.
+    script: u32,
 
     pub const Named = struct {
         target: Entity,
@@ -248,7 +249,7 @@ pub const Callable = union(enum) {
         return switch (a) {
             .named => |n| b == .named and n.target.eql(b.named.target) and std.mem.eql(u8, n.name, b.named.name),
             .zig => |z| b == .zig and z.id == b.zig.id,
-            .script => b == .script,
+            .script => |at| b == .script and b.script == at,
         };
     }
 };
@@ -846,8 +847,9 @@ pub const Signals = struct {
                 if (!app.world.isAlive(n.target)) return;
                 app.callMethodOn(n.target, n.name, call.args) catch |err| self.failed(call, n.name, err);
             },
-            .script => if (app.scripts) |scripts| {
-                scripts.calls.bridge(scripts, call.source, call.component, call.signal, call.args) catch |err| self.failed(call, "the scripts", err);
+            .script => |at| if (at < app.runtimes.items.len) {
+                const r = app.runtimes.items[at];
+                r.calls.bridge(r.context, call.source, call.component, call.signal, call.args) catch |err| self.failed(call, "the scripts", err);
             },
         }
     }

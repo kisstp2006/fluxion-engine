@@ -61,9 +61,9 @@ pub fn signalNamed(app: *App, entity: Entity, name: []const u8) Error!Signal {
 /// The signal `name` the entity's script declares, if it has a script that
 /// does.
 fn scriptSignal(app: *App, entity: Entity, name: []const u8) ?Signal {
-    const scripts = app.scripts orelse return null;
+    const r = app.scriptRuntimeOf(entity) orelse return null;
     var found: [64]Info = undefined;
-    for (scripts.calls.signals(scripts, entity, &found)) |info| {
+    for (r.calls.signals(r.context, entity, &found)) |info| {
         if (std.mem.eql(u8, info.name, name)) return .{ .app = app, .source = entity, .component = script_component, .name = info.name };
     }
     return null;
@@ -88,7 +88,7 @@ pub fn signalsOf(app: *App, entity: Entity, found: []Info) []Info {
     var held: [64]registry.ComponentValue = undefined;
     for (app.componentsOf(entity, &held)) |component| {
         if (std.mem.eql(u8, component.name, script_component)) {
-            if (app.scripts) |scripts| count += scripts.calls.signals(scripts, entity, found[count..]).len;
+            if (app.scriptRuntimeOf(entity)) |r| count += r.calls.signals(r.context, entity, found[count..]).len;
             continue;
         }
         const entry = app.scene_components.find(component.name) orelse continue;
@@ -161,7 +161,7 @@ pub fn methodsOf(app: *App, receiver: Entity, found: []MethodInfo) []MethodInfo 
     var held: [64]registry.ComponentValue = undefined;
     for (app.componentsOf(receiver, &held)) |component| {
         if (std.mem.eql(u8, component.name, script_component)) {
-            if (app.scripts) |scripts| count += scripts.calls.methods(scripts, receiver, found[count..]).len;
+            if (app.scriptRuntimeOf(receiver)) |r| count += r.calls.methods(r.context, receiver, found[count..]).len;
             continue;
         }
         for (component.value.type.methods.slice()) |*m| {
@@ -212,8 +212,8 @@ pub fn callMethodOn(app: *App, receiver: Entity, name: []const u8, args: []const
     }
     if (owner) |value| return calls.call(value, method, args, null);
     if (scripted) {
-        const scripts = app.scripts.?;
-        return scripts.calls.callMethod(scripts, receiver, method, args);
+        const r = app.scriptRuntimeOf(receiver).?;
+        return r.calls.callMethod(r.context, receiver, method, args);
     }
     if (component == null) {
         if (app.signals.methods.get(name)) |m| return m.call(app, receiver, args);
@@ -241,8 +241,8 @@ pub fn hasMethod(app: *App, receiver: Entity, name: []const u8) bool {
 }
 
 fn scriptHasMethod(app: *App, entity: Entity, name: []const u8) bool {
-    const scripts = app.scripts orelse return false;
-    return scripts.calls.hasMethod(scripts, entity, name);
+    const r = app.scriptRuntimeOf(entity) orelse return false;
+    return r.calls.hasMethod(r.context, entity, name);
 }
 
 /// A connection's signal as the listings give it and a scene writes it: the

@@ -51,9 +51,13 @@
 //! }
 //! ```
 //!
-//! **One VM for the app.** `App.useScripts` makes it and registers `Script`
-//! for scenes. A game that never calls it compiles none of the language in:
-//! the frame reaches the scripts through pointers only `useScripts` sets.
+//! **One VM for the app**, and one of its runtimes. `App.useScripts` makes
+//! it, adds it to `App.runtimes` and registers `Script` for scenes. A game
+//! that never calls it compiles none of the language in: the frame reaches
+//! every runtime through the pointers of `runtime.Calls`. A `Script` whose
+//! file is another language's - by its ending, see `languages` - is that
+//! runtime's to make and step, and this VM leaves it alone; a language
+//! translated to Flux, as a graph is, is this VM's.
 //!
 //! **Every script sees `app`**: the engine, with the calls
 //! `App.reflect_methods` lists. **Every instance sees `self.entity`**, which
@@ -144,6 +148,13 @@ const platform = @import("fluxion_platform");
 const reflect = @import("fluxion_reflect");
 /// The language: its VM, its values, its language service.
 pub const flux = @import("fluxion_script");
+/// The languages scripts are written in, and what runs them: Flux, run by
+/// the `Scripts` here, is one of each.
+pub const languages = @import("languages.zig");
+pub const runtime = @import("runtime.zig");
+pub const Runtime = runtime.Runtime;
+pub const Callable = runtime.Callable;
+pub const ScriptField = runtime.ScriptField;
 
 const math = @import("fluxion_math");
 
@@ -251,11 +262,13 @@ pub const Options = struct {
     entities: bool = true,
 };
 
-/// A `.flux` file loaded into the app's VM, the way a `FontHandle` is a
-/// font.
+/// A script file read by one of the app's runtimes, the way a `FontHandle`
+/// is a font: the runtime's own handle of it, and which runtime's.
 pub const ScriptHandle = extern struct {
     index: u32 = 0,
     generation: u32 = 0,
+    /// Which of `App.runtimes` read it.
+    runtime: u32 = 0,
 
     pub const none: ScriptHandle = .{};
 
@@ -267,15 +280,21 @@ pub const ScriptHandle = extern struct {
     }
 
     pub fn eql(a: ScriptHandle, b: ScriptHandle) bool {
-        return a.index == b.index and a.generation == b.generation;
+        return a.index == b.index and a.generation == b.generation and a.runtime == b.runtime;
+    }
+
+    /// The runtime's own handle.
+    pub fn local(self: ScriptHandle) runtime.Local {
+        return .{ .index = self.index, .generation = self.generation };
+    }
+
+    /// A runtime's own handle, as the app hands it out.
+    pub fn inRuntime(at: u32, file: runtime.Local) ScriptHandle {
+        return .{ .index = file.index, .generation = file.generation, .runtime = at };
     }
 
     fn toId(self: ScriptHandle) FileId {
         return .{ .index = self.index, .generation = self.generation };
-    }
-
-    fn fromId(handle: FileId) ScriptHandle {
-        return .{ .index = handle.index, .generation = handle.generation };
     }
 };
 
@@ -309,7 +328,7 @@ pub const Script = extern struct {
 
     pub const reflect_name = "Script";
     pub const reflect_fields = .{
-        .source = .{attr.Doc{ .text = "The .flux file" }},
+        .source = .{attr.Doc{ .text = "The script file" }},
         .struct_name = .{attr.Doc{ .text = "Which struct of the file; empty for the one named after the file" }},
         .enabled = .{attr.Doc{ .text = "Off, the script is let go of, with exit" }},
         .runs_on = .{attr.Doc{ .text = "Which builds run it: every one, a dedicated server's alone, or the players' alone" }},
@@ -489,31 +508,15 @@ const Instance = struct {
     said: std.EnumSet(Lifecycle) = .empty,
 };
 
-/// What the engine calls in `Scripts`, through pointers `App.useScripts`
-/// sets: the frame, and the signal table asking what an entity's script
-/// declares.
+/// What the engine calls in `Scripts` for what only a Flux script asks - its
+/// `app.nextFrame()`, its data files - through pointers `create` sets, so a
+/// game that never makes them compiles none of the language in. What every
+/// runtime is asked is `runtime.Calls`: see `asRuntime`.
 pub const Calls = struct {
-    pass: *const fn (self: *Scripts, moment: Moment) Allocator.Error!void,
-    clear: *const fn (self: *Scripts) void,
-    destroy: *const fn (self: *Scripts) void,
-    /// The signals the entity's script declares, as many as `found` holds.
-    signals: *const fn (self: *Scripts, entity: Entity, found: []signals.Info) []signals.Info,
-    /// The methods the entity's script declares, as many as `found` holds.
-    methods: *const fn (self: *Scripts, entity: Entity, found: []signals.MethodInfo) []signals.MethodInfo,
-    hasMethod: *const fn (self: *Scripts, entity: Entity, name: []const u8) bool,
-    /// Call a method of the entity's script with a signal's arguments.
-    callMethod: *const fn (self: *Scripts, entity: Entity, name: []const u8, args: []const reflect.Value) anyerror!void,
-    /// Emit the scripts' own signal for an engine's signal, with its
-    /// arguments: see `Callable.script`.
-    bridge: *const fn (self: *Scripts, source: Entity, component: []const u8, name: []const u8, args: []const reflect.Value) anyerror!void,
     /// Call a script's function at the end of the frame: `app.callDeferred`.
     callDeferred: *const fn (self: *Scripts, callable: flux.Value) anyerror!void,
     /// What a script awaits for the next frame: `app.nextFrame()`.
     nextFrame: *const fn (self: *Scripts) flux.Value,
-    /// The fields the entity's script exports, made or not.
-    exportedFields: *const fn (self: *Scripts, entity: Entity, found: []flux.FieldInfo) []flux.FieldInfo,
-    /// The fields a script's struct exports: a data file's.
-    structFields: *const fn (self: *Scripts, script: ScriptHandle, struct_name: []const u8, found: []flux.FieldInfo) []flux.FieldInfo,
     /// A data file's struct, made and given its values: `app.readData`.
     readData: *const fn (self: *Scripts, contents: *const data_file.Contents, source: []const u8) anyerror!flux.Value,
     /// A plugin's section of the project's settings, its struct given what
@@ -521,30 +524,10 @@ pub const Calls = struct {
     pluginSettings: *const fn (self: *Scripts, section: []const u8) anyerror!flux.Value,
     /// A script's struct as a data file's text: `app.writeData`.
     writeData: *const fn (self: *Scripts, value: flux.Value) anyerror![]u8,
-    /// Keep a script's function while the engine holds it - a tween's
-    /// step - and let it go.
-    hold: *const fn (self: *Scripts, callable: flux.Value) anyerror!void,
-    release: *const fn (self: *Scripts, callable: flux.Value) void,
-    /// Call a script's function now, with a value or with none.
-    callNow: *const fn (self: *Scripts, callable: flux.Value, value: ?property.Value) void,
 };
 
-/// Where in the frame `Calls.pass` is called.
-pub const Moment = union(enum) {
-    /// Before the game's `.input` systems: the frame's input, to each
-    /// script's `input` and `unhandled_input`.
-    input,
-    /// Before the game's `.fixed` systems, with the step.
-    fixed: f32,
-    /// Before the game's `.update` systems, with the frame's delta.
-    update: f32,
-    /// After the game's `.late` systems: the instances of the dead, and of
-    /// the entities whose `Script` went, are let go of.
-    end_of_frame,
-    /// The game is ending: `app.quitting` is said, for a last request or
-    /// save. See `App.stop`.
-    quitting,
-};
+/// Where in the frame `pass` is called.
+pub const Moment = runtime.Moment;
 
 /// The app's scripts: `app.scripts`, once `App.useScripts` has made them.
 pub const Scripts = struct {
@@ -552,6 +535,10 @@ pub const Scripts = struct {
     options: Options,
     vm: *flux.Vm,
     calls: Calls,
+    /// Its place in `App.runtimes`, which the handles it hands out name:
+    /// see `App.useScripts`. A host's own - an editor's plugins' - is none
+    /// of the app's, and keeps this.
+    runtime: u32 = not_the_apps,
     /// How a component handle finds its component again.
     resolver: flux.Resolver,
     /// The components handles found last, by entity and type: a script
@@ -652,24 +639,11 @@ pub const Scripts = struct {
             .options = options,
             .vm = undefined,
             .calls = .{
-                .pass = pass,
-                .clear = clear,
-                .destroy = destroy,
-                .signals = signalsOf,
-                .methods = methodsOf,
-                .hasMethod = hasMethod,
-                .callMethod = callMethod,
-                .bridge = bridge,
                 .callDeferred = callDeferred,
                 .nextFrame = nextFrame,
-                .exportedFields = exportedFields,
-                .structFields = structFields,
                 .readData = readData,
                 .pluginSettings = pluginSettings,
                 .writeData = writeData,
-                .hold = holdCallable,
-                .release = releaseCallable,
-                .callNow = callNow,
             },
             .resolver = .{
                 .context = self,
@@ -706,7 +680,15 @@ pub const Scripts = struct {
         return self;
     }
 
-    fn destroy(self: *Scripts) void {
+    /// `runtime` of a host's own scripts, which are none of the app's.
+    pub const not_the_apps = std.math.maxInt(u32);
+
+    /// These scripts as one of the app's runtimes: see `App.useScripts`.
+    pub fn asRuntime(self: *Scripts) Runtime {
+        return .{ .id = languages.flux.runtime, .context = self, .calls = &as_runtime };
+    }
+
+    pub fn destroy(self: *Scripts) void {
         const gpa = self.app.gpa;
         // The collector frees the instances and every `EntityRef` with the
         // VM.
@@ -751,6 +733,17 @@ pub const Scripts = struct {
         return @ptrCast(@alignCast(vm.host.?));
     }
 
+    fn handleOf(self: *const Scripts, file: FileId) ScriptHandle {
+        return .inRuntime(self.runtime, .{ .index = file.index, .generation = file.generation });
+    }
+
+    /// The file a handle names, if it is one of these scripts' and has not
+    /// been let go of: another runtime's handle names none of them.
+    fn fileOf(self: *Scripts, handle: ScriptHandle) ?*File {
+        if (handle.runtime != self.runtime) return null;
+        return self.files.get(handle.toId());
+    }
+
     pub fn load(self: *Scripts, path: []const u8) !ScriptHandle {
         const app = self.app;
         const io = app.io orelse return error.NoIo;
@@ -761,13 +754,13 @@ pub const Scripts = struct {
         // Looked at before it is read: a save between the two is seen at the
         // next look, not taken for what was read.
         const stamp: ?Stamp = .ofPath(app, io, source);
-        const text = try app.project.readFileAlloc(app.gpa, source, .limited(file_limit));
+        const text = try readSource(app, app.gpa, source);
         if (Project.isProjectPath(source)) {
             _ = app.project.uidOf(source) catch |err|
                 log.warn("the {s} file beside {s} does not read: {t}", .{ Project.uid_extension, source, err });
         }
         const made = try self.keep(source, text, true);
-        if (self.files.get(made.toId())) |kept| kept.stamp = stamp;
+        if (self.fileOf(made)) |kept| kept.stamp = stamp;
         return made;
     }
 
@@ -779,7 +772,7 @@ pub const Scripts = struct {
             try self.setText(known, text);
             return known;
         }
-        return self.keep(name, try self.app.gpa.dupe(u8, text), false);
+        return self.keep(name, try fluxText(self.app.gpa, name, text), false);
     }
 
     /// Takes `text`, which `gpa` allocated.
@@ -788,12 +781,12 @@ pub const Scripts = struct {
         errdefer gpa.free(text);
         const name = try gpa.dupe(u8, source);
         errdefer gpa.free(name);
-        const made: ScriptHandle = .fromId(try self.files.add(gpa, .{ .source = name, .text = text, .module = null, .on_disc = on_disc }));
+        const made = self.handleOf(try self.files.add(gpa, .{ .source = name, .text = text, .module = null, .on_disc = on_disc }));
         // A file another script imported already is that module: compiled
         // again it would be a module of its own, its structs other types
         // than the ones the importers hold, though named the same.
         if (on_disc) if (self.vm.moduleNamed(name)) |imported| {
-            self.files.get(made.toId()).?.module = imported;
+            self.fileOf(made).?.module = imported;
             return made;
         };
         self.compile(made);
@@ -802,7 +795,7 @@ pub const Scripts = struct {
 
     /// Compile a file for the first time, or again after it did not.
     fn compile(self: *Scripts, handle: ScriptHandle) void {
-        const file = self.files.get(handle.toId()).?;
+        const file = self.fileOf(handle).?;
         // Its text stays where it is, and the `File` may not: running the
         // top level can load another script, and the table grow.
         const source = file.source;
@@ -814,7 +807,7 @@ pub const Scripts = struct {
                 error.CompileFailed => return self.sayDiagnostics(source),
                 error.OutOfMemory => return self.outOfMemory(null),
             };
-            self.files.get(handle.toId()).?.module = compiled;
+            self.fileOf(handle).?.module = compiled;
             // Compiled afresh it is a module of its own: those importing the
             // old one would hold structs of another type, named the same,
             // until they are compiled again too.
@@ -830,7 +823,7 @@ pub const Scripts = struct {
             },
             error.OutOfMemory => return self.outOfMemory(null),
         };
-        self.files.get(handle.toId()).?.module = module;
+        self.fileOf(handle).?.module = module;
     }
 
     /// Every module that imports `old` compiled again, and those importing
@@ -853,7 +846,7 @@ pub const Scripts = struct {
         for (importers.items) |module| {
             var files = self.files.iterator();
             const held: ?ScriptHandle = while (files.next()) |entry| {
-                if (entry.value.module == module) break .fromId(entry.handle);
+                if (entry.value.module == module) break self.handleOf(entry.handle);
             } else null;
             if (held) |handle| {
                 // Its own compile follows those importing it in turn.
@@ -861,7 +854,7 @@ pub const Scripts = struct {
                 continue;
             }
             const name = module.name.bytes();
-            const text = self.app.project.readFileAlloc(gpa, name, .limited(file_limit)) catch |err| switch (err) {
+            const text = readSource(self.app, gpa, name) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => {
                     log.warn("{s} imports a script changed, and is not read again: {t}", .{ name, err });
@@ -888,7 +881,7 @@ pub const Scripts = struct {
     /// and `error.Unsaveable` for one that cannot be kept, their reasons in
     /// the log.
     pub fn saveCompiled(self: *Scripts, handle: ScriptHandle, gpa: Allocator, options: flux.image.SaveOptions) ![]u8 {
-        const file = self.files.get(handle.toId()) orelse return error.NoSuchScript;
+        const file = self.fileOf(handle) orelse return error.NoSuchScript;
         const module = file.module orelse return error.CompileFailed;
         return self.vm.saveCompiled(module, gpa, options) catch |err| switch (err) {
             error.Unsaveable => {
@@ -903,19 +896,19 @@ pub const Scripts = struct {
     pub fn find(self: *Scripts, source: []const u8) ?ScriptHandle {
         var it = self.files.iterator();
         while (it.next()) |entry| {
-            if (std.mem.eql(u8, entry.value.source, source)) return .fromId(entry.handle);
+            if (std.mem.eql(u8, entry.value.source, source)) return self.handleOf(entry.handle);
         }
         return null;
     }
 
     pub fn sourceOf(self: *Scripts, handle: ScriptHandle) ?[]const u8 {
-        const file = self.files.get(handle.toId()) orelse return null;
+        const file = self.fileOf(handle) orelse return null;
         return file.source;
     }
 
     /// The module a file compiled into; null while it does not compile.
     pub fn moduleOf(self: *Scripts, handle: ScriptHandle) ?*flux.object.Module {
-        const file = self.files.get(handle.toId()) orelse return null;
+        const file = self.fileOf(handle) orelse return null;
         return file.module;
     }
 
@@ -932,7 +925,7 @@ pub const Scripts = struct {
     /// running, and the reasons are said.
     pub fn reload(self: *Scripts, handle: ScriptHandle) !bool {
         const app = self.app;
-        const file = self.files.get(handle.toId()) orelse return false;
+        const file = self.fileOf(handle) orelse return false;
         if (!file.on_disc) return false;
         const io = app.io orelse return error.NoIo;
         const stamp: ?Stamp = .ofPath(app, io, file.source);
@@ -940,7 +933,7 @@ pub const Scripts = struct {
         defer app.gpa.free(text);
         try self.setText(handle, text);
         // Looked up again: the new code's defaults can load a script.
-        if (self.files.get(handle.toId())) |read| read.stamp = stamp;
+        if (self.fileOf(handle)) |read| read.stamp = stamp;
         return true;
     }
 
@@ -964,7 +957,7 @@ pub const Scripts = struct {
         }
         for (imported.items) |module| {
             const name = module.name.bytes();
-            const text = app.project.readFileAlloc(gpa, name, .limited(file_limit)) catch |err| {
+            const text = readSource(app, gpa, name) catch |err| {
                 log.warn("{s} is not read again: {t}", .{ name, err });
                 continue;
             };
@@ -979,7 +972,7 @@ pub const Scripts = struct {
         self.changed.clearRetainingCapacity();
         var files = self.files.iterator();
         while (files.next()) |entry| {
-            if (entry.value.on_disc and isUnder(entry.value.source, folder)) try self.changed.append(gpa, .fromId(entry.handle));
+            if (entry.value.on_disc and isUnder(entry.value.source, folder)) try self.changed.append(gpa, self.handleOf(entry.handle));
         }
         for (self.changed.items) |handle| {
             _ = self.reload(handle) catch |err| switch (err) {
@@ -1011,7 +1004,7 @@ pub const Scripts = struct {
             defer app.gpa.free(path);
             const now = Stamp.of(io, path) orelse continue;
             if (entry.value.stamp) |then| if (std.meta.eql(then, now)) continue;
-            try self.changed.append(app.gpa, .fromId(entry.handle));
+            try self.changed.append(app.gpa, self.handleOf(entry.handle));
         }
         for (self.changed.items) |handle| {
             if (self.reload(handle)) |_| {
@@ -1028,9 +1021,12 @@ pub const Scripts = struct {
     /// Not from inside a script: that is `error.Busy`.
     pub fn setText(self: *Scripts, handle: ScriptHandle, text: []const u8) !void {
         const gpa = self.app.gpa;
-        const file = self.files.get(handle.toId()) orelse return error.NoSuchScript;
-        if (file.module != null and std.mem.eql(u8, file.text, text)) return;
-        const kept = try gpa.dupe(u8, text);
+        const file = self.fileOf(handle) orelse return error.NoSuchScript;
+        const kept = try fluxText(gpa, file.source, text);
+        if (file.module != null and std.mem.eql(u8, file.text, kept)) {
+            gpa.free(kept);
+            return;
+        }
         gpa.free(file.text);
         file.text = kept;
 
@@ -1109,7 +1105,7 @@ pub const Scripts = struct {
     // The frame
     // ---------------------------------------------------------------------
 
-    fn pass(self: *Scripts, moment: Moment) Allocator.Error!void {
+    pub fn pass(self: *Scripts, moment: Moment) Allocator.Error!void {
         // An editor's scripts are never made, stepped or looked for.
         if (!self.options.run) return;
         const world = self.options.entities;
@@ -1225,6 +1221,8 @@ pub const Scripts = struct {
         };
         while (query.next()) |chunk| {
             for (chunk.entities, chunk.slice(Script)) |entity, script| {
+                // Another runtime's script is its to make.
+                if (script.source.runtime != self.runtime) continue;
                 if (!script.runsIn(app.server_build) or script.source.isNone() or self.instances.contains(entity)) continue;
                 if (self.refused.get(entity)) |asked| if (std.meta.eql(asked, script)) continue;
                 try self.scratch.append(app.gpa, entity);
@@ -1256,7 +1254,7 @@ pub const Scripts = struct {
     }
 
     fn make(self: *Scripts, entity: Entity, script: Script) Allocator.Error!void {
-        const file = self.files.get(script.source.toId()) orelse
+        const file = self.fileOf(script.source) orelse
             return self.refuse(entity, script, "its script has been let go of", .{});
         const source = file.source;
         const module = file.module orelse
@@ -1434,7 +1432,7 @@ pub const Scripts = struct {
     fn classOfEntity(self: *Scripts, entity: Entity) ?flux.Value {
         if (self.instances.getPtr(entity)) |inst| return flux.classOf(inst.value);
         const script = self.app.world.getConst(entity, Script) orelse return null;
-        const file = self.files.get(script.source.toId()) orelse return null;
+        const file = self.fileOf(script.source) orelse return null;
         const module = file.module orelse return null;
         var spelled: [64]u8 = undefined;
         return classFor(self.vm, module, script, file.source, &spelled);
@@ -1604,17 +1602,27 @@ pub const Scripts = struct {
     // `@export`s
     // ---------------------------------------------------------------------
 
-    fn exportedFields(self: *Scripts, entity: Entity, found: []flux.FieldInfo) []flux.FieldInfo {
-        const class = self.classOfEntity(entity) orelse return found[0..0];
-        return exportsOf(self.vm, class, found);
+    fn exportedFields(self: *Scripts, entity: Entity, arena: Allocator) Allocator.Error![]ScriptField {
+        const class = self.classOfEntity(entity) orelse return &.{};
+        return self.fieldsOf(class, arena);
     }
 
-    fn structFields(self: *Scripts, script: ScriptHandle, struct_name: []const u8, found: []flux.FieldInfo) []flux.FieldInfo {
-        const file = self.files.get(script.toId()) orelse return found[0..0];
-        const module = file.module orelse return found[0..0];
+    fn structFields(self: *Scripts, script: ScriptHandle, struct_name: []const u8, arena: Allocator) Allocator.Error![]ScriptField {
+        const file = self.fileOf(script) orelse return &.{};
+        const module = file.module orelse return &.{};
         var spelled: [64]u8 = undefined;
-        const class = classAsked(self.vm, module, struct_name, file.source, &spelled) orelse return found[0..0];
-        return exportsOf(self.vm, class, found);
+        const class = classAsked(self.vm, module, struct_name, file.source, &spelled) orelse return &.{};
+        return self.fieldsOf(class, arena);
+    }
+
+    /// A struct's `@export`s as an editor is shown any language's fields.
+    fn fieldsOf(self: *Scripts, class: flux.Value, arena: Allocator) Allocator.Error![]ScriptField {
+        var found: [64]flux.FieldInfo = undefined;
+        const exported = exportsOf(self.vm, class, &found);
+        const fields = try arena.alloc(ScriptField, exported.len);
+        var doc: json.Document = try .init(arena);
+        for (exported, fields) |field, *into| into.* = try scriptField(arena, &doc, field);
+        return fields;
     }
 
     fn exportsOf(vm: *flux.Vm, class: flux.Value, found: []flux.FieldInfo) []flux.FieldInfo {
@@ -1716,7 +1724,7 @@ pub const Scripts = struct {
     /// nothing to give it, as a data file's is.
     fn readData(self: *Scripts, contents: *const data_file.Contents, source: []const u8) anyerror!flux.Value {
         const handle = try self.load(contents.script);
-        const file = self.files.get(handle.toId()) orelse return error.NoSuchScript;
+        const file = self.fileOf(handle) orelse return error.NoSuchScript;
         const module = file.module orelse return error.ScriptDoesNotCompile;
         var spelled: [64]u8 = undefined;
         const class = classAsked(self.vm, module, contents.struct_name, file.source, &spelled) orelse return error.NoSuchStruct;
@@ -1745,7 +1753,7 @@ pub const Scripts = struct {
         const script_path = try said[0].path(app.gpa, said[1].script);
         defer app.gpa.free(script_path);
         const handle = try self.load(script_path);
-        const file = self.files.get(handle.toId()) orelse return error.NoSuchScript;
+        const file = self.fileOf(handle) orelse return error.NoSuchScript;
         const module = file.module orelse return error.ScriptDoesNotCompile;
         var spelled: [64]u8 = undefined;
         const class = classAsked(self.vm, module, said[1].@"struct", file.source, &spelled) orelse return error.NoSuchStruct;
@@ -1954,7 +1962,7 @@ pub const Scripts = struct {
         const signal = try self.vm.newSignal(name, @intCast(@min(arity, max_args)));
         try self.vm.hold(signal);
         errdefer self.vm.release(signal);
-        self.app.signals.connect(source, .{ .component = component, .name = name }, .script, .{}) catch |err| switch (err) {
+        self.app.signals.connect(source, .{ .component = component, .name = name }, .{ .script = self.runtime }, .{}) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.AlreadyConnected => {},
             else => return self.vm.fail("{s} of this entity could not be heard: {t}", .{ key, err }),
@@ -2006,19 +2014,32 @@ pub const Scripts = struct {
         }
     }
 
-    fn holdCallable(self: *Scripts, callable: flux.Value) anyerror!void {
-        switch (callable.tag) {
+    /// A script's function as the engine holds it: a tween's step.
+    pub fn callableOf(self: *const Scripts, value: flux.Value) error{NotCallable}!Callable {
+        switch (value.tag) {
             .function, .method, .native => {},
             else => return error.NotCallable,
         }
-        try self.vm.hold(callable);
+        comptime std.debug.assert(@sizeOf(flux.Value) <= @sizeOf(@FieldType(Callable, "held")));
+        var made: Callable = .{ .runtime = self.runtime, .held = @splat(0) };
+        @memcpy(made.held[0..@sizeOf(flux.Value)], std.mem.asBytes(&value));
+        return made;
     }
 
-    fn releaseCallable(self: *Scripts, callable: flux.Value) void {
-        self.vm.release(callable);
+    fn valueOfCallable(callable: Callable) flux.Value {
+        return std.mem.bytesToValue(flux.Value, callable.held[0..@sizeOf(flux.Value)]);
     }
 
-    fn callNow(self: *Scripts, callable: flux.Value, value: ?property.Value) void {
+    fn holdCallable(self: *Scripts, callable: Callable) anyerror!void {
+        try self.vm.hold(valueOfCallable(callable));
+    }
+
+    fn releaseCallable(self: *Scripts, callable: Callable) void {
+        self.vm.release(valueOfCallable(callable));
+    }
+
+    fn callNow(self: *Scripts, step: Callable, value: ?property.Value) void {
+        const callable = valueOfCallable(step);
         var given: [1]flux.Value = undefined;
         const args: []const flux.Value = if (value) |held| blk: {
             given[0] = scriptValueOf(self.vm, held) catch return;
@@ -2664,3 +2685,163 @@ pub fn jsonOf(doc: *json.Document, value: flux.Value) json.EditError!json.Value 
         else => return .null,
     }
 }
+
+/// A script's file as the Flux VM reads it: its text, or - a language another
+/// runs on this VM, a graph - that made Flux. `gpa`'s.
+pub fn readSource(app: *App, gpa: Allocator, path: []const u8) ![]u8 {
+    const bytes = try app.project.readFileAlloc(gpa, path, .limited(file_limit));
+    errdefer gpa.free(bytes);
+    const language = languages.ofPath(path) orelse return bytes;
+    const translate = language.translate orelse return bytes;
+    defer gpa.free(bytes);
+    return translate(gpa, path, bytes);
+}
+
+/// `text` of the file `source` as Flux, `gpa`'s: made Flux where its language
+/// is not.
+fn fluxText(gpa: Allocator, source: []const u8, text: []const u8) ![]u8 {
+    const language = languages.ofPath(source) orelse return gpa.dupe(u8, text);
+    const translate = language.translate orelse return gpa.dupe(u8, text);
+    return translate(gpa, source, text);
+}
+
+/// A Flux struct's field as any language's is shown: in `arena`, its
+/// default and its annotations' arguments as a scene writes them.
+pub fn scriptField(arena: Allocator, doc: *json.Document, field: flux.FieldInfo) Allocator.Error!ScriptField {
+    var annotations: std.ArrayList(runtime.Annotation) = .empty;
+    if (field.annotations) |table| {
+        var it = table.table.iterator();
+        while (it.next()) |entry| {
+            if (entry.key.tag != .string) continue;
+            const given = entry.value.as(flux.object.List).items.items;
+            const args = try arena.alloc(json.Value, given.len);
+            for (given, args) |arg, *into| into.* = try jsonOrNull(doc, arg);
+            try annotations.append(arena, .{ .name = try arena.dupe(u8, entry.key.as(flux.object.String).bytes()), .args = args });
+        }
+    }
+    return .{
+        .name = try arena.dupe(u8, field.name),
+        .shape = try shapeOf(arena, field.shape),
+        .element = try shapeOf(arena, field.element),
+        .key = try shapeOf(arena, field.key),
+        .default = try jsonOrNull(doc, field.default),
+        .doc = if (field.doc) |words| try arena.dupe(u8, words) else null,
+        .annotations = annotations.items,
+    };
+}
+
+fn jsonOrNull(doc: *json.Document, value: flux.Value) Allocator.Error!json.Value {
+    return jsonOf(doc, value) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => .null,
+    };
+}
+
+fn shapeOf(arena: Allocator, shape: flux.Shape) Allocator.Error!runtime.Shape {
+    var members: []const []const u8 = &.{};
+    if (shape.enum_type) |e| {
+        const names = try arena.alloc([]const u8, e.members.len);
+        for (e.members, names) |member, *into| into.* = try arena.dupe(u8, member.bytes());
+        members = names;
+    }
+    return .{
+        .kind = std.meta.stringToEnum(runtime.Kind, @tagName(shape.kind)) orelse .other,
+        .nullable = shape.nullable,
+        .members = members,
+        .host = shape.host,
+    };
+}
+
+/// `Scripts` as the engine calls every runtime.
+const as_runtime: runtime.Calls = struct {
+    fn of(context: *anyopaque) *Scripts {
+        return @ptrCast(@alignCast(context));
+    }
+    fn load(context: *anyopaque, path: []const u8) anyerror!runtime.Local {
+        return (try of(context).load(path)).local();
+    }
+    fn add(context: *anyopaque, name: []const u8, text: []const u8) anyerror!runtime.Local {
+        return (try of(context).add(name, text)).local();
+    }
+    fn reload(context: *anyopaque, file: runtime.Local) anyerror!bool {
+        const self = of(context);
+        return self.reload(.inRuntime(self.runtime, file));
+    }
+    fn setText(context: *anyopaque, file: runtime.Local, text: []const u8) anyerror!void {
+        const self = of(context);
+        return self.setText(.inRuntime(self.runtime, file), text);
+    }
+    fn find(context: *anyopaque, source: []const u8) ?runtime.Local {
+        return if (of(context).find(source)) |handle| handle.local() else null;
+    }
+    fn sourceOf(context: *anyopaque, file: runtime.Local) ?[]const u8 {
+        const self = of(context);
+        return self.sourceOf(.inRuntime(self.runtime, file));
+    }
+    fn readAgainUnder(context: *anyopaque, folder: []const u8) Allocator.Error!void {
+        return of(context).readAgainUnder(folder);
+    }
+    fn pass(context: *anyopaque, moment: Moment) Allocator.Error!void {
+        return of(context).pass(moment);
+    }
+    fn clear(context: *anyopaque) void {
+        of(context).clear();
+    }
+    fn destroy(context: *anyopaque) void {
+        of(context).destroy();
+    }
+    fn signals_(context: *anyopaque, entity: Entity, found: []signals.Info) []signals.Info {
+        return of(context).signalsOf(entity, found);
+    }
+    fn methods(context: *anyopaque, entity: Entity, found: []signals.MethodInfo) []signals.MethodInfo {
+        return of(context).methodsOf(entity, found);
+    }
+    fn hasMethod(context: *anyopaque, entity: Entity, name: []const u8) bool {
+        return of(context).hasMethod(entity, name);
+    }
+    fn callMethod(context: *anyopaque, entity: Entity, name: []const u8, args: []const reflect.Value) anyerror!void {
+        return of(context).callMethod(entity, name, args);
+    }
+    fn bridge(context: *anyopaque, source: Entity, component: []const u8, name: []const u8, args: []const reflect.Value) anyerror!void {
+        return of(context).bridge(source, component, name, args);
+    }
+    fn exportedFields(context: *anyopaque, entity: Entity, arena: Allocator) Allocator.Error![]ScriptField {
+        return of(context).exportedFields(entity, arena);
+    }
+    fn structFields(context: *anyopaque, file: runtime.Local, struct_name: []const u8, arena: Allocator) Allocator.Error![]ScriptField {
+        const self = of(context);
+        return self.structFields(.inRuntime(self.runtime, file), struct_name, arena);
+    }
+    fn hold(context: *anyopaque, callable: Callable) anyerror!void {
+        return of(context).holdCallable(callable);
+    }
+    fn release(context: *anyopaque, callable: Callable) void {
+        of(context).releaseCallable(callable);
+    }
+    fn callNow(context: *anyopaque, callable: Callable, value: ?property.Value) void {
+        of(context).callNow(callable, value);
+    }
+
+    const calls: runtime.Calls = .{
+        .load = load,
+        .add = add,
+        .reload = reload,
+        .setText = setText,
+        .find = find,
+        .sourceOf = sourceOf,
+        .readAgainUnder = readAgainUnder,
+        .pass = pass,
+        .clear = clear,
+        .destroy = destroy,
+        .signals = signals_,
+        .methods = methods,
+        .hasMethod = hasMethod,
+        .callMethod = callMethod,
+        .bridge = bridge,
+        .exportedFields = exportedFields,
+        .structFields = structFields,
+        .hold = hold,
+        .release = release,
+        .callNow = callNow,
+    };
+}.calls;

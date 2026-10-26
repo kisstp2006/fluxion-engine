@@ -42,7 +42,8 @@ const App = @import("../App.zig");
 const attr = @import("../reflect/attr.zig");
 const Property = @import("../reflect/property.zig").Property;
 const Value = @import("../reflect/property.zig").Value;
-const flux = @import("../script/script.zig").flux;
+const script = @import("../script/script.zig");
+const Callable = script.Callable;
 
 const Entity = ecs.Entity;
 
@@ -92,8 +93,8 @@ pub const Step = struct {
     start_at: ?Value = null,
     /// It moves by `to` from where it starts, rather than to it.
     relative: bool = false,
-    /// A script's function it calls, held by the scripts: `.null` for none.
-    call: flux.Value = .null,
+    /// A script's function it calls, held by its runtime: null for none.
+    call: ?Callable = null,
     /// Its function is called with each value from `start_at` to `to`, not
     /// once at the end.
     along: bool = false,
@@ -155,9 +156,7 @@ pub const Tweens = struct {
 
     /// A plan's steps let go of, and the functions they held.
     fn forget(app: *App, plan: *Plan) void {
-        if (app.scripts) |scripts| for (plan.steps.items) |step| {
-            if (step.call.tag != .null) scripts.calls.release(scripts, step.call);
-        };
+        for (plan.steps.items) |step| if (step.call) |held| if (runtimeOf(app, held)) |r| r.calls.release(r.context, held);
         plan.steps.deinit(app.gpa);
     }
 };
@@ -213,22 +212,22 @@ pub fn setEase(app: *App, tween_entity: Entity, ease: math.ease.Kind) !void {
 
 /// A step that calls a script's function when it is reached: a sound when
 /// a panel is in, a door shut at the end. `t.tweenCallback(app.shut)`.
-pub fn addCallback(app: *App, tween_entity: Entity, function: flux.Value) !void {
+pub fn addCallback(app: *App, tween_entity: Entity, function: Callable) !void {
     try addCall(app, tween_entity, function, .{ .seconds = 0 });
 }
 
 /// A step that calls a script's function with each value from `from` to
 /// `to` over `seconds`, along the curve: a score counted up, a colour a
 /// shader is given.
-pub fn addMethod(app: *App, tween_entity: Entity, function: flux.Value, from: Value, to: Value, seconds: f32) !void {
+pub fn addMethod(app: *App, tween_entity: Entity, function: Callable, from: Value, to: Value, seconds: f32) !void {
     try addCall(app, tween_entity, function, .{ .seconds = @max(seconds, 0), .start_at = from, .to = to, .along = true });
 }
 
-fn addCall(app: *App, tween_entity: Entity, function: flux.Value, given: Step) !void {
+fn addCall(app: *App, tween_entity: Entity, function: Callable, given: Step) !void {
     if (!app.world.has(tween_entity, Tween)) return error.NotATween;
-    const scripts = app.scripts orelse return error.NoScripts;
-    try scripts.calls.hold(scripts, function);
-    errdefer scripts.calls.release(scripts, function);
+    const r = runtimeOf(app, function) orelse return error.NoScripts;
+    try r.calls.hold(r.context, function);
+    errdefer r.calls.release(r.context, function);
     const plan = try app.tweens.planOf(app.gpa, tween_entity);
     var made = given;
     made.call = function;
@@ -337,12 +336,12 @@ fn advance(app: *App, plan: *Plan, elapsed: f32) f32 {
                 }
                 const value = if (t >= 1) step.aim else step.from.?.lerp(step.aim, step.ease.apply(t));
                 _ = held.write(app, step.target, value);
-            } else if (step.call.tag != .null) {
-                if (app.scripts) |scripts| {
+            } else if (step.call) |held| {
+                if (runtimeOf(app, held)) |r| {
                     if (step.along) {
                         const from = step.start_at orelse step.to;
-                        scripts.calls.callNow(scripts, step.call, if (t >= 1) step.to else from.lerp(step.to, step.ease.apply(t)));
-                    } else if (t >= 1) scripts.calls.callNow(scripts, step.call, null);
+                        r.calls.callNow(r.context, held, if (t >= 1) step.to else from.lerp(step.to, step.ease.apply(t)));
+                    } else if (t >= 1) r.calls.callNow(r.context, held, null);
                 }
             }
             if (t >= 1) step.finished = true;
@@ -351,4 +350,10 @@ fn advance(app: *App, plan: *Plan, elapsed: f32) f32 {
         first = end;
     }
     return start;
+}
+
+/// The runtime that holds a step's function, while the app has it.
+fn runtimeOf(app: *App, callable: Callable) ?script.Runtime {
+    if (callable.runtime >= app.runtimes.items.len) return null;
+    return app.runtimes.items[callable.runtime];
 }

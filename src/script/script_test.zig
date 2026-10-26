@@ -140,7 +140,7 @@ test "scripts that are no entity's run, their tasks with them, and leave the wor
     defer app.destroy();
     // A host's own, beside the world's: an editor's plugins.
     const own = try script.Scripts.create(app, .{ .entities = false });
-    defer own.calls.destroy(own);
+    defer own.destroy();
     const door = try own.add("door.flux", door_script);
     const tool = try own.add("tool.flux",
         \\var ticks = 0;
@@ -152,10 +152,10 @@ test "scripts that are no entity's run, their tasks with them, and leave the wor
     const entity = try app.world.spawnWith(.{ Counter{}, Script.of(door) });
     _ = try own.vm.callName(own.moduleOf(tool).?, "go", &.{});
     for (0..5) |_| {
-        try own.calls.pass(own, .input);
-        try own.calls.pass(own, .{ .fixed = 0.25 });
-        try own.calls.pass(own, .{ .update = 0.25 });
-        try own.calls.pass(own, .end_of_frame);
+        try own.pass(.input);
+        try own.pass(.{ .fixed = 0.25 });
+        try own.pass(.{ .update = 0.25 });
+        try own.pass(.end_of_frame);
     }
     try testing.expectEqual(@as(i64, 1), own.vm.get(own.moduleOf(tool).?, "ticks").?.asInt());
     try testing.expect(own.instanceOf(entity) == null);
@@ -560,8 +560,9 @@ test "every script under a folder is read again, the imported ones too, as an ed
         try app.useScripts(.{ .run = run });
         const settings = try app.loadScript("res://addons/kit/settings.flux");
         const oven = try app.loadScript("res://addons/kitchen/oven.flux");
-        var fields: [8]flux.FieldInfo = undefined;
-        try testing.expectEqual(@as(usize, 1), app.structFields(settings, "", &fields).len);
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        try testing.expectEqual(@as(usize, 1), (try app.structFields(settings, "", arena.allocator())).len);
         const scripts = app.scripts.?;
         try testing.expectEqual(@as(i64, 1), (try scripts.vm.callName(scripts.moduleOf(settings).?, "level", &.{})).asInt());
 
@@ -578,7 +579,7 @@ test "every script under a folder is read again, the imported ones too, as an ed
         try tmp.dir.writeFile(testing.io, .{ .sub_path = "addons/kitchen/oven.flux", .data = "fn heat() { return 2; }" });
         try app.reloadScriptsUnder("res://addons/kit");
 
-        try testing.expectEqual(@as(usize, 2), app.structFields(settings, "", &fields).len);
+        try testing.expectEqual(@as(usize, 2), (try app.structFields(settings, "", arena.allocator())).len);
         try testing.expectEqual(@as(i64, 2), (try scripts.vm.callName(scripts.moduleOf(settings).?, "level", &.{})).asInt());
         // A folder that only begins the same is another's.
         try testing.expectEqual(@as(i64, 1), (try scripts.vm.callName(scripts.moduleOf(oven).?, "heat", &.{})).asInt());
@@ -1998,15 +1999,17 @@ test "a script's @exports hold files, lists of anything and maps, from a scene a
 
     // An editor is told what each holds: the list's items, the map's keys
     // and values, and which of the engine's types a file is.
-    var fields: [16]flux.FieldInfo = undefined;
-    const listed = app.exportedFields(app.find("chest").?, &fields);
-    try testing.expectEqual(flux.FieldKind.host, listed[0].shape.kind);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const listed = try app.exportedFields(app.find("chest").?, arena.allocator());
+    try testing.expectEqual(script.runtime.Kind.host, listed[0].shape.kind);
     try testing.expect(listed[0].shape.host.?.same(@import("fluxion_reflect").typeOf(script.RefOf(.script))));
-    try testing.expectEqual(flux.FieldKind.enum_member, listed[1].element.kind);
-    try testing.expectEqual(flux.FieldKind.vec3, listed[2].element.kind);
-    try testing.expectEqual(flux.FieldKind.enum_member, listed[3].key.kind);
-    try testing.expectEqual(flux.FieldKind.float, listed[4].element.kind);
-    try testing.expectEqual(flux.FieldKind.host, listed[5].element.kind);
+    try testing.expectEqual(script.runtime.Kind.enum_member, listed[1].element.kind);
+    try testing.expectEqualStrings("gold", listed[1].element.members[1]);
+    try testing.expectEqual(script.runtime.Kind.vec3, listed[2].element.kind);
+    try testing.expectEqual(script.runtime.Kind.enum_member, listed[3].key.kind);
+    try testing.expectEqual(script.runtime.Kind.float, listed[4].element.kind);
+    try testing.expectEqual(script.runtime.Kind.host, listed[5].element.kind);
 
     // What a script holds is written as a scene says it.
     var doc: @import("fluxion_json").Document = try .init(testing.allocator);
@@ -2077,11 +2080,12 @@ test "a scene gives a script's @exports their values before its ready, and write
 
     // An editor lists what the struct exports, with what it says of each.
     const guard = app.find("guard").?;
-    var fields: [16]flux.FieldInfo = undefined;
-    const listed = app.exportedFields(guard, &fields);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const listed = try app.exportedFields(guard, arena.allocator());
     try testing.expectEqual(@as(usize, 6), listed.len);
     try testing.expectEqualStrings("What it takes.", listed[0].doc.?);
-    try testing.expectEqual(@as(i64, 100), flux.annotationOf(listed[0], "range").?[1].asInt());
+    try testing.expectEqual(@as(i64, 100), listed[0].annotation("range").?[1].int);
 
     const written = try scene.write(app, testing.allocator, .{});
     defer testing.allocator.free(written);

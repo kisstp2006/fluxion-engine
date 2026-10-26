@@ -533,8 +533,13 @@ tool_windows: std.ArrayList(*ToolWindow) = .empty,
 touch_actions: std.ArrayList(touch_buttons.ActionName) = .empty,
 
 // Scripts: `script/`.
-/// Flux scripts: the VM, the files, and every entity's instance, once
-/// `useScripts` has made them. See `script`.
+/// What runs the game's scripts, in the order they were added: the place
+/// a `ScriptHandle` names. The Flux VM's, once `useScripts` has made it,
+/// and any a program gave `addScriptRuntime`. See `script/runtime.zig`.
+runtimes: std.ArrayList(script.Runtime) = .empty,
+/// The Flux VM's: the files, and every entity's instance, once `useScripts`
+/// has made them - for what only Flux has, as a compiled script. See
+/// `script`.
 scripts: ?*script.Scripts = null,
 /// What each entity's script's `@export`s are given in place of their
 /// defaults. See `script/script_exports.zig`.
@@ -1024,7 +1029,8 @@ pub fn destroy(self: *App) void {
     const gpa = self.gpa;
 
     // First, while everything a script's handle points at is still there.
-    if (self.scripts) |scripts| scripts.calls.destroy(scripts);
+    for (self.runtimes.items) |r| r.calls.destroy(r.context);
+    self.runtimes.deinit(gpa);
     // What the game asked last - a session closed as it quit - is given a
     // moment to go.
     // A server tells its players it is closing, a player its server it is
@@ -1306,7 +1312,7 @@ pub fn hasInterface(self: *const App) bool {
 pub fn stop(self: *App) anyerror!void {
     // The scripts hear it first, for a last request or a save: what they
     // ask the web is given a moment to go before the app ends.
-    if (self.scripts) |scripts| try scripts.calls.pass(scripts, .quitting);
+    try self.passScripts(.quitting);
     try self.schedule.run(.shutdown, self);
     if (self.frame_stats.keeping()) self.frame_stats.texture_memory = self.assets.textureMemory();
     self.frame_stats.finish(self.gpa, self.io, @tagName(self.device.info().backend));
@@ -1846,7 +1852,7 @@ pub fn clearWorld(self: *App) void {
     self.snapshots.clearRetainingCapacity();
     self.snapshots3d.clearRetainingCapacity();
     // Last, in the new world: each script's `exit` finds its entity gone.
-    if (self.scripts) |scripts| scripts.calls.clear(scripts);
+    for (self.runtimes.items) |r| r.calls.clear(r.context);
 }
 
 /// What every table beside the world kept of the entities that died, let
@@ -3579,15 +3585,15 @@ pub fn tweenEase(self: *App, tween_entity: ecs.Entity, ease: math.ease.Kind) !vo
 
 /// A step that calls a script's function when it is reached: a sound when
 /// a panel is in, a door shut at the end. `t.tweenCallback(self.shut)`.
-pub fn tweenCallback(self: *App, tween_entity: ecs.Entity, function: flux.Value) !void {
-    return tweening.addCallback(self, tween_entity, function);
+pub fn tweenCallback(self: *App, vm: *flux.Vm, tween_entity: ecs.Entity, function: flux.Value) !void {
+    return tweening.addCallback(self, tween_entity, try script.Scripts.of(vm).callableOf(function));
 }
 
 /// A step that calls a script's function with each value from `from` to
 /// `to` over `seconds`, along the curve: a score counted up, a colour a
 /// shader is given.
-pub fn tweenMethod(self: *App, tween_entity: ecs.Entity, function: flux.Value, from: PropertyValue, to: PropertyValue, seconds: f32) !void {
-    return tweening.addMethod(self, tween_entity, function, from, to, seconds);
+pub fn tweenMethod(self: *App, vm: *flux.Vm, tween_entity: ecs.Entity, function: flux.Value, from: PropertyValue, to: PropertyValue, seconds: f32) !void {
+    return tweening.addMethod(self, tween_entity, try script.Scripts.of(vm).callableOf(function), from, to, seconds);
 }
 
 /// The step added last starts from `from`, rather than from what its
@@ -4487,8 +4493,8 @@ pub fn closeToolWindow(self: *App, tool: *ToolWindow) void {
 // See `script/script.zig`.
 
 /// Run Flux scripts. This makes the VM, with `app` and `self.entity` in it,
-/// and lets scenes hold a `Script`. Call it once; a second call does
-/// nothing. See `script`.
+/// as one of the runtimes, and lets scenes hold a `Script`. Call it once; a
+/// second call does nothing. See `script`.
 ///
 /// ```zig
 /// try app.useScripts(.{ .budget = 1_000_000 });
@@ -4497,29 +4503,84 @@ pub fn closeToolWindow(self: *App, tool: *ToolWindow) void {
 /// ```
 pub fn useScripts(self: *App, options: script.Options) !void {
     if (self.scripts != null) return;
+    // Before the VM is made: it is told of the components there are.
+    try self.holdScripts();
+    const scripts = try script.Scripts.create(self, options);
+    errdefer scripts.destroy();
+    scripts.runtime = try self.addScriptRuntime(scripts.asRuntime());
+    self.scripts = scripts;
+}
+
+/// Run scripts of a language of a runtime's own besides Flux - Zig compiled
+/// into the game - and let scenes hold a `Script` of theirs. Its id is what
+/// its languages name as their `runtime`: see `script.languages`. The app
+/// calls `destroy` when it ends. Where it is in `runtimes`, which the
+/// handles it hands out name.
+pub fn addScriptRuntime(self: *App, runtime: script.Runtime) !u32 {
+    for (self.runtimes.items) |r| if (std.mem.eql(u8, r.id, runtime.id)) return error.RuntimeTaken;
+    try self.holdScripts();
+    try self.runtimes.append(self.gpa, runtime);
+    return @intCast(self.runtimes.items.len - 1);
+}
+
+/// Scenes let hold a `Script`, once.
+fn holdScripts(self: *App) !void {
+    if (self.scene_components.find(script.component_name) != null) return;
     try self.registerComponents(.{script.Script});
     self.types.addAll(.{script.ScriptHandle}) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         else => {},
     };
-    self.scripts = try script.Scripts.create(self, options);
 }
 
-/// Read a `.flux` file and compile it, or find the script already read from
-/// it, named as `Project` names a file. A file that reads and does not
-/// compile still gets a handle, and its reasons are in the log. A `Script`
-/// holding it makes nothing until a reload compiles.
+/// Every runtime told where the frame is: see `script.Moment`.
+pub fn passScripts(self: *App, moment: script.Moment) Allocator.Error!void {
+    for (self.runtimes.items) |r| try r.calls.pass(r.context, moment);
+}
+
+/// Where in `runtimes` the runtime that runs `path` is, by its language -
+/// its ending. A file no language claims is the first runtime's, as a
+/// test's text with a name of its own is.
+fn runtimeFor(self: *App, path: []const u8) error{ ScriptsNotUsed, NoRuntime }!u32 {
+    if (self.runtimes.items.len == 0) return error.ScriptsNotUsed;
+    const language = script.languages.ofPath(path) orelse return 0;
+    for (self.runtimes.items, 0..) |r, at| {
+        if (std.mem.eql(u8, r.id, language.runtime)) return @intCast(at);
+    }
+    return error.NoRuntime;
+}
+
+/// The runtime a handle names, if the app has it.
+fn runtimeOf(self: *App, handle: script.ScriptHandle) ?script.Runtime {
+    if (handle.runtime >= self.runtimes.items.len) return null;
+    return self.runtimes.items[handle.runtime];
+}
+
+/// The runtime of the script `entity`'s `Script` holds, if it has one.
+pub fn scriptRuntimeOf(self: *App, entity: ecs.Entity) ?script.Runtime {
+    const held = self.world.getConst(entity, script.Script) orelse return null;
+    if (held.source.isNone()) return null;
+    return self.runtimeOf(held.source);
+}
+
+/// Read a script's file and compile it, or find the script already read
+/// from it, named as `Project` names a file: by the runtime its language -
+/// its ending - names. A file that reads and does not compile still gets a
+/// handle, and its reasons are in the log. A `Script` holding it makes
+/// nothing until a reload compiles.
 pub fn loadScript(self: *App, path: []const u8) !script.ScriptHandle {
-    const scripts = self.scripts orelse return error.ScriptsNotUsed;
-    return scripts.load(path);
+    const at = try self.runtimeFor(path);
+    const r = self.runtimes.items[at];
+    return .inRuntime(at, try r.calls.load(r.context, path));
 }
 
 /// A script compiled from text rather than a file: a test's, or a tool's.
-/// `name` is what the log and a scene call it. A name given before gets the
-/// new text, as `setScriptText` gives it.
+/// `name` is what the log and a scene call it, and its ending its language.
+/// A name given before gets the new text, as `setScriptText` gives it.
 pub fn addScript(self: *App, name: []const u8, text: []const u8) !script.ScriptHandle {
-    const scripts = self.scripts orelse return error.ScriptsNotUsed;
-    return scripts.add(name, text);
+    const at = try self.runtimeFor(name);
+    const r = self.runtimes.items[at];
+    return .inRuntime(at, try r.calls.add(r.context, name, text));
 }
 
 /// Read a script's file again and put the new code in while the game runs:
@@ -4528,59 +4589,72 @@ pub fn addScript(self: *App, name: []const u8, text: []const u8) !script.ScriptH
 /// old code running, and the reasons are in the log. Not from inside a
 /// script, which is `error.Busy`.
 pub fn reloadScript(self: *App, handle: script.ScriptHandle) !bool {
-    const scripts = self.scripts orelse return false;
-    return scripts.reload(handle);
+    const r = self.runtimeOf(handle) orelse return false;
+    return r.calls.reload(r.context, handle.local());
 }
 
 /// New code for a script from text, not its file: an editor's unsaved
 /// changes, run before they are saved. See `reloadScript`.
 pub fn setScriptText(self: *App, handle: script.ScriptHandle, text: []const u8) !void {
-    const scripts = self.scripts orelse return error.ScriptsNotUsed;
-    return scripts.setText(handle, text);
+    const r = self.runtimeOf(handle) orelse return error.ScriptsNotUsed;
+    return r.calls.setText(r.context, handle.local(), text);
 }
 
-/// A script's compiled code, for a shipped game to load in place of its
+/// A Flux script's compiled code, for a shipped game to load in place of its
 /// text: see `Scripts.saveCompiled`. Needs `useScripts` with `run` off.
 pub fn compiledScript(self: *App, handle: script.ScriptHandle, gpa: Allocator, options: flux.image.SaveOptions) ![]u8 {
     const scripts = self.scripts orelse return error.ScriptsNotUsed;
+    if (handle.runtime != scripts.runtime) return error.NotFlux;
     return scripts.saveCompiled(handle, gpa, options);
 }
 
 /// Every script of the game's under `folder` read again from its file, the
-/// ones only imported too: an editor's plugin started again, its settings
-/// shown as its files now say. See `Scripts.readAgainUnder`.
+/// ones only imported too, whatever runs it: an editor's plugin started
+/// again, its settings shown as its files now say. See
+/// `Scripts.readAgainUnder`.
 pub fn reloadScriptsUnder(self: *App, folder: []const u8) Allocator.Error!void {
-    const scripts = self.scripts orelse return;
-    try scripts.readAgainUnder(folder);
+    for (self.runtimes.items) |r| try r.calls.readAgainUnder(r.context, folder);
 }
 
 /// The script read from `path`, if one was, spelt any way `Project` spells
 /// it.
 pub fn findScript(self: *App, path: []const u8) ?script.ScriptHandle {
-    const scripts = self.scripts orelse return null;
-    return self.findSpelt(scripts, path);
+    return self.findSpelt(EveryRuntime{ .app = self }, path);
 }
+
+/// Every runtime's files, as one table to `findSpelt`.
+const EveryRuntime = struct {
+    app: *App,
+
+    fn find(self: EveryRuntime, source: []const u8) ?script.ScriptHandle {
+        for (self.app.runtimes.items, 0..) |r, at| {
+            if (r.calls.find(r.context, source)) |file| return .inRuntime(@intCast(at), file);
+        }
+        return null;
+    }
+};
 
 /// Where a script was read from, or the name it was given; null for a
 /// handle that has expired.
 pub fn scriptSource(self: *App, handle: script.ScriptHandle) ?[]const u8 {
-    const scripts = self.scripts orelse return null;
-    return scripts.sourceOf(handle);
+    const r = self.runtimeOf(handle) orelse return null;
+    return r.calls.sourceOf(r.context, handle.local());
 }
 
-/// The fields the struct of `entity`'s script marks `@export`, made or not,
-/// as many as `found` holds: what an editor shows under the `Script`. None
-/// for an entity with no script, or one whose script does not compile.
-pub fn exportedFields(self: *App, entity: ecs.Entity, found: []flux.FieldInfo) []flux.FieldInfo {
-    const scripts = self.scripts orelse return found[0..0];
-    return scripts.calls.exportedFields(scripts, entity, found);
+/// The fields the struct of `entity`'s script shows an editor - Flux's
+/// `@export`s - made or not, in `arena`: what an editor shows under the
+/// `Script`. None for an entity with no script, or one whose script does
+/// not compile.
+pub fn exportedFields(self: *App, entity: ecs.Entity, arena: Allocator) Allocator.Error![]script.ScriptField {
+    const r = self.scriptRuntimeOf(entity) orelse return &.{};
+    return r.calls.exportedFields(r.context, entity, arena);
 }
 
 /// The same for the struct `struct_name` of the script `file` - empty for
 /// the one named after its file: what an editor shows of a data file.
-pub fn structFields(self: *App, file: script.ScriptHandle, struct_name: []const u8, found: []flux.FieldInfo) []flux.FieldInfo {
-    const scripts = self.scripts orelse return found[0..0];
-    return scripts.calls.structFields(scripts, file, struct_name, found);
+pub fn structFields(self: *App, file: script.ScriptHandle, struct_name: []const u8, arena: Allocator) Allocator.Error![]script.ScriptField {
+    const r = self.runtimeOf(file) orelse return &.{};
+    return r.calls.structFields(r.context, file.local(), struct_name, arena);
 }
 
 /// What an editor's language service needs to check and complete a game's
@@ -6901,8 +6975,8 @@ pub const reflect_methods = .{
     .tweenInterval = .{attr.Params{ .names = &.{ "tween", "seconds" } }},
     .tweenParallel = .{attr.Params{ .names = &.{ "tween", "together" } }},
     .tweenEase = .{attr.Params{ .names = &.{ "tween", "ease" } }},
-    .tweenCallback = .{attr.Params{ .names = &.{ "tween", "function" } }},
-    .tweenMethod = .{attr.Params{ .names = &.{ "tween", "function", "from", "to", "seconds" } }},
+    .tweenCallback = .{attr.Params{ .names = &.{ "vm", "tween", "function" } }},
+    .tweenMethod = .{attr.Params{ .names = &.{ "vm", "tween", "function", "from", "to", "seconds" } }},
     .tweenFrom = .{attr.Params{ .names = &.{ "tween", "from" } }},
     .tweenRelative = .{attr.Params{ .names = &.{"tween"} }},
     .tweenDelay = .{attr.Params{ .names = &.{ "tween", "seconds" } }},

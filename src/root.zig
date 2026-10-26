@@ -676,6 +676,8 @@ test {
     _ = @import("scene/names_test.zig");
     _ = @import("scene/scene_test.zig");
     _ = @import("script/script_test.zig");
+    _ = @import("script/languages.zig");
+    _ = @import("script/runtime_test.zig");
     _ = @import("tiles/tilemap_test.zig");
     _ = @import("time/frame_time_test.zig");
     _ = @import("time/timer_test.zig");

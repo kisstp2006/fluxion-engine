@@ -301,7 +301,7 @@ fn bodiesBeforeTheSteps(app: *App) anyerror!void {
 // The input.
 
 fn scriptsHearInput(app: *App) anyerror!void {
-    if (app.scripts) |scripts| try scripts.calls.pass(scripts, .input);
+    try app.passScripts(.input);
 }
 
 /// The engine's own keys: quitting, the fullscreen key, the debug views.
@@ -349,7 +349,7 @@ fn fixedTimers(app: *App) anyerror!void {
 }
 
 fn scriptsFixed(app: *App) anyerror!void {
-    if (app.scripts) |scripts| try scripts.calls.pass(scripts, .{ .fixed = app.time.delta });
+    try app.passScripts(.{ .fixed = app.time.delta });
 }
 
 /// After the game's `.fixed` systems, so what they wrote into the components
@@ -400,7 +400,7 @@ fn frameTimers(app: *App) anyerror!void {
 }
 
 fn scriptsUpdate(app: *App) anyerror!void {
-    if (app.scripts) |scripts| try scripts.calls.pass(scripts, .{ .update = app.time.delta });
+    try app.passScripts(.{ .update = app.time.delta });
 }
 
 fn deferredSignals(app: *App) anyerror!void {
@@ -426,7 +426,7 @@ fn emitters(app: *App) anyerror!void {
 /// The scripts of the dead, and of what lost its `Script`, hear `exit` in
 /// the frame it happened.
 fn scriptsEndOfFrame(app: *App) anyerror!void {
-    if (app.scripts) |scripts| try scripts.calls.pass(scripts, .end_of_frame);
+    try app.passScripts(.end_of_frame);
 }
 
 fn forgetTheDead(app: *App) anyerror!void {

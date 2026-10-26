@@ -116,7 +116,7 @@ test "a host's own scripts read a plugin's settings in their own VM" {
     // a host's own beside them, as an editor's plugins are.
     try app.useScripts(.{ .run = false });
     const own = try @import("../script/script.zig").Scripts.create(app, .{ .entities = false });
-    defer own.calls.destroy(own);
+    defer own.destroy();
     const tool = try own.add("tool.flux",
         \\fn id() int {
         \\    const s: any = app.pluginSettings("game_jolt") catch null;
