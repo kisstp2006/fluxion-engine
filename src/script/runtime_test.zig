@@ -174,3 +174,52 @@ test "a language of a runtime of its own: its files, its entities and what they 
     // The app lets go of it as it ends.
     try testing.expect(probe.destroyed);
 }
+
+/// A graph as a test writes one - a struct's name and a field of it - made
+/// Flux.
+fn graphToFlux(gpa: Allocator, _: []const u8, bytes: []const u8) anyerror![]u8 {
+    var words = std.mem.tokenizeScalar(u8, std.mem.trim(u8, bytes, " \n"), ' ');
+    const name = words.next() orelse return error.EmptyGraph;
+    const field = words.next() orelse return error.EmptyGraph;
+    return std.fmt.allocPrint(gpa, "struct {s} {{\n    @export var {s}: float = 2.0;\n    fn update(self, dt: float) {{ self.{s} += dt; }}\n}}\n", .{ name, field, field });
+}
+
+test "a language made Flux runs on the Flux VM: its file read, made Flux and compiled, its fields shown, and its compiled code read as it is" {
+    try script.languages.add(.{ .id = "graph", .label = "Visual script", .extensions = &.{".fxgraph"}, .runtime = "flux", .translate = graphToFlux });
+    defer script.languages.remove("graph");
+
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [128]u8 = undefined;
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.fxgraph", .data = "Door speed\n" });
+
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root, .fixed_delta = 0.25 });
+    defer app.destroy();
+    app.time.source = .{ .fixed = 0.25 };
+    try app.useScripts(.{});
+    const door = try app.loadScript("res://door.fxgraph");
+    try testing.expectEqual(app.scripts.?.runtime, door.runtime);
+
+    const entity = try app.world.spawnWith(.{script.Script.of(door)});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const instance = app.scripts.?.instanceOf(entity).?;
+    try testing.expectEqual(@as(f64, 2.25), app.scripts.?.vm.getField(instance, "speed").?.asFloat());
+
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const fields = try app.exportedFields(entity, arena.allocator());
+    try testing.expectEqualStrings("speed", fields[0].name);
+
+    // Shipped compiled, as an export compiles it, it is not made Flux again.
+    const export_app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });
+    defer export_app.destroy();
+    try export_app.useScripts(.{ .run = false });
+    const compiled = try export_app.compiledScript(try export_app.loadScript("res://door.fxgraph"), testing.allocator, .{});
+    defer testing.allocator.free(compiled);
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "shipped.fxgraph", .data = compiled });
+    const read = try script.readSource(app, testing.allocator, "res://shipped.fxgraph");
+    defer testing.allocator.free(read);
+    try testing.expectEqualSlices(u8, compiled, read);
+}

@@ -25,6 +25,9 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
+/// A language's file made into the text of its runtime's own language.
+pub const Translate = *const fn (gpa: Allocator, path: []const u8, bytes: []const u8) anyerror![]u8;
+
 pub const Language = struct {
     /// What it is named by: `flux`.
     id: []const u8,
@@ -37,7 +40,7 @@ pub const Language = struct {
     /// Its file made into the text of the runtime's own language, for a
     /// language that is not the runtime's own - a graph made into Flux. The
     /// text is `gpa`'s. Null for the runtime's own.
-    translate: ?*const fn (gpa: Allocator, path: []const u8, bytes: []const u8) anyerror![]u8 = null,
+    translate: ?Translate = null,
 
     /// Whether `path` is one of its files.
     pub fn has(self: *const Language, path: []const u8) bool {

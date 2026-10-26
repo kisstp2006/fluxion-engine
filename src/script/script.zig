@@ -2690,9 +2690,7 @@ pub fn jsonOf(doc: *json.Document, value: flux.Value) json.EditError!json.Value 
 /// runs on this VM, a graph - that made Flux. `gpa`'s.
 pub fn readSource(app: *App, gpa: Allocator, path: []const u8) ![]u8 {
     const bytes = try app.project.readFileAlloc(gpa, path, .limited(file_limit));
-    errdefer gpa.free(bytes);
-    const language = languages.ofPath(path) orelse return bytes;
-    const translate = language.translate orelse return bytes;
+    const translate = translationOf(path, bytes) orelse return bytes;
     defer gpa.free(bytes);
     return translate(gpa, path, bytes);
 }
@@ -2700,9 +2698,16 @@ pub fn readSource(app: *App, gpa: Allocator, path: []const u8) ![]u8 {
 /// `text` of the file `source` as Flux, `gpa`'s: made Flux where its language
 /// is not.
 fn fluxText(gpa: Allocator, source: []const u8, text: []const u8) ![]u8 {
-    const language = languages.ofPath(source) orelse return gpa.dupe(u8, text);
-    const translate = language.translate orelse return gpa.dupe(u8, text);
+    const translate = translationOf(source, text) orelse return gpa.dupe(u8, text);
     return translate(gpa, source, text);
+}
+
+/// What makes `bytes` of the file `path` Flux, where its language is not
+/// Flux - and they are not Flux compiled already, as an export ships them.
+fn translationOf(path: []const u8, bytes: []const u8) ?languages.Translate {
+    const language = languages.ofPath(path) orelse return null;
+    if (flux.image.isImage(bytes)) return null;
+    return language.translate;
 }
 
 /// A Flux struct's field as any language's is shown: in `arena`, its
