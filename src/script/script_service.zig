@@ -113,7 +113,8 @@ pub fn loadImport(context: ?*anyopaque, gpa: Allocator, from: []const u8, path: 
     defer gpa.free(wanted);
     const name = try app.project.canonical(gpa, wanted);
     errdefer gpa.free(name);
-    const source = try app.project.readFileAlloc(gpa, name, .limited(16 << 20));
+    // A graph imported is the Flux it is made into.
+    const source = try @import("script.zig").readSource(app, gpa, name);
     return .{ .name = name, .source = source };
 }
 

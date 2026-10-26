@@ -5,8 +5,9 @@
 //! written by hand is. `App.useScripts` adds it to `languages`.
 //!
 //! What a graph cannot be made into - a pin given nothing, a run going round
-//! in a ring - is said in the log at its node, and the file does not read;
-//! what the Flux it is made into does not compile is said as Flux's is.
+//! in a ring - is said in the log at its node, and the file is kept as one
+//! that does not compile is; what the Flux it is made into does not compile
+//! is said as Flux's is.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -51,7 +52,7 @@ const testing = std.testing;
 const App = @import("../App.zig");
 const script = @import("script.zig");
 
-test "a graph runs on the Flux VM as Flux does: it calls a Flux file's function, a Flux file imports it, and one that cannot be made Flux does not read" {
+test "a graph runs on the Flux VM as Flux does: it calls a Flux file's function, a Flux file imports it, and one that cannot be made Flux is kept as one that does not compile" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
@@ -110,12 +111,34 @@ test "a graph runs on the Flux VM as Flux does: it calls a Flux file's function,
     try testing.expectEqual(@as(usize, 1), fields.len);
     try testing.expectEqualStrings("speed", fields[0].name);
 
+    // A Flux file imports a graph nothing has read yet: made Flux as it is
+    // read for the import.
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "lamp.fxgraph", .data =
+        \\{ "fluxion_graph": 1, "name": "Lamp",
+        \\  "variables": [{ "name": "bright", "type": "float", "default": 0.5 }],
+        \\  "functions": [{ "name": "level", "kind": "function", "result": "float",
+        \\    "nodes": [{ "id": 1, "kind": "entry" }, { "id": 2, "kind": "flow.return", "values": [{ "pin": "value", "value": 0.75 }] }],
+        \\    "links": [{ "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "run" } }], "next_id": 3 }] }
+    });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "switch.flux", .data =
+        \\const lamp = @import("lamp.fxgraph");
+        \\fn level() float { return lamp.Lamp{}.level(); }
+        \\
+    });
+    const switch_file = try app.loadScript("res://switch.flux");
+    try testing.expectEqual(@as(f64, 0.75), (try scripts.vm.callName(scripts.moduleOf(switch_file).?, "level", &.{})).asFloat());
+
     // Flux takes the graph's struct as its own.
     const reader = try app.loadScript("res://reader.flux");
     _ = try scripts.vm.callName(scripts.moduleOf(reader).?, "read", &.{instance});
     try testing.expectEqual(@as(f64, 2), scripts.vm.get(scripts.moduleOf(reader).?, "speed").?.asFloat());
 
-    try testing.expectError(error.GraphHasProblems, app.loadScript("res://broken.fxgraph"));
+    // Kept as a file that does not compile is: the scene opens, and its
+    // entity has no instance till a reload makes it Flux.
+    const broken = try app.loadScript("res://broken.fxgraph");
+    const holder = try app.world.spawnWith(.{script.Script.of(broken)});
+    _ = try app.step();
+    try testing.expect(scripts.instanceOf(holder) == null);
 }
 
 test "the nodes an editor offers come from what the engine gives scripts, and a graph made of them runs" {

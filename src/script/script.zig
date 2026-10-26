@@ -755,7 +755,18 @@ pub const Scripts = struct {
         // Looked at before it is read: a save between the two is seen at the
         // next look, not taken for what was read.
         const stamp: ?Stamp = .ofPath(app, io, source);
-        const text = try readSource(app, app.gpa, source);
+        const bytes = try app.project.readFileAlloc(app.gpa, source, .limited(file_limit));
+        defer app.gpa.free(bytes);
+        // One that cannot be made Flux - a graph that does not hang together
+        // - is kept as a file that does not compile is: a scene holding it
+        // opens, its reasons are in the log, and a reload tries again.
+        const text = fluxText(app.gpa, source, bytes) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => blk: {
+                log.warn("{s} is not made into Flux: {t}", .{ source, err });
+                break :blk try app.gpa.dupe(u8, "");
+            },
+        };
         if (Project.isProjectPath(source)) {
             _ = app.project.uidOf(source) catch |err|
                 log.warn("the {s} file beside {s} does not read: {t}", .{ Project.uid_extension, source, err });
