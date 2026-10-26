@@ -157,6 +157,13 @@
             .url = "git+https://github.com/kisstp2006/fluxion-vfs#0377f97fa0973eb5ffd3c48cdc3844085d2e165e",
             .hash = "fluxion_vfs-0.2.0-L2GtlSC-AwDUV3qS8M1YOztaDDzVdHkuKfWZDk1XdQqc",
         },
+        // Scripts drawn as graphs, made Flux as they are read and run on its
+        // VM: a language of `script/languages.zig`. Built over this
+        // package's fluxion-json, as fluxion-ui is over its own.
+        .fluxion_graph = .{
+            .url = "git+https://github.com/kisstp2006/fluxion-graph#f465365196cc7f9a03120e81ab64cdaf7f52da44",
+            .hash = "fluxion_graph-0.1.0-FZ-0m0QCAQDm36PnURrO7l-OjXjHKY4Tkly321YNZf6r",
+        },
     },
     .paths = .{
         "build.zig",

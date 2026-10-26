@@ -276,6 +276,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
     const physics3d = b.dependency("fluxion_physics3d", .{ .target = target, .optimize = optimize });
     const reflect = b.dependency("fluxion_reflect", .{ .target = target, .optimize = optimize });
     const script = b.dependency("fluxion_script", .{ .target = target, .optimize = optimize });
+    const graph_package = b.dependency("fluxion_graph", .{ .target = target, .optimize = optimize });
     const audio = b.dependency("fluxion_audio", .{ .target = target, .optimize = optimize });
     if (target.result.abi.isAndroid()) {
         // Its C imports read the NDK's headers, which want to know the
@@ -357,6 +358,14 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
     // and its renderer behind `lazy` so a consumer never downloads what it
     // does not use; an engine uses all of it by definition, and a game that
     // depends on this wants every one of them.
+    // Over this package's fluxion-json, so a `json.Value` is one type.
+    const graph = b.createModule(.{
+        .root_source_file = graph_package.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "fluxion_json", .module = json.module("fluxion_json") }},
+    });
+
     const mod_options: std.Build.Module.CreateOptions = .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
@@ -380,6 +389,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
             .{ .name = "fluxion_physics3d", .module = physics3d.module("fluxion_physics3d") },
             .{ .name = "fluxion_reflect", .module = reflect.module("fluxion_reflect") },
             .{ .name = "fluxion_script", .module = script.module("fluxion_script") },
+            .{ .name = "fluxion_graph", .module = graph },
             .{ .name = "fluxion_audio", .module = audio.module("fluxion_audio") },
             .{ .name = "fluxion_vfs", .module = vfs.module("fluxion_vfs") },
             .{ .name = "fluxion_net", .module = net.module("fluxion_net") },

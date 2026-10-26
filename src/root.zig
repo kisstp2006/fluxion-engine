@@ -678,6 +678,7 @@ test {
     _ = @import("script/script_test.zig");
     _ = @import("script/languages.zig");
     _ = @import("script/runtime_test.zig");
+    _ = @import("script/graph_language.zig");
     _ = @import("tiles/tilemap_test.zig");
     _ = @import("time/frame_time_test.zig");
     _ = @import("time/timer_test.zig");

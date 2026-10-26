@@ -151,6 +151,7 @@ pub const flux = @import("fluxion_script");
 /// The languages scripts are written in, and what runs them: Flux, run by
 /// the `Scripts` here, is one of each.
 pub const languages = @import("languages.zig");
+pub const graph_language = @import("graph_language.zig");
 pub const runtime = @import("runtime.zig");
 pub const Runtime = runtime.Runtime;
 pub const Callable = runtime.Callable;

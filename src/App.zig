@@ -4503,6 +4503,8 @@ pub fn closeToolWindow(self: *App, tool: *ToolWindow) void {
 /// ```
 pub fn useScripts(self: *App, options: script.Options) !void {
     if (self.scripts != null) return;
+    // Graphs are made Flux and run on the same VM.
+    script.graph_language.add();
     // Before the VM is made: it is told of the components there are.
     try self.holdScripts();
     const scripts = try script.Scripts.create(self, options);

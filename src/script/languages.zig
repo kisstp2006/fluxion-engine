@@ -10,15 +10,17 @@
 //! own - Zig compiled into the game - names that one. See `runtime.zig`.
 //!
 //! One table for the program: a file's kind is asked by its ending where no
-//! app is at hand. Flux is in it from the start.
+//! app is at hand. Flux is in it from the start, and graphs - `.fxgraph`,
+//! see `graph_language.zig` - from `App.useScripts` on. A program adds its
+//! own the same way:
 //!
 //! ```zig
 //! try fx.script.languages.add(.{
-//!     .id = "flux_graph",
-//!     .label = "Visual script",
-//!     .extensions = &.{".fxgraph"},
+//!     .id = "sketch",
+//!     .label = "Sketch",
+//!     .extensions = &.{".sketch"},
 //!     .runtime = "flux",
-//!     .translate = graphToFlux,
+//!     .translate = sketchToFlux,
 //! });
 //! ```
 
@@ -135,15 +137,16 @@ const testing = std.testing;
 test "a file's language is its ending's, a language added is found by it, and one taken out is not" {
     try testing.expectEqualStrings("flux", ofPath("res://scripts/Door.FLUX").?.id);
     try testing.expect(ofPath("res://notes.md") == null);
+    const before = extensions().len;
 
-    try add(.{ .id = "graph", .label = "Visual script", .extensions = &.{".fxgraph"}, .runtime = "flux" });
-    defer remove("graph");
-    try testing.expectEqualStrings("graph", ofPath("res://scripts/door.fxgraph").?.id);
-    try testing.expectEqual(@as(usize, 2), extensions().len);
-    try testing.expectError(error.LanguageTaken, add(.{ .id = "graph", .label = "", .extensions = &.{}, .runtime = "flux" }));
+    try add(.{ .id = "sketch", .label = "Sketch", .extensions = &.{".sketch"}, .runtime = "flux" });
+    defer remove("sketch");
+    try testing.expectEqualStrings("sketch", ofPath("res://scripts/door.sketch").?.id);
+    try testing.expectEqual(before + 1, extensions().len);
+    try testing.expectError(error.LanguageTaken, add(.{ .id = "sketch", .label = "", .extensions = &.{}, .runtime = "flux" }));
     try testing.expectError(error.ExtensionTaken, add(.{ .id = "other", .label = "", .extensions = &.{".flux"}, .runtime = "other" }));
 
-    remove("graph");
-    try testing.expect(ofPath("res://scripts/door.fxgraph") == null);
-    try testing.expectEqual(@as(usize, 1), extensions().len);
+    remove("sketch");
+    try testing.expect(ofPath("res://scripts/door.sketch") == null);
+    try testing.expectEqual(before, extensions().len);
 }

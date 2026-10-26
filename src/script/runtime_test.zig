@@ -185,20 +185,20 @@ fn graphToFlux(gpa: Allocator, _: []const u8, bytes: []const u8) anyerror![]u8 {
 }
 
 test "a language made Flux runs on the Flux VM: its file read, made Flux and compiled, its fields shown, and its compiled code read as it is" {
-    try script.languages.add(.{ .id = "graph", .label = "Visual script", .extensions = &.{".fxgraph"}, .runtime = "flux", .translate = graphToFlux });
-    defer script.languages.remove("graph");
+    try script.languages.add(.{ .id = "sketch", .label = "Sketch", .extensions = &.{".sketch"}, .runtime = "flux", .translate = graphToFlux });
+    defer script.languages.remove("sketch");
 
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var buffer: [128]u8 = undefined;
     const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.fxgraph", .data = "Door speed\n" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "door.sketch", .data = "Door speed\n" });
 
     const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root, .fixed_delta = 0.25 });
     defer app.destroy();
     app.time.source = .{ .fixed = 0.25 };
     try app.useScripts(.{});
-    const door = try app.loadScript("res://door.fxgraph");
+    const door = try app.loadScript("res://door.sketch");
     try testing.expectEqual(app.scripts.?.runtime, door.runtime);
 
     const entity = try app.world.spawnWith(.{script.Script.of(door)});
@@ -216,10 +216,10 @@ test "a language made Flux runs on the Flux VM: its file read, made Flux and com
     const export_app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = root });
     defer export_app.destroy();
     try export_app.useScripts(.{ .run = false });
-    const compiled = try export_app.compiledScript(try export_app.loadScript("res://door.fxgraph"), testing.allocator, .{});
+    const compiled = try export_app.compiledScript(try export_app.loadScript("res://door.sketch"), testing.allocator, .{});
     defer testing.allocator.free(compiled);
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "shipped.fxgraph", .data = compiled });
-    const read = try script.readSource(app, testing.allocator, "res://shipped.fxgraph");
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "shipped.sketch", .data = compiled });
+    const read = try script.readSource(app, testing.allocator, "res://shipped.sketch");
     defer testing.allocator.free(read);
     try testing.expectEqualSlices(u8, compiled, read);
 }
