@@ -131,6 +131,10 @@ pub const order = [_]Step{
     // The frame's network news let go of, and what it sent gone out.
     .{ .pass = session.endOfFrame },
     .{ .pass = forgetTheDead },
+    // A texture given its chain of levels is made again under its handle,
+    // the old one let go of: before anything this frame - the layout's
+    // pictures, the draw - takes the handle, never between the two.
+    .{ .pass = textureMips },
 
     // Every animated sprite's frame in its Sprite, and every smoothed
     // camera a step nearer, after all that could change them; then what
@@ -142,20 +146,19 @@ pub const order = [_]Step{
     .{ .pass = layOut },
     .{ .pass = skeleton.update },
     .{ .pass = skeleton.drawBones },
-    .{ .pass = textureMips },
     .{ .pass = draw },
 };
 
 /// What each of `order`'s steps is called, in its order: what a frame's
 /// stats name the step it spent longest in by.
 pub const order_names = [_][]const u8{
-    "tick",                 "fingers",             "freshFrame",                 "feedInterface", "commands",         "terminalLines",           "States.changeAsked",
-    "bodiesBeforeTheSteps", "scriptsHearInput",    "stage input",                "engineKeys",    "pointerSpeed",     "picking",                 "fixed steps",
-    "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",  "animation.update", "ragdolls3d.update",       "skeleton.update",
-    "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",    "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
-    "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "sound",         "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
-    "forgetTheDead",        "sprite_frames.show",  "cameras.follow",             "debugViews",    "freshInherited",   "layOut",                  "skeleton.update",
-    "skeleton.drawBones",   "textureMips",         "draw",
+    "tick",                 "fingers",             "freshFrame",                 "feedInterface",  "commands",         "terminalLines",           "States.changeAsked",
+    "bodiesBeforeTheSteps", "scriptsHearInput",    "stage input",                "engineKeys",     "pointerSpeed",     "picking",                 "fixed steps",
+    "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",   "animation.update", "ragdolls3d.update",       "skeleton.update",
+    "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",     "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
+    "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "sound",          "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
+    "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "freshInherited",          "layOut",
+    "skeleton.update",      "skeleton.drawBones",  "draw",
 };
 
 comptime {
@@ -434,7 +437,8 @@ fn forgetTheDead(app: *App) anyerror!void {
 }
 
 /// The chains of levels the last frame's 3D surfaces asked their pictures
-/// for, made between frames. See `Assets.wantMips`.
+/// for, made between frames: before this frame lays out or draws anything,
+/// which would hold a texture the swap lets go of. See `Assets.wantMips`.
 fn textureMips(app: *App) anyerror!void {
     app.assets.makeWantedMips();
 }
@@ -472,11 +476,28 @@ fn layOut(app: *App) anyerror!void {
 
 /// The frame drawn, and the tool windows'. Nothing to draw on while the
 /// window is minimized, or while Android has taken the surface away.
+/// The hash of the last reason the graphics device gave for a frame it
+/// refused: the same one is said once.
+var last_refusal: u64 = 0;
+
+/// A frame the graphics device refused - what it was asked makes no sense,
+/// a texture let go of while held - is said with the device's reason and
+/// passed over, rather than ending the program: the next may be drawn, and
+/// an editor keeps what was not saved. Any other error ends it as before.
+fn refused(app: *App, err: anyerror) anyerror!void {
+    if (err != error.InvalidArgument and err != error.InvalidHandle) return err;
+    const reason = app.device.diagnostics();
+    const hash = std.hash.Wyhash.hash(@intFromError(err), reason);
+    if (hash == last_refusal) return;
+    last_refusal = hash;
+    log.warn("the graphics device refused a frame ({t}): {s}", .{ err, reason });
+}
+
 fn draw(app: *App) anyerror!void {
     const started = app.frame_stats.start(app.io);
     defer app.frame_stats.draw_ns += FrameStats.took(app.io, started);
-    if (app.windowMode() != .minimized and !app.input.surface_lost) try layers.render(app);
-    for (app.tool_windows.items) |tool| try tool.render(app);
+    if (app.windowMode() != .minimized and !app.input.surface_lost) layers.render(app) catch |err| try refused(app, err);
+    for (app.tool_windows.items) |tool| tool.render(app) catch |err| try refused(app, err);
     // Letting go of what the draw no longer needs is timed apart: meshes
     // unused for a while give their buffers back here.
     const tidying = app.frame_stats.start(app.io);

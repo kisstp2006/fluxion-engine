@@ -596,6 +596,51 @@ test "the 3D components keep what they hold through a scene round trip" {
     try testing.expectEqualSlices(f32, &.{ 1, 2 }, copy.shader_params.get(shiny_back, "speed").?);
 }
 
+/// What an editor's inspector does each frame: the brick's picture in the
+/// interface, by the texture it has as the frame is laid out.
+const Thumbnail = struct {
+    var brick: ?@import("../assets/assets.zig").TextureHandle = null;
+    var slot: [1]@import("fluxion_rhi").Texture = undefined;
+
+    fn declare(app: *App) anyerror!void {
+        const held = app.assets.get(brick orelse return) orelse return;
+        slot[0] = held.gpu;
+        app.interface.textures = &slot;
+        app.ui.empty(.{ .width = .fixed(16), .height = .fixed(16), .image = .{ .texture = 0 } });
+    }
+};
+
+test "a picture the interface shows is given its chain of levels between frames, not between the layout and the draw" {
+    var files: helpers.Files = try .init();
+    defer files.tmp.cleanup();
+    var path: [192]u8 = undefined;
+    var pixels: [8 * 8 * 4]u8 = @splat(200);
+    try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&path, "{s}/art/brick.png", .{try files.at()}), .{ .width = 8, .height = 8, .pixels = &pixels, .row_pitch = 8 * 4 }, .{});
+    const app = try files.app();
+    defer app.destroy();
+
+    // An interface with a font, so it is drawn.
+    app.interface.font = app.assets.loadSystemFont(.{ .atlas = 256 }) catch return error.SkipZigTest;
+    const brick = try app.assets.loadTexture("res://art/brick.png", .{});
+    Thumbnail.brick = brick;
+    defer Thumbnail.brick = null;
+    try app.addSystem(.ui, "thumbnail", Thumbnail.declare);
+    const surface = try app.addMaterial("brick", .{ .albedo_texture = brick });
+    _ = try looking(app);
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), MeshInstance3D{}, PrimitiveMesh3D{}, Material3D{ .material = surface } });
+    // The texture it was laid out with is not let go of before it is drawn:
+    // the frame its levels come is drawn whole.
+    const before = app.assets.get(brick).?.gpu;
+    var frames: usize = 0;
+    while (frames < 5000 and !app.assets.get(brick).?.mips) : (frames += 1) {
+        _ = try app.step();
+        if (app.assets.mipsPending() > 0) try testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try testing.expect(app.assets.get(brick).?.mips);
+    try testing.expectError(error.InvalidHandle, app.device.textureInfo(before));
+    _ = try app.step();
+}
+
 test "a surface's pictures are given a chain of levels, a few frames after the one that drew them" {
     var files: helpers.Files = try .init();
     defer files.tmp.cleanup();
@@ -1177,4 +1222,30 @@ test "the command line asks for a debug view and turns effects off" {
     try testing.expectError(error.InvalidValue, App.parseFlags(App.Flags, &.{ "game", "--gpu-debug", "maybe" }));
     try testing.expectEqual(debug3d.View.shadow_atlas, options.debug_3d.view);
     try testing.expect(!options.debug_3d.on.contains(.ssao) and !options.debug_3d.on.contains(.glow) and options.debug_3d.on.contains(.shadows));
+}
+
+/// The interface told of a texture already let go of: a mistake a frame
+/// can be asked to draw.
+const Gone = struct {
+    var slot: [1]@import("fluxion_rhi").Texture = undefined;
+
+    fn declare(app: *App) anyerror!void {
+        app.interface.textures = &slot;
+        app.ui.empty(.{ .width = .fixed(16), .height = .fixed(16), .image = .{ .texture = 0 } });
+    }
+};
+
+test "a frame the graphics device refuses is said and passed over, and the program goes on" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io });
+    defer app.destroy();
+    app.interface.font = app.assets.loadSystemFont(.{ .atlas = 256 }) catch return error.SkipZigTest;
+    var pixels: [4 * 4 * 4]u8 = @splat(255);
+    const picture = try app.assets.textureFromPixels(4, 4, &pixels, .{});
+    Gone.slot[0] = app.assets.get(picture).?.gpu;
+    app.device.destroyTexture(Gone.slot[0]);
+    try app.addSystem(.ui, "gone", Gone.declare);
+    try app.startup();
+    _ = try app.step();
+    _ = try app.step();
+    try testing.expect(std.mem.indexOf(u8, app.device.diagnostics(), "not alive") != null);
 }
