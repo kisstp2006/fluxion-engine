@@ -484,7 +484,7 @@ var last_refusal: u64 = 0;
 /// a texture let go of while held - is said with the device's reason and
 /// passed over, rather than ending the program: the next may be drawn, and
 /// an editor keeps what was not saved. Any other error ends it as before.
-fn refused(app: *App, err: anyerror) anyerror!void {
+pub fn refused(app: *App, err: anyerror) anyerror!void {
     if (err != error.InvalidArgument and err != error.InvalidHandle) return err;
     const reason = app.device.diagnostics();
     const hash = std.hash.Wyhash.hash(@intFromError(err), reason);

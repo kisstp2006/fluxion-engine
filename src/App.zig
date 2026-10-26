@@ -1156,6 +1156,14 @@ pub fn startup(self: *App) anyerror!void {
     try States.enterFirst(self);
 }
 
+/// A picture the graphics device refused to draw - the screen's, or one
+/// drawn off it, as an editor's view of its scene - said once in the log
+/// with the device's reason and passed over, as a frame of the app's own
+/// is. Any other error is given back.
+pub fn passOverRefused(self: *App, err: anyerror) anyerror!void {
+    return frame_steps.refused(self, err);
+}
+
 /// One frame - the lists of `app/frame_steps.zig` - and whether there should be
 /// another. Public for a game that drives its own loop.
 pub fn step(self: *App) anyerror!bool {
