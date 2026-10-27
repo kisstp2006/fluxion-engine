@@ -14,6 +14,7 @@ const rhi = @import("fluxion_rhi");
 const smooth = @import("fluxion_smooth");
 const smooth_rhi = @import("fluxion_smooth_rhi");
 const math = @import("fluxion_math");
+const ecs = @import("fluxion_ecs");
 
 pub const Seen = smooth.Tracker.Seen;
 
@@ -42,16 +43,16 @@ pub const Smoothing = struct {
         self.histories.endFrame(device);
     }
 
-    /// The view drawn into `into` this frame, `width` by `height`, through
+    /// View `key` drawn this frame, `width` by `height`, through
     /// `view_projection`: last frame's, and whether what it gathered holds.
-    pub fn see(self: *Smoothing, gpa: Allocator, into: rhi.RenderTarget, view_projection: math.Mat4, width: u32, height: u32) Allocator.Error!Seen {
-        return self.tracker.see(gpa, keyOf(into), view_projection, width, height);
+    pub fn see(self: *Smoothing, gpa: Allocator, key: u64, view_projection: math.Mat4, width: u32, height: u32) Allocator.Error!Seen {
+        return self.tracker.see(gpa, key, view_projection, width, height);
     }
 
-    /// The view drawn into `into` cut away - a camera switched, a player
-    /// sent across the map: what it gathered is not taken on.
-    pub fn cut(self: *Smoothing, into: rhi.RenderTarget) void {
-        self.tracker.cut(keyOf(into));
+    /// View `key` cut away - a camera switched, a player sent across the
+    /// map: what it gathered is not taken on.
+    pub fn cut(self: *Smoothing, key: u64) void {
+        self.tracker.cut(key);
     }
 
     /// The blue noise texture, made the first time.
@@ -63,8 +64,14 @@ pub const Smoothing = struct {
     }
 };
 
-/// What a view is known by: what it is drawn into - the window's surface,
-/// or a texture.
+/// The view seen through an entity - a camera, a render view - and, with
+/// `skybox`, its skybox's.
+pub fn entityKey(entity: ecs.Entity, skybox: bool) u64 {
+    return entity.toInt() | (@as(u64, 1) << 62) | (@as(u64, @intFromBool(skybox)) << 61);
+}
+
+/// What a view is known by where it says nothing else: what it is drawn
+/// into - the window's surface, or a texture.
 pub fn keyOf(into: rhi.RenderTarget) u64 {
     return switch (into) {
         .surface => |s| s.toInt() | (@as(u64, 1) << 63),
@@ -97,7 +104,7 @@ test "each frame is counted and each 3D view drawn is seen, its last frame's vie
     try testing.expect(kept.frames == 2);
     try testing.expect(!kept.view_projection.eql(before));
 
-    app.smoothing.cut(.{ .texture = target });
+    app.smoothing.cut(key);
     _ = try app.step();
     try app.drawWorld3D(target, view, .{});
     try testing.expect(app.smoothing.tracker.views.get(key).?.frames == 1);

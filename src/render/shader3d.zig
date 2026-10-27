@@ -112,6 +112,9 @@ pub const volume_depth_slot = 14;
 /// For a mesh a skeleton bends: its bones, `Skin`, are the block at this
 /// slot, and each vertex's bones and weights are a third vertex buffer.
 pub const skin_slot = 6;
+/// The bones as they were last frame, for the motion pass's skinned
+/// variant: as `skin_slot`'s.
+pub const previous_skin_slot = 11;
 
 /// What a skinned mesh is bent by, as the shader's `Skin` block says: each
 /// bone's place now times its inverse bind matrix, as the first three rows
@@ -172,6 +175,14 @@ pub const Frame = extern struct {
     /// turned it off.
     indirect: f32 = 1,
     ao_light_pad: f32 = 0,
+    /// Last frame's view and projection, its jitter left out: what a point
+    /// is taken back through to where it was drawn then. See
+    /// `render/smoothing.zig`.
+    previous_view_projection: math.Mat4 = .identity,
+    /// Where this frame's picture is moved within its pixels, in `x` and
+    /// `y`, and last frame's in `z` and `w`, on the screen from minus one
+    /// to one: nought, unmoved.
+    jitter: [4]f32 = @splat(0),
 };
 
 /// What a material tells the shader, per draw, as its `Material` block says.
@@ -318,6 +329,10 @@ const engine_head =
     \\    float AO_LIGHT;
     \\    float DEBUG_VIEW;
     \\    float INDIRECT;
+    \\    // Last frame's view and projection, without its jitter; this frame's
+    \\    // jitter and last frame's, on the screen from minus one to one.
+    \\    mat4 PREVIOUS_VIEW_PROJECTION;
+    \\    vec4 JITTER;
     \\}
     \\
     \\uniform Material : 1 {
@@ -902,6 +917,19 @@ const engine_tail =
     \\    return vec4(sum, weight);
     \\}
     \\
+    \\// How far a point moved on the screen since last frame, from minus one to
+    \\// one, each frame's jitter left out - `now` and `before` where it was
+    \\// drawn this frame and last - and one in `w`: drawn. What the camera's
+    \\// front layers draw moves with the camera: nought.
+    \\vec4 motionOf(vec4 now, vec4 before) {
+    \\    if (FRONT_LAYER > 0.5) {
+    \\        return vec4(0.0, 0.0, 0.0, 1.0);
+    \\    }
+    \\    vec2 here = now.xy / max(now.w, 0.000001) - JITTER.xy;
+    \\    vec2 then = before.xy / max(before.w, 0.000001) - JITTER.zw;
+    \\    return vec4(here - then, 0.0, 1.0);
+    \\}
+    \\
     \\// What the geometry pass keeps of a surface: which way it faces, how far
     \\// along the camera's view it is, and how smooth - negative for a metal,
     \\// and past two for one on the front layers.
@@ -1161,15 +1189,73 @@ const skin_bend =
 /// Where the vertex stage bends a skinned mesh.
 const skin_bend_at = "    // A mesh a skeleton bends is bent here.\n";
 
-/// The engine's part, for a skinned mesh or not.
-fn enginePart(skinned: bool) []const u8 {
-    if (!skinned) return engine_part;
-    return comptime blk: {
-        @setEvalBranchQuota(100_000);
-        const head_at = std.mem.find(u8, engine_part, "attribute vec4 GI : 13;\n").? + "attribute vec4 GI : 13;\n".len;
-        const bend_at = std.mem.find(u8, engine_part, skin_bend_at).? + skin_bend_at.len;
-        break :blk engine_part[0..head_at] ++ skin_head ++ engine_part[head_at..bend_at] ++ skin_bend ++ engine_part[bend_at..];
+/// What the motion variant's engine part has after its attributes: where
+/// each vertex is drawn this frame and was last frame.
+const motion_head =
+    \\varying vec4 MOTION_NOW;
+    \\varying vec4 MOTION_BEFORE;
+    \\
+;
+
+/// A skinned motion variant's bones as they were last frame.
+const motion_skin_head =
+    \\// Each bone's place last frame times its inverse bind matrix, as `Skin`.
+    \\uniform PreviousSkin : 11 {
+    \\    vec4 PREVIOUS_BONES[768];
+    \\}
+    \\
+;
+
+/// Where the motion variant's vertex stage says where a vertex is drawn
+/// this frame and was last frame: its instance's place then is in the
+/// numbers of its lamps and its light from everywhere, which the motion
+/// pass does not read, three rows of it.
+const motion_vertex_start =
+    \\    // Where it was last frame.
+    \\    vec4 before_corner = vec4(VERTEX_POSITION, 1.0);
+    \\
+;
+
+/// A skinned motion variant's vertex, bent by last frame's bones.
+const motion_vertex_bend =
+    \\    vec4 before0 = PREVIOUS_BONES[b0] * w.x + PREVIOUS_BONES[b1] * w.y + PREVIOUS_BONES[b2] * w.z + PREVIOUS_BONES[b3] * w.w;
+    \\    vec4 before1 = PREVIOUS_BONES[b0 + 1] * w.x + PREVIOUS_BONES[b1 + 1] * w.y + PREVIOUS_BONES[b2 + 1] * w.z + PREVIOUS_BONES[b3 + 1] * w.w;
+    \\    vec4 before2 = PREVIOUS_BONES[b0 + 2] * w.x + PREVIOUS_BONES[b1 + 2] * w.y + PREVIOUS_BONES[b2 + 2] * w.z + PREVIOUS_BONES[b3 + 2] * w.w;
+    \\    before_corner = vec4(dot(before0, before_corner), dot(before1, before_corner), dot(before2, before_corner), 1.0);
+    \\
+;
+
+const motion_vertex_end =
+    \\    vec3 before_world = vec3(dot(LIGHTS_0, before_corner), dot(LIGHTS_1, before_corner), dot(GI, before_corner));
+    \\    MOTION_NOW = VIEW_PROJECTION * world;
+    \\    MOTION_BEFORE = PREVIOUS_VIEW_PROJECTION * vec4(before_world, 1.0);
+    \\
+;
+
+/// Where the vertex stage ends.
+const vertex_end_at = "    position = VIEW_PROJECTION * world;\n}\n";
+
+/// The engine's part, for a skinned mesh or not, and for the motion pass
+/// or not.
+fn enginePart(skinned: bool, motion: bool) []const u8 {
+    return switch (@as(u2, @intFromBool(skinned)) * 2 + @intFromBool(motion)) {
+        0 => engine_part,
+        1 => comptime spliced(false, true),
+        2 => comptime spliced(true, false),
+        3 => comptime spliced(true, true),
     };
+}
+
+fn spliced(comptime skinned: bool, comptime motion: bool) []const u8 {
+    @setEvalBranchQuota(200_000);
+    const attributes = "attribute vec4 GI : 13;\n";
+    const head_at = std.mem.find(u8, engine_part, attributes).? + attributes.len;
+    const bend_at = std.mem.find(u8, engine_part, skin_bend_at).? + skin_bend_at.len;
+    const end_at = std.mem.find(u8, engine_part, vertex_end_at).?;
+    const heads = (if (skinned) skin_head else "") ++ (if (motion) motion_head else "") ++ (if (skinned and motion) motion_skin_head else "");
+    const bend = if (skinned) skin_bend else "";
+    const tail = if (motion) motion_vertex_start ++ (if (skinned) motion_vertex_bend else "") ++ motion_vertex_end else "";
+    return engine_part[0..head_at] ++ heads ++ engine_part[head_at..bend_at] ++ bend ++ engine_part[bend_at..end_at] ++ tail ++ engine_part[end_at..];
 }
 
 /// What the fragment stage starts with: the surface as the material says.
@@ -1211,6 +1297,10 @@ const caster_epilogue = " if (ALPHA < FEEL.z) { discard; } ";
 /// the rest which way it faces, how far and how smooth.
 const geometry_epilogue = " if (ALPHA < FEEL.z) { discard; } target = geometryOf(WORLD_POSITION, WORLD_NORMAL, ROUGHNESS, METALLIC); ";
 
+/// What the motion pass's ends with: what its alpha leaves out, and of the
+/// rest how far it moved on the screen.
+const motion_epilogue = " if (ALPHA < FEEL.z) { discard; } target = motionOf(MOTION_NOW, MOTION_BEFORE); ";
+
 /// What a `.shader3d` file is compiled as: the surface lit, or what casts
 /// its shadow - the same surface, its depth alone.
 ///
@@ -1224,10 +1314,19 @@ const geometry_epilogue = " if (ALPHA < FEEL.z) { discard; } target = geometryOf
 ///
 /// `debug` is the surface as a debug view shows it - one part of its light
 /// alone: compiled only once one is on, so that `lit` carries none of them.
-pub const Variant = enum { lit, caster, solid, geometry, debug };
+///
+/// `motion` draws how far each pixel's surface moved on the screen since
+/// last frame, into `motion_format`: its instance's place then is in the
+/// last three of its instance's numbers, and a bent mesh's bones then in
+/// `previous_skin_slot`.
+pub const Variant = enum { lit, caster, solid, geometry, debug, motion };
 
 /// What the geometry pass draws into.
 pub const geometry_format: rhi.Format = .rgba16_float;
+
+/// What the motion pass draws into: how far on the screen, and in `w`
+/// whether it drew there.
+pub const motion_format: rhi.Format = .rgba16_float;
 
 /// What the solid caster ends with: the pictures it does not read.
 const solid_unread = "\nvec4 solidUnread() { vec2 at = vec2(0.0, 0.0); return sample(ALBEDO_TEXTURE, at) + sample(EMISSION_TEXTURE, at) + sample(SURFACE_TEXTURE, at) + sample(NORMAL_TEXTURE, at) + sample(OCCLUSION_TEXTURE, at); }\n";
@@ -1358,12 +1457,13 @@ pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool
             .solid => "",
             .geometry => geometry_epilogue,
             .debug => debug_epilogue,
+            .motion => motion_epilogue,
         }) catch return error.OutOfMemory;
         w.writeAll(text[end..]) catch return error.OutOfMemory;
     } else w.writeAll(text) catch return error.OutOfMemory;
     w.writeAll("\n") catch return error.OutOfMemory;
     out.engine_line = std.mem.count(u8, full.written(), "\n") + 1;
-    w.writeAll(enginePart(skinned)) catch return error.OutOfMemory;
+    w.writeAll(enginePart(skinned, variant == .motion)) catch return error.OutOfMemory;
     // The material's pictures named, as every 3D shader's are, by a function
     // nothing calls: the solid caster reads none of them.
     if (variant == .solid) w.writeAll(solid_unread) catch return error.OutOfMemory;
@@ -1432,6 +1532,10 @@ pub const Compiled = struct {
     /// drawn there, by the side culled.
     geometry: ?Caster = null,
     geometry_refused: bool = false,
+    /// What the motion pass draws it with: compiled the first time it is
+    /// drawn there, by the side culled.
+    motion: ?Caster = null,
+    motion_refused: bool = false,
     /// The surface as a debug view shows it (`Variant.debug`): compiled the
     /// first time it is drawn with one on, with pipelines of its own.
     shown: ?Shown = null,
@@ -1481,11 +1585,11 @@ pub const Compiled = struct {
             device.destroyShader(solid.gpu);
             solid.module.deinit();
         }
-        if (self.geometry) |*held| {
+        for ([_]*?Caster{ &self.geometry, &self.motion }) |kept| if (kept.*) |*held| {
             for (held.pipelines) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
             device.destroyShader(held.gpu);
             held.module.deinit();
-        }
+        };
         if (self.shown) |*held| {
             for (held.pipelines) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
             for (held.after_depth) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
@@ -1546,6 +1650,38 @@ pub const Compiled = struct {
         }) catch |err| {
             self.geometry_refused = true;
             log.err("the graphics driver refused a 3D shader's geometry pipeline: {s}", .{device.diagnostics()});
+            return err;
+        };
+        return pipeline.*;
+    }
+
+    /// The pipeline the motion pass draws it with, into `motion_format`, over
+    /// the geometry pass's depth - tested against it, not written - one
+    /// sample a pixel: its variant compiled the first time.
+    pub fn motionPipelineOf(self: *Compiled, device: *rhi.Device, depth_format: rhi.Format, cull: Material3DData.Cull) !rhi.Pipeline {
+        if (self.motion == null) {
+            if (self.motion_refused) return error.ShaderFailed;
+            var problems: std.Io.Writer.Allocating = .init(self.gpa);
+            defer problems.deinit();
+            const made = compileAs(self.gpa, device, self.text, self.label, .motion, self.skin, &problems.writer) catch |err| {
+                self.motion_refused = true;
+                log.err("a 3D shader's motion variant did not compile: {s}", .{problems.written()});
+                return err;
+            };
+            self.motion = .{ .module = made.module, .gpu = made.gpu };
+        }
+        const held = &self.motion.?;
+        const pipeline = &held.pipelines[@backingInt(cull)];
+        if (!pipeline.isNone()) return pipeline.*;
+        pipeline.* = makePipeline(device, &held.module, held.gpu, self.skin, .{
+            .depth = .{ .test_enabled = true, .write = false, .compare = .less_equal },
+            .cull = cullOf(cull),
+            .color_format = motion_format,
+            .depth_format = depth_format,
+            .label = "3D motion",
+        }) catch |err| {
+            self.motion_refused = true;
+            log.err("the graphics driver refused a 3D shader's motion pipeline: {s}", .{device.diagnostics()});
             return err;
         };
         return pipeline.*;
@@ -1743,7 +1879,7 @@ fn makePipeline(device: *rhi.Device, module: *shader.Module, gpu: rhi.Shader, sk
 /// block there, which the device binds nothing to.
 fn blockNames(module: *shader.Module) ![]const [:0]const u8 {
     const arena = module.arena.allocator();
-    const names = try arena.alloc([:0]const u8, @max(@max(@max(@max(@max(@max(shadows_slot, probes_slot), skin_slot), fog_volumes.slot), decals.slot), reflections_slot), volume_slot) + 1);
+    const names = try arena.alloc([:0]const u8, @max(shadows_slot, probes_slot, skin_slot, previous_skin_slot, fog_volumes.slot, decals.slot, reflections_slot, volume_slot) + 1);
     @memset(names, "");
     for (module.blocks) |block| names[block.slot] = try arena.dupeSentinel(u8, block.name, 0);
     return names;
@@ -1863,7 +1999,7 @@ fn compileAs(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []con
     // One block of its own, at its slot, and no textures but the engine's.
     var params: ?shader.Block = null;
     for (module.blocks) |block| {
-        if (block.slot < params_slot or block.slot == shadows_slot or block.slot == probes_slot or block.slot == fog_volumes.slot or block.slot == decals.slot or block.slot == reflections_slot or block.slot == volume_slot or (skinned and block.slot == skin_slot)) continue;
+        if (block.slot < params_slot or block.slot == shadows_slot or block.slot == probes_slot or block.slot == fog_volumes.slot or block.slot == decals.slot or block.slot == reflections_slot or block.slot == volume_slot or (skinned and (block.slot == skin_slot or block.slot == previous_skin_slot))) continue;
         if (block.slot != params_slot or params != null) {
             problems.print("a 3D shader's own numbers are one uniform block, at slot {d}: `{s}` is at {d}\n", .{ params_slot, block.name, block.slot }) catch {};
             return error.ShaderFailed;
@@ -1931,7 +2067,7 @@ fn checkLayout(module: *const shader.Module) void {
 // -------------------------------------------------------------------------
 
 test "the blocks and an instance are laid out as the shader reads them" {
-    try testing.expectEqual(@as(usize, 352), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 432), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 6144), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
@@ -1976,6 +2112,32 @@ test "a shader's skinned variant is compiled when first asked for, for every bac
     _ = try skinned.casterPipelineOf(&device, .depth32_float, .back, false);
     _ = try skinned.casterPipelineOf(&device, .depth32_float, .back, true);
     _ = try own.pipelineOf(&device, .rgba16_float, .depth32_float, 1, .{ .cull = .back, .blend = false });
+}
+
+test "the motion variant, plain and bent, compiles for every backend: where a vertex is now and was, by last frame's bones for a bent one" {
+    var device = try rhi.Device.init(testing.allocator, .{ .backend = .none });
+    defer device.deinit();
+    var problems: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer problems.deinit();
+    var own = try compile(testing.allocator, &device, plain, "plain", &problems.writer);
+    defer own.deinit(&device);
+    try testing.expect(own.motion == null);
+    _ = try own.motionPipelineOf(&device, .depth32_float, .back);
+    const moving = own.motion.?;
+    for ([_][]const u8{ moving.module.glsl.vertex, moving.module.glsl_es.vertex, moving.module.hlsl.vertex }) |source| {
+        try testing.expect(std.mem.find(u8, source, "PREVIOUS_VIEW_PROJECTION") != null);
+        try testing.expect(std.mem.find(u8, source, "PREVIOUS_BONES") == null);
+    }
+    try testing.expect(moving.module.spirv.vertex.len > 0);
+    // The lit variant has none of it.
+    try testing.expect(std.mem.find(u8, own.module.glsl.vertex, "MOTION_BEFORE") == null);
+
+    const skinned = own.skinnedOf(&device).?;
+    _ = try skinned.motionPipelineOf(&device, .depth32_float, .disabled);
+    const bent = skinned.motion.?;
+    try testing.expectEqual(@as(u32, previous_skin_slot), bent.module.block("PreviousSkin").?.slot);
+    try testing.expectEqual(@as(u32, skin_slot), bent.module.block("Skin").?.slot);
+    try testing.expect(std.mem.find(u8, bent.module.hlsl.vertex, "PREVIOUS_BONES") != null);
 }
 
 /// The stage's entry and what follows it: what it calls, not every

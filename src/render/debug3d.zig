@@ -58,6 +58,9 @@ pub const View = enum(u8) {
     /// The geometry pass's picture: the way each pixel faces, and how far.
     geometry_normals,
     geometry_depth,
+    /// How far each pixel moved on the screen since last frame: grey for
+    /// none, red and green for across and down.
+    motion_vectors,
 
     /// What the surfaces' shader is told: nought for a view it does not
     /// draw.
@@ -84,6 +87,7 @@ pub const View = enum(u8) {
             .smoothed_occlusion => .smoothed_occlusion,
             .geometry_normals => .geometry_normals,
             .geometry_depth => .geometry_depth,
+            .motion_vectors => .motion,
             else => null,
         };
     }
@@ -102,15 +106,17 @@ pub const Picture = enum(u8) {
     smoothed_occlusion,
     geometry_normals,
     geometry_depth,
+    motion,
 
     /// What the showing pass is told to do with what it reads: a depth, a
-    /// single number, a facing, or a distance.
+    /// single number, a facing, a distance, or a move on the screen.
     pub fn mode(self: Picture) f32 {
         return switch (self) {
             .shadow_atlas => 1,
             .raw_occlusion, .smoothed_occlusion => 2,
             .geometry_normals => 3,
             .geometry_depth => 4,
+            .motion => 5,
         };
     }
 };
@@ -170,7 +176,8 @@ test "a view is drawn by the shader or shown as a picture, and steps round to no
     try testing.expectEqual(Picture.shadow_atlas, View.shadow_atlas.picture().?);
     try testing.expect(View.normals.picture() == null);
     try testing.expectEqual(View.direct_light, View.none.next());
-    try testing.expectEqual(View.none, View.geometry_depth.next());
+    try testing.expectEqual(View.motion_vectors, View.geometry_depth.next());
+    try testing.expectEqual(View.none, View.motion_vectors.next());
     // Every view the shader draws has a number of its own.
     var seen: [16]bool = @splat(false);
     inline for (fx_meta.enumFields(@typeInfo(View).@"enum")) |field| {

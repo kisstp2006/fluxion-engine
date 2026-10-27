@@ -75,6 +75,10 @@ const Post = extern struct {
     forward: [4]f32 = @splat(0),
     right: [4]f32 = @splat(0),
     up: [4]f32 = @splat(0),
+    /// Last frame's view and projection, its jitter left out, and this
+    /// frame's jitter and last frame's: where a point was drawn then.
+    previous_view_projection: math.Mat4 = .identity,
+    jitter: [4]f32 = @splat(0),
 };
 
 /// What the passes reading the geometry are told of the camera, and of the
@@ -101,6 +105,10 @@ pub const Camera = struct {
     /// the sun lights is found. Null with no shadow of the first sun.
     shadows: ?rhi.Buffer = null,
     shadow_depth: ?rhi.Texture = null,
+    /// Last frame's view and projection, its jitter left out; this frame's
+    /// jitter and last frame's, on the screen from minus one to one.
+    previous_view_projection: math.Mat4 = .identity,
+    jitter: [4]f32 = @splat(0),
 };
 
 /// The three corners of a triangle that covers the whole target.
@@ -119,6 +127,8 @@ const vertex_part =
     \\    vec4 FORWARD;
     \\    vec4 RIGHT;
     \\    vec4 UP;
+    \\    mat4 PREVIOUS_VIEW_PROJECTION;
+    \\    vec4 JITTER;
     \\}
     \\vertex {
     \\    UV = vec2(CORNER.x * 0.5 + 0.5, CORNER.y * 0.5 * TEXEL.z + 0.5);
@@ -311,13 +321,44 @@ const show_source = vertex_part ++
     \\            c = normalFrom(g.xy) * 0.5 + vec3(0.5);
     \\        }
     \\    }
-    \\    if (KNOBS.x > 3.5) {
+    \\    if (KNOBS.x > 3.5 && KNOBS.x < 4.5) {
     \\        c = vec3(1.0);
     \\        if (g.z > 0.0) {
     \\            c = vec3(1.0 - exp(-g.z * 0.1));
     \\        }
     \\    }
+    \\    if (KNOBS.x > 4.5) {
+    \\        c = vec3(clamp(vec2(0.5) + t.xy * 50.0, vec2(0.0), vec2(1.0)), 0.5);
+    \\    }
     \\    target = vec4(c, 1.0);
+    \\}
+;
+
+/// How far each pixel moved on the screen since last frame, in the
+/// picture's own measure: what the motion pass drew, where it drew, and
+/// elsewhere what the camera's move made of what the geometry pass says is
+/// there - the sky as though it were infinitely far. `TEXEL` is the
+/// picture's.
+const motion_source = vertex_part ++
+    \\texture2d MOTION_DRAWN : 0;
+    \\
+++ geometry_part ++
+    \\fragment {
+    \\    vec4 drawn = sample_level(MOTION_DRAWN, UV, 0.0);
+    \\    vec2 moved = drawn.xy;
+    \\    if (drawn.w < 0.5) {
+    \\        vec4 g = sample_level(GEOMETRY, UV, 0.0);
+    \\        vec2 ndc = vec2(UV.x * 2.0 - 1.0, (UV.y - 0.5) * 2.0 * TEXEL.z);
+    \\        vec4 before = PREVIOUS_VIEW_PROJECTION * vec4(FORWARD.xyz + RIGHT.xyz * ndc.x + UP.xyz * ndc.y, 0.0);
+    \\        if (g.z > 0.0 && g.w < 2.0) {
+    \\            before = PREVIOUS_VIEW_PROJECTION * vec4(placeAt(UV, g.z), 1.0);
+    \\        }
+    \\        moved = (ndc - JITTER.xy) - (before.xy / max(before.w, 0.000001) - JITTER.zw);
+    \\        if (g.w >= 2.0) {
+    \\            moved = vec2(0.0);
+    \\        }
+    \\    }
+    \\    target = vec4(moved.x * 0.5, moved.y * 0.5 * TEXEL.z, 0.0, 1.0);
     \\}
 ;
 
@@ -729,6 +770,13 @@ pub const Targets = struct {
     shafts: ?rhi.Texture = null,
     /// The light in the air, at half the size, and smoothed.
     rays: [2]?rhi.Texture = .{ null, null },
+    /// What the motion pass draws - how far the surfaces that moved went
+    /// on the screen - with a depth of its own where the geometry pass's is
+    /// not the world's; and how far every pixel went. Made the first time
+    /// they are asked for.
+    motion_drawn: ?rhi.Texture = null,
+    motion_depth: ?rhi.Texture = null,
+    motion: ?rhi.Texture = null,
     glow_levels: u32 = 0,
     /// The frame it was last drawn with.
     used: u64,
@@ -739,7 +787,7 @@ pub const Targets = struct {
         device.destroyTexture(self.depth);
         if (self.toned) |held| device.destroyTexture(held);
         for (self.glow) |held| if (held) |texture| device.destroyTexture(texture);
-        for ([_]?rhi.Texture{ self.geometry, self.geometry_depth, self.occlusion[0], self.occlusion[1], self.reflected, self.shafts, self.rays[0], self.rays[1] }) |held| {
+        for ([_]?rhi.Texture{ self.geometry, self.geometry_depth, self.occlusion[0], self.occlusion[1], self.reflected, self.shafts, self.rays[0], self.rays[1], self.motion_drawn, self.motion_depth, self.motion }) |held| {
             if (held) |texture| device.destroyTexture(texture);
         }
     }
@@ -863,6 +911,8 @@ pub const Post3D = struct {
     occlusion_blur: Stage = .{},
     /// A picture the frame drew, shown in its place: see `show`.
     show_stage: Stage = .{},
+    /// How far every pixel moved: see `motionOf`.
+    motion_stage: Stage = .{},
     reflect: Stage = .{},
     shafts: Stage = .{},
     rays: Stage = .{},
@@ -912,6 +962,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.rays, rays_source, light_format, false, "3D light in the air");
         try self.compile(gpa, &self.rays_blur, rays_blur_source, light_format, false, "3D light in the air, smoothed");
         try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
+        try self.compile(gpa, &self.motion_stage, motion_source, if (half.render_target and half.sampled) .rgba16_float else .rgba8_unorm, false, "3D motion");
         return self;
     }
 
@@ -921,7 +972,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1170,6 +1221,49 @@ pub const Post3D = struct {
         return .{ .color = targets.geometry.?, .depth = targets.geometry_depth.? };
     }
 
+    /// What the motion pass draws into, at the targets' size, one sample a
+    /// pixel - and, with `own_depth`, the depth it draws with, where the
+    /// geometry pass's is not the world's: made the first time.
+    pub fn motionDrawnOf(self: *Post3D, targets: *Targets, own_depth: bool) !struct { color: rhi.Texture, depth: ?rhi.Texture } {
+        const device = self.device;
+        if (targets.motion_drawn == null) targets.motion_drawn = try device.createTexture(.{
+            .width = targets.width,
+            .height = targets.height,
+            .format = shader3d.motion_format,
+            .usage = .{ .sampled = true, .render_target = true },
+            .label = "3D motion drawn",
+        });
+        if (own_depth and targets.motion_depth == null) targets.motion_depth = try device.createTexture(.{
+            .width = targets.width,
+            .height = targets.height,
+            .format = self.depth_format,
+            .usage = .{ .sampled = false, .render_target = true },
+            .label = "3D motion depth",
+        });
+        return .{ .color = targets.motion_drawn.?, .depth = if (own_depth) targets.motion_depth.? else null };
+    }
+
+    /// How far every pixel moved on the screen since last frame, in the
+    /// picture's own measure, from what the motion pass drew and the
+    /// geometry pass's depth: run at once.
+    pub fn motionOf(self: *Post3D, gpa: Allocator, targets: *Targets) !rhi.Texture {
+        const device = self.device;
+        if (targets.motion == null) targets.motion = try device.createTexture(.{
+            .width = targets.width,
+            .height = targets.height,
+            .format = shader3d.motion_format,
+            .usage = .{ .sampled = true, .render_target = true },
+            .label = "3D motion",
+        });
+        self.passes.clearRetainingCapacity();
+        try self.queueReading(gpa, self.motion_stage.pipeline, .{ .texture = targets.motion.? }, targets.width, targets.height, .dont_care, &.{ targets.motion_drawn.?, targets.geometry.? }, 0b11, .{
+            .texel = .{ 1 / @as(f32, @floatFromInt(targets.width)), 1 / @as(f32, @floatFromInt(targets.height)), material.screenFlip(device), 0 },
+            .knobs = @splat(0),
+        });
+        try self.run(gpa);
+        return targets.motion.?;
+    }
+
     /// Whether the device draws the geometry pass: half floats it draws
     /// into and reads.
     pub fn drawsGeometry(self: *const Post3D) bool {
@@ -1302,6 +1396,8 @@ pub const Post3D = struct {
         knobs.forward = .{ c.forward.x, c.forward.y, c.forward.z, 0 };
         knobs.right = .{ c.right.x, c.right.y, c.right.z, 0 };
         knobs.up = .{ c.up.x, c.up.y, c.up.z, 0 };
+        knobs.previous_view_projection = c.previous_view_projection;
+        knobs.jitter = c.jitter;
         var held: Pass = .{ .pipeline = pipeline, .into = into, .width = width, .height = height, .load = load, .sources = undefined, .source_count = @intCast(sources.len), .nearest = nearest, .knobs = knobs };
         @memcpy(held.sources[0..sources.len], sources);
         try self.passes.append(gpa, held);
@@ -1348,7 +1444,7 @@ fn whiteOf(temperature: f32) [4]f32 {
 }
 
 test "every pass's shader compiles for every backend, and its numbers are laid out as the engine writes them" {
-    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source }) |source| {
+    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {

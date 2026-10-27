@@ -1249,3 +1249,109 @@ test "a frame the graphics device refuses is said and passed over, and the progr
     _ = try app.step();
     try testing.expect(std.mem.indexOf(u8, app.device.diagnostics(), "not alive") != null);
 }
+
+test "with motion asked for, the motion pass draws what moved since last frame and not what stood still, and every pixel's move is made" {
+    const app = try headless();
+    defer app.destroy();
+    const eye = try looking(app);
+    _ = try boxAt(app, -1, 0, 0);
+    const mover = try boxAt(app, 1, 0, 0);
+    app.renderer3d.debug.view = .motion_vectors;
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(r.geometry_drawn and r.motion_drawn and r.motion != null);
+    // Nothing was anywhere before: nothing moved.
+    try testing.expectEqual(@as(u32, 0), r.motion_draws);
+    for (r.items.items) |item| try testing.expect(!r.movedOf(item));
+
+    app.world.get(mover, Transform3D).?.position = .init(1.5, 0, 0);
+    _ = try app.step();
+    var moved: usize = 0;
+    for (r.items.items) |item| moved += @intFromBool(r.movedOf(item));
+    try testing.expectEqual(@as(usize, 1), moved);
+    try testing.expect(r.motion_draws > 0);
+
+    // Standing still again: drawn as the camera's move alone.
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 0), r.motion_draws);
+    const still = r.previous_view_projection;
+    // The camera moved: last frame's view is the one it was drawn with.
+    app.world.get(eye, Transform3D).?.position = .init(0, 1, 5);
+    _ = try app.step();
+    try testing.expect(r.previous_view_projection.eql(still));
+    try testing.expect(!r.frame_data.view_projection.eql(still));
+    try testing.expect(r.frame_data.previous_view_projection.eql(still));
+
+    // No motion asked for: no motion pass.
+    r.debug.view = .none;
+    _ = try app.step();
+    try testing.expect(!r.motion_drawn and r.motion == null);
+}
+
+test "a bent mesh's bones last frame go with it into the motion pass, one frame behind its bones now" {
+    const app = try headless();
+    defer app.destroy();
+    const skeleton_table = @import("skeleton.zig");
+    const math = @import("fluxion_math");
+    const binds = [_]math.Mat4{ .identity, .fromTranslation(.init(0, -0.5, 0)) };
+    var bones = [_]skeleton_table.Bone{
+        .{ .name = "Low" },
+        .{ .name = "High", .parent = 0, .rest = .{ .translation = .init(0, 0.5, 0) }, .inverse_bind = binds[1] },
+    };
+    const skeleton = try app.addSkeleton("bones", try skeleton_table.Skeleton.init(app.gpa, &bones));
+    var bent = try mesh.box(app.gpa, .init(1, 1, 1));
+    bent.skin = try app.gpa.alloc(mesh.SkinVertex, bent.vertices.len);
+    for (bent.vertices, bent.skin) |v, *on| on.* = .{ .joints = .{ if (v.position[1] > 0) 1 else 0, 0, 0, 0 } };
+    bent.bone_bounds = try mesh.boneBounds(app.gpa, bent.vertices, bent.skin, &binds);
+    const handle = try app.addMesh("bent", bent);
+    _ = try looking(app);
+    const body = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), components.Skeleton3D{ .skeleton = skeleton } });
+    _ = try app.world.spawnWith(.{ Transform3D{}, MeshInstance3D{ .mesh = handle, .skeleton = body } });
+    app.renderer3d.debug.view = .motion_vectors;
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expectEqual(@as(usize, 1), r.previous_skins.items.len);
+    try testing.expectEqual(r.skins.items[0].bones[4], r.previous_skins.items[0].bones[4]);
+    // Bent, it is drawn in the motion pass whether its place moved or not.
+    try testing.expect(r.motion_draws > 0);
+
+    app.setBonePosition(body, 1, .init(0, 2.5, 0));
+    _ = try app.step();
+    try testing.expectEqual([4]f32{ 0, 1, 0, 2 }, r.skins.items[0].bones[4]);
+    try testing.expectEqual([4]f32{ 0, 1, 0, 0 }, r.previous_skins.items[0].bones[4]);
+    _ = try app.step();
+    try testing.expectEqual(r.skins.items[0].bones[4], r.previous_skins.items[0].bones[4]);
+}
+
+test "where the camera's front layers drew over the geometry pass's depth, the motion pass draws with a depth of its own" {
+    const app = try headless();
+    defer app.destroy();
+    const eye = try looking(app);
+    app.world.get(eye, Camera3D).?.front_layers = 2;
+    _ = try boxAt(app, 0, 0, 0);
+    const weapon = try boxAt(app, 0, 0, 3);
+    try app.world.add(weapon, Appearance{ .render_layers = 2 });
+    app.renderer3d.debug.view = .motion_vectors;
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(r.geometry_fronted and r.motion_drawn);
+    // Everything solid is drawn there, so that what is in front hides it.
+    try testing.expect(r.motion_draws >= 2);
+}
+
+test "a picture of the frame taken after it was drawn is the camera's view still: told the same last frame, not a view of its own" {
+    const app = try headless();
+    defer app.destroy();
+    const eye = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    app.renderer3d.debug.view = .motion_vectors;
+    _ = try app.step();
+    app.world.get(eye, Transform3D).?.position = .init(0.5, 0, 5);
+    _ = try app.step();
+    const r = &app.renderer3d;
+    const told = r.previous_view_projection;
+    try testing.expect(!told.eql(r.frame_data.view_projection));
+    const pixels = try app.capture(testing.allocator, 64, 64);
+    defer testing.allocator.free(pixels);
+    try testing.expect(r.previous_view_projection.eql(told));
+}

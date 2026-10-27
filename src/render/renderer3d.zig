@@ -83,6 +83,7 @@ const reflection_probes = @import("reflection_probes.zig");
 const probe_volumes = @import("probe_volumes.zig");
 const screenFlip = @import("material.zig").screenFlip;
 const shader3d = @import("shader3d.zig");
+const smoothing = @import("smoothing.zig");
 const shaders = @import("shaders.zig");
 const shadows3d = @import("shadows3d.zig");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
@@ -141,6 +142,13 @@ fn toLinear(v: f32) f32 {
 const no_params = std.math.maxInt(u32);
 /// What an item that no skeleton bends has for its skin.
 const no_skin = std.math.maxInt(u32);
+
+/// An entity's place this frame and last, by the frame `App.smoothing`
+/// counts: what the motion pass takes a vertex back through.
+const Places = struct { now: math.Mat4, before: math.Mat4, frame: u64 };
+
+/// A skeleton's bones this frame and last, as `Places`.
+const BonesKept = struct { now: shader3d.Skin, before: shader3d.Skin, frame: u64 };
 
 /// The flat normal map: what a material with none is read with.
 const flat_normal = [4]u8{ 128, 128, 255, 255 };
@@ -505,6 +513,10 @@ pub const Lighting = struct {
     capture: bool = false,
     /// Whether the lights' live shadows are drawn.
     shadows: bool = true,
+    /// Which view this is, for what is gathered over frames - a camera, a
+    /// render view - so that a picture of it taken after the frame, into
+    /// another target, is the same view. None: the target drawn into.
+    view: ?u64 = null,
 };
 
 pub const Renderer3D = struct {
@@ -571,6 +583,36 @@ pub const Renderer3D = struct {
     skin_revisions: std.ArrayList(u64) = .empty,
     skin_found: std.AutoHashMapUnmanaged(ecs.Entity, u32) = .empty,
     skin_offsets: std.ArrayList(u32) = .empty,
+
+    /// Each entity's place this frame and last, and each skeleton's bones:
+    /// see `placeBefore`. Forgotten a few frames after last drawn.
+    places: std.AutoHashMapUnmanaged(ecs.Entity, Places) = .empty,
+    bones_kept: std.AutoHashMapUnmanaged(ecs.Entity, BonesKept) = .empty,
+    /// Each gathered instance's place last frame, its first three rows, as
+    /// `gathered` has them; this draw's skins as they were last frame, as
+    /// `skins` has them, and where their numbers are.
+    gathered_before: std.ArrayList([3][4]f32) = .empty,
+    previous_skins: std.ArrayList(shader3d.Skin) = .empty,
+    previous_skin_offsets: std.ArrayList(u32) = .empty,
+    /// The motion pass's instances: `staging`'s, each with its place last
+    /// frame where its lamps and its light from everywhere were, which
+    /// that pass does not read. Made the first time it is drawn.
+    motion_staging: std.ArrayList(Instance) = .empty,
+    motion_instances: ?rhi.Buffer = null,
+    motion_capacity: u32 = 0,
+    /// Whether this draw draws how far each pixel moved: for the motion
+    /// vectors' debug view.
+    wants_motion: bool = false,
+    /// Last frame's view and projection, as `App.smoothing` saw this view.
+    previous_view_projection: math.Mat4 = .identity,
+    /// Whether the geometry pass drew what is on the camera's front layers:
+    /// then the depth it leaves is theirs, not the world's.
+    geometry_fronted: bool = false,
+    /// Whether this draw drew the motion pass, with how many draws, and the
+    /// picture of how far each pixel moved.
+    motion_drawn: bool = false,
+    motion_draws: u32 = 0,
+    motion: ?rhi.Texture = null,
 
     /// Every shadow's numbers, as the shader's `Shadows` block says.
     shadows: rhi.Buffer,
@@ -902,6 +944,13 @@ pub const Renderer3D = struct {
         self.skin_revisions.deinit(gpa);
         self.skin_found.deinit(gpa);
         self.skin_offsets.deinit(gpa);
+        self.places.deinit(gpa);
+        self.bones_kept.deinit(gpa);
+        self.gathered_before.deinit(gpa);
+        self.previous_skins.deinit(gpa);
+        self.previous_skin_offsets.deinit(gpa);
+        self.motion_staging.deinit(gpa);
+        if (self.motion_instances) |held| device.destroyBuffer(held);
         self.look_offsets.deinit(gpa);
         self.param_offsets.deinit(gpa);
         device.destroyBuffer(self.frame);
@@ -1027,7 +1076,11 @@ pub const Renderer3D = struct {
         self.worlds = .of(app, view);
         // A view seen, for what is gathered over frames: a reflection
         // probe's face is no view of its own.
-        if (!lighting.capture) _ = try app.smoothing.see(gpa, into, view_projection, width, height);
+        self.previous_view_projection = if (lighting.capture) view_projection else (try app.smoothing.see(gpa, lighting.view orelse smoothing.keyOf(into), view_projection, width, height)).previous;
+        self.wants_motion = !lighting.capture and self.debug.view == .motion_vectors;
+        self.motion_drawn = false;
+        self.motion_draws = 0;
+        self.motion = null;
 
         const depth_format = self.depth_format orelse {
             if (clear) |color| try clearOnly(device, into, color);
@@ -1132,11 +1185,20 @@ pub const Renderer3D = struct {
         // from everywhere reaches each.
         self.screen_ao = null;
         self.geometry_drawn = false;
-        if (look.readsGeometry() and post.drawsGeometry() and view.projection == .perspective) {
+        if ((look.readsGeometry() or self.wants_motion) and post.drawsGeometry() and view.projection == .perspective) {
             post.camera = self.cameraOf(drawn_view, view_projection);
             const geometry = try post.geometryOf(targets);
-            try self.drawGeometry(geometry.color, geometry.depth, depth_format, drawn_width, drawn_height, shadow_map, look.geometryReach());
+            // How far each pixel moved wants every surface's depth, however
+            // far.
+            const reach = if (self.wants_motion) std.math.inf(f32) else look.geometryReach();
+            try self.drawGeometry(geometry.color, geometry.depth, depth_format, drawn_width, drawn_height, shadow_map, reach);
             self.geometry_drawn = true;
+            if (self.wants_motion) {
+                const drawn = try post.motionDrawnOf(targets, self.geometry_fronted);
+                try self.drawMotion(drawn.color, drawn.depth orelse geometry.depth, self.geometry_fronted, depth_format, drawn_width, drawn_height, shadow_map);
+                self.motion = try post.motionOf(gpa, targets);
+                self.motion_drawn = true;
+            }
             if (look.ssao) {
                 self.screen_ao = try post.occlusionOf(gpa, targets, look);
                 self.frame_data.ao_strength = 1;
@@ -1264,6 +1326,7 @@ pub const Renderer3D = struct {
                 .raw_occlusion => if (self.screen_ao != null) targets.occlusion[0] else null,
                 .smoothed_occlusion => if (self.screen_ao != null) targets.occlusion[1] else null,
                 .geometry_normals, .geometry_depth => if (self.geometry_drawn) targets.geometry else null,
+                .motion => self.motion,
             };
             if (shown) |texture| try post.show(gpa, into, width, height, texture, picture.mode());
         }
@@ -1415,6 +1478,67 @@ pub const Renderer3D = struct {
         try device.submit();
         self.bindings_skipped += bind.skipped;
         self.frame_in_use = self.frame;
+        self.geometry_fronted = fronted;
+    }
+
+    /// The motion pass: how far each pixel's surface moved on the screen
+    /// since last frame, into `color`, for the surfaces whose place moved,
+    /// which a skeleton bends, or that are on the camera's front layers -
+    /// those nought. The rest moved only as the camera did: the motion
+    /// picture works that out from the geometry pass's depth.
+    ///
+    /// Over that depth, tested against it, where it is the world's; where
+    /// the camera's front layers drew over it, into a `depth` of its own,
+    /// everything solid drawn so that what hides a moved surface hides it
+    /// here too, and the front layers after, over it.
+    fn drawMotion(self: *Renderer3D, color: rhi.Texture, depth: rhi.Texture, own_depth: bool, depth_format: rhi.Format, width: u32, height: u32, shadow_map: rhi.Texture) !void {
+        const device = self.device;
+        const items = self.items.items;
+        const instances = self.motion_instances orelse return;
+        const list = device.begin();
+        try list.beginPass(.{ .color = .{ .target = .{ .texture = color }, .load = .clear, .clear_color = .{ 0, 0, 0, 0 } }, .depth = .{ .texture = depth, .load = if (own_depth) .clear else .load } });
+        try list.setViewport(.{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
+        var bind: Binder = .{ .list = list };
+        self.frame_in_use = self.frame;
+        var fronted = false;
+        var start: usize = 0;
+        while (start < items.len) {
+            var end = start + 1;
+            while (end < items.len and Item.joins(items[start], items[end])) end += 1;
+            defer start = end;
+            const first = items[start];
+            if (first.transparent) continue;
+            // A run with nothing that moved is the camera's move alone -
+            // but where the depth is this pass's own, it hides what did.
+            var drawn = own_depth or first.front or first.skin != no_skin;
+            if (!drawn) for (items[start..end]) |item| {
+                if (self.movedOf(item)) {
+                    drawn = true;
+                    break;
+                }
+            };
+            if (!drawn) continue;
+            if (first.front and !fronted) {
+                fronted = true;
+                try list.endPass();
+                try list.beginPass(.{ .color = .{ .target = .{ .texture = color }, .load = .load }, .depth = .{ .texture = depth, .load = .clear } });
+                try list.setViewport(.{ .width = @floatFromInt(width), .height = @floatFromInt(height) });
+                self.bindings_skipped += bind.skipped;
+                bind = .{ .list = list };
+                self.frame_in_use = self.front_frame;
+            }
+            const pipeline = first.compiled.motionPipelineOf(device, depth_format, Way.of(first.way).cull) catch continue;
+            try bind.setPipeline(pipeline);
+            try self.bindSurface(&bind, first, start, shadow_map);
+            try bind.vertexBuffer(1, instances, @intCast(start * @sizeOf(Instance)));
+            if (first.skin != no_skin) try bind.uniformRange(shader3d.previous_skin_slot, self.blocks.buffer.?, self.previous_skin_offsets.items[first.skin], @sizeOf(shader3d.Skin));
+            try list.drawIndexed(.{ .index_count = first.index_count, .first_index = first.first_index, .instance_count = @intCast(end - start) });
+            self.motion_draws += 1;
+        }
+        try list.endPass();
+        try device.submit();
+        self.bindings_skipped += bind.skipped;
+        self.frame_in_use = self.frame;
     }
 
     /// What the screen's effects are told of `view`: the way through each
@@ -1440,7 +1564,7 @@ pub const Renderer3D = struct {
         if (ndcOf(view_projection, view.position.add(forward).add(right))) |ndc| if (ndc[0] < 0) {
             right = right.neg();
         };
-        var camera: post3d.Camera = .{ .view_projection = view_projection, .eye = view.position, .forward = forward, .right = right, .up = up };
+        var camera: post3d.Camera = .{ .view_projection = view_projection, .eye = view.position, .forward = forward, .right = right, .up = up, .previous_view_projection = self.previous_view_projection };
         if (self.suns.items.len > 0) {
             const first = self.suns.items[0];
             camera.sun_toward = first.toward;
@@ -1472,6 +1596,7 @@ pub const Renderer3D = struct {
         const forward = view.forward();
         var frame: Frame = .{
             .view_projection = view_projection,
+            .previous_view_projection = self.previous_view_projection,
             .camera_position = .{ view.position.x, view.position.y, view.position.z, 1 },
             .camera_forward = .{ forward.x, forward.y, forward.z, if (view.projection == .orthogonal) 1 else 0 },
             .sun_directions = @splat(@splat(0)),
@@ -1723,6 +1848,9 @@ pub const Renderer3D = struct {
     fn gather(self: *Renderer3D, app: *App, view: View3D, frustum: math.Frustum, casting: bool, lod_threshold: f32) !void {
         const gpa = app.gpa;
         self.gathered.clearRetainingCapacity();
+        self.gathered_before.clearRetainingCapacity();
+        self.previous_skins.clearRetainingCapacity();
+        self.forgetPlaces(app.smoothing.tracker.frame);
         self.items.clearRetainingCapacity();
         self.casters.clearRetainingCapacity();
         self.looks.clearRetainingCapacity();
@@ -2179,6 +2307,9 @@ pub const Renderer3D = struct {
         const index_buffer = if (level) |l| gpu.lods[l] else gpu.indices;
         if (level) |l| self.lod_levels[l + 1] += 1 else self.lod_levels[0] += 1;
         const at: u32 = @intCast(self.gathered.items.len);
+        // Where it was last frame: a batch of still meshes was where it is.
+        const before = if (merged != null) model else try self.placeBefore(app, entity, model);
+        try self.gathered_before.append(gpa, rowsOf(before));
         try self.gathered.append(gpa, .{
             .model = .{ model.cols[0].array(), model.cols[1].array(), model.cols[2].array(), model.cols[3].array() },
             .tint = linear(looks.tint(.white)),
@@ -2269,6 +2400,59 @@ pub const Renderer3D = struct {
         return found.value_ptr.*;
     }
 
+    /// Where `entity`, at `model` this frame, was last frame: its place then,
+    /// once, however many views draw it this frame - or where it is now,
+    /// for one not drawn last frame.
+    fn placeBefore(self: *Renderer3D, app: *App, entity: ecs.Entity, model: math.Mat4) !math.Mat4 {
+        const frame = app.smoothing.tracker.frame;
+        const found = try self.places.getOrPut(app.gpa, entity);
+        if (!found.found_existing) {
+            found.value_ptr.* = .{ .now = model, .before = model, .frame = frame };
+            return model;
+        }
+        const kept = found.value_ptr;
+        if (kept.frame == frame) return kept.before;
+        kept.before = if (kept.frame + 1 == frame) kept.now else model;
+        kept.now = model;
+        kept.frame = frame;
+        return kept.before;
+    }
+
+    /// The bones of `skeleton` last frame, `skin` this frame, as
+    /// `placeBefore` says a place.
+    fn bonesBefore(self: *Renderer3D, app: *App, skeleton: ecs.Entity, skin: *const shader3d.Skin) !shader3d.Skin {
+        const frame = app.smoothing.tracker.frame;
+        const found = try self.bones_kept.getOrPut(app.gpa, skeleton);
+        if (!found.found_existing) {
+            found.value_ptr.* = .{ .now = skin.*, .before = skin.*, .frame = frame };
+            return skin.*;
+        }
+        const kept = found.value_ptr;
+        if (kept.frame == frame) return kept.before;
+        kept.before = if (kept.frame + 1 == frame) kept.now else skin.*;
+        kept.now = skin.*;
+        kept.frame = frame;
+        return kept.before;
+    }
+
+    /// The places and bones not drawn for a few frames let go of, now and
+    /// then.
+    fn forgetPlaces(self: *Renderer3D, frame: u64) void {
+        if (frame % 64 != 0) return;
+        var places = self.places.iterator();
+        while (places.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.places.removeByPtr(entry.key_ptr);
+        var bones = self.bones_kept.iterator();
+        while (bones.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.bones_kept.removeByPtr(entry.key_ptr);
+    }
+
+    /// Whether the instance of `item` moved since last frame.
+    pub fn movedOf(self: *const Renderer3D, item: Item) bool {
+        const now = self.gathered.items[item.instance].model;
+        const before = self.gathered_before.items[item.instance];
+        for (0..3) |row| for (0..4) |col| if (now[col][row] != before[row][col]) return true;
+        return false;
+    }
+
     /// Where a mesh a skeleton bends is drawn: in the skeleton's entity's
     /// space, with its bones there now - and which of this draw's skins they
     /// are, made the first time the skeleton bends a mesh in it.
@@ -2295,6 +2479,8 @@ pub const Renderer3D = struct {
                 for (0..3) |row| skin.bones[at * 3 + row] = .{ bend.cols[0].array()[row], bend.cols[1].array()[row], bend.cols[2].array()[row], bend.cols[3].array()[row] };
             }
             try self.skin_revisions.append(app.gpa, @as(u64, pose.revision) << 32 | skeleton.index);
+            const previous = try self.previous_skins.addOne(app.gpa);
+            previous.* = try self.bonesBefore(app, skeleton, skin);
         }
         return .{ .model = placed.matrix(), .bones = bones, .skin = found.value_ptr.* };
     }
@@ -2723,6 +2909,33 @@ pub const Renderer3D = struct {
     /// The sorted instances into the buffer, grown to hold them, and every
     /// material's and shader's numbers into one, each where the device binds
     /// a block from.
+    /// The motion pass's instances: each drawn one's numbers, with its place
+    /// last frame where its lamps and its light from everywhere were.
+    fn uploadMotion(self: *Renderer3D, gpa: Allocator) !void {
+        const device = self.device;
+        const items = self.items.items;
+        self.motion_staging.clearRetainingCapacity();
+        try self.motion_staging.ensureTotalCapacity(gpa, items.len);
+        for (items, self.staging.items[0..items.len]) |item, instance| {
+            var moved = instance;
+            const before = self.gathered_before.items[item.instance];
+            moved.lights = .{ before[0], before[1] };
+            moved.gi = before[2];
+            self.motion_staging.appendAssumeCapacity(moved);
+        }
+        const count: u32 = @intCast(items.len);
+        if (count == 0) return;
+        if (self.motion_instances == null or count > self.motion_capacity) {
+            var room = @max(self.motion_capacity, initial_capacity);
+            while (room < count) room *= 2;
+            const grown = try device.createBuffer(.{ .kind = .vertex, .size = room * @sizeOf(Instance), .dynamic = true, .label = "3D motion instances" });
+            if (self.motion_instances) |held| device.destroyBuffer(held);
+            self.motion_instances = grown;
+            self.motion_capacity = room;
+        }
+        try device.updateBuffer(self.motion_instances.?, 0, std.mem.sliceAsBytes(self.motion_staging.items));
+    }
+
     fn upload(self: *Renderer3D, gpa: Allocator) !void {
         const device = self.device;
         const count: u32 = @intCast(self.staging.items.len);
@@ -2743,9 +2956,24 @@ pub const Renderer3D = struct {
         for (self.param_sets.items) |set| try self.param_offsets.append(gpa, try self.blocks.place(gpa, device, self.param_bytes.items[set.start..][0..set.len]));
         self.skin_offsets.clearRetainingCapacity();
         for (self.skins.items) |*skin| try self.skin_offsets.append(gpa, try self.blocks.place(gpa, device, std.mem.asBytes(skin)));
+        self.previous_skin_offsets.clearRetainingCapacity();
+        if (self.wants_motion) {
+            for (self.previous_skins.items) |*skin| try self.previous_skin_offsets.append(gpa, try self.blocks.place(gpa, device, std.mem.asBytes(skin)));
+            try self.uploadMotion(gpa);
+        }
         try self.blocks.upload(device);
     }
 };
+
+/// The first three rows of `m`, each across its four columns: an affine
+/// place as a shader's `dot` with a point reads it.
+fn rowsOf(m: math.Mat4) [3][4]f32 {
+    var out: [3][4]f32 = undefined;
+    for (0..3) |row| for (0..4) |col| {
+        out[row][col] = m.cols[col].array()[row];
+    };
+    return out;
+}
 
 /// Where the cookie in `tile` is in the cookie atlas, as the shader reads
 /// it: across and down from where, and how far for the whole picture - up

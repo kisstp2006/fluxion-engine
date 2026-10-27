@@ -9,6 +9,7 @@
 //! into a texture of its own - a surface cannot be read - and put on the
 //! window after: see `render/screen.zig`.
 
+const smoothing = @import("smoothing.zig");
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -80,10 +81,10 @@ fn drawLayersInto(app: *App, into: rhi.RenderTarget, area: GameArea, width: f32,
     var clear: ?Color = app.clear_color;
     if (app.world_on_screen) if (view3d.currentCamera(app)) |camera| if (view3d.viewOf(app, camera, width, height)) |seen| {
         if (skyboxes.viewFor(app, seen)) |sky| {
-            try app.renderer3d.draw(app, into, area.width, area.height, sky, clear, .{ .antialias = true });
+            try app.renderer3d.draw(app, into, area.width, area.height, sky, clear, .{ .antialias = true, .view = smoothing.entityKey(camera, true) });
             clear = null;
         }
-        try draw3D(app, into, area.width, area.height, seen, clear, .{ .antialias = true });
+        try draw3D(app, into, area.width, area.height, seen, clear, .{ .antialias = true, .view = smoothing.entityKey(camera, false) });
         clear = null;
     };
 
