@@ -914,10 +914,18 @@ pub const Renderer3D = struct {
         self.volumes = try .init(gpa, device);
     }
 
-    /// The most precise depth the device draws into and reads: what the
-    /// shadow atlas is made as.
+    /// What the shadow atlas is made as: the most precise depth the device
+    /// draws into, reads, and compares through its four texels at once -
+    /// every soft and sharp edge is read so, and compared texel by texel it
+    /// would show the texels' steps - or failing that the most precise it
+    /// reads at all.
     fn atlasFormat(device: *rhi.Device) ?rhi.Format {
-        for ([_]rhi.Format{ .depth32_float, .depth24_stencil8, .depth16_unorm }) |format| {
+        const formats = [_]rhi.Format{ .depth32_float, .depth24_stencil8, .depth16_unorm };
+        for (formats) |format| {
+            const support = device.caps().formatSupport(format);
+            if (support.render_target and support.sampled and support.filterable) return format;
+        }
+        for (formats) |format| {
             const support = device.caps().formatSupport(format);
             if (support.render_target and support.sampled) return format;
         }
