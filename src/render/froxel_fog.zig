@@ -18,10 +18,12 @@
 //! - **Applied.** A surface reads the grid where it is: `shader_part`, in
 //!   the surfaces' shader, in place of walking the volumes per pixel.
 //!
-//! The grid is three volumes - two of light, one this frame's, one last's,
-//! and the integrated one - so a device that makes no volume of half floats
-//! drawn into and filtered walks the volumes per pixel as before:
-//! `supported`. So does an orthographic camera.
+//! Each view keeps a grid of its own - its light this frame and last, and
+//! the integrated grid - among what it gathers over frames
+//! (`Smoothing.histories`), so a tool's views and a picture in picture each
+//! gather theirs. A device that makes no volume of half floats drawn into
+//! and filtered walks the volumes per pixel as before: `supported`. So does
+//! an orthographic camera.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -33,6 +35,7 @@ const shader = @import("fluxion_shader");
 const shader3d = @import("shader3d.zig");
 const fog_volumes = @import("fog_volumes.zig");
 const smooth = @import("fluxion_smooth");
+const smooth_rhi = @import("fluxion_smooth_rhi");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -48,6 +51,10 @@ pub const far = 96.0;
 pub const blend = 0.08;
 /// Where the surfaces' shader reads the grid.
 pub const slot = 15;
+/// Which of a view's kept pictures are the grid's: its light, this frame's
+/// and last's, and the integrated grid.
+pub const light_history = 1;
+pub const integrated_history = 2;
 
 pub const format: rhi.Format = .rgba16_float;
 
@@ -306,13 +313,6 @@ pub const FroxelFog = struct {
     corners: rhi.Buffer,
     sampler: rhi.Sampler,
     blocks: UniformBlocks = .{ .label = "froxel fog" },
-    /// This frame's light, last frame's, and the integrated grid; made for
-    /// a size, again for another.
-    light: [2]?rhi.Texture = .{ null, null },
-    integrated: ?rhi.Texture = null,
-    size: [2]u32 = .{ 0, 0 },
-    /// Which of `light` this frame writes.
-    current: u1 = 0,
     /// A volume of one cell with no fog in it: what the surfaces read where
     /// there is no grid.
     none: rhi.Texture,
@@ -356,7 +356,6 @@ pub const FroxelFog = struct {
     }
 
     pub fn deinit(self: *FroxelFog, gpa: Allocator, device: *rhi.Device) void {
-        self.forget(device);
         for (self.backdrop_pipelines) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
         if (!self.backdrop_gpu.isNone()) device.destroyShader(self.backdrop_gpu);
         if (self.backdrop) |*held| held.deinit();
@@ -368,56 +367,22 @@ pub const FroxelFog = struct {
         device.destroyBuffer(self.corners);
     }
 
-    /// The grid's volumes let go of.
-    fn forget(self: *FroxelFog, device: *rhi.Device) void {
-        for (&self.light) |*held| if (held.*) |texture| {
-            device.destroyTexture(texture);
-            held.* = null;
-        };
-        if (self.integrated) |texture| device.destroyTexture(texture);
-        self.integrated = null;
-        self.size = .{ 0, 0 };
-    }
-
     /// The cells across and down for a picture `width` by `height`.
     pub fn cellsFor(width: u32, height: u32) [2]u32 {
         return .{ @max(1, (width + cell_pixels - 1) / cell_pixels), @max(1, (height + cell_pixels - 1) / cell_pixels) };
     }
 
-    /// The grid drawn for a picture `width` by `height` seen through
-    /// `camera`: what the surfaces then read, `integrated`. Made at the
-    /// size the first time, and again at another; last frame's held only
-    /// when it was this size.
-    pub fn draw(self: *FroxelFog, gpa: Allocator, device: *rhi.Device, width: u32, height: u32, camera: Camera, sources: Sources) !rhi.Texture {
+    /// The grid of view `view` - kept in `histories` - drawn for a picture
+    /// `width` by `height` seen through `camera`: what the surfaces then
+    /// read, the integrated grid. Last frame's light is taken up only where
+    /// the view kept it, at this size.
+    pub fn draw(self: *FroxelFog, gpa: Allocator, device: *rhi.Device, histories: *smooth_rhi.Histories, view: u64, width: u32, height: u32, camera: Camera, sources: Sources) !rhi.Texture {
         const cells = cellsFor(width, height);
-        var gathered = camera.gathered;
-        if (self.integrated == null or self.size[0] != cells[0] or self.size[1] != cells[1]) {
-            self.forget(device);
-            for (&self.light, 0..) |*held, i| held.* = try device.createTexture(.{
-                .dimension = .d3,
-                .width = cells[0],
-                .height = cells[1],
-                .depth_or_layers = slices,
-                .format = format,
-                .usage = .{ .sampled = true, .render_target = true },
-                .label = if (i == 0) "froxel fog light a" else "froxel fog light b",
-            });
-            self.integrated = try device.createTexture(.{
-                .dimension = .d3,
-                .width = cells[0],
-                .height = cells[1],
-                .depth_or_layers = slices,
-                .format = format,
-                .usage = .{ .sampled = true, .render_target = true },
-                .label = "froxel fog",
-            });
-            self.size = cells;
-            gathered = false;
-        }
-        self.current ^= 1;
-        const writing = self.light[self.current].?;
-        const history = self.light[self.current ^ 1].?;
-        const integrated = self.integrated.?;
+        const light = try histories.volumes(gpa, device, .{ .view = view, .slot = light_history }, cells[0], cells[1], slices, format);
+        const integrated = (try histories.volumes(gpa, device, .{ .view = view, .slot = integrated_history }, cells[0], cells[1], slices, format)).next;
+        const gathered = camera.gathered and !light.fresh;
+        const writing = light.next;
+        const history = light.previous;
 
         // Each slice its block: the same but for which slice.
         // Where in each cell this frame: deep, by the first of one Halton

@@ -1227,7 +1227,7 @@ pub const Renderer3D = struct {
         const shadow_map = if (self.shadow_views > 0) self.atlas.? else self.no_shadow;
         if (self.froxel_on) {
             const camera = self.cameraOf(drawn_view, view_projection);
-            self.froxel = try self.froxels.?.draw(gpa, device, drawn_width, drawn_height, .{
+            self.froxel = try self.froxels.?.draw(gpa, device, &app.smoothing.histories, view_key, drawn_width, drawn_height, .{
                 .right = camera.right,
                 .up = camera.up,
                 .flip = screenFlip(device),

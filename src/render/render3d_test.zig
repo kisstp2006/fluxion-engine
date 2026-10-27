@@ -824,12 +824,40 @@ test "fog volumes in sight are worked out in froxels a camera in perspective rea
     try testing.expect(r.froxel_on and r.froxel != null);
     try testing.expectEqual(@as(f32, 1), r.frame_data.fog_grid[0]);
     try testing.expectEqual(@as(f32, @import("froxel_fog.zig").slices), r.frame_data.fog_grid[3]);
-    const cells = @import("froxel_fog.zig").FroxelFog.cellsFor(64, 64);
-    try testing.expectEqual(cells, r.froxels.?.size);
-    // This frame's light and last frame's swap.
-    const was = r.froxels.?.current;
+    // The view keeps its grid among what it gathers - its light, this
+    // frame's and last's, and the integrated one - beside its colour's.
+    const froxel_fog = @import("froxel_fog.zig");
+    const kept = &app.smoothing.histories.kept;
+    var light: ?@TypeOf(kept.values()[0]) = null;
+    for (kept.keys(), kept.values()) |key, held| if (key.slot == froxel_fog.light_history) {
+        light = held;
+    };
+    const cells = froxel_fog.FroxelFog.cellsFor(64, 64);
+    try testing.expectEqual(cells[0], light.?.width);
+    try testing.expectEqual(@as(u32, froxel_fog.slices), light.?.depth);
+    // Read last frame's next frame: the two swap.
     _ = try app.step();
-    try testing.expect(r.froxels.?.current != was);
+    for (kept.keys(), kept.values()) |key, held| if (key.slot == froxel_fog.light_history) {
+        try testing.expect(held.next != light.?.next);
+    };
+
+    // A second view drawn in the same frame - a tool's, at a size of its
+    // own - keeps a grid of its own, and the first view's is left as it is.
+    const other = try app.device.createTexture(.{ .width = 32, .height = 24, .usage = .{ .sampled = true, .render_target = true } });
+    defer app.device.destroyTexture(other);
+    const first = blk: {
+        for (kept.keys(), kept.values()) |key, held| if (key.slot == froxel_fog.light_history) break :blk held;
+        unreachable;
+    };
+    // Looking down -z from in front, as the camera does.
+    const view: @import("view3d.zig").View3D = .{ .width = 32, .height = 24, .position = .init(0, 0, 5) };
+    try app.drawWorld3D(other, view, .{});
+    var grids: usize = 0;
+    for (kept.keys(), kept.values()) |key, held| if (key.slot == froxel_fog.light_history) {
+        grids += 1;
+        if (held.width == first.width) try testing.expect(held.next == first.next);
+    };
+    try testing.expectEqual(@as(usize, 2), grids);
 
     app.world.get(eye, Camera3D).?.projection = .orthogonal;
     _ = try app.step();
