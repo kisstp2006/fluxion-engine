@@ -66,6 +66,7 @@ const shadows3d = @import("shadows3d.zig");
 const fog_volumes = @import("fog_volumes.zig");
 const sky = @import("sky.zig");
 const decals = @import("decals.zig");
+const smooth_parts = @import("fluxion_smooth").parts;
 const Material3DData = @import("render3d_components.zig").Material3DData;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -183,6 +184,11 @@ pub const Frame = extern struct {
     /// from minus one to one in `x` and `y`, and in pixels in `z` and `w`:
     /// nought, unmoved. See `Smoothing.jitter`.
     jitter: [4]f32 = @splat(0),
+    /// One in `x` where the frame is gathered over frames - temporal
+    /// antialiasing - and the frame's number in `y`, from nought to 4095:
+    /// what turns a soft shadow's readings at each pixel, a little
+    /// differently each frame.
+    noise: [4]f32 = @splat(0),
 };
 
 /// What a material tells the shader, per draw, as its `Material` block says.
@@ -333,6 +339,9 @@ const engine_head =
     \\    // jitter, on the screen from minus one to one, and in pixels.
     \\    mat4 PREVIOUS_VIEW_PROJECTION;
     \\    vec4 JITTER;
+    \\    // One in `x` where the frame is gathered over frames; the frame's
+    \\    // number in `y`.
+    \\    vec4 NOISE;
     \\}
     \\
     \\uniform Material : 1 {
@@ -454,6 +463,7 @@ const engine_head =
     \\    return (scattered + reflected * PI * gloss) * n_l;
     \\}
     \\
+++ smooth_parts.noise ++
     \\// How far from its light a depth seen in a shadow view is: `info` is the
     \\// view's near, far, texel and whether it is seen in perspective.
     \\float shadowDistance(vec4 info, float depth) {
@@ -466,9 +476,29 @@ const engine_head =
     \\// The `i`th of `count` points spread evenly over a disc one across: the
     \\// same places for every pixel, so a soft edge is smooth, not grainy.
     \\vec2 spiral(int i, int count) {
+    \\    return spiralTurned(i, count, 0.0);
+    \\}
+    \\
+    \\// The same, turned `turn` of the way round.
+    \\vec2 spiralTurned(int i, int count, float turn) {
     \\    float r = sqrt((float(i) + 0.5) / float(count));
-    \\    float a = float(i) * 2.39996323;
+    \\    float a = float(i) * 2.39996323 + turn * 6.2831853;
     \\    return vec2(cos(a), sin(a)) * r;
+    \\}
+    \\
+    \\// How far round a soft shadow's readings are turned at `p`, from nought
+    \\// to one, `salt` telling one use from another. Where the frame is
+    \\// gathered over frames, interleaved gradient noise at the pixel `p` is
+    \\// seen at, moved on each frame: each pixel's readings unlike its
+    \\// neighbours' and last frame's, so a few of them, gathered, are as
+    \\// smooth as many. Otherwise nought: the same places for every pixel.
+    \\float shadowTurn(vec3 p, float salt) {
+    \\    if (NOISE.x < 0.5) {
+    \\        return 0.0;
+    \\    }
+    \\    vec4 c = VIEW_PROJECTION * vec4(p, 1.0);
+    \\    vec2 pixel = floor((c.xy / max(abs(c.w), 0.000001) * 0.5 + vec2(0.5)) * SCREEN.xy);
+    \\    return smoothIgn(pixel + vec2(salt * 37.0, salt * 17.0), NOISE.y);
     \\}
     \\
     \\// How lit `p`, on a surface facing `ng`, is in shadow view `view` of a
@@ -528,13 +558,14 @@ const engine_head =
     \\    float one = SHADOW_ATLAS.x;
     \\    float radius = how.z;
     \\    int taps = int(SHADOW_ATLAS.y + 0.5);
+    \\    float turn = shadowTurn(p, 0.0);
     \\    if (how.w > 0.0 && taps > 1) {
     \\        // What casts it, found: the shadow spreads with how far it falls.
     \\        float search = clamp(radius + how.w / texel, 2.0, 24.0);
     \\        float blockers = 0.0;
     \\        float found = 0.0;
     \\        for (int i = 0; i < taps; i = i + 1) {
-    \\            vec2 off = spiral(i, taps) * (search * one);
+    \\            vec2 off = spiralTurned(i, taps, turn) * (search * one);
     \\            float depth = sample_level(SHADOW_DEPTH, clamp(here.xy + off, rect.xy, rect.zw), 0.0).r;
     \\            if (depth < here.z + dot(lean, off)) {
     \\                blockers = blockers + depth;
@@ -553,12 +584,20 @@ const engine_head =
     \\        return sample_compare(SHADOW_MAP, clamp(here.xy, rect.xy, rect.zw), here.z);
     \\    }
     \\    // As many readings as the edge is wide - each through its four texels -
-    \\    // so however far it spreads it shows no bands.
-    \\    int count = int(clamp(radius * radius * 1.3, float(taps), 64.0));
+    \\    // so however far it spreads it shows no bands. Turned at each pixel
+    \\    // and gathered over frames, fewer: what one frame leaves as grain the
+    \\    // gathering smooths.
+    \\    float wide = radius * radius * 1.3;
+    \\    float most = 64.0;
+    \\    if (NOISE.x > 0.5) {
+    \\        wide = radius * radius * 0.6;
+    \\        most = 32.0;
+    \\    }
+    \\    int count = int(clamp(wide, float(taps), most));
     \\    float amount = 0.0;
     \\    [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
     \\        if (i < count) {
-    \\            vec2 off = spiral(i, count) * (radius * one);
+    \\            vec2 off = spiralTurned(i, count, turn) * (radius * one);
     \\            amount = amount + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z + dot(lean, off));
     \\        }
     \\    }
@@ -603,11 +642,23 @@ const engine_head =
     \\    }
     \\    vec3 l = SUN_DIRECTIONS[which].xyz;
     \\    vec4 how = vec4(s.z, s.w, soft.x, soft.y);
-    \\    float amount = shadowOf(first + cascade, p, ng, l, how);
     \\    // Toward the edge of a tile the next cascade is mixed in, so where
-    \\    // one ends does not show.
+    \\    // one ends does not show: gathered over frames, by reading the one or
+    \\    // the other at each pixel, the next the more often the nearer the
+    \\    // edge - one reading, and no seam where the two disagree.
+    \\    float toward = 0.0;
     \\    if (cascade + 1 < count && edge > 0.85) {
-    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how), (edge - 0.85) / 0.15);
+    \\        toward = (edge - 0.85) / 0.15;
+    \\    }
+    \\    if (NOISE.x > 0.5 && toward > 0.0) {
+    \\        if (shadowTurn(p, 1.0) < toward) {
+    \\            cascade = cascade + 1;
+    \\        }
+    \\        toward = 0.0;
+    \\    }
+    \\    float amount = shadowOf(first + cascade, p, ng, l, how);
+    \\    if (toward > 0.0) {
+    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how), toward);
     \\    }
     \\    return mix(amount, 1.0, smoothstep(soft.z, soft.w, d));
     \\}
@@ -2036,6 +2087,7 @@ fn checkLayout(module: *const shader.Module) void {
         .{ "FOG_COLOR", "fog_color" },             .{ "FOG_HEIGHT", "fog_height" },           .{ "SCREEN", "screen" },
         .{ "TIME", "time" },                       .{ "CLOUDS", "clouds" },                   .{ "CLOUD_SHAPE", "cloud_shape" },
         .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },         .{ "AO_LIGHT", "ao_light" },         .{ "DEBUG_VIEW", "debug_view" },         .{ "INDIRECT", "indirect" },
+        .{ "PREVIOUS_VIEW_PROJECTION", "previous_view_projection" }, .{ "JITTER", "jitter" }, .{ "NOISE", "noise" },
     }) |pair| std.debug.assert(frame.offsetOf(pair[0]).? == @offsetOf(Frame, pair[1]));
     std.debug.assert(frame.size <= @sizeOf(Frame));
     const look = module.block("Material").?;
@@ -2068,7 +2120,7 @@ fn checkLayout(module: *const shader.Module) void {
 // -------------------------------------------------------------------------
 
 test "the blocks and an instance are laid out as the shader reads them" {
-    try testing.expectEqual(@as(usize, 432), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 448), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 6144), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.

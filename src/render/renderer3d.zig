@@ -1643,6 +1643,7 @@ pub const Renderer3D = struct {
             .view_projection = view_projection,
             .previous_view_projection = self.previous_view_projection,
             .jitter = self.jitter,
+            .noise = if (self.taa) .{ 1, @floatFromInt(app.smoothing.tracker.frame % 4096), 0, 0 } else @splat(0),
             .camera_position = .{ view.position.x, view.position.y, view.position.z, 1 },
             .camera_forward = .{ forward.x, forward.y, forward.z, if (view.projection == .orthogonal) 1 else 0 },
             .sun_directions = @splat(@splat(0)),

@@ -1288,7 +1288,7 @@ test "with motion asked for, the motion pass draws what moved since last frame a
     try testing.expect(!r.motion_drawn and r.motion == null);
 }
 
-test "with temporal antialiasing asked for, each frame is drawn a different part of a pixel aside, its motion drawn without it, and gathered into the view's pictures" {
+test "with temporal antialiasing asked for, each frame is drawn a different part of a pixel aside, its motion drawn without it, its soft shadows turned at each pixel, and gathered into the view's pictures" {
     const app = try headless();
     defer app.destroy();
     _ = try looking(app);
@@ -1303,6 +1303,9 @@ test "with temporal antialiasing asked for, each frame is drawn a different part
     // Within a pixel: on the screen, two over the picture's pixels a side.
     try testing.expect(@abs(first_jitter[2]) <= 0.5 and @abs(first_jitter[3]) <= 0.5);
     try testing.expectApproxEqAbs(first_jitter[2] * 2 / 64, first_jitter[0], 1e-6);
+    // Soft shadows turned at each pixel, moved on with the frame.
+    try testing.expectEqual(@as(f32, 1), r.frame_data.noise[0]);
+    const first_noise = r.frame_data.noise[1];
     const pair = app.smoothing.histories.kept.values()[0];
 
     _ = try app.step();
@@ -1312,6 +1315,7 @@ test "with temporal antialiasing asked for, each frame is drawn a different part
     try testing.expect(!r.frame_data.view_projection.eql(r.frame_data.previous_view_projection));
     try testing.expect(app.smoothing.jitter.apply(r.previous_view_projection, app.smoothing.tracker.frame, 64, 64).eql(r.frame_data.view_projection));
     try testing.expectEqual(r.jitter, r.frame_data.jitter);
+    try testing.expect(r.frame_data.noise[1] != first_noise);
     // Its pictures swapped: last frame's drawn into is read.
     try testing.expect(app.smoothing.histories.kept.values()[0].next != pair.next);
 
@@ -1320,6 +1324,7 @@ test "with temporal antialiasing asked for, each frame is drawn a different part
     _ = try app.step();
     try testing.expect(!r.taa and !r.motion_drawn);
     try testing.expectEqual(@as([4]f32, @splat(0)), r.frame_data.jitter);
+    try testing.expectEqual(@as([4]f32, @splat(0)), r.frame_data.noise);
 }
 
 test "temporal antialiasing is not drawn through an orthographic camera, nor without the project asking" {

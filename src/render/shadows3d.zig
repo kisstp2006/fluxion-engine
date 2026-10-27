@@ -26,10 +26,16 @@
 //! size - and what casts is drawn pushed back by its slope.
 //!
 //! **Soft edges.** A shadow is read at several points round the one looked
-//! up - the project's `shadow_filter` says how many - turned a little from
-//! one pixel to the next, over `shadow_blur` texels. A light with a `size`
-//! (a sun, an `angular_size`) first looks for what casts the shadow, and
-//! softens it by how far that is from where the shadow falls.
+//! up - the project's `shadow_filter` says how many, more the wider the
+//! edge - over `shadow_blur` texels. A light with a `size` (a sun, an
+//! `angular_size`) first looks for what casts the shadow, and softens it by
+//! how far that is from where the shadow falls. Drawn alone, every pixel
+//! reads at the same places, so an edge is smooth, not grainy. Gathered
+//! over frames - temporal antialiasing - each pixel's readings are turned
+//! by interleaved gradient noise moved on each frame, and fewer: the
+//! gathering adds them up into an edge with no steps however wide, and
+//! where a sun's cascades meet each pixel reads the one or the other, the
+//! next the more often toward the edge.
 
 const std = @import("std");
 const testing = std.testing;
