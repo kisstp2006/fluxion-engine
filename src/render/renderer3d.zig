@@ -1025,6 +1025,9 @@ pub const Renderer3D = struct {
         const clip = device.clip();
         const view_projection = view.matrix(clip);
         self.worlds = .of(app, view);
+        // A view seen, for what is gathered over frames: a reflection
+        // probe's face is no view of its own.
+        if (!lighting.capture) _ = try app.smoothing.see(gpa, into, view_projection, width, height);
 
         const depth_format = self.depth_format orelse {
             if (clear) |color| try clearOnly(device, into, color);

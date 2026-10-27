@@ -14,6 +14,7 @@ pub fn build(b: *std.Build) void {
     const image = e.image;
     const typeface = e.typeface;
     const debugdraw = e.debugdraw;
+    const smooth = e.smooth;
     const ui = e.ui;
     const physics = e.physics;
     const script = e.script;
@@ -102,7 +103,7 @@ pub fn build(b: *std.Build) void {
         .{ "fluxion-ecs", ecs },         .{ "fluxion-rhi", rhi },             .{ "fluxion-image", image },
         .{ "fluxion-font", typeface },   .{ "fluxion-debugdraw", debugdraw }, .{ "fluxion-ui", ui },
         .{ "fluxion-physics", physics }, .{ "fluxion-script", script },       .{ "fluxion-vfs", vfs },
-        .{ "fluxion-net", net },
+        .{ "fluxion-net", net },         .{ "fluxion-smooth", smooth },
     };
     for (noticed) |entry| _ = notices.addCopyFile(entry[1].path("LICENSE"), b.fmt("{s}.txt", .{entry[0]}));
     _ = notices.addCopyFile(audio.namedLazyPath("stb_vorbis.txt"), "stb_vorbis.txt");
@@ -270,6 +271,8 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
     // Its renderer is built below from its source with this package's rhi and
     // shader: the package does not publish one.
     const debugdraw = b.dependency("fluxion_debugdraw", .{ .target = target, .optimize = optimize });
+    // Its GPU side too, built below.
+    const smooth = b.dependency("fluxion_smooth", .{ .target = target, .optimize = optimize });
     const ui = b.dependency("fluxion_ui", .{ .target = target, .optimize = optimize });
     const json = b.dependency("fluxion_json", .{ .target = target, .optimize = optimize });
     const physics = b.dependency("fluxion_physics", .{ .target = target, .optimize = optimize });
@@ -312,6 +315,17 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
         .imports = &.{
             .{ .name = "fluxion_debugdraw", .module = debugdraw.module("fluxion_debugdraw") },
             .{ .name = "fluxion_math", .module = math.module("fluxion_math") },
+            .{ .name = "fluxion_rhi", .module = rhi.module("fluxion_rhi") },
+            .{ .name = "fluxion_shader", .module = shader.module("fluxion_shader") },
+        },
+    });
+
+    const smooth_rhi = b.createModule(.{
+        .root_source_file = smooth.path("src/render/rhi.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "fluxion_smooth", .module = smooth.module("fluxion_smooth") },
             .{ .name = "fluxion_rhi", .module = rhi.module("fluxion_rhi") },
             .{ .name = "fluxion_shader", .module = shader.module("fluxion_shader") },
         },
@@ -386,6 +400,8 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
             .{ .name = "fluxion_id", .module = id.module("fluxion_id") },
             .{ .name = "fluxion_debugdraw", .module = debugdraw.module("fluxion_debugdraw") },
             .{ .name = "fluxion_debugdraw_rhi", .module = debugdraw_rhi },
+            .{ .name = "fluxion_smooth", .module = smooth.module("fluxion_smooth") },
+            .{ .name = "fluxion_smooth_rhi", .module = smooth_rhi },
             .{ .name = "fluxion_ui", .module = ui.module("fluxion_ui") },
             .{ .name = "fluxion_ui_rhi", .module = ui_rhi },
             .{ .name = "fluxion_json", .module = json.module("fluxion_json") },
@@ -434,6 +450,7 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
         .image = image,
         .typeface = typeface,
         .debugdraw = debugdraw,
+        .smooth = smooth,
         .ui = ui,
         .physics = physics,
         .script = script,
@@ -456,6 +473,7 @@ const Engine = struct {
     image: *std.Build.Dependency,
     typeface: *std.Build.Dependency,
     debugdraw: *std.Build.Dependency,
+    smooth: *std.Build.Dependency,
     ui: *std.Build.Dependency,
     physics: *std.Build.Dependency,
     script: *std.Build.Dependency,

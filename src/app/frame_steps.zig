@@ -258,6 +258,7 @@ fn fingers(app: *App) anyerror!void {
 /// debug shapes aged.
 fn freshFrame(app: *App) anyerror!void {
     app.inherited.forget();
+    app.smoothing.beginFrame();
     app.schedule.paused = app.paused;
     app.debug_frame.advance(app.time.delta);
     app.debug_3d_frame.advance(app.time.delta);
@@ -500,6 +501,9 @@ fn draw(app: *App) anyerror!void {
     defer app.frame_stats.draw_ns += FrameStats.took(app.io, started);
     if (app.windowMode() != .minimized and !app.input.surface_lost) layers.render(app) catch |err| try refused(app, err);
     for (app.tool_windows.items) |tool| tool.render(app) catch |err| try refused(app, err);
+    // The pictures views keep from frame to frame, swapped; those no view
+    // asked for lately let go of.
+    app.smoothing.endFrame(&app.device);
     // Letting go of what the draw no longer needs is timed apart: meshes
     // unused for a while give their buffers back here.
     const tidying = app.frame_stats.start(app.io);

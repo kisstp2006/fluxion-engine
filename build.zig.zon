@@ -79,6 +79,13 @@
         // Lines, shapes and text over the world, for looking at what a game
         // is doing: `app.debug`. Its renderer is drawn after the 2D pass, and
         // built by `build.zig` from its source with this package's rhi.
+        // What makes every soft edge smooth: jitter, blue noise, each view's
+        // last frame, and the shader parts for reprojection, history
+        // clipping and edge-aware filtering. Its GPU side is built below.
+        .fluxion_smooth = .{
+            .url = "git+https://github.com/kisstp2006/fluxion-smooth#624535bc435ca6e4b35d8a5019d361033bb8960e",
+            .hash = "fluxion_smooth-0.1.0-9ZwYDg3AAADW8fKejXrPIHrh9XxEJehVl5FF7mqicmWG",
+        },
         .fluxion_debugdraw = .{
             .url = "git+https://github.com/kisstp2006/fluxion-debugdraw#de7c0a473a61aa205fa3e684fbeaea8285410853",
             .hash = "fluxion_debugdraw-0.2.2--_MjkhzxAQDWHs-8rSYZHDLWneq7ScNPAPfG-eccLdSD",

@@ -141,6 +141,7 @@ const models = @import("assets/models.zig");
 const components3d = @import("render/render3d_components.zig");
 const view3d = @import("render/view3d.zig");
 const rendering3d = @import("render/renderer3d.zig");
+const smoothing_state = @import("render/smoothing.zig");
 const shader_cache_folder = @import("render/shader_cache.zig");
 const stretching = @import("render/stretch.zig");
 const DebugViews = @import("render/debug_views.zig");
@@ -453,6 +454,10 @@ skeletons: skeleton_table.Skeletons = .{},
 poses: skeleton_table.Poses = .{},
 /// What draws the 3D world: see `render/renderer3d.zig`.
 renderer3d: rendering3d.Renderer3D,
+/// What is gathered over frames for smooth soft edges: each view's last
+/// frame, the pictures views keep, the blue noise. See
+/// `render/smoothing.zig`.
+smoothing: smoothing_state.Smoothing = .{},
 /// What the frame is cleared to.
 clear_color: Color,
 /// Whether the frame draws the world under the interface. An editor turns it
@@ -1101,6 +1106,7 @@ pub fn destroy(self: *App) void {
     self.ui.deinit();
     self.sprites.deinit(gpa);
     self.renderer3d.deinit(gpa);
+    self.smoothing.deinit(gpa, &self.device);
     self.csg.deinit(gpa, &self.device);
     self.meshes.deinit(gpa, &self.device);
     self.materials.deinit(gpa);

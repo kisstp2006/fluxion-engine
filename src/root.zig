@@ -663,6 +663,7 @@ test {
     _ = @import("render/lightmap_test.zig");
     _ = @import("render/view3d.zig");
     _ = @import("render/renderer3d.zig");
+    _ = @import("render/smoothing.zig");
     _ = @import("render/shader3d.zig");
     _ = @import("render/shader_cache.zig");
     _ = @import("render/post3d.zig");
