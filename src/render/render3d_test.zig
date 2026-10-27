@@ -807,6 +807,36 @@ test "a World3D is a world of its own: seen by a camera in it, lit by its own li
     try testing.expectEqual(@as(u32, 3), app.renderer3d.drawn);
 }
 
+test "fog volumes in sight are worked out in froxels a camera in perspective reads, and walked per pixel through an orthographic one" {
+    const app = try headless();
+    defer app.destroy();
+    const FogVolume = components.FogVolume;
+    const eye = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    _ = try app.step();
+    const r = &app.renderer3d;
+    // No fog: no grid, and the surfaces read the volume of none.
+    try testing.expect(!r.froxel_on and r.froxel == null);
+    if (r.froxels == null) return;
+
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 2), FogVolume{ .scattering = 1 } });
+    _ = try app.step();
+    try testing.expect(r.froxel_on and r.froxel != null);
+    try testing.expectEqual(@as(f32, 1), r.frame_data.fog_grid[0]);
+    try testing.expectEqual(@as(f32, @import("froxel_fog.zig").slices), r.frame_data.fog_grid[3]);
+    const cells = @import("froxel_fog.zig").FroxelFog.cellsFor(64, 64);
+    try testing.expectEqual(cells, r.froxels.?.size);
+    // This frame's light and last frame's swap.
+    const was = r.froxels.?.current;
+    _ = try app.step();
+    try testing.expect(r.froxels.?.current != was);
+
+    app.world.get(eye, Camera3D).?.projection = .orthogonal;
+    _ = try app.step();
+    try testing.expect(!r.froxel_on and r.froxel == null);
+    try testing.expectEqual(@as(f32, 0), r.frame_data.fog_grid[0]);
+}
+
 test "the fog volumes a camera sees are kept, nearest first, eight at most, and those of another world are not" {
     const app = try headless();
     defer app.destroy();

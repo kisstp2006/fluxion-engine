@@ -68,6 +68,7 @@ const sky = @import("sky.zig");
 const decals = @import("decals.zig");
 const smooth_parts = @import("fluxion_smooth").parts;
 const shadow_moments = @import("shadow_moments.zig");
+const froxel_fog = @import("froxel_fog.zig");
 const Material3DData = @import("render3d_components.zig").Material3DData;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -85,8 +86,9 @@ pub const shadow_depth_slot = 6;
 /// How many textures a 3D shader reads: the material's five, the shadow
 /// atlas twice, the lights' cookies, the lightmap, the sky's noise, the
 /// screen's occlusion, the lightmap's baked shadow of the sun, the
-/// reflection probes' atlas, and the probe volume's light and distances.
-pub const texture_count = 15;
+/// reflection probes' atlas, the probe volume's light and distances, and
+/// the fog in froxels (`froxel_fog.slot`).
+pub const texture_count = 16;
 pub const cookie_slot = 7;
 /// The light from everywhere baked for a frame: the lightmap at this slot,
 /// and the probes' samples, `Probes`, the block at this one.
@@ -190,6 +192,10 @@ pub const Frame = extern struct {
     /// what turns a soft shadow's readings at each pixel, a little
     /// differently each frame.
     noise: [4]f32 = @splat(0),
+    /// One in `x` where the fog volumes are read from the froxels - see
+    /// `render/froxel_fog.zig` - where the grid begins, the log of where
+    /// it ends over that, and its slices.
+    fog_grid: [4]f32 = @splat(0),
 };
 
 /// What a material tells the shader, per draw, as its `Material` block says.
@@ -275,40 +281,8 @@ pub const shadows_fields =
     \\
 ;
 
-const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shader_part ++ decals.shader_part ++ engine_tail;
-
-const engine_head =
-    \\// The engine's part: what a 3D shader's file reads, and the vertex stage.
-    \\
-    \\attribute vec3 VERTEX_POSITION : 0;
-    \\attribute vec3 VERTEX_NORMAL : 1;
-    \\attribute vec2 VERTEX_UV : 2;
-    \\attribute vec4 VERTEX_COLOR : 3;
-    \\attribute vec4 VERTEX_TANGENT : 4;
-    \\attribute vec2 VERTEX_UV2 : 5;
-    \\attribute vec4 MODEL_0 : 6;
-    \\attribute vec4 MODEL_1 : 7;
-    \\attribute vec4 MODEL_2 : 8;
-    \\attribute vec4 MODEL_3 : 9;
-    \\attribute vec4 TINT : 10;
-    \\attribute vec4 LIGHTS_0 : 11;
-    \\attribute vec4 LIGHTS_1 : 12;
-    \\attribute vec4 GI : 13;
-    \\
-    \\// Where the pixel is, in the world.
-    \\varying vec3 WORLD_POSITION;
-    \\// Which way the mesh faces there, in the world.
-    \\varying vec3 WORLD_NORMAL;
-    \\varying vec4 WORLD_TANGENT;
-    \\// Where on its pictures the pixel is.
-    \\varying vec2 UV;
-    \\// The mesh's corners' colours, where its material counts them, times its tint.
-    \\varying vec4 COLOR;
-    \\varying vec4 LIGHT_LIST_0;
-    \\varying vec4 LIGHT_LIST_1;
-    \\// Where on the lightmap, or which probe sample, and which of the two.
-    \\varying vec4 GI_AT;
-    \\
+/// The `Frame` block, as the engine writes it (`Frame`): what every 3D pass of a frame reads of the camera, the suns and the frame.
+pub const frame_block =
     \\uniform Frame : 0 {
     \\    mat4 VIEW_PROJECTION;
     \\    // Where it is seen from.
@@ -343,17 +317,15 @@ const engine_head =
     \\    // One in `x` where the frame is gathered over frames; the frame's
     \\    // number in `y`.
     \\    vec4 NOISE;
+    \\    // One in `x` where the fog volumes are read from the froxels; where
+    \\    // they begin, the log of where they end over that, and their slices.
+    \\    vec4 FOG_GRID;
     \\}
     \\
-    \\uniform Material : 1 {
-    \\    vec4 ALBEDO_COLOR;
-    \\    vec4 EMISSION_COLOR;
-    \\    vec4 UV_PLACE;
-    \\    vec4 SURFACE;
-    \\    vec4 FEEL;
-    \\    vec4 FACING;
-    \\}
-    \\
+;
+
+/// The `Lights` block: every lamp kept for the frame.
+pub const lights_block =
     \\uniform Lights : 2 {
     \\    vec4 LIGHT_PLACES[64];
     \\    vec4 LIGHT_COLORS[64];
@@ -363,6 +335,172 @@ const engine_head =
     \\    vec4 LIGHT_COOKIES[64];
     \\}
     \\
+;
+
+/// `toLinear`: a picture's colour as light adds up.
+pub const color_part =
+    \\// A picture's colour, as light adds up.
+    \\vec3 toLinear(vec3 c) {
+    \\    vec3 x = max(c, vec3(0.0));
+    \\    vec3 low = x / 12.92;
+    \\    vec3 high = pow((x + vec3(0.055)) / 1.055, vec3(2.4));
+    \\    return mix(low, high, step(vec3(0.04045), x));
+    \\}
+    \\
+;
+
+/// Points spread evenly over a disc, the same for every pixel or turned:
+/// what a soft shadow is read at.
+pub const spiral_part =
+    \\// The `i`th of `count` points spread evenly over a disc one across: the
+    \\// same places for every pixel, so a soft edge is smooth, not grainy.
+    \\vec2 spiral(int i, int count) {
+    \\    return spiralTurned(i, count, 0.0);
+    \\}
+    \\
+    \\// The same, turned `turn` of the way round.
+    \\vec2 spiralTurned(int i, int count, float turn) {
+    \\    float r = sqrt((float(i) + 0.5) / float(count));
+    \\    float a = float(i) * 2.39996323 + turn * 6.2831853;
+    \\    return vec2(cos(a), sin(a)) * r;
+    \\}
+    \\
+;
+
+/// Where a lamp's light reaches and which of its shadow's views looks at a
+/// point: what the surfaces' `lamp` and the froxels' fog both ask. Wants
+/// `toLinear`, the `Lights` and `Shadows` blocks and `COOKIE_ATLAS`.
+pub const lamp_part =
+    \\// Which of lamp `at`'s shadow views looks at a point `l` from the lamp's
+    \\// way: a spot light's one, the side of a point light's cube it is on.
+    \\int lampView(int at, vec3 l) {
+    \\    vec4 s = LAMP_SHADOWS[at];
+    \\    int view = int(s.x + 0.5);
+    \\    if (s.y > 1.5) {
+    \\        vec3 a = abs(l);
+    \\        if (a.x >= a.y && a.x >= a.z) {
+    \\            if (l.x > 0.0) {
+    \\                view = view + 1;
+    \\            }
+    \\        } else {
+    \\            if (a.y >= a.z) {
+    \\                view = view + 2;
+    \\                if (l.y > 0.0) {
+    \\                    view = view + 1;
+    \\                }
+    \\            } else {
+    \\                view = view + 4;
+    \\                if (l.z > 0.0) {
+    \\                    view = view + 1;
+    \\                }
+    \\            }
+    \\        }
+    \\    }
+    \\    return view;
+    \\}
+    \\
+    \\// Lamp `at`'s light arriving at `p`, before a surface takes any or a
+    \\// shadow stops it: its colour as far as it reaches, its cone lets it
+    \\// and its cookie colours it, and in `w` how far away the lamp is. None
+    \\// beyond its range.
+    \\vec4 lampArriving(int at, vec3 p) {
+    \\    vec4 place = LIGHT_PLACES[at];
+    \\    vec3 to = place.xyz - p;
+    \\    float d = length(to);
+    \\    if (d >= place.w) {
+    \\        return vec4(0.0);
+    \\    }
+    \\    vec3 l = to / max(d, 0.0001);
+    \\    vec4 color = LIGHT_COLORS[at];
+    \\    vec4 cone = LIGHT_CONES[at];
+    \\    float fade = 0.0;
+    \\    if (cone.y > 0.5) {
+    \\        // With the distance, cut off smoothly toward the range, and
+    \\        // counted from no nearer than its edge: `cone.w`.
+    \\        float near = d / place.w;
+    \\        near = near * near;
+    \\        near = max(1.0 - near * near, 0.0);
+    \\        fade = near * near * pow(max(d, cone.w), -color.w);
+    \\    } else {
+    \\        fade = pow(max(1.0 - d / place.w, 0.0), color.w);
+    \\    }
+    \\    vec4 aim = LIGHT_AIMS[at];
+    \\    if (aim.w > -1.5) {
+    \\        if (cone.y > 0.5) {
+    \\            float rim = max((1.0 - max(dot(-l, aim.xyz), aim.w)) / max(1.0 - aim.w, 0.0001), 0.0001);
+    \\            fade = fade * (1.0 - pow(rim, cone.x));
+    \\        } else {
+    \\            float t = clamp((dot(-l, aim.xyz) - aim.w) / max(1.0 - aim.w, 0.0001), 0.0, 1.0);
+    \\            fade = fade * pow(t, cone.x);
+    \\        }
+    \\    }
+    \\    vec4 cookie = LIGHT_COOKIES[at];
+    \\    if (cookie.z > 0.0) {
+    \\        // Where in its picture `p` is, the top toward its up: across the
+    \\        // cone for a spot light, all the way round for a point light.
+    \\        vec4 up = LIGHT_UPS[at];
+    \\        vec3 off = p - place.xyz;
+    \\        vec3 right = cross(aim.xyz, up.xyz);
+    \\        vec2 uv = vec2(0.5);
+    \\        if (aim.w > -1.5) {
+    \\            float along = max(dot(off, aim.xyz), 0.0001) * up.w;
+    \\            uv = vec2(0.5 + 0.5 * dot(off, right) / along, 0.5 - 0.5 * dot(off, up.xyz) / along);
+    \\        } else {
+    \\            uv = vec2(0.5 + atan2(dot(-l, right), dot(-l, aim.xyz)) / 6.2831853, acos(clamp(dot(-l, up.xyz), -1.0, 1.0)) / 3.14159265);
+    \\        }
+    \\        uv = clamp(uv, vec2(0.002), vec2(0.998));
+    \\        color = vec4(color.rgb * toLinear(sample_level(COOKIE_ATLAS, cookie.xy + uv * cookie.zw, 0.0).rgb), color.w);
+    \\    }
+    \\    return vec4(color.rgb * fade, d);
+    \\}
+    \\
+;
+
+const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engine_tail;
+
+const engine_head =
+    \\// The engine's part: what a 3D shader's file reads, and the vertex stage.
+    \\
+    \\attribute vec3 VERTEX_POSITION : 0;
+    \\attribute vec3 VERTEX_NORMAL : 1;
+    \\attribute vec2 VERTEX_UV : 2;
+    \\attribute vec4 VERTEX_COLOR : 3;
+    \\attribute vec4 VERTEX_TANGENT : 4;
+    \\attribute vec2 VERTEX_UV2 : 5;
+    \\attribute vec4 MODEL_0 : 6;
+    \\attribute vec4 MODEL_1 : 7;
+    \\attribute vec4 MODEL_2 : 8;
+    \\attribute vec4 MODEL_3 : 9;
+    \\attribute vec4 TINT : 10;
+    \\attribute vec4 LIGHTS_0 : 11;
+    \\attribute vec4 LIGHTS_1 : 12;
+    \\attribute vec4 GI : 13;
+    \\
+    \\// Where the pixel is, in the world.
+    \\varying vec3 WORLD_POSITION;
+    \\// Which way the mesh faces there, in the world.
+    \\varying vec3 WORLD_NORMAL;
+    \\varying vec4 WORLD_TANGENT;
+    \\// Where on its pictures the pixel is.
+    \\varying vec2 UV;
+    \\// The mesh's corners' colours, where its material counts them, times its tint.
+    \\varying vec4 COLOR;
+    \\varying vec4 LIGHT_LIST_0;
+    \\varying vec4 LIGHT_LIST_1;
+    \\// Where on the lightmap, or which probe sample, and which of the two.
+    \\varying vec4 GI_AT;
+    \\
+++ frame_block ++
+    \\uniform Material : 1 {
+    \\    vec4 ALBEDO_COLOR;
+    \\    vec4 EMISSION_COLOR;
+    \\    vec4 UV_PLACE;
+    \\    vec4 SURFACE;
+    \\    vec4 FEEL;
+    \\    vec4 FACING;
+    \\}
+    \\
+++ lights_block ++
     \\uniform Shadows : 4 {
 ++ shadows_fields ++
     \\}
@@ -423,14 +561,7 @@ const engine_head =
     \\
     \\const float PI = 3.14159265;
     \\
-    \\// A picture's colour, as light adds up.
-    \\vec3 toLinear(vec3 c) {
-    \\    vec3 x = max(c, vec3(0.0));
-    \\    vec3 low = x / 12.92;
-    \\    vec3 high = pow((x + vec3(0.055)) / 1.055, vec3(2.4));
-    \\    return mix(low, high, step(vec3(0.04045), x));
-    \\}
-    \\
+++ color_part ++
     \\// The light that leaves a surface toward the eye, of one that comes
     \\// from `l`, a unit of it: what it scatters, and what it reflects.
     \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness) {
@@ -464,7 +595,7 @@ const engine_head =
     \\    return (scattered + reflected * PI * gloss) * n_l;
     \\}
     \\
-++ smooth_parts.noise ++
+++ lamp_part ++ smooth_parts.noise ++
     \\// How far from its light a depth seen in a shadow view is: `info` is the
     \\// view's near, far, texel and whether it is seen in perspective.
     \\float shadowDistance(vec4 info, float depth) {
@@ -474,19 +605,7 @@ const engine_head =
     \\    return info.x + depth * (info.y - info.x);
     \\}
     \\
-    \\// The `i`th of `count` points spread evenly over a disc one across: the
-    \\// same places for every pixel, so a soft edge is smooth, not grainy.
-    \\vec2 spiral(int i, int count) {
-    \\    return spiralTurned(i, count, 0.0);
-    \\}
-    \\
-    \\// The same, turned `turn` of the way round.
-    \\vec2 spiralTurned(int i, int count, float turn) {
-    \\    float r = sqrt((float(i) + 0.5) / float(count));
-    \\    float a = float(i) * 2.39996323 + turn * 6.2831853;
-    \\    return vec2(cos(a), sin(a)) * r;
-    \\}
-    \\
+++ spiral_part ++
     \\// How far round a soft shadow's readings are turned at `p`, from nought
     \\// to one, `salt` telling one use from another. Where the frame is
     \\// gathered over frames, interleaved gradient noise at the pixel `p` is
@@ -709,36 +828,15 @@ const engine_head =
     \\    return mix(amount, 1.0, smoothstep(soft.z, soft.w, d));
     \\}
     \\
-    \\// How lit `p` is by lamp `at`, which is `l` from it: a point light's
-    \\// view is the side of it `p` is on.
+    \\// How lit `p` is by lamp `at`, which is `l` from it: through the view
+    \\// of it `p` is in - see `lampView`.
     \\float lampShadow(int at, vec3 p, vec3 ng, vec3 l) {
     \\    vec4 s = LAMP_SHADOWS[at];
     \\    if (s.x < 0.0) {
     \\        return 1.0;
     \\    }
-    \\    int view = int(s.x + 0.5);
-    \\    if (s.y > 1.5) {
-    \\        vec3 a = abs(l);
-    \\        if (a.x >= a.y && a.x >= a.z) {
-    \\            if (l.x > 0.0) {
-    \\                view = view + 1;
-    \\            }
-    \\        } else {
-    \\            if (a.y >= a.z) {
-    \\                view = view + 2;
-    \\                if (l.y > 0.0) {
-    \\                    view = view + 1;
-    \\                }
-    \\            } else {
-    \\                view = view + 4;
-    \\                if (l.z > 0.0) {
-    \\                    view = view + 1;
-    \\                }
-    \\            }
-    \\        }
-    \\    }
     \\    vec4 soft = LAMP_SOFTNESS[at];
-    \\    return shadowOf(view, p, ng, l, vec4(s.z, s.w, soft.x, soft.y));
+    \\    return shadowOf(lampView(at, l), p, ng, l, vec4(s.z, s.w, soft.x, soft.y));
     \\}
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
@@ -757,54 +855,12 @@ const engine_head =
     \\        return vec3(0.0);
     \\    }
     \\    int at = int(which + 0.5);
-    \\    vec4 place = LIGHT_PLACES[at];
-    \\    vec3 to = place.xyz - p;
-    \\    float d = length(to);
-    \\    if (d >= place.w) {
+    \\    vec4 arriving = lampArriving(at, p);
+    \\    if (arriving.r + arriving.g + arriving.b <= 0.0) {
     \\        return vec3(0.0);
     \\    }
-    \\    vec3 l = to / max(d, 0.0001);
-    \\    vec4 color = LIGHT_COLORS[at];
-    \\    vec4 cone = LIGHT_CONES[at];
-    \\    float fade = 0.0;
-    \\    if (cone.y > 0.5) {
-    \\        // With the distance, cut off smoothly toward the range, and
-    \\        // counted from no nearer than its edge: `cone.w`.
-    \\        float near = d / place.w;
-    \\        near = near * near;
-    \\        near = max(1.0 - near * near, 0.0);
-    \\        fade = near * near * pow(max(d, cone.w), -color.w);
-    \\    } else {
-    \\        fade = pow(max(1.0 - d / place.w, 0.0), color.w);
-    \\    }
-    \\    vec4 aim = LIGHT_AIMS[at];
-    \\    if (aim.w > -1.5) {
-    \\        if (cone.y > 0.5) {
-    \\            float rim = max((1.0 - max(dot(-l, aim.xyz), aim.w)) / max(1.0 - aim.w, 0.0001), 0.0001);
-    \\            fade = fade * (1.0 - pow(rim, cone.x));
-    \\        } else {
-    \\            float t = clamp((dot(-l, aim.xyz) - aim.w) / max(1.0 - aim.w, 0.0001), 0.0, 1.0);
-    \\            fade = fade * pow(t, cone.x);
-    \\        }
-    \\    }
-    \\    vec4 cookie = LIGHT_COOKIES[at];
-    \\    if (cookie.z > 0.0) {
-    \\        // Where in its picture `p` is, the top toward its up: across the
-    \\        // cone for a spot light, all the way round for a point light.
-    \\        vec4 up = LIGHT_UPS[at];
-    \\        vec3 off = p - place.xyz;
-    \\        vec3 right = cross(aim.xyz, up.xyz);
-    \\        vec2 uv = vec2(0.5);
-    \\        if (aim.w > -1.5) {
-    \\            float along = max(dot(off, aim.xyz), 0.0001) * up.w;
-    \\            uv = vec2(0.5 + 0.5 * dot(off, right) / along, 0.5 - 0.5 * dot(off, up.xyz) / along);
-    \\        } else {
-    \\            uv = vec2(0.5 + atan2(dot(-l, right), dot(-l, aim.xyz)) / 6.2831853, acos(clamp(dot(-l, up.xyz), -1.0, 1.0)) / 3.14159265);
-    \\        }
-    \\        uv = clamp(uv, vec2(0.002), vec2(0.998));
-    \\        color = vec4(color.rgb * toLinear(sample_level(COOKIE_ATLAS, cookie.xy + uv * cookie.zw, 0.0).rgb), color.w);
-    \\    }
-    \\    vec3 light = shineGlossed(n, v, l, albedo, metallic, roughness, cone.z) * color.rgb * fade;
+    \\    vec3 l = (LIGHT_PLACES[at].xyz - p) / max(arriving.w, 0.0001);
+    \\    vec3 light = shineGlossed(n, v, l, albedo, metallic, roughness, LIGHT_CONES[at].z) * arriving.rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -1167,7 +1223,13 @@ const engine_tail =
     \\    float far = length(p - CAMERA_POSITION.xyz);
     \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
     \\    float fog = (1.0 - exp(-thick * far)) * FOG_HEIGHT.z;
-    \\    return clamp(fogVolumes(mix(color, FOG_COLOR.rgb, clamp(fog, 0.0, 1.0)), p), vec3(0.0), vec3(1024.0));
+    \\    vec3 hazed = mix(color, FOG_COLOR.rgb, clamp(fog, 0.0, 1.0));
+    \\    // The fog volumes read from the froxels where the frame has them -
+    \\    // not on the front layers, which see through a lens of their own.
+    \\    if (FOG_GRID.x > 0.5 && FRONT_LAYER < 0.5) {
+    \\        return clamp(froxelFog(hazed, p), vec3(0.0), vec3(1024.0));
+    \\    }
+    \\    return clamp(fogVolumes(hazed, p), vec3(0.0), vec3(1024.0));
     \\}
     \\
     \\// One part of a surface's light alone, in place of all of it: what the
@@ -2133,7 +2195,7 @@ fn checkLayout(module: *const shader.Module) void {
         .{ "FOG_COLOR", "fog_color" },             .{ "FOG_HEIGHT", "fog_height" },           .{ "SCREEN", "screen" },
         .{ "TIME", "time" },                       .{ "CLOUDS", "clouds" },                   .{ "CLOUD_SHAPE", "cloud_shape" },
         .{ "FRONT_LAYER", "front_layer" },         .{ "AO_STRENGTH", "ao_strength" },         .{ "AO_LIGHT", "ao_light" },         .{ "DEBUG_VIEW", "debug_view" },         .{ "INDIRECT", "indirect" },
-        .{ "PREVIOUS_VIEW_PROJECTION", "previous_view_projection" }, .{ "JITTER", "jitter" }, .{ "NOISE", "noise" },
+        .{ "PREVIOUS_VIEW_PROJECTION", "previous_view_projection" }, .{ "JITTER", "jitter" }, .{ "NOISE", "noise" }, .{ "FOG_GRID", "fog_grid" },
     }) |pair| std.debug.assert(frame.offsetOf(pair[0]).? == @offsetOf(Frame, pair[1]));
     std.debug.assert(frame.size <= @sizeOf(Frame));
     const look = module.block("Material").?;
@@ -2166,7 +2228,7 @@ fn checkLayout(module: *const shader.Module) void {
 // -------------------------------------------------------------------------
 
 test "the blocks and an instance are laid out as the shader reads them" {
-    try testing.expectEqual(@as(usize, 448), @sizeOf(Frame));
+    try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 6144), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.

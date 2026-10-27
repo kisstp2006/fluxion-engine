@@ -96,7 +96,7 @@ pub const sunlit_part =
     \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
     \\        vec3 c = SUN_COLORS[s].rgb;
     \\        if (c.r + c.g + c.b > 0.0) {
-    \\            float facing = dot(dir, -SUN_DIRECTIONS[s].xyz);
+    \\            float facing = dot(dir, SUN_DIRECTIONS[s].xyz);
     \\            float phase = 0.8775 / pow(1.1225 - 0.7 * facing, 1.5);
     \\            light = light + c * (phase * fogSunShadow(s, q, reach));
     \\        }
@@ -115,10 +115,9 @@ pub const unlit_part =
     \\
 ;
 
-/// The shader's part: the block, and what fogs a colour seen at a point.
-/// Uses `CAMERA_POSITION` and `CAMERA_FORWARD` of the `Frame` block, and
-/// `fogSunlight` - `sunlit_part` or `unlit_part` - given before it.
-pub const shader_part =
+/// The volumes as a shader reads them: the block, and how thick the fog is
+/// at a point - what the pixels' walk below and the froxels' fog both ask.
+pub const density_part =
     \\uniform FogVolumes : 7 {
     \\    vec4 FOG_VOLUMES[48];
     \\    vec4 FOG_VOLUME_COUNT;
@@ -150,6 +149,52 @@ pub const shader_part =
     \\    return clamp(inside / max(knobs.x, 0.0001), 0.0, 1.0);
     \\}
     \\
+    \\// How thick volume `v` is at `at` in the world, times its density: how
+    \\// much of the light a metre of it there takes.
+    \\float fogThickAt(int v, vec3 at) {
+    \\    int b = v * 6;
+    \\    vec4 r0 = FOG_VOLUMES[b];
+    \\    vec4 r1 = FOG_VOLUMES[b + 1];
+    \\    vec4 r2 = FOG_VOLUMES[b + 2];
+    \\    vec4 knobs = FOG_VOLUMES[b + 4];
+    \\    vec3 q = vec3(dot(r0.xyz, at) + r0.w, dot(r1.xyz, at) + r1.w, dot(r2.xyz, at) + r2.w);
+    \\    float thick = fogShape(q, knobs);
+    \\    if (knobs.z > 0.0 && thick > 0.0) {
+    \\        thick = thick * mix(1.0, fogNoise(at * knobs.y + FOG_VOLUMES[b + 5].xyz) * 2.0, knobs.z);
+    \\    }
+    \\    return thick * FOG_VOLUMES[b + 3].w;
+    \\}
+    \\
+    \\// Every volume's fog at `at`: in `rgb` the colour it gives off, times how
+    \\// much it takes, in `a` how much it takes a metre; and how much of the
+    \\// light reaching it it scatters, the same way weighed, in the second.
+    \\vec4 fogAt(vec3 at) {
+    \\    vec4 sum = vec4(0.0);
+    \\    for (int v = 0; v < 8; v = v + 1) {
+    \\        if (float(v) < FOG_VOLUME_COUNT.x) {
+    \\            float taken = fogThickAt(v, at);
+    \\            sum = sum + vec4(FOG_VOLUMES[v * 6 + 3].rgb, 1.0) * taken;
+    \\        }
+    \\    }
+    \\    return sum;
+    \\}
+    \\
+    \\float fogScatterAt(vec3 at) {
+    \\    float sum = 0.0;
+    \\    for (int v = 0; v < 8; v = v + 1) {
+    \\        if (float(v) < FOG_VOLUME_COUNT.x && FOG_VOLUMES[v * 6 + 5].w > 0.0) {
+    \\            sum = sum + fogThickAt(v, at) * FOG_VOLUMES[v * 6 + 5].w;
+    \\        }
+    \\    }
+    \\    return sum;
+    \\}
+    \\
+;
+
+/// The shader's part: the block, and what fogs a colour seen at a point.
+/// Uses `CAMERA_POSITION` and `CAMERA_FORWARD` of the `Frame` block, and
+/// `fogSunlight` - `sunlit_part` or `unlit_part` - given before it.
+pub const shader_part = density_part ++
     \\// A colour seen at `p`, behind the fog volumes on the way to it: each
     \\// walked from where the way enters it to where it leaves, a step's fog
     \\// hiding what is behind it and giving off its colour - and, in one that

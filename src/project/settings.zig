@@ -263,6 +263,12 @@ pub const Rendering = struct {
     /// sharper and slower. The interface and the 2D world are drawn as
     /// they are.
     scale_3d: f32 = 1,
+    /// Work the fog volumes out in a grid fitted to the camera - froxels -
+    /// lit by the suns and the lamps past their shadows and gathered over
+    /// frames, every surface fogged by one reading of it: see
+    /// `render/froxel_fog.zig`. Off, or where the device makes no volume,
+    /// each pixel walks the volumes, lit by the suns alone.
+    froxel_fog: bool = true,
     /// Draw the solid surfaces' depth before their light: each pixel then
     /// lit once, by the surface in front, however many are behind it - at
     /// the price of their corners worked out twice. See `render/renderer3d.zig`.
@@ -291,6 +297,7 @@ pub const Rendering = struct {
         reflection_probe_size: ReflectionProbeSize = .x64,
         lod_threshold: f32 = 2,
         scale_3d: f32 = 1,
+        froxel_fog: bool = false,
 
         pub const reflect_fields = .{
             .enabled = .{attr.Doc{ .text = "Draw with these on Android and in a browser, in place of the settings above." }},
@@ -301,6 +308,7 @@ pub const Rendering = struct {
             .reflection_probe_size = .{attr.Doc{ .text = "A reflection probe's sharpest picture's side on a phone or in a browser." }},
             .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "Pixels a dense mesh's coarser level may differ by on a phone or in a browser." } },
             .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn on a phone or in a browser, against the picture." } },
+            .froxel_fog = .{attr.Doc{ .text = "Work the fog volumes out in froxels on a phone or in a browser, where the device makes volumes." }},
         };
     };
 
@@ -323,6 +331,7 @@ pub const Rendering = struct {
         out.reflection_probe_size = self.mobile.reflection_probe_size;
         out.lod_threshold = self.mobile.lod_threshold;
         out.scale_3d = self.mobile.scale_3d;
+        out.froxel_fog = self.mobile.froxel_fog;
         return out;
     }
 
@@ -490,6 +499,7 @@ pub const Rendering = struct {
         .reflection_probe_size = .{attr.Doc{ .text = "How many texels across a reflection probe's sharpest picture is, and each face it is captured from: sharper mirrors for more memory and a dearer capture. Every probe is captured again when it changes." }},
         .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "How many pixels a dense mesh's coarser level may differ from the whole before the finer one is drawn; nought draws every mesh whole." } },
         .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower." } },
+        .froxel_fog = .{attr.Doc{ .text = "Work the fog volumes out in a grid fitted to the camera, lit by the suns and the lamps past their shadows and smoothed over frames, every surface fogged by one reading of it. Off, or where the device makes no volume textures, each pixel walks the volumes, lit by the suns alone." }},
         .depth_prepass = .{ attr.Advanced{}, attr.Doc{ .text = "Draw the solid surfaces' depth before their light: each pixel lit once, by what is in front, for their corners worked out twice. Faster where many surfaces stand behind each other and the light is dear." } },
         .culling_tree = .{ attr.Label{ .text = "Culling tree" }, attr.Doc{ .text = "Keep the meshes that stand still in a tree of boxes: a part of the world off the camera, and out of every shadow's view, is passed over whole." } },
         .occlusion_culling = .{ attr.Doc{ .text = "Leave out what is hidden behind the near walls, floors and boxes: they are drawn small on the CPU first, and what is behind them is not drawn - its shadow still is." } },

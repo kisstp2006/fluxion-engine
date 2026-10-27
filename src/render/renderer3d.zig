@@ -90,6 +90,7 @@ const screenFlip = @import("material.zig").screenFlip;
 const shader3d = @import("shader3d.zig");
 const smoothing = @import("smoothing.zig");
 const shadow_moments = @import("shadow_moments.zig");
+const froxel_fog = @import("froxel_fog.zig");
 const shaders = @import("shaders.zig");
 const shadows3d = @import("shadows3d.zig");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
@@ -674,6 +675,13 @@ pub const Renderer3D = struct {
     /// keeps them: made the first time, and whether this draw reads them.
     moments: ?shadow_moments.ShadowMoments = null,
     moments_read: bool = false,
+    /// The fog in froxels, where the device makes volumes - made by
+    /// `prepare` - and the grid this draw's surfaces read, where it drew
+    /// one: see `render/froxel_fog.zig`.
+    froxels: ?froxel_fog.FroxelFog = null,
+    froxel: ?rhi.Texture = null,
+    /// Whether this draw reads the fog volumes from the froxels.
+    froxel_on: bool = false,
     /// The atlas as a picture a person can look at, made when asked for.
     atlas_picture: ?AtlasPicture = null,
     signatures: std.ArrayList(u64) = .empty,
@@ -912,6 +920,12 @@ pub const Renderer3D = struct {
             self.reflections = null;
         }
         self.volumes = try .init(gpa, device);
+        // The froxels where the device makes volumes; elsewhere, or where
+        // its shaders are refused, each pixel walks the fog as before.
+        if (froxel_fog.supported(device)) self.froxels = froxel_fog.FroxelFog.init(gpa, device) catch |err| blk: {
+            log.warn("the fog in froxels is not drawn here ({t}): each pixel walks the fog volumes", .{err});
+            break :blk null;
+        };
     }
 
     /// What the shadow atlas is made as: the most precise depth the device
@@ -1001,6 +1015,7 @@ pub const Renderer3D = struct {
         if (self.shadow_cache) |*cache| cache.deinit(gpa);
         if (self.tile_clear) |*clear| clear.deinit(device);
         if (self.moments) |*held| held.deinit(gpa, device);
+        if (self.froxels) |*held| held.deinit(gpa, device);
         if (self.atlas_picture) |*picture| picture.deinit(device);
         self.signatures.deinit(gpa);
         self.redraw.deinit(gpa);
@@ -1196,16 +1211,40 @@ pub const Renderer3D = struct {
         // Down to a tile of four pixels: a decal of a few is a soft dot.
         const smallest: f32 = if (self.atlasMips()) 6 else 0;
         try device.updateBuffer(self.decal_block, 0, std.mem.asBytes(&decals.blockOf(self.decals_kept.items, cookie_size * cookie_across, smallest)));
-        try self.uploadFrame(app, drawn_view, drawn_projection, environment, lighting, lit);
         const fog = try fog_volumes.gather(app, view, frustum, @floatCast(app.interface.seconds), self.worlds);
         self.fog_volumes_kept = @intFromFloat(fog.count[0]);
         try device.updateBuffer(self.fog, 0, std.mem.asBytes(&fog));
+        // The fog volumes in froxels: for a camera that sees in perspective,
+        // drawn into the game's own picture, where the project asks.
+        self.froxel = null;
+        self.froxel_on = self.froxels != null and rendering.froxel_fog and self.fog_volumes_kept > 0 and view.projection == .perspective and !lighting.capture;
+        try self.uploadFrame(app, drawn_view, drawn_projection, environment, lighting, lit);
         const flat = &self.billboards.?;
         try flat.gather(app, view, frustum, self.worlds);
         self.parts_ns[0] = clock.lap();
         try self.drawShadows(gpa);
         self.parts_ns[1] = clock.lap();
         const shadow_map = if (self.shadow_views > 0) self.atlas.? else self.no_shadow;
+        if (self.froxel_on) {
+            const camera = self.cameraOf(drawn_view, view_projection);
+            self.froxel = try self.froxels.?.draw(gpa, device, drawn_width, drawn_height, .{
+                .right = camera.right,
+                .up = camera.up,
+                .flip = screenFlip(device),
+                .frame = app.smoothing.tracker.frame,
+                .gathered = !self.seen.fresh,
+            }, .{
+                .frame = self.frame,
+                .lights = self.lights,
+                .shadows = self.shadows,
+                .fog = self.fog,
+                .shadow_map = shadow_map,
+                .comparing = self.comparing,
+                .cookies = self.cookie_atlas orelse self.white,
+                .cookie_sampler = self.cookieSampler(),
+                .lamps = self.lamps_kept,
+            });
+        }
 
         const samples = if (lighting.antialias) post.samplesFor(rendering.msaa_3d.samples()) else 1;
         self.samples = samples;
@@ -1279,8 +1318,9 @@ pub const Renderer3D = struct {
             .depth = .{ .texture = targets.depth, .load = if (depth_first) .load else .clear },
         });
         try list.setViewport(.{ .width = @floatFromInt(drawn_width), .height = @floatFromInt(drawn_height) });
-        // Over what is behind, the fog on the way to it.
-        if (clear == null and self.fog_volumes_kept > 0) {
+        // Over what is behind, the fog on the way to it - walked per pixel;
+        // the froxels' is laid over it after the sky, below.
+        if (clear == null and self.fog_volumes_kept > 0 and self.froxel == null) {
             if (self.fog_backdrop == null) self.fog_backdrop = fog_backdrop.FogBackdrop.init(gpa, device) catch null;
             if (self.fog_backdrop) |*backdrop| try backdrop.draw(gpa, device, list, drawn_view, self.frame, self.fog, post.light_format, depth_format, samples);
         }
@@ -1297,12 +1337,18 @@ pub const Renderer3D = struct {
         var start: usize = 0;
         var fronted = false;
         self.frame_in_use = self.frame;
+        // The froxels' fog over what is behind everything, after the sky.
+        var behind_waits = self.froxel != null;
+        const behind: froxel_fog.Backdrop = .{ .color_format = post.light_format, .depth_format = depth_format, .samples = samples };
         while (start < items.len) {
             // The sky where no solid surface was drawn: before what is seen
-            // through, and before what is drawn over everything.
-            if (sky_waits and (items[start].transparent or items[start].front)) {
+            // through, and before what is drawn over everything - and the
+            // fog in front of it.
+            if ((sky_waits or behind_waits) and (items[start].transparent or items[start].front)) {
+                if (sky_waits) try self.sky_draw.?.drawOver(gpa, device, list, post.light_format, depth_format, samples);
+                if (behind_waits) try froxel_fog.drawBackdrop(&self.froxels.?, device, list, self.froxel.?, behind);
                 sky_waits = false;
-                try self.sky_draw.?.drawOver(gpa, device, list, post.light_format, depth_format, samples);
+                behind_waits = false;
                 bind = .{ .list = list, .skipped = bind.skipped };
             }
             // What is drawn over everything comes last: the world's own
@@ -1351,6 +1397,7 @@ pub const Renderer3D = struct {
             start = end;
         }
         if (sky_waits) try self.sky_draw.?.drawOver(gpa, device, list, post.light_format, depth_format, samples);
+        if (behind_waits) try froxel_fog.drawBackdrop(&self.froxels.?, device, list, self.froxel.?, behind);
         if (!fronted) try flat.drawRest(pass);
         // The pictures and words over everything, with the surfaces there -
         // in the world's pass where none of those is.
@@ -1494,6 +1541,9 @@ pub const Renderer3D = struct {
             try bind.uniform(reflection_probes.slot, held.block);
             try bind.texture(reflection_probes.atlas_slot, held.atlasOr(self.white), held.sampler);
         }
+        // The froxels' fog, or a volume of none: a volume either way, as the
+        // shader reads one there.
+        if (self.froxels) |*held| try bind.texture(froxel_fog.slot, self.froxel orelse held.none, held.sampler);
         if (self.volumes) |*held| {
             try bind.uniform(probe_volumes.slot, held.block);
             try bind.texture(probe_volumes.light_slot, held.light orelse self.white, held.nearest);
@@ -1668,6 +1718,7 @@ pub const Renderer3D = struct {
             .previous_view_projection = self.previous_view_projection,
             .jitter = self.jitter,
             .noise = if (self.taa) .{ 1, @floatFromInt(app.smoothing.tracker.frame % 4096), 0, 0 } else @splat(0),
+            .fog_grid = if (self.froxel_on) .{ 1, froxel_fog.near, @log(froxel_fog.far / froxel_fog.near), froxel_fog.slices } else @splat(0),
             .camera_position = .{ view.position.x, view.position.y, view.position.z, 1 },
             .camera_forward = .{ forward.x, forward.y, forward.z, if (view.projection == .orthogonal) 1 else 0 },
             .sun_directions = @splat(@splat(0)),
