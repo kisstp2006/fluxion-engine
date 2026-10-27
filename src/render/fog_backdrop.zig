@@ -33,7 +33,7 @@ const source =
     \\    vec4 CAMERA_FORWARD;
     \\}
     \\
-++ fog_volumes.shader_part ++
+++ fog_volumes.unlit_part ++ fog_volumes.shader_part ++
     \\vertex {
     \\    WORLD_POSITION = POSITION;
     \\    position = VIEW_PROJECTION * vec4(POSITION, 1.0);

@@ -491,6 +491,8 @@ pub fn refused(app: *App, err: anyerror) anyerror!void {
     if (hash == last_refusal) return;
     last_refusal = hash;
     log.warn("the graphics device refused a frame ({t}): {s}", .{ err, reason });
+    // Where it was refused, in a build that traces errors.
+    if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
 }
 
 fn draw(app: *App) anyerror!void {

@@ -257,7 +257,7 @@ pub const shadows_fields =
     \\
 ;
 
-const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.shader_part ++ decals.shader_part ++ engine_tail;
+const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shader_part ++ decals.shader_part ++ engine_tail;
 
 const engine_head =
     \\// The engine's part: what a 3D shader's file reads, and the vertex stage.
@@ -448,27 +448,18 @@ const engine_head =
     \\    return info.x + depth * (info.y - info.x);
     \\}
     \\
-    \\// The `i`th of `count` points spread evenly over a disc one across,
-    \\// turned by `turn`.
-    \\vec2 spiral(int i, int count, float turn) {
+    \\// The `i`th of `count` points spread evenly over a disc one across: the
+    \\// same places for every pixel, so a soft edge is smooth, not grainy.
+    \\vec2 spiral(int i, int count) {
     \\    float r = sqrt((float(i) + 0.5) / float(count));
-    \\    float a = float(i) * 2.39996323 + turn;
+    \\    float a = float(i) * 2.39996323;
     \\    return vec2(cos(a), sin(a)) * r;
-    \\}
-    \\
-    \\// How much a pixel's readings of a shadow are turned: by where on the
-    \\// screen `p` is, so neighbouring pixels read different points round it.
-    \\float pixelTurn(vec3 p) {
-    \\    vec4 onto = VIEW_PROJECTION * vec4(p, 1.0);
-    \\    vec2 pixel = floor((onto.xy / onto.w * 0.5 + vec2(0.5)) * SCREEN.xy);
-    \\    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     \\}
     \\
     \\// How lit `p`, on a surface facing `ng`, is in shadow view `view` of a
     \\// light that is `l` from it: one where nothing nearer the light stands
     \\// between, nought where something does. `how` is the light's bias toward
-    \\// it and along the surface, in texels, its blur in texels, and its size;
-    \\// `turn` turns the readings, pixel by pixel.
+    \\// it and along the surface, in texels, its blur in texels, and its size.
     \\//
     \\// A reading beside the point is compared with the depth the surface
     \\// itself has there - its plane, followed across the shadow's picture -
@@ -476,7 +467,7 @@ const engine_head =
     \\// shadow itself however wide the filter, and the push that keeps it out
     \\// of its own shadow can be small, which is what lets no light in at the
     \\// foot of a wall.
-    \\float shadowOf(int view, vec3 p, vec3 ng, vec3 l, vec4 how, float turn) {
+    \\float shadowOf(int view, vec3 p, vec3 ng, vec3 l, vec4 how) {
     \\    vec4 info = SHADOW_VIEWS[view];
     \\    mat4 m = SHADOW_MATRICES[view];
     \\    vec4 seen = m * vec4(p, 1.0);
@@ -528,7 +519,7 @@ const engine_head =
     \\        float blockers = 0.0;
     \\        float found = 0.0;
     \\        for (int i = 0; i < taps; i = i + 1) {
-    \\            vec2 off = spiral(i, taps, turn) * (search * one);
+    \\            vec2 off = spiral(i, taps) * (search * one);
     \\            float depth = sample_level(SHADOW_DEPTH, clamp(here.xy + off, rect.xy, rect.zw), 0.0).r;
     \\            if (depth < here.z + dot(lean, off)) {
     \\                blockers = blockers + depth;
@@ -546,19 +537,24 @@ const engine_head =
     \\    if (taps <= 1 || radius <= 0.0) {
     \\        return sample_compare(SHADOW_MAP, clamp(here.xy, rect.xy, rect.zw), here.z);
     \\    }
+    \\    // As many readings as the edge is wide - each through its four texels -
+    \\    // so however far it spreads it shows no bands.
+    \\    int count = int(clamp(radius * radius * 1.3, float(taps), 64.0));
     \\    float amount = 0.0;
-    \\    for (int i = 0; i < taps; i = i + 1) {
-    \\        vec2 off = spiral(i, taps, turn) * (radius * one);
-    \\        amount = amount + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z + dot(lean, off));
+    \\    [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
+    \\        if (i < count) {
+    \\            vec2 off = spiral(i, count) * (radius * one);
+    \\            amount = amount + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z + dot(lean, off));
+    \\        }
     \\    }
-    \\    return amount / float(taps);
+    \\    return amount / float(count);
     \\}
     \\
     \\// How lit `p` is by sun `which`: by the sharpest of its cascades whose
     \\// tile holds `p` with room for the filter round it - often a nearer one
     \\// than how far along the camera's view `p` is would pick - fading out
     \\// toward the end of its shadow.
-    \\float sunShadow(int which, vec3 p, vec3 ng, float turn) {
+    \\float sunShadow(int which, vec3 p, vec3 ng) {
     \\    vec4 s = SUN_SHADOWS[which];
     \\    if (s.x < 0.0) {
     \\        return 1.0;
@@ -592,18 +588,18 @@ const engine_head =
     \\    }
     \\    vec3 l = SUN_DIRECTIONS[which].xyz;
     \\    vec4 how = vec4(s.z, s.w, soft.x, soft.y);
-    \\    float amount = shadowOf(first + cascade, p, ng, l, how, turn);
+    \\    float amount = shadowOf(first + cascade, p, ng, l, how);
     \\    // Toward the edge of a tile the next cascade is mixed in, so where
     \\    // one ends does not show.
     \\    if (cascade + 1 < count && edge > 0.85) {
-    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how, turn), (edge - 0.85) / 0.15);
+    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how), (edge - 0.85) / 0.15);
     \\    }
     \\    return mix(amount, 1.0, smoothstep(soft.z, soft.w, d));
     \\}
     \\
     \\// How lit `p` is by lamp `at`, which is `l` from it: a point light's
     \\// view is the side of it `p` is on.
-    \\float lampShadow(int at, vec3 p, vec3 ng, vec3 l, float turn) {
+    \\float lampShadow(int at, vec3 p, vec3 ng, vec3 l) {
     \\    vec4 s = LAMP_SHADOWS[at];
     \\    if (s.x < 0.0) {
     \\        return 1.0;
@@ -630,21 +626,21 @@ const engine_head =
     \\        }
     \\    }
     \\    vec4 soft = LAMP_SOFTNESS[at];
-    \\    return shadowOf(view, p, ng, l, vec4(s.z, s.w, soft.x, soft.y), turn);
+    \\    return shadowOf(view, p, ng, l, vec4(s.z, s.w, soft.x, soft.y));
     \\}
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
     \\// though it faced `n`.
-    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, float turn) {
+    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness) {
     \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness) * SUN_COLORS[which].rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
-    \\    return light * (sunShadow(which, p, ng, turn) * cloudShadow(p, SUN_DIRECTIONS[which].xyz));
+    \\    return light * (sunShadow(which, p, ng) * cloudShadow(p, SUN_DIRECTIONS[which].xyz));
     \\}
     \\
     \\// One lamp's light on a surface at `p`: none for -1.
-    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, float turn) {
+    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness) {
     \\    if (which < 0.0) {
     \\        return vec3(0.0);
     \\    }
@@ -700,7 +696,7 @@ const engine_head =
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
-    \\    return light * lampShadow(at, p, ng, l, turn);
+    \\    return light * lampShadow(at, p, ng, l);
     \\}
     \\
     \\// How lit a surface facing `n` is by light whose mean over every way is
@@ -927,7 +923,7 @@ const engine_tail =
     \\
     \\// How much of lamp `which`'s light its shadow lets through to `p`: one
     \\// for none, or where it does not reach.
-    \\float lampVisibility(float which, vec3 p, vec3 ng, float turn) {
+    \\float lampVisibility(float which, vec3 p, vec3 ng) {
     \\    if (which < 0.0) {
     \\        return 1.0;
     \\    }
@@ -938,7 +934,7 @@ const engine_tail =
     \\    if (d >= place.w || d <= 0.0) {
     \\        return 1.0;
     \\    }
-    \\    return lampShadow(at, p, ng, to / d, turn);
+    \\    return lampShadow(at, p, ng, to / d);
     \\}
     \\
     \\// Which way a surface faces: its normal `ng` turned to the camera, for
@@ -995,14 +991,14 @@ const engine_tail =
     \\// and its eight lamps'. Each is a loop kept a loop: unrolled, a light
     \\// and its shadow written out twelve times over takes d3dcompiler
     \\// seconds to compile.
-    \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness, float turn,
+    \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness,
     \\        float baked_sun, vec4 lamps_0, vec4 lamps_1) {
     \\    vec3 light = vec3(0.0);
     \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
-    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, turn) * (s == 0 ? baked_sun : 1.0);
+    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness) * (s == 0 ? baked_sun : 1.0);
     \\    }
     \\    [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
-    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, turn);
+    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness);
     \\    }
     \\    return light;
     \\}
@@ -1032,8 +1028,7 @@ const engine_tail =
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    float turn = pixelTurn(p);
-    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, turn, bakedSun(gi_at), lamps_0, lamps_1);
+    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1);
     \\    // The screen's occlusion: all of it on the light from everywhere, and
     \\    // `AO_LIGHT` of it on the lights' own.
     \\    float occluded = screenAo(p);
@@ -1058,14 +1053,13 @@ const engine_tail =
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    float turn = pixelTurn(p);
     \\    float baked_sun = bakedSun(gi_at);
     \\    float occluded = screenAo(p);
     \\    vec3 f0 = mix(vec3(0.04), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    int shown = int(DEBUG_VIEW + 0.5);
     \\    if (shown == 1) {
-    \\        return direct(p, ng, n, v, albedo, m, roughness, turn, baked_sun, lamps_0, lamps_1) * mix(1.0, occluded, AO_LIGHT);
+    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1) * mix(1.0, occluded, AO_LIGHT);
     \\    }
     \\    if (shown == 2) {
     \\        return (albedo * (1.0 - m) * around + mirroredOf(p, ng, n, v, roughness, f0, around)) * (ao * occluded);
@@ -1073,10 +1067,10 @@ const engine_tail =
     \\    if (shown == 3) {
     \\        float seen = 1.0;
     \\        [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
-    \\            seen = min(seen, sunShadow(s, p, ng, turn));
+    \\            seen = min(seen, sunShadow(s, p, ng));
     \\        }
     \\        [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
-    \\            seen = min(seen, lampVisibility(lampAt(lamps_0, lamps_1, k), p, ng, turn));
+    \\            seen = min(seen, lampVisibility(lampAt(lamps_0, lamps_1, k), p, ng));
     \\        }
     \\        return vec3(seen);
     \\    }
@@ -1093,7 +1087,7 @@ const engine_tail =
     \\        return around;
     \\    }
     \\    // The light on it alone, as though it were white and not metal.
-    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, turn, baked_sun, lamps_0, lamps_1);
+    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1);
     \\    return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\}
     \\

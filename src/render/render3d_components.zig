@@ -757,6 +757,7 @@ pub const ReflectionProbe3D = extern struct {
 /// in a room, smoke down a corridor, haze over water. What is seen through
 /// it fades into its colour, more the more of it is in the way; its edges
 /// are soft, and with noise it hangs in clumps that drift with its wind.
+/// One that scatters is lit by the suns where they reach it: light shafts.
 /// Only a surface is seen through it - the empty background is not - and
 /// the eight nearest the camera are drawn. See `render/fog_volumes.zig`.
 pub const FogVolume = extern struct {
@@ -779,6 +780,11 @@ pub const FogVolume = extern struct {
     noise_strength: f32 = 0,
     /// Which way its clumps drift, and how fast, in metres a second.
     wind: math.Vec3 = .zero,
+    /// How much of the suns' light it throws back where their shadows let
+    /// them reach it - the shafts under a skylight, dust in a beam through
+    /// a window - brighter looking toward the sun. Nought, it is only its
+    /// colour.
+    scattering: f32 = 0,
 
     pub const Shape = enum(u8) { box, ellipsoid };
 
@@ -790,6 +796,7 @@ pub const FogVolume = extern struct {
         .noise_scale = .{ attr.Group{ .name = "Noise" }, attr.Unit{ .text = "m" }, attr.Range{ .min = 0, .max = 100 } },
         .noise_strength = .{attr.Range{ .min = 0, .max = 1 }},
         .wind = .{attr.Unit{ .text = "m/s" }},
+        .scattering = .{ attr.Group{ .name = "Light" }, attr.Range{ .min = 0, .max = 8 }, attr.Doc{ .text = "How much of the suns' light it throws back where they reach it: shafts through windows" } },
     };
 };
 

@@ -115,7 +115,7 @@ const Batch = struct {
     }
 };
 
-const source = vertex_part ++ fog_volumes.shader_part ++ fragment_part;
+const source = vertex_part ++ fog_volumes.unlit_part ++ fog_volumes.shader_part ++ fragment_part;
 
 const vertex_part =
     \\attribute vec3 POSITION : 0;

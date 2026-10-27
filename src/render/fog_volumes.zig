@@ -10,6 +10,16 @@
 //! Only a surface is seen through it: where nothing is behind the fog, the
 //! empty background shows as it is. A room, a corridor, a hollow - what has
 //! walls or a floor behind it - is where a fog volume goes.
+//!
+//! **Lit fog.** A volume that scatters (`FogVolume.scattering`) is lit by
+//! the suns where their shadows let them reach it, a step at a time, and
+//! more brightly looking toward the sun, as dust throws light on: the
+//! shafts under a skylight, through a window. Walked a step about every
+//! half a metre, at the same places along the way for every pixel, each
+//! reading the sun's shadow over a disc as wide as the step is long: so a
+//! shaft's edge is a smooth fall of light, with neither grain nor bands. What includes `shader_part` gives
+//! `fogSunlight` first: `sunlit_part`, where the shadows are, or
+//! `unlit_part`.
 
 const std = @import("std");
 const testing = std.testing;
@@ -40,8 +50,74 @@ pub const Block = extern struct {
     count: [4]f32 = @splat(0),
 };
 
+/// The suns' light a scattering volume gives off, for a shader that has
+/// their shadows: the `Frame` block's `SUN_DIRECTIONS` and `SUN_COLORS`, and
+/// the `Shadows` block with its map. Before `shader_part`.
+pub const sunlit_part =
+    \\// How lit `q`, in the air, is by sun `which`, on the whole within `reach`
+    \\// metres of it: the nearest of its cascades that holds it, read at six
+    \\// points over a disc as wide as a step is long, each through its four
+    \\// texels - so one step's reading runs into the next's, with no bands.
+    \\float fogSunShadow(int which, vec3 q, float reach) {
+    \\    vec4 s = SUN_SHADOWS[which];
+    \\    if (s.x < 0.0) {
+    \\        return 1.0;
+    \\    }
+    \\    int first = int(s.x + 0.5);
+    \\    int count = int(s.y + 0.5);
+    \\    float lit = 1.0;
+    \\    int found = 0;
+    \\    [[dont_unroll]] for (int c = 0; c < 4; c += 1) {
+    \\        if (found == 0 && c < count) {
+    \\            vec4 at = SHADOW_MATRICES[first + c] * vec4(q, 1.0);
+    \\            vec3 here = at.xyz / at.w;
+    \\            vec4 rect = SHADOW_RECTS[first + c];
+    \\            if (here.x > rect.x && here.y > rect.y && here.x < rect.z && here.y < rect.w && here.z < 1.0) {
+    \\                float texels = clamp(reach / max(SHADOW_VIEWS[first + c].z, 0.000001), 1.5, 16.0);
+    \\                float sum = 0.0;
+    \\                [[dont_unroll]] for (int i = 0; i < 6; i += 1) {
+    \\                    vec2 off = spiral(i, 6) * (texels * SHADOW_ATLAS.x);
+    \\                    sum = sum + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z);
+    \\                }
+    \\                lit = sum / 6.0;
+    \\                found = 1;
+    \\            }
+    \\        }
+    \\    }
+    \\    return lit;
+    \\}
+    \\
+    \\// The suns' light reaching `q` in the air, on the whole within `reach`
+    \\// metres, seen along `dir`: each sun's colour where its shadow lets it
+    \\// in, more of it looking toward the sun, as dust throws most light on
+    \\// forward.
+    \\vec3 fogSunlight(vec3 q, vec3 dir, float reach) {
+    \\    vec3 light = vec3(0.0);
+    \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
+    \\        vec3 c = SUN_COLORS[s].rgb;
+    \\        if (c.r + c.g + c.b > 0.0) {
+    \\            float facing = dot(dir, -SUN_DIRECTIONS[s].xyz);
+    \\            float phase = 0.8775 / pow(1.1225 - 0.7 * facing, 1.5);
+    \\            light = light + c * (phase * fogSunShadow(s, q, reach));
+    \\        }
+    \\    }
+    \\    return light;
+    \\}
+    \\
+;
+
+/// For a shader with no shadows - a billboard's, the backdrop's: fog that
+/// scatters is lit by nothing there. Before `shader_part`.
+pub const unlit_part =
+    \\vec3 fogSunlight(vec3 q, vec3 dir, float reach) {
+    \\    return vec3(0.0);
+    \\}
+    \\
+;
+
 /// The shader's part: the block, and what fogs a colour seen at a point.
-/// Uses `CAMERA_POSITION` and `CAMERA_FORWARD` of the `Frame` block.
+/// Uses `CAMERA_POSITION` and `CAMERA_FORWARD` of the `Frame` block, and
+/// `fogSunlight` - `sunlit_part` or `unlit_part` - given before it.
 pub const shader_part =
     \\uniform FogVolumes : 7 {
     \\    vec4 FOG_VOLUMES[48];
@@ -74,7 +150,10 @@ pub const shader_part =
     \\    return clamp(inside / max(knobs.x, 0.0001), 0.0, 1.0);
     \\}
     \\
-    \\// A colour seen at `p`, behind the fog volumes on the way to it.
+    \\// A colour seen at `p`, behind the fog volumes on the way to it: each
+    \\// walked from where the way enters it to where it leaves, a step's fog
+    \\// hiding what is behind it and giving off its colour - and, in one that
+    \\// scatters, the suns' light that reaches the step.
     \\vec3 fogVolumes(vec3 color, vec3 p) {
     \\    vec3 eye = CAMERA_POSITION.xyz;
     \\    if (CAMERA_FORWARD.w > 0.5) {
@@ -102,18 +181,34 @@ pub const shader_part =
     \\            float enter = max(max(lo.x, max(lo.y, lo.z)), 0.0);
     \\            float leave = min(min(hi.x, min(hi.y, hi.z)), 1.0);
     \\            if (leave > enter) {
-    \\                float sum = 0.0;
-    \\                for (int i = 0; i < 8; i = i + 1) {
-    \\                    float t = enter + (leave - enter) * (float(i) + 0.5) / 8.0;
-    \\                    float thick = fogShape(a + d * t, knobs);
-    \\                    if (knobs.z > 0.0) {
-    \\                        vec3 w = (eye + (p - eye) * t) * knobs.y + drift.xyz;
-    \\                        thick = thick * mix(1.0, fogNoise(w) * 2.0, knobs.z);
+    \\                float scatter = drift.w;
+    \\                // Lit fog a step every half a metre or so, so the light
+    \\                // changes little from one to the next.
+    \\                float span = (leave - enter) * far;
+    \\                float steps = scatter > 0.0 ? clamp(ceil(span / 0.5), 8.0, 64.0) : 8.0;
+    \\                float seg = span / steps;
+    \\                vec3 dir = normalize(p - eye);
+    \\                float through = 1.0;
+    \\                vec3 given = vec3(0.0);
+    \\                [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
+    \\                    if (float(i) < steps) {
+    \\                        float t = enter + (leave - enter) * (float(i) + 0.5) / steps;
+    \\                        vec3 at = eye + (p - eye) * t;
+    \\                        float thick = fogShape(a + d * t, knobs);
+    \\                        if (knobs.z > 0.0) {
+    \\                            vec3 w = at * knobs.y + drift.xyz;
+    \\                            thick = thick * mix(1.0, fogNoise(w) * 2.0, knobs.z);
+    \\                        }
+    \\                        float kept = exp(-thick * tint.w * seg);
+    \\                        vec3 shine = tint.rgb;
+    \\                        if (scatter > 0.0 && thick > 0.0) {
+    \\                            shine = shine + fogSunlight(at, dir, seg * 0.6) * scatter;
+    \\                        }
+    \\                        given = given + shine * (through * (1.0 - kept));
+    \\                        through = through * kept;
     \\                    }
-    \\                    sum = sum + thick;
     \\                }
-    \\                float hidden = sum / 8.0 * (leave - enter) * far * tint.w;
-    \\                result = mix(tint.rgb, result, exp(-hidden));
+    \\                result = result * through + given;
     \\            }
     \\        }
     \\    }
@@ -180,7 +275,7 @@ pub fn rowsOf(fog: FogVolume, model: math.Mat4, seconds: f32) ?[rows][4]f32 {
         inverse.row(2).array(),
         .{ color[0], color[1], color[2], @max(fog.density, 0) },
         .{ std.math.clamp(fog.edge_fade, 0, 1), scale, strength, if (fog.shape == .ellipsoid) 1 else 0 },
-        .{ drift.x, drift.y, drift.z, 0 },
+        .{ drift.x, drift.y, drift.z, @max(fog.scattering, 0) },
     };
 }
 
@@ -207,4 +302,8 @@ test "a volume's rows take the world into its box, from minus one to one" {
     try testing.expectApproxEqAbs(@as(f32, -1.5), volume[5][0], 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 0.5), volume[4][1], 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 0.5), volume[4][2], 1e-5);
+    try testing.expectEqual(@as(f32, 0), volume[5][3]);
+    var lit = fog;
+    lit.scattering = 0.6;
+    try testing.expectEqual(@as(f32, 0.6), rowsOf(lit, model, 3).?[5][3]);
 }
