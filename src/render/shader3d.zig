@@ -531,11 +531,26 @@ const engine_head =
     \\    }
     \\    float straight = clamp(dot(side, l), 0.0, 1.0);
     \\    float aslant = sqrt(1.0 - straight * straight);
-    \\    vec4 at = m * vec4(p + side * (how.y * texel * aslant) + l * (how.x * texel + SHADOW_REACH), 1.0);
+    \\    vec3 from = p + side * (how.y * texel * aslant) + l * (how.x * texel + SHADOW_REACH);
+    \\    vec4 at = m * vec4(from, 1.0);
     \\    vec3 here = at.xyz / at.w;
-    \\    // How the surface's depth changes across the picture, for a sun's
-    \\    // view: its plane through the point, as the view's matrix sees it.
+    \\    // How the surface's depth changes across the picture: its plane through
+    \\    // the point, as the view's matrix sees it - for a sun's view worked out
+    \\    // from the matrix, for a lamp's from two short steps along the surface
+    \\    // seen through it, as a perspective keeps a plane a plane.
     \\    vec2 lean = vec2(0.0);
+    \\    if (info.w > 0.5) {
+    \\        vec3 t1 = normalize(cross(side, abs(side.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    \\        vec3 t2 = cross(side, t1);
+    \\        vec4 s1 = m * vec4(from + t1 * (texel * 4.0), 1.0);
+    \\        vec4 s2 = m * vec4(from + t2 * (texel * 4.0), 1.0);
+    \\        vec3 d1 = s1.xyz / s1.w - here;
+    \\        vec3 d2 = s2.xyz / s2.w - here;
+    \\        float det = d1.x * d2.y - d2.x * d1.y;
+    \\        if (abs(det) > 0.0000000001) {
+    \\            lean = vec2(d1.z * d2.y - d2.z * d1.y, d2.z * d1.x - d1.z * d2.x) / det;
+    \\        }
+    \\    }
     \\    if (info.w < 0.5) {
     \\        vec4 c0 = m * vec4(1.0, 0.0, 0.0, 0.0);
     \\        vec4 c1 = m * vec4(0.0, 1.0, 0.0, 0.0);
@@ -586,8 +601,33 @@ const engine_head =
     \\        float spread = how.w * max(receiver - caster, 0.0) / mix(1.0, caster, info.w);
     \\        radius = min(radius + spread / texel, 32.0);
     \\    }
+    \\    // Sharp: as crisp as the shadow's texels, through a cubic B-spline over
+    \\    // the four by four round the point - four readings, each through its
+    \\    // four texels, placed and weighted as Sigg and Hadwiger's (GPU Gems 2,
+    \\    // 20) - so however large a texel is on the screen its edge is a
+    \\    // smooth line, with no steps and no squares.
     \\    if (taps <= 1 || radius <= 0.0) {
-    \\        return sample_compare(SHADOW_MAP, clamp(here.xy, rect.xy, rect.zw), here.z);
+    \\        vec2 st = here.xy / one - vec2(0.5);
+    \\        vec2 f = fract(st);
+    \\        vec2 base = st - f;
+    \\        vec2 g = vec2(1.0) - f;
+    \\        vec2 w0 = g * g * g / 6.0;
+    \\        vec2 w1 = (f * f * (f * 3.0 - vec2(6.0)) + vec2(4.0)) / 6.0;
+    \\        vec2 w3 = f * f * f / 6.0;
+    \\        vec2 w2 = vec2(1.0) - w0 - w1 - w3;
+    \\        vec2 s0 = w0 + w1;
+    \\        vec2 s1 = w2 + w3;
+    \\        vec2 lo = (base + vec2(-0.5) + w1 / s0) * one;
+    \\        vec2 hi = (base + vec2(1.5) + w3 / s1) * one;
+    \\        vec2 a = vec2(lo.x, lo.y);
+    \\        vec2 b = vec2(hi.x, lo.y);
+    \\        vec2 c = vec2(lo.x, hi.y);
+    \\        vec2 d = vec2(hi.x, hi.y);
+    \\        float ra = sample_compare(SHADOW_MAP, clamp(a, rect.xy, rect.zw), here.z + dot(lean, a - here.xy));
+    \\        float rb = sample_compare(SHADOW_MAP, clamp(b, rect.xy, rect.zw), here.z + dot(lean, b - here.xy));
+    \\        float rc = sample_compare(SHADOW_MAP, clamp(c, rect.xy, rect.zw), here.z + dot(lean, c - here.xy));
+    \\        float rd = sample_compare(SHADOW_MAP, clamp(d, rect.xy, rect.zw), here.z + dot(lean, d - here.xy));
+    \\        return s0.y * (s0.x * ra + s1.x * rb) + s1.y * (s0.x * rc + s1.x * rd);
     \\    }
     \\    // As many readings as the edge is wide - each through its four texels -
     \\    // so however far it spreads it shows no bands. Turned at each pixel

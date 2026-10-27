@@ -65,7 +65,9 @@ pub const Filter = enum {
     /// Read from the moments' picture: see `shadow_moments.zig`.
     moments,
 
-    /// How many times the atlas is read for one shadow.
+    /// How many times the atlas is read for one shadow: hard's one says
+    /// the sharp reading - a cubic B-spline over four readings, as crisp as
+    /// the texels and smooth however large they are on the screen.
     pub fn taps(self: Filter) u32 {
         return switch (self) {
             .hard => 1,

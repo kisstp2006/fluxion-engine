@@ -243,13 +243,13 @@ pub const Rendering = struct {
     /// a part of a pixel aside and added to the last ones along how each
     /// pixel moved, smoothest - edges, and the grain of soft shadows and
     /// fog - at a little softness of its own. See `render/smoothing.zig`.
-    screen_space_aa: ScreenSpaceAa = .disabled,
+    screen_space_aa: ScreenSpaceAa = .taa,
     /// How large the one picture every 3D shadow is drawn into is, a side:
     /// larger is sharper, and more memory.
     shadow_atlas_size: ShadowAtlasSize = .x4096,
-    /// How a shadow's edge is smoothed: hard reads the shadow once, soft
-    /// more times for a smoother edge.
-    shadow_filter: ShadowFilter = .soft_medium,
+    /// How a shadow's edge is smoothed: hard as crisp as the shadow's
+    /// texels, with no stairs; soft more readings for a softer edge.
+    shadow_filter: ShadowFilter = .soft_high,
     /// How many texels across a reflection probe's sharpest picture is, and
     /// each face it is captured from: sharper mirrors for more memory and a
     /// dearer capture. See `render/reflection_probes.zig`.
@@ -486,7 +486,7 @@ pub const Rendering = struct {
         .msaa_3d = .{ attr.Label{ .text = "MSAA 3D" }, attr.Doc{ .text = "How many samples a pixel the 3D layer is drawn with: smoother edges for more work. Where the device has fewer, the most it has." } },
         .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "An edge smoother over the 3D picture. FXAA runs over the finished picture: cheaper than more samples, and softer. TAA draws each frame a part of a pixel aside and adds it to the last ones along how each pixel moved: the smoothest edges, soft shadows and fog, at a little softness. Where TAA cannot be drawn - an orthographic camera - FXAA." } },
         .shadow_atlas_size = .{attr.Doc{ .text = "How large the one picture every 3D shadow is drawn into is, a side: larger is sharper, and more memory." }},
-        .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard reads the shadow once, soft more times for a smoother edge. Moments keeps a blurred picture of the shadows beside the atlas - a third more memory than the atlas itself, 85 MiB at 4096 - and reads an edge of any width in a few readings. It suits lights of a modest size; a very large light's wide edges over layered rooms come out a little darker and narrower than the soft filters' with temporal antialiasing." }},
+        .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard is as crisp as the shadow's texels, its stairs smoothed into a line - for a lamp at night; soft reads more for a softer edge, high the softest and the default. Moments keeps a blurred picture of the shadows beside the atlas - a third more memory than the atlas itself, 85 MiB at 4096 - and reads an edge of any width in a few readings. It suits lights of a modest size; a very large light's wide edges over layered rooms come out a little darker and narrower than the soft filters' with temporal antialiasing." }},
         .reflection_probe_size = .{attr.Doc{ .text = "How many texels across a reflection probe's sharpest picture is, and each face it is captured from: sharper mirrors for more memory and a dearer capture. Every probe is captured again when it changes." }},
         .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "How many pixels a dense mesh's coarser level may differ from the whole before the finer one is drawn; nought draws every mesh whole." } },
         .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower." } },
@@ -1128,6 +1128,15 @@ test "a renderer's backends, best first, on each system" {
     try testing.expectEqual(@as(usize, 0), Renderer.modern.backends(.macos).len);
     try testing.expectEqual(@as(usize, 0), Renderer.modern.backends(.emscripten).len);
     try testing.expect(Renderer.modern.experimental() and !Renderer.compatibility.experimental());
+}
+
+test "a project draws its shadows and edges at their smoothest unless it says otherwise; a phone or a browser lighter" {
+    const desk: Rendering = .{};
+    try testing.expectEqual(Rendering.ScreenSpaceAa.taa, desk.screen_space_aa);
+    try testing.expectEqual(Rendering.ShadowFilter.soft_high, desk.shadow_filter);
+    const phone = desk.forPhone(true);
+    try testing.expectEqual(Rendering.ScreenSpaceAa.disabled, phone.screen_space_aa);
+    try testing.expectEqual(Rendering.ShadowFilter.soft_low, phone.shadow_filter);
 }
 
 test "on a phone or in a browser the mobile settings take the place of their own, where they are enabled" {

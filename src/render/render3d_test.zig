@@ -452,6 +452,8 @@ test "the first visible environment is the one drawn with" {
 test "screen effects draw the geometry pass first, and the screen's occlusion only for the world" {
     const app = try headless();
     defer app.destroy();
+    // Temporal antialiasing - the default - draws it for itself.
+    app.setScreenSpaceAa(.disabled);
     _ = try looking(app);
     _ = try boxAt(app, 0, 0, 0);
     _ = try app.step();
@@ -1253,6 +1255,8 @@ test "a frame the graphics device refuses is said and passed over, and the progr
 test "with motion asked for, the motion pass draws what moved since last frame and not what stood still, and every pixel's move is made" {
     const app = try headless();
     defer app.destroy();
+    // Asked for by the debug view alone, not by temporal antialiasing.
+    app.setScreenSpaceAa(.disabled);
     const eye = try looking(app);
     _ = try boxAt(app, -1, 0, 0);
     const mover = try boxAt(app, 1, 0, 0);
@@ -1361,6 +1365,7 @@ test "with moment shadow maps asked for, the shadows are read from a picture of 
 test "temporal antialiasing is not drawn through an orthographic camera, nor without the project asking" {
     const app = try headless();
     defer app.destroy();
+    app.setScreenSpaceAa(.disabled);
     var eye: Transform3D = .at(0, 0, 5);
     eye.lookAt(.zero, .unit_y);
     _ = try app.world.spawnWith(.{ eye, Camera3D{ .projection = .orthogonal } });
