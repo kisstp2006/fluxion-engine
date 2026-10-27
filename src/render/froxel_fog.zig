@@ -202,9 +202,12 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\        }
     \\    }
     \\    vec4 now = vec4(given, medium.a);
-    \\    // Last frame's, where this cell was then.
+    \\    // Last frame's, where this cell's middle was then - not where it was
+    \\    // worked out this frame: what the cell holds is the whole of it, and
+    \\    // taken back from its middle a still cell reads itself.
     \\    if (LAMPS.y > 0.5) {
-    \\        vec4 then = PREVIOUS_VIEW_PROJECTION * vec4(at, 1.0);
+    \\        vec3 middle = CAMERA_POSITION.xyz + froxelWay(UV) * (DEPTHS.x * exp((GRID.w + 0.5) / GRID.z * DEPTHS.z));
+    \\        vec4 then = PREVIOUS_VIEW_PROJECTION * vec4(middle, 1.0);
     \\        if (then.w > 0.0001) {
     \\            vec2 ndc = then.xy / then.w;
     \\            vec3 back = vec3(ndc.x * 0.5 + 0.5, ndc.y * 0.5 * RIGHT.w + 0.5, log(max(then.w / DEPTHS.x, 0.000001)) / DEPTHS.z);

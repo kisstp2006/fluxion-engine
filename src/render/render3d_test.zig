@@ -1420,6 +1420,41 @@ test "with moment shadow maps asked for, the shadows are read from a picture of 
     try testing.expectEqual(@as(f32, 0), r.plan.block.atlas[3]);
 }
 
+test "with temporal antialiasing the screen's effects and the sky gather over frames, each in its view's own pictures; without it, none does" {
+    const app = try headless();
+    defer app.destroy();
+    const post3d = @import("post3d.zig");
+    const sky = @import("sky.zig");
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    var sun: Transform3D = .at(0, 10, 0);
+    sun.lookAt(.init(1, 0, 0.5), .unit_y);
+    _ = try app.world.spawnWith(.{ sun, DirectionalLight3D{ .shadow = true } });
+    _ = try app.world.spawnWith(.{Environment{ .ssao = true, .god_rays = true, .sun_shafts = true }});
+    _ = try app.world.spawnWith(.{components.Sky3D{}});
+    const kept = &app.smoothing.histories.kept;
+    const Slot = struct {
+        fn has(map: anytype, slot: u32) bool {
+            for (map.keys()) |key| if (key.slot == slot) return true;
+            return false;
+        }
+    };
+
+    app.setScreenSpaceAa(.disabled);
+    _ = try app.step();
+    for ([_]u32{ post3d.occlusion_history, post3d.air_history }) |slot| try testing.expect(!Slot.has(kept, slot));
+    // The sky's picture is its view's either way.
+    try testing.expect(Slot.has(kept, sky.history_slot));
+
+    app.setScreenSpaceAa(.taa);
+    _ = try app.step();
+    _ = try app.step();
+    try testing.expect(app.renderer3d.taa and app.renderer3d.screen_ao != null);
+    for ([_]u32{ post3d.occlusion_history, post3d.air_history, sky.history_slot }) |slot| try testing.expect(Slot.has(kept, slot));
+    // The frame's number moves the effects' noise on.
+    try testing.expectEqual(@as(f32, 1), app.renderer3d.post.?.camera.frame[0]);
+}
+
 test "temporal antialiasing is not drawn through an orthographic camera, nor without the project asking" {
     const app = try headless();
     defer app.destroy();

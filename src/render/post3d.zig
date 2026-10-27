@@ -52,6 +52,7 @@ const math = @import("fluxion_math");
 const rhi = @import("fluxion_rhi");
 const shader = @import("fluxion_shader");
 const smooth_parts = @import("fluxion_smooth").parts;
+const smooth_rhi = @import("fluxion_smooth_rhi");
 
 const material = @import("material.zig");
 const shader3d = @import("shader3d.zig");
@@ -87,6 +88,9 @@ const Post = extern struct {
     /// one, and in pixels.
     previous_view_projection: math.Mat4 = .identity,
     jitter: [4]f32 = @splat(0),
+    /// One in `x` where the frame is gathered over frames, and the frame's
+    /// number in `y`: what moves the effects' noise on.
+    frame: [4]f32 = @splat(0),
 };
 
 /// What the passes reading the geometry are told of the camera, and of the
@@ -118,7 +122,24 @@ pub const Camera = struct {
     /// pixels in `z` and `w`.
     previous_view_projection: math.Mat4 = .identity,
     jitter: [4]f32 = @splat(0),
+    /// One in `x` where the frame is gathered over frames, and the frame's
+    /// number in `y`.
+    frame: [4]f32 = @splat(0),
 };
+
+/// Where the effects' pictures gather over frames: each view's kept among
+/// what it gathers, `blend` of a still pixel this frame's. See
+/// `Post3D.occlusionOf` and `Post3D.finish`.
+pub const Gathering = struct {
+    histories: *smooth_rhi.Histories,
+    view: u64,
+    blend: f32,
+};
+
+/// Which of a view's kept pictures each effect gathers into.
+pub const occlusion_history = 3;
+pub const air_history = 4;
+pub const sun_history = 5;
 
 /// How much the tone pass sharpens a picture temporal antialiasing
 /// gathered, beyond the environment's own: what the gathering softens.
@@ -153,10 +174,23 @@ const vertex_part =
     \\    vec4 UP;
     \\    mat4 PREVIOUS_VIEW_PROJECTION;
     \\    vec4 JITTER;
+    \\    vec4 FRAME;
     \\}
     \\vertex {
     \\    UV = vec2(CORNER.x * 0.5 + 0.5, CORNER.y * 0.5 * TEXEL.z + 0.5);
     \\    position = vec4(CORNER, 0.0, 1.0);
+    \\}
+    \\
+++ smooth_parts.noise ++
+    \\// A number from nought to one at `pixel`, each pixel unlike its
+    \\// neighbours - interleaved gradient noise - and, where the frame is
+    \\// gathered over frames, moved on each frame, `salt` telling one use from
+    \\// another.
+    \\float postNoise(vec2 pixel, float salt) {
+    \\    if (FRAME.x < 0.5) {
+    \\        return smoothIgn(pixel, 0.0);
+    \\    }
+    \\    return smoothIgn(pixel + vec2(salt * 37.0, salt * 17.0), FRAME.y);
     \\}
     \\
 ;
@@ -277,7 +311,7 @@ const occlusion_source = vertex_part ++
     \\        vec3 t = normalize(cross(n, side));
     \\        vec3 b = cross(n, t);
     \\        vec2 pixel = floor(UV / TEXEL.xy);
-    \\        float turn = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    \\        float turn = postNoise(pixel, 0.0) * 6.2831853;
     \\        float radius = KNOBS.x;
     \\        float hidden = 0.0;
     \\        for (int i = 0; i < 12; i = i + 1) {
@@ -403,6 +437,20 @@ const resolve_source = vertex_part ++
     \\}
 ;
 
+/// An effect's picture gathered over frames: `CURRENT`, this frame's, added
+/// to `HISTORY` along `MOTION`, `KNOBS.x` of a still pixel this frame's.
+/// See `Gathering`.
+const gather_source = vertex_part ++
+    \\texture2d CURRENT : 0;
+    \\texture2d HISTORY : 1;
+    \\texture2d MOTION : 2;
+    \\
+++ smooth_parts.reproject ++ smooth_parts.clip ++ smooth_parts.gather("gathered", "CURRENT", "HISTORY", "MOTION") ++
+    \\fragment {
+    \\    target = gathered(UV, vec2(1.0) / TEXEL.xy, KNOBS.x);
+    \\}
+;
+
 /// The light, with what smooth surfaces reflect of the screen added:
 /// `KNOBS.x` how far a reflection is looked for, `KNOBS.y` how strong.
 const reflect_source = vertex_part ++
@@ -421,9 +469,14 @@ const reflect_source = vertex_part ++
     \\        vec3 r = reflect(v, n);
     \\        vec3 from = p + n * (0.01 + g.z * 0.002);
     \\        float reach = KNOBS.x;
-    \\        float t = 0.1;
-    \\        float before = 0.0;
     \\        float stride = reach / 60.0;
+    \\        // Gathered over frames, each pixel's first step a little further
+    \\        // along each frame: the steps' bands gathered into a smooth fade.
+    \\        float t = 0.1;
+    \\        if (FRAME.x > 0.5) {
+    \\            t = t + stride * postNoise(floor(UV / TEXEL.xy), 3.0);
+    \\        }
+    \\        float before = 0.0;
     \\        float found = 0.0;
     \\        vec2 hit = UV;
     \\        for (int i = 0; i < 40; i = i + 1) {
@@ -518,7 +571,7 @@ const shafts_source = vertex_part ++
     \\        // Each pixel starts a little further along than its neighbours,
     \\        // so the steps blur into grain, not into bands and blotches.
     \\        vec2 pixel = floor(UV / TEXEL.xy * 0.5);
-    \\        float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    \\        float jitter = postNoise(pixel, 1.0);
     \\        vec2 at = UV + delta * jitter;
     \\        float decay = 1.0;
     \\        vec3 rays = vec3(0.0);
@@ -615,7 +668,7 @@ const rays_source = vertex_part ++
     \\    }
     \\    vec3 way = placeAt(UV, 1.0) - EYE.xyz;
     \\    vec2 pixel = floor(UV / TEXEL.xy);
-    \\    float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    \\    float jitter = postNoise(pixel, 2.0);
     \\    float lit = 0.0;
     \\    for (int i = 0; i < 24; i = i + 1) {
     \\        float f = (float(i) + jitter) / 24.0;
@@ -956,6 +1009,10 @@ pub const Post3D = struct {
     motion_stage: Stage = .{},
     /// Temporal antialiasing: see `Taa`.
     resolve: Stage = .{},
+    /// An effect's picture gathered over frames - the occlusion's bytes, and
+    /// light: see `Gathering`.
+    gather_bytes: Stage = .{},
+    gather_light: Stage = .{},
     reflect: Stage = .{},
     shafts: Stage = .{},
     rays: Stage = .{},
@@ -1007,6 +1064,8 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
         try self.compile(gpa, &self.motion_stage, motion_source, if (half.render_target and half.sampled) .rgba16_float else .rgba8_unorm, false, "3D motion");
         try self.compile(gpa, &self.resolve, resolve_source, light_format, false, "3D temporal antialiasing");
+        try self.compile(gpa, &self.gather_bytes, gather_source, .rgba8_unorm, false, "3D occlusion, gathered");
+        try self.compile(gpa, &self.gather_light, gather_source, light_format, false, "3D light, gathered");
         return self;
     }
 
@@ -1016,7 +1075,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1138,7 +1197,7 @@ pub const Post3D = struct {
     /// says, and gathered over frames with `taa` where the targets hold the
     /// geometry and the motion. Over what `into` holds by the light's alpha
     /// with `over`, or in place of it.
-    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool, taa: ?Taa) !void {
+    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool, taa: ?Taa, gathering: ?Gathering) !void {
         const device = self.device;
         self.passes.clearRetainingCapacity();
         const flip = material.screenFlip(device);
@@ -1199,7 +1258,8 @@ pub const Post3D = struct {
                     .grade = .{ c.sun_toward.x, c.sun_toward.y, c.sun_toward.z, 0 },
                 });
                 self.passes.items[self.passes.items.len - 1].second = c.shadows.?;
-                try self.queueReading(gpa, self.rays_blur.pipeline, .{ .texture = targets.rays[1].? }, size[0], size[1], .dont_care, &.{ targets.rays[0].?, geometry }, 0b10, .{
+                const air_now = try self.gatherInto(gpa, targets, gathering, .{ .slot = air_history, .current = targets.rays[0].?, .size = size, .format = self.light_format });
+                try self.queueReading(gpa, self.rays_blur.pipeline, .{ .texture = targets.rays[1].? }, size[0], size[1], .dont_care, &.{ air_now, geometry }, 0b10, .{
                     .texel = half_texel,
                     .knobs = @splat(0),
                 });
@@ -1210,7 +1270,7 @@ pub const Post3D = struct {
                 .knobs = .{ c.sun_uv[0], c.sun_uv[1], if (look.sun_shafts) look.sun_shafts_intensity * c.sun_seen else 0, if (look.lens_flare) look.lens_flare_intensity * c.sun_seen else 0 },
                 .more = .{ c.sun_light[0], c.sun_light[1], c.sun_light[2], 0 },
             });
-            shafts = targets.shafts.?;
+            shafts = try self.gatherInto(gpa, targets, gathering, .{ .slot = sun_history, .current = targets.shafts.?, .size = size, .format = self.light_format });
         };
 
         // Toned into the picture - or into a picture of its own first,
@@ -1329,7 +1389,7 @@ pub const Post3D = struct {
     /// How much light from everywhere reaches each pixel, from the geometry
     /// drawn into `targets`, at half the size and smoothed: what the 3D
     /// surfaces read as the screen's occlusion. Run at once.
-    pub fn occlusionOf(self: *Post3D, gpa: Allocator, targets: *Targets, look: Look) !rhi.Texture {
+    pub fn occlusionOf(self: *Post3D, gpa: Allocator, targets: *Targets, look: Look, gathering: ?Gathering) !rhi.Texture {
         const device = self.device;
         const flip = material.screenFlip(device);
         const size = targets.half();
@@ -1347,12 +1407,38 @@ pub const Post3D = struct {
             .texel = .{ 1 / @as(f32, @floatFromInt(size[0])), 1 / @as(f32, @floatFromInt(size[1])), flip, 0 },
             .knobs = .{ look.ssao_radius, look.ssao_intensity, 0, 0 },
         });
-        try self.queueReading(gpa, self.occlusion_blur.pipeline, .{ .texture = targets.occlusion[1].? }, size[0], size[1], .dont_care, &.{ targets.occlusion[0].?, geometry }, 0b10, .{
+        // Gathered over frames, where the frame is, before it is smoothed.
+        const raw = try self.gatherInto(gpa, targets, gathering, .{ .slot = occlusion_history, .current = targets.occlusion[0].?, .size = size, .format = .rgba8_unorm });
+        try self.queueReading(gpa, self.occlusion_blur.pipeline, .{ .texture = targets.occlusion[1].? }, size[0], size[1], .dont_care, &.{ raw, geometry }, 0b10, .{
             .texel = .{ 1 / @as(f32, @floatFromInt(size[0])), 1 / @as(f32, @floatFromInt(size[1])), flip, 0 },
             .knobs = @splat(0),
         });
         try self.run(gpa);
         return targets.occlusion[1].?;
+    }
+
+    /// What `gatherInto` gathers: an effect's picture this frame, `size`
+    /// texels across, of `format`, into its view's pictures at `slot`.
+    const Gathered = struct {
+        slot: u32,
+        current: rhi.Texture,
+        size: [2]u32,
+        format: rhi.Format,
+    };
+
+    /// `what` gathered over frames where `gathering` says and the targets
+    /// hold the screen's motion - a pass queued into the view's picture, which
+    /// is handed back - or `what.current` as it is.
+    fn gatherInto(self: *Post3D, gpa: Allocator, targets: *Targets, gathering: ?Gathering, what: Gathered) !rhi.Texture {
+        const held = gathering orelse return what.current;
+        const motion = targets.motion orelse return what.current;
+        const pair = try held.histories.pair(gpa, self.device, .{ .view = held.view, .slot = what.slot }, what.size[0], what.size[1], what.format);
+        const stage = if (what.format == .rgba8_unorm) self.gather_bytes else self.gather_light;
+        try self.queueReading(gpa, stage.pipeline, .{ .texture = pair.next }, what.size[0], what.size[1], .dont_care, &.{ what.current, pair.previous, motion }, 0, .{
+            .texel = .{ 1 / @as(f32, @floatFromInt(what.size[0])), 1 / @as(f32, @floatFromInt(what.size[1])), material.screenFlip(self.device), 0 },
+            .knobs = .{ if (pair.fresh) 1 else std.math.clamp(held.blend, 0, 1), 0, 0, 0 },
+        });
+        return pair.next;
     }
 
     /// The glow, and what its levels add up to: what it is divided by.
@@ -1453,6 +1539,7 @@ pub const Post3D = struct {
         knobs.up = .{ c.up.x, c.up.y, c.up.z, 0 };
         knobs.previous_view_projection = c.previous_view_projection;
         knobs.jitter = c.jitter;
+        knobs.frame = c.frame;
         var held: Pass = .{ .pipeline = pipeline, .into = into, .width = width, .height = height, .load = load, .sources = undefined, .source_count = @intCast(sources.len), .nearest = nearest, .knobs = knobs };
         @memcpy(held.sources[0..sources.len], sources);
         try self.passes.append(gpa, held);

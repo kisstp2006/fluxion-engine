@@ -40,6 +40,7 @@ const Allocator = std.mem.Allocator;
 const math = @import("fluxion_math");
 const rhi = @import("fluxion_rhi");
 const shader = @import("fluxion_shader");
+const smooth_rhi = @import("fluxion_smooth_rhi");
 
 const Color = @import("../math/color.zig").Color;
 const Sky3D = @import("render3d_components.zig").Sky3D;
@@ -143,6 +144,11 @@ const sky_head =
     \\    vec4 SKY_NIGHT;
     \\    // The sun's disc as it is seen: its light through the air to the eye.
     \\    vec4 SKY_DISC;
+    \\    // Last frame's view and projection, and in `SKY_GATHER` one where the
+    \\    // picture is gathered over frames, the frame's number, and how much of
+    \\    // a pixel this frame makes.
+    \\    mat4 SKY_PREVIOUS;
+    \\    vec4 SKY_GATHER;
     \\}
     \\
     \\vertex {
@@ -163,6 +169,7 @@ const sky_head =
 /// The sky and its clouds, into the smaller picture.
 const picture_source = sky_head ++
     \\texture2d SKY_NOISE : 0;
+    \\texture2d SKY_HISTORY : 1;
     \\
 ++ cloud_part ++
     \\
@@ -338,11 +345,28 @@ const picture_source = sky_head ++
     \\    vec3 d = rayOf(WORLD_POSITION);
     \\    vec3 behind = sky(d);
     \\    // Each pixel starts its steps a little further on than its
-    \\    // neighbours, so no step shows as a band.
+    \\    // neighbours, so no step shows as a band - and, gathered over frames,
+    \\    // further on again each frame.
     \\    vec2 pixel = floor((CLIP.xy / CLIP.w * 0.5 + vec2(0.5)) * SKY_TARGET.xy);
+    \\    if (SKY_GATHER.x > 0.5) {
+    \\        pixel = pixel + vec2(SKY_GATHER.y * 5.588238);
+    \\    }
     \\    float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
     \\    vec4 c = clouds(SKY_EYE.xyz, d, jitter);
-    \\    target = vec4(behind * c.a + c.rgb, c.a);
+    \\    vec4 now = vec4(behind * c.a + c.rgb, c.a);
+    \\    // Last frame's where this way was then: the sky is far enough that
+    \\    // the way alone says.
+    \\    if (SKY_GATHER.x > 0.5) {
+    \\        vec4 then = SKY_PREVIOUS * vec4(SKY_FROM.xyz + d * 1000.0, 1.0);
+    \\        if (then.w > 0.0001) {
+    \\            vec2 ndc = then.xy / then.w;
+    \\            vec2 back = vec2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 * SKY_TARGET.z + 0.5);
+    \\            if (back.x > 0.0 && back.y > 0.0 && back.x < 1.0 && back.y < 1.0) {
+    \\                now = mix(sample_level(SKY_HISTORY, back, 0.0), now, SKY_GATHER.z);
+    \\            }
+    \\        }
+    \\    }
+    \\    target = now;
     \\}
 ;
 
@@ -441,7 +465,15 @@ pub const Block = extern struct {
     moon_color: [4]f32,
     night: [4]f32,
     disc: [4]f32,
+    /// Last frame's view and projection; one in `x` where the picture is
+    /// gathered over frames, the frame's number in `y`, and how much of a
+    /// pixel this frame makes in `z`.
+    previous: math.Mat4 = .identity,
+    gather: [4]f32 = @splat(0),
 };
+
+/// Which of a view's kept pictures is its sky's.
+pub const history_slot = 6;
 
 /// A sky, and the sun it is lit by: toward it, and its light, linear.
 pub const Lit = struct {
@@ -811,8 +843,9 @@ pub const SkyDraw = struct {
     picture_format: rhi.Format = .rgba8_unorm,
     /// By samples a pixel.
     over_pipelines: std.AutoHashMapUnmanaged(u32, rhi.Pipeline) = .empty,
+    /// The picture the frame being drawn worked out: its view's, kept among
+    /// what the view gathers over frames, not this one's.
     picture: ?rhi.Texture = null,
-    picture_size: [2]u32 = .{ 0, 0 },
     /// Whether a picture was worked out for the frame being drawn.
     ready: bool = false,
 
@@ -841,11 +874,12 @@ pub const SkyDraw = struct {
         return .{ .noise = noise, .repeating = repeating, .clamped = clamped, .block = block, .corners = corners };
     }
 
-    /// The sky's picture let go of, made again by the next frame that draws it.
+    /// The sky's picture forgotten: the next frame works one out. Each
+    /// view's is kept, and let go of, with what it gathers.
     pub fn forgetPicture(self: *SkyDraw, device: *rhi.Device) void {
-        if (self.picture) |p| device.destroyTexture(p);
+        _ = device;
         self.picture = null;
-        self.picture_size = .{ 0, 0 };
+        self.ready = false;
     }
 
     pub fn deinit(self: *SkyDraw, gpa: Allocator, device: *rhi.Device) void {
@@ -859,7 +893,6 @@ pub const SkyDraw = struct {
             held.picture.deinit();
             held.over.deinit();
         }
-        if (self.picture) |p| device.destroyTexture(p);
         device.destroyBuffer(self.corners);
         device.destroyBuffer(self.block);
         device.destroySampler(self.clamped);
@@ -886,15 +919,16 @@ pub const SkyDraw = struct {
     /// The sky and its clouds, as `block` says, worked out into the picture
     /// - `size` a side, of `format` - in a pass of its own, before the
     /// frame's. False where it cannot be.
-    pub fn drawPicture(self: *SkyDraw, gpa: Allocator, device: *rhi.Device, list: *rhi.CommandList, view: View3D, block: Block, size: [2]u32, format: rhi.Format) !bool {
+    /// The sky worked out into view `key`'s picture, `size` of `format` -
+    /// kept in `histories` with last frame's, which a block that gathers
+    /// over frames mixes in where the view kept it.
+    pub fn drawPicture(self: *SkyDraw, gpa: Allocator, device: *rhi.Device, list: *rhi.CommandList, view: View3D, given: Block, size: [2]u32, format: rhi.Format, histories: *smooth_rhi.Histories, key: u64) !bool {
         self.ready = false;
         const held = self.compiled(gpa, device) catch return false;
-        if (self.picture == null or self.picture_size[0] != size[0] or self.picture_size[1] != size[1] or self.picture_format != format) {
-            if (self.picture) |p| device.destroyTexture(p);
-            self.picture = null;
-            self.picture = try device.createTexture(.{ .width = size[0], .height = size[1], .format = format, .usage = .{ .sampled = true, .render_target = true }, .label = "sky" });
-            self.picture_size = size;
-        }
+        const pair = try histories.pair(gpa, device, .{ .view = key, .slot = history_slot }, size[0], size[1], format);
+        self.picture = pair.next;
+        var block = given;
+        if (pair.fresh) block.gather[0] = 0;
         if (self.picture_pipeline == null or self.picture_format != format) {
             if (self.picture_pipeline) |p| device.destroyPipeline(p);
             self.picture_pipeline = null;
@@ -912,6 +946,7 @@ pub const SkyDraw = struct {
         try list.setPipeline(self.picture_pipeline.?);
         try list.setUniformBuffer(0, self.block);
         try list.setTexture(0, self.noise, self.repeating);
+        try list.setTexture(1, pair.previous, self.clamped);
         try list.setVertexBuffer(0, self.corners, 0);
         try list.draw(.{ .vertex_count = 4 });
         try list.endPass();

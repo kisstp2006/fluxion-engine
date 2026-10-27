@@ -1276,6 +1276,7 @@ pub const Renderer3D = struct {
         self.geometry_drawn = false;
         if ((look.readsGeometry() or self.wants_motion) and post.drawsGeometry() and view.projection == .perspective) {
             post.camera = self.cameraOf(drawn_view, view_projection);
+            post.camera.frame = self.frame_data.noise;
             const geometry = try post.geometryOf(targets);
             // How far each pixel moved wants every surface's depth, however
             // far.
@@ -1289,7 +1290,7 @@ pub const Renderer3D = struct {
                 self.motion_drawn = true;
             }
             if (look.ssao) {
-                self.screen_ao = try post.occlusionOf(gpa, targets, look);
+                self.screen_ao = try post.occlusionOf(gpa, targets, look, self.gatheringOf(app, view_key));
                 self.frame_data.ao_strength = 1;
                 self.frame_data.ao_light = look.ssao_light_affect;
                 try device.updateBuffer(self.frame, 0, std.mem.asBytes(&self.frame_data));
@@ -1303,8 +1304,13 @@ pub const Renderer3D = struct {
         if (clear != null) if (lit) |held| if (self.sky_draw) |*drawer| {
             const size = sky.pictureSize(held.sky, drawn_width, drawn_height);
             const eye = skyboxes.seenFrom(app, view) orelse view.position;
-            const block = sky.blockOf(held, drawn_view, drawn_projection, eye, app.interface.seconds, size[0], size[1], sky.flipOf(device));
-            self.sky_drawn = try drawer.drawPicture(gpa, device, list, drawn_view, block, size, post.light_format);
+            var block = sky.blockOf(held, drawn_view, drawn_projection, eye, app.interface.seconds, size[0], size[1], sky.flipOf(device));
+            // Gathered over frames with temporal antialiasing: the clouds'
+            // steps start further on each frame, and last frame's sky is
+            // taken back by the way each pixel looks.
+            block.previous = self.previous_view_projection;
+            if (self.taa) block.gather = .{ 1, @floatFromInt(app.smoothing.tracker.frame % 4096), if (self.seen.fresh) 1 else taa_blend, 0 };
+            self.sky_drawn = try drawer.drawPicture(gpa, device, list, drawn_view, block, size, post.light_format, &app.smoothing.histories, view_key);
         };
         var sky_waits = self.sky_drawn;
         const depth_first = rendering.depth_prepass and try self.drawDepthFirst(list, targets.depth, depth_format, samples, drawn_width, drawn_height, shadow_map);
@@ -1423,7 +1429,7 @@ pub const Renderer3D = struct {
             const blend: f32 = if (pair.fresh or self.seen.fresh) 1 else @max(1 / @as(f32, @floatFromInt(self.seen.frames)), taa_blend);
             taa = .{ .previous = pair.previous, .next = pair.next, .blend = blend };
         }
-        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, taa);
+        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, taa, self.gatheringOf(app, view_key));
         // A debug view of one of the frame's pictures, over it: where this
         // frame drew that picture.
         if (self.debug.view.picture()) |picture| {
@@ -1481,6 +1487,14 @@ pub const Renderer3D = struct {
         try bind.vertexBuffer(1, self.instances, @intCast(start * @sizeOf(Instance)));
         try self.bindSkin(bind, first);
         try bind.indexBuffer(first.index_buffer);
+    }
+
+    /// Where the screen's effects gather over frames: with temporal
+    /// antialiasing, which draws the screen's motion, into view `view`'s
+    /// pictures - a tenth of a still pixel this frame's.
+    fn gatheringOf(self: *const Renderer3D, app: *App, view: u64) ?post3d.Gathering {
+        if (!self.taa or self.motion == null) return null;
+        return .{ .histories = &app.smoothing.histories, .view = view, .blend = if (self.seen.fresh) 1 else taa_blend };
     }
 
     /// What a surface reads the shadows' depths from: the atlas as it is,
