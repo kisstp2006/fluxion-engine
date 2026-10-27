@@ -179,9 +179,9 @@ pub const Frame = extern struct {
     /// is taken back through to where it was drawn then. See
     /// `render/smoothing.zig`.
     previous_view_projection: math.Mat4 = .identity,
-    /// Where this frame's picture is moved within its pixels, in `x` and
-    /// `y`, and last frame's in `z` and `w`, on the screen from minus one
-    /// to one: nought, unmoved.
+    /// Where this frame's picture is moved within its pixels, on the screen
+    /// from minus one to one in `x` and `y`, and in pixels in `z` and `w`:
+    /// nought, unmoved. See `Smoothing.jitter`.
     jitter: [4]f32 = @splat(0),
 };
 
@@ -330,7 +330,7 @@ const engine_head =
     \\    float DEBUG_VIEW;
     \\    float INDIRECT;
     \\    // Last frame's view and projection, without its jitter; this frame's
-    \\    // jitter and last frame's, on the screen from minus one to one.
+    \\    // jitter, on the screen from minus one to one, and in pixels.
     \\    mat4 PREVIOUS_VIEW_PROJECTION;
     \\    vec4 JITTER;
     \\}
@@ -918,15 +918,16 @@ const engine_tail =
     \\}
     \\
     \\// How far a point moved on the screen since last frame, from minus one to
-    \\// one, each frame's jitter left out - `now` and `before` where it was
-    \\// drawn this frame and last - and one in `w`: drawn. What the camera's
-    \\// front layers draw moves with the camera: nought.
+    \\// one, the jitter left out - `now` where it was drawn this frame, through
+    \\// the jittered projection, and `before` last frame, through one without
+    \\// - and one in `w`: drawn. What the camera's front layers draw moves
+    \\// with the camera: nought.
     \\vec4 motionOf(vec4 now, vec4 before) {
     \\    if (FRONT_LAYER > 0.5) {
     \\        return vec4(0.0, 0.0, 0.0, 1.0);
     \\    }
     \\    vec2 here = now.xy / max(now.w, 0.000001) - JITTER.xy;
-    \\    vec2 then = before.xy / max(before.w, 0.000001) - JITTER.zw;
+    \\    vec2 then = before.xy / max(before.w, 0.000001);
     \\    return vec4(here - then, 0.0, 1.0);
     \\}
     \\

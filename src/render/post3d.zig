@@ -23,6 +23,12 @@
 //!   off it is followed across the screen until it goes behind what is
 //!   drawn there; what is seen there is added, as much as the surface's
 //!   Fresnel says, fading toward the screen's edges and with distance.
+//! - **Temporal antialiasing**, where the draw asks for it (`Taa`): the
+//!   light, drawn a part of a pixel aside this frame, added to what the
+//!   view gathered up to last frame, taken back along each pixel's motion
+//!   and clipped to its neighbours - fluxion-smooth's `parts.resolve`. What
+//!   comes after reads what it gathered, and the tone pass sharpens it a
+//!   little.
 //! - **The sun's rays**: from each pixel toward the sun on the screen, what
 //!   is brighter than white and nothing stands in front of - the sky, its
 //!   sun - added up and dimming with distance: shafts through what stands
@@ -45,6 +51,7 @@ const Allocator = std.mem.Allocator;
 const math = @import("fluxion_math");
 const rhi = @import("fluxion_rhi");
 const shader = @import("fluxion_shader");
+const smooth_parts = @import("fluxion_smooth").parts;
 
 const material = @import("material.zig");
 const shader3d = @import("shader3d.zig");
@@ -75,8 +82,9 @@ const Post = extern struct {
     forward: [4]f32 = @splat(0),
     right: [4]f32 = @splat(0),
     up: [4]f32 = @splat(0),
-    /// Last frame's view and projection, its jitter left out, and this
-    /// frame's jitter and last frame's: where a point was drawn then.
+    /// Last frame's view and projection, its jitter left out: where a point
+    /// was drawn then. This frame's jitter on the screen from minus one to
+    /// one, and in pixels.
     previous_view_projection: math.Mat4 = .identity,
     jitter: [4]f32 = @splat(0),
 };
@@ -106,9 +114,25 @@ pub const Camera = struct {
     shadows: ?rhi.Buffer = null,
     shadow_depth: ?rhi.Texture = null,
     /// Last frame's view and projection, its jitter left out; this frame's
-    /// jitter and last frame's, on the screen from minus one to one.
+    /// jitter, on the screen from minus one to one in `x` and `y` and in
+    /// pixels in `z` and `w`.
     previous_view_projection: math.Mat4 = .identity,
     jitter: [4]f32 = @splat(0),
+};
+
+/// How much the tone pass sharpens a picture temporal antialiasing
+/// gathered, beyond the environment's own: what the gathering softens.
+const taa_sharpen = 0.2;
+
+/// What a draw asks of temporal antialiasing: see `Post3D.finish`.
+pub const Taa = struct {
+    /// What the view gathered up to last frame, at the targets' size.
+    previous: rhi.Texture,
+    /// What this frame's gathering is drawn into, read by the passes after.
+    next: rhi.Texture,
+    /// How much of a still pixel this frame makes: one where the view
+    /// gathered nothing yet.
+    blend: f32,
 };
 
 /// The three corners of a triangle that covers the whole target.
@@ -337,8 +361,9 @@ const show_source = vertex_part ++
 /// How far each pixel moved on the screen since last frame, in the
 /// picture's own measure: what the motion pass drew, where it drew, and
 /// elsewhere what the camera's move made of what the geometry pass says is
-/// there - the sky as though it were infinitely far. `TEXEL` is the
-/// picture's.
+/// there - the sky as though it were infinitely far. The jitter is taken
+/// off where the pixel is: last frame's view and projection have none.
+/// `TEXEL` is the picture's.
 const motion_source = vertex_part ++
     \\texture2d MOTION_DRAWN : 0;
     \\
@@ -348,17 +373,33 @@ const motion_source = vertex_part ++
     \\    vec2 moved = drawn.xy;
     \\    if (drawn.w < 0.5) {
     \\        vec4 g = sample_level(GEOMETRY, UV, 0.0);
-    \\        vec2 ndc = vec2(UV.x * 2.0 - 1.0, (UV.y - 0.5) * 2.0 * TEXEL.z);
+    \\        vec2 ndc = vec2(UV.x * 2.0 - 1.0, (UV.y - 0.5) * 2.0 * TEXEL.z) - JITTER.xy;
     \\        vec4 before = PREVIOUS_VIEW_PROJECTION * vec4(FORWARD.xyz + RIGHT.xyz * ndc.x + UP.xyz * ndc.y, 0.0);
     \\        if (g.z > 0.0 && g.w < 2.0) {
-    \\            before = PREVIOUS_VIEW_PROJECTION * vec4(placeAt(UV, g.z), 1.0);
+    \\            before = PREVIOUS_VIEW_PROJECTION * vec4(placeAt(vec2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 * TEXEL.z + 0.5), g.z), 1.0);
     \\        }
-    \\        moved = (ndc - JITTER.xy) - (before.xy / max(before.w, 0.000001) - JITTER.zw);
+    \\        moved = ndc - before.xy / max(before.w, 0.000001);
     \\        if (g.w >= 2.0) {
     \\            moved = vec2(0.0);
     \\        }
     \\    }
     \\    target = vec4(moved.x * 0.5, moved.y * 0.5 * TEXEL.z, 0.0, 1.0);
+    \\}
+;
+
+/// Temporal antialiasing: the light, drawn `JITTER` aside, added to
+/// `HISTORY` along `MOTION`, the nearest neighbour found by `GEOMETRY`'s
+/// distance; `KNOBS.x` how much of a still pixel this frame makes. See
+/// `Taa`.
+const resolve_source = vertex_part ++
+    \\texture2d SOURCE : 0;
+    \\texture2d HISTORY : 1;
+    \\texture2d MOTION : 2;
+    \\texture2d GEOMETRY : 3;
+    \\
+++ smooth_parts.reproject ++ smooth_parts.clip ++ smooth_parts.resolve("gathered", "SOURCE", "HISTORY", "MOTION", "GEOMETRY", "z") ++
+    \\fragment {
+    \\    target = gathered(UV, vec2(1.0) / TEXEL.xy, vec2(JITTER.z, JITTER.w * TEXEL.z), KNOBS.x);
     \\}
 ;
 
@@ -713,7 +754,7 @@ const Pass = struct {
     width: u32,
     height: u32,
     load: rhi.LoadOp,
-    sources: [3]rhi.Texture,
+    sources: [4]rhi.Texture,
     source_count: u8,
     /// Which sources are read texel by texel, not blended: the geometry's.
     nearest: u8 = 0,
@@ -913,6 +954,8 @@ pub const Post3D = struct {
     show_stage: Stage = .{},
     /// How far every pixel moved: see `motionOf`.
     motion_stage: Stage = .{},
+    /// Temporal antialiasing: see `Taa`.
+    resolve: Stage = .{},
     reflect: Stage = .{},
     shafts: Stage = .{},
     rays: Stage = .{},
@@ -963,6 +1006,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.rays_blur, rays_blur_source, light_format, false, "3D light in the air, smoothed");
         try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
         try self.compile(gpa, &self.motion_stage, motion_source, if (half.render_target and half.sampled) .rgba16_float else .rgba8_unorm, false, "3D motion");
+        try self.compile(gpa, &self.resolve, resolve_source, light_format, false, "3D temporal antialiasing");
         return self;
     }
 
@@ -972,7 +1016,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1091,9 +1135,10 @@ pub const Post3D = struct {
     /// Turn the light in `targets` into a picture in `into`, `out_width` by
     /// `out_height` - larger or smaller than the targets where the 3D world
     /// is drawn at a scale of its own: glow, tone and smoothing as `look`
-    /// says. Over what `into` holds by the light's alpha with `over`, or in
-    /// place of it.
-    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool) !void {
+    /// says, and gathered over frames with `taa` where the targets hold the
+    /// geometry and the motion. Over what `into` holds by the light's alpha
+    /// with `over`, or in place of it.
+    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool, taa: ?Taa) !void {
         const device = self.device;
         self.passes.clearRetainingCapacity();
         const flip = material.screenFlip(device);
@@ -1115,6 +1160,16 @@ pub const Post3D = struct {
                 .knobs = .{ look.ssr_distance, look.ssr_intensity, 0, 0 },
             });
             source = targets.reflected.?;
+        };
+        // Gathered over frames: what follows reads what was gathered.
+        var gathered = false;
+        if (taa) |held| if (targets.motion) |motion| if (targets.geometry) |geometry| {
+            try self.queueReading(gpa, self.resolve.pipeline, .{ .texture = held.next }, width, height, .dont_care, &.{ source, held.previous, motion, geometry }, 0b1100, .{
+                .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
+                .knobs = .{ std.math.clamp(held.blend, 0, 1), 0, 0, 0 },
+            });
+            source = held.next;
+            gathered = true;
         };
         const glow: Glow = if (look.glow) try self.glowOf(gpa, targets, source, look, flip) else .{ .texture = self.black, .weight = 1 };
         // The sun's light in the air, its rays and its flare, at half the
@@ -1179,7 +1234,7 @@ pub const Post3D = struct {
         try self.queue(gpa, if (over and !smoothing) self.tone.over else self.tone.pipeline, tone_into, tone_width, tone_height, if (over and !smoothing) .load else .dont_care, &.{ source, glow.texture, shafts }, .{
             .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
             .knobs = .{ look.exposure, look.white, curve, if (look.glow) look.glow_intensity / glow.weight else 0 },
-            .more = .{ look.saturation, look.contrast, look.vignette, look.sharpen },
+            .more = .{ look.saturation, look.contrast, look.vignette, look.sharpen + @as(f32, if (gathered) taa_sharpen else 0) },
             .grade = whiteOf(look.temperature),
         });
         if (smoothing) try self.queue(gpa, if (over) self.smooth.over else self.smooth.pipeline, into, out_width, out_height, if (over) .load else .dont_care, &.{targets.toned.?}, .{

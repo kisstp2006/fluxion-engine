@@ -238,8 +238,11 @@ pub const Rendering = struct {
     /// How many samples a pixel the 3D layer is drawn with: smoother edges
     /// for more work. Where the device has fewer, the most it has.
     msaa_3d: Msaa = .disabled,
-    /// An edge smoother run over the finished 3D picture: cheaper than more
-    /// samples, and softer.
+    /// An edge smoother over the 3D picture: `fxaa` over the finished
+    /// picture, cheaper than more samples and softer; `taa` each frame drawn
+    /// a part of a pixel aside and added to the last ones along how each
+    /// pixel moved, smoothest - edges, and the grain of soft shadows and
+    /// fog - at a little softness of its own. See `render/smoothing.zig`.
     screen_space_aa: ScreenSpaceAa = .disabled,
     /// How large the one picture every 3D shadow is drawn into is, a side:
     /// larger is sharper, and more memory.
@@ -376,7 +379,13 @@ pub const Rendering = struct {
         }
     };
 
-    pub const ScreenSpaceAa = enum { disabled, fxaa };
+    pub const ScreenSpaceAa = enum {
+        disabled,
+        fxaa,
+        /// Temporal: where the 3D layer draws no geometry pass - a device
+        /// without half floats, an orthographic camera - `fxaa` instead.
+        taa,
+    };
 
     /// A Compatibility backend, or `auto` for the renderer's best on the
     /// system: Direct3D 11 on Windows, OpenGL elsewhere. OpenGL ES is a
@@ -464,7 +473,7 @@ pub const Rendering = struct {
         .texture_max_size = .{ attr.Range{ .min = 0, .max = 16384, .step = 1 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "The longest side a 3D surface's picture is kept at on the graphics card, halved until it fits: a 2048 picture takes 21 MiB there, a 1024 one 5. Nought keeps each at its own size; sprites and the interface are never made smaller." } },
         .texture_compression = .{attr.Doc{ .text = "Whether a 3D surface's picture is kept on the graphics card as BC's compressed blocks where the card has them - every desktop one: a quarter of the memory, an eighth for one with no alpha, at a little of its finest detail. A picture's or a model's import settings can say otherwise." }},
         .msaa_3d = .{ attr.Label{ .text = "MSAA 3D" }, attr.Doc{ .text = "How many samples a pixel the 3D layer is drawn with: smoother edges for more work. Where the device has fewer, the most it has." } },
-        .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "An edge smoother run over the finished 3D picture: cheaper than more samples, and softer." } },
+        .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "An edge smoother over the 3D picture. FXAA runs over the finished picture: cheaper than more samples, and softer. TAA draws each frame a part of a pixel aside and adds it to the last ones along how each pixel moved: the smoothest edges, soft shadows and fog, at a little softness. Where TAA cannot be drawn - an orthographic camera - FXAA." } },
         .shadow_atlas_size = .{attr.Doc{ .text = "How large the one picture every 3D shadow is drawn into is, a side: larger is sharper, and more memory." }},
         .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard reads the shadow once, soft more times for a smoother edge." }},
         .reflection_probe_size = .{attr.Doc{ .text = "How many texels across a reflection probe's sharpest picture is, and each face it is captured from: sharper mirrors for more memory and a dearer capture. Every probe is captured again when it changes." }},

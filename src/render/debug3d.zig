@@ -135,6 +135,9 @@ pub const Effect = enum(u8) {
     sun_effects,
     /// The light from everywhere: lightmap, probes and the environment's.
     indirect_light,
+    /// Temporal antialiasing, where the project asks for it: each frame as
+    /// it is drawn, unjittered.
+    taa,
 };
 
 /// Which effects are on: all of them, until one is turned off.

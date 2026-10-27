@@ -1288,6 +1288,56 @@ test "with motion asked for, the motion pass draws what moved since last frame a
     try testing.expect(!r.motion_drawn and r.motion == null);
 }
 
+test "with temporal antialiasing asked for, each frame is drawn a different part of a pixel aside, its motion drawn without it, and gathered into the view's pictures" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    app.setScreenSpaceAa(.taa);
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(r.taa and r.geometry_drawn and r.motion_drawn);
+    try testing.expectEqual(@as(usize, 1), app.smoothing.histories.kept.count());
+    const first_jitter = r.jitter;
+    try testing.expect(first_jitter[0] != 0 or first_jitter[1] != 0);
+    // Within a pixel: on the screen, two over the picture's pixels a side.
+    try testing.expect(@abs(first_jitter[2]) <= 0.5 and @abs(first_jitter[3]) <= 0.5);
+    try testing.expectApproxEqAbs(first_jitter[2] * 2 / 64, first_jitter[0], 1e-6);
+    const pair = app.smoothing.histories.kept.values()[0];
+
+    _ = try app.step();
+    // The camera stood still: last frame's view is this frame's, without
+    // the jitter this frame is drawn with - which is another.
+    try testing.expect(!std.meta.eql(first_jitter, r.jitter));
+    try testing.expect(!r.frame_data.view_projection.eql(r.frame_data.previous_view_projection));
+    try testing.expect(app.smoothing.jitter.apply(r.previous_view_projection, app.smoothing.tracker.frame, 64, 64).eql(r.frame_data.view_projection));
+    try testing.expectEqual(r.jitter, r.frame_data.jitter);
+    // Its pictures swapped: last frame's drawn into is read.
+    try testing.expect(app.smoothing.histories.kept.values()[0].next != pair.next);
+
+    // Turned off to look: drawn as it is, unmoved.
+    r.debug.on.remove(.taa);
+    _ = try app.step();
+    try testing.expect(!r.taa and !r.motion_drawn);
+    try testing.expectEqual(@as([4]f32, @splat(0)), r.frame_data.jitter);
+}
+
+test "temporal antialiasing is not drawn through an orthographic camera, nor without the project asking" {
+    const app = try headless();
+    defer app.destroy();
+    var eye: Transform3D = .at(0, 0, 5);
+    eye.lookAt(.zero, .unit_y);
+    _ = try app.world.spawnWith(.{ eye, Camera3D{ .projection = .orthogonal } });
+    _ = try boxAt(app, 0, 0, 0);
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(!r.taa and !r.motion_drawn);
+    app.setScreenSpaceAa(.taa);
+    _ = try app.step();
+    try testing.expect(!r.taa and !r.motion_drawn);
+    try testing.expectEqual(@as(usize, 0), app.smoothing.histories.kept.count());
+}
+
 test "a bent mesh's bones last frame go with it into the motion pass, one frame behind its bones now" {
     const app = try headless();
     defer app.destroy();

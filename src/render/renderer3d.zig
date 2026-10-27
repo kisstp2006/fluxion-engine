@@ -42,7 +42,12 @@
 //!
 //! **Smoothing.** With `Lighting.antialias`, the project's `msaa_3d` -
 //! several samples a pixel, as many as the device has up to it - and its
-//! `screen_space_aa`.
+//! `screen_space_aa`. Its `taa` draws the view through a projection moved
+//! by a part of a pixel each frame (`Smoothing.jitter`) and adds the light
+//! to what the view gathered, taken back along each pixel's motion: see
+//! `post3d.zig` and `render/smoothing.zig`. Last frame's view and
+//! projection are kept without the jitter, and every motion is worked out
+//! without it.
 //!
 //! **Worlds.** A draw sees the world its camera is in: everything under a
 //! `World3D` is one of its own - its meshes, lights, environment and fog -
@@ -142,6 +147,10 @@ fn toLinear(v: f32) f32 {
 const no_params = std.math.maxInt(u32);
 /// What an item that no skeleton bends has for its skin.
 const no_skin = std.math.maxInt(u32);
+
+/// How much of a still pixel temporal antialiasing takes from this frame,
+/// once the view has gathered a few: the rest is what it gathered.
+const taa_blend = 0.1;
 
 /// An entity's place this frame and last, by the frame `App.smoothing`
 /// counts: what the motion pass takes a vertex back through.
@@ -600,11 +609,18 @@ pub const Renderer3D = struct {
     motion_staging: std.ArrayList(Instance) = .empty,
     motion_instances: ?rhi.Buffer = null,
     motion_capacity: u32 = 0,
-    /// Whether this draw draws how far each pixel moved: for the motion
-    /// vectors' debug view.
+    /// Whether this draw draws how far each pixel moved: for temporal
+    /// antialiasing, and the motion vectors' debug view.
     wants_motion: bool = false,
-    /// Last frame's view and projection, as `App.smoothing` saw this view.
+    /// Last frame's view and projection, as `App.smoothing` saw this view,
+    /// and what it saw of it.
     previous_view_projection: math.Mat4 = .identity,
+    seen: smoothing.Seen = .{ .previous = .identity, .fresh = true, .frames = 1 },
+    /// Whether this draw is gathered over frames - temporal antialiasing -
+    /// and so drawn through a projection moved by `jitter`: on the screen
+    /// from minus one to one, and in pixels.
+    taa: bool = false,
+    jitter: [4]f32 = @splat(0),
     /// Whether the geometry pass drew what is on the camera's front layers:
     /// then the depth it leaves is theirs, not the world's.
     geometry_fronted: bool = false,
@@ -1076,8 +1092,9 @@ pub const Renderer3D = struct {
         self.worlds = .of(app, view);
         // A view seen, for what is gathered over frames: a reflection
         // probe's face is no view of its own.
-        self.previous_view_projection = if (lighting.capture) view_projection else (try app.smoothing.see(gpa, lighting.view orelse smoothing.keyOf(into), view_projection, width, height)).previous;
-        self.wants_motion = !lighting.capture and self.debug.view == .motion_vectors;
+        const view_key = lighting.view orelse smoothing.keyOf(into);
+        self.seen = if (lighting.capture) .{ .previous = view_projection, .fresh = true, .frames = 1 } else try app.smoothing.see(gpa, view_key, view_projection, width, height);
+        self.previous_view_projection = self.seen.previous;
         self.motion_drawn = false;
         self.motion_draws = 0;
         self.motion = null;
@@ -1105,6 +1122,22 @@ pub const Renderer3D = struct {
         var drawn_view = view;
         drawn_view.width = @floatFromInt(drawn_width);
         drawn_view.height = @floatFromInt(drawn_height);
+        // Gathered over frames where the project asks and the geometry pass
+        // can be drawn: drawn a part of a pixel aside, a little differently
+        // each frame - every pass of the world, the sky and the front layers
+        // alike - with each pixel's motion, which leaves the jitter out.
+        const taa_wanted = lighting.antialias and !lighting.capture and rendering.screen_space_aa == .taa;
+        self.taa = taa_wanted and self.debug.has(.taa) and post.drawsGeometry() and view.projection == .perspective;
+        self.wants_motion = !lighting.capture and (self.debug.view == .motion_vectors or self.taa);
+        self.jitter = @splat(0);
+        var drawn_projection = view_projection;
+        if (self.taa) {
+            const jitter = app.smoothing.jitter;
+            const frame = app.smoothing.tracker.frame;
+            const offset = jitter.offset(frame);
+            self.jitter = .{ 2 * offset[0] / drawn_view.width, 2 * offset[1] / drawn_view.height, offset[0], offset[1] };
+            drawn_projection = jitter.apply(view_projection, frame, drawn_view.width, drawn_view.height);
+        }
         try self.findBaked(app);
         try self.gatherLamps(app, view, frustum);
         try self.gatherSuns(app);
@@ -1149,7 +1182,7 @@ pub const Renderer3D = struct {
         // Down to a tile of four pixels: a decal of a few is a soft dot.
         const smallest: f32 = if (self.atlasMips()) 6 else 0;
         try device.updateBuffer(self.decal_block, 0, std.mem.asBytes(&decals.blockOf(self.decals_kept.items, cookie_size * cookie_across, smallest)));
-        try self.uploadFrame(app, drawn_view, view_projection, environment, lighting, lit);
+        try self.uploadFrame(app, drawn_view, drawn_projection, environment, lighting, lit);
         const fog = try fog_volumes.gather(app, view, frustum, @floatCast(app.interface.seconds), self.worlds);
         self.fog_volumes_kept = @intFromFloat(fog.count[0]);
         try device.updateBuffer(self.fog, 0, std.mem.asBytes(&fog));
@@ -1163,7 +1196,9 @@ pub const Renderer3D = struct {
         const samples = if (lighting.antialias) post.samplesFor(rendering.msaa_3d.samples()) else 1;
         self.samples = samples;
         const targets = try post.targetsAt(gpa, drawn_width, drawn_height, samples);
-        const look: post3d.Look = if (lighting.capture) post3d.Look.of(environment, false).withoutGeometry() else .of(environment, lighting.antialias and rendering.screen_space_aa == .fxaa);
+        // Where temporal antialiasing cannot be drawn, the edge smoother.
+        const fxaa = lighting.antialias and (rendering.screen_space_aa == .fxaa or (taa_wanted and !self.taa and self.debug.has(.taa)));
+        const look: post3d.Look = if (lighting.capture) post3d.Look.of(environment, false).withoutGeometry() else .of(environment, fxaa);
         // What is drawn on the front layers: its own frame, the screen's
         // occlusion - the world's behind it - not read.
         {
@@ -1176,6 +1211,7 @@ pub const Renderer3D = struct {
                 var narrower = drawn_view;
                 narrower.fov = std.math.clamp(view.front_fov, 0.01, std.math.pi - 0.01);
                 front.view_projection = narrower.matrix(clip);
+                if (self.taa) front.view_projection = app.smoothing.jitter.apply(front.view_projection, app.smoothing.tracker.frame, drawn_view.width, drawn_view.height);
             }
             try device.updateBuffer(self.front_frame, 0, std.mem.asBytes(&front));
             self.front_data = front;
@@ -1214,7 +1250,7 @@ pub const Renderer3D = struct {
         if (clear != null) if (lit) |held| if (self.sky_draw) |*drawer| {
             const size = sky.pictureSize(held.sky, drawn_width, drawn_height);
             const eye = skyboxes.seenFrom(app, view) orelse view.position;
-            const block = sky.blockOf(held, drawn_view, view_projection, eye, app.interface.seconds, size[0], size[1], sky.flipOf(device));
+            const block = sky.blockOf(held, drawn_view, drawn_projection, eye, app.interface.seconds, size[0], size[1], sky.flipOf(device));
             self.sky_drawn = try drawer.drawPicture(gpa, device, list, drawn_view, block, size, post.light_format);
         };
         var sky_waits = self.sky_drawn;
@@ -1317,7 +1353,16 @@ pub const Renderer3D = struct {
             self.captured = targets.light;
             return;
         }
-        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null);
+        // What this view gathered over frames, and what this frame gathers
+        // into: a tenth of a still pixel this frame's, more while the view
+        // has gathered only a few.
+        var taa: ?post3d.Taa = null;
+        if (self.taa and self.motion_drawn) {
+            const pair = try app.smoothing.histories.pair(gpa, device, .{ .view = view_key }, drawn_width, drawn_height, post.light_format);
+            const blend: f32 = if (pair.fresh or self.seen.fresh) 1 else @max(1 / @as(f32, @floatFromInt(self.seen.frames)), taa_blend);
+            taa = .{ .previous = pair.previous, .next = pair.next, .blend = blend };
+        }
+        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, taa);
         // A debug view of one of the frame's pictures, over it: where this
         // frame drew that picture.
         if (self.debug.view.picture()) |picture| {
@@ -1564,7 +1609,7 @@ pub const Renderer3D = struct {
         if (ndcOf(view_projection, view.position.add(forward).add(right))) |ndc| if (ndc[0] < 0) {
             right = right.neg();
         };
-        var camera: post3d.Camera = .{ .view_projection = view_projection, .eye = view.position, .forward = forward, .right = right, .up = up, .previous_view_projection = self.previous_view_projection };
+        var camera: post3d.Camera = .{ .view_projection = view_projection, .eye = view.position, .forward = forward, .right = right, .up = up, .previous_view_projection = self.previous_view_projection, .jitter = self.jitter };
         if (self.suns.items.len > 0) {
             const first = self.suns.items[0];
             camera.sun_toward = first.toward;
@@ -1597,6 +1642,7 @@ pub const Renderer3D = struct {
         var frame: Frame = .{
             .view_projection = view_projection,
             .previous_view_projection = self.previous_view_projection,
+            .jitter = self.jitter,
             .camera_position = .{ view.position.x, view.position.y, view.position.z, 1 },
             .camera_forward = .{ forward.x, forward.y, forward.z, if (view.projection == .orthogonal) 1 else 0 },
             .sun_directions = @splat(@splat(0)),
