@@ -1327,6 +1327,37 @@ test "with temporal antialiasing asked for, each frame is drawn a different part
     try testing.expectEqual(@as([4]f32, @splat(0)), r.frame_data.noise);
 }
 
+test "with moment shadow maps asked for, the shadows are read from a picture of their moments half the atlas's size, written as tiles are drawn, and let go of when not" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    var sun: Transform3D = .at(0, 10, 0);
+    sun.lookAt(.init(1, 0, 0.5), .unit_y);
+    _ = try app.world.spawnWith(.{ sun, DirectionalLight3D{ .shadow = true, .shadow_cascades = .two } });
+    app.setShadowFilter(.moments);
+    _ = try app.step();
+    const r = &app.renderer3d;
+    if (!@import("shadow_moments.zig").supported(&app.device)) {
+        // Smoothed as the highest of the others instead.
+        try testing.expect(!r.moments_read and r.moments == null);
+        try testing.expectEqual(@as(f32, 0), r.plan.block.atlas[3]);
+        return;
+    }
+    try testing.expect(r.moments_read and r.shadow_views > 0);
+    try testing.expectEqual(@as(f32, 1), r.plan.block.atlas[3]);
+    try testing.expectEqual(r.atlas_size / 2, r.moments.?.size);
+    const made = r.moments.?.texture.?;
+    _ = try app.step();
+    // Kept from frame to frame.
+    try testing.expect(r.moments.?.texture.?.eql(made));
+
+    app.setShadowFilter(.soft_medium);
+    _ = try app.step();
+    try testing.expect(!r.moments_read and r.moments == null);
+    try testing.expectEqual(@as(f32, 0), r.plan.block.atlas[3]);
+}
+
 test "temporal antialiasing is not drawn through an orthographic camera, nor without the project asking" {
     const app = try headless();
     defer app.destroy();

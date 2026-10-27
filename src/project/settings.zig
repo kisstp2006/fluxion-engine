@@ -345,7 +345,18 @@ pub const Rendering = struct {
         }
     };
 
-    pub const ShadowFilter = enum { hard, soft_low, soft_medium, soft_high };
+    pub const ShadowFilter = enum {
+        hard,
+        soft_low,
+        soft_medium,
+        soft_high,
+        /// Moment shadow maps: a blurred picture of the shadows' depths, so
+        /// an edge of any width is read in a few readings - see
+        /// `render/shadow_moments.zig`. More memory; a little light may come
+        /// through something thin in front of something else. `soft_high`
+        /// where the device keeps no such picture.
+        moments,
+    };
 
     pub const ReflectionProbeSize = enum {
         x64,
@@ -475,7 +486,7 @@ pub const Rendering = struct {
         .msaa_3d = .{ attr.Label{ .text = "MSAA 3D" }, attr.Doc{ .text = "How many samples a pixel the 3D layer is drawn with: smoother edges for more work. Where the device has fewer, the most it has." } },
         .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "An edge smoother over the 3D picture. FXAA runs over the finished picture: cheaper than more samples, and softer. TAA draws each frame a part of a pixel aside and adds it to the last ones along how each pixel moved: the smoothest edges, soft shadows and fog, at a little softness. Where TAA cannot be drawn - an orthographic camera - FXAA." } },
         .shadow_atlas_size = .{attr.Doc{ .text = "How large the one picture every 3D shadow is drawn into is, a side: larger is sharper, and more memory." }},
-        .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard reads the shadow once, soft more times for a smoother edge." }},
+        .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard reads the shadow once, soft more times for a smoother edge. Moments keeps a blurred picture of the shadows beside the atlas - a third more memory than the atlas itself, 85 MiB at 4096 - and reads an edge of any width in a few readings. It suits lights of a modest size; a very large light's wide edges over layered rooms come out a little darker and narrower than the soft filters' with temporal antialiasing." }},
         .reflection_probe_size = .{attr.Doc{ .text = "How many texels across a reflection probe's sharpest picture is, and each face it is captured from: sharper mirrors for more memory and a dearer capture. Every probe is captured again when it changes." }},
         .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "How many pixels a dense mesh's coarser level may differ from the whole before the finer one is drawn; nought draws every mesh whole." } },
         .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower." } },

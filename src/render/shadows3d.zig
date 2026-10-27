@@ -62,6 +62,8 @@ pub const Filter = enum {
     soft_low,
     soft_medium,
     soft_high,
+    /// Read from the moments' picture: see `shadow_moments.zig`.
+    moments,
 
     /// How many times the atlas is read for one shadow.
     pub fn taps(self: Filter) u32 {
@@ -70,6 +72,7 @@ pub const Filter = enum {
             .soft_low => 6,
             .soft_medium => 12,
             .soft_high => 20,
+            .moments => 4,
         };
     }
 
@@ -79,6 +82,7 @@ pub const Filter = enum {
             .soft_low => 1.0,
             .soft_medium => 1.5,
             .soft_high => 2.0,
+            .moments => 1.5,
         };
     }
 };
@@ -108,7 +112,8 @@ pub const Shadows = extern struct {
     /// further from what casts them, and where they start and finish
     /// fading out.
     sun_softness: [most_suns][4]f32,
-    /// One texel of the atlas, the filter's readings, and its size.
+    /// One texel of the atlas, the filter's readings, its size, and one
+    /// where shadows are read from the moments' picture.
     atlas: [4]f32,
 
     /// None: no lamp or sun has a shadow.
@@ -423,7 +428,7 @@ pub fn plan(gpa: Allocator, out: *Plan, cache: *Cache, camera: View3D, suns: []c
     cache.draw += 1;
     const block = &out.block;
     const size: f32 = @floatFromInt(options.atlas);
-    block.atlas = .{ 1 / size, @floatFromInt(options.filter.taps()), size, 0 };
+    block.atlas = .{ 1 / size, @floatFromInt(options.filter.taps()), size, @floatFromInt(@intFromBool(options.filter == .moments)) };
     var tiles: [6]Tile = undefined;
 
     for (suns) |sun| {

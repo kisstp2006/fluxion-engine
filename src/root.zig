@@ -664,6 +664,7 @@ test {
     _ = @import("render/view3d.zig");
     _ = @import("render/renderer3d.zig");
     _ = @import("render/smoothing.zig");
+    _ = @import("render/shadow_moments.zig");
     _ = @import("render/shader3d.zig");
     _ = @import("render/shader_cache.zig");
     _ = @import("render/post3d.zig");

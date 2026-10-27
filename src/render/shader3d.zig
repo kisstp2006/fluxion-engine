@@ -67,6 +67,7 @@ const fog_volumes = @import("fog_volumes.zig");
 const sky = @import("sky.zig");
 const decals = @import("decals.zig");
 const smooth_parts = @import("fluxion_smooth").parts;
+const shadow_moments = @import("shadow_moments.zig");
 const Material3DData = @import("render3d_components.zig").Material3DData;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -501,6 +502,7 @@ const engine_head =
     \\    return smoothIgn(pixel + vec2(salt * 37.0, salt * 17.0), NOISE.y);
     \\}
     \\
+++ shadow_moments.shader_part ++
     \\// How lit `p`, on a surface facing `ng`, is in shadow view `view` of a
     \\// light that is `l` from it: one where nothing nearer the light stands
     \\// between, nought where something does. `how` is the light's bias toward
@@ -559,6 +561,10 @@ const engine_head =
     \\    float radius = how.z;
     \\    int taps = int(SHADOW_ATLAS.y + 0.5);
     \\    float turn = shadowTurn(p, 0.0);
+    \\    // From the moments' picture, where the project keeps one.
+    \\    if (SHADOW_ATLAS.w > 0.5) {
+    \\        return momentShadow(here, rect, info, texel, radius, how.w, turn);
+    \\    }
     \\    if (how.w > 0.0 && taps > 1) {
     \\        // What casts it, found: the shadow spreads with how far it falls.
     \\        float search = clamp(radius + how.w / texel, 2.0, 24.0);

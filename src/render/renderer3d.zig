@@ -89,6 +89,7 @@ const probe_volumes = @import("probe_volumes.zig");
 const screenFlip = @import("material.zig").screenFlip;
 const shader3d = @import("shader3d.zig");
 const smoothing = @import("smoothing.zig");
+const shadow_moments = @import("shadow_moments.zig");
 const shaders = @import("shaders.zig");
 const shadows3d = @import("shadows3d.zig");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
@@ -669,6 +670,10 @@ pub const Renderer3D = struct {
     atlas_fresh: bool = false,
     /// What clears one tile of the atlas, when its view is drawn again.
     tile_clear: ?TileClear = null,
+    /// The shadows' moments, where the project asks for them and the device
+    /// keeps them: made the first time, and whether this draw reads them.
+    moments: ?shadow_moments.ShadowMoments = null,
+    moments_read: bool = false,
     /// The atlas as a picture a person can look at, made when asked for.
     atlas_picture: ?AtlasPicture = null,
     signatures: std.ArrayList(u64) = .empty,
@@ -987,6 +992,7 @@ pub const Renderer3D = struct {
         if (self.atlas) |atlas| device.destroyTexture(atlas);
         if (self.shadow_cache) |*cache| cache.deinit(gpa);
         if (self.tile_clear) |*clear| clear.deinit(device);
+        if (self.moments) |*held| held.deinit(gpa, device);
         if (self.atlas_picture) |*picture| picture.deinit(device);
         self.signatures.deinit(gpa);
         self.redraw.deinit(gpa);
@@ -1414,12 +1420,22 @@ pub const Renderer3D = struct {
         try bind.uniform(0, self.frame_in_use);
         try self.bindMaterial(bind, first);
         try bind.texture(shader3d.shadow_map_slot, shadow_map, self.comparing);
-        try bind.texture(shader3d.shadow_depth_slot, shadow_map, self.reading);
+        try self.bindShadowDepth(bind, shadow_map);
         try self.bindShared(bind);
         try bind.vertexBuffer(0, first.gpu.vertices, 0);
         try bind.vertexBuffer(1, self.instances, @intCast(start * @sizeOf(Instance)));
         try self.bindSkin(bind, first);
         try bind.indexBuffer(first.index_buffer);
+    }
+
+    /// What a surface reads the shadows' depths from: the atlas as it is,
+    /// or the moments' picture where this draw reads it.
+    fn bindShadowDepth(self: *Renderer3D, bind: *Binder, shadow_map: rhi.Texture) !void {
+        if (self.moments_read and self.shadow_views > 0) {
+            const held = &self.moments.?;
+            return bind.texture(shader3d.shadow_depth_slot, held.texture.?, held.blurred);
+        }
+        try bind.texture(shader3d.shadow_depth_slot, shadow_map, self.reading);
     }
 
     /// `bindSurface` for its depth alone: a solid one's pictures are not
@@ -1429,7 +1445,7 @@ pub const Renderer3D = struct {
         try bind.uniform(0, self.frame);
         try self.bindNumbers(bind, first);
         try bind.texture(shader3d.shadow_map_slot, shadow_map, self.comparing);
-        try bind.texture(shader3d.shadow_depth_slot, shadow_map, self.reading);
+        try self.bindShadowDepth(bind, shadow_map);
         try self.bindShared(bind);
         try bind.vertexBuffer(0, first.gpu.vertices, 0);
         try bind.vertexBuffer(1, self.instances, @intCast(start * @sizeOf(Instance)));
@@ -2640,6 +2656,16 @@ pub const Renderer3D = struct {
             self.atlas_fresh = true;
         }
         self.atlas_idle = 0;
+        // The moments where the project asks and the device keeps them; a
+        // picture of them made for this atlas is written whole.
+        self.moments_read = rendering.shadow_filter == .moments and shadow_moments.supported(device);
+        if (self.moments_read) {
+            if (self.moments == null) self.moments = try .init(gpa, device);
+            if (try self.moments.?.fit(device, size)) self.atlas_fresh = true;
+        } else if (self.moments) |*held| {
+            held.deinit(gpa, device);
+            self.moments = null;
+        }
         try shadows3d.plan(gpa, &self.plan, &self.shadow_cache.?, view, suns[0..sun_count], self.shadow_lamps.items, .{
             .atlas = size,
             .filter = switch (rendering.shadow_filter) {
@@ -2647,6 +2673,7 @@ pub const Renderer3D = struct {
                 .soft_low => .soft_low,
                 .soft_medium => .soft_medium,
                 .soft_high => .soft_high,
+                .moments => if (self.moments_read) .moments else .soft_high,
             },
             .clip = device.clip(),
             .bottom_left = device.caps().features.render_target_origin_bottom_left,
@@ -2817,6 +2844,7 @@ pub const Renderer3D = struct {
         }
         try list.endPass();
         try device.submit();
+        if (self.moments_read) try self.moments.?.draw(gpa, device, atlas, self.atlas_size, views, self.redraw.items, &self.plan.block, device.caps().features.render_target_origin_bottom_left, screenFlip(device));
         self.atlas_fresh = false;
     }
 
