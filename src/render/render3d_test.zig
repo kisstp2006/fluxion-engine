@@ -1428,6 +1428,36 @@ test "with temporal antialiasing and the world drawn smaller than the picture, i
     try testing.expectEqual(app.smoothing.jitter.length, r.jitter_cycle.length);
 }
 
+test "a view an editor stops drawing for a while - its panel hidden - is drawn again from fresh pictures, none of those let go of read" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try boxAt(app, 0, 0, 0);
+    var sun: Transform3D = .at(0, 10, 0);
+    sun.lookAt(.init(1, 0, 0.5), .unit_y);
+    _ = try app.world.spawnWith(.{ sun, DirectionalLight3D{ .shadow = true } });
+    _ = try app.world.spawnWith(.{Environment{ .ssao = true, .god_rays = true, .sun_shafts = true }});
+    _ = try app.world.spawnWith(.{components.Sky3D{}});
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), components.FogVolume{ .scattering = 1 } });
+    app.setScreenSpaceAa(.taa);
+    var eye: Transform3D = .at(0, 1, 5);
+    eye.lookAt(.zero, .unit_y);
+    const view: @import("view3d.zig").View3D = .{ .position = eye.position, .rotation = eye.rotation.quat(), .width = 32, .height = 32 };
+    const texture = try app.device.createTexture(.{ .width = 32, .height = 32, .usage = .{ .sampled = true, .render_target = true }, .label = "scene panel" });
+    defer app.device.destroyTexture(texture);
+
+    for (0..3) |_| {
+        try app.drawWorld3D(texture, view, .{ .preview = true, .antialias = true });
+        _ = try app.step();
+    }
+    // Hidden: the frames go on without it, and what it gathered is let go of.
+    for (0..8) |_| _ = try app.step();
+    for (0..3) |_| {
+        try app.drawWorld3D(texture, view, .{ .preview = true, .antialias = true });
+        _ = try app.step();
+    }
+    try testing.expect(app.renderer3d.taa);
+}
+
 test "with moment shadow maps asked for, the shadows are read from a picture of their moments half the atlas's size, written as tiles are drawn, and let go of when not" {
     const app = try headless();
     defer app.destroy();

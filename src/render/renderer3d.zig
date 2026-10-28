@@ -1163,6 +1163,9 @@ pub const Renderer3D = struct {
         self.motion_drawn = false;
         self.motion_draws = 0;
         self.motion = null;
+        // Last draw's screen occlusion is not this one's: a view's own, let
+        // go of while it was not drawn, and never the shadows' to read.
+        self.screen_ao = null;
 
         const depth_format = self.depth_format orelse {
             if (clear) |color| try clearOnly(device, into, color);
