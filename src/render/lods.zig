@@ -6,7 +6,8 @@
 //! cover no more than `Rendering.lod_threshold` pixels.
 //!
 //! A level is made by `fluxion_simplify` from the one before, every
-//! surface together - so no gap opens where two meet - half as many
+//! surface together - so no gap opens where two meet - and with its
+//! picture's places, so the picture does not slide, half as many
 //! triangles each time, until one would be too small or would change the
 //! shape too much. A model's levels are made once, by
 //! an editor as it brings the model in, and kept in a file of their own
@@ -43,7 +44,12 @@ pub fn make(gpa: Allocator, vertices: []const Vertex, indices: []const u32, surf
     if (indices.len / 3 < min_triangles) return &.{};
     const positions = try gpa.alloc([3]f32, vertices.len);
     defer gpa.free(positions);
-    for (vertices, positions) |v, *p| p.* = v.position;
+    const uvs = try gpa.alloc([2]f32, vertices.len);
+    defer gpa.free(uvs);
+    for (vertices, positions, uvs) |v, *p, *uv| {
+        p.* = v.position;
+        uv.* = v.uv;
+    }
     var extent: f32 = 0;
     if (vertices.len > 0) {
         var low = positions[0];
@@ -74,7 +80,7 @@ pub fn make(gpa: Allocator, vertices: []const Vertex, indices: []const u32, surf
             try parts.appendSlice(gpa, from_indices[surface.first_index..][0..surface.index_count]);
             end.* = @intCast(parts.items.len);
         }
-        const fewer = try simplify.simplify(gpa, parts.items, positions, .{ .target_index_count = parts.items.len / 2, .target_error = step_error, .group_ends = ends });
+        const fewer = try simplify.simplify(gpa, parts.items, positions, .{ .target_index_count = parts.items.len / 2, .target_error = step_error, .group_ends = ends, .uvs = uvs });
         defer gpa.free(fewer.group_ends);
         errdefer gpa.free(fewer.indices);
         const before = from_indices.len;
@@ -113,8 +119,9 @@ pub fn hashOf(vertices: []const Vertex, indices: []const u32) u64 {
 // The file
 
 /// What a file of a model's levels starts with. One of an earlier version -
-/// levels made holding every seam still - is not read: they are made again.
-pub const magic = "FXLODS02";
+/// levels made holding every seam still, or letting the picture slide - is
+/// not read: they are made again.
+pub const magic = "FXLODS03";
 
 /// One mesh's levels, as a file keeps them: by the mesh's place in its
 /// model, and its hash.

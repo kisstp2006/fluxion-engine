@@ -22,6 +22,14 @@
 //! simple sheet, stays. A collapse that would turn a triangle over, or join
 //! the surface to itself, is passed over.
 //!
+//! Given each vertex's place on its picture, a collapse also costs how far
+//! the picture slides: what the triangles left round the moved corner would
+//! show where it was, against what it showed, as a distance on the surface.
+//! Where the picture lies on the surface evenly - a box's side - that is
+//! nothing, and the corner goes as it would; where it does not - a scanned
+//! model's picture, cut and fitted - the picture keeps its place as the
+//! shape does.
+//!
 //! The collapses are made in rounds: each round finds every edge's cost,
 //! takes the cheapest that touch nothing another took this round, and the
 //! next round starts from what is left. It is given plain numbers and gives
@@ -43,6 +51,10 @@ pub const Options = struct {
     /// seam is - a mesh's surfaces, made fewer together, so no gap opens
     /// between them. None: one group.
     group_ends: []const u32 = &.{},
+    /// Each vertex's place on its picture, as `positions` are given: what a
+    /// collapse may not slide further than the shape may move. None: the
+    /// shape alone.
+    uvs: []const [2]f32 = &.{},
 };
 
 pub const Result = struct {
@@ -70,6 +82,7 @@ pub fn simplify(gpa: Allocator, indices: []const u32, positions: []const [3]f32,
     const arena = arena_state.allocator();
 
     var work: Work = try .init(arena, indices, positions, options.group_ends);
+    if (options.uvs.len == positions.len) work.uvs = options.uvs;
     const scale = work.extent;
     const limit: f64 = @as(f64, options.target_error) * scale;
     var worst: f64 = 0;
@@ -155,6 +168,8 @@ const Quadric = struct {
 
 const Work = struct {
     positions: []const [3]f32,
+    /// Each vertex's place on its picture; none where not given.
+    uvs: []const [2]f32 = &.{},
     /// Each triangle's corners, as vertices given.
     corners: [][3]u32,
     dead: []bool,
@@ -374,7 +389,8 @@ const Work = struct {
                     if (class[pair[0]].allows(pair[1])) {
                         var q = self.quadrics[pair[0]];
                         q.add(self.quadrics[pair[1]]);
-                        const cost = q.meanAt(self.point(pair[1]));
+                        var cost = q.meanAt(self.point(pair[1]));
+                        if (cost <= limit and self.uvs.len > 0) cost = @max(cost, self.slide(pair[0], pair[1], fan(first, around, pair[0])));
                         if (cost <= limit) candidates.appendAssumeCapacity(.{ .from = pair[0], .to = pair[1], .cost = cost });
                     }
                 }
@@ -598,12 +614,80 @@ const Work = struct {
         return true;
     }
 
+    /// How far the picture slides if `from` moves onto `to`, squared, as a
+    /// distance on the surface: for each triangle round `from` that stays,
+    /// what it would show where `from` was - its corner there moved onto
+    /// `to`'s vertex on the same side - against what `from` showed, by the
+    /// triangle's own measure of the picture against the surface.
+    fn slide(self: *const Work, from: u32, to: u32, from_fan: []const u32) f64 {
+        const at = self.point(from);
+        var worst: f64 = 0;
+        for (from_fan) |t| {
+            const c = self.corners[t];
+            if (self.vertexOf(c, to) != null) continue;
+            const mine = self.vertexOf(c, from).?;
+            // `to`'s vertex on `mine`'s side: the one a triangle with both
+            // has. None: a seam's other side - its line holds it.
+            const theirs = for (from_fan) |other| {
+                const oc = self.corners[other];
+                if (std.mem.findScalar(u32, &oc, mine) == null) continue;
+                if (self.vertexOf(oc, to)) |v| break v;
+            } else continue;
+            var moved: [3][3]f64 = undefined;
+            var moved_uv: [3][2]f64 = undefined;
+            var before: [3][3]f64 = undefined;
+            var before_uv: [3][2]f64 = undefined;
+            for (c, 0..) |v, k| {
+                const now = if (v == mine) theirs else v;
+                moved[k] = self.point(now);
+                moved_uv[k] = .{ self.uvs[now][0], self.uvs[now][1] };
+                before[k] = self.point(v);
+                before_uv[k] = .{ self.uvs[v][0], self.uvs[v][1] };
+            }
+            const weights = barycentric(moved, at) orelse continue;
+            var shown: [2]f64 = .{ 0, 0 };
+            for (weights, moved_uv) |w, uv| {
+                shown[0] += w * uv[0];
+                shown[1] += w * uv[1];
+            }
+            const du = shown[0] - self.uvs[mine][0];
+            const dv = shown[1] - self.uvs[mine][1];
+            // The surface a step on the picture covers, by the triangle as
+            // it was: its area against its picture's.
+            const n = normalOf(before[0], before[1], before[2]);
+            const area = @sqrt(dot(n, n));
+            const picture = @abs((before_uv[1][0] - before_uv[0][0]) * (before_uv[2][1] - before_uv[0][1]) - (before_uv[2][0] - before_uv[0][0]) * (before_uv[1][1] - before_uv[0][1]));
+            if (!(picture > 1e-12)) continue;
+            worst = @max(worst, (du * du + dv * dv) * area / picture);
+        }
+        return worst;
+    }
+
     /// The corner of `c` at the place `p`.
     fn vertexOf(self: *const Work, c: [3]u32, p: u32) ?u32 {
         for (c) |v| if (self.place[v] == p) return v;
         return null;
     }
 };
+
+/// `p`'s weights over the triangle `t`'s corners, `p` first brought onto
+/// its plane - outside it too, where some are below nought. None for a
+/// triangle of no area.
+fn barycentric(t: [3][3]f64, p: [3]f64) ?[3]f64 {
+    const e1: [3]f64 = .{ t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2] };
+    const e2: [3]f64 = .{ t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2] };
+    const d: [3]f64 = .{ p[0] - t[0][0], p[1] - t[0][1], p[2] - t[0][2] };
+    const a = dot(e1, e1);
+    const b = dot(e1, e2);
+    const c = dot(e2, e2);
+    const det = a * c - b * b;
+    if (!(det > 1e-30 * @max(a * c, 1e-30))) return null;
+    const x = dot(d, e1);
+    const y = dot(d, e2);
+    const v = (c * x - b * y) / det;
+    const w = (a * y - b * x) / det;
+    return .{ 1 - v - w, v, w };
+}
 
 /// One side of a place: its vertex there, in its group.
 const Side = struct {
@@ -800,6 +884,36 @@ test "the error allowed stops it before the target, and a flat sheet's edge shor
     const kept = try simplify(gpa, made.indices, made.positions, .{ .target_index_count = 3, .target_error = 0.0001 });
     defer kept.deinit(gpa);
     try testing.expect(kept.indices.len * 10 > made.indices.len * 9);
+}
+
+test "a picture laid on a flat sheet evenly lets it go as the shape alone does; one laid unevenly keeps the corners it needs" {
+    const gpa = testing.allocator;
+    var positions: std.ArrayList([3]f32) = .empty;
+    defer positions.deinit(gpa);
+    var indices: std.ArrayList(u32) = .empty;
+    defer indices.deinit(gpa);
+    try sheet(gpa, &positions, &indices, 16, 16, 0);
+    const uvs = try gpa.alloc([2]f32, positions.items.len);
+    defer gpa.free(uvs);
+
+    // Evenly: the picture's place a straight function of the surface's.
+    for (positions.items, uvs) |p, *uv| uv.* = .{ p[0] / 16, p[2] / 16 };
+    const even = try simplify(gpa, indices.items, positions.items, .{ .target_index_count = 6, .target_error = 0.01, .uvs = uvs });
+    defer even.deinit(gpa);
+    try testing.expect(even.error_share < 1e-6);
+    try testing.expect(even.indices.len / 3 <= 8);
+
+    // Unevenly - a scanned model's picture, squeezed toward one side: the
+    // shape is as flat, but the picture would slide.
+    for (positions.items, uvs) |p, *uv| uv.* = .{ (p[0] / 16) * (p[0] / 16), p[2] / 16 };
+    const uneven = try simplify(gpa, indices.items, positions.items, .{ .target_index_count = 6, .target_error = 0.01, .uvs = uvs });
+    defer uneven.deinit(gpa);
+    try testing.expect(uneven.indices.len > even.indices.len * 4);
+    try testing.expect(uneven.error_share <= 0.01);
+    // Without the picture, the same sheet goes as the even one.
+    const blind = try simplify(gpa, indices.items, positions.items, .{ .target_index_count = 6, .target_error = 0.01 });
+    defer blind.deinit(gpa);
+    try testing.expectEqual(even.indices.len, blind.indices.len);
 }
 
 test "a seam - one place, two vertices - shortens along itself, and each side keeps its own vertices" {
