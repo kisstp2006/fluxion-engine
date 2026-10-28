@@ -201,14 +201,43 @@ fn lodOf(made: *const mesh.Mesh, bounds: math.Aabb, model: math.Mat4, view: View
         },
         .orthogonal => view.height / (2 * @max(view.size, 1e-6)),
     };
-    // The mesh's units to metres: its largest scale.
-    const scale = @max(model.cols[0].xyz().len(), model.cols[1].xyz().len(), model.cols[2].xyz().len());
+    return coarsest(made.lods, scaleOf(model) * per_metre, threshold);
+}
+
+/// The mesh's units to metres: its largest scale.
+fn scaleOf(model: math.Mat4) f32 {
+    return @max(model.cols[0].xyz().len(), model.cols[1].xyz().len(), model.cols[2].xyz().len());
+}
+
+/// The coarsest of `lods` whose distance from the whole, `per_unit` pixels
+/// a unit of the mesh, is no more than `threshold` pixels: null for the
+/// whole mesh.
+fn coarsest(lods: []const mesh.Lod, per_unit: f32, threshold: f32) ?usize {
+    if (!(threshold > 0) or !(per_unit > 0)) return null;
     var chosen: ?usize = null;
-    for (made.lods, 0..) |level, at| {
-        if (level.distance * scale * per_metre > threshold) break;
+    for (lods, 0..) |level, at| {
+        if (level.distance * per_unit > threshold) break;
         chosen = at;
     }
     return chosen;
+}
+
+/// How many texels a metre at `at` is on the tile of `shadow_view`, the
+/// most either way across it: the steepest the tile's picture changes
+/// there. Endless at or behind a lamp.
+fn texelsPerMetre(shadow_view: shadows3d.View, at: math.Vec3) f32 {
+    const m = shadow_view.render;
+    const clip = m.mulVec4(at.vec4(1));
+    if (!(clip.w > 1e-6)) return std.math.inf(f32);
+    var most: f32 = 0;
+    // How x and y over w change with the place: each row's part, less w's.
+    inline for (.{ "x", "y" }) |axis| {
+        const across = @field(clip, axis);
+        var gradient: [3]f32 = undefined;
+        for (&gradient, 0..) |*g, i| g.* = (@field(m.cols[i], axis) * clip.w - m.cols[i].w * across) / (clip.w * clip.w);
+        most = @max(most, @sqrt(gradient[0] * gradient[0] + gradient[1] * gradient[1] + gradient[2] * gradient[2]));
+    }
+    return most * @as(f32, @floatFromInt(shadow_view.tile.size)) / 2;
 }
 
 /// How many pixels across `box` is on `view`'s picture at most: its
@@ -499,6 +528,17 @@ const ShadowItem = struct {
 const Caster = struct {
     item: Item,
     bounds: math.Aabb,
+    /// Its mesh's coarser levels and which surface of each it is, the
+    /// mesh's units to metres and the pixels its level may be off by: each
+    /// view of the atlas draws the coarsest its own texels allow, as the
+    /// camera's picture does with its pixels. Empty for a mesh without.
+    lods: []const mesh.Lod = &.{},
+    surface: u32 = 0,
+    scale: f32 = 1,
+    threshold: f32 = 0,
+    /// The level the camera draws it at, null for the whole mesh: a view of
+    /// the atlas draws none finer.
+    level: ?usize = null,
     /// Whether it is a still mesh the lightmap holds - whose shadow is in
     /// the bake, and which a baked sun's live shadow leaves out.
     still: bool = false,
@@ -2545,7 +2585,7 @@ pub const Renderer3D = struct {
             .lights = if (seen) self.lampsFor(bounds) else @splat(@splat(-1)),
             .gi = if (seen) self.giOf(app, entity, instance.gi_mode, bounds) else @splat(0),
         });
-        for (surfaces) |surface| {
+        for (surfaces, 0..) |surface, surface_at| {
             if (surface.index_count == 0) return;
             const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
             const drawn = try self.surfaceLookOf(app, chosen);
@@ -2579,7 +2619,18 @@ pub const Renderer3D = struct {
             const blend = drawn.blend;
             if (seen) try self.items.append(gpa, item);
             // What is laid over what is behind it casts no shadow.
-            if (casts and !blend) try self.casters.append(gpa, .{ .item = item, .bounds = bounds, .still = still });
+            if (casts and !blend) try self.casters.append(gpa, .{
+                .item = item,
+                .bounds = bounds,
+                .still = still,
+                // A bent mesh casts as the camera sees it: its levels are
+                // of the mesh as it was made.
+                .lods = if (bent == null) kept.mesh.lods else &.{},
+                .surface = @intCast(surface_at),
+                .scale = scaleOf(model),
+                .threshold = lod_threshold * @max(instance.lod_bias, 0),
+                .level = level,
+            });
         }
     }
 
@@ -2858,14 +2909,40 @@ pub const Renderer3D = struct {
             // A baked sun's own shadow is the bake's: what moves alone casts
             // into its views.
             const baked_sun = self.sun_baked and shadow_view.key.light == shadows3d.sunKey(0);
+            const from = self.shadow_items.items.len;
+            var relevelled = false;
             for (self.casters.items) |caster| {
                 if (baked_sun and caster.still) continue;
                 if (!self.takes(shadow_view, caster.bounds)) continue;
-                try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = caster.item });
+                const item = levelFor(caster, shadow_view) orelse continue;
+                relevelled = relevelled or item.index_buffer.toInt() != caster.item.index_buffer.toInt();
+                try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = item });
             }
+            // A coarser level is another buffer and other indices, which
+            // the order is by: the view's put in order again, the same way
+            // every frame.
+            if (relevelled) std.mem.sort(ShadowItem, self.shadow_items.items[from..], {}, ShadowItem.before);
         }
         if (@import("builtin").optimize.runtimeSafety()) std.debug.assert(std.sort.isSorted(ShadowItem, self.shadow_items.items, {}, ShadowItem.before));
         self.shadow_casters = @intCast(self.shadow_items.items.len);
+    }
+
+    /// What `caster` draws into `shadow_view`: the coarsest level of its
+    /// mesh the view's texels allow at its nearest to the light, and never
+    /// one finer than the camera draws - or null where that level has
+    /// nothing of its surface.
+    fn levelFor(caster: Caster, shadow_view: shadows3d.View) ?Item {
+        if (caster.lods.len == 0) return caster.item;
+        const nearest = if (shadow_view.reach) |reach| reach.center.max(caster.bounds.min).min(caster.bounds.max) else caster.bounds.center();
+        const level = coarsest(caster.lods, caster.scale * texelsPerMetre(shadow_view, nearest), caster.threshold) orelse return caster.item;
+        if (caster.level) |camera| if (camera >= level) return caster.item;
+        const surface = caster.lods[level].surfaces[caster.surface];
+        if (surface.index_count == 0) return null;
+        var item = caster.item;
+        item.index_buffer = item.gpu.lods[level];
+        item.first_index = surface.first_index;
+        item.index_count = surface.index_count;
+        return item;
     }
 
     /// What a view of the atlas would draw, as one number: its light and
@@ -3641,4 +3718,49 @@ test "a lamp fades smoothly to nothing with its distance from the camera" {
     try testing.expectApproxEqAbs(@as(f32, 0.5), fade.amount(12.5), 0.0001);
     try testing.expectEqual(@as(f32, 0), fade.amount(15));
     try testing.expectEqual(@as(f32, 1), (DistanceFade{ .enabled = false, .begin = 0, .length = 0 }).amount(100));
+}
+
+test "a caster's level in a view of the atlas is the coarsest that view's texels allow at its nearest to the light, and never finer than the camera's" {
+    // A sun's view twenty metres across on a tile of 1024: 51.2 texels a
+    // metre wherever it is.
+    const sun: shadows3d.View = .{
+        .render = math.proj.orthographic(.{ .left = -10, .right = 10, .bottom = -10, .top = 10, .near = -50, .far = 50, .clip = .gl }),
+        .tile = .{ .x = 0, .y = 0, .size = 1024 },
+        .frustum = undefined,
+    };
+    try testing.expectApproxEqAbs(@as(f32, 51.2), texelsPerMetre(sun, .init(3, 2, 0)), 1e-3);
+    // A lamp's, a right angle wide on 512: 256 over the distance.
+    const lamp: shadows3d.View = .{
+        .render = math.proj.perspective(.{ .fov_y = std.math.pi / 2.0, .aspect = 1, .near = 0.1, .far = 50, .clip = .gl }),
+        .tile = .{ .x = 0, .y = 0, .size = 512 },
+        .frustum = undefined,
+        .reach = .{ .center = .zero, .radius = 50 },
+    };
+    try testing.expectApproxEqAbs(@as(f32, 64), texelsPerMetre(lamp, .init(0, 0, -4)), 1e-3);
+
+    var levels = [_]mesh.Lod{
+        .{ .indices = &.{}, .surfaces = @constCast(&[_]mesh.Surface{.{ .first_index = 0, .index_count = 300 }}), .distance = 0.005 },
+        .{ .indices = &.{}, .surfaces = @constCast(&[_]mesh.Surface{.{ .first_index = 0, .index_count = 90 }}), .distance = 0.015 },
+        .{ .indices = &.{}, .surfaces = @constCast(&[_]mesh.Surface{.{ .first_index = 0, .index_count = 0 }}), .distance = 0.1 },
+    };
+    var item: Item = undefined;
+    item.gpu = .{ .vertices = .none, .indices = .fromInt(1 << 32 | 1), .index_count = 900 };
+    for (&item.gpu.lods, 0..) |*buffer, at| buffer.* = .fromInt(1 << 32 | (at + 2));
+    item.index_buffer = item.gpu.indices;
+    item.first_index = 0;
+    item.index_count = 900;
+    var caster: Caster = .{ .item = item, .bounds = .{ .min = .init(-1, -1, -1), .max = .init(1, 1, 1) }, .lods = &levels, .surface = 0, .scale = 1, .threshold = 1 };
+    // 51.2 texels a metre: off by no more than one texel is the second
+    // level, 0.015 of a metre off.
+    const drawn = Renderer3D.levelFor(caster, sun).?;
+    try testing.expectEqual(item.gpu.lods[1], drawn.index_buffer);
+    try testing.expectEqual(@as(u32, 90), drawn.index_count);
+    // The camera draws it coarser already: as the camera does.
+    caster.level = 1;
+    try testing.expectEqual(item.index_buffer, Renderer3D.levelFor(caster, sun).?.index_buffer);
+    // Far enough on a lamp's tile, the coarsest - which has nothing of
+    // this surface, so it casts nothing.
+    caster.level = null;
+    caster.bounds = .{ .min = .init(-1, -1, -40), .max = .init(1, 1, -38) };
+    try testing.expectEqual(@as(?Item, null), Renderer3D.levelFor(caster, lamp));
 }
