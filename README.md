@@ -112,7 +112,7 @@ until they are registered for scenes.
 | Input | Keys and pointer as levels and edges, named actions a player can rebind, controllers, touch and gestures |
 | The window | Its modes and screens, more than one window for tools, a game made at one size and stretched, the clipboard, the system's file dialogs |
 | 2D | Sprites in one instanced draw per texture, text from one glyph atlas, cameras, animated sprites, particles, lights and shadows, tile maps, views drawn into textures |
-| 3D | Meshes and glTF models with skeletons, materials and a surface's own shader, sun, point and spot lights with shadows, baked lightmaps and probes, probe volumes for the light from everywhere - baked, or lit again every frame - reflection probes, constructive solids, levels of detail, meshes streamed by their distance, fog, particles |
+| 3D | Meshes and glTF models with skeletons, materials and a surface's own shader, sun, point and spot lights with shadows - soft by how far the shadow falls, or from their moments - baked lightmaps and probes, probe volumes for the light from everywhere - baked, or lit again every frame - reflection probes, constructive solids, levels of detail kept true to the picture on the surface and chosen for each shadow by its own texels, meshes streamed by their distance, fog volumes in a grid fitted to the camera and lit by the suns and the lamps, temporal antialiasing and upscaling with [Fluxion Smooth](https://github.com/kisstp2006/fluxion-smooth), particles |
 | The interface | An immediate layout in `app.ui`, and controls as entities with themes, focus and touch buttons |
 | Physics | Rigid bodies, colliders, characters, areas, rays and picking, in 2D and in 3D; joints and ragdolls in 3D |
 | Navigation | Navigation meshes baked from a level, agents, links and obstacles |
@@ -120,7 +120,7 @@ until they are registered for scenes.
 | Scenes | A world written as JSON or CBOR and read back, entities by UUID, scenes instanced in scenes, any file read in the background |
 | Networking | Web requests that never stop the frame; networked play over UDP - a server players join, sealed end to end, messages on unreliable, sequenced and reliable channels, players passed each other's messages, the LAN's servers found, and across the internet through NATs: public servers listed by a rendezvous server, found and joined by id, directly where the NATs open to each other and through the rendezvous where they do not - from Zig and from scripts (`net`) |
 | The project | `res://`, `user://` and `uid://` paths, `project.fluxion` and its settings, plugins, config files and saves |
-| Scripts | [Flux](https://github.com/kisstp2006/fluxion-script) scripts on entities, read again as they are saved |
+| Scripts | [Flux](https://github.com/kisstp2006/fluxion-script) scripts on entities, read again as they are saved, and visual scripts - [Fluxion Graph](https://github.com/kisstp2006/fluxion-graph)'s graphs - compiled to Flux and run on the same machine, saying which of their nodes ran and what their pins held while a game is watched |
 | Reflection | Every component described - fields, defaults, ranges, units - and read, written and called by name |
 | Shipping | A game packed into one file and run by `runtime/`, on Windows, Linux, Android and in a browser |
 
@@ -214,6 +214,13 @@ still over it:
 | --- | --- | --- | --- | --- | --- |
 | `compatibility` | Direct3D 11, OpenGL 3.3 | Direct3D 11, then OpenGL | OpenGL | OpenGL | WebGL 2 |
 | `modern` (experimental) | Direct3D 12, Vulkan | Direct3D 12, then Vulkan | Vulkan | none | none |
+
+On Android and in a browser the 3D world is drawn with the project's
+`rendering.mobile` settings in place of its own, where they are enabled: no
+multisampling or temporal antialiasing, softer shadows filtered more
+cheaply, coarser levels of detail - and the same 4096 shadow atlas and fog
+in froxels as a desktop, where the device makes volume textures, which a
+WebGL 2 page does.
 
 ### A shipped game
 
@@ -334,7 +341,11 @@ const app = try App.create(gpa, flags.apply(.{ .title = "game", .io = io }));
 ```
 
 `--capture shot.png` keeps the last frame, the same picture on every
-machine, and `--stats report.json` what each frame cost.
+machine, and `--stats report.json` what each frame cost: the processor's
+time for each part of the 3D draws, and, where the backend keeps the card's
+clock - all but WebGL - the card's for the same parts (`gpu_parts_ms`), read
+a few frames later without waiting for it. Where the two differ is what
+holds a frame back.
 
 **Shaders are compiled once, and only when they are needed.** The 3D
 renderer's shaders are compiled the first time anything 3D is drawn, so a
