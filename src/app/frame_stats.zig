@@ -177,9 +177,21 @@ pub const FrameStats = struct {
         triangles: f64 = 0,
         culled: f64 = 0,
         shadow_views_drawn: f64 = 0,
+        /// The 3D draws' parts, as `Slow` names them, averaged over the
+        /// frames: where the time goes when nothing stutters.
+        parts_ms: Parts = .{},
         /// The frames that worked longest, the slowest first, each with what
         /// it spent its time on: where a stutter comes from.
         slowest: [slowest_kept]Slow = @splat(.{}),
+    };
+
+    /// The 3D draws' parts, each a mean in milliseconds.
+    pub const Parts = struct {
+        gather: f64 = 0,
+        shadows: f64 = 0,
+        geometry: f64 = 0,
+        surfaces: f64 = 0,
+        post: f64 = 0,
     };
 
     /// How many of the slowest frames a report names.
@@ -227,6 +239,11 @@ pub const FrameStats = struct {
             var sum: f64 = 0;
             for (kept) |frame| sum += @floatFromInt(@field(frame, name));
             @field(out, name) = sum / @as(f64, @floatFromInt(kept.len));
+        }
+        inline for (.{ "gather", "shadows", "geometry", "surfaces", "post" }, 0..) |name, i| {
+            var sum: f64 = 0;
+            for (kept) |frame| sum += frame.draw_parts_ms[i];
+            @field(out.parts_ms, name) = sum / @as(f64, @floatFromInt(kept.len));
         }
         // The slowest, by the work in them.
         const order = try gpa.alloc(u32, kept.len);
@@ -316,6 +333,7 @@ test "a report leaves the warm-up out, and nothing is kept without a path" {
     for (0..30) |i| {
         var frame = std.mem.zeroes(Frame);
         frame.meshes = if (i < FrameStats.warm_up) 1000 else 10;
+        frame.draw_parts_ms = .{ 1, 2, 3, 4, if (i < FrameStats.warm_up) 50 else 5 };
         stats.begin(null);
         stats.end(testing.allocator, null, 0.016, 0, frame);
     }
@@ -323,4 +341,7 @@ test "a report leaves the warm-up out, and nothing is kept without a path" {
     try testing.expectEqual(@as(usize, 20), made.frames);
     try testing.expectApproxEqAbs(@as(f64, 10), made.meshes, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 16), made.frame_ms.mean, 1e-3);
+    // The draws' parts, averaged without the warm-up.
+    try testing.expectApproxEqAbs(@as(f64, 3), made.parts_ms.geometry, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 5), made.parts_ms.post, 1e-6);
 }
