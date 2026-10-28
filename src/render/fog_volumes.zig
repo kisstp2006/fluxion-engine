@@ -17,7 +17,12 @@
 //! shafts under a skylight, through a window. Walked a step about every
 //! half a metre, at the same places along the way for every pixel, each
 //! reading the sun's shadow over a disc as wide as the step is long: so a
-//! shaft's edge is a smooth fall of light, with neither grain nor bands. What includes `shader_part` gives
+//! shaft's edge is a smooth fall of light, with neither grain nor bands.
+//! Where the frames are gathered (temporal antialiasing), a quarter of the
+//! steps at most, each pixel's walk starting a different part of a step
+//! along each frame: the frames gathered make the steps between, at a
+//! quarter of the cost - a surface's shader walks once for every pixel it
+//! covers, and far more often where its triangles are small. What includes `shader_part` gives
 //! `fogSunlight` first: `sunlit_part`, where the shadows are, or
 //! `unlit_part`.
 
@@ -107,10 +112,28 @@ pub const sunlit_part =
 ;
 
 /// For a shader with no shadows - a billboard's, the backdrop's: fog that
-/// scatters is lit by nothing there. Before `shader_part`.
+/// scatters is lit by nothing there, and every pixel walks the same.
+/// Before `shader_part`.
 pub const unlit_part =
     \\vec3 fogSunlight(vec3 q, vec3 dir, float reach) {
     \\    return vec3(0.0);
+    \\}
+    \\
+    \\float fogShift(vec3 p) {
+    \\    return -1.0;
+    \\}
+    \\
+;
+
+/// For the surfaces' shader, after `sunlit_part`: where the frames are
+/// gathered, each pixel's walk reads a different part of its steps each
+/// frame, by the frame's noise (`shadowTurn`). Before `shader_part`.
+pub const shifted_part =
+    \\// Where along its step a pixel's walk reads, nought to one, moved on
+    \\// each frame where the frames are gathered; less than nought where they
+    \\// are not and every pixel reads the middle.
+    \\float fogShift(vec3 p) {
+    \\    return NOISE.x > 0.5 ? shadowTurn(p, 3.0) : -1.0;
     \\}
     \\
 ;
@@ -193,7 +216,8 @@ pub const density_part =
 
 /// The shader's part: the block, and what fogs a colour seen at a point.
 /// Uses `CAMERA_POSITION` and `CAMERA_FORWARD` of the `Frame` block, and
-/// `fogSunlight` - `sunlit_part` or `unlit_part` - given before it.
+/// `fogSunlight` and `fogShift` - `sunlit_part` and `shifted_part`, or
+/// `unlit_part` - given before it.
 pub const shader_part = density_part ++
     \\// A colour seen at `p`, behind the fog volumes on the way to it: each
     \\// walked from where the way enters it to where it leaves, a step's fog
@@ -206,6 +230,11 @@ pub const shader_part = density_part ++
     \\    }
     \\    float far = distance(eye, p);
     \\    vec3 result = color;
+    \\    float shift = fogShift(p);
+    \\    // A step every half a metre where every pixel walks the same; a
+    \\    // quarter as many where the frames make the ones between.
+    \\    float most = shift < 0.0 ? 64.0 : 16.0;
+    \\    float along = shift < 0.0 ? 0.5 : shift;
     \\    for (int v = 0; v < 8; v = v + 1) {
     \\        if (float(v) < FOG_VOLUME_COUNT.x) {
     \\            int b = v * 6;
@@ -230,14 +259,17 @@ pub const shader_part = density_part ++
     \\                // Lit fog a step every half a metre or so, so the light
     \\                // changes little from one to the next.
     \\                float span = (leave - enter) * far;
-    \\                float steps = scatter > 0.0 ? clamp(ceil(span / 0.5), 8.0, 64.0) : 8.0;
+    \\                float steps = scatter > 0.0 ? clamp(ceil(span / 0.5), 8.0, most) : 8.0;
     \\                float seg = span / steps;
+    \\                // The sun read over the disc a half-metre step would:
+    \\                // the frames, not the disc, blur a longer one.
+    \\                float reach = (shift < 0.0 ? seg : min(seg, 0.5)) * 0.6;
     \\                vec3 dir = normalize(p - eye);
     \\                float through = 1.0;
     \\                vec3 given = vec3(0.0);
     \\                [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
     \\                    if (float(i) < steps) {
-    \\                        float t = enter + (leave - enter) * (float(i) + 0.5) / steps;
+    \\                        float t = enter + (leave - enter) * (float(i) + along) / steps;
     \\                        vec3 at = eye + (p - eye) * t;
     \\                        float thick = fogShape(a + d * t, knobs);
     \\                        if (knobs.z > 0.0) {
@@ -247,7 +279,7 @@ pub const shader_part = density_part ++
     \\                        float kept = exp(-thick * tint.w * seg);
     \\                        vec3 shine = tint.rgb;
     \\                        if (scatter > 0.0 && thick > 0.0) {
-    \\                            shine = shine + fogSunlight(at, dir, seg * 0.6) * scatter;
+    \\                            shine = shine + fogSunlight(at, dir, reach) * scatter;
     \\                        }
     \\                        given = given + shine * (through * (1.0 - kept));
     \\                        through = through * kept;

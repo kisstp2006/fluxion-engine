@@ -458,7 +458,7 @@ pub const lamp_part =
     \\
 ;
 
-const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engine_tail;
+const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shifted_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engine_tail;
 
 const engine_head =
     \\// The engine's part: what a 3D shader's file reads, and the vertex stage.
