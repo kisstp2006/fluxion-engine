@@ -11,7 +11,9 @@
 //!
 //! A program that watches its game's graphs run - an editor's Play - sets
 //! `trail` before `App.useScripts`: each graph is then made with a call
-//! before each node that runs, and what ran is kept there till it is taken.
+//! before each node that runs, and calls with what its pins are given and
+//! give, and what ran, and the last value each pin had, are kept there till
+//! they are taken.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -37,12 +39,30 @@ pub var trail: ?*Trail = null;
 /// is set.
 pub const trace_call = "__graph_ran";
 
+/// The call a graph is made with for what a pin of a node that runs is
+/// given or gives, while `trail` is set.
+pub const saw_call = "__graph_saw";
+
+/// The most of a value kept, in bytes: the rest of a long one is cut.
+pub const longest_value = 96;
+
 pub const Trail = struct {
     gpa: Allocator,
     /// The graphs made, by the number their calls give: each one's path.
     files: std.ArrayList([]const u8) = .empty,
     /// The nodes that ran since what ran was last taken, each once.
     ran: std.AutoArrayHashMapUnmanaged(Ran, void) = .empty,
+    /// The pins' names met, each once: `Seen.pin` is a place here.
+    pins: std.ArrayList([]const u8) = .empty,
+    /// The last value each pin watched had since they were last taken, as
+    /// Flux's `str` writes it, cut at `longest_value`; the trail's own.
+    values: std.AutoArrayHashMapUnmanaged(Seen, []u8) = .empty,
+
+    pub const Seen = struct {
+        ran: Ran,
+        /// Its name's place in `pins`.
+        pin: u32,
+    };
 
     pub const Ran = struct {
         /// Its graph's place in `files`.
@@ -60,6 +80,39 @@ pub const Trail = struct {
         for (self.files.items) |path| self.gpa.free(path);
         self.files.deinit(self.gpa);
         self.ran.deinit(self.gpa);
+        self.clearValues();
+        self.values.deinit(self.gpa);
+        for (self.pins.items) |pin| self.gpa.free(pin);
+        self.pins.deinit(self.gpa);
+    }
+
+    /// The values watched let go of, once taken.
+    pub fn clearValues(self: *Trail) void {
+        for (self.values.values()) |text| self.gpa.free(text);
+        self.values.clearRetainingCapacity();
+    }
+
+    /// The place of the pin's name `pin` in `pins`.
+    fn pinOf(self: *Trail, pin: []const u8) Allocator.Error!u32 {
+        for (self.pins.items, 0..) |known, i| if (std.mem.eql(u8, known, pin)) return @intCast(i);
+        try self.pins.append(self.gpa, try self.gpa.dupe(u8, pin));
+        return @intCast(self.pins.items.len - 1);
+    }
+
+    /// The pin `pin` of a node that ran held `value`: kept in place of
+    /// what it held before.
+    fn see(self: *Trail, ran_at: Ran, pin: []const u8, value: []const u8) Allocator.Error!void {
+        const key: Seen = .{ .ran = ran_at, .pin = try self.pinOf(pin) };
+        const kept = value[0..@min(value.len, longest_value)];
+        const got = try self.values.getOrPut(self.gpa, key);
+        if (got.found_existing) {
+            if (std.mem.eql(u8, got.value_ptr.*, kept)) return;
+            self.gpa.free(got.value_ptr.*);
+        }
+        got.value_ptr.* = self.gpa.dupe(u8, kept) catch |err| {
+            _ = self.values.swapRemove(key);
+            return err;
+        };
     }
 
     /// The number of the graph at `path`: the one it had, if it was made
@@ -77,6 +130,12 @@ pub fn ran(file: i64, function: i64, node: i64) void {
     t.ran.put(t.gpa, .{ .file = @intCast(file), .function = @intCast(function), .node = @intCast(node) }, {}) catch {};
 }
 
+/// What a graph's watching call does: the pin's value kept.
+pub fn saw(file: i64, function: i64, node: i64, pin: []const u8, value: []const u8) void {
+    const t = trail orelse return;
+    t.see(.{ .file = @intCast(file), .function = @intCast(function), .node = @intCast(node) }, pin, value) catch {};
+}
+
 /// The language added to the table, once.
 pub fn add() void {
     if (languages.named(language.id) != null) return;
@@ -91,7 +150,7 @@ fn translate(gpa: Allocator, path: []const u8, bytes: []const u8) anyerror![]u8 
     defer graph.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const trace: ?fluxion_graph.compile.Options.Trace = if (trail) |t| .{ .call = trace_call, .file = try t.fileOf(path) } else null;
+    const trace: ?fluxion_graph.compile.Options.Trace = if (trail) |t| .{ .call = trace_call, .file = try t.fileOf(path), .saw = saw_call } else null;
     const made = try fluxion_graph.compile.compile(arena.allocator(), &graph.file, .{ .path = path, .trace = trace });
     for (made.problems) |problem| {
         const function = if (problem.function) |at| graph.file.functions.items[at].name else "the struct";
@@ -269,4 +328,51 @@ test "with a trail set, the nodes of a graph that ran are kept, and the way not 
     try testing.expectEqualStrings("lamp.fxgraph", trail_kept.files.items[0]);
     for ([_]u32{ 1, 2, 3 }) |node| try testing.expect(trail_kept.ran.contains(.{ .file = 0, .function = 0, .node = node }));
     try testing.expect(!trail_kept.ran.contains(.{ .file = 0, .function = 0, .node = 4 }));
+}
+
+test "with a trail set, the last value each linked pin of a node that ran had is kept, as Flux writes it" {
+    var trail_kept = Trail.init(testing.allocator);
+    defer trail_kept.deinit();
+    trail = &trail_kept;
+    defer trail = null;
+
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io, .fixed_delta = 0.25 });
+    defer app.destroy();
+    app.time.source = .{ .fixed = 0.25 };
+    try app.useScripts(.{});
+    // self.total = self.total + dt, each frame.
+    const counter = try app.addScript("counter.fxgraph",
+        \\{ "fluxion_graph": 1,
+        \\  "variables": [{ "name": "total", "type": "float", "default": 0.0 }],
+        \\  "functions": [{ "name": "update", "kind": "event", "params": [{ "name": "dt", "type": "float" }],
+        \\  "nodes": [
+        \\    { "id": 1, "kind": "entry" },
+        \\    { "id": 2, "kind": "var.set", "member": "total" },
+        \\    { "id": 3, "kind": "math.add" },
+        \\    { "id": 4, "kind": "var.get", "member": "total" } ],
+        \\  "links": [
+        \\    { "from": { "node": 1, "pin": "then" }, "to": { "node": 2, "pin": "run" } },
+        \\    { "from": { "node": 4, "pin": "out" }, "to": { "node": 3, "pin": "a" } },
+        \\    { "from": { "node": 1, "pin": "dt" }, "to": { "node": 3, "pin": "b" } },
+        \\    { "from": { "node": 3, "pin": "out" }, "to": { "node": 2, "pin": "value" } } ],
+        \\  "next_id": 5 }] }
+    );
+    _ = try app.world.spawnWith(.{script.Script.of(counter)});
+    _ = try app.step();
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const Value = struct {
+        fn of(t: *Trail, node: u32, pin: []const u8) ?[]const u8 {
+            for (t.values.keys(), t.values.values()) |key, text| {
+                if (key.ran.node == node and std.mem.eql(u8, t.pins.items[key.pin], pin)) return text;
+            }
+            return null;
+        }
+    };
+    // The second frame's: what the set was given, and the entry's dt.
+    try testing.expectEqualStrings("0.5", Value.of(&trail_kept, 2, "value").?);
+    try testing.expectEqualStrings("0.25", Value.of(&trail_kept, 1, "dt").?);
+    try testing.expectEqual(@as(usize, 2), trail_kept.values.count());
+    trail_kept.clearValues();
+    try testing.expectEqual(@as(usize, 0), trail_kept.values.count());
 }

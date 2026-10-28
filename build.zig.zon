@@ -168,8 +168,8 @@
         // VM: a language of `script/languages.zig`. Built over this
         // package's fluxion-json, as fluxion-ui is over its own.
         .fluxion_graph = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-graph#d49cce3554e51995c1484e7b7333ae067c4eb99a",
-            .hash = "fluxion_graph-0.1.0-FZ-0m16RAwBvz9cGVwgeu92jcDDkHUZlRvevNeRBbQBX",
+            .url = "git+https://github.com/kisstp2006/fluxion-graph#7a6c1c1c36fc053b1ec262f70fc325eb11bf60e6",
+            .hash = "fluxion_graph-0.1.0-FZ-0myC7AwDle9GjGMrzkzmrYKMxykovML5BO8zl98ql",
         },
     },
     .paths = .{
