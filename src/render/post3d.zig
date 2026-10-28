@@ -28,7 +28,9 @@
 //!   view gathered up to last frame, taken back along each pixel's motion
 //!   and clipped to its neighbours - fluxion-smooth's `parts.resolve`. What
 //!   comes after reads what it gathered, and the tone pass sharpens it a
-//!   little.
+//!   little. Where the world is drawn smaller than the picture, it gathers
+//!   at the picture's size instead - each frame's pixels put where they
+//!   were drawn - fluxion-smooth's `parts.upscale`: temporal upscaling.
 //! - **The sun's rays**: from each pixel toward the sun on the screen, what
 //!   is brighter than white and nothing stands in front of - the sky, its
 //!   sun - added up and dimming with distance: shafts through what stands
@@ -154,6 +156,14 @@ pub const Taa = struct {
     /// How much of a still pixel this frame makes: one where the view
     /// gathered nothing yet.
     blend: f32,
+    /// The size it gathers at, where larger than the targets': the world
+    /// drawn smaller and gathered up to it. Nought for the targets' own.
+    size: [2]u32 = .{ 0, 0 },
+
+    /// Whether it gathers larger than `width` by `height`.
+    pub fn upscales(self: Taa, width: u32, height: u32) bool {
+        return self.size[0] > width or self.size[1] > height;
+    }
 };
 
 /// The three corners of a triangle that covers the whole target.
@@ -434,6 +444,22 @@ const resolve_source = vertex_part ++
 ++ smooth_parts.reproject ++ smooth_parts.clip ++ smooth_parts.resolve("gathered", "SOURCE", "HISTORY", "MOTION", "GEOMETRY", "z") ++
     \\fragment {
     \\    target = gathered(UV, vec2(1.0) / TEXEL.xy, vec2(JITTER.z, JITTER.w * TEXEL.z), KNOBS.x);
+    \\}
+;
+
+/// Temporal upscaling: the light, drawn `JITTER` aside at `MORE.xy`
+/// pixels, gathered into `HISTORY` at `1 / TEXEL.xy` along `MOTION`;
+/// `KNOBS.x` how much of a still pixel a frame drawn on its middle makes.
+/// See `Taa`.
+const upscale_source = vertex_part ++
+    \\texture2d SOURCE : 0;
+    \\texture2d HISTORY : 1;
+    \\texture2d MOTION : 2;
+    \\texture2d GEOMETRY : 3;
+    \\
+++ smooth_parts.reproject ++ smooth_parts.clip ++ smooth_parts.upscale("gathered", "SOURCE", "HISTORY", "MOTION", "GEOMETRY", "z") ++
+    \\fragment {
+    \\    target = gathered(UV, vec2(1.0) / TEXEL.xy, MORE.xy, vec2(JITTER.z, JITTER.w * TEXEL.z), KNOBS.x);
     \\}
 ;
 
@@ -739,10 +765,12 @@ const tone_source = vertex_part ++
     \\fragment {
     \\    vec4 light = sample(SOURCE, UV);
     \\    vec3 c = light.rgb;
-    \\    // Sharpened: the pixel pushed away from its neighbours' mean.
+    \\    // Sharpened: the pixel pushed away from its neighbours' mean - its
+    \\    // own neighbours, `TEXEL.w` of the targets' where it is larger.
     \\    if (MORE.w > 0.0) {
-    \\        vec3 around = sample(SOURCE, UV + vec2(TEXEL.x, 0.0)).rgb + sample(SOURCE, UV - vec2(TEXEL.x, 0.0)).rgb
-    \\            + sample(SOURCE, UV + vec2(0.0, TEXEL.y)).rgb + sample(SOURCE, UV - vec2(0.0, TEXEL.y)).rgb;
+    \\        vec2 px = TEXEL.xy * TEXEL.w;
+    \\        vec3 around = sample(SOURCE, UV + vec2(px.x, 0.0)).rgb + sample(SOURCE, UV - vec2(px.x, 0.0)).rgb
+    \\            + sample(SOURCE, UV + vec2(0.0, px.y)).rgb + sample(SOURCE, UV - vec2(0.0, px.y)).rgb;
     \\        c = max(c + (c - around * 0.25) * MORE.w, vec3(0.0));
     \\    }
     \\    vec3 seen = (c + sample(GLOW, UV).rgb * KNOBS.w + sunLight(UV)) * KNOBS.x * GRADE.rgb;
@@ -1009,6 +1037,8 @@ pub const Post3D = struct {
     motion_stage: Stage = .{},
     /// Temporal antialiasing: see `Taa`.
     resolve: Stage = .{},
+    /// The same, gathering larger than the world is drawn.
+    upscale: Stage = .{},
     /// An effect's picture gathered over frames - the occlusion's bytes, and
     /// light: see `Gathering`.
     gather_bytes: Stage = .{},
@@ -1064,6 +1094,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
         try self.compile(gpa, &self.motion_stage, motion_source, if (half.render_target and half.sampled) .rgba16_float else .rgba8_unorm, false, "3D motion");
         try self.compile(gpa, &self.resolve, resolve_source, light_format, false, "3D temporal antialiasing");
+        try self.compile(gpa, &self.upscale, upscale_source, light_format, false, "3D temporal upscaling");
         try self.compile(gpa, &self.gather_bytes, gather_source, .rgba8_unorm, false, "3D occlusion, gathered");
         try self.compile(gpa, &self.gather_light, gather_source, light_format, false, "3D light, gathered");
         return self;
@@ -1075,7 +1106,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1220,14 +1251,20 @@ pub const Post3D = struct {
             });
             source = targets.reflected.?;
         };
-        // Gathered over frames: what follows reads what was gathered.
+        // Gathered over frames: what follows reads what was gathered - at
+        // the picture's size where it was gathered larger.
         var gathered = false;
+        var source_size: [2]u32 = .{ width, height };
         if (taa) |held| if (targets.motion) |motion| if (targets.geometry) |geometry| {
-            try self.queueReading(gpa, self.resolve.pipeline, .{ .texture = held.next }, width, height, .dont_care, &.{ source, held.previous, motion, geometry }, 0b1100, .{
-                .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
+            const larger = held.upscales(width, height);
+            const size: [2]u32 = if (larger) held.size else .{ width, height };
+            try self.queueReading(gpa, if (larger) self.upscale.pipeline else self.resolve.pipeline, .{ .texture = held.next }, size[0], size[1], .dont_care, &.{ source, held.previous, motion, geometry }, 0b1100, .{
+                .texel = .{ 1 / @as(f32, @floatFromInt(size[0])), 1 / @as(f32, @floatFromInt(size[1])), flip, 0 },
                 .knobs = .{ std.math.clamp(held.blend, 0, 1), 0, 0, 0 },
+                .more = .{ @floatFromInt(width), @floatFromInt(height), 0, 0 },
             });
             source = held.next;
+            source_size = size;
             gathered = true;
         };
         const glow: Glow = if (look.glow) try self.glowOf(gpa, targets, source, look, flip) else .{ .texture = self.black, .weight = 1 };
@@ -1275,7 +1312,7 @@ pub const Post3D = struct {
 
         // Toned into the picture - or into a picture of its own first,
         // where it is smoothed after.
-        const smoothing = look.smooth;
+        const smoothing = look.smooth and source_size[0] == width and source_size[1] == height;
         if (smoothing and targets.toned == null) targets.toned = try device.createTexture(.{
             .width = width,
             .height = height,
@@ -1292,7 +1329,7 @@ pub const Post3D = struct {
             .aces => 3,
         };
         try self.queue(gpa, if (over and !smoothing) self.tone.over else self.tone.pipeline, tone_into, tone_width, tone_height, if (over and !smoothing) .load else .dont_care, &.{ source, glow.texture, shafts }, .{
-            .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
+            .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(source_size[0])) },
             .knobs = .{ look.exposure, look.white, curve, if (look.glow) look.glow_intensity / glow.weight else 0 },
             .more = .{ look.saturation, look.contrast, look.vignette, look.sharpen + @as(f32, if (gathered) taa_sharpen else 0) },
             .grade = whiteOf(look.temperature),

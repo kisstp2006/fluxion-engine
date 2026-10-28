@@ -190,7 +190,9 @@ pub const Frame = extern struct {
     /// One in `x` where the frame is gathered over frames - temporal
     /// antialiasing - and the frame's number in `y`, from nought to 4095:
     /// what turns a soft shadow's readings at each pixel, a little
-    /// differently each frame.
+    /// differently each frame. In `z`, how many levels finer a surface's
+    /// pictures are read than its pixels choose: below nought where the
+    /// world is drawn smaller than the picture and gathered up to it.
     noise: [4]f32 = @splat(0),
     /// One in `x` where the fog volumes are read from the froxels - see
     /// `render/froxel_fog.zig` - where the grid begins, the log of where
@@ -315,7 +317,7 @@ pub const frame_block =
     \\    mat4 PREVIOUS_VIEW_PROJECTION;
     \\    vec4 JITTER;
     \\    // One in `x` where the frame is gathered over frames; the frame's
-    \\    // number in `y`.
+    \\    // number in `y`; in `z`, the bias of the surface's pictures' level.
     \\    vec4 NOISE;
     \\    // One in `x` where the fog volumes are read from the froxels; where
     \\    // they begin, the log of where they end over that, and their slices.
@@ -1420,9 +1422,9 @@ fn spliced(comptime skinned: bool, comptime motion: bool) []const u8 {
 
 /// What the fragment stage starts with: the surface as the material says.
 /// One line, written after the stage's `{`.
-const prologue = " vec4 ALBEDO_TEXEL = sample(ALBEDO_TEXTURE, UV);" ++
-    " vec4 SURFACE_TEXEL = sample(SURFACE_TEXTURE, UV);" ++
-    " vec3 EMISSION_TEXEL = toLinear(sample(EMISSION_TEXTURE, UV).rgb);" ++
+const prologue = " vec4 ALBEDO_TEXEL = sample_bias(ALBEDO_TEXTURE, UV, NOISE.z);" ++
+    " vec4 SURFACE_TEXEL = sample_bias(SURFACE_TEXTURE, UV, NOISE.z);" ++
+    " vec3 EMISSION_TEXEL = toLinear(sample_bias(EMISSION_TEXTURE, UV, NOISE.z).rgb);" ++
     " vec3 ALBEDO = toLinear(ALBEDO_TEXEL.rgb) * ALBEDO_COLOR.rgb * COLOR.rgb;" ++
     " float ALPHA = ALBEDO_TEXEL.a * ALBEDO_COLOR.a * COLOR.a;" ++
     " float METALLIC = SURFACE.x * SURFACE_TEXEL.b;" ++
@@ -1431,9 +1433,9 @@ const prologue = " vec4 ALBEDO_TEXEL = sample(ALBEDO_TEXTURE, UV);" ++
     " vec3 EMISSION = mix(EMISSION_TEXEL * EMISSION_COLOR.rgb, EMISSION_COLOR.rgb + EMISSION_TEXEL * EMISSION_COLOR.w, step(0.000001, EMISSION_COLOR.w));" ++
     // A normal map's `z` from its `x` and `y`: the two a compressed one
     // keeps - BC5's - and the same as the third for one that keeps it.
-    " vec2 prologue_normal = sample(NORMAL_TEXTURE, UV).rg * 2.0 - vec2(1.0);" ++
+    " vec2 prologue_normal = sample_bias(NORMAL_TEXTURE, UV, NOISE.z).rg * 2.0 - vec2(1.0);" ++
     " vec3 NORMAL_MAP = vec3(prologue_normal, sqrt(max(1.0 - dot(prologue_normal, prologue_normal), 0.0))) * 0.5 + vec3(0.5);" ++
-    " float AO = mix(1.0, sample(OCCLUSION_TEXTURE, UV).r, SURFACE.w);";
+    " float AO = mix(1.0, sample_bias(OCCLUSION_TEXTURE, UV, NOISE.z).r, SURFACE.w);";
 
 pub const prologue_len: u32 = prologue.len;
 

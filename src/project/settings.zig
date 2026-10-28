@@ -260,8 +260,10 @@ pub const Rendering = struct {
     lod_threshold: f32 = 1,
     /// How large the 3D world is drawn against the picture it goes into,
     /// from a quarter to twice: smaller is faster and softer, larger
-    /// sharper and slower. The interface and the 2D world are drawn as
-    /// they are.
+    /// sharper and slower. With temporal antialiasing, a smaller world is
+    /// gathered up to the picture's size over frames - temporal upscaling -
+    /// and keeps most of its detail. The interface and the 2D world are
+    /// drawn as they are.
     scale_3d: f32 = 1,
     /// Work the fog volumes out in a grid fitted to the camera - froxels -
     /// lit by the suns and the lamps past their shadows and gathered over
@@ -498,7 +500,7 @@ pub const Rendering = struct {
         .shadow_filter = .{attr.Doc{ .text = "How a 3D shadow's edge is smoothed: hard is as crisp as the shadow's texels, its stairs smoothed into a line - for a lamp at night; soft reads more for a softer edge, high the softest and the default. Moments keeps a blurred picture of the shadows beside the atlas - a third more memory than the atlas itself, 85 MiB at 4096 - and reads an edge of any width in a few readings. It suits lights of a modest size; a very large light's wide edges over layered rooms come out a little darker and narrower than the soft filters' with temporal antialiasing." }},
         .reflection_probe_size = .{attr.Doc{ .text = "How many texels across a reflection probe's sharpest picture is, and each face it is captured from: sharper mirrors for more memory and a dearer capture. Every probe is captured again when it changes." }},
         .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "How many pixels a dense mesh's coarser level may differ from the whole before the finer one is drawn; nought draws every mesh whole." } },
-        .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower." } },
+        .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn against the picture: smaller is faster and softer, larger sharper and slower. With temporal antialiasing a smaller world is gathered up to the picture over frames - temporal upscaling - and keeps most of its detail: 0.67 or 0.5 for a heavy scene." } },
         .froxel_fog = .{attr.Doc{ .text = "Work the fog volumes out in a grid fitted to the camera, lit by the suns and the lamps past their shadows and smoothed over frames, every surface fogged by one reading of it. Off, or where the device makes no volume textures, each pixel walks the volumes, lit by the suns alone." }},
         .depth_prepass = .{ attr.Advanced{}, attr.Doc{ .text = "Draw the solid surfaces' depth before their light: each pixel lit once, by what is in front, for their corners worked out twice. Faster where many surfaces stand behind each other and the light is dear." } },
         .culling_tree = .{ attr.Label{ .text = "Culling tree" }, attr.Doc{ .text = "Keep the meshes that stand still in a tree of boxes: a part of the world off the camera, and out of every shadow's view, is passed over whole." } },

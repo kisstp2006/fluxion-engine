@@ -50,8 +50,8 @@
         // Without this the same shader would be in this repository twice, in
         // two languages, drifting apart.
         .fluxion_shader = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-shader#fb815e9c71290a4e0da17192dab40a738195fc8a",
-            .hash = "fluxion_shader-0.2.1-FqFMEgk6CAD4cWHxXJJ2pnLK3bwzbpGkaPzVxFdVnwqh",
+            .url = "git+https://github.com/kisstp2006/fluxion-shader#d9782cbdf823e506651f4f372adfcbed09000a7c",
+            .hash = "fluxion_shader-0.2.1-FqFMEsJGCAC8HUVr_swp9AWyte8XmG5_mulHtCss6eOB",
         },
 
         // Projections and matrices, and the one type that knows OpenGL's
@@ -83,8 +83,8 @@
         // last frame, and the shader parts for reprojection, history
         // clipping and edge-aware filtering. Its GPU side is built below.
         .fluxion_smooth = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-smooth#45b4067ca3de514eca0662693d549aa250463111",
-            .hash = "fluxion_smooth-0.1.0-9ZwYDhzqAADr9Mzqsa3vyNOwXW4paY8OBVHVlRABPtu6",
+            .url = "git+https://github.com/kisstp2006/fluxion-smooth#ebdc9ad040ac7bc3fec5e064b88a5854d2f9bcd0",
+            .hash = "fluxion_smooth-0.1.0-9ZwYDvkCAQDKJfeSL_P3s4v3PSReb9mBJXu6kkstwrgB",
         },
         .fluxion_debugdraw = .{
             .url = "git+https://github.com/kisstp2006/fluxion-debugdraw#de7c0a473a61aa205fa3e684fbeaea8285410853",

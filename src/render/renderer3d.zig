@@ -89,6 +89,7 @@ const probe_volumes = @import("probe_volumes.zig");
 const screenFlip = @import("material.zig").screenFlip;
 const shader3d = @import("shader3d.zig");
 const smoothing = @import("smoothing.zig");
+const smooth = @import("fluxion_smooth");
 const shadow_moments = @import("shadow_moments.zig");
 const froxel_fog = @import("froxel_fog.zig");
 const shaders = @import("shaders.zig");
@@ -644,6 +645,13 @@ pub const Renderer3D = struct {
     /// from minus one to one, and in pixels.
     taa: bool = false,
     jitter: [4]f32 = @splat(0),
+    /// The jitter's cycle this draw: a longer one where the world is drawn
+    /// smaller than the picture and gathered up to it.
+    jitter_cycle: smooth.Jitter = .{},
+    /// How many levels finer the surfaces' pictures are read: the log of
+    /// the scale the world is drawn at where it is gathered up to the
+    /// picture, so they keep the picture's detail; nought otherwise.
+    texture_bias: f32 = 0,
     /// Whether the geometry pass drew what is on the camera's front layers:
     /// then the depth it leaves is theirs, not the world's.
     geometry_fronted: bool = false,
@@ -1188,8 +1196,13 @@ pub const Renderer3D = struct {
         self.wants_motion = !lighting.capture and (self.debug.view == .motion_vectors or self.taa);
         self.jitter = @splat(0);
         var drawn_projection = view_projection;
+        // Drawn smaller than the picture, gathered up to it: temporal
+        // upscaling, over a longer cycle.
+        const upscaled = self.taa and (drawn_width < width or drawn_height < height);
+        self.jitter_cycle = app.smoothing.jitterFor(if (upscaled) 1 / scale else 1);
+        self.texture_bias = if (upscaled) @log2(scale) else 0;
         if (self.taa) {
-            const jitter = app.smoothing.jitter;
+            const jitter = self.jitter_cycle;
             const frame = app.smoothing.tracker.frame;
             const offset = jitter.offset(frame);
             self.jitter = .{ 2 * offset[0] / drawn_view.width, 2 * offset[1] / drawn_view.height, offset[0], offset[1] };
@@ -1292,7 +1305,7 @@ pub const Renderer3D = struct {
                 var narrower = drawn_view;
                 narrower.fov = std.math.clamp(view.front_fov, 0.01, std.math.pi - 0.01);
                 front.view_projection = narrower.matrix(clip);
-                if (self.taa) front.view_projection = app.smoothing.jitter.apply(front.view_projection, app.smoothing.tracker.frame, drawn_view.width, drawn_view.height);
+                if (self.taa) front.view_projection = self.jitter_cycle.apply(front.view_projection, app.smoothing.tracker.frame, drawn_view.width, drawn_view.height);
             }
             try device.updateBuffer(self.front_frame, 0, std.mem.asBytes(&front));
             self.front_data = front;
@@ -1453,9 +1466,10 @@ pub const Renderer3D = struct {
         // has gathered only a few.
         var taa: ?post3d.Taa = null;
         if (self.taa and self.motion_drawn) {
-            const pair = try app.smoothing.histories.pair(gpa, device, .{ .view = view_key }, drawn_width, drawn_height, post.light_format);
+            const gathered: [2]u32 = if (upscaled) .{ width, height } else .{ drawn_width, drawn_height };
+            const pair = try app.smoothing.histories.pair(gpa, device, .{ .view = view_key }, gathered[0], gathered[1], post.light_format);
             const blend: f32 = if (pair.fresh or self.seen.fresh) 1 else @max(1 / @as(f32, @floatFromInt(self.seen.frames)), taa_blend);
-            taa = .{ .previous = pair.previous, .next = pair.next, .blend = blend };
+            taa = .{ .previous = pair.previous, .next = pair.next, .blend = blend, .size = if (upscaled) gathered else .{ 0, 0 } };
         }
         try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, taa, self.gatheringOf(app, view_key));
         // A debug view of one of the frame's pictures, over it: where this
@@ -1759,7 +1773,7 @@ pub const Renderer3D = struct {
             .view_projection = view_projection,
             .previous_view_projection = self.previous_view_projection,
             .jitter = self.jitter,
-            .noise = if (self.taa) .{ 1, @floatFromInt(app.smoothing.tracker.frame % 4096), 0, 0 } else @splat(0),
+            .noise = if (self.taa) .{ 1, @floatFromInt(app.smoothing.tracker.frame % 4096), self.texture_bias, 0 } else @splat(0),
             .fog_grid = if (self.froxel_on) .{ 1, froxel_fog.near, @log(froxel_fog.far / froxel_fog.near), froxel_fog.slices } else @splat(0),
             .camera_position = .{ view.position.x, view.position.y, view.position.z, 1 },
             .camera_forward = .{ forward.x, forward.y, forward.z, if (view.projection == .orthogonal) 1 else 0 },

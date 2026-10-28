@@ -1389,6 +1389,45 @@ test "with temporal antialiasing asked for, each frame is drawn a different part
     try testing.expectEqual(@as([4]f32, @splat(0)), r.frame_data.noise);
 }
 
+test "with temporal antialiasing and the world drawn smaller than the picture, it gathers at the picture's size over a longer cycle; drawn larger, at its own" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    app.setScreenSpaceAa(.taa);
+    const r = &app.renderer3d;
+    const Gathered = struct {
+        fn size(a: *App) [2]u32 {
+            for (a.smoothing.histories.kept.keys(), a.smoothing.histories.kept.values()) |key, held| if (key.slot == 0) return .{ held.width, held.height };
+            return .{ 0, 0 };
+        }
+    };
+
+    app.setScale3d(0.5);
+    _ = try app.step();
+    _ = try app.step();
+    try testing.expect(r.taa and r.motion_drawn);
+    try testing.expectEqual([2]u32{ 64, 64 }, Gathered.size(app));
+    // A cycle of eight times the ratio squared, the jitter in the drawn
+    // pixels - thirty-two a side.
+    try testing.expectEqual(@as(u32, 32), r.jitter_cycle.length);
+    try testing.expect(@abs(r.jitter[2]) <= 0.5 and @abs(r.jitter[3]) <= 0.5);
+    try testing.expectApproxEqAbs(r.jitter[2] * 2 / 32, r.jitter[0], 1e-6);
+    // The surfaces' pictures read a level finer, for the picture's detail.
+    try testing.expectEqual(@as(f32, -1), r.frame_data.noise[2]);
+
+    app.setScale3d(1);
+    _ = try app.step();
+    try testing.expectEqual([2]u32{ 64, 64 }, Gathered.size(app));
+    try testing.expectEqual(@as(f32, 0), r.frame_data.noise[2]);
+    try testing.expectEqual(app.smoothing.jitter.length, r.jitter_cycle.length);
+
+    app.setScale3d(2);
+    _ = try app.step();
+    try testing.expectEqual([2]u32{ 128, 128 }, Gathered.size(app));
+    try testing.expectEqual(app.smoothing.jitter.length, r.jitter_cycle.length);
+}
+
 test "with moment shadow maps asked for, the shadows are read from a picture of their moments half the atlas's size, written as tiles are drawn, and let go of when not" {
     const app = try headless();
     defer app.destroy();

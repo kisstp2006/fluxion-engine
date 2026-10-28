@@ -43,6 +43,13 @@ pub const Smoothing = struct {
         self.histories.endFrame(device);
     }
 
+    /// The jitter for a picture gathered `ratio` times as large across as
+    /// it is drawn: `jitter`, or, gathered larger, a longer cycle of it.
+    pub fn jitterFor(self: *const Smoothing, ratio: f32) smooth.Jitter {
+        if (ratio <= 1) return self.jitter;
+        return .{ .length = @max(self.jitter.length, smooth.Jitter.upscaling(ratio).length) };
+    }
+
     /// View `key` drawn this frame, `width` by `height`, through
     /// `view_projection`: last frame's, and whether what it gathered holds.
     pub fn see(self: *Smoothing, gpa: Allocator, key: u64, view_projection: math.Mat4, width: u32, height: u32) Allocator.Error!Seen {
