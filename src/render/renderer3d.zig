@@ -247,6 +247,21 @@ pub const Totals = struct {
 
     pub const parts = 5;
     pub const part_names = [parts][]const u8{ "gather", "shadows", "geometry", "surfaces", "post" };
+    /// The views of a frame whose parts the card's clock times, each with
+    /// a mark before its first part and after each: `timed_views` times
+    /// `parts + 1` marks from nought, in the order drawn. See `gpuParts`.
+    pub const timed_views = rhi.max_timestamps / (parts + 1);
+
+    /// What the card spent on each part, in nanoseconds, every view timed
+    /// together, from the marks of a frame its device gave back.
+    pub fn gpuParts(timings: *const rhi.Timings) [parts]u64 {
+        var out: [parts]u64 = @splat(0);
+        for (0..timed_views) |view| for (&out, 0..) |*sum, part| {
+            const first = view * (parts + 1) + part;
+            sum.* += timings.between(first, first + 1) orelse 0;
+        };
+        return out;
+    }
 
     fn add(self: *Totals, drew: *const Renderer3D) void {
         for (&self.parts_ns, drew.parts_ns) |*sum, ns| sum.* += ns;
@@ -784,6 +799,10 @@ pub const Renderer3D = struct {
     /// the screen's - and of the frame before, which `tick` ends.
     this_frame: Totals = .{},
     last_frame: Totals = .{},
+    /// Whether this frame's draws mark the card's clock between their
+    /// parts, as `Totals.gpuParts` reads them, and how many have.
+    gpu_timed: bool = false,
+    gpu_views: u32 = 0,
     /// The meshes it left out for being off the camera's frustum.
     culled: u32 = 0,
     /// The point and spot lights it kept, and the samples a pixel it drew
@@ -1111,6 +1130,7 @@ pub const Renderer3D = struct {
     pub fn tick(self: *Renderer3D, gpa: Allocator) void {
         self.last_frame = self.this_frame;
         self.this_frame = .{};
+        self.gpu_views = 0;
         self.last_depth = null;
         if (self.post) |*held| held.tick();
         if (self.shadow_cache) |*cache| cache.frame += 1;
@@ -1148,7 +1168,7 @@ pub const Renderer3D = struct {
         self.fog_volumes_kept = 0;
         self.geometry_draws = 0;
         self.parts_ns = @splat(0);
-        var clock: PartClock = .start(app.io);
+        var clock: PartClock = .start(app.io, gpuBase(self));
         if (width == 0 or height == 0) return;
         const gpa = app.gpa;
         const device = self.device;
@@ -3487,17 +3507,46 @@ fn lightsMore(_: void, a: shadows3d.Lamp, b: shadows3d.Lamp) bool {
     return a.range / @max(a.distance, 0.001) > b.range / @max(b.distance, 0.001);
 }
 
+/// The first of the marks this draw puts on the card's clock, if this
+/// frame's draws are timed and there is room for one more.
+fn gpuBase(self: *Renderer3D) ?Gpu {
+    if (!self.gpu_timed or self.gpu_views >= Totals.timed_views) return null;
+    defer self.gpu_views += 1;
+    return .{ .device = self.device, .next = self.gpu_views * (Totals.parts + 1) };
+}
+
+/// Where a part clock marks the card's clock: the device, and the mark the
+/// next lap writes.
+const Gpu = struct {
+    device: *rhi.Device,
+    next: u32,
+
+    /// Between submits, as a list of its own: whatever the device does
+    /// before it is in the part before.
+    fn mark(self: *Gpu) void {
+        const list = self.device.begin();
+        list.timestamp(self.next) catch return;
+        self.device.submit() catch {};
+        self.next += 1;
+    }
+};
+
 /// A clock for a draw's parts: each `lap` is how long since the one before.
-/// With no clock to read, every lap is nought.
+/// With no clock to read, every lap is nought. With `gpu`, each start and
+/// lap also marks the card's clock, for `Totals.gpuParts`.
 const PartClock = struct {
     io: ?std.Io,
     last: ?std.Io.Timestamp,
+    gpu: ?Gpu,
 
-    fn start(io: ?std.Io) PartClock {
-        return .{ .io = io, .last = if (io) |held| std.Io.Timestamp.now(held, .awake) else null };
+    fn start(io: ?std.Io, gpu: ?Gpu) PartClock {
+        var clock: PartClock = .{ .io = io, .last = if (io) |held| std.Io.Timestamp.now(held, .awake) else null, .gpu = gpu };
+        if (clock.gpu) |*marks| marks.mark();
+        return clock;
     }
 
     fn lap(self: *PartClock) u64 {
+        if (self.gpu) |*marks| marks.mark();
         const io = self.io orelse return 0;
         const now = std.Io.Timestamp.now(io, .awake);
         defer self.last = now;

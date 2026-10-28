@@ -1198,6 +1198,7 @@ pub fn step(self: *App) anyerror!bool {
 
     if (!try self.readWindows()) return false;
     self.frame_stats.begin(self.io);
+    self.renderer3d.gpu_timed = self.frame_stats.keeping() and self.device.caps().features.timestamps;
     try frame_steps.run(self, &frame_steps.news);
 
     // In the background - an Android app switched away from, a page hidden -
@@ -1230,6 +1231,13 @@ pub fn step(self: *App) anyerror!bool {
                 for (&ms, drew.parts_ns) |*m, ns| m.* = @floatCast(@as(f64, @floatFromInt(ns)) / 1e6);
                 break :parts ms;
             },
+            // Of a frame a few back: the card's clock is read without
+            // waiting for it.
+            .gpu_parts_ms = if (self.device.timings()) |timings| parts: {
+                var ms: [5]f32 = undefined;
+                for (&ms, rendering3d.Totals.gpuParts(&timings)) |*m, ns| m.* = @floatCast(@as(f64, @floatFromInt(ns)) / 1e6);
+                break :parts ms;
+            } else null,
         });
     }
 

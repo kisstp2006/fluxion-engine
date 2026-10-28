@@ -58,6 +58,9 @@ pub const Frame = struct {
     /// The 3D draws' parts: gathering, shadows, the geometry pass, the
     /// surfaces and the passes after.
     draw_parts_ms: [5]f32 = @splat(0),
+    /// The same parts as the card spent on them, where its clock was read
+    /// this frame: of a frame a few back, which is the same on average.
+    gpu_parts_ms: ?[5]f32 = null,
     /// Of the draw: letting go of meshes and targets no longer used.
     tidy_ms: f32 = 0,
 };
@@ -180,6 +183,13 @@ pub const FrameStats = struct {
         /// The 3D draws' parts, as `Slow` names them, averaged over the
         /// frames: where the time goes when nothing stutters.
         parts_ms: Parts = .{},
+        /// What the card spent on the same parts, averaged over the frames
+        /// its clock was read in - `gpu_frames` of them - and their sum's
+        /// spread: where the time goes when the card is what holds a frame
+        /// back. Nought where the device keeps no time.
+        gpu_frames: usize = 0,
+        gpu_parts_ms: Parts = .{},
+        gpu_draw_ms: Spread = .{},
         /// The frames that worked longest, the slowest first, each with what
         /// it spent its time on: where a stutter comes from.
         slowest: [slowest_kept]Slow = @splat(.{}),
@@ -244,6 +254,22 @@ pub const FrameStats = struct {
             var sum: f64 = 0;
             for (kept) |frame| sum += frame.draw_parts_ms[i];
             @field(out.parts_ms, name) = sum / @as(f64, @floatFromInt(kept.len));
+        }
+        var timed: usize = 0;
+        for (kept) |frame| {
+            const gpu = frame.gpu_parts_ms orelse continue;
+            var sum: f64 = 0;
+            inline for (.{ "gather", "shadows", "geometry", "surfaces", "post" }, 0..) |name, i| {
+                @field(out.gpu_parts_ms, name) += gpu[i];
+                sum += gpu[i];
+            }
+            numbers[timed] = sum;
+            timed += 1;
+        }
+        if (timed > 0) {
+            out.gpu_frames = timed;
+            inline for (.{ "gather", "shadows", "geometry", "surfaces", "post" }) |name| @field(out.gpu_parts_ms, name) /= @as(f64, @floatFromInt(timed));
+            out.gpu_draw_ms = spreadOf(numbers[0..timed]);
         }
         // The slowest, by the work in them.
         const order = try gpa.alloc(u32, kept.len);
@@ -322,7 +348,7 @@ test "the spread of a frame's times: the mean, the middle, the slow ones, the sl
     try testing.expectEqual(@as(f64, 100), spread.max);
 }
 
-test "a report leaves the warm-up out, and nothing is kept without a path" {
+test "a report leaves the warm-up out, and nothing is kept without a path; the card's parts are of the frames its clock was read in" {
     var stats: FrameStats = .{};
     defer stats.deinit(testing.allocator);
     stats.begin(null);
@@ -334,6 +360,8 @@ test "a report leaves the warm-up out, and nothing is kept without a path" {
         var frame = std.mem.zeroes(Frame);
         frame.meshes = if (i < FrameStats.warm_up) 1000 else 10;
         frame.draw_parts_ms = .{ 1, 2, 3, 4, if (i < FrameStats.warm_up) 50 else 5 };
+        // The card's clock read every other frame.
+        if (i % 2 == 0) frame.gpu_parts_ms = .{ 0.5, 1, 2, 0.5, 1 };
         stats.begin(null);
         stats.end(testing.allocator, null, 0.016, 0, frame);
     }
@@ -344,4 +372,8 @@ test "a report leaves the warm-up out, and nothing is kept without a path" {
     // The draws' parts, averaged without the warm-up.
     try testing.expectApproxEqAbs(@as(f64, 3), made.parts_ms.geometry, 1e-6);
     try testing.expectApproxEqAbs(@as(f64, 5), made.parts_ms.post, 1e-6);
+    // The card's, over the frames it was read in.
+    try testing.expectEqual(@as(usize, 10), made.gpu_frames);
+    try testing.expectApproxEqAbs(@as(f64, 2), made.gpu_parts_ms.geometry, 1e-6);
+    try testing.expectApproxEqAbs(@as(f64, 5), made.gpu_draw_ms.mean, 1e-6);
 }
