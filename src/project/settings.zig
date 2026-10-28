@@ -294,23 +294,23 @@ pub const Rendering = struct {
         enabled: bool = true,
         msaa_3d: Msaa = .disabled,
         screen_space_aa: ScreenSpaceAa = .disabled,
-        shadow_atlas_size: ShadowAtlasSize = .x2048,
+        shadow_atlas_size: ShadowAtlasSize = .x4096,
         shadow_filter: ShadowFilter = .soft_low,
         reflection_probe_size: ReflectionProbeSize = .x64,
         lod_threshold: f32 = 2,
         scale_3d: f32 = 1,
-        froxel_fog: bool = false,
+        froxel_fog: bool = true,
 
         pub const reflect_fields = .{
             .enabled = .{attr.Doc{ .text = "Draw with these on Android and in a browser, in place of the settings above." }},
             .msaa_3d = .{ attr.Label{ .text = "MSAA 3D" }, attr.Doc{ .text = "Samples a pixel of the 3D layer on a phone or in a browser." } },
             .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "The edge smoother over the 3D picture on a phone or in a browser." } },
-            .shadow_atlas_size = .{attr.Doc{ .text = "The shadows' picture's side on a phone or in a browser." }},
+            .shadow_atlas_size = .{attr.Doc{ .text = "The shadows' picture's side on a phone or in a browser. As on a desktop by default: a shadow is kept off a surface by a part of its texel, so a smaller picture lets light through where a thin roof meets a wall." }},
             .shadow_filter = .{attr.Doc{ .text = "How a shadow's edge is smoothed on a phone or in a browser." }},
             .reflection_probe_size = .{attr.Doc{ .text = "A reflection probe's sharpest picture's side on a phone or in a browser." }},
             .lod_threshold = .{ attr.Label{ .text = "LOD threshold" }, attr.Range{ .min = 0, .max = 64 }, attr.Doc{ .text = "Pixels a dense mesh's coarser level may differ by on a phone or in a browser." } },
             .scale_3d = .{ attr.Label{ .text = "Scale 3D" }, attr.Range{ .min = 0.25, .max = 2 }, attr.Doc{ .text = "How large the 3D world is drawn on a phone or in a browser, against the picture." } },
-            .froxel_fog = .{attr.Doc{ .text = "Work the fog volumes out in froxels on a phone or in a browser, where the device makes volumes." }},
+            .froxel_fog = .{attr.Doc{ .text = "Work the fog volumes out in froxels on a phone or in a browser, where the device makes volumes: lit by the lamps too, and cheaper than each pixel walking them. Where it makes none, each pixel walks them, lit by the suns alone." }},
         };
     };
 
@@ -1152,12 +1152,15 @@ test "a project draws its shadows and edges at their smoothest unless it says ot
 }
 
 test "on a phone or in a browser the mobile settings take the place of their own, where they are enabled" {
-    const desk: Rendering = .{ .msaa_3d = .x4, .shadow_atlas_size = .x4096, .scale_3d = 1.5, .lod_threshold = 1 };
+    const desk: Rendering = .{ .msaa_3d = .x4, .shadow_atlas_size = .x8192, .scale_3d = 1.5, .lod_threshold = 1 };
     const phone = desk.forPhone(true);
     try std.testing.expectEqual(Rendering.Msaa.disabled, phone.msaa_3d);
-    try std.testing.expectEqual(Rendering.ShadowAtlasSize.x2048, phone.shadow_atlas_size);
+    try std.testing.expectEqual(Rendering.ShadowAtlasSize.x4096, phone.shadow_atlas_size);
     try std.testing.expectEqual(@as(f32, 1), phone.scale_3d);
     try std.testing.expectEqual(@as(f32, 2), phone.lod_threshold);
+    // The fog in froxels on a phone too: where the device makes no volumes,
+    // the renderer walks the fog instead.
+    try std.testing.expect(phone.froxel_fog);
     try std.testing.expectEqual(Rendering.Msaa.x4, desk.forPhone(false).msaa_3d);
     var off = desk;
     off.mobile.enabled = false;
