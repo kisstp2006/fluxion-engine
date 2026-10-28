@@ -2898,6 +2898,48 @@ test "a script asks the tree, a group, how things show, the time, the keys, the 
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
 }
 
+test "a script asks after the window and the clipboard, and changes them: with no window, the clipboard is the program's own" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("desk.flux",
+        \\var mode = "";
+        \\var wide = 0;
+        \\var screens = -1;
+        \\var pointer = "";
+        \\var had = true;
+        \\var has = false;
+        \\var pasted = "";
+        \\struct Desk {
+        \\    fn ready(self) {
+        \\        had = app.hasClipboardText();
+        \\        app.setWindowTitle("Notes - 3 notes") catch {};
+        \\        app.setWindowMode(.maximized) catch {};
+        \\        app.setCursor(.confined) catch {};
+        \\        app.setWindowSize(640, 360) catch {};
+        \\        mode = app.windowMode().name();
+        \\        wide = app.windowSize().x;
+        \\        screens = app.screenCount();
+        \\        pointer = app.cursor().name();
+        \\        app.setClipboardText("a note, copied") catch {};
+        \\        has = app.hasClipboardText();
+        \\        pasted = app.clipboardText() catch "";
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{Script.of(file)});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    // No window: its mode, screens and pointer are what one would start as,
+    // and a size asked for is what the app draws into at once.
+    try testing.expectEqualStrings("windowed", globalText(app, file, "mode"));
+    try testing.expectEqual(@as(i64, 640), global(app, file, "wide").asInt());
+    try testing.expectEqual(@as(i64, 0), global(app, file, "screens").asInt());
+    try testing.expectEqualStrings("normal", globalText(app, file, "pointer"));
+    try testing.expect(!global(app, file, "had").asBool());
+    try testing.expect(global(app, file, "has").asBool());
+    try testing.expectEqualStrings("a note, copied", globalText(app, file, "pasted"));
+}
+
 test "a script casts a ray, reads a RayCast2D, kicks a body and asks an area what is in it" {
     const app = try scripted(.{});
     defer app.destroy();
