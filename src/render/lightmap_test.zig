@@ -92,6 +92,28 @@ test "a room baked: its walls read the lightmap, a ball that moves the probes, a
     try testing.expect(under[0] > 0);
     try testing.expect(under[2] > 0);
 
+    // More meshes lit from the probes than a frame has samples for: those
+    // whose middles share a cell of the world share one, so each is lit,
+    // and none is left in the sky's light alone.
+    for (0..300) |i| {
+        const f: f32 = @floatFromInt(i);
+        _ = try app.world.spawnWith(.{
+            Transform3D.at(@mod(f * 0.37, 4) - 2, -1.5 + @mod(f * 0.13, 1), @mod(f * 0.71, 4) - 2.5),
+            MeshInstance3D{ .gi_mode = .dynamic },
+            PrimitiveMesh3D{ .shape = .sphere, .size = .init(0.1, 0.1, 0.1) },
+        });
+    }
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(r.gi_probed > 1 and r.gi_probed < 300);
+    var probed: usize = 0;
+    for (r.gathered.items) |instance| {
+        if (instance.gi[0] < 0) probed += 1;
+        // Lit from the lightmap or the probes, never from neither.
+        try testing.expect(!std.meta.eql(instance.gi, @as([4]f32, @splat(0))));
+    }
+    try testing.expect(probed > 256);
+
     // A lamp baked only for its bounces is drawn as well.
     app.world.get(lamp, PointLight3D).?.bake = .indirect;
     _ = try app.step();

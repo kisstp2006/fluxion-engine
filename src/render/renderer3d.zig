@@ -150,6 +150,27 @@ const no_params = std.math.maxInt(u32);
 /// What an item that no skeleton bends has for its skin.
 const no_skin = std.math.maxInt(u32);
 
+/// The side of a cell of the world the probes' light is worked out once
+/// for, in metres: see `Renderer3D.giOf`.
+const probe_cell = 1.0;
+
+fn cellIndex(along: f32) i32 {
+    return @intFromFloat(std.math.clamp(@floor(along / probe_cell), -1.0e6, 1.0e6));
+}
+
+/// A probes' sample a draw worked out, and for which cell.
+const ProbeCell = struct {
+    at: u32,
+    /// How much of the first sun reaches it, where the probes baked that.
+    sun: f32,
+    middle: [3]f32,
+
+    /// What a mesh lit by it is told, as `Renderer3D.giOf` says.
+    fn gi(self: ProbeCell) [4]f32 {
+        return .{ -@as(f32, @floatFromInt(self.at)) - 1, self.sun, 0, 0 };
+    }
+};
+
 /// How much of a still pixel temporal antialiasing takes from this frame,
 /// once the view has gathered a few: the rest is what it gathered.
 const taa_blend = 0.1;
@@ -768,9 +789,14 @@ pub const Renderer3D = struct {
     shadow_views_drawn: u32 = 0,
     shadow_casters: u32 = 0,
     shadow_draws: u32 = 0,
-    /// The meshes the last draw lit from the lightmap, and from the probes.
+    /// The meshes the last draw lit from the lightmap, and the probes'
+    /// samples it worked out.
     gi_lightmapped: u32 = 0,
     gi_probed: u32 = 0,
+    /// The probes' samples the draw worked out, by the cell of the world
+    /// each was worked out at: what every mesh whose middle is in a cell
+    /// shares. See `giOf`.
+    probe_cells: std.AutoArrayHashMapUnmanaged([3]i32, ProbeCell) = .empty,
     /// The fog volumes the last draw walked through.
     fog_volumes_kept: u32 = 0,
     /// The fog volumes' block, and the world the draw sees.
@@ -1018,6 +1044,7 @@ pub const Renderer3D = struct {
         if (self.froxels) |*held| held.deinit(gpa, device);
         if (self.atlas_picture) |*picture| picture.deinit(device);
         self.signatures.deinit(gpa);
+        self.probe_cells.deinit(gpa);
         self.redraw.deinit(gpa);
         if (self.no_shadow != self.white) device.destroyTexture(self.no_shadow);
         device.destroySampler(self.comparing);
@@ -1109,6 +1136,7 @@ pub const Renderer3D = struct {
         self.shadow_draws = 0;
         self.gi_lightmapped = 0;
         self.gi_probed = 0;
+        self.probe_cells.clearRetainingCapacity();
         self.fog_volumes_kept = 0;
         self.geometry_draws = 0;
         self.parts_ns = @splat(0);
@@ -1841,15 +1869,43 @@ pub const Renderer3D = struct {
             self.gi_lightmapped += 1;
             return place;
         };
-        if (self.gi_probed == shader3d.most_probe_samples) return @splat(0);
-        const light = baked.probeLight(bounds.center().array()) orelse return @splat(0);
+        // The probes' light where its middle is: worked out once for every
+        // mesh whose middle is in the same cell of the world - the probes
+        // stand metres apart, and their light changes little across a cell -
+        // so a frame's samples go round many more meshes. Once they are all
+        // taken, the nearest cell's: never no light from everywhere at all,
+        // which would show a still mesh in the sky's light alone, a mesh at
+        // a time as the camera moves.
+        const middle = bounds.center();
+        const key: [3]i32 = .{ cellIndex(middle.x), cellIndex(middle.y), cellIndex(middle.z) };
+        if (self.probe_cells.get(key)) |cell| return cell.gi();
+        if (self.gi_probed == shader3d.most_probe_samples) return self.nearestProbeCell(middle);
+        const at_middle: [3]f32 = .{ (@as(f32, @floatFromInt(key[0])) + 0.5) * probe_cell, (@as(f32, @floatFromInt(key[1])) + 0.5) * probe_cell, (@as(f32, @floatFromInt(key[2])) + 0.5) * probe_cell };
+        const light = baked.probeLight(at_middle) orelse baked.probeLight(middle.array()) orelse return @splat(0);
         const at = self.gi_probed;
         self.gi_probed += 1;
         for (0..3) |c| self.probe_data.samples[at * 3 + c] = light[c * 4 ..][0..4].*;
         // With it, how much of the first sun reaches it, where the probes
         // baked that: what a baked sun's light on it is times.
-        const sun = baked.probeSun(bounds.center().array()) orelse 1;
-        return .{ -@as(f32, @floatFromInt(at)) - 1, sun, 0, 0 };
+        const sun = baked.probeSun(at_middle) orelse baked.probeSun(middle.array()) orelse 1;
+        const cell: ProbeCell = .{ .at = at, .sun = sun, .middle = at_middle };
+        self.probe_cells.put(app.gpa, key, cell) catch {};
+        return cell.gi();
+    }
+
+    /// The sample of the cell nearest `point` the draw worked out: where
+    /// every sample is taken.
+    fn nearestProbeCell(self: *const Renderer3D, point: math.Vec3) [4]f32 {
+        var best: ?ProbeCell = null;
+        var best_distance = std.math.floatMax(f32);
+        for (self.probe_cells.values()) |cell| {
+            const distance = point.distSq(.fromArray(cell.middle));
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = cell;
+            }
+        }
+        return if (best) |cell| cell.gi() else @splat(0);
     }
 
     /// The point and spot lights the camera sees some of, nearest first,
