@@ -2485,8 +2485,10 @@ pub fn isPaused(self: *const App) bool {
 }
 
 /// Whether an entity runs now: its `Processing`, or the nearest one above
-/// it, against the pause.
+/// it, against the pause. One despawned - earlier this frame, by a script
+/// before it - runs no more.
 pub fn isProcessing(self: *App, entity: ecs.Entity) bool {
+    if (!self.world.isAlive(entity)) return false;
     return self.inherited.of(self.gpa, &self.world, entity).processing.runs(self.paused);
 }
 

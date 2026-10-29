@@ -267,6 +267,33 @@ test "the tasks of an entity that dies stop where they wait" {
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
 }
 
+test "a script that despawns another in its update: the other's update does not come that frame, its exit does" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("pair.flux",
+        \\var updates = 0;
+        \\var exits = 0;
+        \\struct Pair {
+        \\    fn update(self, dt: float) {
+        \\        updates += 1;
+        \\        const counter = self.entity.get(Counter);
+        \\        counter.value += 1;
+        \\        if (counter.value == 2) app.find("second").?.despawn();
+        \\    }
+        \\    fn exit(self) { exits += 1; }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{ Counter{}, Script.of(file) });
+    const second = try app.world.spawnWith(.{ Counter{ .value = 100 }, Script.of(file) });
+    try app.setName(second, "second");
+    _ = try app.step();
+    try testing.expectEqual(@as(i64, 2), global(app, file, "updates").asInt());
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqual(@as(i64, 3), global(app, file, "updates").asInt());
+    try testing.expectEqual(@as(i64, 1), global(app, file, "exits").asInt());
+}
+
 test "exit comes when the entity dies, loses its script or turns it off, and when the world is cleared" {
     const app = try scripted(.{});
     defer app.destroy();
