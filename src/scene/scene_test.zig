@@ -761,6 +761,10 @@ test "a file that is not a scene, or a newer one, is refused" {
 
     try testing.expectError(error.WrongType, read(app, "[1, 2]", .{ .diagnostics = &diagnostics }));
     try testing.expectEqualStrings("expected a scene, which is an object, found a list", diagnostics.message());
+
+    // A name a field's enum has not is said with the names it has.
+    try testing.expectError(error.WrongType, read(app, "{ \"fluxion_scene\": 3, \"entities\": [{ \"uuid\": \"00000000-0000-4000-8000-000000000001\", \"Sprite\": { \"blend\": \"add\" } }] }", .{ .diagnostics = &diagnostics }));
+    try testing.expectEqualStrings("\"add\" is not one of alpha, additive, subtractive, multiply", diagnostics.message());
 }
 
 test "a scene says what it is and which files it names, without being loaded" {

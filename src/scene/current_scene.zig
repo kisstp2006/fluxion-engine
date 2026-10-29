@@ -10,6 +10,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const ecs = @import("fluxion_ecs");
+const json = @import("fluxion_json");
 
 const App = @import("../App.zig");
 const scene = @import("scene.zig");
@@ -57,7 +58,13 @@ pub fn open(app: *App, scene_handle: SceneHandle) !void {
     playing.handle = .none;
     var made: std.ArrayList(Entity) = .empty;
     defer made.deinit(app.gpa);
-    _ = try scene.read(app, held.bytes, .{ .spawned = &made });
+    // What is wrong with the file is said with where it is - the line, the
+    // column and the value's path - not only as an error's name.
+    var diagnostics: json.Diagnostics = .{};
+    _ = scene.read(app, held.bytes, .{ .spawned = &made, .diagnostics = &diagnostics }) catch |err| {
+        if (err != error.OutOfMemory) log.err("{s}: {f}", .{ app.sceneSource(scene_handle) orelse "the scene", diagnostics });
+        return err;
+    };
     for (made.items) |e| {
         if (hierarchy.parentOf(&app.world, e).isNone() and !app.scene_components.keepsOut(&app.world, e)) try playing.roots.append(app.gpa, e);
     }

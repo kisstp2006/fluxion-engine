@@ -1054,10 +1054,10 @@ fn readValue(loading: *Loading, comptime T: type, out: *T) anyerror!void {
                 },
                 .@"enum" => |info| switch (token) {
                     .string => |name| std.meta.stringToEnum(T, name) orelse
-                        return loading.fail(error.WrongType, "\"{s}\" is not one of the names of {s}", .{ name, @typeName(T) }),
+                        return loading.fail(error.WrongType, "\"{s}\" is not one of {s}", .{ name, comptime namesOf(T) }),
                     .number => |n| if (n.asInt(info.tag_type)) |raw| std.enums.fromInt(T, raw) orelse
-                        return loading.fail(error.WrongType, "{s} is not one of the values of {s}", .{ n.text, @typeName(T) }) else return loading.wrong("one of the names of " ++ @typeName(T), token),
-                    else => return loading.wrong("one of the names of " ++ @typeName(T), token),
+                        return loading.fail(error.WrongType, "{s} is not the value of one of {s}", .{ n.text, comptime namesOf(T) }) else return loading.wrong("one of " ++ comptime namesOf(T), token),
+                    else => return loading.wrong("one of " ++ comptime namesOf(T), token),
                 },
                 else => @compileError("fluxion-engine: a scene cannot hold a " ++ @typeName(T)),
             };
@@ -1133,3 +1133,13 @@ const Path = struct {
         return p.buf[0..p.len];
     }
 };
+
+/// An enum's names as a scene writes them, for a message: `alpha, additive,
+/// subtractive, multiply`.
+fn namesOf(comptime T: type) []const u8 {
+    comptime {
+        var out: []const u8 = "";
+        for (fx_meta.enumFields(@typeInfo(T).@"enum")) |field| out = out ++ (if (out.len == 0) "" else ", ") ++ field.name;
+        return out;
+    }
+}
