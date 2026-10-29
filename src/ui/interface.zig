@@ -482,7 +482,12 @@ fn measure(context: ?*const anyopaque, run: []const u8, style: ui.TextStyle) ui.
     var chain: [1 + Assets.max_fallback_fonts]*const typeface.Font = undefined;
     const size: f32 = @floatFromInt(style.font_size);
     const width = typeface.fallback.measure(faces.chain(style.font, &chain), size, run) catch 0;
-    return .{ .width = width, .height = faces.faceFor(style.font).at(size).lineHeight() };
+    // Spaced letters take their spacing once after every character, as the
+    // renderer draws them: a heading in spaced capitals is as wide as it
+    // looks, and what comes after it does not run into it.
+    const spacing: f32 = @floatFromInt(style.letter_spacing);
+    const characters: f32 = if (style.letter_spacing == 0) 0 else @floatFromInt(std.unicode.utf8CountCodepoints(run) catch run.len);
+    return .{ .width = width + spacing * characters, .height = faces.faceFor(style.font).at(size).lineHeight() };
 }
 
 fn lineHeight(context: ?*const anyopaque, style: ui.TextStyle) f32 {
