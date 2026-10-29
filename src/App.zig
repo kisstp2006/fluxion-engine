@@ -4339,6 +4339,18 @@ pub fn setTile(self: *App, map: ecs.Entity, x: i32, y: i32, cell: tilemap.Cell) 
     return tiles.setTile(self, map, x, y, cell);
 }
 
+/// Paint `map`'s cell at `x`, `y` with the tile at `column`, `row` of its
+/// tile set's source `source`: `setTile` as a script names a tile, by where
+/// it is on the sheet. A map that is no map is a mistake.
+pub fn paintTile(self: *App, map: ecs.Entity, x: i32, y: i32, column: u8, row: u8, source: u8) SetTileError!void {
+    _ = try self.setTile(map, x, y, .at(source, column, row));
+}
+
+/// Empty `map`'s cell at `x`, `y`.
+pub fn eraseTile(self: *App, map: ecs.Entity, x: i32, y: i32) SetTileError!void {
+    _ = try self.setTile(map, x, y, .empty);
+}
+
 /// What is at `x`, `y` of `map`: `Cell.empty` where nothing was painted.
 pub fn tileAt(self: *App, map: ecs.Entity, x: i32, y: i32) tilemap.Cell {
     return tiles.tileAt(self, map, x, y);
@@ -7086,6 +7098,13 @@ pub const reflect_methods = .{
     .rendererInUse = .{},
     .backendInUse = .{},
     // Tiles
+    .setTile = .{attr.Params{ .names = &.{ "map", "x", "y", "cell" } }},
+    .paintTile = .{ attr.Params{ .names = &.{ "map", "x", "y", "column", "row", "source" } }, attr.defaults(.{0}) },
+    .eraseTile = .{attr.Params{ .names = &.{ "map", "x", "y" } }},
+    .tileAt = .{attr.Params{ .names = &.{ "map", "x", "y" } }},
+    .tileSizeOf = .{attr.Params{ .names = &.{"map"} }},
+    .usedCells = .{attr.Params{ .names = &.{"map"} }},
+    .tileMapBounds = .{attr.Params{ .names = &.{"entity"} }},
     .cellAt = .{attr.Params{ .names = &.{ "map", "point" } }},
     .tileData = .{attr.Params{ .names = &.{ "map", "x", "y", "layer" } }},
     .tileDataAt = .{attr.Params{ .names = &.{ "map", "point", "layer" } }},

@@ -93,6 +93,12 @@ pub const Cell = extern struct {
     pub const transpose: u8 = 1 << 3;
 
     pub const reflect_name = "Cell";
+    /// What a script asks of a cell `app.tileAt` gave it, and how it turns
+    /// one round before `app.setTile` puts it back.
+    pub const reflect_methods = .{
+        .isEmpty = .{},
+        .mirrored = .{attr.Params{ .names = &.{ "horizontal", "vertical" } }},
+    };
 
     pub const empty: Cell = .{};
 
@@ -107,6 +113,15 @@ pub const Cell = extern struct {
 
     pub fn has(self: Cell, flag: u8) bool {
         return self.flags & flag != 0;
+    }
+
+    /// The same tile mirrored: across when `horizontal`, upside down when
+    /// `vertical`; mirrored again, it is as it was.
+    pub fn mirrored(self: Cell, horizontal: bool, vertical: bool) Cell {
+        var out = self;
+        if (horizontal) out.flags ^= flip_h;
+        if (vertical) out.flags ^= flip_v;
+        return out;
     }
 
     /// The same cell with one of the flags on or off.

@@ -20,6 +20,7 @@ const components = @import("../scene/components.zig");
 const Transform2D = components.Transform2D;
 const Collider2D = components.Collider2D;
 const Script = script.Script;
+const tilemap = @import("../tiles/tilemap.zig");
 const ScriptHandle = script.ScriptHandle;
 
 const Counter = extern struct {
@@ -1900,6 +1901,41 @@ test "a script makes entities and scenes, takes them out, and calls what it defe
     try testing.expectEqual(@as(i64, 1), global(app, file, "deferred").asInt());
     try testing.expect(global(app, file, "gone").asBool());
     try testing.expectEqual(@as(i64, 1), app.childCount(maker));
+}
+
+test "a script paints a tile map, by a tile's place on the sheet or by a cell it was given, mirrors one, and empties another" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("painter.flux",
+        \\var size = 0.0;
+        \\var column = -1;
+        \\var was_empty = false;
+        \\var used_width = 0;
+        \\struct Painter {
+        \\    fn ready(self) {
+        \\        const map = self.entity;
+        \\        for (range(4)) |x| app.paintTile(map, x, 0, 2, 1);
+        \\        app.paintTile(map, 0, 5, 3, 0, 0);
+        \\        const copied = app.tileAt(map, 1, 0);
+        \\        app.setTile(map, 9, 0, copied.mirrored(true, false));
+        \\        app.eraseTile(map, 0, 5);
+        \\        was_empty = app.tileAt(map, 0, 5).isEmpty();
+        \\        column = app.tileAt(map, 9, 0).x;
+        \\        size = app.tileSizeOf(map)[0];
+        \\        used_width = app.usedCells(map).?.size.x;
+        \\    }
+        \\}
+    );
+    const map = try app.world.spawnWith(.{ Transform2D{}, tilemap.TileMap{}, Script.of(file) });
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expect(app.tileAt(map, 3, 0).eql(.at(0, 2, 1)));
+    try testing.expect(app.tileAt(map, 9, 0).eql(tilemap.Cell.at(0, 2, 1).with(tilemap.Cell.flip_h, true)));
+    try testing.expect(app.tileAt(map, 0, 5).isEmpty());
+    try testing.expect(global(app, file, "was_empty").asBool());
+    try testing.expectEqual(@as(i64, 2), global(app, file, "column").asInt());
+    try testing.expect(global(app, file, "size").asFloat() > 0);
+    try testing.expectEqual(@as(i64, 10), global(app, file, "used_width").asInt());
 }
 
 test "a script saves a branch of the world as a scene of its own, JSON and CBOR, and reads it back, its options made with .{ ... }" {
