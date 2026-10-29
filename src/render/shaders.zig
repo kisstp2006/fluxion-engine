@@ -464,21 +464,6 @@ pub fn freeParams(gpa: Allocator, list: *ParamList) void {
     list.deinit(gpa);
 }
 
-/// A copy of a list, its names its own.
-pub fn copyParams(gpa: Allocator, list: []const Param) Allocator.Error!ParamList {
-    var out: ParamList = .empty;
-    errdefer freeParams(gpa, &out);
-    for (list) |param| {
-        var made = param;
-        made.name = try gpa.dupe(u8, param.name);
-        out.append(gpa, made) catch |err| {
-            gpa.free(made.name);
-            return err;
-        };
-    }
-    return out;
-}
-
 /// The numbers each entity's material gives its shader, kept beside the
 /// world as its words are, and gone with it.
 pub const Params = struct {

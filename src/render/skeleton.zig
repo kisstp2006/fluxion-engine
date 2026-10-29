@@ -166,7 +166,6 @@ fn orderOf(gpa: Allocator, bones: []const Bone) (Allocator.Error || error{BadSke
 // The file
 // -------------------------------------------------------------------------
 
-const header = "fluxion_skeleton";
 const version = 1;
 
 const FileBone = struct {

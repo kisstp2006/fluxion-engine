@@ -535,13 +535,8 @@ fn writeRaw(gpa: Allocator, w: *json.Writer, text: []const u8) json.Writer.Error
 
 /// One value of `T` - a component's fields - as JSON text of its own, the
 /// caller's: what `scene_read.readValueText` reads. A file it names is
-/// written by its path.
-pub fn writeValueText(app: *App, gpa: Allocator, comptime T: type, value: *const T) json.StringifyError![]u8 {
-    return writeValueTextWith(app, gpa, T, value, null);
-}
-
-/// The same, with a shader's numbers written beside the value under
-/// `params`: a material file's.
+/// written by its path; a shader's numbers, where `params` gives them, are
+/// written beside the value under `params`: a material file's.
 pub fn writeValueTextWith(app: *App, gpa: Allocator, comptime T: type, value: *const T, params: ?[]const @import("../render/shaders.zig").Param) json.StringifyError![]u8 {
     return json.stringify(gpa, ValueText(T){ .app = app, .value = value, .params = params }, writeOptions(.{}));
 }

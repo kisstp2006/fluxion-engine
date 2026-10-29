@@ -244,17 +244,6 @@ pub const Tiles = struct {
         return tile;
     }
 
-    /// `count` tiles of `size` into `out`, or none of them.
-    pub fn takeMany(self: *Tiles, gpa: Allocator, size: u32, out: []Tile) Allocator.Error!bool {
-        for (out, 0..) |*tile, at| {
-            tile.* = (try self.take(gpa, size)) orelse {
-                for (out[0..at]) |taken| try self.give(gpa, taken);
-                return false;
-            };
-        }
-        return true;
-    }
-
     /// Give `tile` back, joining it with its three neighbours into the square
     /// they were split from where they are free too.
     pub fn give(self: *Tiles, gpa: Allocator, tile: Tile) Allocator.Error!void {
