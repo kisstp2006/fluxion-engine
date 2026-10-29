@@ -79,6 +79,9 @@ pub const InputMap = project_file.InputMap;
 /// on each system.
 pub const Renderer = project_file.Renderer;
 
+/// Which worlds a project has: both, or the 2D or the 3D one alone.
+pub const Worlds = project_file.Worlds;
+
 /// The top of a project file: `"fluxion_project": 2`.
 pub const settings_header = project_file.header;
 

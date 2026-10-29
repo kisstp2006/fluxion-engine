@@ -60,6 +60,23 @@ pub const version = 2;
 /// The top of the file: `"fluxion_project": 2`.
 pub const header: settings_file.Header = .{ .header = "fluxion_project", .version = version, .what = "project file" };
 
+/// Which worlds a project has: the 2D world over the 3D one, or one of
+/// them alone. The one left out is not drawn and its physics is not
+/// stepped, and an editor leaves out its view and what is made in it.
+pub const Worlds = enum {
+    both,
+    @"2D",
+    @"3D",
+
+    pub fn has2D(self: Worlds) bool {
+        return self != .@"3D";
+    }
+
+    pub fn has3D(self: Worlds) bool {
+        return self != .@"2D";
+    }
+};
+
 /// Which family of graphics APIs a project is drawn with.
 pub const Renderer = enum {
     /// Direct3D 11, OpenGL 3.3 and OpenGL ES 3.0, and WebGL 2 in a
@@ -219,6 +236,8 @@ pub const Display = struct {
 /// How the project is drawn.
 pub const Rendering = struct {
     renderer: Renderer = .compatibility,
+    /// The 2D world over the 3D one, or one of them alone: see `Worlds`.
+    worlds: Worlds = .both,
     /// The backend each renderer is drawn with where there is a choice -
     /// Windows - and what is tried when it cannot open. See `backendsFor`.
     compatibility_backend: CompatibilityBackend = .auto,
@@ -490,6 +509,7 @@ pub const Rendering = struct {
         .modern_backend = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Which of the Modern renderer's backends the game is drawn with where there is a choice: Direct3D 12 or Vulkan on Windows. Auto is the best the system has." } },
         .fall_back = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Where the backend chosen cannot open on a machine, try the renderer's others." } },
         .fall_back_to_compatibility = .{ attr.Advanced{}, attr.Restart{}, attr.Doc{ .text = "Where no Modern backend opens on a machine, draw with the Compatibility renderer instead." } },
+        .worlds = .{attr.Doc{ .text = "Which worlds the game has: the 2D world over the 3D one, or one of them alone. The one left out is not drawn and its physics is not stepped - nothing of it is worked out each frame - and the editor leaves out its view and what is made in it." }},
         .clear_color = .{ attr.Advanced{}, attr.Doc{ .text = "What every frame is cleared to, under the world." } },
         .default_texture_filter = .{ attr.Restart{}, attr.Doc{ .text = "How a texture is sampled when it does not say: nearest for pixel art, linear for a painting." } },
         .texture_max_size = .{ attr.Range{ .min = 0, .max = 16384, .step = 1 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "The longest side a 3D surface's picture is kept at on the graphics card, halved until it fits: a 2048 picture takes 21 MiB there, a 1024 one 5. Nought keeps each at its own size; sprites and the interface are never made smaller." } },

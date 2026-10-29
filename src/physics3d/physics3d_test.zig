@@ -544,3 +544,24 @@ test "a character walking down a ramp keeps to it, as far down every step: no sh
     try testing.expectEqual(@as(usize, 0), off);
     try testing.expectEqual(@as(usize, 0), rises);
 }
+
+test "a project with one world alone steps that world's physics alone" {
+    const app = try headless();
+    defer app.destroy();
+    const crate = try app.world.spawnWith(.{ Transform3D.at(0, 3, 0), RigidBody3D{}, Collider3D{} });
+    const tile = try app.world.spawnWith(.{ components.Transform2D.at(0, 0), components.RigidBody2D{}, components.Collider2D.rectangle(10, 10) });
+
+    // The 2D world alone: the crate hangs where it is, the tile falls.
+    app.project.settings = .{ .rendering = .{ .worlds = .@"2D" } };
+    defer app.project.settings = null;
+    try frames(app, 30);
+    try testing.expectEqual(@as(f32, 3), app.world.get(crate, Transform3D).?.position.y);
+    const fallen = app.world.get(tile, components.Transform2D).?.y;
+    try testing.expect(fallen != 0);
+
+    // The 3D world alone: the other way about.
+    app.project.settings = .{ .rendering = .{ .worlds = .@"3D" } };
+    try frames(app, 30);
+    try testing.expect(app.world.get(crate, Transform3D).?.position.y < 3);
+    try testing.expectEqual(fallen, app.world.get(tile, components.Transform2D).?.y);
+}

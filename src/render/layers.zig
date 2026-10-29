@@ -58,8 +58,9 @@ fn drawLayers(app: *App, into: rhi.RenderTarget, width: f32, height: f32) !void 
     // What the reflection probes see, before what reflects it is drawn: the
     // 3D passes made first where a 3D camera will draw this frame, so that
     // its first frame is captured as every other.
-    if (app.world_on_screen and view3d.currentCamera(app) != null) try app.renderer3d.prepare(app.gpa);
-    if (app.world_on_screen) if (app.renderer3d.reflections) |*held| try held.capture(app);
+    const has_3d = app.world_on_screen and app.worlds().has3D();
+    if (has_3d and view3d.currentCamera(app) != null) try app.renderer3d.prepare(app.gpa);
+    if (has_3d) if (app.renderer3d.reflections) |*held| try held.capture(app);
     // The game area for a target this size: the window's, or a capture's.
     const area = app.stretch.areaOf(@intFromFloat(width), @intFromFloat(height));
     const area_width: f32 = @floatFromInt(area.width);
@@ -79,7 +80,8 @@ fn drawLayersInto(app: *App, into: rhi.RenderTarget, area: GameArea, width: f32,
     //    with a depth test, clearing the frame: the 2D layer goes over it.
     //    A skybox first, clearing it, and the world over it.
     var clear: ?Color = app.clear_color;
-    if (app.world_on_screen) if (view3d.currentCamera(app)) |camera| if (view3d.viewOf(app, camera, width, height)) |seen| {
+    const kinds = app.worlds();
+    if (app.world_on_screen and kinds.has3D()) if (view3d.currentCamera(app)) |camera| if (view3d.viewOf(app, camera, width, height)) |seen| {
         if (skyboxes.viewFor(app, seen)) |sky| {
             try app.renderer3d.draw(app, into, area.width, area.height, sky, clear, .{ .antialias = true, .view = smoothing.entityKey(camera, true) });
             clear = null;
@@ -89,12 +91,13 @@ fn drawLayersInto(app: *App, into: rhi.RenderTarget, area: GameArea, width: f32,
     };
 
     // 2. The 2D layer: sprites and text, sorted back to front, blended, no
-    //    depth - or, with the world off the screen, only the clearing.
+    //    depth - or, with the world off the screen or a project with no 2D
+    //    world, only the clearing the 3D layer did not do.
     const view = cameras.viewAt(app, area, width, height);
-    if (app.world_on_screen) {
+    if (app.world_on_screen and kinds.has2D()) {
         const under = try drawDebugUnder(app, into, view, clear);
         try app.sprites.draw(app.gpa, &app.world, &app.assets, &app.tile_sets, &app.snapshots, &app.inherited, into, view, under, app.time.alpha());
-    } else try clearTarget(app, into);
+    } else if (clear != null) try clearTarget(app, into);
 
     // 3. The interface, on top, loading what the 2D layer left - with its
     //    glyphs drawn again when a font was read again since.

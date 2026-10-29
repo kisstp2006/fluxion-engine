@@ -4169,6 +4169,12 @@ pub const Quality = struct {
 
 /// The rendering settings the 3D world is drawn with now: the project's,
 /// as they are where the game runs, with what the game changed since.
+/// Which worlds the project has: both, or one of them alone - the other not
+/// drawn and its physics not stepped. Both with no project.
+pub fn worlds(self: *const App) Project.Worlds {
+    return if (self.project.settings) |held| held.rendering.worlds else .both;
+}
+
 pub fn renderingNow(self: *const App) Project.Rendering {
     var out = (if (self.project.settings) |held| held.rendering else Project.Rendering{}).here();
     if (self.quality.msaa_3d) |samples| out.msaa_3d = samples;

@@ -362,11 +362,16 @@ fn scriptsFixed(app: *App) anyerror!void {
 /// is said before the systems of the next step run.
 fn physics(app: *App) anyerror!void {
     if (app.paused) return;
-    try app.bodies.sync(app);
-    try app.physics.step(app.time.delta, &app.jobs);
-    try app.bodies.afterStep(app);
-    try app.areas.update(app);
-    try ray_casts.updateAll(app);
+    // A project with one world alone steps that world's physics alone.
+    const kinds = app.worlds();
+    if (kinds.has2D()) {
+        try app.bodies.sync(app);
+        try app.physics.step(app.time.delta, &app.jobs);
+        try app.bodies.afterStep(app);
+        try app.areas.update(app);
+        try ray_casts.updateAll(app);
+    }
+    if (!kinds.has3D()) return;
     try app.bodies3d.sync(app);
     try app.physics3d.step(app.time.delta);
     try app.bodies3d.afterStep(app);
