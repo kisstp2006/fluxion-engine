@@ -3206,6 +3206,42 @@ pub fn bindAction(self: *App, name: []const u8, event: InputEvent) !void {
     try self.input.actions.bind(self.gpa, name, binding);
 }
 
+/// Take the input an event is off an action: what a settings menu's
+/// "remove" does with the press it caught. Says whether the action had it.
+pub fn unbindAction(self: *App, name: []const u8, event: InputEvent) bool {
+    const binding = event.binding() orelse return false;
+    return self.input.actions.unbind(name, binding);
+}
+
+/// A new action, with no inputs yet: one a game makes as it runs - a tool,
+/// a mode, a player of its own - and gives inputs with `bindAction`.
+/// `deadzone` is how far a stick or a trigger goes before it counts.
+/// `error.ActionExists` for a name there already.
+pub fn addAction(self: *App, name: []const u8, deadzone: f32) Input.Actions.Error!void {
+    try self.input.actions.add(self.gpa, .{ .name = name, .deadzone = deadzone });
+}
+
+/// Take an action out, built in, the project's or the game's. Says whether
+/// there was one of that name.
+pub fn removeAction(self: *App, name: []const u8) bool {
+    return self.input.actions.remove(self.gpa, name);
+}
+
+/// Whether there is an action called `name`.
+pub fn hasAction(self: *const App, name: []const u8) bool {
+    return self.input.actions.findConst(name) != null;
+}
+
+/// The names of every action, in order: the built-in ones, then the
+/// project's, then those the game added.
+pub fn actionNames(self: *App, vm: *flux.Vm) !flux.Value {
+    const entries = self.input.actions.list();
+    const names = try self.gpa.alloc([]const u8, entries.len);
+    defer self.gpa.free(names);
+    for (entries, names) |*entry, *name| name.* = entry.name;
+    return flux.bind.toValue(vm, names);
+}
+
 /// Take every input off an action, to give it new ones with `bindAction`.
 /// Says whether there is one of that name.
 pub fn clearAction(self: *App, name: []const u8) bool {
@@ -6950,6 +6986,11 @@ pub const reflect_methods = .{
     .describeAction = .{attr.Params{ .names = &.{"name"} }},
     .bindAction = .{attr.Params{ .names = &.{ "name", "event" } }},
     .clearAction = .{attr.Params{ .names = &.{"name"} }},
+    .unbindAction = .{attr.Params{ .names = &.{ "name", "event" } }},
+    .addAction = .{ attr.Params{ .names = &.{ "name", "deadzone" } }, attr.defaults(.{@as(f32, 0.5)}), flux.GivesErrors{} },
+    .removeAction = .{attr.Params{ .names = &.{"name"} }},
+    .hasAction = .{attr.Params{ .names = &.{"name"} }},
+    .actionNames = .{ attr.Params{ .names = &.{"vm"} }, flux.Returns.of([]const []const u8) },
     .saveInputMap = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
     .loadInputMap = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
     // Physics

@@ -2213,6 +2213,86 @@ fn keyed(key: @import("fluxion_platform").Key, action: @import("fluxion_platform
     return .{ .key = .{ .window = .none, .key = key, .virtual = key, .scancode = @fromBackingInt(0), .action = action, .mods = .{} } };
 }
 
+test "a script names the pointer's shapes and a controller's buttons and axes as the engine does: CursorShape, GamepadButton, GamepadAxis" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("names.flux",
+        \\var shapes = 0;
+        \\var shape = "";
+        \\var button = "";
+        \\var axis = "";
+        \\var mode = "";
+        \\struct Names {
+        \\    fn ready(self) {
+        \\        const all = CursorShape.members();
+        \\        shapes = all.len;
+        \\        app.setDefaultCursorShape(all[2]);
+        \\        shape = app.defaultCursorShape().name();
+        \\        button = (GamepadButton.from_int(7) orelse GamepadButton.a).name();
+        \\        axis = GamepadAxis.left_trigger.name();
+        \\        const hidden: Cursor = .hidden;
+        \\        mode = hidden.name();
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{Script.of(file)});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const platform = @import("fluxion_platform");
+    try testing.expectEqual(@as(i64, std.enums.values(platform.CursorShape).len), global(app, file, "shapes").asInt());
+    try testing.expectEqualStrings("crosshair", globalText(app, file, "shape"));
+    try testing.expectEqualStrings("start", globalText(app, file, "button"));
+    try testing.expectEqualStrings("left_trigger", globalText(app, file, "axis"));
+    try testing.expectEqualStrings("hidden", globalText(app, file, "mode"));
+}
+
+test "a script makes an action of its own, binds a key to it from an event, lists the actions, and takes the key and the action off again" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("maker.flux",
+        \\var made = false;
+        \\var again = "";
+        \\var listed = false;
+        \\var fired = 0;
+        \\var unbound = false;
+        \\var gone = false;
+        \\struct Maker {
+        \\    fn ready(self) {
+        \\        app.addAction("fire", 0.3) catch return;
+        \\        made = app.hasAction("fire");
+        \\        app.addAction("fire") catch |e| { again = e.name; };
+        \\        listed = app.actionNames().contains("fire");
+        \\    }
+        \\    fn input(self, event: InputEvent) {
+        \\        if (event.isActionPressed("fire")) fired += 1;
+        \\        if (!(event is KeyEvent) or !event.pressed) return;
+        \\        if (event.key == .f and fired == 0) app.bindAction("fire", event);
+        \\        if (event.key == .f and fired == 2) {
+        \\            unbound = app.unbindAction("fire", event);
+        \\            gone = app.removeAction("fire") and !app.hasAction("fire") and !app.actionNames().contains("fire");
+        \\        }
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{Script.of(file)});
+    _ = try app.step();
+    try testing.expect(global(app, file, "made").asBool());
+    try testing.expectEqualStrings("ActionExists", globalText(app, file, "again"));
+    try testing.expect(global(app, file, "listed").asBool());
+
+    // F, the first time, is bound to fire; each press after fires it.
+    for (0..3) |_| {
+        app.input.apply(keyed(.f, .press));
+        _ = try app.step();
+        app.input.apply(keyed(.f, .release));
+        _ = try app.step();
+    }
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqual(@as(i64, 2), global(app, file, "fired").asInt());
+    try testing.expect(global(app, file, "unbound").asBool());
+    try testing.expect(global(app, file, "gone").asBool());
+}
+
 test "a script hears the player's input, takes it from the scripts after it, and rebinds an action from it" {
     const app = try scripted(.{});
     defer app.destroy();

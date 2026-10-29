@@ -29,8 +29,8 @@
         // this; an engine is exactly the thing that may, because opening the
         // window is its job.
         .fluxion_platform = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-platform#6d6e1fc6ab3914cfc38ca70d2772dccc470338fe",
-            .hash = "fluxion_platform-0.2.0-WsOjUWvyGQDqZXiCWnWaVOijdyRDM1VAdP2OQ6PArMxS",
+            .url = "git+https://github.com/kisstp2006/fluxion-platform#e613ce4be18596b4a15f6f4572976fefad89a5e9",
+            .hash = "fluxion_platform-0.2.0-WsOjUeL0GQDWacINFcwO7vuOHXNWJEZvnv9kfAX-cEYv",
         },
 
         // The interface layer: the layout `.ui` systems declare into, and the
