@@ -1902,6 +1902,45 @@ test "a script makes entities and scenes, takes them out, and calls what it defe
     try testing.expectEqual(@as(i64, 1), app.childCount(maker));
 }
 
+test "a script saves a branch of the world as a scene of its own, JSON and CBOR, and reads it back, its options made with .{ ... }" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [128]u8 = undefined;
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const app = try scriptedAt(root);
+    defer app.destroy();
+    const file = try app.addScript("garden.flux",
+        \\var json_size = 0;
+        \\var cbor_size = 0;
+        \\var read_back = 0;
+        \\var total = 0;
+        \\struct Garden {
+        \\    fn ready(self) {
+        \\        const garden = self.entity.spawnChild();
+        \\        garden.setName("Garden");
+        \\        for ([3, 4]) |value| garden.spawnChild().add(Counter).value = value;
+        \\        app.saveScene("res://garden.json", .{ .root = garden }) catch return;
+        \\        app.saveScene("res://garden.cbor", .{ .root = garden, .format = .cbor, .indent = 0 }) catch return;
+        \\        json_size = files.size("res://garden.json") catch 0;
+        \\        cbor_size = files.size("res://garden.cbor") catch 0;
+        \\        garden.despawn();
+        \\        const shelf = self.entity.spawnChild();
+        \\        _ = app.readScene("res://garden.cbor", .{ .parent = shelf }) catch return;
+        \\        const back = app.childAt(shelf, 0);
+        \\        read_back = app.childCount(back);
+        \\        for (app.children(back)) |plant| total += plant.get(Counter).value;
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{Script.of(file)});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expect(global(app, file, "json_size").asInt() > global(app, file, "cbor_size").asInt());
+    try testing.expect(global(app, file, "cbor_size").asInt() > 0);
+    try testing.expectEqual(@as(i64, 2), global(app, file, "read_back").asInt());
+    try testing.expectEqual(@as(i64, 7), global(app, file, "total").asInt());
+}
+
 test "a file is a value of its kind to a script, made from its path where one is wanted: one file, one value" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
