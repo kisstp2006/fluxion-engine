@@ -36,8 +36,8 @@
         // The interface layer: the layout `.ui` systems declare into, and the
         // renderer that draws it over the 2D layer.
         .fluxion_ui = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-ui#bb2addb94dd0592377660599483b692add1fa93c",
-            .hash = "fluxion_ui-0.2.3-lw4Ws0eSEACqOZFnlZNN8g-ErWrZYjErWnleaZsS6sBo",
+            .url = "git+https://github.com/kisstp2006/fluxion-ui#f6bdfefd2c8cc1603cea6da2c675e8b78d0f34a6",
+            .hash = "fluxion_ui-0.2.3-lw4Ws8KpEADiiqCshBHOIa9Mqozq-rTqevVS1tlhuyAD",
         },
 
         // What a texture is read from. A sprite atlas is a PNG on a disc.
@@ -168,8 +168,8 @@
         // VM: a language of `script/languages.zig`. Built over this
         // package's fluxion-json, as fluxion-ui is over its own.
         .fluxion_graph = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-graph#e8b88d46983ba6ae61f6ffb1eecfc3b5bc1b35db",
-            .hash = "fluxion_graph-0.1.0-FZ-0myC7AwBmKKpOiahv2SZR9ocS0AfR_3igz7ODY0EA",
+            .url = "git+https://github.com/kisstp2006/fluxion-graph#7a8b941188c934ba57ddc3733f0c17c6a18ff466",
+            .hash = "fluxion_graph-0.1.0-FZ-0myC7AwBmPJ-DSqODgLi4TzGos2Rup8T9nKMzHQj3",
         },
     },
     .paths = .{
