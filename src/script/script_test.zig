@@ -2940,6 +2940,26 @@ test "a script asks after the window and the clipboard, and changes them: with n
     try testing.expectEqualStrings("a note, copied", globalText(app, file, "pasted"));
 }
 
+test "a script names the keys of the digits as Zig does, .@\"1\"" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("digits.flux",
+        \\var speed = 1.0;
+        \\struct Digits {
+        \\    fn update(self, dt: float) {
+        \\        if (app.keyDown(.@"1")) speed = 0.25;
+        \\        if (app.keyDown(.@"3")) speed = 2.0;
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{Script.of(file)});
+    _ = try app.step();
+    app.input.apply(keyed(.@"3", .press));
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqual(@as(f64, 2.0), global(app, file, "speed").asFloat());
+}
+
 test "a script casts a ray, reads a RayCast2D, kicks a body and asks an area what is in it" {
     const app = try scripted(.{});
     defer app.destroy();
