@@ -3048,7 +3048,8 @@ test "a script asks the tree, a group, how things show, the time, the keys, the 
         \\        app.setTimeScale(0.5);
         \\        scale = app.timeScale();
         \\        known_os = app.osName() != .other;
-        \\        pads = app.connectedPads().len;
+        \\        const slots: [int] = app.connectedPads();
+        \\        pads = slots.len;
         \\    }
         \\    fn update(self, delta: float) {
         \\        if (app.mouseButtonDown(.left) and !app.keyJustReleased(.space)) held += 1;

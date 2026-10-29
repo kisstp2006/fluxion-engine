@@ -335,7 +335,7 @@ input: Input = .{},
 /// `describeAction`'s words, for the call that asked.
 described: [64]u8 = undefined,
 /// What `connectedPads` hands out.
-connected_pads: [Input.max_pads]u8 = undefined,
+connected_pads: [Input.max_pads]i64 = undefined,
 
 // Physics: `physics/`.
 /// Rigid bodies, stepped after each `.fixed` stage. The engine makes one for
@@ -3098,9 +3098,13 @@ fn padOf(self: *const App, pad: ?u8) Input.Pad {
 }
 
 /// The controller slots something is plugged into, from nought: for a game
-/// with a player to each.
-pub fn connectedPads(self: *App) []const u8 {
-    return self.input.connectedPads(&self.connected_pads);
+/// with a player to each. Numbers rather than bytes, which a script would
+/// read as text.
+pub fn connectedPads(self: *App) []const i64 {
+    var slots: [Input.max_pads]u8 = undefined;
+    const found = self.input.connectedPads(&slots);
+    for (found, self.connected_pads[0..found.len]) |slot, *number| number.* = slot;
+    return self.connected_pads[0..found.len];
 }
 
 /// Whether a controller is plugged into the slot, or any for null.
