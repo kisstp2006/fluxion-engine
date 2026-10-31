@@ -29,7 +29,18 @@
   <a href="#-what-comes-next">What comes next</a>
 </p>
 
-![The creatures example: fourteen creatures with their names over them, the one the player steers ringed, and a heads-up line in the corner](.github/images/creatures.png)
+<table>
+  <tr>
+    <td width="50%"><img src=".github/images/game-sister-location.png" alt="Sister Location Test: a dark control room lit by a desk lamp, a plush on the desk under three static-filled monitors, and a black and white floor"></td>
+    <td width="50%"><img src=".github/images/game-sunlit-riverside.png" alt="Sunlit Riverside: a riverside promenade in summer sun, benches and trees on the paving, houses and parked cars beyond, and the river in front"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/images/game-jolly.png" alt="Jolly: Anniversary Edition starting: Made with Fluxion over a grainy camera feed, the corners of the camera's frame and ENGINE ROOM in the top right"></td>
+    <td width="50%"><img src=".github/images/creatures.png" alt="The creatures example: fourteen creatures with their names over them, the one the player steers ringed, and a heads-up line in the corner"></td>
+  </tr>
+</table>
+
+<p align="center"><sub>Sister Location Test, Sunlit Riverside, Jolly: Anniversary Edition, and the creatures example.</sub></p>
 
 ```zig
 const fx = @import("fluxion_engine");
