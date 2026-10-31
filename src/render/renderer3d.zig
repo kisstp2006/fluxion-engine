@@ -3542,8 +3542,24 @@ fn lookOf(look: Material3DData, normal_map: bool) Look {
             if (look.transparency == .scissor) look.alpha_scissor_threshold else 0,
             if (normal_map) 1 else 0,
         },
-        .facing = .{ if (look.cull == .back) 0 else 1, if (look.transparency == .alpha) 1 else 0, 0, 0 },
+        .facing = .{ if (look.cull == .back) 0 else 1, if (look.transparency == .alpha) 1 else 0, dielectricF0(look), 0 },
     };
+}
+
+/// How much light a surface that is not metal mirrors face on: Fresnel's
+/// for its IOR, times twice its `specular` - Blender's Principled BSDF's
+/// "Specular IOR Level", 0.5 giving the IOR's own.
+pub fn dielectricF0(look: Material3DData) f32 {
+    const ior = @max(look.ior, 1);
+    const r = (ior - 1) / (ior + 1);
+    return std.math.clamp(r * r * 2 * @max(look.specular, 0), 0, 1);
+}
+
+test "a material mirrors what its IOR says, scaled by its specular" {
+    try testing.expectApproxEqAbs(@as(f32, 0.04), dielectricF0(.{}), 1e-4);
+    try testing.expectApproxEqAbs(@as(f32, 0), dielectricF0(.{ .specular = 0 }), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.0337), dielectricF0(.{ .ior = 1.45 }), 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 0.08), dielectricF0(.{ .specular = 1 }), 1e-4);
 }
 
 /// A lamp, from what a point or spot light says.

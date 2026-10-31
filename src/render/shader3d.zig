@@ -215,9 +215,10 @@ pub const Look = extern struct {
     /// read.
     feel: [4]f32,
     /// One where its back is lit as a side of its own: a material that
-    /// does not cull its back; and one where it is laid over what is behind
-    /// it by its alpha. A solid one covers what it is drawn over whatever its
-    /// picture's alpha: a world drawn over a skybox.
+    /// does not cull its back; one where it is laid over what is behind
+    /// it by its alpha - a solid one covers what it is drawn over whatever
+    /// its picture's alpha: a world drawn over a skybox; and how much light
+    /// it mirrors face on where it is not metal.
     facing: [4]f32,
 };
 
@@ -590,7 +591,7 @@ const engine_head =
     \\    float spread = a2 / (PI * d * d);
     \\    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     \\    float hidden = (n_v / (n_v * (1.0 - k) + k)) * (n_l / (n_l * (1.0 - k) + k));
-    \\    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+    \\    vec3 f0 = mix(vec3(FACING.z), albedo, metallic);
     \\    vec3 fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - h_v, 5.0);
     \\    vec3 reflected = fresnel * (spread * hidden / (4.0 * n_v * n_l + 0.0001));
     \\    vec3 scattered = (vec3(1.0) - fresnel) * (1.0 - metallic) * albedo;
@@ -1217,7 +1218,7 @@ const engine_tail =
     \\    // `AO_LIGHT` of it on the lights' own.
     \\    float occluded = screenAo(p);
     \\    light = light * mix(1.0, occluded, AO_LIGHT);
-    \\    vec3 f0 = mix(vec3(0.04), albedo, m);
+    \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around);
     \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
@@ -1245,7 +1246,7 @@ const engine_tail =
     \\    float m = clamp(metallic, 0.0, 1.0);
     \\    float baked_sun = bakedSun(gi_at);
     \\    float occluded = screenAo(p);
-    \\    vec3 f0 = mix(vec3(0.04), albedo, m);
+    \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    int shown = int(DEBUG_VIEW + 0.5);
     \\    if (shown == 1) {

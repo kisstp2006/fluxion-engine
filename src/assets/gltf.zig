@@ -412,6 +412,8 @@ const MaterialDoc = struct {
     extensions: struct {
         KHR_materials_emissive_strength: ?struct { emissiveStrength: f32 = 1 } = null,
         KHR_materials_unlit: ?json.Value = null,
+        KHR_materials_ior: ?struct { ior: f32 = 1.5 } = null,
+        KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 } } = null,
     } = .{},
 };
 
@@ -430,7 +432,7 @@ const LightDoc = struct {
 };
 
 /// The extensions a file may need and still be read.
-const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_lights_punctual", "KHR_mesh_quantization" };
+const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_lights_punctual", "KHR_mesh_quantization" };
 
 /// A `.glb`'s two parts: the document, and the binary buffer if it has one.
 fn split(bytes: []const u8) Error!struct { text: []const u8, bin: ?[]const u8 } {
@@ -745,6 +747,13 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
     if (given.normalTexture) |info| look.normal_scale = info.scale;
     if (given.occlusionTexture) |info| look.occlusion_strength = info.strength;
     if (given.extensions.KHR_materials_emissive_strength) |strength| look.emission_energy = strength.emissiveStrength;
+    if (given.extensions.KHR_materials_ior) |held| look.ior = held.ior;
+    // How much it mirrors: glTF's factor of one is what its IOR gives, which
+    // is a `specular` of 0.5. A colour is taken by how bright it is.
+    if (given.extensions.KHR_materials_specular) |held| {
+        const c = held.specularColorFactor;
+        look.specular = 0.5 * held.specularFactor * (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+    }
     if (std.mem.eql(u8, given.alphaMode, "BLEND")) {
         look.transparency = .alpha;
     } else if (std.mem.eql(u8, given.alphaMode, "MASK")) {
@@ -1167,6 +1176,20 @@ test "a .gltf's triangle, its material, its nodes, a camera and a light are read
     try testing.expectEqual(Light.Kind.directional, model.lights[model.nodes[3].light.?].kind);
     try testing.expectEqual(@as(f32, 3), model.lights[0].intensity);
     try testing.expectApproxEqAbs(@as(f32, 0.735357), model.lights[0].color.g, 0.00001);
+}
+
+test "a material's IOR and how much it mirrors are read" {
+    const text =
+        \\{ "asset": { "version": "2.0" }, "extensionsUsed": ["KHR_materials_ior", "KHR_materials_specular"],
+        \\  "materials": [{ "name": "Stain", "extensions": { "KHR_materials_ior": { "ior": 1.45 }, "KHR_materials_specular": { "specularFactor": 0 } } },
+        \\    { "name": "Screen", "extensions": { "KHR_materials_specular": { "specularColorFactor": [2, 2, 2] } } }] }
+    ;
+    var model = try read(testing.allocator, text, null);
+    defer model.deinit();
+    try testing.expectEqual(@as(f32, 1.45), model.materials[0].look.ior);
+    try testing.expectEqual(@as(f32, 0), model.materials[0].look.specular);
+    try testing.expectApproxEqAbs(@as(f32, 1), model.materials[1].look.specular, 1e-4);
+    try testing.expect(model.notes.items.len == 0);
 }
 
 test "a material's metal, roughness, normal map and occlusion are read, each picture by its index" {

@@ -223,6 +223,14 @@ pub const Material3DData = extern struct {
     /// Times `metallic` in its blue and `roughness` in its green, as a glTF
     /// model's are.
     metallic_roughness_texture: assets.TextureHandle = .none,
+    /// How much light the surface mirrors where it is not metal, as
+    /// Blender's Principled BSDF says it: 0.5 is what its `ior` gives, 0 is
+    /// none - a matte stain - and 1 twice that.
+    specular: f32 = 0.5,
+    /// What the surface is made of, by how it bends light: 1.5 for most
+    /// plastic and glass, 1.33 water, 1.45 a painted wall, 2.4 a diamond.
+    /// With `specular`, how much light it mirrors face on.
+    ior: f32 = 1.5,
     /// Which way its surface faces at each point, against the mesh's own: a
     /// normal map, blue straight out, as a model's are drawn.
     normal_texture: assets.TextureHandle = .none,
@@ -299,6 +307,8 @@ pub const Material3DData = extern struct {
         .vertex_color = .{attr.Doc{ .text = "The colours the mesh's corners hold, multiplied in" }},
         .metallic = .{ attr.Group{ .name = "Metal and roughness" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of it is metal: nought for wood, stone and plastic, one for metal" } },
         .roughness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough it is: nought is a mirror, one is chalk" } },
+        .specular = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much light it mirrors where it is not metal: 0.5 as its IOR gives, 0 none" } },
+        .ior = .{ attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How it bends light: 1.5 plastic and glass, 1.33 water, 1.45 paint" } },
         .metallic_roughness_texture = .{attr.Doc{ .text = "Times metallic in its blue and roughness in its green" }},
         .normal_texture = .{ attr.Group{ .name = "Normal map" }, attr.Doc{ .text = "Which way the surface faces at each point: a normal map" } },
         .normal_scale = .{ attr.Range{ .min = 0, .max = 4 }, attr.Doc{ .text = "How strongly the normal map tilts the surface" } },
