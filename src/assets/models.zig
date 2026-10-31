@@ -198,11 +198,18 @@ pub const ImportSettings = struct {
     /// name: `[{ "name": "Rust", "material": "res://materials/rust.mat3d" }]`.
     /// One that does not read is said, and its own is drawn.
     materials: []const MaterialFile = &.{},
+    /// Pictures of its own drawn from a picture file in their place, by
+    /// name - an unnamed one is `Image <n>`, its place among them: `[{
+    /// "name": "Rust_BaseColor", "texture": "res://models/rust.png" }]`.
+    /// What `extract.textures` writes. One that does not read is said, and
+    /// its own is drawn.
+    textures: []const TextureFile = &.{},
 
-    // The materials put in place are named in the file, not changed in an
+    // The files put in place are named in the file, not changed in an
     // inspector.
     pub const reflect_fields = .{
         .materials = .{attr.Hidden{}},
+        .textures = .{attr.Hidden{}},
     };
 
     pub const TextureCompression = enum { project, compressed, uncompressed };
@@ -224,43 +231,73 @@ pub const ImportSettings = struct {
         material: []const u8,
     };
 
+    pub const TextureFile = struct {
+        /// The picture's name in the model, as `gltf.Image.name` says it.
+        name: []const u8,
+        /// The picture file drawn in its place.
+        texture: []const u8,
+    };
+
     /// The material file `material` put in place of the model's material
     /// `name` - or none put there, for null: the settings' own copies,
     /// freed with `gpa` as the rest are.
     pub fn setMaterialFor(self: *ImportSettings, gpa: Allocator, name: []const u8, material: ?[]const u8) Allocator.Error!void {
-        for (self.materials, 0..) |entry, at| {
-            if (!std.mem.eql(u8, entry.name, name)) continue;
-            if (material) |file| {
-                const copy = try gpa.dupe(u8, file);
-                gpa.free(entry.material);
-                @constCast(self.materials)[at].material = copy;
-            } else {
-                const kept = try gpa.alloc(MaterialFile, self.materials.len - 1);
-                @memcpy(kept[0..at], self.materials[0..at]);
-                @memcpy(kept[at..], self.materials[at + 1 ..]);
-                gpa.free(entry.name);
-                gpa.free(entry.material);
-                gpa.free(self.materials);
-                self.materials = kept;
-            }
-            return;
-        }
-        const file = material orelse return;
-        const grown = try gpa.alloc(MaterialFile, self.materials.len + 1);
-        errdefer gpa.free(grown);
-        const own_name = try gpa.dupe(u8, name);
-        errdefer gpa.free(own_name);
-        const own_file = try gpa.dupe(u8, file);
-        @memcpy(grown[0..self.materials.len], self.materials);
-        grown[self.materials.len] = .{ .name = own_name, .material = own_file };
-        gpa.free(self.materials);
-        self.materials = grown;
+        return setFileFor(MaterialFile, "material", gpa, &self.materials, name, material);
     }
 
     /// The material file in place of the model's material `name`, if any.
     pub fn materialFor(self: ImportSettings, name: []const u8) ?[]const u8 {
-        for (self.materials) |entry| if (std.mem.eql(u8, entry.name, name)) return entry.material;
+        return fileFor(MaterialFile, "material", self.materials, name);
+    }
+
+    /// The picture file `texture` put in place of the model's picture
+    /// `name`, or none for null: as `setMaterialFor`.
+    pub fn setTextureFor(self: *ImportSettings, gpa: Allocator, name: []const u8, texture: ?[]const u8) Allocator.Error!void {
+        return setFileFor(TextureFile, "texture", gpa, &self.textures, name, texture);
+    }
+
+    /// The picture file in place of the model's picture `name`, if any.
+    pub fn textureFor(self: ImportSettings, name: []const u8) ?[]const u8 {
+        return fileFor(TextureFile, "texture", self.textures, name);
+    }
+
+    fn fileFor(comptime Entry: type, comptime field: []const u8, list: []const Entry, name: []const u8) ?[]const u8 {
+        for (list) |entry| if (std.mem.eql(u8, entry.name, name)) return @field(entry, field);
         return null;
+    }
+
+    /// One of a list of files put in place of the model's own, by name:
+    /// its file changed, added, or - for null - taken out.
+    fn setFileFor(comptime Entry: type, comptime field: []const u8, gpa: Allocator, list: *[]const Entry, name: []const u8, file: ?[]const u8) Allocator.Error!void {
+        for (list.*, 0..) |entry, at| {
+            if (!std.mem.eql(u8, entry.name, name)) continue;
+            if (file) |given| {
+                const copy = try gpa.dupe(u8, given);
+                gpa.free(@field(entry, field));
+                @field(@constCast(list.*)[at], field) = copy;
+            } else {
+                const kept = try gpa.alloc(Entry, list.len - 1);
+                @memcpy(kept[0..at], list.*[0..at]);
+                @memcpy(kept[at..], list.*[at + 1 ..]);
+                gpa.free(entry.name);
+                gpa.free(@field(entry, field));
+                gpa.free(list.*);
+                list.* = kept;
+            }
+            return;
+        }
+        const given = file orelse return;
+        const grown = try gpa.alloc(Entry, list.len + 1);
+        errdefer gpa.free(grown);
+        const own_name = try gpa.dupe(u8, name);
+        errdefer gpa.free(own_name);
+        var added: Entry = undefined;
+        added.name = own_name;
+        @field(added, field) = try gpa.dupe(u8, given);
+        @memcpy(grown[0..list.len], list.*);
+        grown[list.len] = added;
+        gpa.free(list.*);
+        list.* = grown;
     }
 
     pub fn deinit(self: ImportSettings, gpa: Allocator) void {
@@ -269,6 +306,11 @@ pub const ImportSettings = struct {
             gpa.free(entry.material);
         }
         gpa.free(self.materials);
+        for (self.textures) |entry| {
+            gpa.free(entry.name);
+            gpa.free(entry.texture);
+        }
+        gpa.free(self.textures);
     }
 };
 
@@ -290,22 +332,11 @@ pub fn settingsOf(gpa: Allocator, files: Project.Files, file: []const u8) Alloca
     defer parsed.deinit();
     var out = parsed.value;
     // Its own copy of the names: what was read goes with `parsed`.
-    const materials = try gpa.alloc(ImportSettings.MaterialFile, parsed.value.materials.len);
-    var made: usize = 0;
-    errdefer {
-        for (materials[0..made]) |entry| {
-            gpa.free(entry.name);
-            gpa.free(entry.material);
-        }
-        gpa.free(materials);
-    }
-    for (parsed.value.materials, materials) |entry, *copy| {
-        const name = try gpa.dupe(u8, entry.name);
-        errdefer gpa.free(name);
-        copy.* = .{ .name = name, .material = try gpa.dupe(u8, entry.material) };
-        made += 1;
-    }
-    out.materials = materials;
+    out.materials = &.{};
+    out.textures = &.{};
+    errdefer out.deinit(gpa);
+    for (parsed.value.materials) |entry| try out.setMaterialFor(gpa, entry.name, entry.material);
+    for (parsed.value.textures) |entry| try out.setTextureFor(gpa, entry.name, entry.texture);
     return out;
 }
 
@@ -470,6 +501,17 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
     defer gpa.free(pictures);
     for (model.images, pictures, 0..) |*picture, *out, at| {
         out.* = .none;
+        // Drawn from a picture file in its place where the import says so:
+        // its own is not made at all.
+        if (prepared.settings.textureFor(picture.name)) |file| {
+            if (textureFile(app, file, prepared.settings, normal[at], nearest[at])) |held| {
+                out.* = held;
+                if (picture.decoded) model.gpa.free(picture.pixels);
+                picture.pixels = &.{};
+                picture.decoded = false;
+                continue;
+            } else |err| log.warn("{s}: the picture {s} for {s} was not read, and its own is drawn: {t}", .{ source, file, picture.name, err });
+        }
         try gltf.decodeImage(model, at);
         if (!picture.decoded) {
             if (picture.bytes.len > 0) log.warn("{s}: the picture {s} is not a PNG or a JPEG, and is left out", .{ source, picture.name });
@@ -599,6 +641,32 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
 /// from this.
 fn materialFile(app: *App, file: []const u8) anyerror!MaterialHandle {
     return app.loadMaterial(file);
+}
+
+/// A picture file in place of one of the model's own, read as the model's
+/// would be: a normal map's numbers as they are, the rest as colour.
+fn textureFile(app: *App, file: []const u8, settings: ImportSettings, normal: bool, nearest: bool) anyerror!TextureHandle {
+    if (app.assets.findTexture(file)) |held| return held;
+    return app.assets.loadTexture(file, .{
+        .filter = if (nearest) .nearest else .linear,
+        .wrap = .repeat,
+        .mips = true,
+        .role = if (normal) .normal else .color,
+        .compress = settings.compressOf(),
+        .max_size = if (settings.texture_max_size == 0) null else settings.texture_max_size,
+    });
+}
+
+/// Write `settings` as the import beside the model `source`: what an editor
+/// changes, and what an extraction adds its files to.
+pub fn writeSettings(gpa: Allocator, files: Project.Files, source: []const u8, settings: ImportSettings) !void {
+    const text = try json.stringify(gpa, settings, .{ .indent = 2 });
+    defer gpa.free(text);
+    const path = try std.mem.concat(gpa, u8, &.{ source, import_extension });
+    defer gpa.free(path);
+    const os_path = try Project.underRoot(gpa, files.root, path);
+    defer gpa.free(os_path);
+    try std.Io.Dir.cwd().writeFile(files.io, .{ .sub_path = os_path, .data = text });
 }
 
 /// Each node's parent, the first that lists it; none for a root.

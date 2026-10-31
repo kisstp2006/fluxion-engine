@@ -252,6 +252,9 @@ pub const navmesh = @import("fluxion_navmesh");
 /// of an editor. See `assets/models.zig` and `assets/gltf.zig`.
 pub const models = @import("assets/models.zig");
 pub const gltf = @import("assets/gltf.zig");
+/// A model's pictures and materials written as files of the project's own,
+/// the model drawn from them: see `assets/model_extract.zig`.
+pub const model_extract = @import("assets/model_extract.zig");
 /// Files read on the loading threads: see `App.loadInBackground`.
 pub const background_load = @import("assets/background_load.zig");
 /// The 3D layer's components: see `render/render3d_components.zig`.

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//! A model's pictures and materials as files of the project's own, to edit
+//! with whatever edits a picture or a material: each picture as the PNG or
+//! JPEG it is in the model, each material as a `.mat3d` - the engine's own,
+//! naming the pictures written - and the model's import told to draw from
+//! them in place of its own (`ImportSettings.textures` and `.materials`).
+//! The model itself is not changed: an import taken back draws it as it
+//! is again.
+//!
+//! ```zig
+//! const pictures = try fx.model_extract.textures(app, "res://models/robot.glb", "res://models/robot_textures");
+//! const looks = try fx.model_extract.materials(app, "res://models/robot.glb", "res://models/robot_materials", "res://models/robot_textures");
+//! ```
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const App = @import("../App.zig");
+const Project = @import("../project/Project.zig");
+const file_table = @import("file_table.zig");
+const gltf = @import("gltf.zig");
+const models = @import("models.zig");
+const material_files = @import("../render/materials.zig");
+
+/// What an extraction wrote: how many files, and where the first went, for
+/// an editor to show.
+pub const Extracted = struct {
+    written: usize = 0,
+};
+
+/// The model's pictures written into `folder` - a `res://` one, made where
+/// it is not there - each named after itself, as the PNG or JPEG it is; a
+/// file of that name there already written over. The model's import draws
+/// from them from now on. A picture that is neither is passed over.
+pub fn textures(app: *App, model: []const u8, folder: []const u8) !Extracted {
+    const gpa = app.gpa;
+    var read = try readModel(app, model);
+    defer read.deinit();
+    var settings = try models.settingsOf(gpa, app.project.files(), model);
+    defer settings.deinit(gpa);
+    var done: Extracted = .{};
+    for (read.model.images, 0..) |image, at| {
+        var path_buffer: [512]u8 = undefined;
+        const path = try writeImage(app, &read.names, folder, image, at, &path_buffer) orelse continue;
+        try settings.setTextureFor(gpa, image.name, path);
+        done.written += 1;
+    }
+    try models.writeSettings(gpa, app.project.files(), model, settings);
+    return done;
+}
+
+/// The model's materials written into `folder` as `.mat3d` files, each
+/// named after itself, their pictures written into `pictures` first - as
+/// `textures` writes them - and named by them. The model's import draws
+/// with the files from now on, its pictures from theirs too.
+pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []const u8) !Extracted {
+    const gpa = app.gpa;
+    _ = try textures(app, model, pictures);
+    var read = try readModel(app, model);
+    defer read.deinit();
+    var settings = try models.settingsOf(gpa, app.project.files(), model);
+    defer settings.deinit(gpa);
+
+    // Each picture the materials name, from the file it was written to.
+    const handles = try gpa.alloc(@import("assets.zig").TextureHandle, read.model.images.len);
+    defer gpa.free(handles);
+    for (read.model.images, handles, 0..) |image, *handle, at| {
+        handle.* = .none;
+        const file = settings.textureFor(image.name) orelse continue;
+        handle.* = app.assets.findTexture(file) orelse app.assets.loadTexture(file, .{ .mips = true, .wrap = .repeat, .role = if (isNormal(read.model, at)) .normal else .color }) catch .none;
+    }
+
+    var names: Names = .{};
+    defer names.deinit(gpa);
+    var done: Extracted = .{};
+    for (read.model.materials, 0..) |material, at| {
+        var look = material.look;
+        if (material.albedo) |ref| {
+            look.albedo_texture = handles[ref.image];
+            if (ref.nearest) look.texture_filter = .nearest;
+        }
+        if (material.emission) |ref| look.emission_texture = handles[ref.image];
+        if (material.metallic_roughness) |ref| look.metallic_roughness_texture = handles[ref.image];
+        if (material.normal) |ref| look.normal_texture = handles[ref.image];
+        if (material.occlusion) |ref| look.occlusion_texture = handles[ref.image];
+        const text = try material_files.write(app, gpa, look, &.{});
+        defer gpa.free(text);
+        var stem_buffer: [160]u8 = undefined;
+        const stem = try names.unique(gpa, fileStem(&stem_buffer, material.name, "material", at));
+        var path_buffer: [512]u8 = undefined;
+        const path = std.mem.print(&path_buffer, "{s}/{s}{s}", .{ std.mem.trimEnd(u8, folder, "/"), stem, material_files.extension }) catch return error.NameTooLong;
+        try writeFile(app, path, text);
+        try settings.setMaterialFor(gpa, material.name, path);
+        done.written += 1;
+    }
+    try models.writeSettings(gpa, app.project.files(), model, settings);
+    return done;
+}
+
+/// Whether picture `at` is a normal map of one of the model's materials:
+/// its numbers read as they are, not as colour.
+fn isNormal(model: gltf.Model, at: usize) bool {
+    for (model.materials) |material| if (material.normal) |ref| if (ref.image == at) return true;
+    return false;
+}
+
+/// The model's document read, its pictures' bytes with it: the glTF an
+/// editor made of an FBX or a Blender file, for one of those.
+const Read = struct {
+    model: gltf.Model,
+    bytes: []u8,
+    gpa: Allocator,
+    names: Names = .{},
+
+    fn deinit(self: *Read) void {
+        self.names.deinit(self.gpa);
+        self.model.deinit();
+        self.gpa.free(self.bytes);
+    }
+};
+
+fn readModel(app: *App, model: []const u8) !Read {
+    const gpa = app.gpa;
+    const files = app.project.files();
+    const path = try models.readablePath(gpa, model);
+    defer gpa.free(path);
+    const bytes = try files.read(gpa, path, .limited(file_table.file_limit));
+    errdefer gpa.free(bytes);
+    var beside: models.Beside = .{ .files = files, .folder = models.folderOf(path) };
+    const parsed = try gltf.parse(gpa, bytes, beside.fetch());
+    return .{ .model = parsed, .bytes = bytes, .gpa = gpa };
+}
+
+/// Write picture `at` into `folder` by its name, into `out`: null for one
+/// that is neither a PNG nor a JPEG, or has nothing in it.
+fn writeImage(app: *App, names: *Names, folder: []const u8, image: gltf.Image, at: usize, out: []u8) !?[]const u8 {
+    const ending: []const u8 = if (std.mem.startsWith(u8, image.bytes, "\x89PNG"))
+        ".png"
+    else if (std.mem.startsWith(u8, image.bytes, "\xFF\xD8"))
+        ".jpg"
+    else
+        return null;
+    var stem_buffer: [160]u8 = undefined;
+    const stem = try names.unique(app.gpa, fileStem(&stem_buffer, image.name, "image", at));
+    const path = std.mem.print(out, "{s}/{s}{s}", .{ std.mem.trimEnd(u8, folder, "/"), stem, ending }) catch return error.NameTooLong;
+    try writeFile(app, path, image.bytes);
+    return path;
+}
+
+/// A name as a file's: letters, digits, `-`, `_` and `.` kept, anything
+/// else `_`; `<kind>_<n>` for one with none. A name that ends in a picture's
+/// ending - `wood.png` - has it taken off.
+fn fileStem(buffer: []u8, name: []const u8, kind: []const u8, at: usize) []const u8 {
+    var given = name;
+    for ([_][]const u8{ ".png", ".jpg", ".jpeg" }) |ending| {
+        if (std.ascii.endsWithIgnoreCase(given, ending)) given = given[0 .. given.len - ending.len];
+    }
+    if (given.len == 0) return std.mem.print(buffer, "{s}_{d}", .{ kind, at }) catch kind;
+    const n = @min(given.len, buffer.len);
+    for (given[0..n], buffer[0..n]) |c, *o| o.* = if (std.ascii.isAlphanumeric(c) or c == '-' or c == '_' or c == '.') c else '_';
+    return buffer[0..n];
+}
+
+/// The names one extraction has written, so two of the same name do not
+/// write over each other: the second is `<name>_2`.
+const Names = struct {
+    taken: std.StringHashMapUnmanaged(void) = .empty,
+
+    fn unique(self: *Names, gpa: Allocator, wanted: []const u8) ![]const u8 {
+        var name = wanted;
+        var buffer: [192]u8 = undefined;
+        var n: usize = 2;
+        while (self.taken.contains(name)) : (n += 1) {
+            name = std.mem.print(&buffer, "{s}_{d}", .{ wanted, n }) catch return error.NameTooLong;
+        }
+        const kept = try gpa.dupe(u8, name);
+        try self.taken.put(gpa, kept, {});
+        return kept;
+    }
+
+    fn deinit(self: *Names, gpa: Allocator) void {
+        var it = self.taken.keyIterator();
+        while (it.next()) |key| gpa.free(key.*);
+        self.taken.deinit(gpa);
+    }
+};
+
+fn writeFile(app: *App, path: []const u8, bytes: []const u8) !void {
+    const gpa = app.gpa;
+    const io = app.io orelse return error.NoIo;
+    const os_path = try Project.underRoot(gpa, app.project.root, path);
+    defer gpa.free(os_path);
+    if (std.Io.Dir.path.dirname(os_path)) |parent| try std.Io.Dir.cwd().createDirPath(io, parent);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = os_path, .data = bytes });
+}

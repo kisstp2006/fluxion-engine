@@ -883,3 +883,34 @@ test "a material file loads its pictures with mipmaps before the first draw whil
     const shared = try ui.loadMaterial("res://models/brick.mat3d");
     try testing.expect(sprite.eql(ui.materialOf(shared).?.albedo_texture));
 }
+
+test "a model's pictures and materials are written as files of the project's own, and the model is drawn from them" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const extract = @import("model_extract.zig");
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const pictures = try extract.textures(app, "res://models/tri.gltf", "res://models/tri_textures");
+    try testing.expectEqual(@as(usize, 1), pictures.written);
+    try testing.expect(folder.exists("models/tri_textures/Image_0.png"));
+    const looks = try extract.materials(app, "res://models/tri.gltf", "res://models/tri_materials", "res://models/tri_textures");
+    try testing.expectEqual(@as(usize, 1), looks.written);
+    try testing.expect(folder.exists("models/tri_materials/Red.mat3d"));
+
+    // The material written is the engine's, naming the picture written.
+    const text = try app.readText(testing.allocator, "res://models/tri_materials/Red.mat3d");
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "res://models/tri_textures/Image_0.png") != null);
+
+    // The import says to draw from them, and the model is.
+    var settings = try models.settingsOf(testing.allocator, app.project.files(), "res://models/tri.gltf");
+    defer settings.deinit(testing.allocator);
+    try testing.expectEqualStrings("res://models/tri_materials/Red.mat3d", settings.materialFor("Red").?);
+    try testing.expectEqualStrings("res://models/tri_textures/Image_0.png", settings.textureFor("Image 0").?);
+    const handle = try app.loadScene("res://models/tri.gltf");
+    const root = try app.instantiate(handle, .none);
+    _ = root;
+    try testing.expect(app.materials.find("res://models/tri_materials/Red.mat3d") != null);
+}
