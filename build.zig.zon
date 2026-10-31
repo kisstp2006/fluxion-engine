@@ -125,8 +125,8 @@
         // fluxion-reflect and fluxion-json are pinned where these are, so a
         // `reflect.Value` is one type across the two.
         .fluxion_script = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-script#879fe8157da1c7f0dbfde1dccbd56b4c3e8ce997",
-            .hash = "fluxion_script-0.2.1-rt2DKrXdFQBIZtsTXkerDEOw_VurcDY62Lb1kap-HGg4",
+            .url = "git+https://github.com/kisstp2006/fluxion-script#e865ea4fe1b728734e6b798f49e9a9214aa4ad14",
+            .hash = "fluxion_script-0.2.1-rt2DKlLfFQB3K6_mrrHyYyoNFhYBlK8kMsfptkxvvngU",
         },
         // Web requests: a script's `web` global, each request on a thread of
         // its own and its answer handed over once a frame.

@@ -200,7 +200,6 @@ const named = [_]Named{
     .{ .call = "materialNumber", .param = "path", .what = .{ .file = &.{.material} } },
     .{ .call = "setMaterialNumber", .param = "path", .what = .{ .file = &.{.material} } },
     .{ .call = "setMaterialColor", .param = "path", .what = .{ .file = &.{.material} } },
-    .{ .call = "setMaterialTexture", .param = "path", .what = .{ .file = &.{.material} } },
 };
 
 /// Where a call's parameters are, as a script counts its arguments: `vm`,

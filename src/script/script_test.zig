@@ -3377,23 +3377,39 @@ test "a script switches an entity and a component on and off through their enabl
 }
 
 
-test "a script puts a camera's picture on a material, which shows it live" {
+test "a script puts a camera's picture on its mesh's material, an own copy of it, which shows it live" {
     const app = try scripted(.{});
     defer app.destroy();
+    const Material3D = @import("../render/render3d_components.zig").Material3D;
     const camera = try app.world.spawnWith(.{ components.Transform2D{}, components.Camera2D{}, components.RenderView{ .width = 16, .height = 16 } });
     try app.setName(camera, "SecurityCamera");
-    const screen = try app.addMaterial("res://screen.mat3d", .{});
+    const shared = try app.addMaterial("res://screen.mat3d", .{ .roughness = 0.25 });
+    const monitor = try app.world.spawnWith(.{Material3D{ .material = shared }});
+    try app.setName(monitor, "Monitor");
+    const other = try app.world.spawnWith(.{Material3D{ .material = shared }});
     const file = try app.addScript("monitor.flux",
+        \\var rough = 0.0;
         \\struct Monitor {
         \\    fn ready(self) {
-        \\        const picture = app.viewTexture(app.find("SecurityCamera").?);
-        \\        app.setMaterialTexture("res://screen.mat3d", "emission_texture", picture);
+        \\        const screen = app.find("Monitor").?.get(Material3D);
+        \\        rough = screen.roughness;
+        \\        screen.emission_texture = app.viewTexture(app.find("SecurityCamera").?);
+        \\        screen.emission = color(1, 1, 1, 1);
+        \\        screen.emission_energy = 2.0;
         \\    }
         \\}
     );
     _ = try app.world.spawnWith(.{ Counter{}, Script.of(file) });
     _ = try app.step();
     try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
-    const want = try app.viewTexture(camera);
-    try testing.expect(std.meta.eql(app.materials.get(screen).?.emission_texture, want));
+    try testing.expectApproxEqAbs(@as(f64, 0.25), global(app, file, "rough").asFloat(), 1e-6);
+    const own = app.world.get(monitor, Material3D).?.material;
+    try testing.expect(!std.meta.eql(own, shared));
+    const look = app.materials.get(own).?;
+    try testing.expect(std.meta.eql(look.emission_texture, try app.viewTexture(camera)));
+    try testing.expectEqual(@as(f32, 2), look.emission_energy);
+    try testing.expectEqual(@as(f32, 0.25), look.roughness);
+    // The other mesh drawn with the shared one is as it was.
+    try testing.expect(std.meta.eql(app.world.get(other, Material3D).?.material, shared));
+    try testing.expect(app.materials.get(shared).?.emission_texture.isNone());
 }

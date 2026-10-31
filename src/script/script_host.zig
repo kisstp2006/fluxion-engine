@@ -21,7 +21,10 @@ const tileset = @import("../tiles/tileset.zig");
 const shaders = @import("../render/shaders.zig");
 const Material = shaders.Material;
 const Material3D = @import("../render/render3d_components.zig").Material3D;
+const Material3DData = @import("../render/render3d_components.zig").Material3DData;
+const fx_meta = @import("../fx_meta.zig");
 const Color = @import("../math/color.zig").Color;
+const math = @import("fluxion_math");
 const input_event = @import("../input/input_event.zig");
 const InputEvent = input_event.InputEvent;
 const datetime = @import("../time/datetime.zig");
@@ -138,6 +141,8 @@ fn hostMember(vm: *flux.Vm, handle: flux.Value, name: []const u8) flux.Vm.Error!
             // A transform's place and scale as vectors: `t.position`.
             if (entry.type.same(reflect.typeOf(Transform2D))) return transformVector(self, source, name);
             if (entry.type.same(reflect.typeOf(Transform3D))) return turnInDegrees(self, source, name);
+            // What a 3D material looks like: `material.albedo_texture`.
+            if (entry.type.same(reflect.typeOf(Material3D))) if (try lookOf(self, source, name)) |value| return value;
             // A material's numbers: `material.strength`.
             if (entry.type.same(reflect.typeOf(Material)) or entry.type.same(reflect.typeOf(Material3D)))
                 if (try shaderParamOf(self, source, name)) |value| return value;
@@ -208,6 +213,7 @@ fn hostSetMember(vm: *flux.Vm, handle: flux.Value, name: []const u8, value: flux
             return true;
         }
         if (entry.type.same(reflect.typeOf(Material))) return setShaderParamOf(self, source, name, value);
+        if (entry.type.same(reflect.typeOf(Material3D))) if (try setLookOf(self, source, name, value)) return true;
         // A 3D material's fields are its own; its shader's numbers beside them.
         if (entry.type.same(reflect.typeOf(Material3D)) and self.app.shaderParamField(source, name) != null) return setShaderParamOf(self, source, name, value);
         if (entry.type.same(reflect.typeOf(Transform2D))) return setTransformVector(self, source, name, value);
@@ -221,6 +227,56 @@ fn hostSetMember(vm: *flux.Vm, handle: flux.Value, name: []const u8, value: flux
         return true;
     }
     return false;
+}
+
+/// What a field of `Material3DData` is to the compiler: one of the
+/// language's own, or `any` - a picture, a shader - for the host to say.
+fn builtinOf(comptime T: type) ?flux.Vm.BuiltinType {
+    if (T == Color) return .color;
+    if (T == f32) return .float;
+    if (T == bool) return .bool;
+    if (T == math.Vec2) return .vec2;
+    return null;
+}
+
+/// A field of how the entity's 3D material looks - `albedo_color`,
+/// `normal_texture` - as the script sees it. Null for a name it has not.
+fn lookOf(self: *Scripts, entity: Entity, name: []const u8) flux.Vm.Error!?flux.Value {
+    const held = self.app.world.getEvenDisabled(entity, Material3D) orelse return null;
+    const look = self.app.materials.get(held.material) orelse return null;
+    inline for (fx_meta.fields(Material3DData)) |f| {
+        if (std.mem.eql(u8, f.name, name)) return try self.vm.valueOf(.of(&@field(look, f.name)));
+    }
+    return null;
+}
+
+/// A field of how the entity's 3D material looks written from a script:
+/// `screen.get(Material3D).albedo_texture = picture`. The entity is given
+/// a material of its own the first time - a copy of the one it was drawn
+/// with - so every other mesh drawn with that one stays as it was.
+fn setLookOf(self: *Scripts, entity: Entity, name: []const u8, value: flux.Value) flux.Vm.Error!bool {
+    inline for (fx_meta.fields(Material3DData)) |f| {
+        if (std.mem.eql(u8, f.name, name)) {
+            const look = try ownLook(self, entity) orelse return false;
+            try self.vm.writeValue(.of(&@field(look, f.name)), value);
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The entity's own material, made the first time from the one its
+/// `Material3D` names - or a plain one, where it names none.
+fn ownLook(self: *Scripts, entity: Entity) flux.Vm.Error!?*Material3DData {
+    const app = self.app;
+    const held = app.world.getEvenDisabled(entity, Material3D) orelse return null;
+    var name_buffer: [64]u8 = undefined;
+    const own = std.mem.print(&name_buffer, "#own-material-{d}-{d}", .{ entity.index, entity.generation }) catch return null;
+    if (app.materials.find(own)) |kept| if (std.meta.eql(kept, held.material)) return app.materials.get(kept);
+    const base: Material3DData = if (app.materials.get(held.material)) |look| look.* else .{};
+    const made = try app.addMaterial(own, base);
+    (app.world.getEvenDisabled(entity, Material3D) orelse return null).material = made;
+    return app.materials.get(made);
 }
 
 /// A transform's `x, y` and `scale_x, scale_y` as the vectors a script moves
@@ -510,6 +566,13 @@ pub fn install(vm: *flux.Vm, app: *App, given: ?Given, whose: Whose) Allocator.E
         };
     }
     try vm.declareMember(.{ .of = reflect.typeOf(EntityRef), .name = "enabled", .type = .bool, .writable = true, .doc = entity_enabled_doc });
+    // What a 3D material looks like, as its mesh's component's own:
+    // `screen.get(Material3D).emission_texture = picture`.
+    inline for (fx_meta.fields(Material3DData)) |f| {
+        const field = reflect.typeOf(Material3DData).field(f.name);
+        const said = if (field) |held| if (held.attribute(attr.Doc)) |doc| doc.text else null else null;
+        try vm.declareMember(.{ .of = reflect.typeOf(Material3D), .name = f.name, .type = builtinOf(f.type), .writable = true, .doc = said });
+    }
     // A material's numbers are its shader's to name.
     try vm.declareOpen(reflect.typeOf(Material));
     try vm.declareMember(.{ .of = reflect.typeOf(Transform2D), .name = "position", .type = .vec2, .writable = true, .doc = "`x` and `y` as one vector: `t.position += velocity * delta`." });
