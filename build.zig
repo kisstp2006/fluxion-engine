@@ -3,6 +3,8 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
+    // Declared whatever is built, so a package asking for them is heard.
+    _ = featuresOption(b);
     const target = androidVersioned(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
     const rhi_source = b.option([]const u8, "rhi-source", "Build the engine's RHI from this checkout instead of its pin");
@@ -723,14 +725,15 @@ fn addSources(b: *std.Build, run: *std.Build.Step.Run) void {
 /// has no need of them. See `Features` in src/root.zig.
 const Features = struct { three_d: bool = true, web: bool = true };
 
-/// `-D3d` and `-Dweb`, declared once however many engines are built.
+/// `-D3d` and `-Dweb`, declared once for each build of the package -
+/// another's, as an editor builds several runtimes, declares its own.
 fn featuresOption(b: *std.Build) Features {
     const Memo = struct {
-        var asked = false;
+        var asked: ?*std.Build = null;
         var value: Features = .{};
     };
-    if (!Memo.asked) {
-        Memo.asked = true;
+    if (Memo.asked != b) {
+        Memo.asked = b;
         Memo.value = .{
             .three_d = b.option(bool, "3d", "Build the 3D world in: its drawing, physics, models, navigation and solids (default: true)") orelse true,
             .web = b.option(bool, "web", "Build the game's web requests in, and the TLS they go over (default: true)") orelse true,
