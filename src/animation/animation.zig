@@ -151,7 +151,7 @@ pub const Track = struct {
 
     /// Keep the keys in the order of their times: after a key has moved.
     pub fn sortKeys(self: *Track) void {
-        std.mem.sort(Key, self.keys.items, {}, struct {
+        std.sort.insertion(Key, self.keys.items, {}, struct {
             fn earlier(_: void, a: Key, b: Key) bool {
                 return a.time < b.time;
             }

@@ -760,12 +760,12 @@ fn bakeBone(gpa: Allocator, made: *animation.Animation, target: []const u8, mode
         if (moved) try times.appendSlice(gpa, channel.times);
     }
     if (times.items.len == 0) return;
-    std.mem.sort(f32, times.items, {}, std.sort.asc(f32));
+    std.sort.heap(f32, times.items, {}, std.sort.asc(f32));
     const first = times.items[0];
     const last = times.items[times.items.len - 1];
     const steps: usize = @intFromFloat(@ceil((last - first) * 30));
     for (1..steps) |step| try times.append(gpa, first + (last - first) * @as(f32, @floatFromInt(step)) / @as(f32, @floatFromInt(steps)));
-    std.mem.sort(f32, times.items, {}, std.sort.asc(f32));
+    std.sort.heap(f32, times.items, {}, std.sort.asc(f32));
 
     const name = model.nodes[joint].name;
     const position = try made.ensureBoneTrack(gpa, target, name, "position");

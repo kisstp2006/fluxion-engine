@@ -812,7 +812,7 @@ fn coverage(gpa: Allocator, out: []f32, r: std.Random, cells: u32) !void {
     const order = try gpa.alloc(u32, out.len);
     defer gpa.free(order);
     for (order, 0..) |*o, i| o.* = @intCast(i);
-    std.mem.sort(u32, order, out, struct {
+    std.sort.heap(u32, order, out, struct {
         fn less(values: []f32, a: u32, b: u32) bool {
             return values[a] < values[b];
         }

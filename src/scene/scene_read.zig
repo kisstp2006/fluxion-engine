@@ -840,7 +840,7 @@ pub const Loading = struct {
 
 /// `ids` sorted, and each once: an archetype's signature.
 fn distinct(ids: []ComponentId) []const ComponentId {
-    std.mem.sort(ComponentId, ids, {}, ecs.component.Signature.lessThan);
+    std.sort.heap(ComponentId, ids, {}, ecs.component.Signature.lessThan);
     var kept: usize = 0;
     for (ids) |id| {
         if (kept > 0 and ids[kept - 1] == id) continue;

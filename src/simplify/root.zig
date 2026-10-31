@@ -396,7 +396,7 @@ const Work = struct {
                 }
             }
         }
-        std.mem.sort(Collapse, candidates.items, {}, Collapse.cheaper);
+        std.sort.heap(Collapse, candidates.items, {}, Collapse.cheaper);
 
         // The cheapest that touch nothing another took, and keep the shape.
         const touched = try arena.alloc(bool, places);

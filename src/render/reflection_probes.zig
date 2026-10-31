@@ -609,7 +609,7 @@ pub const Reflections = struct {
                     return a.far < b.far;
                 }
             }.less;
-            std.mem.sort(Candidate, found[0..count], {}, nearest_first);
+            std.sort.heap(Candidate, found[0..count], {}, nearest_first);
             const kept = found[0..@min(count, most_shown)];
             const strongest_first = struct {
                 fn less(_: void, a: Candidate, b: Candidate) bool {
@@ -617,7 +617,7 @@ pub const Reflections = struct {
                     return a.size < b.size;
                 }
             }.less;
-            std.mem.sort(Candidate, kept, {}, strongest_first);
+            std.sort.heap(Candidate, kept, {}, strongest_first);
             const height: f32 = @floatFromInt(self.atlas_rows * self.side);
             // A square is put in its block down from the top; a device that
             // stores rows bottom first has the blocks' rows the other way up.

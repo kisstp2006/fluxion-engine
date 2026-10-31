@@ -179,7 +179,7 @@ pub fn methodsOf(app: *App, receiver: Entity, found: []MethodInfo) []MethodInfo 
         found[count] = .{ .component = "", .name = entry.key_ptr.*, .params = entry.value_ptr.params };
         count += 1;
     }
-    std.mem.sort(MethodInfo, found[own..count], {}, struct {
+    std.sort.heap(MethodInfo, found[own..count], {}, struct {
         fn less(_: void, a: MethodInfo, b: MethodInfo) bool {
             return std.mem.lessThan(u8, a.name, b.name);
         }

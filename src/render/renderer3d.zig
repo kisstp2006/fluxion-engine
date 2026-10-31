@@ -2047,7 +2047,7 @@ pub const Renderer3D = struct {
                 }
             }
         }
-        std.mem.sort(Lamp, self.lamps.items, {}, Lamp.nearer);
+        std.sort.heap(Lamp, self.lamps.items, {}, Lamp.nearer);
         if (self.lamps.items.len > shader3d.most_lamps) self.lamps.shrinkRetainingCapacity(shader3d.most_lamps);
         self.lamps_kept = @intCast(self.lamps.items.len);
     }
@@ -2458,7 +2458,7 @@ pub const Renderer3D = struct {
             try self.occluder_order.append(gpa, .{ .at = at, .across = across });
         }
         if (self.occluder_order.items.len == 0) return;
-        std.mem.sort(Occluder, self.occluder_order.items, {}, Occluder.larger);
+        std.sort.heap(Occluder, self.occluder_order.items, {}, Occluder.larger);
         try self.occlusion.begin(gpa, view.matrix(.gl), view.position, view.forward());
         for (self.occluder_order.items[0..@min(self.occluder_order.items.len, max_occluders)]) |held| {
             const entry = &statics.entries.items[held.at];
@@ -2858,7 +2858,7 @@ pub const Renderer3D = struct {
             });
         }
         if (sun_count == 0 and self.shadow_lamps.items.len == 0) return;
-        std.mem.sort(shadows3d.Lamp, self.shadow_lamps.items, {}, lightsMore);
+        std.sort.heap(shadows3d.Lamp, self.shadow_lamps.items, {}, lightsMore);
 
         const device = self.device;
         const size = @min(rendering.shadow_atlas_size.pixels(), device.caps().limits.max_texture_2d);
@@ -2921,7 +2921,7 @@ pub const Renderer3D = struct {
             // A coarser level is another buffer and other indices, which
             // the order is by: the view's put in order again, the same way
             // every frame.
-            if (relevelled) std.mem.sort(ShadowItem, self.shadow_items.items[from..], {}, ShadowItem.before);
+            if (relevelled) std.sort.heap(ShadowItem, self.shadow_items.items[from..], {}, ShadowItem.before);
         }
         if (@import("builtin").optimize.runtimeSafety()) std.debug.assert(std.sort.isSorted(ShadowItem, self.shadow_items.items, {}, ShadowItem.before));
         self.shadow_casters = @intCast(self.shadow_items.items.len);

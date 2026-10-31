@@ -204,7 +204,7 @@ pub const Bvh = struct {
                         return axisOf(self.middles[a], self.axis) < axisOf(self.middles[b], self.axis);
                     }
                 };
-                std.mem.sort(u32, mine, Along{ .middles = middles, .axis = axis }, Along.lessThan);
+                std.sort.heap(u32, mine, Along{ .middles = middles, .axis = axis }, Along.lessThan);
                 split = count / 2;
             }
             const child: u32 = @intCast(nodes.items.len);

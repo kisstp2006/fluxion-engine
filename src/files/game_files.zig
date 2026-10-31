@@ -108,7 +108,7 @@ pub fn listDir(project: *Project, gpa: Allocator, path: []const u8) !Listing {
         if (folder) name[entry.name.len] = '/';
         names.appendAssumeCapacity(name);
     }
-    std.mem.sort([]u8, names.items, {}, struct {
+    std.sort.heap([]u8, names.items, {}, struct {
         fn lessThan(_: void, a: []u8, b: []u8) bool {
             return std.mem.lessThan(u8, a, b);
         }

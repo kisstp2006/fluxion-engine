@@ -768,7 +768,7 @@ const Atlas = struct {
                 return a < b;
             }
         };
-        std.mem.sort(u32, order, @as([]const u32, wanted), Larger.lessThan);
+        std.sort.heap(u32, order, @as([]const u32, wanted), Larger.lessThan);
         const max_size = @max(settings.max_size, 16);
         const skyline = try gpa.alloc(Span, count + 2);
         defer gpa.free(skyline);

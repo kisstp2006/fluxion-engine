@@ -261,7 +261,7 @@ pub const Tiles = struct {
             }
             if (count == 3) {
                 // Removed from the back first, so the places before stay put.
-                std.mem.sort(usize, &found, {}, std.sort.desc(usize));
+                std.sort.heap(usize, &found, {}, std.sort.desc(usize));
                 for (found) |at| _ = self.free[level].swapRemove(at);
                 return self.give(gpa, parent);
             }

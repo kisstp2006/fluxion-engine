@@ -159,7 +159,7 @@ fn gather(self: *Picking, app: *App, point: Vec2) !void {
     app.physics.overlapAabb(.{ .min = point, .max = point }, &probe, Probe.visit);
     if (probe.failed) |err| return err;
 
-    if (app.physics_object_picking_sort) std.mem.sort(Hit, self.hits.items, {}, above);
+    if (app.physics_object_picking_sort) std.sort.insertion(Hit, self.hits.items, {}, above);
 }
 
 /// Whether `a` is picked before `b`: what is drawn over the other, and of

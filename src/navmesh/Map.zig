@@ -109,7 +109,7 @@ pub fn init(gpa: Allocator, parts: []const Part, jumps: []const Jump, settings: 
     for (jumps) |jump| try map.addJump(jump, settings, gpa, &made);
 
     // Out of each polygon, in order.
-    std.mem.sort(From, made.items, {}, From.less);
+    std.sort.heap(From, made.items, {}, From.less);
     const links = try gpa.alloc(Link, made.items.len);
     errdefer gpa.free(links);
     const link_first = try gpa.alloc(u32, count + 1);
@@ -533,7 +533,7 @@ fn narrowed(self: *const Map, door: [2]Vec3, query: Query) ?[2]Vec3 {
         count += 1;
     }
     if (count == 0) return door;
-    std.mem.sort([2]f32, covered[0..count], {}, struct {
+    std.sort.heap([2]f32, covered[0..count], {}, struct {
         fn less(_: void, a: [2]f32, b: [2]f32) bool {
             return a[0] < b[0];
         }

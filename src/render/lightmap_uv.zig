@@ -74,7 +74,7 @@ pub fn layOut(gpa: Allocator, flat: []Vec2, chart_of: []const u32, chart_count: 
             return a < b;
         }
     };
-    std.mem.sort(u32, order, @as([]const Box, boxes), Taller.lessThan);
+    std.sort.heap(u32, order, @as([]const Box, boxes), Taller.lessThan);
     const places = try gpa.alloc(Vec2, chart_count);
     defer gpa.free(places);
     const trying = try gpa.alloc(Vec2, chart_count);
@@ -181,7 +181,7 @@ pub fn unwrap(gpa: Allocator, target: *Mesh) Allocator.Error!void {
             return a < b;
         }
     };
-    std.mem.sort(u32, by_size, @as([]const f32, areas), Larger.lessThan);
+    std.sort.heap(u32, by_size, @as([]const f32, areas), Larger.lessThan);
     var queue: std.ArrayList(u32) = .empty;
     defer queue.deinit(gpa);
     var chart_count: u32 = 0;
@@ -345,7 +345,7 @@ fn convexHull(gpa: Allocator, points: []Vec2, out: *std.ArrayList(Vec2)) Allocat
             return a.y < b.y;
         }
     };
-    std.mem.sort(Vec2, points, {}, ByPlace.lessThan);
+    std.sort.heap(Vec2, points, {}, ByPlace.lessThan);
     out.clearRetainingCapacity();
     // The lower chain, then the upper.
     for (0..2) |pass| {

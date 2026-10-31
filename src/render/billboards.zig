@@ -289,7 +289,7 @@ pub const Billboards = struct {
             };
             break;
         }
-        std.mem.sort(Batch, self.batches.items, {}, Batch.before);
+        std.sort.heap(Batch, self.batches.items, {}, Batch.before);
         self.quads = @intCast(self.vertices.items.len / 6);
         try self.upload();
         self.front_from = self.batches.items.len;
@@ -597,7 +597,7 @@ pub const Billboards = struct {
                 const reach = settings.size * @max(settings.scale_max, settings.scale_min, 1) * @max(1, aspect) + 1;
                 const padded: math.Aabb = .{ .min = bounds.min.sub(.splat(reach)), .max = bounds.max.add(.splat(reach)) };
                 if (frustum.testAabb(padded) == .outside) continue;
-                if (settings.blend == .alpha) std.mem.sort(Far, self.order.items, {}, Far.further);
+                if (settings.blend == .alpha) std.sort.heap(Far, self.order.items, {}, Far.further);
 
                 const shade = linear(looks.tint(.white));
                 const first: u32 = @intCast(self.vertices.items.len);

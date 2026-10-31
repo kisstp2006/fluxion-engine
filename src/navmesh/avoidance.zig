@@ -83,7 +83,7 @@ pub fn solve(gpa: Allocator, agents: []const Agent, dt: f32, out: []Vec2) Alloca
             if (dist_sq > a.neighbour_distance * a.neighbour_distance) continue;
             try near.append(gpa, .{ .index = j, .dist_sq = dist_sq });
         }
-        std.mem.sort(Near, near.items, {}, Near.less);
+        std.sort.heap(Near, near.items, {}, Near.less);
         const count = @min(near.items.len, a.max_neighbours);
 
         const inv_horizon = 1 / @max(a.time_horizon, epsilon);

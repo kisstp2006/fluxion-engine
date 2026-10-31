@@ -147,7 +147,7 @@ pub fn gather(app: *App, kept: *std.ArrayList(Kept), view: View3D, frustum: math
             try kept.append(app.gpa, .{ .rows = held, .picture = picture, .pictured = !picture.isNone(), .distance = bounds.center().sub(view.position).len() });
         }
     }
-    std.mem.sort(Kept, kept.items, {}, Kept.nearer);
+    std.sort.heap(Kept, kept.items, {}, Kept.nearer);
     if (kept.items.len > most) kept.shrinkRetainingCapacity(most);
 }
 

@@ -117,7 +117,7 @@ pub const Tree = struct {
         const pairs = try gpa.alloc(Pair, count);
         defer gpa.free(pairs);
         for (pairs, self.boxes.items[first..][0..count], self.items.items[first..][0..count]) |*p, b, n| p.* = .{ .box = b, .item = n };
-        std.mem.sort(Pair, pairs, Order{ .axis = axis }, Order.lessThan);
+        std.sort.heap(Pair, pairs, Order{ .axis = axis }, Order.lessThan);
         for (pairs, self.boxes.items[first..][0..count], self.items.items[first..][0..count]) |p, *b, *n| {
             b.* = p.box;
             n.* = p.item;

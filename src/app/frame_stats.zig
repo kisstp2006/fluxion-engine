@@ -275,7 +275,7 @@ pub const FrameStats = struct {
         const order = try gpa.alloc(u32, kept.len);
         defer gpa.free(order);
         for (order, 0..) |*o, i| o.* = @intCast(i);
-        std.mem.sort(u32, order, kept, struct {
+        std.sort.heap(u32, order, kept, struct {
             fn slower(frames: []const Frame, a: u32, b: u32) bool {
                 return frames[a].work_ms > frames[b].work_ms;
             }
@@ -324,7 +324,7 @@ pub fn spreadOf(numbers: []f64) FrameStats.Spread {
     if (numbers.len == 0) return .{};
     var sum: f64 = 0;
     for (numbers) |n| sum += n;
-    std.mem.sort(f64, numbers, {}, std.sort.asc(f64));
+    std.sort.heap(f64, numbers, {}, std.sort.asc(f64));
     return .{
         .mean = sum / @as(f64, @floatFromInt(numbers.len)),
         .p50 = at(numbers, 0.5),

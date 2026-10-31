@@ -1113,7 +1113,7 @@ const Grid = struct {
             box_at[k] += step[k];
             next_t[k] += each_t[k];
         }
-        std.mem.sort(Found, found.items, {}, struct {
+        std.sort.heap(Found, found.items, {}, struct {
             fn earlier(_: void, x: Found, y: Found) bool {
                 return x.t < y.t;
             }

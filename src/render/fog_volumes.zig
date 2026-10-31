@@ -330,7 +330,7 @@ pub fn gather(app: *App, view: View3D, frustum: math.Frustum, seconds: f32, worl
             }
         }
     }
-    std.mem.sort(Kept, kept[0..count], {}, Kept.nearer);
+    std.sort.heap(Kept, kept[0..count], {}, Kept.nearer);
     var block: Block = .{};
     const shown = @min(count, most);
     for (kept[0..shown], 0..) |volume, at| @memcpy(block.volumes[at * rows ..][0..rows], &volume.rows);
