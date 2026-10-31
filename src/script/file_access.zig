@@ -513,6 +513,7 @@ pub const ConfigRef = struct {
         gpa.free(self.password);
     }
 
+    /// What `key` of `section` holds, or `default` where it holds nothing.
     pub fn get(self: *ConfigRef, vm: *flux.Vm, section: []const u8, key: []const u8, default: flux.Value) anyerror!flux.Value {
         const held = self.held.get(section, key);
         if (held == .null) return default;
@@ -527,6 +528,7 @@ pub const ConfigRef = struct {
         try self.held.set(section, key, written);
     }
 
+    /// Whether `section` has `key`.
     pub fn has(self: *ConfigRef, section: []const u8, key: []const u8) bool {
         return self.held.has(section, key);
     }
@@ -536,14 +538,17 @@ pub const ConfigRef = struct {
         return self.held.erase(section, key);
     }
 
+    /// Take a section out, with every key in it; whether it was there.
     pub fn eraseSection(self: *ConfigRef, section: []const u8) bool {
         return self.held.eraseSection(section);
     }
 
+    /// The sections, by their names, in the order they are written.
     pub fn sections(self: *ConfigRef, vm: *flux.Vm) anyerror!flux.Value {
         return flux.bind.toValue(vm, self.held.sections());
     }
 
+    /// The keys of `section`, in the order they are written.
     pub fn keys(self: *ConfigRef, vm: *flux.Vm, section: []const u8) anyerror!flux.Value {
         return flux.bind.toValue(vm, self.held.keys(section));
     }

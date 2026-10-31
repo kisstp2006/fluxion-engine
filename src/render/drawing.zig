@@ -46,6 +46,8 @@ const Color = @import("../math/color.zig").Color;
 const Entity = ecs.Entity;
 const Vec2 = math.Vec2;
 
+/// Lines, shapes and words a script draws on it each frame: `app.drawLine`,
+/// `app.drawRect` and the rest, under it in the world.
 pub const Drawing2D = extern struct {
     /// What is drawn over what, as a sprite's `layer`.
     layer: i16 = 0,

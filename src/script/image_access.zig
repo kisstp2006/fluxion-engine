@@ -128,6 +128,7 @@ pub const ImageRef = struct {
         return self.held.width;
     }
 
+    /// How many pixels down it is.
     pub fn height(self: *ImageRef) i64 {
         return self.held.height;
     }
@@ -179,6 +180,8 @@ pub const ImageRef = struct {
         self.held.flipY();
     }
 
+    /// Another image with the same pixels, to change without changing this
+    /// one.
     pub fn copy(self: *ImageRef, vm: *flux.Vm) anyerror!flux.Value {
         return imageValue(vm, self.app, try self.held.clone(vm.gpa));
     }

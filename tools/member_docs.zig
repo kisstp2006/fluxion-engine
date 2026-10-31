@@ -33,6 +33,9 @@ pub fn main(init: std.process.Init) !u8 {
         var tree = try Ast.parse(arena, source, .{});
         const stem = std.Io.Dir.path.stem(path);
         const own = reflectName(tree, tree.rootDecls()) orelse if (hasFields(tree, tree.rootDecls())) stem else null;
+        // A file that is a type - `App.zig` - is said by its `//!` lines'
+        // first paragraph.
+        if (own) |name| if (try fileDoc(arena, tree)) |text| try entries.append(arena, .{ .key = name, .text = text });
         try container(arena, tree, own, tree.rootDecls(), &entries);
     }
     std.mem.sort(Entry, entries.items, {}, struct {
@@ -72,8 +75,15 @@ fn container(arena: Allocator, tree: Ast, owner: ?[]const u8, members: []const A
                 continue;
             };
             var buffer: [2]Ast.Node.Index = undefined;
-            const inner = tree.fullContainerDecl(&buffer, init_node) orelse continue;
             const declared = tree.tokenSlice(v.ast.mut_token + 1);
+            const inner = tree.fullContainerDecl(&buffer, init_node) orelse {
+                // A type from elsewhere, or made by a function, named and
+                // said here: `pub const GamepadButton = platform.GamepadButton;`.
+                if (v.visib_token != null and std.ascii.isUpper(declared[0])) {
+                    if (try docOf(arena, tree, tree.firstToken(node))) |text| try out.append(arena, .{ .key = declared, .text = text });
+                }
+                continue;
+            };
             const name = reflectName(tree, inner.ast.members) orelse declared;
             if (try docOf(arena, tree, tree.firstToken(node))) |text| try out.append(arena, .{ .key = name, .text = text });
             try container(arena, tree, name, inner.ast.members, out);
@@ -166,6 +176,21 @@ fn reflectName(tree: Ast, members: []const Ast.Node.Index) ?[]const u8 {
 fn hasFields(tree: Ast, members: []const Ast.Node.Index) bool {
     for (members) |node| if (tree.fullContainerField(node) != null) return true;
     return false;
+}
+
+/// A file's `//!` lines up to the first blank one, joined: or null.
+fn fileDoc(arena: Allocator, tree: Ast) !?[]const u8 {
+    var text: std.ArrayList(u8) = .empty;
+    var t: Ast.TokenIndex = 0;
+    while (t < tree.tokens.len and tree.tokenTag(t) == .container_doc_comment) : (t += 1) {
+        var line = tree.tokenSlice(t)["//!".len..];
+        if (line.len > 0 and line[0] == ' ') line = line[1..];
+        const trimmed = std.mem.trimEnd(u8, line, " \r");
+        if (trimmed.len == 0) break;
+        if (text.items.len > 0) try text.append(arena, '\n');
+        try text.appendSlice(arena, trimmed);
+    }
+    return if (text.items.len == 0) null else text.items;
 }
 
 /// The doc comment before the token `first`, its lines joined, or null.

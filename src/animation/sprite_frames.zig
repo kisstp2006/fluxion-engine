@@ -837,6 +837,7 @@ pub const AnimatedSprite2D = extern struct {
         self.setFrameAndProgress(0, 0);
     }
 
+    /// Whether its animation is playing.
     pub fn isPlaying(self: *const AnimatedSprite2D) bool {
         return self.playing;
     }

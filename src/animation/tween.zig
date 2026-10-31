@@ -47,6 +47,8 @@ const Callable = script.Callable;
 
 const Entity = ecs.Entity;
 
+/// Takes a value from where it is to another over a time, along a curve: what
+/// `app.tween` makes.
 pub const Tween = extern struct {
     /// Faster above 1, slower below.
     speed: f32 = 1,

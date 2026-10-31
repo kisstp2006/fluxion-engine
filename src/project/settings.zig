@@ -358,6 +358,8 @@ pub const Rendering = struct {
 
     pub const TextureFilter = enum { nearest, linear };
 
+    /// How many pixels a side the picture is that every lamp's shadow shares:
+    /// larger is sharper, and takes more memory.
     pub const ShadowAtlasSize = enum {
         x1024,
         x2048,
@@ -375,6 +377,8 @@ pub const Rendering = struct {
         }
     };
 
+    /// How a shadow's edge is softened: hard, softer in three steps, or by
+    /// moments.
     pub const ShadowFilter = enum {
         hard,
         soft_low,
@@ -388,6 +392,7 @@ pub const Rendering = struct {
         moments,
     };
 
+    /// How many pixels a side each face of a reflection probe's picture is.
     pub const ReflectionProbeSize = enum {
         x64,
         x128,
@@ -403,6 +408,8 @@ pub const Rendering = struct {
         }
     };
 
+    /// How many samples each pixel of a 3D frame is drawn with, smoothing the
+    /// edges of what is in it: none, 2, 4 or 8.
     pub const Msaa = enum {
         disabled,
         x2,
@@ -420,6 +427,8 @@ pub const Rendering = struct {
         }
     };
 
+    /// How edges are smoothed after the frame is drawn: not at all, FXAA, or
+    /// TAA over the frames before it.
     pub const ScreenSpaceAa = enum {
         disabled,
         fxaa,

@@ -388,3 +388,33 @@ test "where a call takes a component by name only the engine's types are offered
     try testing.expect(named(items, ".fullscreen") != null);
     try testing.expect(named(items, "app") != null);
 }
+
+test "every type a script reaches, and everything it has, says what it is: what the editor's documentation is made of" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .frames = 1 });
+    defer app.destroy();
+    try app.useScripts(.{});
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const found = try flux.service.catalog(testing.allocator, arena, app.scriptSetup());
+    var missing: usize = 0;
+    for (found.types) |t| {
+        if (t.doc == null) {
+            std.debug.print("{s} says nothing of itself\n", .{t.name});
+            missing += 1;
+        }
+        for (t.members) |m| if (m.doc == null or m.doc.?.len == 0) {
+            std.debug.print("{s}.{s} says nothing of itself\n", .{ t.name, m.name });
+            missing += 1;
+        };
+    }
+    for (found.globals) |g| if (g.doc == null) {
+        std.debug.print("the global {s} says nothing of itself\n", .{g.name});
+        missing += 1;
+    };
+    for (found.hooks) |h| if (h.doc == null) {
+        std.debug.print("the hook {s} says nothing of itself\n", .{h.name});
+        missing += 1;
+    };
+    try testing.expectEqual(@as(usize, 0), missing);
+}

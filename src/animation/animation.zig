@@ -73,6 +73,8 @@ pub const header = "fluxion_animation";
 pub const version = 1;
 
 pub const Loop = enum { none, repeat, ping_pong };
+/// How a track's values change between its keys: smoothly, or each held until
+/// the next.
 pub const Update = enum { continuous, discrete };
 
 /// Two keys closer together than this are at one time.
@@ -771,6 +773,7 @@ pub const AnimationPlayer = extern struct {
         fixed_text.set(&self.next, name);
     }
 
+    /// The animation it plays, or played last, by its name: empty for none.
     pub fn currentName(self: *const AnimationPlayer) []const u8 {
         return fixed_text.get(&self.current);
     }

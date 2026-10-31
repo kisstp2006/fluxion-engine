@@ -50,6 +50,8 @@ const Curve = @import("particles.zig").Particles2D.Curve;
 const Entity = ecs.Entity;
 const Vec3 = math.Vec3;
 
+/// Particles in 3D: sparks, smoke, rain, given off where it is and drawn
+/// facing the camera.
 pub const Particles3D = extern struct {
     /// Whether places start particles. Set, after it was not, the cycle
     /// starts again from its beginning.

@@ -76,6 +76,8 @@ pub const CultureChoice = struct {
 };
 
 pub const Culture = system_culture.Culture;
+/// How long a name in a date is written: in full, shortened, or as short as
+/// it goes.
 pub const Width = system_culture.Width;
 pub const Style = system_culture.Style;
 pub const Unit = system_culture.Unit;
@@ -85,6 +87,7 @@ const us_per_minute: i64 = 60 * us_per_second;
 const us_per_hour: i64 = 60 * us_per_minute;
 const us_per_day: i64 = 24 * us_per_hour;
 
+/// A day of the week, Monday the first.
 pub const Weekday = enum(u3) { monday = 1, tuesday, wednesday, thursday, friday, saturday, sunday };
 
 pub const Month = enum(u4) { january = 1, february, march, april, may, june, july, august, september, october, november, december };
@@ -95,6 +98,7 @@ pub const Month = enum(u4) { january = 1, february, march, april, may, june, jul
 
 /// A span of time, in microseconds; negative is backwards.
 pub const Duration = extern struct {
+    /// How long it is, in millionths of a second.
     us: i64 = 0,
 
     pub const reflect_name = "Duration";
@@ -124,28 +128,36 @@ pub const Duration = extern struct {
         return ofSeconds(days * 86400);
     }
 
+    /// How long it is, in seconds.
     pub fn totalSeconds(self: Duration) f64 {
         return @as(f64, @floatFromInt(self.us)) / us_per_second;
     }
+    /// How long it is, in minutes.
     pub fn totalMinutes(self: Duration) f64 {
         return self.totalSeconds() / 60;
     }
+    /// How long it is, in hours.
     pub fn totalHours(self: Duration) f64 {
         return self.totalSeconds() / 3600;
     }
+    /// How long it is, in days.
     pub fn totalDays(self: Duration) f64 {
         return self.totalSeconds() / 86400;
     }
 
+    /// Both lengths together.
     pub fn plus(self: Duration, other: Duration) Duration {
         return .{ .us = self.us +| other.us };
     }
+    /// This length less `other`.
     pub fn minus(self: Duration, other: Duration) Duration {
         return .{ .us = self.us -| other.us };
     }
+    /// This length `factor` times over.
     pub fn times(self: Duration, factor: f64) Duration {
         return .{ .us = @intFromFloat(@round(@as(f64, @floatFromInt(self.us)) * factor)) };
     }
+    /// As long, the other way: back for on.
     pub fn negated(self: Duration) Duration {
         return .{ .us = 0 -| self.us };
     }
@@ -179,6 +191,8 @@ pub const Duration = extern struct {
         microseconds: u32,
     };
 
+    /// How a length of time is written: as a clock shows it, or in words,
+    /// long, short or shortest.
     pub const FormatStyle = enum {
         /// `1:05:03`, or `5:03` under an hour: a clock's.
         clock,
@@ -376,15 +390,24 @@ fn weekdayOfDays(days: i64) u3 {
 /// What a clock and a calendar show in one time zone: its fields, and the
 /// offset from UTC they were read at.
 pub const DateTime = extern struct {
+    /// The year: 2026.
     year: i32 = 1970,
+    /// The millionths of a second past `second`.
     microsecond: u32 = 0,
     /// Minutes east of UTC these fields are at.
     offset: i16 = 0,
+    /// The month, 1 for January to 12.
     month: u8 = 1,
+    /// The day of the month, from 1.
     day: u8 = 1,
+    /// The hour, 0 to 23.
     hour: u8 = 0,
+    /// The minute, 0 to 59.
     minute: u8 = 0,
+    /// The second, 0 to 59.
     second: u8 = 0,
+    /// The time zone the fields are in, by its name: `Europe/Budapest`,
+    /// `UTC`.
     zone: Zone = .{},
 
     pub const reflect_name = "DateTime";
@@ -501,6 +524,7 @@ pub const DateTime = extern struct {
         return self.toInstant().in(zone);
     }
 
+    /// The day of the week it is.
     pub fn weekday(self: DateTime) Weekday {
         return @fromBackingInt(weekdayOfDays(self.days()));
     }
@@ -510,10 +534,12 @@ pub const DateTime = extern struct {
         return @intCast(self.days() - daysFromCivil(self.year, 1, 1) + 1);
     }
 
+    /// How many days its month has.
     pub fn daysInMonth(self: DateTime) u8 {
         return monthLength(self.year, self.month);
     }
 
+    /// Whether its year has a 29th of February.
     pub fn isLeapYear(self: DateTime) bool {
         return isLeap(self.year);
     }
@@ -546,6 +572,8 @@ pub const DateTime = extern struct {
         return atWall(self.zone, daysFromCivil(y, m, d) * us_per_day + time_of_day);
     }
 
+    /// The same day and time `n` years on - or back, for less than nought -
+    /// the 29th of February the 28th in a year without one.
     pub fn addYears(self: DateTime, n: i64) DateTime {
         return self.addMonths(n * 12);
     }
@@ -556,12 +584,15 @@ pub const DateTime = extern struct {
         return self.toInstant().plus(d).in(self.zone);
     }
 
+    /// The moment `n` hours on, or back for less than nought.
     pub fn addHours(self: DateTime, n: f64) DateTime {
         return self.plus(.ofHours(n));
     }
+    /// The moment `n` minutes on, or back for less than nought.
     pub fn addMinutes(self: DateTime, n: f64) DateTime {
         return self.plus(.ofMinutes(n));
     }
+    /// The moment `n` seconds on, or back for less than nought.
     pub fn addSeconds(self: DateTime, n: f64) DateTime {
         return self.plus(.ofSeconds(n));
     }
@@ -578,6 +609,7 @@ pub const DateTime = extern struct {
         return if (a < b) -1 else if (a > b) 1 else 0;
     }
 
+    /// Midnight at the start of its day.
     pub fn startOfDay(self: DateTime) DateTime {
         return atWall(self.zone, self.days() * us_per_day);
     }
@@ -589,10 +621,12 @@ pub const DateTime = extern struct {
         return atWall(self.zone, (self.days() - back) * us_per_day);
     }
 
+    /// Midnight at the start of the first day of its month.
     pub fn startOfMonth(self: DateTime) DateTime {
         return atWall(self.zone, daysFromCivil(self.year, self.month, 1) * us_per_day);
     }
 
+    /// Midnight at the start of the first of January of its year.
     pub fn startOfYear(self: DateTime) DateTime {
         return atWall(self.zone, daysFromCivil(self.year, 1, 1) * us_per_day);
     }
@@ -927,10 +961,12 @@ pub const DateTime = extern struct {
         return self.startOfWeekFrom(culture.first_weekday);
     }
 
+    /// The same moment, in UTC.
     pub fn toUtc(self: DateTime) DateTime {
         return self.toZone(.utc);
     }
 
+    /// The same moment, in the player's own time zone.
     pub fn toLocal(self: DateTime) DateTime {
         return self.toZone(.local);
     }

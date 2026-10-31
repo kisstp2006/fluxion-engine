@@ -184,6 +184,8 @@ pub const Polygon = struct {
     }
 };
 
+/// How a solid is put together with the one before it: added, cut away, or
+/// only where both are.
 pub const Operation = enum {
     /// What is in either.
     @"union",

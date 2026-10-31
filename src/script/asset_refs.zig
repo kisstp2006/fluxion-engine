@@ -106,10 +106,13 @@ pub const FramesRef = struct {
         (try self.held()).duplicateAnimation(self.gpa(), from, to) catch |err| return self.refused("duplicateAnimation", from, err);
     }
 
+    /// How the animation called `name` goes on at its end.
     pub fn getAnimationLoopMode(self: *FramesRef, name: []const u8) Failed!sprite_frames.LoopMode {
         return (try self.held()).getAnimationLoopMode(name);
     }
 
+    /// How the animation called `name` goes on at its end: once, again from
+    /// its start, or back.
     pub fn setAnimationLoopMode(self: *FramesRef, name: []const u8, mode: sprite_frames.LoopMode) Failed!void {
         (try self.held()).setAnimationLoopMode(name, mode) catch |err| return self.refused("setAnimationLoopMode", name, err);
     }
@@ -125,6 +128,7 @@ pub const FramesRef = struct {
         return (try self.held()).getAnimationSpeed(name);
     }
 
+    /// How many frames a second the animation called `name` shows.
     pub fn setAnimationSpeed(self: *FramesRef, name: []const u8, fps: f32) Failed!void {
         (try self.held()).setAnimationSpeed(name, fps) catch |err| return self.refused("setAnimationSpeed", name, err);
     }
@@ -133,10 +137,13 @@ pub const FramesRef = struct {
         return (try self.held()).getFrameCount(name);
     }
 
+    /// How long frame `index` of the animation called `name` shows, as a
+    /// share of a frame at its speed.
     pub fn getFrameDuration(self: *FramesRef, name: []const u8, index: i32) Failed!f32 {
         return (try self.held()).getFrameDuration(name, index);
     }
 
+    /// The picture of frame `index` of the animation called `name`.
     pub fn getFrameTexture(self: *FramesRef, name: []const u8, index: i32) Failed!Assets.TextureHandle {
         return (try self.held()).getFrameTexture(name, index);
     }
@@ -145,14 +152,17 @@ pub const FramesRef = struct {
         return (try self.held()).getFrameRegion(name, index);
     }
 
+    /// Whether it has an animation called `name`.
     pub fn hasAnimation(self: *FramesRef, name: []const u8) Failed!bool {
         return (try self.held()).hasAnimation(name);
     }
 
+    /// Take the animation called `name` out, with its frames.
     pub fn removeAnimation(self: *FramesRef, name: []const u8) Failed!void {
         (try self.held()).removeAnimation(self.gpa(), name) catch |err| return self.refused("removeAnimation", name, err);
     }
 
+    /// Take frame `index` out of the animation called `name`.
     pub fn removeFrame(self: *FramesRef, name: []const u8, index: i32) Failed!void {
         (try self.held()).removeFrame(name, index) catch |err| return self.refused("removeFrame", name, err);
     }
@@ -191,8 +201,12 @@ pub fn AssetRef(comptime kind: AssetKind) type {
         pub const reflect_name = assetTypeName(kind);
         pub const reflect_opaque = true;
         pub const reflect_methods = switch (kind) {
-            .texture => .{ .width = .{}, .height = .{}, .size = .{} },
-            .audio => .{ .length = .{} },
+            .texture => .{
+                .width = .{attr.Doc{ .text = "How many pixels across it is: nought once it is unloaded." }},
+                .height = .{attr.Doc{ .text = "How many pixels down it is: nought once it is unloaded." }},
+                .size = .{attr.Doc{ .text = "Its width and height, in pixels." }},
+            },
+            .audio => .{ .length = .{attr.Doc{ .text = "How long it plays, in seconds." }} },
             else => .{},
         };
 
@@ -224,6 +238,21 @@ pub fn AssetRef(comptime kind: AssetKind) type {
         }
     };
 }
+
+// What each kind of file is to a script, said for its documentation.
+
+/// A script file: what a `Script` runs, and what `@import` names.
+pub const ScriptFile = AssetRef(.script);
+/// A data file: `.json` or `.cbor` a game keeps its own things in.
+pub const DataFile = AssetRef(.data);
+/// A sound file: `.wav`, `.ogg`, `.mp3`, `.flac`, which an `AudioPlayer` plays.
+pub const AudioClip = AssetRef(.audio);
+/// A library of animations, which an `AnimationPlayer` plays.
+pub const AnimationLibrary = AssetRef(.animation);
+/// A 3D material file, `.mat3d`: what a surface is made of.
+pub const Material3DFile = AssetRef(.material);
+/// A baked navigation mesh, `.navmesh`: where agents may walk.
+pub const NavMesh = AssetRef(.navmesh);
 
 /// What each kind of file is called in a script.
 fn assetTypeName(comptime kind: AssetKind) [:0]const u8 {

@@ -204,6 +204,9 @@ pub const Text = struct {
     name: []const u8,
     /// Whether it may run over several lines.
     multiline: bool = false,
+    /// What the words are for: what a script's hover and the documentation
+    /// say of them.
+    doc: []const u8 = "",
 };
 
 /// Stop the build at a placement of `T`'s naming fields `T` does not have,

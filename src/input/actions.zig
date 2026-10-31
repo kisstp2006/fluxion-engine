@@ -57,6 +57,7 @@ pub const Binding = union(enum) {
         physical: bool = true,
     };
 
+    /// A mouse button that sets an action off.
     pub const MouseButton = struct {
         button: platform.MouseButton,
     };

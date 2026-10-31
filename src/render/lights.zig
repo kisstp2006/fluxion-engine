@@ -50,6 +50,7 @@ const Transform2D = components.Transform2D;
 /// Whether a light adds to the light where it falls, or takes from it.
 pub const Blend = enum(u8) { add, subtract };
 
+/// A light in 2D, shining from where it is out to its radius.
 pub const PointLight2D = extern struct {
     /// The colour of its light.
     color: Color = .white,
@@ -83,6 +84,7 @@ pub const PointLight2D = extern struct {
     };
 };
 
+/// A light in 2D from far away, the same everywhere: the sun, the moon.
 pub const DirectionalLight2D = extern struct {
     /// The colour of its light.
     color: Color = .white,

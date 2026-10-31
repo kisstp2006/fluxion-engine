@@ -65,6 +65,8 @@ pub const Place = struct {
     rect: [4]f32,
 };
 
+/// The light baked into a scene's surfaces: a `.lightmap` file, which
+/// `LightmapGI` names.
 pub const Lightmap = struct {
     width: u32,
     height: u32,

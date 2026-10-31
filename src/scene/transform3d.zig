@@ -41,6 +41,8 @@ pub const Rotation = extern struct {
     }
 };
 
+/// Where a thing is in 3D, how it is turned and how large it is, in its
+/// parent's space: what every 3D entity has.
 pub const Transform3D = extern struct {
     /// Where it is in its parent's space, in metres: y up.
     position: Vec3 = .zero,
@@ -142,10 +144,12 @@ pub const Transform3D = extern struct {
         self.rotateAbout(.unit_x, radians);
     }
 
+    /// Turn it by `radians` about its own up: left or right.
     pub fn rotateY(self: *Transform3D, radians: f32) void {
         self.rotateAbout(.unit_y, radians);
     }
 
+    /// Turn it by `radians` about its own forward: rolled.
     pub fn rotateZ(self: *Transform3D, radians: f32) void {
         self.rotateAbout(.unit_z, radians);
     }

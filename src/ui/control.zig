@@ -163,8 +163,8 @@ pub const Control = extern struct {
 
     pub const reflect_name = "Control";
     pub const reflect_attributes = .{
-        attr.Text{ .name = "type_variation" },
-        attr.Text{ .name = "tooltip_text", .multiline = true },
+        attr.Text{ .name = "type_variation", .doc = "Which of its theme's looks for its kind it is drawn with, by the look's name: empty for the plain one." },
+        attr.Text{ .name = "tooltip_text", .multiline = true, .doc = "What a tooltip says while the pointer rests on it: empty for none." },
         // A UI over the whole screen would take every click in the scene.
         attr.Pickable{ .by_default = false },
     };
@@ -264,6 +264,8 @@ pub const Viewport = extern struct {
     /// Whether it and what is under it show.
     visible: bool = true,
 
+    /// Where a viewport's controls are: over the screen, or in the world,
+    /// moving with it.
     pub const Space = enum(u8) { screen, world };
     pub const reflect_name = "Viewport";
     pub const reflect_fields = .{
@@ -274,6 +276,7 @@ pub const Viewport = extern struct {
     };
 };
 
+/// Lays out the controls under it in a row or a column, one after another.
 pub const BoxContainer = extern struct {
     /// Which way its children go: one under another, or side by side.
     direction: Direction = .vertical,
@@ -292,12 +295,14 @@ pub const BoxContainer = extern struct {
     pub const reflect_name = "BoxContainer";
 };
 
+/// Keeps a margin between its edges and the controls under it.
 pub const MarginContainer = extern struct {
     /// Room left round its children, each side in pixels.
     margin: Insets = .{},
     pub const reflect_name = "MarginContainer";
 };
 
+/// Puts the controls under it in its middle.
 pub const CenterContainer = extern struct {
     /// Whether its children sit in the middle across.
     horizontal: bool = true,
@@ -306,6 +311,8 @@ pub const CenterContainer = extern struct {
     pub const reflect_name = "CenterContainer";
 };
 
+/// Shows what is under it through a window that scrolls, when it is bigger
+/// than the container.
 pub const ScrollContainer = extern struct {
     /// Whether it scrolls across.
     horizontal: bool = false,
@@ -436,9 +443,11 @@ pub const Label = extern struct {
     /// Where the words sit down the label's box.
     vertical_alignment: AlignY = .top,
 
+    /// Where text goes on to its next line: between words at the edge, only
+    /// where it says so, or never.
     pub const Wrap = enum(u8) { words, newline, none };
     pub const reflect_name = "Label";
-    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true }};
+    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true, .doc = "The words it shows." }};
 };
 
 /// A box that says what it does and hears that it was clicked. It carries
@@ -462,7 +471,7 @@ pub const Button = extern struct {
     alignment: AlignX = .center,
 
     pub const reflect_name = "Button";
-    pub const reflect_attributes = .{attr.Text{ .name = "text" }};
+    pub const reflect_attributes = .{attr.Text{ .name = "text", .doc = "The words on it." }};
     pub const reflect_fields = .{
         .hovered = .{attr.ReadOnly{}},
         .held = .{attr.ReadOnly{}},
@@ -482,6 +491,7 @@ pub const Button = extern struct {
     };
 };
 
+/// A box ticked and unticked by a press, saying `toggled`.
 pub const CheckBox = extern struct {
     /// Whether it is ticked.
     checked: bool = false,
@@ -508,8 +518,8 @@ pub const LineEdit = extern struct {
 
     pub const reflect_name = "LineEdit";
     pub const reflect_attributes = .{
-        attr.Text{ .name = "text", .multiline = true },
-        attr.Text{ .name = "placeholder_text" },
+        attr.Text{ .name = "text", .multiline = true, .doc = "What is typed in it." },
+        attr.Text{ .name = "placeholder_text", .doc = "What it shows, quieter, while nothing is typed in it." },
     };
     pub const signals = .{
         // The words in it changed as they were typed: `text` says them.
@@ -519,6 +529,7 @@ pub const LineEdit = extern struct {
     };
 };
 
+/// A value between two ends, dragged along a line, saying `value_changed`.
 pub const Slider = extern struct {
     /// The value at its start.
     min: f32 = 0,
@@ -540,6 +551,7 @@ pub const Slider = extern struct {
     };
 };
 
+/// How far along something is, as a bar filled that far.
 pub const ProgressBar = extern struct {
     /// The value of an empty bar.
     min: f32 = 0,
@@ -636,7 +648,7 @@ pub const RichText = extern struct {
     reveal_at: f32 = 0,
 
     pub const reflect_name = "RichText";
-    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true }};
+    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true, .doc = "The words it shows." }};
     pub const reflect_fields = .{
         .reveal_speed = .{attr.Unit{ .text = "/s" }},
         .reveal_at = .{ attr.Hidden{}, attr.Unsaved{} },
@@ -689,10 +701,13 @@ pub const Popup = extern struct {
         .closed = struct {},
     };
 
+    /// Show it, over everything, until it is hidden or a press lands outside
+    /// it.
     pub fn popup(self: *Popup) void {
         self.open = true;
     }
 
+    /// Hide it.
     pub fn hide(self: *Popup) void {
         self.open = false;
     }
@@ -709,6 +724,8 @@ pub const StyleBox = extern struct {
     pub const reflect_name = "StyleBox";
 };
 
+/// Shows one of the controls under it at a time, each by its tab along its
+/// top.
 pub const TabContainer = extern struct {
     /// Which tab shows, from nought.
     current: u16 = 0,
@@ -721,6 +738,7 @@ pub const TabContainer = extern struct {
     };
 };
 
+/// A picture in the interface, fitted to the control as it says.
 pub const TextureRect = extern struct {
     /// The picture it shows.
     texture: Assets.TextureHandle = .none,
@@ -736,6 +754,8 @@ pub const TextureRect = extern struct {
     pub const reflect_name = "TextureRect";
 };
 
+/// A picture stretched to the control with its corners kept as they are and
+/// its edges stretched one way: a frame, a panel.
 pub const NinePatchRect = extern struct {
     /// The picture its box is cut from.
     texture: Assets.TextureHandle = .none,

@@ -184,6 +184,7 @@ pub const AudioPlayer = extern struct {
         self.from = @max(to, 0);
     }
 
+    /// The bus it plays on, by its name: `Master` for none.
     pub fn busName(self: *const AudioPlayer) []const u8 {
         return fixed_text.get(&self.bus);
     }

@@ -42,6 +42,8 @@ pub const Error = net.Error;
 /// session closed, a score sent as the player quit.
 pub const last_wait_ms = 3000;
 
+/// Requests to the web: what `web.get`, `web.post` and the rest send, and the
+/// answers they wait for.
 pub const Web = struct {
     client: ?net.Client = null,
     /// Answers collected and not yet taken.

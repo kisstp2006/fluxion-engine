@@ -506,7 +506,7 @@ pub fn install(vm: *flux.Vm, app: *App, given: ?Given, whose: Whose) Allocator.E
         if (entry.switchable) try vm.declareMember(.{ .of = entry.type, .name = "enabled", .type = .bool, .writable = true, .doc = component_enabled_doc });
         for (entry.signals) |decl| try vm.declareMember(.{ .of = entry.type, .name = decl.name, .type = .signal, .args = decl.args });
         for (entry.type.attributes.slice()) |a| if (a.as(attr.Text)) |text| {
-            try vm.declareMember(.{ .of = entry.type, .name = text.name, .type = .string, .writable = true });
+            try vm.declareMember(.{ .of = entry.type, .name = text.name, .type = .string, .writable = true, .doc = if (text.doc.len > 0) text.doc else null });
         };
     }
     try vm.declareMember(.{ .of = reflect.typeOf(EntityRef), .name = "enabled", .type = .bool, .writable = true, .doc = entity_enabled_doc });

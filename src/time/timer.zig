@@ -32,6 +32,7 @@ const attr = @import("../reflect/attr.zig");
 
 const Entity = ecs.Entity;
 
+/// Counts down and says `timeout` when it gets there, once or over and over.
 pub const Timer = extern struct {
     /// Seconds from starting to `timeout`, and between two when it repeats.
     wait_time: f32 = 1,
@@ -90,6 +91,7 @@ pub const Timer = extern struct {
         self.time_left = 0;
     }
 
+    /// Whether it is not counting down.
     pub fn isStopped(self: Timer) bool {
         return self.time_left <= 0;
     }

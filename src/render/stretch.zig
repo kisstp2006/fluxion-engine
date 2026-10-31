@@ -31,6 +31,8 @@ const testing = std.testing;
 
 const math = @import("fluxion_math");
 
+/// How the game's picture is fitted to its window: not at all, its canvas
+/// laid out at the window's size, or its picture drawn small and stretched.
 pub const Mode = enum {
     disabled,
     canvas,
@@ -39,6 +41,8 @@ pub const Mode = enum {
     pub const reflect_name = "StretchMode";
 };
 
+/// What gives way when the window is not the game's shape: nothing, with
+/// bars; the game's view, growing; or the width or the height alone.
 pub const Aspect = enum {
     keep,
     expand,

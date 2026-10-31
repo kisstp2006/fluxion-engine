@@ -217,7 +217,7 @@ pub const Text2D = extern struct {
     pub const Alignment = enum(u8) { left, center, right };
 
     pub const reflect_name = "Text2D";
-    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true }};
+    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true, .doc = "The words it shows." }};
     pub const reflect_fields = .{
         .size = .{ attr.Unit{ .text = "px" }, attr.Doc{ .text = "Per em, before the transform's scale" } },
         .wrap_width = .{ attr.Unit{ .text = "px" }, attr.Doc{ .text = "Zero breaks lines only where the words do" } },

@@ -314,6 +314,8 @@ pub const Script = extern struct {
     /// were off. See `App.isServerBuild`.
     runs_on: RunsOn = .everywhere,
 
+    /// Which builds of the game run a script: every one, a dedicated server's
+    /// alone, or the players' alone.
     pub const RunsOn = enum(u8) {
         everywhere,
         /// A dedicated server's build alone: what the server does that the

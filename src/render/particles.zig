@@ -55,6 +55,7 @@ const Vec2 = math.Vec2;
 const Transform2D = components.Transform2D;
 const Sprite = components.Sprite;
 
+/// Particles in 2D: sparks, smoke, rain, given off where it is.
 pub const Particles2D = extern struct {
     /// Whether places start particles. Set, after it was not, the cycle
     /// starts again from its beginning.
@@ -174,6 +175,8 @@ pub const Particles2D = extern struct {
             };
         }
     };
+    /// Which particles are drawn over which: the oldest first, under the new,
+    /// or the newest first.
     pub const DrawOrder = enum(u8) { oldest_first, newest_first };
 
     pub const signals = .{

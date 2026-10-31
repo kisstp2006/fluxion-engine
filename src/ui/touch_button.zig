@@ -39,6 +39,8 @@ const fixed_text = @import("../reflect/fixed_text.zig");
 const Entity = ecs.Entity;
 const log = std.log.scoped(.fluxion_engine);
 
+/// A button on a touch screen that presses an input action while a finger is
+/// on it.
 pub const TouchButton = extern struct {
     /// The action it holds down while pressed, as `app.pressAction` would;
     /// none when empty.
@@ -53,6 +55,8 @@ pub const TouchButton = extern struct {
     /// The finger that does.
     finger: u32 = 0,
 
+    /// Where a touch button shows: everywhere, or only where there is a touch
+    /// screen.
     pub const Visibility = enum(u8) {
         /// Shown everywhere.
         always,

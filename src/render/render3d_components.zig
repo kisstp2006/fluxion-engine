@@ -98,7 +98,7 @@ pub const StreamMesh3D = extern struct {
     unload_distance: f32 = 115,
 
     pub const reflect_name = "StreamMesh3D";
-    pub const reflect_attributes = .{attr.Text{ .name = "source" }};
+    pub const reflect_attributes = .{attr.Text{ .name = "source", .doc = "The model file its meshes are streamed in from, by its path." }};
     pub const reflect_fields = .{
         .bounds_radius = .{ attr.Range{ .min = 0, .max = 100_000 }, attr.Unit{ .text = "m" }, attr.Doc{ .text = "How far the model reaches from where it is; taken off its distance to the camera" } },
         .load_distance = .{ attr.Range{ .min = 0, .max = 100_000 }, attr.Unit{ .text = "m" }, attr.Doc{ .text = "How near the camera it is read and drawn" } },
@@ -363,6 +363,8 @@ pub const Camera3D = extern struct {
     /// draw it: the arms holding it are seen no further back than the hands.
     front_fov: f32 = 0,
 
+    /// How a camera sees: with what is further smaller, or everything its
+    /// size.
     pub const Projection = enum(u8) {
         /// Further is smaller.
         perspective,
@@ -407,6 +409,8 @@ pub const DirectionalLight3D = extern struct {
     /// degree; nought is a point.
     angular_size: f32 = 0,
 
+    /// How many pictures the sun's shadow is split into, nearer to further:
+    /// more is sharper near the camera, and costs more.
     pub const ShadowCascades = enum(u8) {
         one,
         two,
@@ -590,6 +594,8 @@ pub const LightmapGI = extern struct {
     /// How far apart the probes are, in units.
     probe_spacing: f32 = 2,
 
+    /// The most pixels a side a picture is kept at: larger ones are made
+    /// smaller as they are read.
     pub const MaxSize = enum(u8) {
         x512,
         x1024,
@@ -964,7 +970,7 @@ pub const Label3D = extern struct {
     pub const Alignment = enum(u8) { left, center, right };
 
     pub const reflect_name = "Label3D";
-    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true }};
+    pub const reflect_attributes = .{attr.Text{ .name = "text", .multiline = true, .doc = "The words it shows." }};
     pub const reflect_fields = .{
         .size = .{ attr.Unit{ .text = "px" }, attr.Range{ .min = 1, .max = 256 } },
         .pixel_size = .{ attr.Unit{ .text = "m" }, attr.Range{ .min = 0.0001, .max = 16 } },
@@ -1076,6 +1082,7 @@ pub const Sky3D = extern struct {
     /// How finely they are worked out: finer is smoother, and costs more.
     cloud_quality: CloudQuality = .medium,
 
+    /// How finely the sky's clouds are drawn: finer costs more.
     pub const CloudQuality = enum(u8) {
         /// A third of the frame a side, 24 steps a ray.
         low,
@@ -1186,6 +1193,8 @@ pub const Environment = extern struct {
     vignette: f32 = 0,
     sharpen: f32 = 0,
 
+    /// What is behind everything: the project's clear colour, or one of the
+    /// environment's own.
     pub const Background = enum(u8) {
         /// The project's clear colour.
         clear_color,
@@ -1193,6 +1202,7 @@ pub const Environment = extern struct {
         color,
     };
 
+    /// How light brighter than white is brought into what a screen shows.
     pub const Tonemap = enum(u8) {
         /// As it is, brighter than white cut off.
         linear,

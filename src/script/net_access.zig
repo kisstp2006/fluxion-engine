@@ -77,6 +77,8 @@ pub const NetRole = enum {
     client,
 };
 
+/// The game's network session, as scripts have it - `net`: hosting a game,
+/// joining one, the players in it, and messages between them.
 pub const NetAccess = struct {
     app: *App,
 

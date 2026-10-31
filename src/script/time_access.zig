@@ -56,6 +56,7 @@ pub const TimeAccess = struct {
         return self.app.localNow();
     }
 
+    /// This moment, in UTC.
     pub fn utcNow(self: *TimeAccess) datetime.DateTime {
         return self.app.now().in(.utc);
     }
@@ -76,6 +77,7 @@ pub const TimeAccess = struct {
         return datetime.DateTime.at(.local, year, month, day, hour, minute, second);
     }
 
+    /// A moment by its fields in UTC: `time.utcDate(2026, 10, 31, 12, 0, 0)`.
     pub fn utcDate(_: *TimeAccess, year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) datetime.DateTime {
         return datetime.DateTime.at(.utc, year, month, day, hour, minute, second);
     }
@@ -86,15 +88,19 @@ pub const TimeAccess = struct {
         return datetime.DateTime.parseIso(text, .local);
     }
 
+    /// A length of `n` seconds.
     pub fn seconds(_: *TimeAccess, n: f64) datetime.Duration {
         return .ofSeconds(n);
     }
+    /// A length of `n` minutes.
     pub fn minutes(_: *TimeAccess, n: f64) datetime.Duration {
         return .ofMinutes(n);
     }
+    /// A length of `n` hours.
     pub fn hours(_: *TimeAccess, n: f64) datetime.Duration {
         return .ofHours(n);
     }
+    /// A length of `n` days.
     pub fn days(_: *TimeAccess, n: f64) datetime.Duration {
         return .ofDays(n);
     }
@@ -190,23 +196,28 @@ pub const ClockRef = struct {
         return self.scripts.app.clockRate(self.handle);
     }
 
+    /// Run it at `to` times the real clock's pace: 60 is a minute a second.
     pub fn setRate(self: *ClockRef, to: f64) anyerror!void {
         if (self.scripts.app.clockTime(self.handle) == null) return error.NoSuchClock;
         self.scripts.app.setClockRate(self.handle, to);
     }
 
+    /// Stop it where it is.
     pub fn pause(self: *ClockRef) void {
         self.scripts.app.pauseClock(self.handle);
     }
 
+    /// Go on from where it stopped.
     pub fn unpause(self: *ClockRef) void {
         self.scripts.app.resumeClock(self.handle);
     }
 
+    /// Whether it is stopped.
     pub fn isPaused(self: *ClockRef) bool {
         return self.scripts.app.isClockPaused(self.handle);
     }
 
+    /// Let it go: it says nothing more.
     pub fn remove(self: *ClockRef) void {
         self.scripts.app.removeClock(self.handle);
     }
