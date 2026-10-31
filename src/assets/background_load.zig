@@ -25,6 +25,8 @@
 //! ```
 
 const std = @import("std");
+const assets = @import("assets.zig");
+const texture_cache = @import("texture_cache.zig");
 
 /// Whether this engine was built with the 3D world: see `-D3d`.
 const has_3d = @import("engine_options").has_3d;
@@ -65,7 +67,7 @@ const Step = struct {
             .read => load.readStep(),
             .picture => load.decodePicture(self.index) catch |err| load.failStep(err),
             .sound => load.readSound(self.index) catch |err| load.failStep(err),
-            .image => if (has_3d) gltf.decodeImage(&load.prepared.?.model, self.index) catch |err| load.failStep(err),
+            .image => if (has_3d) load.modelPicture(self.index) catch |err| load.failStep(err),
             .mesh => if (has_3d) {
                 gltf.buildMesh(&load.prepared.?.model, self.index) catch |err| load.failStep(err);
                 if (load.streaming and load.prepared.?.model.meshes[self.index].built)
@@ -227,6 +229,11 @@ pub const Load = struct {
     prepared: ?models.Prepared = null,
     /// Small runtime packages opt into bounded, nonblocking GPU adoption.
     streaming: bool = false,
+    /// Where the chains of pictures are kept, and what their recipes are
+    /// made from: a model's pictures found kept are never decoded. Taken
+    /// on the game's thread as the load starts. See `texture_cache.zig`.
+    chain_cache: ?texture_cache.Cache = null,
+    recipes: ?assets.RecipeBase = null,
     stream_picture: usize = 0,
     // Main-thread snapshot; workers never inspect mutable asset tables.
     cached_pictures: std.StringHashMapUnmanaged(void) = .empty,
@@ -336,6 +343,7 @@ pub const Load = struct {
                 errdefer model.deinit();
                 break :made .{ .model = model, .settings = try models.settingsOf(self.gpa, self.files, self.source) };
             };
+            try self.prepared.?.holdChains();
             const model = &self.prepared.?.model;
             if (self.streaming) {
                 // One GPU mesh/material per package; large authoring models
@@ -513,7 +521,7 @@ pub const Load = struct {
         const owned = try self.gpa.dupe(u8, source);
         errdefer self.gpa.free(owned);
         const load = try self.gpa.create(Load);
-        load.* = .{ .gpa = self.gpa, .pool = self.pool, .kind = .scene, .model = true, .source = owned, .file = file, .files = self.files };
+        load.* = .{ .gpa = self.gpa, .pool = self.pool, .kind = .scene, .model = true, .source = owned, .file = file, .files = self.files, .chain_cache = self.chain_cache, .recipes = self.recipes };
         return load;
     }
 
@@ -522,6 +530,16 @@ pub const Load = struct {
             if (std.mem.eql(u8, one, path)) return true;
         }
         return false;
+    }
+
+    /// A model's picture `at`: its chain as kept, where it was made before,
+    /// and not decoded; else decoded, its key kept for its chain to be kept
+    /// under. One a file of the import's is drawn in place of is neither.
+    fn modelPicture(self: *Load, at: u32) !void {
+        const prepared = &self.prepared.?;
+        if (prepared.settings.textureFor(prepared.model.images[at].name) != null) return;
+        if (self.recipes) |base| if (prepared.findKeptChain(at, self.chain_cache, base)) return;
+        try gltf.decodeImage(&prepared.model, at);
     }
 
     fn decodePicture(self: *Load, at: u32) !void {
@@ -709,7 +727,7 @@ fn startWithOptions(app: *App, path: []const u8, streaming: bool) !void {
     pool.start();
     const load = try gpa.create(Load);
     errdefer gpa.destroy(load);
-    load.* = .{ .gpa = gpa, .pool = pool, .kind = kind, .model = model, .source = source, .file = file, .files = app.project.files(), .streaming = streaming };
+    load.* = .{ .gpa = gpa, .pool = pool, .kind = kind, .model = model, .source = source, .file = file, .files = app.project.files(), .streaming = streaming, .chain_cache = app.assets.texture_cache, .recipes = app.assets.recipeBase() };
     errdefer {
         var cached = load.cached_pictures.keyIterator();
         while (cached.next()) |key| gpa.free(key.*);

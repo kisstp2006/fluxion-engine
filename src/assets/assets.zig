@@ -23,6 +23,7 @@
 //! asked for.
 
 const std = @import("std");
+const chain_cache = @import("texture_cache.zig");
 const builtin = @import("builtin");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -265,6 +266,9 @@ pub const LoadOptions = struct {
     /// rather than read again here, on the game's thread. See
     /// `Project.readUidWith`.
     uid: Project.UidRead = .unknown,
+    /// With a chain: what it is kept under, worked out from the picture's
+    /// file by whoever read it. See `texture_cache.zig`.
+    cache_key: ?u64 = null,
 };
 
 gpa: Allocator,
@@ -328,6 +332,10 @@ mips_wanted: std.ArrayList(TextureHandle) = .empty,
 mip_maker: ?mip_maker_table.MipMaker(MipRequest) = null,
 /// The old picture stays live while its replacement is filled over frames.
 mip_upload: ?MipUpload = null,
+/// Where the chains made of the project's pictures are kept, to be taken
+/// rather than made again: see `texture_cache.zig`. None for a game read
+/// from its pack.
+texture_cache: ?chain_cache.Cache = null,
 
 /// A picture to read again and make into a chain, as it is wanted now: made
 /// on the mip maker's thread, `prepare`, and only uploaded on the game's.
@@ -335,11 +343,12 @@ const MipRequest = struct {
     handle: TextureHandle,
     revision: u64 = 0,
     recipe: Recipe = .{},
+    cache: ?chain_cache.Cache = null,
 
     pub const Chain = Assets.Chain;
 
     pub fn prepare(self: MipRequest, gpa: Allocator, picture: *const image.Decoded) !Assets.Chain {
-        return makeChain(gpa, picture.width, picture.height, picture.pixels, self.recipe);
+        return chain_cache.chainOf(gpa, self.cache, null, picture.width, picture.height, picture.pixels, self.recipe);
     }
 };
 
@@ -419,7 +428,18 @@ fn makeGlow(self: *Assets) Error!TextureHandle {
     return self.textureFromPixels(glow_side, glow_side, &pixels, .{ .filter = .linear, .label = "glow" });
 }
 
+/// Keep the chains made of pictures in `root`'s `.fluxion/imported/
+/// textures/`, and take them from there: see `texture_cache.zig`.
+pub fn keepChainsIn(self: *Assets, root: []const u8) Allocator.Error!void {
+    const io = self.io orelse return;
+    if (self.texture_cache) |held| self.gpa.free(held.folder);
+    const folder = try std.Io.Dir.path.join(self.gpa, &.{ root, chain_cache.folder_name });
+    self.texture_cache = .{ .io = io, .folder = folder };
+}
+
 pub fn deinit(self: *Assets) void {
+    if (self.texture_cache) |held| self.gpa.free(held.folder);
+    self.texture_cache = null;
     var it = self.textures.iterator();
     while (it.next()) |entry| {
         const gpu = entry.value.gpu;
@@ -470,7 +490,30 @@ fn addTexture(
     options: LoadOptions,
     source: []const u8,
 ) Error!TextureHandle {
-    const made = try self.makeTexture(width, height, rgba, options.label, .{ .mips = options.mips, .role = options.role, .compress = options.compress, .max_size = options.max_size });
+    const made = try self.makeTexture(width, height, rgba, options.label, .{ .mips = options.mips, .role = options.role, .compress = options.compress, .max_size = options.max_size, .key = options.cache_key });
+    return self.keepMade(made, options, source);
+}
+
+/// A texture of a chain a loading thread found kept, under the file it
+/// came from - a model's `#image/<n>` - as `adoptTexture` makes one of
+/// pixels: what a picture whose chain was kept is, never decoded.
+pub fn adoptChain(self: *Assets, path: []const u8, chain: *const Chain, options: LoadOptions) !TextureHandle {
+    const source = try self.project.canonical(self.gpa, path);
+    errdefer self.gpa.free(source);
+    self.learnUidRead(source, options.uid);
+    var given = options;
+    given.filter = options.filter orelse self.default_filter;
+    return self.addChain(chain, given, source);
+}
+
+/// A texture made of a chain kept already: what a picture whose chain was
+/// kept is, read without being decoded.
+fn addChain(self: *Assets, chain: *const Chain, options: LoadOptions, source: []const u8) Error!TextureHandle {
+    const made = try self.uploadChain(chain, if (options.label.len == 0) source else options.label);
+    return self.keepMade(made, options, source);
+}
+
+fn keepMade(self: *Assets, made: Made, options: LoadOptions, source: []const u8) Error!TextureHandle {
     errdefer self.releaseTexture(made.gpu, null);
 
     return .fromId(try self.textures.add(self.gpa, .{
@@ -504,7 +547,7 @@ fn makeTexture(self: *Assets, width: u32, height: u32, rgba: []const u8, label: 
         const gpu = try self.device.createTexture(.{ .width = width, .height = height, .data = rgba, .label = label });
         return .{ .gpu = gpu, .mips = false, .fingerprint = fingerprint, .width = width, .height = height, .limited = false, .format = .rgba8_unorm };
     }
-    var chain = try makeChain(self.gpa, width, height, rgba, self.recipeOf(want));
+    var chain = try chain_cache.chainOf(self.gpa, self.texture_cache, want.key, width, height, rgba, self.recipeOf(want));
     defer chain.deinit(self.gpa);
     return self.uploadChain(&chain, label);
 }
@@ -540,6 +583,9 @@ pub const Want = struct {
     role: Role = .color,
     compress: ?bool = null,
     max_size: ?u32 = null,
+    /// What its chain is kept under where the picture's file was read:
+    /// see `texture_cache.Cache.keyOf`. Null keeps it under its pixels.
+    key: ?u64 = null,
 };
 
 /// What `makeTexture` made, at the size and in the format it was made.
@@ -559,17 +605,45 @@ pub const Recipe = struct {
 };
 
 fn recipeOf(self: *Assets, want: Want) Recipe {
+    return self.recipeBase().recipeFor(want);
+}
+
+/// What every recipe is made from that is the device's and the project's,
+/// worked out on the game's thread for a loading thread to make recipes of.
+pub fn recipeBase(self: *Assets) RecipeBase {
     const caps = self.device.caps();
-    const compress = want.compress orelse self.texture_compression;
     return .{
-        .max_size = want.max_size orelse self.texture_max_size,
-        .bc1 = compress and caps.formatSupport(.bc1_rgba_unorm).sampled,
-        .bc3 = compress and caps.formatSupport(.bc3_rgba_unorm).sampled,
-        .bc5 = compress and caps.formatSupport(.bc5_rg_unorm).sampled,
+        .bc1 = caps.formatSupport(.bc1_rgba_unorm).sampled,
+        .bc3 = caps.formatSupport(.bc3_rgba_unorm).sampled,
+        .bc5 = caps.formatSupport(.bc5_rg_unorm).sampled,
         .partial_blocks = caps.features.compressed_partial_blocks,
-        .role = want.role,
+        .compress = self.texture_compression,
+        .max_size = self.texture_max_size,
     };
 }
+
+/// See `recipeBase`: what the device samples and what the project says.
+pub const RecipeBase = struct {
+    bc1: bool,
+    bc3: bool,
+    bc5: bool,
+    partial_blocks: bool,
+    compress: bool,
+    max_size: u32,
+
+    /// The recipe of a picture that wants `want`.
+    pub fn recipeFor(self: RecipeBase, want: Want) Recipe {
+        const compress = want.compress orelse self.compress;
+        return .{
+            .max_size = want.max_size orelse self.max_size,
+            .bc1 = compress and self.bc1,
+            .bc3 = compress and self.bc3,
+            .bc5 = compress and self.bc5,
+            .partial_blocks = self.partial_blocks,
+            .role = want.role,
+        };
+    }
+};
 
 /// A 3D surface's picture as the device keeps it: held to the size limit,
 /// and - where the recipe allows - its every level as BC's blocks, made
@@ -902,7 +976,7 @@ pub fn makeWantedMips(self: *Assets) void {
             const held = self.textures.get(handle.toId()) orelse continue;
             if ((held.mips and !held.regrow) or held.upside_down or held.source.len == 0) continue;
             const recipe = self.recipeOf(.{ .mips = true, .role = held.role, .compress = held.compress, .max_size = held.max_size });
-            self.mip_maker.?.ask(.{ .handle = handle, .revision = held.revision, .recipe = recipe }, held.source) catch {};
+            self.mip_maker.?.ask(.{ .handle = handle, .revision = held.revision, .recipe = recipe, .cache = self.texture_cache }, held.source) catch {};
         }
         self.mips_wanted.clearRetainingCapacity();
     }
@@ -1056,29 +1130,34 @@ pub fn loadTexture(self: *Assets, path: []const u8, options: LoadOptions) !Textu
     errdefer self.gpa.free(source);
     const bytes = try self.project.readFileAlloc(self.gpa, source, .limited(picture_limit));
     defer self.gpa.free(bytes);
+    // A 3D surface's picture as its own import settings say, where the one
+    // loading it does not.
+    const own: TextureSettings = if (options.mips and self.project.io != null) .of(self.gpa, self.project.files(), source) else .{};
+    var given: LoadOptions = .{
+        .filter = options.filter orelse self.default_filter,
+        .wrap = options.wrap,
+        .label = if (options.label.len == 0) source else options.label,
+        .mips = options.mips,
+        .role = options.role,
+        .compress = options.compress orelse own.compress(),
+        .max_size = options.max_size orelse own.maxSize(),
+    };
+    // Its chain as kept, where it was made before: nothing decoded.
+    if (options.mips) if (self.texture_cache) |cache| {
+        const key = chain_cache.Cache.keyOf(bytes, self.recipeOf(.{ .mips = true, .role = given.role, .compress = given.compress, .max_size = given.max_size }));
+        given.cache_key = key;
+        if (cache.load(self.gpa, key)) |kept| {
+            var chain = kept;
+            defer chain.deinit(self.gpa);
+            self.learnUid(source);
+            return self.addChain(&chain, given, source);
+        }
+    };
 
     var decoded = try image.decode(self.gpa, bytes);
     defer decoded.deinit(self.gpa);
     self.learnUid(source);
-    // A 3D surface's picture as its own import settings say, where the one
-    // loading it does not.
-    const own: TextureSettings = if (options.mips and self.project.io != null) .of(self.gpa, self.project.files(), source) else .{};
-
-    return self.addTexture(
-        decoded.width,
-        decoded.height,
-        decoded.pixels,
-        .{
-            .filter = options.filter orelse self.default_filter,
-            .wrap = options.wrap,
-            .label = if (options.label.len == 0) source else options.label,
-            .mips = options.mips,
-            .role = options.role,
-            .compress = options.compress orelse own.compress(),
-            .max_size = options.max_size orelse own.maxSize(),
-        },
-        source,
-    );
+    return self.addTexture(decoded.width, decoded.height, decoded.pixels, given, source);
 }
 
 /// A texture read and decoded elsewhere - a scene loading in the background

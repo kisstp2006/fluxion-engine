@@ -1003,6 +1003,10 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
     };
     if (self.project.settings) |held| self.assets.texture_max_size = held.rendering.texture_max_size;
     if (self.project.settings) |held| self.assets.texture_compression = held.rendering.texture_compression;
+    // The chains made of a project folder's pictures kept in it, for every
+    // later read - the editor's next start, a game it plays - to take; a
+    // game read from its pack makes its own.
+    if (options.root != null and self.project.pack == null and options.io != null) try self.assets.keepChainsIn(self.project.root);
     if (options.project_icon) window_icon.useProjectIcon(self);
     if (options.project_cursor) pointer.useProjectCursor(self);
 

@@ -73,6 +73,9 @@ const lods = @import("../render/lods.zig");
 const SceneHandle = @import("scene_table.zig").SceneHandle;
 const MaterialHandle = @import("../render/materials.zig").MaterialHandle;
 const TextureHandle = @import("assets.zig").TextureHandle;
+const Chain = @import("assets.zig").Chain;
+const assets_module = @import("assets.zig");
+const texture_cache = @import("texture_cache.zig");
 const skeleton_table = @import("../render/skeleton.zig");
 const animation = @import("../animation/animation.zig");
 const Value = @import("../reflect/property.zig").Value;
@@ -368,13 +371,51 @@ pub fn folderOf(path: []const u8) []const u8 {
 pub const Prepared = struct {
     model: gltf.Model,
     settings: ImportSettings,
+    /// By picture, what a loading thread found kept of its chain, never
+    /// decoding it, and what its chain is kept under: see
+    /// `texture_cache.zig`. Empty until `holdChains`.
+    chains: []?Chain = &.{},
+    chain_keys: []?u64 = &.{},
     /// A synchronous parse borrows a GLB's binary data until adoption is
     /// done. A background parse borrows Load.bytes instead and leaves this
     /// empty: there is exactly one owner in either path.
     bytes: []u8 = &.{},
 
+    /// Room for `chains` and `chain_keys`, each empty.
+    pub fn holdChains(self: *Prepared) Allocator.Error!void {
+        if (self.chains.len > 0) return;
+        const gpa = self.model.gpa;
+        const count = self.model.images.len;
+        const chains = try gpa.alloc(?Chain, count);
+        errdefer gpa.free(chains);
+        const keys = try gpa.alloc(?u64, count);
+        @memset(chains, null);
+        @memset(keys, null);
+        self.chains = chains;
+        self.chain_keys = keys;
+    }
+
+    /// Look for picture `at`'s chain where it is kept, by its bytes as the
+    /// model holds them and what its import makes of them, never decoding
+    /// it: true where it is found, into `chains`. Its key is kept either
+    /// way, for the chain made of it to be kept under. One a file of the
+    /// import's is drawn in place of, or one with nothing in it, is not
+    /// looked for. `holdChains` first.
+    pub fn findKeptChain(self: *Prepared, at: usize, cache: ?texture_cache.Cache, recipes: assets_module.RecipeBase) bool {
+        const held = cache orelse return false;
+        const picture = &self.model.images[at];
+        if (self.settings.textureFor(picture.name) != null or picture.bytes.len == 0) return false;
+        const key = texture_cache.Cache.keyOf(picture.bytes, recipes.recipeFor(pictureWant(&self.model, self.settings, at)));
+        self.chain_keys[at] = key;
+        self.chains[at] = held.load(self.model.gpa, key) orelse return false;
+        return true;
+    }
+
     pub fn deinit(self: *Prepared) void {
         const gpa = self.model.gpa;
+        for (self.chains) |*held| if (held.*) |*chain| chain.deinit(gpa);
+        gpa.free(self.chains);
+        gpa.free(self.chain_keys);
         self.settings.deinit(gpa);
         self.model.deinit();
         gpa.free(self.bytes);
@@ -512,13 +553,34 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
                 continue;
             } else |err| log.warn("{s}: the picture {s} for {s} was not read, and its own is drawn: {t}", .{ source, file, picture.name, err });
         }
+        var name: [512]u8 = undefined;
+        const named = try std.mem.print(&name, "{s}#image/{d}", .{ source, at });
+        const want = pictureWant(model, prepared.settings, at);
+        // Where no loading thread looked for its chain, looked for here.
+        if (prepared.chains.len == 0) try prepared.holdChains();
+        if (prepared.chains[at] == null and prepared.chain_keys[at] == null and app.assets.findTexture(named) == null)
+            _ = prepared.findKeptChain(at, app.assets.texture_cache, app.assets.recipeBase());
+        // Its chain as it was found kept: never decoded.
+        if (at < prepared.chains.len and app.assets.findTexture(named) == null) if (prepared.chains[at]) |*chain| {
+            defer {
+                chain.deinit(model.gpa);
+                prepared.chains[at] = null;
+            }
+            out.* = try app.assets.adoptChain(named, chain, .{
+                .filter = if (nearest[at]) .nearest else .linear,
+                .wrap = .repeat,
+                .mips = true,
+                .role = want.role,
+                .compress = want.compress,
+                .max_size = want.max_size,
+            });
+            continue;
+        };
         try gltf.decodeImage(model, at);
         if (!picture.decoded) {
             if (picture.bytes.len > 0) log.warn("{s}: the picture {s} is not a PNG or a JPEG, and is left out", .{ source, picture.name });
             continue;
         }
-        var name: [512]u8 = undefined;
-        const named = try std.mem.print(&name, "{s}#image/{d}", .{ source, at });
         if (app.assets.findTexture(named)) |held| {
             // As the model's import settings say now.
             if (app.assets.get(held)) |texture| {
@@ -533,9 +595,12 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
                 .filter = if (nearest[at]) .nearest else .linear,
                 .wrap = .repeat,
                 .mips = true,
-                .role = if (normal[at]) .normal else .color,
-                .compress = prepared.settings.compressOf(),
-                .max_size = if (prepared.settings.texture_max_size == 0) null else prepared.settings.texture_max_size,
+                .role = want.role,
+                .compress = want.compress,
+                .max_size = want.max_size,
+                // Kept under its file's bytes where a loading thread
+                // worked that out: found without decoding the next time.
+                .cache_key = if (at < prepared.chain_keys.len) prepared.chain_keys[at] else null,
             });
         }
         // The RHI has copied the pixels before it returns. Background
@@ -639,6 +704,24 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
 /// A material file read for a model: its errors named rather than worked
 /// out, since reading one can read a model, and a model's are worked out
 /// from this.
+/// Whether picture `at` is the normal map of one of the model's materials:
+/// its numbers read as they are, not as colour.
+pub fn isNormalMap(model: *const gltf.Model, at: usize) bool {
+    for (model.materials) |material| if (material.normal) |ref| if (ref.image == at) return true;
+    return false;
+}
+
+/// What picture `at` of `model` wants of its chain, as the model's import
+/// says: what its chain is made to, and kept under.
+pub fn pictureWant(model: *const gltf.Model, settings: ImportSettings, at: usize) @import("assets.zig").Want {
+    return .{
+        .mips = true,
+        .role = if (isNormalMap(model, at)) .normal else .color,
+        .compress = settings.compressOf(),
+        .max_size = if (settings.texture_max_size == 0) null else settings.texture_max_size,
+    };
+}
+
 fn materialFile(app: *App, file: []const u8) anyerror!MaterialHandle {
     return app.loadMaterial(file);
 }

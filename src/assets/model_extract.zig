@@ -68,7 +68,7 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     for (read.model.images, handles, 0..) |image, *handle, at| {
         handle.* = .none;
         const file = settings.textureFor(image.name) orelse continue;
-        handle.* = app.assets.findTexture(file) orelse app.assets.loadTexture(file, .{ .mips = true, .wrap = .repeat, .role = if (isNormal(read.model, at)) .normal else .color }) catch .none;
+        handle.* = app.assets.findTexture(file) orelse app.assets.loadTexture(file, .{ .mips = true, .wrap = .repeat, .role = if (models.isNormalMap(&read.model, at)) .normal else .color }) catch .none;
     }
 
     var names: Names = .{};
@@ -96,13 +96,6 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     }
     try models.writeSettings(gpa, app.project.files(), model, settings);
     return done;
-}
-
-/// Whether picture `at` is a normal map of one of the model's materials:
-/// its numbers read as they are, not as colour.
-fn isNormal(model: gltf.Model, at: usize) bool {
-    for (model.materials) |material| if (material.normal) |ref| if (ref.image == at) return true;
-    return false;
 }
 
 /// The model's document read, its pictures' bytes with it: the glTF an
