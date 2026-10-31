@@ -266,3 +266,12 @@ test "a launcher's word: the command line, the files beside the program, the foc
     try f.app.stop();
     try testing.expect(f.get("quit").asBool());
 }
+
+test "a project that asks the web nothing has every request fail before it goes" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .io = testing.io });
+    defer app.destroy();
+    app.project.settings = .{ .network = .{ .web_requests = false } };
+    defer app.project.settings = null;
+    try testing.expectError(error.NoWebRequests, app.webSend(.{ .url = "https://example.com/" }));
+    try testing.expect(app.web.client == null);
+}

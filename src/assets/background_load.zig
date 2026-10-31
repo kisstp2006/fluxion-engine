@@ -25,6 +25,9 @@
 //! ```
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const builtin = @import("builtin");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -62,8 +65,8 @@ const Step = struct {
             .read => load.readStep(),
             .picture => load.decodePicture(self.index) catch |err| load.failStep(err),
             .sound => load.readSound(self.index) catch |err| load.failStep(err),
-            .image => gltf.decodeImage(&load.prepared.?.model, self.index) catch |err| load.failStep(err),
-            .mesh => {
+            .image => if (has_3d) gltf.decodeImage(&load.prepared.?.model, self.index) catch |err| load.failStep(err),
+            .mesh => if (has_3d) {
                 gltf.buildMesh(&load.prepared.?.model, self.index) catch |err| load.failStep(err);
                 if (load.streaming and load.prepared.?.model.meshes[self.index].built)
                     load.cacheStreamLods(self.index) catch {};
@@ -322,6 +325,8 @@ pub const Load = struct {
 
     fn readFile(self: *Load) !void {
         if (self.model) {
+            // A model is 3D, which an engine built without it does not read.
+            if (!has_3d) return error.No3DWorld;
             // Kept as long as the load: a GLB's pictures and meshes are read
             // from its binary part by the steps after this one.
             self.bytes = try self.files.read(self.gpa, self.file, .limited(file_table.file_limit));

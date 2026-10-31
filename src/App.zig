@@ -131,6 +131,9 @@ const shading = @import("render/shaders.zig");
 const view_textures = @import("render/view_textures.zig");
 const mesh_table = @import("render/mesh.zig");
 const csg_shapes = @import("render/csg_shapes.zig");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const material_table = @import("render/materials.zig");
 const lightmap_table = @import("render/lightmaps.zig");
 const navmesh_table = @import("navigation/navmeshes.zig");
@@ -1006,7 +1009,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
     self.sprites = try .init(gpa, &self.device);
     errdefer self.sprites.deinit(gpa);
     self.renderer3d = try .init(&self.device);
-    errdefer self.renderer3d.deinit(gpa);
+    errdefer if (has_3d) self.renderer3d.deinit(gpa);
     self.renderer3d.debug = options.debug_3d;
     self.screen_texture = try .init(gpa, &self.device);
     errdefer self.screen_texture.deinit();
@@ -1105,9 +1108,9 @@ pub fn destroy(self: *App) void {
     self.control_tree.deinit(gpa);
     self.ui.deinit();
     self.sprites.deinit(gpa);
-    self.renderer3d.deinit(gpa);
+    if (has_3d) self.renderer3d.deinit(gpa);
     self.smoothing.deinit(gpa, &self.device);
-    self.csg.deinit(gpa, &self.device);
+    if (has_3d) self.csg.deinit(gpa, &self.device);
     self.meshes.deinit(gpa, &self.device);
     self.materials.deinit(gpa);
     self.lightmaps.deinit(gpa, &self.device);
@@ -5742,6 +5745,7 @@ pub fn meshOf(self: *App, handle: mesh_table.MeshHandle) ?*const mesh_table.Mesh
 /// renderer draws, a mesh collider collides with, a navigation region walks
 /// on and a lightmap bakes.
 pub fn meshDrawnBy(self: *App, entity: ecs.Entity, instance: components3d.MeshInstance3D) Allocator.Error!?*mesh_table.Kept {
+    if (!has_3d) return null;
     if (self.world.has(entity, csg_shapes.CSGShape3D)) return self.csg.meshOf(self, entity);
     if (self.world.get(entity, components3d.PrimitiveMesh3D)) |shape| return try self.meshes.primitive(self.gpa, shape.primitive());
     return self.meshes.keptOf(instance.mesh);
@@ -5751,6 +5755,7 @@ pub fn meshDrawnBy(self: *App, entity: ecs.Entity, instance: components3d.MeshIn
 /// under it changed: what an editor bakes into a mesh of its own. Null
 /// for one that is not at the top.
 pub fn csgMeshOf(self: *App, top: ecs.Entity) Allocator.Error!?*const mesh_table.Mesh {
+    if (!has_3d) return null;
     const kept = try self.csg.meshOf(self, top) orelse return null;
     return &kept.mesh;
 }

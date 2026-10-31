@@ -440,6 +440,9 @@ fn engine(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Op
     // plugin's manifest to be checked against.
     const engine_options = b.addOptions();
     engine_options.addOption([]const u8, "version", @import("build.zig.zon").version);
+    const left = featuresOption(b);
+    engine_options.addOption(bool, "has_3d", left.three_d);
+    engine_options.addOption(bool, "has_web", left.web);
     mod.addImport("engine_options", engine_options.createModule());
 
     return .{
@@ -711,6 +714,29 @@ fn addSources(b: *std.Build, run: *std.Build.Step.Run) void {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig") or std.mem.endsWith(u8, entry.path, "_test.zig")) continue;
         run.addFileArg2(b.path(b.fmt("src/{s}", .{path})), .{});
     }
+}
+
+/// What the engine is built with, all of it unless asked otherwise:
+/// `-D3d=false` leaves the 3D world out - its drawing, its physics, its
+/// models, navigation and solids - and `-Dweb=false` the game's web
+/// requests and the TLS they go over, for a smaller game of a project that
+/// has no need of them. See `Features` in src/root.zig.
+const Features = struct { three_d: bool = true, web: bool = true };
+
+/// `-D3d` and `-Dweb`, declared once however many engines are built.
+fn featuresOption(b: *std.Build) Features {
+    const Memo = struct {
+        var asked = false;
+        var value: Features = .{};
+    };
+    if (!Memo.asked) {
+        Memo.asked = true;
+        Memo.value = .{
+            .three_d = b.option(bool, "3d", "Build the 3D world in: its drawing, physics, models, navigation and solids (default: true)") orelse true,
+            .web = b.option(bool, "web", "Build the game's web requests in, and the TLS they go over (default: true)") orelse true,
+        };
+    }
+    return Memo.value;
 }
 
 /// `-Dstrip`, declared once however many runtimes are built.

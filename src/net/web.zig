@@ -6,6 +6,10 @@
 //! A script's are taken by the scripts the same frame; a Zig game takes its
 //! own with `App.takeWebAnswer`.
 //!
+//! An engine built with `-Dweb=false` has none of it - nor the TLS the
+//! requests go over - and a project whose `network.web_requests` is off
+//! asks nothing: either way a request fails with `error.NoWebRequests`.
+//!
 //! ```zig
 //! const asked = try app.webSend(.{ .url = "https://example.com/scores" });
 //! // a frame or a few later:
@@ -23,6 +27,9 @@ const net = @import("fluxion_net");
 const App = @import("../App.zig");
 
 const log = std.log.scoped(.fluxion_engine);
+
+/// Whether this engine was built with its web requests: see `-Dweb`.
+pub const built_in = @import("engine_options").has_web;
 
 pub const Request = net.Request;
 pub const Response = net.Response;
@@ -43,7 +50,7 @@ pub const Web = struct {
     /// What a program that ends asked last is waited for, a moment, before
     /// anything still on its way is stopped.
     pub fn deinit(web: *Web, app: *App) void {
-        if (web.client) |*client| {
+        if (built_in) if (web.client) |*client| {
             if (client.pending() > 0) {
                 const io = app.io.?;
                 const until = std.Io.Clock.awake.now(io).addDuration(.fromMilliseconds(last_wait_ms));
@@ -53,16 +60,18 @@ pub const Web = struct {
                 }
             }
             client.deinit();
-        }
+        };
         for (web.answers.items) |*done| done.deinit();
         web.answers.deinit(app.gpa);
         web.* = undefined;
     }
 
-    fn clientOf(web: *Web, app: *App) error{NoIo}!*net.Client {
+    fn clientOf(web: *Web, app: *App) error{ NoIo, NoWebRequests }!*net.Client {
+        if (!built_in) return error.NoWebRequests;
+        const network = if (app.project.settings) |s| s.network else @import("../project/settings.zig").Network{};
+        if (!network.web_requests) return error.NoWebRequests;
         if (web.client) |*made| return made;
         const io = app.io orelse return error.NoIo;
-        const network = if (app.project.settings) |s| s.network else @import("../project/settings.zig").Network{};
         web.client = .init(app.gpa, io, .{
             .max_running = @max(network.max_requests, 1),
             .allow_plain_http = network.allow_plain_http,
@@ -74,7 +83,7 @@ pub const Web = struct {
 
 /// Asks: see `net.Request`. Its answer is kept, once it comes, for
 /// `takeAnswer`.
-pub fn send(app: *App, request: Request) (error{ NoIo, OutOfMemory })!Id {
+pub fn send(app: *App, request: Request) (error{ NoIo, NoWebRequests, OutOfMemory })!Id {
     const client = try app.web.clientOf(app);
     return client.send(request);
 }
@@ -90,18 +99,21 @@ pub fn takeAnswer(app: *App, id: Id) ?Done {
 
 /// How far a request has come; null for one that has ended or never was.
 pub fn progress(app: *App, id: Id) ?Progress {
+    if (!built_in) return null;
     const client = if (app.web.client) |*made| made else return null;
     return client.progress(id);
 }
 
 /// Stops a request: its answer, when collected, is `error.Cancelled`.
 pub fn cancel(app: *App, id: Id) void {
+    if (!built_in) return;
     if (app.web.client) |*client| client.cancel(id);
 }
 
 /// The answers that came since the last frame, kept for whoever asked. A
 /// pass of every frame's: see `app/frame_steps.zig`.
 pub fn collect(app: *App) anyerror!void {
+    if (!built_in) return;
     const client = if (app.web.client) |*made| made else return;
     var into: [16]Done = undefined;
     while (true) {

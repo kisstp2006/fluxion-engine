@@ -25,6 +25,9 @@
 //! `time_horizon` seconds, in `velocity_computed`, before the physics step.
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const Allocator = std.mem.Allocator;
 
 const ecs = @import("fluxion_ecs");
@@ -546,6 +549,8 @@ pub const BakeError = sources.Error || navmesh.Error;
 
 /// The navigation mesh of `region`, baked now from what it reaches.
 pub fn bake(app: *App, region: Entity) BakeError!NavMesh {
+    // An engine with no 3D world has no region to walk.
+    if (!has_3d) return error.NotARegion;
     const settings = (app.world.get(region, NavigationRegion3D) orelse return error.NotARegion).*;
     var gathered = try sources.gather(app, region);
     defer gathered.deinit(app.gpa);

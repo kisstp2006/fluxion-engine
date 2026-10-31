@@ -33,6 +33,9 @@ const particles3d = @import("../render/particles3d.zig");
 const decals = @import("../render/decals.zig");
 const ray_casts = @import("../physics/ray_casts.zig");
 const ray_casts3d = @import("../physics3d/ray_casts3d.zig");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const sprite_frames = @import("../animation/sprite_frames.zig");
 const tile_chunks = @import("../tiles/tile_chunks.zig");
 const timer = @import("../time/timer.zig");
@@ -105,8 +108,8 @@ pub const order = [_]Step{
     .{ .pass = frameTimers },
     .{ .pass = tween.update },
     .{ .pass = animation.update },
-    .{ .pass = ragdolls3d.update },
-    .{ .pass = skeleton.update },
+    .{ .pass = ragdolls },
+    .{ .pass = skeletons },
     .{ .pass = sprite_frames.update },
     .{ .pass = scriptsUpdate },
     .{ .stage = .update },
@@ -144,8 +147,8 @@ pub const order = [_]Step{
     .{ .pass = debugViews },
     .{ .pass = freshInherited },
     .{ .pass = layOut },
-    .{ .pass = skeleton.update },
-    .{ .pass = skeleton.drawBones },
+    .{ .pass = skeletons },
+    .{ .pass = bones },
     .{ .pass = draw },
 };
 
@@ -253,6 +256,20 @@ fn fingers(app: *App) anyerror!void {
     app.input.trackFingers(app.time.unscaled_delta);
 }
 
+/// The 3D world's own passes, which an engine built without it has none
+/// of: a ragdoll's bones, a skeleton's pose, and its bones drawn.
+fn ragdolls(app: *App) anyerror!void {
+    if (has_3d) try ragdolls3d.update(app);
+}
+
+fn skeletons(app: *App) anyerror!void {
+    if (has_3d) try skeleton.update(app);
+}
+
+fn bones(app: *App) anyerror!void {
+    if (has_3d) try skeleton.drawBones(app);
+}
+
 /// What is inherited worked out afresh, the schedule told of the pause - a
 /// game that wrote `paused` itself is taken at its word - and the frame's
 /// debug shapes aged.
@@ -295,10 +312,10 @@ fn terminalLines(app: *App) anyerror!void {
 /// move no body.
 fn bodiesBeforeTheSteps(app: *App) anyerror!void {
     app.bodies.beginFrame();
-    app.bodies3d.beginFrame();
+    if (has_3d) app.bodies3d.beginFrame();
     if (app.time.delta == 0 or app.paused) {
         try app.bodies.sync(app);
-        try app.bodies3d.sync(app);
+        if (has_3d) try app.bodies3d.sync(app);
     }
 }
 
@@ -333,7 +350,7 @@ fn pointerSpeed(app: *App) anyerror!void {
 /// first step.
 fn picking(app: *App) anyerror!void {
     try app.picking.update(app);
-    try app.picking3d.update(app);
+    if (has_3d) try app.picking3d.update(app);
 }
 
 // A fixed step.
@@ -345,7 +362,7 @@ fn freshStep(app: *App) anyerror!void {
     app.debug_steps.advance(app.time.fixed_delta);
     app.debug_under_steps.advance(app.time.fixed_delta);
     try hierarchy.snapshot(app.gpa, &app.world, &app.snapshots);
-    try hierarchy.snapshot3D(app.gpa, &app.world, &app.snapshots3d);
+    if (has_3d) try hierarchy.snapshot3D(app.gpa, &app.world, &app.snapshots3d);
 }
 
 fn fixedTimers(app: *App) anyerror!void {
@@ -371,7 +388,7 @@ fn physics(app: *App) anyerror!void {
         try app.areas.update(app);
         try ray_casts.updateAll(app);
     }
-    if (!kinds.has3D()) return;
+    if (!has_3d or !kinds.has3D()) return;
     try app.bodies3d.sync(app);
     try app.physics3d.step(app.time.delta);
     try app.bodies3d.afterStep(app);
@@ -428,6 +445,7 @@ fn sound(app: *App) anyerror!void {
 
 fn emitters(app: *App) anyerror!void {
     try particles.update(app, app.time.delta, .game);
+    if (!has_3d) return;
     try particles3d.update(app, app.time.delta, .game);
     try decals.age(app, app.time.delta);
 }
@@ -512,13 +530,15 @@ fn draw(app: *App) anyerror!void {
     // Letting go of what the draw no longer needs is timed apart: meshes
     // unused for a while give their buffers back here.
     const tidying = app.frame_stats.start(app.io);
-    app.meshes.tick(app.gpa, &app.device);
-    app.renderer3d.tick(app.gpa);
+    if (has_3d) {
+        app.meshes.tick(app.gpa, &app.device);
+        app.renderer3d.tick(app.gpa);
+    }
     // What the driver moved out of a full card, made again once it has room:
     // see `memory_watch.zig`.
     if (app.memory_watch.due(app.time.unscaled_delta)) if (app.memory_watch.saw(app.device.memory())) {
         log.info("the driver moved some of what the game drew into out of the card's memory: its render targets are made again, back in it", .{});
-        app.renderer3d.remakeTargets(app.gpa);
+        if (has_3d) app.renderer3d.remakeTargets(app.gpa);
         app.screen_texture.forgetPictures();
     };
     app.frame_stats.tidy_ns += FrameStats.took(app.io, tidying);

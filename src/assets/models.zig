@@ -53,6 +53,9 @@
 //! see `assets/background_load.zig`.
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -356,6 +359,7 @@ pub fn prepare(gpa: Allocator, files: Project.Files, file: []const u8, source: ?
 }
 
 fn prepareWithImages(gpa: Allocator, files: Project.Files, file: []const u8, source: ?[]const u8, decode_images: bool) !Prepared {
+    if (!has_3d) return error.No3DWorld;
     const bytes = try files.read(gpa, file, .limited(file_table.file_limit));
     errdefer gpa.free(bytes);
     var beside: Beside = .{ .files = files, .folder = folderOf(file) };
@@ -377,6 +381,7 @@ fn prepareWithImages(gpa: Allocator, files: Project.Files, file: []const u8, sou
 /// levels. A model with none has a file too, that says so: a game reads it
 /// rather than try to make them.
 pub fn makeLodFile(gpa: Allocator, files: Project.Files, source: []const u8) !usize {
+    if (!has_3d) return error.No3DWorld;
     const io = files.io;
     const readable = try readablePath(gpa, source);
     defer gpa.free(readable);
@@ -404,6 +409,7 @@ pub fn makeLodFile(gpa: Allocator, files: Project.Files, source: []const u8) !us
 /// Read the model at `path` now, on this thread, and keep what it made: its
 /// scene's handle. One read before is found.
 pub fn load(app: *App, path: []const u8) !SceneHandle {
+    if (!has_3d) return error.No3DWorld;
     if (app.scenes.find(path)) |known| return known;
     const source = try app.project.canonical(app.gpa, path);
     defer app.gpa.free(source);
@@ -441,6 +447,7 @@ fn prepareAt(app: *App, source: []const u8) !Prepared {
 /// materials and meshes kept under their names - and keep the scene of its
 /// nodes under `source`: what `instantiate` takes.
 pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
+    if (!has_3d) return error.No3DWorld;
     const gpa = app.gpa;
     const model = &prepared.model;
     for (model.notes.items) |note| log.warn("{s}: {s}", .{ source, note });

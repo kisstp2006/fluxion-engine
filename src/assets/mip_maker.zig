@@ -19,6 +19,9 @@
 //! made on the game's own.
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -37,6 +40,8 @@ pub const threaded = background_load.threaded;
 /// - a picture inside a model, read out of the model's file.
 pub fn readPicture(gpa: Allocator, files: Project.Files, source: []const u8, limit: usize) ![]u8 {
     const at = std.mem.find(u8, source, "#image/") orelse return files.read(gpa, source, .limited(limit));
+    // A model's picture: a model is 3D, which an engine without it reads not.
+    if (!has_3d) return error.FileNotFound;
     const file = source[0..at];
     const index = try std.fmt.parseInt(usize, source[at + "#image/".len ..], 10);
     const bytes = try files.read(gpa, file, .limited(@max(limit, 1 << 30)));

@@ -33,6 +33,12 @@ const std = @import("std");
 pub const App = @import("App.zig");
 /// The engine's version: what a plugin's manifest is checked against.
 pub const version = @import("engine_options").version;
+/// What this engine was built with: all of it, unless `-D3d=false` left the
+/// 3D world out or `-Dweb=false` the game's web requests. See build.zig.
+pub const features = struct {
+    pub const three_d: bool = @import("engine_options").has_3d;
+    pub const web: bool = @import("engine_options").has_web;
+};
 /// How far along a version is - alpha, beta, a release candidate or
 /// released - and how it is written with it: see `app/version.zig`.
 pub const VersionStage = @import("app/version.zig").Stage;

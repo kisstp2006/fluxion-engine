@@ -30,6 +30,9 @@ const GameArea = @import("stretch.zig").GameArea;
 const View = @import("view.zig").View;
 const Color = @import("../math/color.zig").Color;
 
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
+
 /// What this frame is drawn into.
 pub fn target(app: *App) rhi.RenderTarget {
     if (app.surface) |surface| return .{ .surface = surface };
@@ -58,9 +61,9 @@ fn drawLayers(app: *App, into: rhi.RenderTarget, width: f32, height: f32) !void 
     // What the reflection probes see, before what reflects it is drawn: the
     // 3D passes made first where a 3D camera will draw this frame, so that
     // its first frame is captured as every other.
-    const has_3d = app.world_on_screen and app.worlds().has3D();
-    if (has_3d and view3d.currentCamera(app) != null) try app.renderer3d.prepare(app.gpa);
-    if (has_3d) if (app.renderer3d.reflections) |*held| try held.capture(app);
+    const shows_3d = has_3d and app.world_on_screen and app.worlds().has3D();
+    if (shows_3d and view3d.currentCamera(app) != null) try app.renderer3d.prepare(app.gpa);
+    if (shows_3d) if (app.renderer3d.reflections) |*held| try held.capture(app);
     // The game area for a target this size: the window's, or a capture's.
     const area = app.stretch.areaOf(@intFromFloat(width), @intFromFloat(height));
     const area_width: f32 = @floatFromInt(area.width);
@@ -81,7 +84,7 @@ fn drawLayersInto(app: *App, into: rhi.RenderTarget, area: GameArea, width: f32,
     //    A skybox first, clearing it, and the world over it.
     var clear: ?Color = app.clear_color;
     const kinds = app.worlds();
-    if (app.world_on_screen and kinds.has3D()) if (view3d.currentCamera(app)) |camera| if (view3d.viewOf(app, camera, width, height)) |seen| {
+    if (has_3d and app.world_on_screen and kinds.has3D()) if (view3d.currentCamera(app)) |camera| if (view3d.viewOf(app, camera, width, height)) |seen| {
         if (skyboxes.viewFor(app, seen)) |sky| {
             try app.renderer3d.draw(app, into, area.width, area.height, sky, clear, .{ .antialias = true, .view = smoothing.entityKey(camera, true) });
             clear = null;
@@ -162,6 +165,7 @@ pub fn drawWorldWithoutDebug(app: *App, into: rhi.Texture, view: View) !void {
 /// first, with `debug_3d` over it: an editor's view of a 3D scene, through
 /// a camera of its own. The 2D world is not drawn.
 pub fn drawWorld3D(app: *App, into: rhi.Texture, view: View3D, lighting: Lighting) !void {
+    if (!has_3d) return;
     var seen = view;
     seen.every_world = true;
     try draw3D(app, .{ .texture = into }, @intFromFloat(@max(view.width, 1)), @intFromFloat(@max(view.height, 1)), seen, app.clear_color, lighting);

@@ -31,6 +31,9 @@
 //! shows its sprites.
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -366,6 +369,9 @@ fn build(app: *App, into: *Shader, text: []const u8, tell: enum { say, quiet }) 
     var problems: std.Io.Writer.Allocating = .init(gpa);
     defer problems.deinit();
     const failed = if (is3DSource(into.source)) blk: {
+        // A 3D surface's shader in an engine with no 3D world: nothing to
+        // draw it on.
+        if (!has_3d) break :blk true;
         into.compiled_3d = shader3d.compile(gpa, &app.device, text, into.source, &problems.writer) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => break :blk true,

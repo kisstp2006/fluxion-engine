@@ -14,6 +14,9 @@
 //! it.
 
 const std = @import("std");
+
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
 const Allocator = std.mem.Allocator;
 
 const ecs = @import("fluxion_ecs");
@@ -247,6 +250,7 @@ pub fn deinit(self: *Bodies3D, gpa: Allocator) void {
 
 /// Make, change and take away bodies and shapes to match the components.
 pub fn sync(self: *Bodies3D, app: *App) !void {
+    if (!has_3d) return;
     const gpa = app.gpa;
     const span = app.world.entities.slots.items.len;
     try grow(BodyLink, gpa, &self.bodies, span, .{});
@@ -807,6 +811,7 @@ fn placed(app: *App, e: Entity, place: Transform3D) ?Placed {
 /// Write each moving body's place, turn and speeds into its components, and
 /// hear what began and stopped touching.
 pub fn afterStep(self: *Bodies3D, app: *App) !void {
+    if (!has_3d) return;
     for (self.moving.items) |index| {
         const link = &self.bodies.items[index];
         const body = app.physics3d.bodyConst(link.body) orelse continue;

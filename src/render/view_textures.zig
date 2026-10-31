@@ -36,6 +36,9 @@ const worlds3d = @import("worlds3d.zig");
 const Camera3D = @import("render3d_components.zig").Camera3D;
 const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 
+/// Whether this engine was built with the 3D world: see `-D3d`.
+const has_3d = @import("engine_options").has_3d;
+
 const Entity = ecs.Entity;
 const Transform2D = components.Transform2D;
 const Camera2D = components.Camera2D;
@@ -87,6 +90,11 @@ pub const Views = struct {
 /// screen, so what shows one shows this frame's. See `view_textures.zig`.
 /// One beside a `Camera3D` sees the 3D world through it.
 pub fn drawAll(app: *App) !void {
+    if (has_3d) try drawAll3D(app);
+    try drawAll2D(app);
+}
+
+fn drawAll3D(app: *App) !void {
     var it3d = try ecs.Query(.{ Transform3D, Camera3D, RenderView }).over(&app.world);
     while (it3d.next()) |chunk| {
         const places = chunk.slice(Transform3D);
@@ -105,7 +113,9 @@ pub fn drawAll(app: *App) !void {
             try app.renderer3d.draw(app, .{ .texture = gpu }, width, height, through, view.clear_color, .{ .antialias = true, .view = smoothing.entityKey(entity, false) });
         }
     }
+}
 
+fn drawAll2D(app: *App) !void {
     var it = try ecs.Query(.{ Transform2D, Camera2D, RenderView }).over(&app.world);
     while (it.next()) |chunk| {
         const places = chunk.slice(Transform2D);

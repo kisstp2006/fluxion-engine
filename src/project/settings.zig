@@ -754,6 +754,11 @@ pub const Network = struct {
     /// How many of the game's requests are on their way at once; the rest
     /// wait their turn.
     max_requests: u8 = 4,
+    /// Whether the game asks the web at all: off, every request fails
+    /// with `NoWebRequests`, and its export may leave the requests out of
+    /// the program - and the TLS they go over - where the editor was built
+    /// with a runtime that has none.
+    web_requests: bool = true,
     /// Whether `http://` addresses are asked, not only `https://` ones.
     allow_plain_http: bool = false,
     /// The version of what the game's players say to each other: a player
@@ -772,6 +777,7 @@ pub const Network = struct {
     pub const reflect_attributes = .{attr.Label{ .text = "Network" }};
     pub const reflect_fields = .{
         .max_requests = .{ attr.Doc{ .text = "How many of the game's web requests are on their way at once; the rest wait their turn." }, attr.Range{ .min = 1, .max = 16, .step = 1 } },
+        .web_requests = .{attr.Doc{ .text = "Whether the game asks the web at all - pages, web APIs, downloads. Off, every request fails with NoWebRequests, and an export leaves the requests and the TLS they go over out of the program where the editor has a runtime built without them: half a megabyte smaller." }},
         .allow_plain_http = .{attr.Doc{ .text = "Ask http:// addresses too, not only https:// ones. Off, a request over plain HTTP fails with NotSecure: what it carries - keys, scores, a player's name - anyone on the way could read and change." }},
         .session_version = .{ attr.Doc{ .text = "The version of what the game's players say to each other: a player of one version never joins a server of another, nor finds it on the LAN. Raise it when what is sent changes." }, attr.Range{ .min = 1, .max = 1000000, .step = 1 } },
         .session_port = .{ attr.Doc{ .text = "The UDP port a server listens on, and a LAN search asks, when the game does not say." }, attr.Range{ .min = 1, .max = 65535, .step = 1 } },
