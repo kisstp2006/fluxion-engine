@@ -3376,3 +3376,24 @@ test "a script switches an entity and a component on and off through their enabl
     try testing.expect(!app.isEnabled(lamp));
 }
 
+
+test "a script puts a camera's picture on a material, which shows it live" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const camera = try app.world.spawnWith(.{ components.Transform2D{}, components.Camera2D{}, components.RenderView{ .width = 16, .height = 16 } });
+    try app.setName(camera, "SecurityCamera");
+    const screen = try app.addMaterial("res://screen.mat3d", .{});
+    const file = try app.addScript("monitor.flux",
+        \\struct Monitor {
+        \\    fn ready(self) {
+        \\        const picture = app.viewTexture(app.find("SecurityCamera").?);
+        \\        app.setMaterialTexture("res://screen.mat3d", "emission_texture", picture);
+        \\    }
+        \\}
+    );
+    _ = try app.world.spawnWith(.{ Counter{}, Script.of(file) });
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const want = try app.viewTexture(camera);
+    try testing.expect(std.meta.eql(app.materials.get(screen).?.emission_texture, want));
+}

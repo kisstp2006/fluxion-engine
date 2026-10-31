@@ -4065,8 +4065,15 @@ pub fn screenInWorld(self: *App) ScreenPlace {
 }
 
 /// The picture a `RenderView` draws, as a texture: to put on a sprite, a
-/// texture rect, or anything else a texture goes, from code. Made now if it
-/// has not drawn one yet; `error.NotAView` for an entity with no view.
+/// texture rect, a material - `setMaterialTexture` - or anything else a
+/// texture goes, from code. It is drawn again every frame, so what it is
+/// put on shows the camera live. Made now if it has not drawn one yet;
+/// `error.NotAView` for an entity with no view.
+///
+/// ```flux
+/// const screen = app.viewTexture(self.SecurityCamera);
+/// app.setMaterialTexture("res://Monitor.mat3d", "emission_texture", screen);
+/// ```
 pub fn viewTexture(self: *App, view: ecs.Entity) !Assets.TextureHandle {
     return view_textures.textureOfView(self, view);
 }
@@ -5404,6 +5411,21 @@ pub fn setMaterialColor(self: *App, path: []const u8, field: []const u8, color: 
         }
     }
     return error.NoSuchColor;
+}
+
+/// Give a picture of the material at `path` - `albedo_texture`,
+/// `emission_texture`, any of `Material3DData`'s - `texture`, as
+/// `setMaterialColor` does a colour: a camera's picture from `viewTexture`
+/// on a monitor, a texture swapped on a sign.
+pub fn setMaterialTexture(self: *App, path: []const u8, field: []const u8, texture: Assets.TextureHandle) !void {
+    const held = self.materials.get(try self.loadMaterial(path)) orelse return error.NoSuchMaterial;
+    inline for (fx_meta.fields(components3d.Material3DData)) |f| {
+        if (f.type == Assets.TextureHandle and std.mem.eql(u8, f.name, field)) {
+            @field(held, f.name) = texture;
+            return;
+        }
+    }
+    return error.NoSuchTexture;
 }
 
 /// Read a `.lightmap` - what a `LightmapGI` baked - or find the one read
@@ -7254,6 +7276,8 @@ pub const reflect_methods = .{
     .materialNumber = .{attr.Params{ .names = &.{ "path", "field" } }},
     .setMaterialNumber = .{attr.Params{ .names = &.{ "path", "field", "value" } }},
     .setMaterialColor = .{attr.Params{ .names = &.{ "path", "field", "color" } }},
+    .setMaterialTexture = .{ attr.Params{ .names = &.{ "path", "field", "texture" } }, flux.GivesErrors{} },
+    .viewTexture = .{ attr.Params{ .names = &.{"view"} }, flux.GivesErrors{} },
     // Each kind of file
     .loadSpriteFrames = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
     .newSpriteFrames = .{},
