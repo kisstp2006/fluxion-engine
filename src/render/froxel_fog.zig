@@ -182,8 +182,8 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\    vec4 medium = fogAt(at);
     \\    vec3 given = medium.rgb;
     \\    if (medium.a > 0.0) {
-    \\        float scatter = fogScatterAt(at);
-    \\        if (scatter > 0.0) {
+    \\        vec3 scatter = fogScatterAt(at);
+    \\        if (scatter.r + scatter.g + scatter.b > 0.0) {
     \\            vec3 look = normalize(way);
     \\            // A cell's depth: how wide a shadow is read over.
     \\            float reach = d * DEPTHS.z / GRID.z;

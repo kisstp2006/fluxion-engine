@@ -768,8 +768,14 @@ pub const FogVolume = extern struct {
     shape: Shape = .box,
     /// How thick it is: how much of what is behind it a metre of it hides.
     density: f32 = 0.5,
-    /// The fog's colour.
+    /// How much of each colour of the light reaching it the fog throws back:
+    /// lit by the light from everywhere, and the suns' and lamps' where it
+    /// scatters, it is never brighter than the light that is there. Black
+    /// smoke only hides what is behind it.
     color: Color = .{ .r = 0.75, .g = 0.78, .b = 0.82, .a = 1 },
+    /// The light it gives off of its own, lit or not: a glowing gas. Black
+    /// for none.
+    emission: Color = .black,
     /// How far in from its sides it thickens to the whole of it, as a part of
     /// its half size: nought for a hard edge.
     edge_fade: f32 = 0.25,
@@ -780,11 +786,12 @@ pub const FogVolume = extern struct {
     noise_strength: f32 = 0,
     /// Which way its clumps drift, and how fast, in metres a second.
     wind: math.Vec3 = .zero,
-    /// How much of the suns' light it throws back where their shadows let
-    /// them reach it - the shafts under a skylight, dust in a beam through
-    /// a window - brighter looking toward the sun. Nought, it is only its
-    /// colour.
-    scattering: f32 = 0,
+    /// How much of the suns' and the lamps' light it throws back, in its
+    /// colour, where their shadows let them reach it - the shafts under a
+    /// skylight, dust in a beam through a window, a lamp's glow in mist -
+    /// brighter looking toward the light. Nought, only the light from
+    /// everywhere lights it.
+    scattering: f32 = 1,
 
     pub const Shape = enum(u8) { box, ellipsoid };
 
@@ -796,7 +803,9 @@ pub const FogVolume = extern struct {
         .noise_scale = .{ attr.Group{ .name = "Noise" }, attr.Unit{ .text = "m" }, attr.Range{ .min = 0, .max = 100 } },
         .noise_strength = .{attr.Range{ .min = 0, .max = 1 }},
         .wind = .{attr.Unit{ .text = "m/s" }},
-        .scattering = .{ attr.Group{ .name = "Light" }, attr.Range{ .min = 0, .max = 8 }, attr.Doc{ .text = "How much of the suns' light it throws back where they reach it: shafts through windows" } },
+        .color = .{attr.Doc{ .text = "How much of each colour of the light reaching it the fog throws back: never brighter than the light there, and black smoke only hides" }},
+        .emission = .{ attr.Group{ .name = "Light" }, attr.Doc{ .text = "The light it gives off of its own, lit or not: a glowing gas. Black for none" } },
+        .scattering = .{ attr.Range{ .min = 0, .max = 8 }, attr.Doc{ .text = "How much of the suns' and lamps' light it throws back, in its colour, where they reach it: shafts through windows" } },
     };
 };
 

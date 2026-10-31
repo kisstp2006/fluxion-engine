@@ -5,7 +5,16 @@
 //! with them: the way from the camera to each pixel of a surface is cut to
 //! the box, walked in eight steps, and the fog met on the way - thinner at
 //! the box's soft edges, in clumps where it has noise, drifting with its
-//! wind - hides the surface behind its colour.
+//! wind - hides the surface behind it, and gives back the light that
+//! reaches it in its colour.
+//!
+//! **Light, not paint.** A volume's `color` is how much of each colour of
+//! the light reaching it the fog throws back - its albedo - not a colour it
+//! shows on its own: lit by the light from everywhere (the environment's
+//! ambient light), and where it scatters by the suns and the lamps, it is
+//! never brighter than the light that is there. Black smoke only hides; in
+//! a dark room, fog is dark, and what is behind it stays as dark as it was.
+//! What it gives off of its own is its `emission`: a glowing gas.
 //!
 //! Only a surface is seen through it: where nothing is behind the fog, the
 //! empty background shows as it is. A room, a corridor, a hollow - what has
@@ -44,12 +53,15 @@ const worlds3d = @import("worlds3d.zig");
 pub const most = 8;
 /// The uniform block's slot, in the surfaces' shader and the billboards'.
 pub const slot = 7;
-/// Six `vec4`s a volume.
-const rows = 6;
+/// Seven `vec4`s a volume.
+const rows = 7;
 
 /// The volumes, as the shader's `FogVolumes` block says: each its world to
-/// its own space - its box from minus one to one - as three rows, its colour
-/// and density, its knobs and its noise's drift; and how many there are.
+/// its own space - its box from minus one to one - as three rows, the light
+/// it gives back of the light from everywhere and gives off, and its
+/// density; its knobs; its noise's drift and how much it scatters; and its
+/// colour, which the suns' and the lamps' light it scatters takes. And how
+/// many there are.
 pub const Block = extern struct {
     volumes: [most * rows][4]f32 = @splat(@splat(0)),
     count: [4]f32 = @splat(0),
@@ -142,7 +154,7 @@ pub const shifted_part =
 /// at a point - what the pixels' walk below and the froxels' fog both ask.
 pub const density_part =
     \\uniform FogVolumes : 7 {
-    \\    vec4 FOG_VOLUMES[48];
+    \\    vec4 FOG_VOLUMES[56];
     \\    vec4 FOG_VOLUME_COUNT;
     \\}
     \\
@@ -175,7 +187,7 @@ pub const density_part =
     \\// How thick volume `v` is at `at` in the world, times its density: how
     \\// much of the light a metre of it there takes.
     \\float fogThickAt(int v, vec3 at) {
-    \\    int b = v * 6;
+    \\    int b = v * 7;
     \\    vec4 r0 = FOG_VOLUMES[b];
     \\    vec4 r1 = FOG_VOLUMES[b + 1];
     \\    vec4 r2 = FOG_VOLUMES[b + 2];
@@ -188,25 +200,27 @@ pub const density_part =
     \\    return thick * FOG_VOLUMES[b + 3].w;
     \\}
     \\
-    \\// Every volume's fog at `at`: in `rgb` the colour it gives off, times how
-    \\// much it takes, in `a` how much it takes a metre; and how much of the
-    \\// light reaching it it scatters, the same way weighed, in the second.
+    \\// Every volume's fog at `at`: in `rgb` the light it gives back of the
+    \\// light from everywhere and gives off, times how much it takes, in `a`
+    \\// how much it takes a metre; and how much of each colour of the suns'
+    \\// and lamps' light reaching it it scatters, the same way weighed, in the
+    \\// second.
     \\vec4 fogAt(vec3 at) {
     \\    vec4 sum = vec4(0.0);
     \\    for (int v = 0; v < 8; v = v + 1) {
     \\        if (float(v) < FOG_VOLUME_COUNT.x) {
     \\            float taken = fogThickAt(v, at);
-    \\            sum = sum + vec4(FOG_VOLUMES[v * 6 + 3].rgb, 1.0) * taken;
+    \\            sum = sum + vec4(FOG_VOLUMES[v * 7 + 3].rgb, 1.0) * taken;
     \\        }
     \\    }
     \\    return sum;
     \\}
     \\
-    \\float fogScatterAt(vec3 at) {
-    \\    float sum = 0.0;
+    \\vec3 fogScatterAt(vec3 at) {
+    \\    vec3 sum = vec3(0.0);
     \\    for (int v = 0; v < 8; v = v + 1) {
-    \\        if (float(v) < FOG_VOLUME_COUNT.x && FOG_VOLUMES[v * 6 + 5].w > 0.0) {
-    \\            sum = sum + fogThickAt(v, at) * FOG_VOLUMES[v * 6 + 5].w;
+    \\        if (float(v) < FOG_VOLUME_COUNT.x && FOG_VOLUMES[v * 7 + 5].w > 0.0) {
+    \\            sum = sum + FOG_VOLUMES[v * 7 + 6].rgb * (fogThickAt(v, at) * FOG_VOLUMES[v * 7 + 5].w);
     \\        }
     \\    }
     \\    return sum;
@@ -221,8 +235,9 @@ pub const density_part =
 pub const shader_part = density_part ++
     \\// A colour seen at `p`, behind the fog volumes on the way to it: each
     \\// walked from where the way enters it to where it leaves, a step's fog
-    \\// hiding what is behind it and giving off its colour - and, in one that
-    \\// scatters, the suns' light that reaches the step.
+    \\// hiding what is behind it and giving back the light from everywhere -
+    \\// and, in one that scatters, the suns' light that reaches the step - in
+    \\// its colour, and what it gives off.
     \\vec3 fogVolumes(vec3 color, vec3 p) {
     \\    vec3 eye = CAMERA_POSITION.xyz;
     \\    if (CAMERA_FORWARD.w > 0.5) {
@@ -237,13 +252,14 @@ pub const shader_part = density_part ++
     \\    float along = shift < 0.0 ? 0.5 : shift;
     \\    for (int v = 0; v < 8; v = v + 1) {
     \\        if (float(v) < FOG_VOLUME_COUNT.x) {
-    \\            int b = v * 6;
+    \\            int b = v * 7;
     \\            vec4 r0 = FOG_VOLUMES[b];
     \\            vec4 r1 = FOG_VOLUMES[b + 1];
     \\            vec4 r2 = FOG_VOLUMES[b + 2];
     \\            vec4 tint = FOG_VOLUMES[b + 3];
     \\            vec4 knobs = FOG_VOLUMES[b + 4];
     \\            vec4 drift = FOG_VOLUMES[b + 5];
+    \\            vec3 albedo = FOG_VOLUMES[b + 6].rgb;
     \\            vec3 a = vec3(dot(r0.xyz, eye) + r0.w, dot(r1.xyz, eye) + r1.w, dot(r2.xyz, eye) + r2.w);
     \\            vec3 e = vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
     \\            vec3 d = e - a;
@@ -279,7 +295,7 @@ pub const shader_part = density_part ++
     \\                        float kept = exp(-thick * tint.w * seg);
     \\                        vec3 shine = tint.rgb;
     \\                        if (scatter > 0.0 && thick > 0.0) {
-    \\                            shine = shine + fogSunlight(at, dir, reach) * scatter;
+    \\                            shine = shine + fogSunlight(at, dir, reach) * (albedo * scatter);
     \\                        }
     \\                        given = given + shine * (through * (1.0 - kept));
     \\                        through = through * kept;
@@ -307,7 +323,7 @@ const Kept = struct {
 /// The block for what `view` sees through `frustum`: the visible volumes
 /// in `world` - the world a `World3D` makes, or the main one for none -
 /// nearest the camera first, at most `most`. `seconds` drifts their noise.
-pub fn gather(app: *App, view: View3D, frustum: math.Frustum, seconds: f32, worlds: worlds3d.Filter) !Block {
+pub fn gather(app: *App, view: View3D, frustum: math.Frustum, seconds: f32, worlds: worlds3d.Filter, ambient: [3]f32) !Block {
     var kept: [64]Kept = undefined;
     var count: usize = 0;
     var it = try ecs.Query(.{ Transform3D, FogVolume }).over(&app.world);
@@ -322,7 +338,7 @@ pub fn gather(app: *App, view: View3D, frustum: math.Frustum, seconds: f32, worl
             const model = placed.matrix().mul(.fromScale(half));
             const bounds = (math.Aabb{ .min = .splat(-1), .max = .splat(1) }).transformed(model);
             if (frustum.testAabb(bounds) == .outside) continue;
-            const volume = rowsOf(fog, model, seconds) orelse continue;
+            const volume = rowsOf(fog, model, seconds, ambient) orelse continue;
             const distance = bounds.center().sub(view.position).len();
             if (count < kept.len) {
                 kept[count] = .{ .rows = volume, .distance = distance };
@@ -339,20 +355,26 @@ pub fn gather(app: *App, view: View3D, frustum: math.Frustum, seconds: f32, worl
 }
 
 /// One volume's rows of the block: its world to its own space, made
-/// from `model`, its box's; null where that cannot be undone.
-pub fn rowsOf(fog: FogVolume, model: math.Mat4, seconds: f32) ?[rows][4]f32 {
+/// from `model`, its box's; null where that cannot be undone. `ambient` is
+/// the light from everywhere, in linear colour: what the fog gives back of
+/// it is worked out here, once a frame.
+pub fn rowsOf(fog: FogVolume, model: math.Mat4, seconds: f32, ambient: [3]f32) ?[rows][4]f32 {
     const inverse = model.inverse() orelse return null;
-    const color = linear(fog.color);
+    const albedo = linear(fog.color);
+    const emission = linear(fog.emission);
     const scale = if (fog.noise_scale > 0) 1 / fog.noise_scale else 0;
     const strength = if (scale > 0) std.math.clamp(fog.noise_strength, 0, 1) else 0;
     const drift = fog.wind.scale(-seconds * scale);
+    var own: [3]f32 = undefined;
+    for (&own, albedo, emission, ambient) |*o, a, e, around| o.* = a * around + e;
     return .{
         inverse.row(0).array(),
         inverse.row(1).array(),
         inverse.row(2).array(),
-        .{ color[0], color[1], color[2], @max(fog.density, 0) },
+        .{ own[0], own[1], own[2], @max(fog.density, 0) },
         .{ std.math.clamp(fog.edge_fade, 0, 1), scale, strength, if (fog.shape == .ellipsoid) 1 else 0 },
         .{ drift.x, drift.y, drift.z, @max(fog.scattering, 0) },
+        .{ albedo[0], albedo[1], albedo[2], 0 },
     };
 }
 
@@ -370,7 +392,7 @@ test "a volume's rows take the world into its box, from minus one to one" {
     placed.scale = .init(2, 1, 1);
     const fog: FogVolume = .{ .size = .init(4, 2, 6), .noise_scale = 2, .noise_strength = 0.5, .wind = .init(1, 0, 0) };
     const model = placed.matrix().mul(.fromScale(fog.size.scale(0.5)));
-    const volume = rowsOf(fog, model, 3).?;
+    const volume = rowsOf(fog, model, 3, @splat(0.2)).?;
     const corner: math.Vec3 = .init(14, 1, 3);
     for (volume[0..3], [_]f32{ 1, 1, 1 }) |row, want| {
         try testing.expectApproxEqAbs(want, row[0] * corner.x + row[1] * corner.y + row[2] * corner.z + row[3], 1e-5);
@@ -379,8 +401,24 @@ test "a volume's rows take the world into its box, from minus one to one" {
     try testing.expectApproxEqAbs(@as(f32, -1.5), volume[5][0], 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 0.5), volume[4][1], 1e-5);
     try testing.expectApproxEqAbs(@as(f32, 0.5), volume[4][2], 1e-5);
-    try testing.expectEqual(@as(f32, 0), volume[5][3]);
+    try testing.expectEqual(@as(f32, 1), volume[5][3]);
     var lit = fog;
     lit.scattering = 0.6;
-    try testing.expectEqual(@as(f32, 0.6), rowsOf(lit, model, 3).?[5][3]);
+    try testing.expectEqual(@as(f32, 0.6), rowsOf(lit, model, 3, @splat(0.2)).?[5][3]);
+}
+
+test "fog gives back the light that reaches it in its colour, and gives off only its emission" {
+    const model: math.Mat4 = .identity;
+    // Black smoke, lit or not, throws nothing back: it only hides.
+    const smoke: FogVolume = .{ .color = .black, .scattering = 0.7 };
+    const dark = rowsOf(smoke, model, 0, @splat(1)).?;
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, dark[3][0..3].*);
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, dark[6][0..3].*);
+    // White mist in no light is as dark as the room; in some, it takes it.
+    const mist: FogVolume = .{ .color = .white };
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, rowsOf(mist, model, 0, @splat(0)).?[3][0..3].*);
+    try testing.expectApproxEqAbs(@as(f32, 0.3), rowsOf(mist, model, 0, @splat(0.3)).?[3][0], 1e-6);
+    // A glowing gas gives off its emission whatever reaches it.
+    const glow: FogVolume = .{ .color = .black, .emission = .white };
+    try testing.expectApproxEqAbs(@as(f32, 1), rowsOf(glow, model, 0, @splat(0)).?[3][1], 1e-6);
 }

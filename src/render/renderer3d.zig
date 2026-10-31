@@ -138,6 +138,19 @@ pub const preview_light: struct { toward: math.Vec3, color: Color } = .{
 };
 
 /// A picture's colour, as light adds up.
+/// The frame's light from everywhere, in linear colour: a sky's where it
+/// sheds some, else the environment's ambient light, else the editor's
+/// grey. What a surface takes where nothing else lights it, and what a
+/// fog volume gives back in its colour.
+fn ambientOf(environment: ?Environment, lit: ?sky.Lit) [3]f32 {
+    if (lit) |held| if (held.sky.ambient_energy > 0) return sky.ambientOf(held);
+    if (environment) |held| {
+        const around = linear(held.ambient_color);
+        return .{ around[0] * held.ambient_energy, around[1] * held.ambient_energy, around[2] * held.ambient_energy };
+    }
+    return .{ ambient.r, ambient.g, ambient.b };
+}
+
 fn linear(c: Color) [4]f32 {
     return .{ toLinear(c.r), toLinear(c.g), toLinear(c.b), c.a };
 }
@@ -1315,7 +1328,7 @@ pub const Renderer3D = struct {
         // Down to a tile of four pixels: a decal of a few is a soft dot.
         const smallest: f32 = if (self.atlasMips()) 6 else 0;
         try device.updateBuffer(self.decal_block, 0, std.mem.asBytes(&decals.blockOf(self.decals_kept.items, cookie_size * cookie_across, smallest)));
-        const fog = try fog_volumes.gather(app, view, frustum, @floatCast(app.interface.seconds), self.worlds);
+        const fog = try fog_volumes.gather(app, view, frustum, @floatCast(app.interface.seconds), self.worlds, ambientOf(environment, lit));
         self.fog_volumes_kept = @intFromFloat(fog.count[0]);
         try device.updateBuffer(self.fog, 0, std.mem.asBytes(&fog));
         // The fog volumes in froxels: for a camera that sees in perspective,
@@ -1857,9 +1870,9 @@ pub const Renderer3D = struct {
             frame.sun_directions[0] = .{ toward.x, toward.y, toward.z, 0 };
             frame.sun_colors[0] = linear(preview_light.color);
         }
+        const around = ambientOf(environment, lit);
+        frame.ambient = .{ around[0], around[1], around[2], 1 };
         if (environment) |held| {
-            const around = linear(held.ambient_color);
-            frame.ambient = .{ around[0] * held.ambient_energy, around[1] * held.ambient_energy, around[2] * held.ambient_energy, 1 };
             if (held.fog) {
                 const fog = linear(held.fog_color);
                 frame.fog_color = .{ fog[0], fog[1], fog[2], @max(held.fog_density, 0) };
@@ -1872,10 +1885,6 @@ pub const Renderer3D = struct {
             const clouds = sky.cloudsOf(held.sky, app.interface.seconds);
             frame.clouds = clouds.clouds;
             frame.cloud_shape = clouds.shape;
-            if (held.sky.ambient_energy > 0) {
-                const from_sky = sky.ambientOf(held);
-                frame.ambient = .{ from_sky[0], from_sky[1], from_sky[2], 1 };
-            }
         }
         frame.debug_view = self.debug.view.inShader();
         frame.indirect = if (self.debug.has(.indirect_light)) 1 else 0;
