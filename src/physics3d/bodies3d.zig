@@ -457,7 +457,6 @@ fn syncColliders(self: *Bodies3D, app: *App) !void {
         for (chunk.entities, chunk.slice(Transform3D), chunk.slice(Collider3D)) |e, place, collider| {
             const owner = if (own_body or hierarchy.parentOf(&app.world, e).isNone()) e else ownerOf(&app.world, e) orelse continue;
             if (!own_body and owner.eql(e)) try self.syncStatic(app, e, place);
-            if (collider.disabled) continue;
 
             const body_link = &self.bodies.items[owner.index];
             if (!body_link.entity.eql(owner) or self.body_seen.items[owner.index] != self.mark) continue;
@@ -769,8 +768,8 @@ fn syncJoints(self: *Bodies3D, app: *App) !void {
                 link.* = .{ .entity = e };
             }
             link.seen = self.mark;
-            const b = if (held.disabled) null else self.idOf(e);
-            const a = if (held.disabled) null else if (held.connected.isNone()) try self.anchorBody(app) else self.idOf(held.connected);
+            const b = self.idOf(e);
+            const a = if (held.connected.isNone()) try self.anchorBody(app) else self.idOf(held.connected);
             const wanted = b != null and a != null and !a.?.eql(b.?);
             if (wanted and app.physics3d.joint(link.joint) != null and link.a.eql(a.?) and link.b.eql(b.?) and std.meta.eql(link.held, held)) continue;
             app.physics3d.destroyJoint(link.joint);

@@ -38,6 +38,9 @@ pub const ComponentError = error{
     NoSuchComponent,
     /// The entity has been despawned, or never was.
     NoSuchEntity,
+    /// The component is one that is never switched off: see
+    /// `attr.AlwaysOn`.
+    AlwaysOn,
 } || World.Error;
 
 /// What scenes can hold, and what each component is called in one.
@@ -65,6 +68,9 @@ pub const Registry = struct {
         /// Whether an entity that has it is left out of every scene: its
         /// type says `attr.Unsaved`.
         unsaved: bool,
+        /// Whether it can be switched off: its type does not say
+        /// `attr.AlwaysOn`.
+        switchable: bool,
         idIn: *const fn (world: *World) World.Error!ComponentId,
         findIdIn: *const fn (world: *const World) ?ComponentId,
         /// Put one holding its defaults on an entity, or overwrite the one
@@ -93,9 +99,14 @@ pub const Registry = struct {
                     return world.remove(entity, T);
                 }
                 fn write(saving: *Saving, w: *json.Writer, cell: *const anyopaque) json.Writer.Error!void {
+                    const world = &saving.app.world;
+                    if (world.isAlive(saving.entity)) saving.component_on = !world.isDisabled(saving.entity, T);
+                    defer saving.component_on = null;
                     return writeComponent(saving, w, T, @ptrCast(@alignCast(cell)));
                 }
                 fn read(loading: *Loading, cell: *anyopaque) anyerror!void {
+                    loading.component = loading.app.world.findId(T);
+                    defer loading.component = null;
                     return readComponent(loading, T, @ptrCast(@alignCast(cell)));
                 }
             };
@@ -104,7 +115,8 @@ pub const Registry = struct {
                 .key = ecs.component.keyOf(T),
                 .type = reflect.typeOf(T),
                 .signals = signals.declsOf(T),
-                .unsaved = comptime unsavedType(T),
+                .unsaved = comptime saysType(T, attr.Unsaved),
+                .switchable = comptime !saysType(T, attr.AlwaysOn),
                 .idIn = Shim.idIn,
                 .findIdIn = Shim.findIdIn,
                 .addTo = Shim.addTo,
@@ -115,12 +127,27 @@ pub const Registry = struct {
         }
 
         /// The component this stands for on `entity`, as a value whose type
-        /// is known only at run time: read and written in place. Null when
-        /// the entity has none.
+        /// is known only at run time: read and written in place, switched
+        /// on or off. Null when the entity has none.
         pub fn valueOn(self: *const Entry, world: *World, entity: Entity) ?reflect.Value {
             const id = self.findIdIn(world) orelse return null;
-            const cell = world.cellOf(entity, id) orelse return null;
+            const cell = world.cellOfEvenDisabled(entity, id) orelse return null;
             return .init(self.type, cell);
+        }
+
+        /// Whether the entity's is switched on; null when it has none.
+        pub fn enabledOn(self: *const Entry, world: *const World, entity: Entity) ?bool {
+            const id = self.findIdIn(world) orelse return null;
+            if (world.isDisabledOn(entity, id)) return false;
+            return if (world.hasId(entity, id)) true else null;
+        }
+
+        /// Switch the entity's on or off: see `scene/switching.zig`.
+        pub fn setEnabledOn(self: *const Entry, world: *World, entity: Entity, on: bool) ComponentError!void {
+            if (!world.isAlive(entity)) return error.NoSuchEntity;
+            if (!self.switchable and !on) return error.AlwaysOn;
+            const id = try self.idIn(world);
+            try world.setEnabledId(entity, id, on);
         }
     };
 
@@ -430,10 +457,10 @@ pub fn nameOf(comptime T: type) []const u8 {
 }
 
 /// Whether `T` says `attr.Unsaved` of itself.
-fn unsavedType(comptime T: type) bool {
+fn saysType(comptime T: type, comptime Attribute: type) bool {
     if (!@hasDecl(T, "reflect_attributes")) return false;
     inline for (T.reflect_attributes) |attribute| {
-        if (@TypeOf(attribute) == attr.Unsaved) return true;
+        if (@TypeOf(attribute) == Attribute) return true;
     }
     return false;
 }

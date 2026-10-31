@@ -178,9 +178,8 @@ fn fromNav(p: navmesh.Vec3) Vec3 {
     return .init(p[0], p[1], p[2]);
 }
 
-/// A region's mesh and where it is, if it is on and has one.
+/// A region's mesh and where it is, if it has one.
 fn regionPart(app: *App, e: Entity, region: NavigationRegion3D) ?struct { mesh: *const NavMesh, to_world: Mat4, to_local: Mat4 } {
-    if (!region.enabled) return null;
     const mesh = app.navmeshes.get(region.navigation_mesh) orelse return null;
     if (mesh.polygons.len == 0) return null;
     const placed = app.worldTransform3D(e) orelse components.Transform3D{};
@@ -206,7 +205,6 @@ pub fn mapOf(self: *Navigation, app: *App) Allocator.Error!?*const Map {
     var links = ecs.Query(.{ components.Transform3D, NavigationLink3D }).over(&app.world) catch return null;
     while (links.next()) |chunk| {
         for (chunk.entities, chunk.slice(NavigationLink3D)) |e, link| {
-            if (!link.enabled) continue;
             const placed = app.worldTransform3D(e) orelse continue;
             hash.update(std.mem.asBytes(&e));
             hash.update(std.mem.asBytes(&link));
@@ -233,7 +231,6 @@ pub fn mapOf(self: *Navigation, app: *App) Allocator.Error!?*const Map {
     links = ecs.Query(.{ components.Transform3D, NavigationLink3D }).over(&app.world) catch return null;
     while (links.next()) |chunk| {
         for (chunk.entities, chunk.slice(NavigationLink3D)) |e, link| {
-            if (!link.enabled) continue;
             const placed = (app.worldTransform3D(e) orelse continue).matrix();
             try self.jumps.append(app.gpa, .{
                 .start = toNav(placed.mulPoint(link.start_position)),

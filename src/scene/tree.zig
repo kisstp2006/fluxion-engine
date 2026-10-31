@@ -33,7 +33,7 @@ pub fn despawnOrphans(app: *App) !void {
     defer orphans.deinit(app.gpa);
     while (true) {
         orphans.clearRetainingCapacity();
-        var it = try ecs.Query(.{components.Parent}).over(&app.world);
+        var it = try ecs.Query(.{components.Parent}).overAll(&app.world);
         while (it.next()) |chunk| {
             for (chunk.slice(components.Parent), chunk.entities) |held, entity| {
                 if (held.entity.isNone() or app.world.isAlive(held.entity)) continue;
@@ -276,6 +276,8 @@ pub fn setParent(app: *App, entity: Entity, parent: Entity, keep_global: bool) P
     }
     if (was) |placed| try hierarchy.setWorldTransform(world, entity, placed);
     if (was3d) |placed| try hierarchy.setWorldTransform3D(world, entity, placed);
+    // On or off with its new ancestors.
+    try @import("switching.zig").settle(app);
 }
 
 /// Despawn an entity and everything that hangs from it, now rather than at

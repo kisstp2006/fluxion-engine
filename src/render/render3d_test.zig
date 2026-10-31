@@ -802,7 +802,7 @@ test "a World3D is a world of its own: seen by a camera in it, lit by its own li
     // An editor sees them all; turned off, the arcade is the main world's.
     try app.drawWorld3D(texture, through, .{});
     try testing.expectEqual(@as(u32, 3), app.renderer3d.drawn);
-    app.world.get(arcade, World3D).?.enabled = false;
+    try app.world.setEnabled(arcade, World3D, false);
     _ = try app.step();
     try testing.expectEqual(@as(u32, 3), app.renderer3d.drawn);
 }

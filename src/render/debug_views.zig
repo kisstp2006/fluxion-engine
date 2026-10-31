@@ -158,7 +158,6 @@ pub fn drawRayCasts3D(app: *App, pen: debugdraw.Pen) void {
     var it = ecs.Query(.{ components.Transform3D, components.RayCast3D }).over(&app.world) catch return;
     while (it.next()) |chunk| {
         for (chunk.slice(components.RayCast3D), chunk.entities) |ray, e| {
-            if (!ray.enabled) continue;
             const from = hierarchy.globalPosition3D(&app.world, e) orelse continue;
             if (ray.colliding) {
                 pen.line(from, ray.point, .red);

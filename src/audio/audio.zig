@@ -784,7 +784,9 @@ pub const Audio = struct {
         while (at > 0) {
             at -= 1;
             const e = self.voices.keys()[at];
-            if (app.world.isAlive(e) and app.world.getConst(e, AudioPlayer) != null) continue;
+            // Switched off, its sound stops, and goes on from where it was
+            // when it is switched on again.
+            if (app.world.isActive(e) and app.world.getConst(e, AudioPlayer) != null) continue;
             self.device.stop(self.voices.values()[at].voice);
             self.voices.swapRemoveAt(at);
         }

@@ -36,8 +36,8 @@ pub fn viewFor(app: *App, seen: View3D) ?View3D {
     if (seen.every_world or !seen.world.isNone()) return null;
     var it = ecs.Query(.{ SkyBox3D, World3D }).over(&app.world) catch return null;
     while (it.next()) |chunk| {
-        for (chunk.slice(SkyBox3D), chunk.slice(World3D), chunk.entities) |sky, world, entity| {
-            if (!world.enabled or !(sky.scale > 0)) continue;
+        for (chunk.slice(SkyBox3D), chunk.entities) |sky, entity| {
+            if (!(sky.scale > 0)) continue;
             if (!app.inherited.of(app.gpa, &app.world, entity).visible) continue;
             const placed = hierarchy.worldTransform3D(&app.world, entity) orelse continue;
             return through(sky, placed, seen, entity);
@@ -87,6 +87,6 @@ test "only a frame through the main world's camera has the skybox behind it" {
     try testing.expect(viewFor(app, .{}) != null);
     try testing.expect(viewFor(app, .{}).?.world.eql(sky));
     try testing.expect(viewFor(app, .{ .every_world = true }) == null);
-    app.world.get(sky, World3D).?.enabled = false;
+    try app.world.setEnabled(sky, World3D, false);
     try testing.expect(viewFor(app, .{}) == null);
 }

@@ -984,9 +984,6 @@ pub const Label3D = extern struct {
 /// not see it. Its physics, its sounds and its scripts are the game's, as
 /// any entity's are.
 pub const World3D = extern struct {
-    /// Whether it is a world of its own; off, what is under it is in the
-    /// world round it.
-    enabled: bool = true,
 
     pub const reflect_name = "World3D";
 };

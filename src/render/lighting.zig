@@ -294,7 +294,7 @@ pub const Lighting = struct {
         var points = try ecs.Query(.{ Transform2D, lights.PointLight2D }).over(world);
         while (points.next()) |chunk| {
             for (chunk.slice(Transform2D), chunk.slice(lights.PointLight2D), chunk.entities) |local, held, entity| {
-                if (!held.enabled or !(held.radius > 0) or !(held.energy * held.color.a > 0)) continue;
+                if (!(held.radius > 0) or !(held.energy * held.color.a > 0)) continue;
                 if (!shows(inherited.of(gpa, world, entity), view)) continue;
                 const placed = hierarchy.resolve(world, snapshots, entity, local, alpha) orelse continue;
                 const width = 2 * held.radius * placed.scale_x;
@@ -321,7 +321,7 @@ pub const Lighting = struct {
         var ways = try ecs.Query(.{lights.DirectionalLight2D}).over(world);
         while (ways.next()) |chunk| {
             for (chunk.slice(lights.DirectionalLight2D), chunk.entities) |held, entity| {
-                if (!held.enabled or !(held.energy * held.color.a > 0)) continue;
+                if (!(held.energy * held.color.a > 0)) continue;
                 if (!shows(inherited.of(gpa, world, entity), view)) continue;
                 // Along its entity's `+y`: down the screen, unturned.
                 const turn: f32 = if (world.get(entity, Transform2D)) |local|
@@ -362,7 +362,7 @@ pub const Lighting = struct {
         var own = try ecs.Query(.{ Transform2D, lights.LightOccluder2D }).over(world);
         while (own.next()) |chunk| {
             for (chunk.slice(Transform2D), chunk.slice(lights.LightOccluder2D), chunk.entities) |local, held, entity| {
-                if (!held.enabled or !inherited.of(gpa, world, entity).visible) continue;
+                if (!inherited.of(gpa, world, entity).visible) continue;
                 const placed = hierarchy.resolve(world, snapshots, entity, local, alpha) orelse continue;
                 const box: lights.SpriteBox = if (world.get(entity, components.Sprite)) |drawn|
                     sprite.spriteBox(drawn.*, assets.get(drawn.texture) orelse assets.get(assets.white) orelse continue)

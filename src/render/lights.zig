@@ -51,8 +51,6 @@ const Transform2D = components.Transform2D;
 pub const Blend = enum(u8) { add, subtract };
 
 pub const PointLight2D = extern struct {
-    /// Whether it shines.
-    enabled: bool = true,
     /// The colour of its light.
     color: Color = .white,
     /// How strong it is: one adds its colour where it is brightest.
@@ -86,8 +84,6 @@ pub const PointLight2D = extern struct {
 };
 
 pub const DirectionalLight2D = extern struct {
-    /// Whether it shines.
-    enabled: bool = true,
     /// The colour of its light.
     color: Color = .white,
     /// How bright: one for its colour as it is.
@@ -125,8 +121,6 @@ pub const AmbientLight2D = extern struct {
 /// A shape a light with `shadows` does not get past: sized as a
 /// `Collider2D` is.
 pub const LightOccluder2D = extern struct {
-    /// Whether it casts a shadow.
-    enabled: bool = true,
     /// A rectangle, a circle, or a capsule standing along y, as a collider's.
     shape: Shape = .rectangle,
     /// Half a rectangle's width and height, before the transform's scale.

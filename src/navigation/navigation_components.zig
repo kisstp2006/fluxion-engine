@@ -33,8 +33,6 @@ const NavMeshHandle = @import("navmeshes.zig").NavMeshHandle;
 pub const NavigationRegion3D = extern struct {
     /// What was baked: a `.navmesh`.
     navigation_mesh: NavMeshHandle = .none,
-    /// Off, agents do not walk on it.
-    enabled: bool = true,
     /// What is baked from.
     source: Source = .meshes_and_colliders,
     scope: Scope = .children,
@@ -73,7 +71,6 @@ pub const NavigationRegion3D = extern struct {
     pub const reflect_name = "NavigationRegion3D";
     pub const reflect_fields = .{
         .navigation_mesh = .{attr.Doc{ .text = "What was baked: a .navmesh" }},
-        .enabled = .{attr.Doc{ .text = "Off, agents do not walk on it" }},
         .source = .{ attr.Group{ .name = "Baking" }, attr.Doc{ .text = "Meshes, colliders or both: what the floor and walls are made from" } },
         .scope = .{attr.Doc{ .text = "What hangs from the region, or the whole scene" }},
         .cell_size = .{ attr.Unit{ .text = "m" }, attr.Range{ .min = 0.05, .max = 2 }, attr.Doc{ .text = "A cell's side on the ground: smaller is truer and slower" } },
@@ -190,8 +187,6 @@ pub const NavigationAgent3D = extern struct {
 /// navigation mesh, within `search_radius`; an agent's way may go along it,
 /// and the agent hears `link_reached` at its start, to make the jump.
 pub const NavigationLink3D = extern struct {
-    /// Whether agents' ways may go along it.
-    enabled: bool = true,
     /// Both ways, or only from the start to the end - a drop.
     bidirectional: bool = true,
     /// Its two ends, in the entity's own space.

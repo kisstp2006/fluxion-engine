@@ -152,6 +152,7 @@ pub const Transform2D = extern struct {
     pub const max_depth: u8 = 16;
 
     pub const reflect_name = "Transform2D";
+    pub const reflect_attributes = .{attr.AlwaysOn{}};
     pub const reflect_fields = .{
         .rotation = .{ attr.Angle{}, attr.Doc{ .text = "Clockwise on screen" } },
     };

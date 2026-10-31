@@ -22,19 +22,15 @@ pub fn worldOf(app: *App, entity: Entity) Entity {
     var at = entity;
     var depth: usize = 0;
     while (!at.isNone() and depth < 1024) : (depth += 1) {
-        if (app.world.getConst(at, World3D)) |held| if (held.enabled) return at;
+        if (app.world.has(at, World3D)) return at;
         at = app.parentOf(at);
     }
     return .none;
 }
 
-/// Whether any `World3D` is enabled.
+/// Whether any `World3D` is on.
 pub fn anyWorld(app: *App) bool {
-    var it = ecs.Query(.{World3D}).over(&app.world) catch return false;
-    while (it.next()) |chunk| {
-        for (chunk.slice(World3D)) |held| if (held.enabled) return true;
-    }
-    return false;
+    return (ecs.Query(.{World3D}).count(&app.world) catch return false) > 0;
 }
 
 /// What one draw sees.
@@ -77,7 +73,7 @@ test "an entity is in the world of the nearest enabled World3D above it, or the 
     try testing.expect(!main.admits(app, ball));
     try testing.expect((Filter.of(app, .{ .every_world = true })).admits(app, ball));
 
-    app.world.get(arcade, World3D).?.enabled = false;
+    try app.world.setEnabled(arcade, World3D, false);
     try testing.expect(worldOf(app, ball).isNone());
     try testing.expect(!anyWorld(app));
 }

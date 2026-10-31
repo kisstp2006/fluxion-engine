@@ -34,7 +34,6 @@ fn cast(app: *App, entity: Entity, ray: *RayCast2D) void {
     ray.colliding = false;
     ray.collider = .none;
     ray.shape = .none;
-    if (!ray.enabled) return;
     const from = app.globalPosition(entity) orelse return;
     const to = app.toGlobal(entity, ray.target) orelse return;
     // The body it is on: its own, or the nearest one above it.

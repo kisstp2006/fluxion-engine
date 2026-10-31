@@ -464,7 +464,7 @@ test "a joint holds a body to another, and to the world with none named; taken a
     try testing.expect(hung.sub(.init(0, 4.25, 0)).len() < 1.02);
     try testing.expect(hung.y > 3);
     // Disabled, the chain lets the lamp go.
-    app.world.get(lamp, components.Joint3D).?.disabled = true;
+    try app.world.setEnabled(lamp, components.Joint3D, false);
     try frames(app, 60);
     try testing.expectEqual(@as(usize, 1), app.physics3d.jointCount());
     try testing.expect(app.world.get(lamp, Transform3D).?.position.y < 0);

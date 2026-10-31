@@ -390,22 +390,21 @@ test "two colliders touch when either one's mask has the other's layer" {
 test "a disabled collider is not there until it is turned back on" {
     const app = try headless(1.0 / 60.0);
     defer app.destroy();
-    var trapdoor = Collider2D.rectangle(200, 10);
-    trapdoor.disabled = true;
-    const floor = try app.world.spawnWith(.{ Transform2D.at(0, 100), trapdoor });
+    const floor = try app.world.spawnWith(.{ Transform2D.at(0, 100), Collider2D.rectangle(200, 10) });
+    try app.world.setEnabled(floor, Collider2D, false);
     const early = try app.world.spawnWith(.{ Transform2D.at(-50, 0), RigidBody2D{}, Collider2D.rectangle(10, 10) });
     try frames(app, 60);
     try testing.expect(app.world.get(early, Transform2D).?.y > 300);
     // The crate's shape and none of the floor's.
     try testing.expectEqual(@as(usize, 1), app.physics.shapeCount());
 
-    app.world.get(floor, Collider2D).?.disabled = false;
+    try app.world.setEnabled(floor, Collider2D, true);
     const late = try app.world.spawnWith(.{ Transform2D.at(50, 0), RigidBody2D{}, Collider2D.rectangle(10, 10) });
     try frames(app, 120);
     try testing.expectApproxEqAbs(@as(f32, 80), app.world.get(late, Transform2D).?.y, 1);
 
     // And off again, what stands on it falls.
-    app.world.get(floor, Collider2D).?.disabled = true;
+    try app.world.setEnabled(floor, Collider2D, false);
     try frames(app, 60);
     try testing.expect(app.world.get(late, Transform2D).?.y > 300);
 }

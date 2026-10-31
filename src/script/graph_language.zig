@@ -267,6 +267,11 @@ test "the nodes an editor offers come from what the engine gives scripts, and a 
     const found = try script.flux.service.catalog(testing.allocator, arena, app.scriptSetup());
     const nodes = try fluxion_graph.catalog.build(arena, found, null, .{ .components = components.items });
     try testing.expect(nodes.find("call:global:app.find") != null);
+    // What is switched on and off, a graph's to switch as a script's is.
+    try testing.expect(nodes.find("set:component:PointLight3D.enabled") != null);
+    try testing.expect(nodes.find("get:component:PointLight3D.enabled") != null);
+    try testing.expect(nodes.find("set:entity:Entity.enabled") != null);
+    try testing.expect(nodes.find("call:entity:Entity.isActive") != null);
     const update = nodes.find("event:update").?;
     try testing.expectEqualStrings("float", update.event.?[0].type);
 

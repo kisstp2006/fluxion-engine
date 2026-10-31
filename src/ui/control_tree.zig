@@ -225,7 +225,7 @@ pub const ControlTree = struct {
         self.customs.clearRetainingCapacity();
         for (app.world.archetypeSlice()) |*archetype| {
             for (archetype.entities.items) |entity| {
-                if (!app.world.has(entity, Control)) continue;
+                if (!app.world.has(entity, Control) or !app.world.isActive(entity)) continue;
                 if (app.world.get(entity, CanvasLayer)) |layer| {
                     if (layer.visible) try self.root(context, entity, .screen, 0, 0, layer.layer);
                 } else if (app.world.get(entity, Viewport)) |viewport| {
@@ -299,7 +299,7 @@ pub const ControlTree = struct {
             return;
         }
         for (children_of) |entity| {
-            const control = app.world.get(entity, Control) orelse continue;
+            const control = app.world.getActive(entity, Control) orelse continue;
             if (!control.visible) continue;
             try self.node(context, entity, control.*, depth);
         }
@@ -580,7 +580,7 @@ pub const ControlTree = struct {
         const own = context.at(parent);
         layout.open(.{ .width = .grow, .height = .fit, .gap = tab_container.separation });
         for (children_of, 0..) |child, index| {
-            if (!app.world.has(child, Control)) continue;
+            if (!app.world.has(child, Control) or !app.world.isActive(child)) continue;
             var id: [64]u8 = undefined;
             const name = std.mem.print(&id, "tab-{d}-{d}", .{ child.index, child.generation }) catch "tab";
             const state: State = if (!own.interactive)

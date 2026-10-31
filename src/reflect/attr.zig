@@ -54,6 +54,11 @@ pub const Setter = reflect.attr.Setter;
 /// instance's difference from its scene either.
 pub const Unsaved = struct {};
 
+/// A component that is never switched off: what the rest of its entity
+/// stands on - where it is - on while its entity is. Every other component
+/// can be: see `scene/switching.zig`.
+pub const AlwaysOn = struct {};
+
 /// An angle, kept in radians and shown in degrees. With a `Unit`, the unit
 /// comes after the degrees: an angle a second.
 pub const Angle = struct {};
@@ -204,6 +209,10 @@ pub const Text = struct {
 /// Stop the build at a placement of `T`'s naming fields `T` does not have,
 /// or of other types.
 pub fn check(comptime T: type) void {
+    // Whether it is on is every component's own switch: one of its own
+    // would be a second, saying something else.
+    if (@hasField(T, "enabled")) @compileError("fluxion-engine: " ++ @typeName(T) ++
+        " has a field called enabled, and every component is switched on and off as one: see scene/switching.zig");
     if (!@hasDecl(T, "reflect_attributes")) return;
     inline for (T.reflect_attributes) |attribute| {
         if (@TypeOf(attribute) == Placement) {

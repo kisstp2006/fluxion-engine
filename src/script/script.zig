@@ -309,9 +309,6 @@ pub const Script = extern struct {
     /// after the file: `Door` in `door.flux`, `BigDoor` in `big_door.flux`,
     /// or one called exactly what the file is.
     struct_name: [48]u8 = @splat(0),
-    /// When off, no instance is made, and an existing one is let go of, with
-    /// `exit`.
-    enabled: bool = true,
     /// Which builds of the game run it: every one, a dedicated server's
     /// alone, or the players' alone. Where it is not run, it is as if it
     /// were off. See `App.isServerBuild`.
@@ -331,13 +328,11 @@ pub const Script = extern struct {
     pub const reflect_fields = .{
         .source = .{attr.Doc{ .text = "The script file" }},
         .struct_name = .{attr.Doc{ .text = "Which struct of the file; empty for the one named after the file" }},
-        .enabled = .{attr.Doc{ .text = "Off, the script is let go of, with exit" }},
         .runs_on = .{attr.Doc{ .text = "Which builds run it: every one, a dedicated server's alone, or the players' alone" }},
     };
 
-    /// Whether it runs in this build: on, and meant for it.
+    /// Whether it runs in this build: meant for it.
     pub fn runsIn(self: *const Script, server_build: bool) bool {
-        if (!self.enabled) return false;
         return switch (self.runs_on) {
             .everywhere => true,
             .server_build => server_build,
@@ -484,7 +479,7 @@ pub const Lifecycle = enum {
             .ready => .{ .name = "ready", .doc = "Once, when its entity is in the world with the script made: before anything else of it." },
             .fixed => .{ .name = "fixed", .params = &dt, .doc = "Every fixed step, `dt` seconds of the physics' own clock, before the game's `.fixed` systems: what moves a body." },
             .update => .{ .name = "update", .params = &dt, .doc = "Every frame, `dt` seconds after the last, before the game's `.update` systems." },
-            .exit => .{ .name = "exit", .doc = "When its entity dies, its `Script` is taken off or turned off, or the world is cleared: at the end of that frame." },
+            .exit => .{ .name = "exit", .doc = "When its entity dies or is switched off, its `Script` is taken off or switched off, or the world is cleared: at the end of that frame." },
             .input => .{ .name = "input", .params = &event, .doc = "Each thing the player did this frame, in order. `app.setInputAsHandled()` keeps it from the scripts after, and from `unhandled_input`." },
             .unhandled_input => .{ .name = "unhandled_input", .params = &event, .doc = "What no script's `input` took, and the interface did not have." },
             .draw => .{ .name = "draw", .doc = "Its entity's drawing, drawn again: the first frame, and at the end of one that called `self.entity.queueRedraw()`. What it draws - `self.entity.drawLine(...)` and the rest - stays until then." },
@@ -1266,6 +1261,8 @@ pub const Scripts = struct {
     }
 
     fn wanted(self: *Scripts, entity: Entity, inst: *const Instance) bool {
+        // Switched off, it is let go of, with `exit`, as one taken off is.
+        if (!self.app.world.isActive(entity)) return false;
         const script = self.app.world.getConst(entity, Script) orelse return false;
         return script.runsIn(self.app.server_build) and script.source.eql(inst.file) and std.mem.eql(u8, &script.struct_name, &inst.struct_name);
     }
@@ -1496,8 +1493,10 @@ pub const Scripts = struct {
         const method = self.vm.methodNamed(class, name) orelse return error.NoSuchMethod;
         if (args.len >= max_args) return error.WrongArguments;
         if (!self.instances.contains(entity)) {
+            // Nothing is made on an entity switched off, or of a script
+            // switched off: neither runs.
+            if (!self.app.world.isActive(entity)) return error.NoSuchMethod;
             const script = (self.app.world.getConst(entity, Script) orelse return error.NoSuchMethod).*;
-            if (!script.enabled) return error.NoSuchMethod;
             try self.make(entity, script);
             self.readyTheNew();
         }

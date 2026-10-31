@@ -141,7 +141,7 @@ fn gatherColliders(app: *App, region: Entity, scope: NavigationRegion3D.Scope, t
     var it = try ecs.Query(.{ components.Transform3D, components.Collider3D }).over(&app.world);
     while (it.next()) |chunk| {
         for (chunk.entities, chunk.slice(components.Collider3D)) |e, collider| {
-            if (collider.disabled or collider.sensor) continue;
+            if (collider.sensor) continue;
             if (!inScope(app, e, region, scope) or moves(app, e)) continue;
             const id = app.bodies3d.shapeOfEntity(e) orelse continue;
             const shape = app.physics3d.shape(id) orelse continue;

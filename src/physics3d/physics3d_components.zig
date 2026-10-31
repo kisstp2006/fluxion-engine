@@ -130,8 +130,6 @@ pub const Collider3D = extern struct {
     density: f32 = 1,
     /// Reports what overlaps it and pushes nothing: a trigger, a pickup.
     sensor: bool = false,
-    /// Not there at all while on.
-    disabled: bool = false,
     collision_layer: u32 = 1,
     collision_mask: u32 = 1,
 
@@ -148,7 +146,6 @@ pub const Collider3D = extern struct {
         .friction = .{attr.Range{ .min = 0, .max = 1 }},
         .bounce = .{attr.Range{ .min = 0, .max = 1 }},
         .density = .{attr.Doc{ .text = "Mass a cubic metre" }},
-        .disabled = .{attr.Doc{ .text = "Off, nothing touches it" }},
         .collision_layer = .{ attr.Layers{ .names = .physics_3d }, attr.Doc{ .text = "The layers it is on" } },
         .collision_mask = .{ attr.Layers{ .names = .physics_3d }, attr.Doc{ .text = "The layers it looks for" } },
     };
@@ -212,8 +209,6 @@ pub const Joint3D = extern struct {
     twist_upper: f32 = std.math.pi / 4.0,
     /// Whether the two bodies still collide with each other.
     collide_connected: bool = false,
-    /// Not holding anything while on.
-    disabled: bool = false,
 
     pub const Kind = physics3d.joint.Kind;
 
@@ -231,7 +226,6 @@ pub const Joint3D = extern struct {
         .twist_lower = .{ attr.Angle{}, attr.Doc{ .text = "A ball's least twist about x, a hinge's least turn about z" } },
         .twist_upper = .{ attr.Angle{}, attr.Doc{ .text = "A ball's most twist about x, a hinge's most turn about z" } },
         .collide_connected = .{attr.Doc{ .text = "Whether the two bodies still collide" }},
-        .disabled = .{attr.Doc{ .text = "Off, it holds nothing" }},
     };
 
     /// The joint as the physics takes it, between two bodies.
@@ -421,8 +415,6 @@ pub const Area3D = extern struct {
 /// guard and the player. Beside a `Transform3D`; `target` turns and scales
 /// with it.
 pub const RayCast3D = extern struct {
-    /// Whether it casts its ray each step.
-    enabled: bool = true,
     /// Where the ray ends, in the entity's own space.
     target: math.Vec3 = .init(0, -1, 0),
     collision_mask: u32 = 0xFFFF_FFFF,

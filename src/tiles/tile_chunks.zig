@@ -47,7 +47,7 @@ pub const SetTileError = error{ NotATileMap, OutOfMemory };
 pub fn despawnOrphans(app: *App) !void {
     var orphans: std.ArrayList(Entity) = .empty;
     defer orphans.deinit(app.gpa);
-    var it = try ecs.Query(.{TileChunk}).over(&app.world);
+    var it = try ecs.Query(.{TileChunk}).overAll(&app.world);
     while (it.next()) |chunk| {
         for (chunk.slice(TileChunk), chunk.entities) |held, entity| {
             if (app.world.has(held.map, TileMap)) continue;

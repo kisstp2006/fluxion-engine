@@ -154,6 +154,10 @@ pub const EntityJson = struct {
 pub const Saving = struct {
     app: *App,
     every_field: bool = false,
+    /// Whether the component about to be written is switched on: set for
+    /// an entity's component, by its registry entry, and null for any
+    /// other value.
+    component_on: ?bool = null,
     /// See `SaveOptions.root`.
     root: ?Entity = null,
     /// What is written: its parent is named only when it is written too.
@@ -238,6 +242,9 @@ pub const Saving = struct {
             try w.field("parent", @as([]const u8, &text));
         };
         if (app.nameOf(e)) |name| try w.field("name", name);
+        // Switched off itself: what hangs from it is off with it, and says
+        // nothing of it.
+        if (!@import("switching.zig").isEnabled(app, e)) try w.field("enabled", false);
         var held: [32][]const u8 = undefined;
         const groups = app.groupsOf(e, &held);
         if (groups.len > 0) {
@@ -272,7 +279,7 @@ pub const Saving = struct {
     fn writeComponent(saving: *Saving, w: *json.Writer, e: Entity, entry: *const scene.Registry.Entry) json.Writer.Error!void {
         const app = saving.app;
         const id = entry.findIdIn(&app.world) orelse return;
-        const cell = app.world.cellOf(e, id) orelse return;
+        const cell = app.world.cellOfEvenDisabled(e, id) orelse return;
         try w.key(entry.name);
         try entry.write(saving, w, cell);
     }
@@ -302,7 +309,7 @@ pub const Saving = struct {
                 if (before != null) try removed.append(arena, entry.name);
                 continue;
             };
-            const cell = app.world.cellOf(e, id) orelse {
+            const cell = app.world.cellOfEvenDisabled(e, id) orelse {
                 if (before != null) try removed.append(arena, entry.name);
                 continue;
             };
@@ -336,6 +343,8 @@ pub const Saving = struct {
                 // A map'saving tiles are its scene'saving.
                 if (std.mem.eql(u8, field.name, "cells")) continue;
                 if (memberNamed(then, field.name)) |old| if (std.mem.eql(u8, old, field.value)) continue;
+                // On, as its scene left it by saying nothing.
+                if (std.mem.eql(u8, field.name, "enabled") and memberNamed(then, field.name) == null and std.mem.eql(u8, field.value, "true")) continue;
                 if (!any) {
                     try w.key(entry.name);
                     try w.beginObject();
@@ -561,6 +570,11 @@ fn ValueText(comptime T: type) type {
 pub fn writeComponent(saving: *Saving, w: *json.Writer, comptime T: type, value: *const T) json.Writer.Error!void {
     if (@typeInfo(T) != .@"struct") return writeValue(saving, w, T, value);
     try w.beginObject();
+    // Switched off, which is no field of it; every one is on otherwise.
+    if (saving.component_on) |on| {
+        saving.component_on = null;
+        if (!on or saving.every_field) try w.field("enabled", on);
+    }
     // Its words, which it keeps beside it: see `component_texts.zig`.
     inline for (comptime component_texts.declared(T)) |text| {
         const said = saving.app.textOf(saving.entity, T, text.name);

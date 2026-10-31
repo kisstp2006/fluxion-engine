@@ -22,6 +22,7 @@ const Project = @import("../project/Project.zig");
 const signals = @import("../core/signals.zig");
 const Color = @import("../math/color.zig").Color;
 const components = @import("components.zig");
+const switching = @import("switching.zig");
 const component_texts = @import("component_texts.zig");
 const registry = @import("registry.zig");
 const scene = @import("scene.zig");
@@ -274,6 +275,13 @@ pub const Loading = struct {
     moved: usize = 0,
     /// See `Loaded`.
     components_unknown: usize = 0,
+    /// The components of the entity being read switched on or off, done
+    /// once it is read: switching one moves the entity, and what is read
+    /// is written in place.
+    switches: std.ArrayList(Switch) = .empty,
+    /// The entity's component being read: set by its registry entry, and
+    /// null for any other value.
+    component: ?ecs.component.Id = null,
     connections_unknown: usize = 0,
     connections_skipped: usize = 0,
     path: Path = .{},
@@ -282,6 +290,8 @@ pub const Loading = struct {
     /// makes an entity - a map's chunk - since making one now would move the
     /// rows the values are being written into. What it makes goes in
     /// `made`, with the rest of what the scene made.
+
+    pub const Switch = struct { id: ecs.component.Id, on: bool };
     pub fn whenRead(loading: *Loading, value: anytype, comptime job: fn (app: *App, value: *const @TypeOf(value), made: *std.ArrayList(Entity)) anyerror!void) !void {
         const list = loading.later orelse return;
         const T = @TypeOf(value);
@@ -349,7 +359,7 @@ pub const Loading = struct {
                         }
                         if (std.mem.eql(u8, member, "parent")) {
                             parented = true;
-                        } else if (!std.mem.eql(u8, member, "name") and !std.mem.eql(u8, member, "groups") and !std.mem.eql(u8, member, "removed") and !std.mem.eql(u8, member, "exports")) {
+                        } else if (!std.mem.eql(u8, member, "name") and !std.mem.eql(u8, member, "groups") and !std.mem.eql(u8, member, "removed") and !std.mem.eql(u8, member, "exports") and !std.mem.eql(u8, member, "enabled")) {
                             if (app.scene_components.find(member)) |entry| {
                                 if (count == ids.len) return error.TooManyComponents;
                                 ids[count] = try entry.idIn(&app.world);
@@ -466,8 +476,19 @@ pub const Loading = struct {
                 // listed in, where it is not the registry's.
                 var order: [64][]const u8 = undefined;
                 var ordered: usize = 0;
+                // Switched on or off itself, where the scene says.
+                var own: ?bool = null;
+                loading.switches.clearRetainingCapacity();
                 _ = try loading.next();
                 while (try loading.key()) |member| {
+                    if (std.mem.eql(u8, member, "enabled")) {
+                        const mark = loading.path.push("enabled", .{});
+                        var on = true;
+                        try readValue(loading, bool, &on);
+                        own = on;
+                        loading.path.pop(mark);
+                        continue;
+                    }
                     if (std.mem.eql(u8, member, "uuid") or std.mem.eql(u8, member, "instance")) {
                         try loading.reader.skipValue();
                         continue;
@@ -529,7 +550,7 @@ pub const Loading = struct {
                     const mark = loading.path.push("{s}", .{entry.name});
                     // An instance given a component its scene does not.
                     if (loading.overriding and app.componentOf(e, entry.name) == null) _ = try app.addComponentNamed(e, entry.name);
-                    const cell = app.world.cellOf(e, entry.findIdIn(&app.world).?).?;
+                    const cell = app.world.cellOfEvenDisabled(e, entry.findIdIn(&app.world).?).?;
                     try entry.read(loading, cell);
                     loading.path.pop(mark);
                     if (ordered < order.len) {
@@ -537,6 +558,8 @@ pub const Loading = struct {
                         ordered += 1;
                     }
                 }
+                for (loading.switches.items) |held| try app.world.setEnabledId(e, held.id, held.on);
+                if (own) |on| try switching.setOwn(app, e, on);
                 // An instance's root keeps its scene's order.
                 if (!loading.overriding) {
                     if (app.scene_components.inOrder(order[0..ordered])) {
@@ -553,6 +576,8 @@ pub const Loading = struct {
             }
             // Past the list's end, for what comes after it: the connections.
             try loading.open(.array_end, "the end of the entities");
+            // What hangs from what was read switched off, off with it.
+            try switching.settle(app);
         }
     }
 
@@ -914,6 +939,17 @@ pub fn readComponent(loading: *Loading, comptime T: type, out: *T) anyerror!void
             }
         }
         if (said) continue;
+        // Whether it is switched on, which is no field of it: and
+        // `disabled`, as components said it before every one could be.
+        const switched = (!@hasField(T, "enabled") and std.mem.eql(u8, name, "enabled")) or
+            (!@hasField(T, "disabled") and std.mem.eql(u8, name, "disabled"));
+        if (switched) {
+            var said_on = true;
+            try readValue(loading, bool, &said_on);
+            const on = if (name[0] == 'd') !said_on else said_on;
+            if (loading.component) |id| try loading.switches.append(loading.arena, .{ .id = id, .on = on });
+            continue;
+        }
         var matched = false;
         inline for (fields, 0..) |field, i| {
             if (!matched and std.mem.eql(u8, name, field.name)) {

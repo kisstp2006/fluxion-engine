@@ -41,6 +41,7 @@ const tile_chunks = @import("../tiles/tile_chunks.zig");
 const timer = @import("../time/timer.zig");
 const touch_button = @import("../ui/touch_button.zig");
 const tree = @import("../scene/tree.zig");
+const switching = @import("../scene/switching.zig");
 const tween = @import("../animation/tween.zig");
 const web = @import("../net/web.zig");
 const session = @import("../net/session.zig");
@@ -128,6 +129,9 @@ pub const order = [_]Step{
     .{ .pass = @import("../assets/streaming.zig").update },
     .{ .pass = tree.despawnOrphans },
     .{ .pass = tile_chunks.despawnOrphans },
+    // What was spawned under something switched off this frame, off too
+    // before anything is drawn.
+    .{ .pass = switching.settle },
     .{ .pass = sound },
     .{ .pass = emitters },
     .{ .pass = scriptsEndOfFrame },
@@ -159,7 +163,7 @@ pub const order_names = [_][]const u8{
     "bodiesBeforeTheSteps", "scriptsHearInput",    "stage input",                "engineKeys",     "pointerSpeed",     "picking",                 "fixed steps",
     "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",   "animation.update", "ragdolls3d.update",       "skeleton.update",
     "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",     "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
-    "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "sound",          "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
+    "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "switching.settle", "sound",          "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
     "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "freshInherited",          "layOut",
     "skeleton.update",      "skeleton.drawBones",  "draw",
 };

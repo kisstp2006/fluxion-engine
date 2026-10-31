@@ -33,7 +33,6 @@ fn cast(app: *App, entity: Entity, ray: *RayCast3D) void {
     ray.colliding = false;
     ray.collider = .none;
     ray.shape = .none;
-    if (!ray.enabled) return;
     const from = hierarchy.globalPosition3D(&app.world, entity) orelse return;
     const to = hierarchy.toGlobal3D(&app.world, entity, ray.target) orelse return;
     // The body it is on: its own, or the nearest one above it.

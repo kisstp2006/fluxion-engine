@@ -322,14 +322,14 @@ test "exit comes when the entity dies, loses its script or turns it off, and whe
 
     // Its `Script` taken off, or turned off: the entity is still there.
     try app.world.remove(stripped, Script);
-    app.world.get(switched, Script).?.enabled = false;
+    try app.world.setEnabled(switched, Script, false);
     _ = try app.step();
     try testing.expectEqual(@as(i64, 3), global(app, file, "exits").asInt());
     try testing.expectEqual(@as(i64, 1), global(app, file, "gone").asInt());
     try testing.expectEqual(@as(usize, 1), app.scripts.?.instances.count());
 
     // Turned on again, it is a new instance, readied again.
-    app.world.get(switched, Script).?.enabled = true;
+    try app.world.setEnabled(switched, Script, true);
     _ = try app.step();
     try testing.expectEqual(@as(i64, 5), global(app, file, "readied").asInt());
 
@@ -464,9 +464,8 @@ test "a script reaches its entity's components, and a handle it keeps follows th
         \\}
     );
     const keeper = try app.world.spawnWith(.{ Counter{}, Script.of(file) });
-    var off: Script = .of(file);
-    off.enabled = false;
-    const bystander = try app.world.spawnWith(.{ Counter{ .value = -1 }, off });
+    const bystander = try app.world.spawnWith(.{ Counter{ .value = -1 }, Script.of(file) });
+    try app.world.setEnabled(bystander, Script, false);
     const uuid = try app.ensureUuid(keeper);
 
     _ = try app.step();
@@ -3348,3 +3347,32 @@ test "a script draws debug shapes in the 3D world and the 2D one, for a frame or
     app.debug_3d_frame.advance(0.5);
     try testing.expect(app.debug_3d_frame.isEmpty());
 }
+
+test "a script switches an entity and a component on and off through their enabled" {
+    const app = try scripted(.{});
+    defer app.destroy();
+    const file = try app.addScript("switcher.flux",
+        \\var counted_on = false;
+        \\var was_active = true;
+        \\
+        \\struct Switcher {
+        \\    fn update(self, dt: float) {
+        \\        const lamp = app.find("Lamp").?;
+        \\        counted_on = lamp.get(Counter).enabled;
+        \\        lamp.get(Counter).enabled = false;
+        \\        lamp.enabled = false;
+        \\        was_active = lamp.isActive();
+        \\    }
+        \\}
+    );
+    const lamp = try app.world.spawnWith(.{Counter{ .value = 4 }});
+    try app.setName(lamp, "Lamp");
+    _ = try app.world.spawnWith(.{ Counter{}, Script.of(file) });
+    _ = try app.step();
+    try testing.expect(global(app, file, "counted_on").asBool());
+    try testing.expect(!global(app, file, "was_active").asBool());
+    try testing.expect(app.world.isDisabled(lamp, Counter));
+    try testing.expectEqual(@as(i64, 4), app.world.getEvenDisabled(lamp, Counter).?.value);
+    try testing.expect(!app.isEnabled(lamp));
+}
+

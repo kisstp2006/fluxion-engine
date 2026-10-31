@@ -339,7 +339,7 @@ test "a light the view sees lights the world through a buffer of its own, and wh
     _ = try app.step();
     try testing.expectEqual(@as(u32, 1), app.sprites.draw_calls);
     app.world.get(lamp, Transform2D).?.x = 32;
-    app.world.get(lamp, lights.PointLight2D).?.enabled = false;
+    try app.world.setEnabled(lamp, lights.PointLight2D, false);
     _ = try app.step();
     try testing.expectEqual(@as(u32, 1), app.sprites.draw_calls);
 
@@ -382,7 +382,7 @@ test "an occluder, and a map's solid tiles when it says so, cast the shadows of 
 
     // Switched off, it casts nothing, and the lamp is drawn as one without
     // shadows is.
-    app.world.get(crate, lights.LightOccluder2D).?.enabled = false;
+    try app.world.setEnabled(crate, lights.LightOccluder2D, false);
     _ = try app.step();
     try testing.expectEqual(@as(u32, 0), app.sprites.lighting.shadows_drawn);
     try testing.expectEqual(@as(usize, 1), app.sprites.lighting.draws.items.len);

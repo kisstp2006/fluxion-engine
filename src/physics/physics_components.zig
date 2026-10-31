@@ -128,8 +128,6 @@ pub const Collider2D = extern struct {
     density: f32 = 1,
     /// Reports what overlaps it and pushes nothing: a trigger, a pickup.
     sensor: bool = false,
-    /// Not there at all while on: nothing touches it, and it weighs nothing.
-    disabled: bool = false,
     /// Held from one side only, a platform to jump up through: what comes
     /// onto it from its entity's `-y`, up the screen, stands on it; what
     /// comes from anywhere else goes through. Decided when the two first
@@ -156,7 +154,6 @@ pub const Collider2D = extern struct {
         .friction = .{attr.Range{ .min = 0, .max = 1 }},
         .bounce = .{attr.Range{ .min = 0, .max = 1 }},
         .density = .{attr.Doc{ .text = "Mass per square unit" }},
-        .disabled = .{attr.Doc{ .text = "Off, nothing touches it" }},
         .one_way_collision = .{attr.Doc{ .text = "Held only from above" }},
         .collision_layer = .{ attr.Layers{ .names = .physics_2d }, attr.Doc{ .text = "The layers it is on" } },
         .collision_mask = .{ attr.Layers{ .names = .physics_2d }, attr.Doc{ .text = "The layers it looks for" } },
@@ -323,8 +320,6 @@ pub const Area2D = extern struct {
 /// guard and the player. Beside a `Transform2D`; `target` turns and scales
 /// with it.
 pub const RayCast2D = extern struct {
-    /// Whether it casts its ray each step.
-    enabled: bool = true,
     /// Where the ray ends, in the entity's own space.
     target: math.Vec2 = .init(0, 50),
     /// The layers it looks for.

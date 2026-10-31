@@ -74,6 +74,7 @@ const registry = @import("scene/registry.zig");
 const Names = @import("scene/names.zig").Names;
 const Uuids = @import("scene/uuids.zig").Uuids;
 const scene_tree = @import("scene/tree.zig");
+const switching = @import("scene/switching.zig");
 const scene_groups = @import("scene/groups.zig");
 const Groups = scene_groups.Groups;
 const scene_instances = @import("scene/instances.zig");
@@ -1926,6 +1927,53 @@ pub fn setParent(self: *App, entity: ecs.Entity, parent: ecs.Entity, keep_global
 /// Whether `entity` hangs from `ancestor`, however far down.
 pub fn isDescendantOf(self: *const App, entity: ecs.Entity, ancestor: ecs.Entity) bool {
     return hierarchy.isDescendantOf(&self.world, entity, ancestor);
+}
+
+// -------------------------------------------------------------------------
+// Switched on and off
+//
+// What is switched off is there and does nothing: see `scene/switching.zig`.
+
+/// Switch an entity on or off itself. Off, it is not drawn, touches
+/// nothing, plays nothing and runs no script - and nor does what hangs from
+/// it - while everything on it stays as it was.
+///
+/// ```zig
+/// try app.setEnabled(door, false);
+/// ```
+pub fn setEnabled(self: *App, entity: ecs.Entity, on: bool) (ecs.World.Error || error{NoSuchEntity})!void {
+    return switching.setEnabled(self, entity, on);
+}
+
+/// Whether an entity is switched on itself, whatever is above it: what
+/// `setEnabled` set. False for one that is not alive.
+pub fn isEnabled(self: *const App, entity: ecs.Entity) bool {
+    return switching.isEnabled(self, entity);
+}
+
+/// Whether an entity is on: switched on itself, and everything it hangs
+/// from too. What says whether it does anything.
+pub fn isActive(self: *const App, entity: ecs.Entity) bool {
+    return self.world.isActive(entity);
+}
+
+/// Switch the component called `name` on an entity on or off. Off, it is as
+/// if it were not there - a light does not shine, a collider is touched by
+/// nothing - and on again it is as it was. A transform is never off.
+///
+/// ```zig
+/// try app.setComponentEnabled(lamp, "PointLight3D", false);
+/// ```
+pub fn setComponentEnabled(self: *App, entity: ecs.Entity, name: []const u8, on: bool) ComponentError!void {
+    const entry = self.scene_components.find(name) orelse return error.NoSuchComponent;
+    return entry.setEnabledOn(&self.world, entity, on);
+}
+
+/// Whether the component called `name` on an entity is switched on. False
+/// for one it has not got.
+pub fn isComponentEnabled(self: *App, entity: ecs.Entity, name: []const u8) bool {
+    const entry = self.scene_components.find(name) orelse return false;
+    return entry.enabledOn(&self.world, entity) orelse false;
 }
 
 /// Whether `a` comes before `b` among their parent's children: what to sort
@@ -6867,6 +6915,12 @@ pub const reflect_methods = .{
     .parentOf = .{ attr.Params{ .names = &.{"entity"} }, flux.Alias{ .name = "parent" } },
     .setParent = .{attr.Params{ .names = &.{ "entity", "parent", "keep_global" } }},
     .isDescendantOf = .{attr.Params{ .names = &.{ "entity", "ancestor" } }},
+    // Switched on and off
+    .setEnabled = .{attr.Params{ .names = &.{ "entity", "on" } }},
+    .isEnabled = .{attr.Params{ .names = &.{"entity"} }},
+    .isActive = .{attr.Params{ .names = &.{"entity"} }},
+    .setComponentEnabled = .{ attr.Params{ .names = &.{ "entity", "component", "on" } }, flux.GivesErrors{} },
+    .isComponentEnabled = .{attr.Params{ .names = &.{ "entity", "component" } }},
     .children = .{attr.Params{ .names = &.{"parent"} }},
     .childCount = .{attr.Params{ .names = &.{"parent"} }},
     .childAt = .{attr.Params{ .names = &.{ "parent", "index" } }},

@@ -63,6 +63,7 @@ pub const Transform3D = extern struct {
     pub const max_depth: u8 = 32;
 
     pub const reflect_name = "Transform3D";
+    pub const reflect_attributes = .{attr.AlwaysOn{}};
     pub const reflect_fields = .{
         .rotation = .{attr.Doc{ .text = "Pitch, yaw and roll, in degrees" }},
     };

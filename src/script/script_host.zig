@@ -117,6 +117,9 @@ pub fn assetValue(scripts: *Scripts, comptime kind: AssetKind, handle: kind.Hand
     return made;
 }
 
+const component_enabled_doc = "Whether it is switched on. Off, it is as if it were not there - a light does not shine, a collider is touched by nothing - and on again it is as it was: `lamp.get(PointLight3D).enabled = false`.";
+const entity_enabled_doc = "Whether it is switched on itself. Off, it and what hangs from it are not drawn, touch nothing, play nothing and run no script, and are as they were when it is switched on again: `self.entity.enabled = false`.";
+
 /// A member of an engine's value that is none of its fields: a signal one
 /// of the entity's components declares - `timer.timeout` - as the scripts'
 /// own, the words a component keeps beside it, a material's numbers, a
@@ -128,6 +131,8 @@ fn hostMember(vm: *flux.Vm, handle: flux.Value, name: []const u8) flux.Vm.Error!
         const source = Entity.fromInt(h.key);
         for (self.app.scene_components.entries.items) |*entry| {
             if (!entry.type.same(h.value.type)) continue;
+            // Whether it is switched on: `light.enabled`.
+            if (entry.switchable and std.mem.eql(u8, name, "enabled")) return .boolean(entry.enabledOn(&self.app.world, source) orelse false);
             // The words a component keeps beside it: `label.text`.
             if (component_texts.attributeOf(entry.type, name) != null) return try vm.string(self.app.textNamed(source, entry.name, name));
             // A transform's place and scale as vectors: `t.position`.
@@ -149,6 +154,11 @@ fn hostMember(vm: *flux.Vm, handle: flux.Value, name: []const u8) flux.Vm.Error!
         return null;
     };
     if (now.asConst(WebResponse)) |response| return response.member(vm, name);
+    // `entity.enabled`.
+    if (now.asConst(EntityRef)) |ref| {
+        if (std.mem.eql(u8, name, "enabled")) return .boolean(self.app.isEnabled(ref.entity));
+        return null;
+    }
     // `net.peer_joined`, `net.message` and the rest.
     if (now.as(NetAccess) != null) {
         const which = std.meta.stringToEnum(NetAccess.Signal, name) orelse return null;
@@ -173,10 +183,30 @@ fn hostMember(vm: *flux.Vm, handle: flux.Value, name: []const u8) flux.Vm.Error!
 fn hostSetMember(vm: *flux.Vm, handle: flux.Value, name: []const u8, value: flux.Value) flux.Vm.Error!bool {
     const self: *Scripts = @ptrCast(@alignCast(vm.host.?));
     const h = handle.as(flux.object.Handle);
-    if (h.live == null or h.live.? != &self.resolver) return false;
+    if (h.live == null or h.live.? != &self.resolver) {
+        // `entity.enabled = false`.
+        const now = vm.reflectOf(handle) orelse return false;
+        const ref = now.asConst(EntityRef) orelse return false;
+        if (!std.mem.eql(u8, name, "enabled")) return false;
+        if (value.tag != .bool) return vm.fail("an entity's enabled is a bool, not {s}", .{typeName(value)});
+        self.app.setEnabled(ref.entity, value.asBool()) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NoSuchEntity => return vm.fail("the entity is gone, and is neither on nor off", .{}),
+            error.TooManyComponents => return vm.fail("the entity could not be switched: {t}", .{err}),
+        };
+        return true;
+    }
     const source = Entity.fromInt(h.key);
     for (self.app.scene_components.entries.items) |*entry| {
         if (!entry.type.same(h.value.type)) continue;
+        if (entry.switchable and std.mem.eql(u8, name, "enabled")) {
+            if (value.tag != .bool) return vm.fail("{s}.enabled is a bool, not {s}", .{ entry.name, typeName(value) });
+            entry.setEnabledOn(&self.app.world, source, value.asBool()) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return vm.fail("{s} could not be switched: {t}", .{ entry.name, err }),
+            };
+            return true;
+        }
         if (entry.type.same(reflect.typeOf(Material))) return setShaderParamOf(self, source, name, value);
         // A 3D material's fields are its own; its shader's numbers beside them.
         if (entry.type.same(reflect.typeOf(Material3D)) and self.app.shaderParamField(source, name) != null) return setShaderParamOf(self, source, name, value);
@@ -473,11 +503,13 @@ pub fn install(vm: *flux.Vm, app: *App, given: ?Given, whose: Whose) Allocator.E
     for (named_types) |t| try vm.declareType(t);
     for (app.scene_components.entries.items) |*entry| {
         try vm.declareType(entry.type);
+        if (entry.switchable) try vm.declareMember(.{ .of = entry.type, .name = "enabled", .type = .bool, .writable = true, .doc = component_enabled_doc });
         for (entry.signals) |decl| try vm.declareMember(.{ .of = entry.type, .name = decl.name, .type = .signal, .args = decl.args });
         for (entry.type.attributes.slice()) |a| if (a.as(attr.Text)) |text| {
             try vm.declareMember(.{ .of = entry.type, .name = text.name, .type = .string, .writable = true });
         };
     }
+    try vm.declareMember(.{ .of = reflect.typeOf(EntityRef), .name = "enabled", .type = .bool, .writable = true, .doc = entity_enabled_doc });
     // A material's numbers are its shader's to name.
     try vm.declareOpen(reflect.typeOf(Material));
     try vm.declareMember(.{ .of = reflect.typeOf(Transform2D), .name = "position", .type = .vec2, .writable = true, .doc = "`x` and `y` as one vector: `t.position += velocity * delta`." });
