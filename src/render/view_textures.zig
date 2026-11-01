@@ -16,7 +16,9 @@
 //! its own camera: what its `cull_mask` sees, which a branch put on a render
 //! layer of its own with `Appearance.render_layers` can keep off the screen.
 //! A `ViewTexture` on a `Sprite` or a `TextureRect` shows it, as does its
-//! handle - `App.viewTexture` - put anywhere a texture goes.
+//! handle - `App.viewTexture` - put anywhere a texture goes. One with
+//! `persistence` draws into a picture of its own and lays that over the one it
+//! shows, where the last still is: nothing to copy, and no more to draw.
 
 const worlds2d = @import("worlds2d.zig");
 const World2D = @import("render_components.zig").World2D;
@@ -49,10 +51,14 @@ const ViewTexture = components.ViewTexture;
 
 pub const Views = struct {
     textures: std.AutoHashMapUnmanaged(Entity, Assets.TextureHandle) = .empty,
+    /// What a view with `persistence` draws, before it is laid over its
+    /// picture.
+    fresh: std.AutoHashMapUnmanaged(Entity, Assets.TextureHandle) = .empty,
 
     /// The pictures themselves go with the assets that hold them.
     pub fn deinit(self: *Views, gpa: Allocator) void {
         self.textures.deinit(gpa);
+        self.fresh.deinit(gpa);
     }
 
     /// The picture `view` draws, once it has drawn one.
@@ -76,6 +82,7 @@ pub const Views = struct {
             if (!app.world.isAlive(view.*) or !app.world.has(view.*, RenderView)) dead.append(app.gpa, view.*) catch break;
         }
         for (dead.items) |view| {
+            if (self.fresh.fetchRemove(view)) |gone| app.assets.unload(gone.value);
             const gone = self.textures.fetchRemove(view) orelse continue;
             app.assets.unload(gone.value);
         }
@@ -85,6 +92,9 @@ pub const Views = struct {
         var it = self.textures.valueIterator();
         while (it.next()) |texture| app.assets.unload(texture.*);
         self.textures.clearRetainingCapacity();
+        var fresh = self.fresh.valueIterator();
+        while (fresh.next()) |texture| app.assets.unload(texture.*);
+        self.fresh.clearRetainingCapacity();
     }
 };
 
@@ -114,7 +124,10 @@ fn drawAll3D(app: *App) !void {
             var through: View3D = .of(camera, placed, @floatFromInt(width), @floatFromInt(height));
             through.render_view = entity;
             through.world = worlds3d.worldOf(app, entity);
-            try app.renderer3d.draw(app, .{ .texture = gpu }, width, height, through, view.clear_color, .{ .antialias = true, .view = smoothing.entityKey(entity, false) });
+            const stays = std.math.clamp(view.persistence, 0, 0.95);
+            const fresh: ?rhi.Texture = if (stays > 0) (app.assets.get(try freshOf(app, entity, view)) orelse continue).gpu else null;
+            try app.renderer3d.draw(app, .{ .texture = fresh orelse gpu }, width, height, through, view.clear_color, .{ .antialias = true, .view = smoothing.entityKey(entity, false) });
+            if (fresh) |drawn| if (app.renderer3d.post) |*post| try post.blendOver(app.gpa, .{ .texture = gpu }, width, height, drawn, 1 - stays);
         }
     }
 }
@@ -148,6 +161,19 @@ pub fn pictureOf(app: *App, entity: Entity, view: RenderView) !Assets.TextureHan
     const made = try app.assets.addRenderTexture(view.width, view.height, filter, view.clear_color.array(), app.drawnUpsideDown(), "render view");
     errdefer app.assets.unload(made);
     try app.views.textures.put(app.gpa, entity, made);
+    return made;
+}
+
+/// What a view with `persistence` draws before it is laid over its picture.
+fn freshOf(app: *App, entity: Entity, view: RenderView) !Assets.TextureHandle {
+    const filter: rhi.Filter = if (view.filter == .linear) .linear else .nearest;
+    if (app.views.fresh.get(entity)) |held| {
+        try app.assets.resizeRenderTexture(held, view.width, view.height, filter, view.clear_color.array());
+        return held;
+    }
+    const made = try app.assets.addRenderTexture(view.width, view.height, filter, view.clear_color.array(), app.drawnUpsideDown(), "render view, fresh");
+    errdefer app.assets.unload(made);
+    try app.views.fresh.put(app.gpa, entity, made);
     return made;
 }
 

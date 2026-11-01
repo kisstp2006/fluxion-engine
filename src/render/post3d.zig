@@ -859,6 +859,15 @@ const tone_source = vertex_part ++
 
 /// Edges smoothed: where the brightness changes across, the pixel is a mix
 /// along the edge. Where it hardly changes, it is left as it is.
+/// A picture over what is there, as much of it as `KNOBS.x` says.
+const over_source = vertex_part ++
+    \\texture2d SOURCE : 0;
+    \\
+    \\fragment {
+    \\    target = vec4(sample_level(SOURCE, UV, 0.0).rgb, KNOBS.x);
+    \\}
+;
+
 const smooth_source = vertex_part ++
     \\texture2d SOURCE : 0;
     \\
@@ -1109,6 +1118,7 @@ pub const Post3D = struct {
     occlusion_blur: Stage = .{},
     /// A picture the frame drew, shown in its place: see `show`.
     show_stage: Stage = .{},
+    over_stage: Stage = .{},
     /// How far every pixel moved: see `motionOf`.
     motion_stage: Stage = .{},
     /// Temporal antialiasing: see `Taa`.
@@ -1168,6 +1178,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.rays, rays_source, light_format, false, "3D light in the air");
         try self.compile(gpa, &self.rays_blur, rays_blur_source, light_format, false, "3D light in the air, smoothed");
         try self.compile(gpa, &self.show_stage, show_source, .rgba8_unorm, false, "3D debug view");
+        try self.compile(gpa, &self.over_stage, over_source, .rgba8_unorm, false, "3D picture over another");
         try self.compile(gpa, &self.motion_stage, motion_source, if (half.render_target and half.sampled) .rgba16_float else .rgba8_unorm, false, "3D motion");
         try self.compile(gpa, &self.resolve, resolve_source, light_format, false, "3D temporal antialiasing");
         try self.compile(gpa, &self.upscale, upscale_source, light_format, false, "3D temporal upscaling");
@@ -1182,7 +1193,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.over_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1221,7 +1232,7 @@ pub const Post3D = struct {
             .label = label,
         };
         stage.pipeline = try device.createPipeline(desc);
-        if (stage == &self.tone or stage == &self.smooth) {
+        if (stage == &self.tone or stage == &self.smooth or stage == &self.over_stage) {
             desc.blend = .alpha;
             stage.over = try device.createPipeline(desc);
         }
@@ -1417,6 +1428,17 @@ pub const Post3D = struct {
         if (smoothing) try self.queue(gpa, if (over) self.smooth.over else self.smooth.pipeline, into, out_width, out_height, if (over) .load else .dont_care, &.{targets.toned.?}, .{
             .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
             .knobs = @splat(0),
+        });
+        try self.run(gpa);
+    }
+
+    /// `picture` over all of `into`, `amount` of it showing and the rest what
+    /// `into` held: a render view's picture over its last.
+    pub fn blendOver(self: *Post3D, gpa: Allocator, into: rhi.RenderTarget, width: u32, height: u32, picture: rhi.Texture, amount: f32) !void {
+        self.passes.clearRetainingCapacity();
+        try self.queueReading(gpa, self.over_stage.over, into, width, height, .load, &.{picture}, 0, .{
+            .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), material.screenFlip(self.device), 0 },
+            .knobs = .{ amount, 0, 0, 0 },
         });
         try self.run(gpa);
     }
@@ -1703,7 +1725,7 @@ fn whiteOf(temperature: f32) [4]f32 {
 }
 
 test "every pass's shader compiles for every backend, and its numbers are laid out as the engine writes them" {
-    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
+    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, over_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {

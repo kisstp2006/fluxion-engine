@@ -355,6 +355,10 @@ pub const RenderView = extern struct {
     filter: Filter = .nearest,
     /// Off, it keeps the last picture it drew.
     active: bool = true,
+    /// How much of its last picture stays in each one it draws, beside a
+    /// `Camera3D`: a slow tube's smear, what moves leaving a trail. Above
+    /// nought it holds a second picture of its size.
+    persistence: f32 = 0,
 
     pub const Filter = enum(u8) { nearest, linear };
 
@@ -364,6 +368,7 @@ pub const RenderView = extern struct {
         .height = .{ attr.Range{ .min = 1, .max = 4096, .step = 1 }, attr.Unit{ .text = "px" } },
         .clear_color = .{attr.Doc{ .text = "What the picture is cleared to before the world is drawn" }},
         .active = .{attr.Doc{ .text = "Off, it keeps the last picture it drew" }},
+        .persistence = .{ attr.Range{ .min = 0, .max = 0.95, .step = 0.01 }, attr.Doc{ .text = "How much of its last picture stays in each one it draws, beside a Camera3D: a slow tube's smear, what moves leaving a trail" } },
     };
 };
 

@@ -299,6 +299,29 @@ test "a render view beside a 3D camera draws the 3D world into its picture" {
     try testing.expect(app.views.textureOf(monitor) != null);
 }
 
+test "a render view that keeps some of its last picture draws into a second one, and keeps showing its first" {
+    const app = try headless();
+    defer app.destroy();
+    var eye: Transform3D = .at(0, 0, 5);
+    eye.lookAt(.zero, .unit_y);
+    const plain = try app.world.spawnWith(.{ eye, Camera3D{}, RenderView{ .width = 32, .height = 24 } });
+    const smeared = try app.world.spawnWith(.{ eye, Camera3D{}, RenderView{ .width = 32, .height = 24, .persistence = 0.3 } });
+    _ = try boxAt(app, 0, 0, 0);
+    _ = try app.step();
+    try testing.expect(app.views.textureOf(plain) != null);
+    try testing.expect(app.views.fresh.get(plain) == null);
+    const fresh = app.views.fresh.get(smeared).?;
+    const shown = app.views.textureOf(smeared).?;
+    try testing.expect(!std.meta.eql(fresh, shown));
+    _ = try app.step();
+    try testing.expect(std.meta.eql(shown, app.views.textureOf(smeared).?));
+
+    // A view gone takes both with it.
+    try app.despawnTree(smeared);
+    _ = try app.step();
+    try testing.expect(app.views.fresh.get(smeared) == null);
+}
+
 test "the lamps the camera sees are kept, nearest first, and a mesh is lit by those that reach it" {
     const app = try headless();
     defer app.destroy();
