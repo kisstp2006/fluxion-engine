@@ -2292,6 +2292,77 @@ test "a list an @export holds takes every kind of value a single one does" {
     try testing.expectEqualStrings("7 1.5 true hi 2.0 3.0 0.501960813999176 1.0 true true post true word post 1.0", globalText(app, file, "told"));
 }
 
+test "a list an @export holds may hold lists, maps and structs, as deep as they go, and a struct alone; a data file writes them back" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [128]u8 = undefined;
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "deep.flux", .data =
+        \\var told = "";
+        \\struct Item {
+        \\    @export var name: string = "none";
+        \\    @export var hp: int = 3;
+        \\    @export var spot: vec3 = vec3(0, 0, 0);
+        \\    @export var kids: [Item];
+        \\    @export @entity var owner: any = null;
+        \\}
+        \\struct Deep {
+        \\    @export var rows: [[int]];
+        \\    @export var items: [Item];
+        \\    @export var one: ?Item = null;
+        \\    @export var maybe: [?Item];
+        \\    @export var named: [string: [Item]];
+        \\    @export var maps: [[string: int]];
+        \\    fn ready(self) {
+        \\        told = str(self.rows[1][0]) + " " + self.items[0].name + " " + str(self.items[0].hp) + " " + str(self.items[1].hp)
+        \\            + " " + self.items[0].kids[0].name + " " + str(self.items[0].spot.z) + " " + self.items[0].owner.name()
+        \\            + " " + self.one.?.name + " " + str(self.maybe[0] == null) + " " + str(self.maybe[1].?.hp)
+        \\            + " " + self.named["a"][0].name + " " + str(self.maps[0]["x"]);
+        \\    }
+        \\}
+    });
+    const app = try scriptedAt(root);
+    defer app.destroy();
+    const level =
+        \\{ "fluxion_scene": 3, "entities": [
+        \\  { "uuid": "00000000-0000-4000-8000-00000000000a", "name": "post" },
+        \\  { "name": "deep", "Script": { "source": "res://deep.flux" }, "exports": {
+        \\    "rows": [[1, 2], [7]],
+        \\    "items": [ { "name": "sword", "hp": 9, "spot": [1, 2, 5], "kids": [ { "name": "hilt" } ], "owner": "00000000-0000-4000-8000-00000000000a" }, {} ],
+        \\    "one": { "name": "alone" },
+        \\    "maybe": [null, { "hp": 4 }],
+        \\    "named": { "a": [ { "name": "in a map" } ] },
+        \\    "maps": [ { "x": 6 } ] } }
+        \\] }
+    ;
+    _ = try scene.read(app, level, .{});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const file = app.findScript("res://deep.flux").?;
+    try testing.expectEqualStrings("7 sword 9 3 hilt 5.0 post alone true 4 in a map 6", globalText(app, file, "told"));
+
+    // What an editor is told of them: how deep, and what a struct holds.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const listed = try app.exportedFields(app.find("deep").?, arena.allocator());
+    try testing.expectEqual(script.runtime.Kind.list, listed[0].element.kind);
+    try testing.expectEqual(script.runtime.Kind.int, listed[0].element.element.?.kind);
+    try testing.expectEqualStrings("Item", listed[1].element.name);
+    try testing.expectEqualStrings("hp", listed[1].element.fields[1].name);
+    try testing.expectEqual(@as(i64, 3), listed[1].element.fields[1].default.asInt(i64).?);
+    // A struct holding a list of itself ends where an editor stops being told.
+    try testing.expectEqual(script.runtime.Kind.instance, listed[1].element.fields[3].element.kind);
+
+    // A struct as a file writes it: its @exports, by name.
+    var doc: @import("fluxion_json").Document = try .init(testing.allocator);
+    defer doc.deinit();
+    const deep = app.scripts.?.instanceOf(app.find("deep").?).?;
+    const items = try script.jsonOf(&doc, app.scripts.?.vm.getField(deep, "items").?);
+    try testing.expectEqualStrings("sword", items.get(0).get("name").asString().?);
+    try testing.expectEqualStrings("hilt", items.get(0).get("kids").get(0).get("name").asString().?);
+    try testing.expectEqual(@as(usize, 2), (try script.jsonOf(&doc, app.scripts.?.vm.getField(deep, "rows").?)).get(0).len());
+}
+
 test "a default a script's field has is what a scene would write of it" {
     var doc: @import("fluxion_json").Document = try .init(testing.allocator);
     defer doc.deinit();

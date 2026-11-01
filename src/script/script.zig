@@ -1639,7 +1639,7 @@ pub const Scripts = struct {
         const exported = exportsOf(self.vm, class, &found);
         const fields = try arena.alloc(ScriptField, exported.len);
         var doc: json.Document = try .init(arena);
-        for (exported, fields) |field, *into| into.* = try scriptField(arena, &doc, field);
+        for (exported, fields) |field, *into| into.* = try scriptField(self.vm, arena, &doc, field, 0);
         return fields;
     }
 
@@ -1683,7 +1683,7 @@ pub const Scripts = struct {
                 log.warn("{f} exports no {s}: the value given it is passed over", .{ whose, name });
                 continue;
             };
-            const made = self.fluxOf(field, value) catch |err| switch (err) {
+            const made = self.fluxOf(field, value, whose) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.Panic => {
                     self.vm.clearPanic();
@@ -1805,12 +1805,12 @@ pub const Scripts = struct {
 
     /// A value a scene wrote as the script's own, as a field of `field`'s
     /// kind holds it; null for one it cannot hold.
-    fn fluxOf(self: *Scripts, field: flux.FieldInfo, value: json.Value) flux.Vm.Error!?flux.Value {
+    fn fluxOf(self: *Scripts, field: flux.FieldInfo, value: json.Value, whose: Whose) flux.Vm.Error!?flux.Value {
         // A list or a map of entities is one of its own shape, each item
         // by its UUID.
         const collection = field.shape.kind == .list or field.shape.kind == .map;
         if (flux.annotationOf(field, "entity") != null and !collection) return self.entityOfJson(value);
-        return self.fluxOfShape(field.shape, field, value, false);
+        return self.fluxOfShape(field.shape, field, value, whose, 0);
     }
 
     /// The entity a scene names by its UUID: null for none, or for one the
@@ -1823,14 +1823,20 @@ pub const Scripts = struct {
         return try entityHandle(self, entity);
     }
 
+    /// How many lists, maps and structs inside each other a file may say:
+    /// a struct may hold a list of itself, and a file should not go on for
+    /// ever.
+    const deepest = 16;
+
     /// `value` as a value of `shape` holds it: a list's items and a map's
-    /// keys and values by `field`'s `element` and `key`. One inside a list
-    /// or a map is `inner`: it holds no list or map of its own.
-    fn fluxOfShape(self: *Scripts, shape: flux.Shape, field: flux.FieldInfo, value: json.Value, inner: bool) flux.Vm.Error!?flux.Value {
+    /// keys and values as `flux.within` says, as deep as they go, and a
+    /// struct's as its own `@export`s. `depth` is how many it is inside.
+    fn fluxOfShape(self: *Scripts, shape: flux.Shape, field: flux.FieldInfo, value: json.Value, whose: Whose, depth: u32) flux.Vm.Error!?flux.Value {
         const vm = self.vm;
+        const collection = shape.kind == .list or shape.kind == .map;
         // A list or a map marked `@entity`: whatever its items are said to
         // hold, `any` too, they are entities.
-        if (inner and flux.annotationOf(field, "entity") != null) return self.entityOfJson(value);
+        if (depth > 0 and !collection and flux.annotationOf(field, "entity") != null) return self.entityOfJson(value);
         if (value == .null) return if (shape.nullable or shape.kind == .any) .null else null;
         const kind = shape.kind;
         switch (kind) {
@@ -1864,24 +1870,26 @@ pub const Scripts = struct {
             .enum_member => return memberNamed(shape, value.asString() orelse return null),
             .host => return try self.hostOfJson(shape.host orelse return null, value),
             .list => {
-                if (inner) return null;
+                if (depth >= deepest) return null;
                 const items = value.asArray() orelse return null;
                 if (items.len() > 1024) return null;
+                const element = flux.within(vm, shape).element;
                 var made: std.ArrayList(flux.Value) = .empty;
                 defer made.deinit(self.app.gpa);
                 // Each rooted until the list has it: making the next can
                 // collect.
                 defer for (made.items) |_| vm.popRoot();
                 for (items.items()) |item| {
-                    const one = try self.fluxOfShape(field.element, field, item, true) orelse return null;
+                    const one = try self.fluxOfShape(element, field, item, whose, depth + 1) orelse return null;
                     try made.append(self.app.gpa, one);
                     try vm.pushRoot(one);
                 }
-                return try vm.newList(field.element.check, made.items);
+                return try vm.newList(element.check, made.items);
             },
             .map => {
-                if (inner) return null;
+                if (depth >= deepest) return null;
                 if (value.asObject() == null or value.keys().len > 1024) return null;
+                const inside = flux.within(vm, shape);
                 const gpa = self.app.gpa;
                 var keys: std.ArrayList(flux.Value) = .empty;
                 defer keys.deinit(gpa);
@@ -1890,14 +1898,23 @@ pub const Scripts = struct {
                 defer for (keys.items) |_| vm.popRoot();
                 defer for (values.items) |_| vm.popRoot();
                 for (value.keys(), value.values()) |name, item| {
-                    const key = try self.keyOf(field.key, name) orelse return null;
+                    const key = try self.keyOf(inside.key, name) orelse return null;
                     try keys.append(gpa, key);
                     try vm.pushRoot(key);
-                    const one = try self.fluxOfShape(field.element, field, item, true) orelse return null;
+                    const one = try self.fluxOfShape(inside.element, field, item, whose, depth + 1) orelse return null;
                     try values.append(gpa, one);
                     try vm.pushRoot(one);
                 }
-                return try vm.newMap(field.key.check, field.element.check, keys.items, values.items);
+                return try vm.newMap(inside.key.check, inside.element.check, keys.items, values.items);
+            },
+            .instance => {
+                if (depth >= deepest or value.asObject() == null) return null;
+                const class: flux.Value = .fromObj(.class, &(shape.class orelse return null).obj);
+                const made = try vm.instantiate(class, &.{});
+                try vm.pushRoot(made);
+                defer vm.popRoot();
+                try self.applyValues(made, class, value, whose);
+                return made;
             },
             .any => return switch (value) {
                 .int => |n| .int(n),
@@ -2722,6 +2739,22 @@ pub fn jsonOf(doc: *json.Document, value: flux.Value) json.EditError!json.Value 
             const file = assetOf(value) orelse return .null;
             return doc.string(file.path);
         },
+        .instance => {
+            // A struct as its `@export`s, by name; one with none, a file
+            // cannot say.
+            const held = value.as(flux.object.Instance);
+            const object = try doc.object();
+            var any = false;
+            for (held.class.fields) |field| {
+                if (!field.exported) continue;
+                const at = held.class.slots.get(field.name) orelse continue;
+                any = true;
+                const written = try jsonOf(doc, held.fields()[at]);
+                if (written == .null and held.fields()[at].tag != .null) continue;
+                try object.put(field.name.bytes(), written);
+            }
+            return if (any) object else .null;
+        },
         else => return .null,
     }
 }
@@ -2752,7 +2785,7 @@ fn translationOf(path: []const u8, bytes: []const u8) ?languages.Translate {
 
 /// A Flux struct's field as any language's is shown: in `arena`, its
 /// default and its annotations' arguments as a scene writes them.
-pub fn scriptField(arena: Allocator, doc: *json.Document, field: flux.FieldInfo) Allocator.Error!ScriptField {
+pub fn scriptField(vm: *flux.Vm, arena: Allocator, doc: *json.Document, field: flux.FieldInfo, depth: u32) Allocator.Error!ScriptField {
     var annotations: std.ArrayList(runtime.Annotation) = .empty;
     if (field.annotations) |table| {
         var it = table.table.iterator();
@@ -2766,9 +2799,9 @@ pub fn scriptField(arena: Allocator, doc: *json.Document, field: flux.FieldInfo)
     }
     return .{
         .name = try arena.dupe(u8, field.name),
-        .shape = try shapeOf(arena, field.shape),
-        .element = try shapeOf(arena, field.element),
-        .key = try shapeOf(arena, field.key),
+        .shape = try shapeOf(vm, arena, doc, field.shape, depth),
+        .element = try shapeOf(vm, arena, doc, field.element, depth + 1),
+        .key = try shapeOf(vm, arena, doc, field.key, depth + 1),
         .default = try jsonOrNull(doc, field.default),
         .doc = if (field.doc) |words| try arena.dupe(u8, words) else null,
         .annotations = annotations.items,
@@ -2782,18 +2815,55 @@ fn jsonOrNull(doc: *json.Document, value: flux.Value) Allocator.Error!json.Value
     };
 }
 
-fn shapeOf(arena: Allocator, shape: flux.Shape) Allocator.Error!runtime.Shape {
+/// How deep an editor is told what a value holds: a struct may hold a list
+/// of itself, and what is further down than a person opens is left out.
+const deepest_told = 6;
+
+fn shapeOf(vm: *flux.Vm, arena: Allocator, doc: *json.Document, shape: flux.Shape, depth: u32) Allocator.Error!runtime.Shape {
     var members: []const []const u8 = &.{};
     if (shape.enum_type) |e| {
         const names = try arena.alloc([]const u8, e.members.len);
         for (e.members, names) |member, *into| into.* = try arena.dupe(u8, member.bytes());
         members = names;
     }
+    var element: ?*const runtime.Shape = null;
+    var key: ?*const runtime.Shape = null;
+    var fields: []const ScriptField = &.{};
+    var name: []const u8 = "";
+    if (depth < deepest_told) switch (shape.kind) {
+        .list, .map => {
+            const inside = flux.within(vm, shape);
+            const item = try arena.create(runtime.Shape);
+            item.* = try shapeOf(vm, arena, doc, inside.element, depth + 1);
+            element = item;
+            const named = try arena.create(runtime.Shape);
+            named.* = try shapeOf(vm, arena, doc, inside.key, depth + 1);
+            key = named;
+        },
+        .instance => if (shape.class) |class| {
+            name = try arena.dupe(u8, class.name.bytes());
+            var found: [64]flux.FieldInfo = undefined;
+            var count: usize = 0;
+            for (flux.fieldsOf(vm, .fromObj(.class, &class.obj), &found)) |field| {
+                if (!field.exported) continue;
+                found[count] = field;
+                count += 1;
+            }
+            const told = try arena.alloc(ScriptField, count);
+            for (found[0..count], told) |field, *into| into.* = try scriptField(vm, arena, doc, field, depth + 1);
+            fields = told;
+        },
+        else => {},
+    };
     return .{
         .kind = std.meta.stringToEnum(runtime.Kind, @tagName(shape.kind)) orelse .other,
         .nullable = shape.nullable,
         .members = members,
         .host = shape.host,
+        .element = element,
+        .key = key,
+        .fields = fields,
+        .name = name,
     };
 }
 

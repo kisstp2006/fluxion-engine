@@ -165,6 +165,14 @@ pub const Shape = struct {
     /// The engine's type, for `kind == .host`: a file's - see `RefOf` -
     /// or another the engine hands a script.
     host: ?*const reflect.Type = null,
+    /// For a list, what its items are; for a map, what its values are and
+    /// its keys: a list of lists says so again, as deep as an editor is
+    /// told.
+    element: ?*const Shape = null,
+    key: ?*const Shape = null,
+    /// For a struct, what it is called, and its `@export`s.
+    name: []const u8 = "",
+    fields: []const ScriptField = &.{},
 };
 
 pub const Kind = enum { any, int, float, bool, string, vec2, vec3, color, quat, list, map, enum_member, host, instance, function, other };
