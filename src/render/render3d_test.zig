@@ -1228,6 +1228,25 @@ test "a wall near the camera hides what is behind it from the draw, not what is 
     try testing.expectEqual(@as(u32, 2), app.renderer3d.drawn);
 }
 
+test "a wall drawn on both its sides hides what is behind it as one drawn on its front does, one drawn on its back alone does not" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    app.renderer3d.culling_override = .{ .tree = true, .occlusion = true };
+    const both = try app.addMaterial("both.mat3d", .{ .cull = .disabled });
+    const wall = try app.world.spawnWith(.{ Transform3D{ .scale = .init(6, 4, 0.2) }, MeshInstance3D{}, PrimitiveMesh3D{}, Material3D{ .material = both } });
+    _ = try boxAt(app, 0, 0, -5);
+    try settle(app);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.occluders_drawn);
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.left_hidden);
+
+    const back = try app.addMaterial("back.mat3d", .{ .cull = .front });
+    try app.despawnTree(wall);
+    _ = try app.world.spawnWith(.{ Transform3D{ .scale = .init(6, 4, 0.2) }, MeshInstance3D{}, PrimitiveMesh3D{}, Material3D{ .material = back } });
+    try settle(app);
+    try testing.expectEqual(@as(u32, 0), app.renderer3d.left_hidden);
+}
+
 test "still meshes of one material near each other are merged into one draw, and drawn one by one again while one moves" {
     const app = try headless();
     defer app.destroy();

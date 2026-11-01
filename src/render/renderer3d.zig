@@ -2505,7 +2505,7 @@ pub const Renderer3D = struct {
     const occluder_pixels = 48;
     const max_occluders = 48;
     /// How many triangles an occluder has at most: a wall, a floor, a box.
-    const occluder_triangles = 256;
+    const occluder_triangles = 1024;
 
     const Occluder = struct {
         at: u32,
@@ -2517,9 +2517,10 @@ pub const Renderer3D = struct {
     };
 
     /// Whether a still mesh hides what is behind it wherever it is drawn:
-    /// few triangles, each surface solid, drawn on its front side alone and
-    /// by the plain shader - which moves no vertex - and its whole mesh
-    /// drawn, not a part of it by a shadow alone.
+    /// few triangles, each surface solid and drawn on its front side - on its
+    /// back too makes no odds, as only a front is drawn into the small picture
+    /// - by the plain shader, which moves no vertex, and its whole mesh drawn,
+    /// not a part of it by a shadow alone.
     fn canOcclude(self: *Renderer3D, app: *App, entry: *const culling.Still.Entry) !bool {
         _ = self;
         const instance = entry.instance;
@@ -2532,7 +2533,7 @@ pub const Renderer3D = struct {
         for (kept.mesh.surfaces) |surface| {
             const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
             const look = materialOf(app, chosen);
-            if (look.transparency != .disabled or look.cull != .back or !look.shader.isNone()) return false;
+            if (look.transparency != .disabled or look.cull == .front or !look.shader.isNone()) return false;
         }
         return true;
     }
