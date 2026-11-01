@@ -22,7 +22,8 @@
 //! - **Reflections** (SSR): from each smooth pixel the view's ray bounced
 //!   off it is followed across the screen until it goes behind what is
 //!   drawn there; what is seen there is added, as much as the surface's
-//!   Fresnel says, fading toward the screen's edges and with distance.
+//!   Fresnel says, fading toward the screen's edges and with distance, and
+//!   blurred the more the rougher the surface and the further what it shows.
 //! - **Temporal antialiasing**, where the draw asks for it (`Taa`): the
 //!   light, drawn a part of a pixel aside this frame, added to what the
 //!   view gathered up to last frame, taken back along each pixel's motion
@@ -554,6 +555,26 @@ const reflect_source = vertex_part ++
     \\                }
     \\            }
     \\            vec3 seen = sample_level(SOURCE, hit, 0.0).rgb;
+    \\            // A rough surface bounces a cone, not a ray: what it shows is
+    \\            // spread over what the cone covers where it met something, the
+    \\            // wider the further that is. Gathered over frames, the taps
+    \\            // turned by each pixel's noise add up to one smooth blur.
+    \\            float rough = 1.0 - gloss;
+    \\            vec3 side = normalize(cross(r, abs(r.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    \\            vec3 met = from + r * high;
+    \\            float pixels = min(length((uvOf(met + side * high * rough * rough * 2.0) - hit) / TEXEL.xy), 96.0);
+    \\            if (pixels > 1.0) {
+    \\                float turn = 0.0;
+    \\                if (FRAME.x > 0.5) {
+    \\                    turn = postNoise(floor(UV / TEXEL.xy), 4.0) * 6.2831853;
+    \\                }
+    \\                for (int k = 0; k < 15; k = k + 1) {
+    \\                    float angle = turn + float(k) * 2.3999632;
+    \\                    float along = sqrt((float(k) + 0.5) / 15.0) * pixels;
+    \\                    seen = seen + sample_level(SOURCE, hit + vec2(cos(angle), sin(angle)) * along * TEXEL.xy, 0.0).rgb;
+    \\                }
+    \\                seen = seen / 16.0;
+    \\            }
     \\            float facing = clamp(dot(-v, n), 0.0, 1.0);
     \\            float f0 = g.w < 0.0 ? 0.6 : 0.04;
     \\            float fresnel = f0 + (1.0 - f0) * pow(1.0 - facing, 5.0);
