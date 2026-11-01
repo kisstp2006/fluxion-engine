@@ -11,8 +11,9 @@
 //!
 //! and the scripts set them on the instance the moment it is made, before
 //! its `ready`: a number, a bool or text as itself, a vector as its numbers,
-//! a colour as `"#rrggbbaa"`, an enum's member by its name, an entity by its
-//! UUID, a list as a list. A field the struct no longer has, or one written
+//! a colour as `"#rrggbbaa"`, a rotation as its four numbers, an enum's member
+//! by its name, an entity by its UUID, a file by its path, a list as a list of
+//! any of those. A field the struct no longer has, or one written
 //! as something it does not hold, is said and passed over.
 
 const std = @import("std");

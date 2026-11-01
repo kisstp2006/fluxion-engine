@@ -2238,6 +2238,60 @@ test "a list of entities an @export holds is given by their UUIDs, one the world
     try testing.expect(global(app, file, "gone").asBool());
 }
 
+test "a list an @export holds takes every kind of value a single one does" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [128]u8 = undefined;
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var pixels: [4 * 4]u8 = @splat(255);
+    var name: [256]u8 = undefined;
+    try @import("fluxion_image").png.writeFile(testing.allocator, testing.io, try std.mem.print(&name, "{s}/pic.png", .{root}), .{ .width = 2, .height = 2, .pixels = &pixels, .row_pitch = 8 }, .{});
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "every.flux", .data =
+        \\enum Metal { tin, gold }
+        \\var told = "";
+        \\struct Every {
+        \\    @export var whole: [int];
+        \\    @export var number: [float];
+        \\    @export var flag: [bool];
+        \\    @export var text: [string];
+        \\    @export var plane: [vec2];
+        \\    @export var space: [vec3];
+        \\    @export var tint: [color];
+        \\    @export var turn: [quat];
+        \\    @export var metal: [Metal];
+        \\    @export var picture: [Texture];
+        \\    @export var thing: [Entity];
+        \\    @export var maybe: [?int];
+        \\    @export var anything: [any];
+        \\    @export @entity var marked: [any];
+        \\    @export var single: quat = quat();
+        \\    fn ready(self) {
+        \\        told = str(self.whole[0]) + " " + str(self.number[0]) + " " + str(self.flag[0]) + " " + self.text[0]
+        \\            + " " + str(self.plane[0].y) + " " + str(self.space[0].z) + " " + str(self.tint[0].a) + " " + str(self.turn[0].w)
+        \\            + " " + str(self.metal[0] == Metal.gold) + " " + str(self.picture.len == 1) + " " + self.thing[0].name()
+        \\            + " " + str(self.maybe[0] == null) + " " + self.anything[0] + " " + self.marked[0].name() + " " + str(self.single.w);
+        \\    }
+        \\}
+    });
+    const app = try scriptedAt(root);
+    defer app.destroy();
+    const level =
+        \\{ "fluxion_scene": 3, "entities": [
+        \\  { "uuid": "00000000-0000-4000-8000-00000000000a", "name": "post" },
+        \\  { "name": "all", "Script": { "source": "res://every.flux" }, "exports": {
+        \\    "whole": [7], "number": [1.5], "flag": [true], "text": ["hi"], "plane": [[1, 2]], "space": [[1, 2, 3]],
+        \\    "tint": ["#ff000080"], "turn": [[0, 0, 0, 1]], "metal": ["gold"], "picture": ["res://pic.png"],
+        \\    "thing": ["00000000-0000-4000-8000-00000000000a"], "maybe": [null], "anything": ["word"],
+        \\    "marked": ["00000000-0000-4000-8000-00000000000a"], "single": [0, 0, 0, 1] } }
+        \\] }
+    ;
+    _ = try scene.read(app, level, .{});
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    const file = app.findScript("res://every.flux").?;
+    try testing.expectEqualStrings("7 1.5 true hi 2.0 3.0 0.501960813999176 1.0 true true post true word post 1.0", globalText(app, file, "told"));
+}
+
 test "a default a script's field has is what a scene would write of it" {
     var doc: @import("fluxion_json").Document = try .init(testing.allocator);
     defer doc.deinit();

@@ -1828,6 +1828,9 @@ pub const Scripts = struct {
     /// or a map is `inner`: it holds no list or map of its own.
     fn fluxOfShape(self: *Scripts, shape: flux.Shape, field: flux.FieldInfo, value: json.Value, inner: bool) flux.Vm.Error!?flux.Value {
         const vm = self.vm;
+        // A list or a map marked `@entity`: whatever its items are said to
+        // hold, `any` too, they are entities.
+        if (inner and flux.annotationOf(field, "entity") != null) return self.entityOfJson(value);
         if (value == .null) return if (shape.nullable or shape.kind == .any) .null else null;
         const kind = shape.kind;
         switch (kind) {
@@ -1851,6 +1854,12 @@ pub const Scripts = struct {
                 var rgba: [4]f32 = .{ 0, 0, 0, 1 };
                 for (0..value.len()) |i| rgba[i] = @floatCast(value.get(i).asFloat(f64) orelse return null);
                 return try vm.newColor(rgba);
+            },
+            .quat => {
+                if (value.asArray() == null or value.len() != 4) return null;
+                var xyzw: [4]f32 = undefined;
+                for (&xyzw, 0..) |*each, i| each.* = @floatCast(value.get(i).asFloat(f64) orelse return null);
+                return try vm.newQuat(xyzw);
             },
             .enum_member => return memberNamed(shape, value.asString() orelse return null),
             .host => return try self.hostOfJson(shape.host orelse return null, value),
@@ -2672,6 +2681,11 @@ pub fn jsonOf(doc: *json.Document, value: flux.Value) json.EditError!json.Value 
                 const xyz = value.asVec3();
                 for (xyz) |each| try list.append(@as(f64, each));
             }
+            return list;
+        },
+        .quat => {
+            const list = try doc.array();
+            for (value.as(flux.object.Quat).xyzw) |each| try list.append(@as(f64, each));
             return list;
         },
         .color => {

@@ -1423,9 +1423,9 @@ fn spliced(comptime skinned: bool, comptime motion: bool) []const u8 {
 
 /// What the fragment stage starts with: the surface as the material says.
 /// One line, written after the stage's `{`.
-const prologue = " vec4 ALBEDO_TEXEL = sample_bias(ALBEDO_TEXTURE, UV, NOISE.z);" ++
+const prologue = " vec4 ALBEDO_TEXEL = sample_bias(ALBEDO_TEXTURE, vec2(UV.x, mix(UV.y, 1.0 - UV.y, fract(FACING.w * 0.5) * 2.0)), NOISE.z);" ++
     " vec4 SURFACE_TEXEL = sample_bias(SURFACE_TEXTURE, UV, NOISE.z);" ++
-    " vec3 EMISSION_TEXEL = toLinear(sample_bias(EMISSION_TEXTURE, UV, NOISE.z).rgb);" ++
+    " vec3 EMISSION_TEXEL = toLinear(sample_bias(EMISSION_TEXTURE, vec2(UV.x, mix(UV.y, 1.0 - UV.y, floor(FACING.w * 0.5))), NOISE.z).rgb);" ++
     " vec3 ALBEDO = toLinear(ALBEDO_TEXEL.rgb) * ALBEDO_COLOR.rgb * COLOR.rgb;" ++
     " float ALPHA = ALBEDO_TEXEL.a * ALBEDO_COLOR.a * COLOR.a;" ++
     " float METALLIC = SURFACE.x * SURFACE_TEXEL.b;" ++

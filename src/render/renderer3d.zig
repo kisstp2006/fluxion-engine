@@ -2677,11 +2677,13 @@ pub const Renderer3D = struct {
         }
         const blend = look.transparency == .alpha;
         const way: Way = .{ .cull = look.cull, .blend = blend };
+        var seen = lookOf(look, !look.normal_texture.isNone() or compiled.writes_normal_map);
+        seen.facing[3] = picturesTurned(app, look);
         found.value_ptr.* = .{
             .compiled = compiled,
             .textures = textures,
             .sampler = sampler,
-            .look = try self.lookIndex(app.gpa, lookOf(look, !look.normal_texture.isNone() or compiled.writes_normal_map)),
+            .look = try self.lookIndex(app.gpa, seen),
             .way = @intCast(way.index()),
             .blend = blend,
             .solid = look.transparency != .scissor,
@@ -3520,6 +3522,21 @@ const CookieCopy = struct {
     }
 };
 
+/// Which of a material's colour and glow have their rows from the bottom, as
+/// the shader reads it: one for the colour, two for the glow. A `RenderView`'s
+/// picture does on a backend that counts them so, and is read turned over,
+/// so a mesh shows it the same way up on every backend.
+fn picturesTurned(app: *App, look: Material3DData) f32 {
+    var turned: f32 = 0;
+    if (app.assets.get(look.albedo_texture)) |held| {
+        if (held.upside_down) turned += 1;
+    }
+    if (app.assets.get(look.emission_texture)) |held| {
+        if (held.upside_down) turned += 2;
+    }
+    return turned;
+}
+
 /// A material's numbers as the shader reads them.
 fn lookOf(look: Material3DData, normal_map: bool) Look {
     const glow = linear(look.emission);
@@ -3719,6 +3736,18 @@ test "a mesh is lit by the nearest lamps that reach it, nearest first, and no mo
     try testing.expectEqual([4]f32{ -1, -1, -1, -1 }, renderer.lampsFor(far)[0]);
     try testing.expectEqual(@as(f32, 0), distanceSquared(box, .zero));
     try testing.expectEqual(@as(f32, 4), distanceSquared(box, .init(3, 0, 0)));
+}
+
+test "a picture with its rows from the bottom is read turned over by a material, and only that one" {
+    const app = try @import("../test_helpers.zig").quarterSecondApp();
+    defer app.destroy();
+    const turned = try app.assets.addRenderTexture(2, 2, .linear, .{ 0, 0, 0, 0 }, true, "from the bottom");
+    const upright = try app.assets.addRenderTexture(2, 2, .linear, .{ 0, 0, 0, 0 }, false, "from the top");
+    try testing.expectEqual(@as(f32, 0), picturesTurned(app, .{}));
+    try testing.expectEqual(@as(f32, 0), picturesTurned(app, .{ .albedo_texture = upright, .emission_texture = upright }));
+    try testing.expectEqual(@as(f32, 1), picturesTurned(app, .{ .albedo_texture = turned, .emission_texture = upright }));
+    try testing.expectEqual(@as(f32, 2), picturesTurned(app, .{ .emission_texture = turned }));
+    try testing.expectEqual(@as(f32, 3), picturesTurned(app, .{ .albedo_texture = turned, .emission_texture = turned }));
 }
 
 test "a material's numbers are linear, as light adds up" {
