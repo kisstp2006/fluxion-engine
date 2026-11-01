@@ -123,6 +123,42 @@ pub const sunlit_part =
     \\
 ;
 
+/// How much of a lamp's light reaches a point in the air, for a shader with
+/// the `Shadows` block and its map, `spiral` and `lampView`: what the
+/// froxels' fog and a lit particle both ask.
+pub const lamp_shadow_part =
+    \\// How much of lamp `at`'s light reaches `q` past its shadow: four readings
+    \\// over a disc as wide as `reach` metres, each through its four texels.
+    \\float fogLampShadow(int at, vec3 q, vec3 l, float reach) {
+    \\    vec4 s = LAMP_SHADOWS[at];
+    \\    if (s.x < 0.0) {
+    \\        return 1.0;
+    \\    }
+    \\    int view = lampView(at, l);
+    \\    vec4 seen = SHADOW_MATRICES[view] * vec4(q, 1.0);
+    \\    vec3 here = seen.xyz / seen.w;
+    \\    vec4 rect = SHADOW_RECTS[view];
+    \\    vec4 info = SHADOW_VIEWS[view];
+    \\    float texels = clamp(reach / max(info.z * seen.w, 0.000001), 1.0, 8.0);
+    \\    float sum = 0.0;
+    \\    for (int i = 0; i < 4; i = i + 1) {
+    \\        vec2 off = spiral(i, 4) * (texels * SHADOW_ATLAS.x);
+    \\        sum = sum + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z);
+    \\    }
+    \\    return sum * 0.25;
+    \\}
+    \\
+;
+
+/// Where every pixel's walk reads the middle of its steps, the frames not
+/// being gathered. Before `shader_part`.
+pub const still_part =
+    \\float fogShift(vec3 p) {
+    \\    return -1.0;
+    \\}
+    \\
+;
+
 /// For a shader with no shadows - a billboard's, the backdrop's: fog that
 /// scatters is lit by nothing there, and every pixel walks the same.
 /// Before `shader_part`.
@@ -131,11 +167,7 @@ pub const unlit_part =
     \\    return vec3(0.0);
     \\}
     \\
-    \\float fogShift(vec3 p) {
-    \\    return -1.0;
-    \\}
-    \\
-;
+++ still_part;
 
 /// For the surfaces' shader, after `sunlit_part`: where the frames are
 /// gathered, each pixel's walk reads a different part of its steps each

@@ -4,7 +4,9 @@
 //! `Label3D`'s letters and each `Particles3D`'s particles, as quads made on
 //! the CPU each frame - turned as their entity is, or facing the camera -
 //! into one vertex buffer, and drawn in the 3D pass with a shader of their
-//! own: not lit, but in the environment's fog and the fog volumes.
+//! own: in the environment's fog and the fog volumes, and not lit - but for
+//! particles mixed by alpha, which a second shader, made the first time one
+//! is drawn, lights as the air is lit: see `lit_part`.
 //!
 //! **Where in the pass.** What is cut by its alpha - a `Sprite3D` with an
 //! `alpha_cut` - is drawn after the solid surfaces, writing depth as they
@@ -33,6 +35,7 @@ const hierarchy = @import("../scene/hierarchy.zig");
 const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 const components3d = @import("render3d_components.zig");
 const fog_volumes = @import("fog_volumes.zig");
+const froxel_fog = @import("froxel_fog.zig");
 const particles3d = @import("particles3d.zig");
 const shader3d = @import("shader3d.zig");
 const sprite = @import("sprite.zig");
@@ -68,10 +71,12 @@ pub const Way = struct {
     blend: Sprite3D.Blend = .alpha,
     depth: Depth = .tested,
     cull: bool = false,
+    /// Takes the light where it is: see `lit_part`.
+    lit: bool = false,
 
     /// One number for each way.
     fn key(self: Way) u32 {
-        return @as(u32, @backingInt(self.blend)) | @as(u32, @backingInt(self.depth)) << 2 | @as(u32, @intFromBool(self.cull)) << 4;
+        return @as(u32, @backingInt(self.blend)) | @as(u32, @backingInt(self.depth)) << 2 | @as(u32, @intFromBool(self.cull)) << 4 | @as(u32, @intFromBool(self.lit)) << 5;
     }
 
     pub const Depth = enum(u2) {
@@ -115,7 +120,46 @@ const Batch = struct {
     }
 };
 
-const source = vertex_part ++ fog_volumes.unlit_part ++ fog_volumes.shader_part ++ fragment_part;
+const source = vertex_part ++ fog_volumes.unlit_part ++ fog_volumes.shader_part ++ fragment_head ++ fragment_tail;
+
+/// The shader of what takes the light where it is.
+const lit_source = vertex_part ++ shader3d.lights_block ++
+    \\uniform Shadows : 4 {
+    \\
+++ shader3d.shadows_fields ++
+    \\}
+    \\
+    \\texture2d_shadow SHADOW_MAP : 5;
+    \\texture2d COOKIE_ATLAS : 7;
+    \\
+++ shader3d.spiral_part ++ shader3d.lamp_part ++ fog_volumes.sunlit_part ++ fog_volumes.lamp_shadow_part ++ fog_volumes.still_part ++
+    fog_volumes.shader_part ++ lit_part ++ fragment_head ++
+    \\    c = vec4(c.rgb * lightAt(WORLD_POSITION), c.a);
+    \\
+++ fragment_tail;
+
+/// The light on a particle: as the air takes it - a mote has no side that
+/// faces a light, and throws most of it on forward - by half, which a surface
+/// turned half toward the light gives back; and the light from everywhere.
+const lit_part =
+    \\// How wide a shadow's edge is taken on a particle, in metres.
+    \\const float SHADOW_WIDTH = 0.1;
+    \\
+    \\vec3 lightAt(vec3 p) {
+    \\    vec3 look = normalize(mix(p - CAMERA_POSITION.xyz, CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
+    \\    vec3 light = fogSunlight(p, look, SHADOW_WIDTH);
+    \\    [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
+    \\        vec4 arriving = lampArriving(i, p);
+    \\        if (arriving.r + arriving.g + arriving.b > 0.0) {
+    \\            vec3 l = (LIGHT_PLACES[i].xyz - p) / max(arriving.w, 0.0001);
+    \\            float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, l), 1.5);
+    \\            light = light + arriving.rgb * (phase * fogLampShadow(i, p, l, SHADOW_WIDTH));
+    \\        }
+    \\    }
+    \\    return AMBIENT.rgb + light * 0.5;
+    \\}
+    \\
+;
 
 const vertex_part =
     \\attribute vec3 POSITION : 0;
@@ -150,7 +194,7 @@ const vertex_part =
     \\
 ;
 
-const fragment_part =
+const fragment_head =
     \\vertex {
     \\    WORLD_POSITION = POSITION;
     \\    UV = TEXCOORD;
@@ -165,6 +209,10 @@ const fragment_part =
     \\    if (c.a < KNOBS.x) {
     \\        discard;
     \\    }
+    \\
+;
+
+const fragment_tail =
     \\    vec3 eye = CAMERA_POSITION.xyz;
     \\    if (CAMERA_FORWARD.w > 0.5) {
     \\        eye = WORLD_POSITION - CAMERA_FORWARD.xyz * dot(WORLD_POSITION - CAMERA_POSITION.xyz, CAMERA_FORWARD.xyz);
@@ -187,6 +235,10 @@ pub const Billboards = struct {
     device: *rhi.Device,
     module: ?shader.Module = null,
     gpu: rhi.Shader = .none,
+    /// What takes the light where it is: made the first time one is drawn,
+    /// as all those lamps and shadows take some compiling.
+    lit_module: ?shader.Module = null,
+    lit_gpu: rhi.Shader = .none,
     /// By `Way` and samples: made the first time it is drawn so.
     pipelines: std.AutoHashMapUnmanaged(u32, rhi.Pipeline) = .empty,
     refused: bool = false,
@@ -231,17 +283,35 @@ pub const Billboards = struct {
         errdefer self.module.?.deinit();
         const module = &self.module.?;
         const frame = module.block("Frame").?;
-        inline for (.{ .{ "VIEW_PROJECTION", "view_projection" }, .{ "CAMERA_POSITION", "camera_position" }, .{ "CAMERA_FORWARD", "camera_forward" }, .{ "FOG_COLOR", "fog_color" }, .{ "FOG_HEIGHT", "fog_height" }, .{ "TIME", "time" } }) |pair| {
+        inline for (.{ .{ "VIEW_PROJECTION", "view_projection" }, .{ "CAMERA_POSITION", "camera_position" }, .{ "CAMERA_FORWARD", "camera_forward" }, .{ "SUN_DIRECTIONS", "sun_directions" }, .{ "SUN_COLORS", "sun_colors" }, .{ "AMBIENT", "ambient" }, .{ "FOG_COLOR", "fog_color" }, .{ "FOG_HEIGHT", "fog_height" }, .{ "TIME", "time" } }) |pair| {
             std.debug.assert(frame.offsetOf(pair[0]).? == @offsetOf(shader3d.Frame, pair[1]));
         }
-        self.gpu = try device.createShader(.{
+        self.gpu = try gpuOf(device, module, "3D billboards");
+        return self;
+    }
+
+    fn gpuOf(device: *rhi.Device, module: *shader.Module, label: [:0]const u8) !rhi.Shader {
+        return device.createShader(.{
             .glsl = .{ .vertex = module.glsl.vertex, .fragment = module.glsl.fragment },
             .glsl_es = .{ .vertex = module.glsl_es.vertex, .fragment = module.glsl_es.fragment },
             .hlsl = .{ .vertex = module.hlsl.vertex, .fragment = module.hlsl.fragment },
             .spirv = .{ .vertex = module.spirv.vertex, .fragment = module.spirv.fragment },
-            .label = "3D billboards",
+            .label = label,
         });
-        return self;
+    }
+
+    /// The shader of what takes the light where it is, made if it is not.
+    fn litShader(self: *Billboards) !void {
+        if (self.lit_module != null) return;
+        var said: std.Io.Writer.Allocating = .init(self.gpa);
+        defer said.deinit();
+        var module = shader.compile(self.gpa, lit_source, &said.writer) catch |err| {
+            log.err("the lit particles' shader: {s}", .{said.written()});
+            return err;
+        };
+        errdefer module.deinit();
+        self.lit_gpu = try gpuOf(self.device, &module, "3D lit particles");
+        self.lit_module = module;
     }
 
     pub fn deinit(self: *Billboards, gpa: Allocator) void {
@@ -251,6 +321,8 @@ pub const Billboards = struct {
         if (!self.buffer.isNone()) self.device.destroyBuffer(self.buffer);
         if (!self.gpu.isNone()) self.device.destroyShader(self.gpu);
         if (self.module) |*held| held.deinit();
+        if (!self.lit_gpu.isNone()) self.device.destroyShader(self.lit_gpu);
+        if (self.lit_module) |*held| held.deinit();
         self.vertices.deinit(gpa);
         self.batches.deinit(gpa);
         self.emptied.deinit(gpa);
@@ -315,11 +387,18 @@ pub const Billboards = struct {
     }
 
     /// What the pass binds for every batch: the frame's numbers and the fog
-    /// volumes', and where the pass draws into.
+    /// volumes', and where the pass draws into; and the lamps, their shadows
+    /// and their pictures, for what takes the light where it is.
     pub const Pass = struct {
         list: *rhi.CommandList,
         frame: rhi.Buffer,
         fog: rhi.Buffer,
+        lights: rhi.Buffer,
+        shadows: rhi.Buffer,
+        shadow_map: rhi.Texture,
+        comparing: rhi.Sampler,
+        cookies: rhi.Texture,
+        cookie_sampler: rhi.Sampler,
         color_format: rhi.Format,
         depth_format: rhi.Format,
         samples: u32,
@@ -368,6 +447,12 @@ pub const Billboards = struct {
         try list.setPipeline(pipeline);
         try list.setUniformBuffer(0, pass.frame);
         try list.setUniformBuffer(fog_volumes.slot, pass.fog);
+        if (batch.way.lit) {
+            try list.setUniformBuffer(2, pass.lights);
+            try list.setUniformBuffer(shader3d.shadows_slot, pass.shadows);
+            try list.setTexture(shader3d.shadow_map_slot, pass.shadow_map, pass.comparing);
+            try list.setTexture(shader3d.cookie_slot, pass.cookies, pass.cookie_sampler);
+        }
         try list.setTexture(0, batch.texture, batch.sampler);
         try list.setVertexBuffer(0, self.buffer, 0);
         try list.draw(.{ .vertex_count = batch.count, .first_vertex = batch.first });
@@ -379,10 +464,14 @@ pub const Billboards = struct {
         const key = way.key() | @as(u32, std.math.log2_int(u32, pass.samples)) << 8;
         if (self.pipelines.get(key)) |held| return held;
         if (self.refused) return error.Refused;
-        const module = &self.module.?;
+        if (way.lit) self.litShader() catch |err| {
+            self.refused = true;
+            return err;
+        };
+        const module = if (way.lit) &self.lit_module.? else &self.module.?;
         const stride: u32 = @sizeOf(Vertex);
         const pipeline = self.device.createPipeline(.{
-            .shader = self.gpu,
+            .shader = if (way.lit) self.lit_gpu else self.gpu,
             .attributes = &.{
                 .{ .location = 0, .format = .float3, .offset = @offsetOf(Vertex, "position") },
                 .{ .location = 1, .format = .float2, .offset = @offsetOf(Vertex, "uv") },
@@ -403,8 +492,8 @@ pub const Billboards = struct {
             .depth_format = pass.depth_format,
             .samples = pass.samples,
             .uniform_blocks = try blockNames(module),
-            .textures = (try module.textureNames()).?,
-            .label = "3D billboards",
+            .textures = try froxel_fog.slotNames(module, .textures),
+            .label = if (way.lit) "3D lit particles" else "3D billboards",
         }) catch |err| {
             self.refused = true;
             log.err("the graphics driver refused the 3D billboards' pipeline: {s}", .{self.device.diagnostics()});
@@ -627,7 +716,7 @@ pub const Billboards = struct {
                     .count = count,
                     .texture = picture.gpu,
                     .sampler = app.assets.mipSamplerFor(picture.filter, .clamp_to_edge),
-                    .way = .{ .blend = settings.blend, .depth = if (settings.no_depth_test) .none else .tested },
+                    .way = .{ .blend = settings.blend, .depth = if (settings.no_depth_test) .none else .tested, .lit = settings.blend == .alpha and !settings.unshaded },
                     .depth = depthOf(view, bounds.center()),
                     .sequence = @intCast(self.batches.items.len),
                     .front = (settings.layers | looks.render_layers) & view.front_layers != 0,

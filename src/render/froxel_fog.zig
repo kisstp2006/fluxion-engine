@@ -166,28 +166,7 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\texture2d_shadow SHADOW_MAP : 5;
     \\texture2d COOKIE_ATLAS : 7;
     \\
-++ shader3d.color_part ++ shader3d.spiral_part ++ shader3d.lamp_part ++ fog_volumes.density_part ++ fog_volumes.sunlit_part ++ vertex_part ++
-    \\// How much of lamp `at`'s light reaches `q` past its shadow: four readings
-    \\// over a disc as wide as `reach` metres, each through its four texels.
-    \\float fogLampShadow(int at, vec3 q, vec3 l, float reach) {
-    \\    vec4 s = LAMP_SHADOWS[at];
-    \\    if (s.x < 0.0) {
-    \\        return 1.0;
-    \\    }
-    \\    int view = lampView(at, l);
-    \\    vec4 seen = SHADOW_MATRICES[view] * vec4(q, 1.0);
-    \\    vec3 here = seen.xyz / seen.w;
-    \\    vec4 rect = SHADOW_RECTS[view];
-    \\    vec4 info = SHADOW_VIEWS[view];
-    \\    float texels = clamp(reach / max(info.z * seen.w, 0.000001), 1.0, 8.0);
-    \\    float sum = 0.0;
-    \\    for (int i = 0; i < 4; i = i + 1) {
-    \\        vec2 off = spiral(i, 4) * (texels * SHADOW_ATLAS.x);
-    \\        sum = sum + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z);
-    \\    }
-    \\    return sum * 0.25;
-    \\}
-    \\
+++ shader3d.color_part ++ shader3d.spiral_part ++ shader3d.lamp_part ++ fog_volumes.density_part ++ fog_volumes.sunlit_part ++ vertex_part ++ fog_volumes.lamp_shadow_part ++
     \\fragment {
     \\    float w = (GRID.w + DEPTHS.w) / GRID.z;
     \\    float d = DEPTHS.x * exp(w * DEPTHS.z);
@@ -556,7 +535,7 @@ fn compile(gpa: Allocator, device: *rhi.Device, stage: *Stage, source: []const u
 /// The names of a module's blocks or textures by slot, a slot nothing is
 /// at named by nothing: the passes take the slots the surfaces' shader
 /// gives the same blocks and pictures, so theirs have gaps.
-fn slotNames(module: *shader.Module, comptime which: enum { blocks, textures }) ![]const [:0]const u8 {
+pub fn slotNames(module: *shader.Module, comptime which: enum { blocks, textures }) ![]const [:0]const u8 {
     const arena = module.arena.allocator();
     const items = if (which == .blocks) module.blocks else module.textures;
     var most: usize = 0;

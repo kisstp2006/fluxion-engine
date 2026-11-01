@@ -100,6 +100,33 @@ test "the boxes a camera sees are drawn together, and one behind it is left out"
     try testing.expectEqual(@as(u32, 5), app.renderer3d.drawn);
 }
 
+test "particles mixed by alpha take the light where it is, unless unshaded; what adds gives its own" {
+    const app = try headless();
+    defer app.destroy();
+    const Particles3D = components.Particles3D;
+    _ = try looking(app);
+    const burst: Particles3D = .{ .amount = 4, .explosiveness = 1, .lifetime = 5, .gravity = .zero };
+    const dust = burst;
+    var flame = burst;
+    flame.unshaded = true;
+    var sparks = burst;
+    sparks.blend = .additive;
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 1), dust });
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), flame });
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, -1), sparks });
+    app.time.source = .{ .fixed = 1.0 / 60.0 };
+    _ = try app.step();
+    const flat = &app.renderer3d.billboards.?;
+    // The shader that lights them is made, and only for them.
+    try testing.expect(flat.lit_module != null);
+    var lit: u32 = 0;
+    for (flat.batches.items) |batch| {
+        if (batch.way.lit) lit += 1;
+    }
+    try testing.expectEqual(@as(usize, 3), flat.batches.items.len);
+    try testing.expectEqual(@as(u32, 1), lit);
+}
+
 test "the 3D passes are made the first time anything 3D is drawn, and a debug view's variant only once one is on" {
     const app = try headless();
     defer app.destroy();

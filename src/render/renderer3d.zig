@@ -1460,6 +1460,12 @@ pub const Renderer3D = struct {
             .list = list,
             .frame = self.frame,
             .fog = self.fog,
+            .lights = self.lights,
+            .shadows = self.shadows,
+            .shadow_map = shadow_map,
+            .comparing = self.comparing,
+            .cookies = self.cookie_atlas orelse self.white,
+            .cookie_sampler = self.cookieSampler(),
             .color_format = post.light_format,
             .depth_format = depth_format,
             .samples = samples,
@@ -1533,7 +1539,9 @@ pub const Renderer3D = struct {
         if (!fronted) try flat.drawRest(pass);
         // The pictures and words over everything, with the surfaces there -
         // in the world's pass where none of those is.
-        try flat.drawFront(.{ .list = list, .frame = self.frame_in_use, .fog = self.fog, .color_format = post.light_format, .depth_format = depth_format, .samples = samples });
+        var front_pass = pass;
+        front_pass.frame = self.frame_in_use;
+        try flat.drawFront(front_pass);
         try list.endPass();
         try device.submit();
         self.drawn = @intCast(items.len);

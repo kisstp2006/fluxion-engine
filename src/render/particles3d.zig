@@ -28,8 +28,14 @@
 //! scale from `scale_min` to `scale_max`, its colour from `color` to
 //! `color_random`, each multiplied by its end by the end of its life. With
 //! `align_to_velocity` it lies along the way it goes, `stretch` times its
-//! speed longer: a streak of rain. Drawn by `render/billboards.zig`, not lit
-//! but in the fog, the furthest first where they are mixed by alpha.
+//! speed longer: a streak of rain. Drawn by `render/billboards.zig`, in the
+//! fog, the furthest first where they are mixed by alpha.
+//!
+//! **What lights it.** What is mixed by alpha takes the light where it is, as
+//! dust and smoke do: the light from everywhere, the suns and the lamps, past
+//! their shadows, and is dark where they do not reach. `unshaded` makes it
+//! give its own colour instead, as a flame; what adds, takes away or
+//! multiplies always does: that is light itself, not something it falls on.
 
 const std = @import("std");
 const testing = std.testing;
@@ -162,6 +168,9 @@ pub const Particles3D = extern struct {
     /// How it goes onto what is behind it: mixed by its alpha, added for a
     /// glow, taken away, or multiplied.
     blend: components3d.Sprite3D.Blend = .alpha,
+    /// Gives its own colour whatever light is on it, as a flame, where it is
+    /// mixed by alpha and would otherwise take the light where it is.
+    unshaded: bool = false,
     /// Whether it faces the camera, or the camera turning only about its up.
     billboard: components3d.Billboard = .enabled,
     /// Drawn over everything, whatever is in front of it.
@@ -201,6 +210,7 @@ pub const Particles3D = extern struct {
         .frames_across = .{attr.Range{ .min = 1, .max = 256 }},
         .frames_down = .{attr.Range{ .min = 1, .max = 256 }},
         .blend = .{attr.Group{ .name = "Drawing" }},
+        .unshaded = .{attr.Doc{ .text = "Gives its own colour whatever light is on it, as a flame. Off, what is mixed by alpha takes the light where it is, as dust and smoke do; what adds, takes away or multiplies always gives its own" }},
         .layers = .{attr.Layers{ .names = .render_3d }},
     };
 };
