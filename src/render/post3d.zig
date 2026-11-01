@@ -24,6 +24,8 @@
 //!   drawn there; what is seen there is added, as much as the surface's
 //!   Fresnel says, fading toward the screen's edges and with distance, and
 //!   blurred the more the rougher the surface and the further what it shows.
+//!   The air's light in front of what is seen is taken out first, or a lit
+//!   fog would be counted twice, and most on what mirrors most.
 //! - **Temporal antialiasing**, where the draw asks for it (`Taa`): the
 //!   light, drawn a part of a pixel aside this frame, added to what the
 //!   view gathered up to last frame, taken back along each pixel's motion
@@ -493,10 +495,36 @@ const gather_source = vertex_part ++
 
 /// The light, with what smooth surfaces reflect of the screen added:
 /// `KNOBS.x` how far a reflection is looked for, `KNOBS.y` how strong.
-const reflect_source = vertex_part ++
+const reflect_head = vertex_part ++
     \\texture2d SOURCE : 0;
     \\
-++ geometry_part ++
+++ geometry_part;
+
+/// What of the air's light is before `depth` along the view at `uv`, in
+/// `rgb`, and how much of what is behind it shows, in `a`: none and all of it,
+/// where the frame has no grid of the air.
+const reflect_no_air =
+    \\vec4 airAt(vec2 uv, float depth) {
+    \\    return vec4(0.0, 0.0, 0.0, 1.0);
+    \\}
+    \\
+;
+
+/// The same read from the froxels' grid, `MORE` saying where it begins, the
+/// log of how far it reaches, and its slices. See `froxel_fog.shader_part`.
+const reflect_air =
+    \\texture3d AIR : 2;
+    \\
+    \\vec4 airAt(vec2 uv, float depth) {
+    \\    float count = MORE.w;
+    \\    float w = log(max(depth / MORE.y, 0.000001)) / MORE.z;
+    \\    vec3 at = vec3(uv, clamp(w - 0.5 / count, 0.5 / count, 1.0 - 0.5 / count));
+    \\    return mix(vec4(0.0, 0.0, 0.0, 1.0), sample_level(AIR, at, 0.0), clamp(w * count, 0.0, 1.0));
+    \\}
+    \\
+;
+
+const reflect_body =
     \\fragment {
     \\    vec4 light = sample_level(SOURCE, UV, 0.0);
     \\    vec4 g = sample_level(GEOMETRY, UV, 0.0);
@@ -575,17 +603,25 @@ const reflect_source = vertex_part ++
     \\                }
     \\                seen = seen / 16.0;
     \\            }
+    \\            // What was seen has the air before it in the picture already,
+    \\            // the air between the eye and there. Reflected it would show twice:
+    \\            // only the surface goes back, as what lies before this one shows it.
+    \\            vec4 before_hit = airAt(hit, sample_level(GEOMETRY, hit, 0.0).z);
+    \\            seen = max(seen - before_hit.rgb, vec3(0.0)) / max(before_hit.a, 0.05);
     \\            float facing = clamp(dot(-v, n), 0.0, 1.0);
     \\            float f0 = g.w < 0.0 ? 0.6 : 0.04;
     \\            float fresnel = f0 + (1.0 - f0) * pow(1.0 - facing, 5.0);
     \\            vec2 edge = min(hit, vec2(1.0) - hit);
     \\            float fade = clamp(min(edge.x, edge.y) * 10.0, 0.0, 1.0) * clamp(1.0 - high / reach, 0.0, 1.0) * clamp((gloss - 0.35) / 0.3, 0.0, 1.0);
-    \\            result = result + seen * (fresnel * fade * KNOBS.y);
+    \\            result = result + seen * (fresnel * fade * KNOBS.y) * airAt(UV, g.z).a;
     \\        }
     \\    }
     \\    target = vec4(result, light.a);
     \\}
 ;
+
+const reflect_source = reflect_head ++ reflect_no_air ++ reflect_body;
+const reflect_air_source = reflect_head ++ reflect_air ++ reflect_body;
 
 /// The sun's light at half the size: its rays toward it on the screen, at
 /// `KNOBS.xy`, `KNOBS.z` of them - from what is far brighter than white
@@ -919,6 +955,13 @@ const Pass = struct {
     at: u32 = 0,
 };
 
+/// The air's light this frame, for what is read back from the picture to know
+/// what of it is there: the froxels' grid, and `Frame.fog_grid`'s numbers.
+pub const Air = struct {
+    grid: rhi.Texture,
+    numbers: [4]f32,
+};
+
 /// A pass's shader and the pipelines it is drawn with.
 const Stage = struct {
     module: ?shader.Module = null,
@@ -1130,6 +1173,7 @@ pub const Post3D = struct {
     gather_bytes: Stage = .{},
     gather_light: Stage = .{},
     reflect: Stage = .{},
+    reflect_through_air: Stage = .{},
     shafts: Stage = .{},
     rays: Stage = .{},
     rays_blur: Stage = .{},
@@ -1174,6 +1218,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.occlusion, occlusion_source, .rgba8_unorm, false, "3D occlusion");
         try self.compile(gpa, &self.occlusion_blur, occlusion_blur_source, .rgba8_unorm, false, "3D occlusion, smoothed");
         try self.compile(gpa, &self.reflect, reflect_source, light_format, false, "3D reflections");
+        try self.compile(gpa, &self.reflect_through_air, reflect_air_source, light_format, false, "3D reflections, through the air");
         try self.compile(gpa, &self.shafts, shafts_source, light_format, false, "3D sun's rays");
         try self.compile(gpa, &self.rays, rays_source, light_format, false, "3D light in the air");
         try self.compile(gpa, &self.rays_blur, rays_blur_source, light_format, false, "3D light in the air, smoothed");
@@ -1193,7 +1238,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.over_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.reflect_through_air, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.over_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1315,7 +1360,7 @@ pub const Post3D = struct {
     /// says, and gathered over frames with `taa` where the targets hold the
     /// geometry and the motion. Over what `into` holds by the light's alpha
     /// with `over`, or in place of it.
-    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool, taa: ?Taa, gathering: ?Gathering) !void {
+    pub fn finish(self: *Post3D, gpa: Allocator, targets: *Targets, into: rhi.RenderTarget, out_width: u32, out_height: u32, look: Look, over: bool, through: ?Air, taa: ?Taa, gathering: ?Gathering) !void {
         const device = self.device;
         self.passes.clearRetainingCapacity();
         const flip = material.screenFlip(device);
@@ -1332,9 +1377,12 @@ pub const Post3D = struct {
                 .usage = .{ .sampled = true, .render_target = true },
                 .label = "3D reflected",
             });
-            try self.queueReading(gpa, self.reflect.pipeline, .{ .texture = targets.reflected.? }, width, height, .dont_care, &.{ targets.light, geometry }, 0b10, .{
+            const pipeline = if (through != null) self.reflect_through_air.pipeline else self.reflect.pipeline;
+            const sources: []const rhi.Texture = if (through) |held| &.{ targets.light, geometry, held.grid } else &.{ targets.light, geometry };
+            try self.queueReading(gpa, pipeline, .{ .texture = targets.reflected.? }, width, height, .dont_care, sources, 0b10, .{
                 .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
                 .knobs = .{ look.ssr_distance, look.ssr_intensity, 0, 0 },
+                .more = if (through) |held| held.numbers else @splat(0),
             });
             source = targets.reflected.?;
         };
@@ -1725,7 +1773,7 @@ fn whiteOf(temperature: f32) [4]f32 {
 }
 
 test "every pass's shader compiles for every backend, and its numbers are laid out as the engine writes them" {
-    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, over_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
+    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, over_source, reflect_air_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {

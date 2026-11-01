@@ -1556,7 +1556,7 @@ pub const Renderer3D = struct {
             const blend: f32 = if (pair.fresh or self.seen.fresh) 1 else @max(1 / @as(f32, @floatFromInt(self.seen.frames)), taa_blend);
             taa = .{ .previous = pair.previous, .next = pair.next, .blend = blend, .size = if (upscaled) gathered else .{ 0, 0 } };
         }
-        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, taa, self.gatheringOf(app, view_key));
+        try post.finish(gpa, targets, into, width, height, if (self.geometry_drawn) look else look.withoutGeometry(), clear == null, if (self.froxel) |grid| .{ .grid = grid, .numbers = .{ 1, froxel_fog.near, @log(froxel_fog.far / froxel_fog.near), froxel_fog.slices } } else null, taa, self.gatheringOf(app, view_key));
         // A debug view of one of the frame's pictures, over it: where this
         // frame drew that picture.
         if (self.debug.view.picture()) |picture| {
