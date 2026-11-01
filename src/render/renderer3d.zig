@@ -501,6 +501,9 @@ const Lamp = struct {
     specular: f32 = 1,
     /// The nearest its light is counted from: see `lightmapper.lampNear`.
     near: f32 = lightmapper.least_lamp_distance,
+    /// How wide it looks from what it mirrors in: half a rectangle across
+    /// and up, or a ball's radius and nought. Noughts for a point.
+    half_size: [2]f32 = .{ 0, 0 },
     /// A spot light's up: its cookie's top.
     up: math.Vec3 = .unit_y,
     /// Its cookie's picture, and the tile of the cookie atlas it is in.
@@ -1926,7 +1929,7 @@ pub const Renderer3D = struct {
             lights.aims[at] = .{ lamp.aim.x, lamp.aim.y, lamp.aim.z, lamp.edge };
             lights.cones[at] = .{ lamp.cone, lamp.falloff, lamp.specular, lamp.near };
             lights.ups[at] = .{ lamp.up.x, lamp.up.y, lamp.up.z, @tan(lamp.angle) };
-            lights.air[at] = .{ lamp.air, 0, 0, 0 };
+            lights.air[at] = .{ lamp.air, lamp.half_size[0], lamp.half_size[1], 0 };
             if (!lamp.cookie.isNone()) lights.cookies[at] = cookieRect(lamp.cookie_tile, bottom_left);
         }
         try self.device.updateBuffer(self.lights, 0, std.mem.asBytes(&lights));
@@ -2032,6 +2035,7 @@ pub const Renderer3D = struct {
                     lamp.near = lightmapper.lampNear(@max(light.size, 0));
                     lamp.entity = entity.toInt();
                     lamp.air = froxel_fog.airOf(light.volumetric);
+                    lamp.half_size = .{ @max(light.size, 0) * 0.5, 0 };
                     if (light.shadow) lamp.shadow = .{ .bias = light.shadow_bias, .normal_bias = light.shadow_normal_bias, .blur = light.shadow_blur, .size = @max(light.size, 0) };
                     // Its way and up, which turn its cookie; its cone is none.
                     lamp.aim = placed.forward().tryNorm() orelse .init(0, 0, -1);
@@ -2060,6 +2064,10 @@ pub const Renderer3D = struct {
                     lamp.near = lightmapper.lampNear(@max(light.size, 0));
                     lamp.entity = entity.toInt();
                     lamp.air = froxel_fog.airOf(light.volumetric);
+                    lamp.half_size = if (light.area_width > 0 or light.area_height > 0)
+                        .{ @max(light.area_width, 0.001) * 0.5, @max(light.area_height, 0.001) * 0.5 }
+                    else
+                        .{ @max(light.size, 0) * 0.5, 0 };
                     lamp.aim = placed.forward().tryNorm() orelse continue;
                     lamp.angle = std.math.clamp(light.angle, 0, std.math.degreesToRadians(89.9));
                     lamp.edge = @cos(lamp.angle);
@@ -3599,6 +3607,7 @@ fn lookOf(look: Material3DData, normal_map: bool) Look {
             if (normal_map) 1 else 0,
         },
         .facing = .{ if (look.cull == .back) 0 else 1, if (look.transparency == .alpha) 1 else 0, dielectricF0(look), 0 },
+        .coat = .{ std.math.clamp(look.clearcoat, 0, 1), std.math.clamp(look.clearcoat_roughness, 0, 1), std.math.clamp(look.anisotropy, -0.95, 0.95), look.anisotropy_rotation },
     };
 }
 

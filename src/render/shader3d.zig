@@ -220,6 +220,9 @@ pub const Look = extern struct {
     /// its picture's alpha: a world drawn over a skybox; and how much light
     /// it mirrors face on where it is not metal.
     facing: [4]f32,
+    /// How strong its clear coat is, and how rough; how far its gloss is
+    /// drawn out along its grain, and how far that grain is turned.
+    coat: [4]f32,
 };
 
 /// Every lamp of a frame, as the `Lights` block says.
@@ -505,6 +508,7 @@ const engine_head =
     \\    vec4 SURFACE;
     \\    vec4 FEEL;
     \\    vec4 FACING;
+    \\    vec4 COAT;
     \\}
     \\
 ++ lights_block ++
@@ -571,17 +575,42 @@ const engine_head =
 ++ color_part ++
     \\// The light that leaves a surface toward the eye, of one that comes
     \\// from `l`, a unit of it: what it scatters, and what it reflects.
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness) {
-    \\    return shineGlossed(n, v, l, albedo, metallic, roughness, 1.0);
+    \\// Karis's fit, for phones, of the split sum's second half: what of the
+    \\// light round it a surface of `roughness` reflects seen at `nv`, as a
+    \\// scale of its colour at a glance and what is added to it.
+    \\vec2 envBrdf(float roughness, float nv) {
+    \\    vec4 r = vec4(-1.0, -0.0275, -0.572, 0.022) * roughness + vec4(1.0, 0.0425, 1.04, -0.04);
+    \\    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    \\    return vec2(-1.04, 1.04) * a004 + vec2(r.z, r.w);
     \\}
     \\
-    \\// `shine` with its gloss times `gloss`: a lamp's `specular`.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, float gloss) {
+    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent) {
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent);
+    \\}
+    \\
+    \\// How much of the light it mirrors a surface really gives back, seen at
+    \\// `nv`: the mirror's one bounce, and what its roughness keeps from it,
+    \\// which is not lost but bounces on and comes out in its colour (Fdez-Agüera
+    \\// 2019). Without it a rough metal goes dark, which no metal does.
+    \\vec3 mirrorOf(float roughness, float nv, vec3 f0) {
+    \\    vec2 ab = envBrdf(roughness, nv);
+    \\    vec3 once = f0 * ab.x + vec3(ab.y);
+    \\    float kept = max(1.0 - ab.x - ab.y, 0.0);
+    \\    vec3 mean = f0 + (vec3(1.0) - f0) / 21.0;
+    \\    return once + once * mean / (vec3(1.0) - mean * kept) * kept;
+    \\}
+    \\
+    \\// `shine` with what its light is: `l` the way it comes for what it
+    \\// scatters and `shines` for what it mirrors, a wide lamp's nearest point
+    \\// to the mirrored ray; its gloss times `gloss`, a lamp's `specular`; and
+    \\// `wide` more spread, which a wide lamp's gloss has, its peak as much lower.
+    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent) {
     \\    float n_l = max(dot(n, l), 0.0);
-    \\    if (n_l <= 0.0) {
+    \\    float g_l = max(dot(n, shines), 0.0);
+    \\    if (n_l <= 0.0 && g_l <= 0.0) {
     \\        return vec3(0.0);
     \\    }
-    \\    vec3 h = normalize(v + l);
+    \\    vec3 h = normalize(v + shines);
     \\    float n_v = max(dot(n, v), 0.0001);
     \\    float n_h = max(dot(n, h), 0.0);
     \\    // Held to one: a lamp at the eye makes `h` the very `v`, and a dot a
@@ -590,16 +619,45 @@ const engine_head =
     \\    float h_v = clamp(dot(h, v), 0.0, 1.0);
     \\    float rough = max(roughness, 0.045);
     \\    float a = rough * rough;
-    \\    float a2 = a * a;
+    \\    float a_wide = min(a + wide, 1.0);
+    \\    float a2 = a_wide * a_wide;
     \\    float d = n_h * n_h * (a2 - 1.0) + 1.0;
     \\    float spread = a2 / (PI * d * d);
+    \\    // Drawn out along the surface's grain, where it has one and its mesh says
+    \\    // which way that is.
+    \\    if (abs(COAT.z) > 0.001 && dot(tangent.xyz, tangent.xyz) > 0.001) {
+    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
+    \\        vec3 b = cross(n, t) * tangent.w;
+    \\        vec3 along = t * cos(COAT.w) + b * sin(COAT.w);
+    \\        vec3 across = b * cos(COAT.w) - t * sin(COAT.w);
+    \\        float a_t = max(a_wide * (1.0 + COAT.z), 0.002);
+    \\        float a_b = max(a_wide * (1.0 - COAT.z), 0.002);
+    \\        float t_h = dot(along, h) / a_t;
+    \\        float b_h = dot(across, h) / a_b;
+    \\        float q = t_h * t_h + b_h * b_h + n_h * n_h;
+    \\        spread = 1.0 / (PI * a_t * a_b * q * q);
+    \\    }
     \\    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    \\    float hidden = (n_v / (n_v * (1.0 - k) + k)) * (n_l / (n_l * (1.0 - k) + k));
+    \\    float hidden = (n_v / (n_v * (1.0 - k) + k)) * (g_l / (g_l * (1.0 - k) + k));
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, metallic);
     \\    vec3 fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - h_v, 5.0);
-    \\    vec3 reflected = fresnel * (spread * hidden / (4.0 * n_v * n_l + 0.0001));
+    \\    vec3 reflected = fresnel * (spread * hidden / (4.0 * n_v * g_l + 0.0001));
+    \\    // What its one bounce loses, as `mirrorOf` says.
+    \\    vec2 ab = envBrdf(roughness, n_v);
+    \\    reflected = reflected * (vec3(1.0) + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0));
     \\    vec3 scattered = (vec3(1.0) - fresnel) * (1.0 - metallic) * albedo;
-    \\    return (scattered + reflected * PI * gloss) * n_l;
+    \\    vec3 under = scattered * n_l + reflected * (PI * gloss * g_l);
+    \\    if (COAT.x <= 0.0) {
+    \\        return under;
+    \\    }
+    \\    // The clear coat over all of it: a mirror of its own, of varnish.
+    \\    float coat_a = max(COAT.y, 0.045);
+    \\    coat_a = min(coat_a * coat_a + wide, 1.0);
+    \\    float coat_a2 = coat_a * coat_a;
+    \\    float coat_d = n_h * n_h * (coat_a2 - 1.0) + 1.0;
+    \\    float coat_f = (0.04 + 0.96 * pow(1.0 - h_v, 5.0)) * COAT.x;
+    \\    float coat = coat_f * coat_a2 / (PI * coat_d * coat_d) * 0.25 / max(h_v * h_v, 0.01);
+    \\    return under * (1.0 - coat_f) + vec3(coat * PI * gloss * g_l);
     \\}
     \\
 ++ lamp_part ++ smooth_parts.noise ++
@@ -848,8 +906,8 @@ const engine_head =
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
     \\// though it faced `n`.
-    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness) {
-    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness) * SUN_COLORS[which].rgb;
+    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
+    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness, tangent) * SUN_COLORS[which].rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -857,7 +915,7 @@ const engine_head =
     \\}
     \\
     \\// One lamp's light on a surface at `p`: none for -1.
-    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness) {
+    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
     \\    if (which < 0.0) {
     \\        return vec3(0.0);
     \\    }
@@ -867,7 +925,35 @@ const engine_head =
     \\        return vec3(0.0);
     \\    }
     \\    vec3 l = (LIGHT_PLACES[at].xyz - p) / max(arriving.w, 0.0001);
-    \\    vec3 light = shineGlossed(n, v, l, albedo, metallic, roughness, LIGHT_CONES[at].z) * arriving.rgb;
+    \\    // A lamp with a size: what it mirrors comes from its point nearest the
+    \\    // mirrored ray, and spreads the wider it looks from here. A rectangle
+    \\    // `LIGHT_AIR.yz` half across its up and right, or a ball of `y`.
+    \\    vec3 shines = l;
+    \\    float wide = 0.0;
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    if (sized.y > 0.0) {
+    \\        vec3 mirrored_ray = reflect(-v, n);
+    \\        vec3 to = LIGHT_PLACES[at].xyz - p;
+    \\        vec3 to_shines = to;
+    \\        float reach = sized.y;
+    \\        if (sized.z > 0.0) {
+    \\            vec3 aim = LIGHT_AIMS[at].xyz;
+    \\            vec3 up = LIGHT_UPS[at].xyz;
+    \\            vec3 right = cross(aim, up);
+    \\            float toward = dot(mirrored_ray, aim);
+    \\            float along = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
+    \\            vec3 off = mirrored_ray * max(along, 0.0) - to;
+    \\            to_shines = to + right * clamp(dot(off, right), -sized.y, sized.y) + up * clamp(dot(off, up), -sized.z, sized.z);
+    \\            reach = (sized.y + sized.z) * 0.5;
+    \\        } else {
+    \\            vec3 past = mirrored_ray * dot(to, mirrored_ray) - to;
+    \\            to_shines = to + past * clamp(sized.y / max(length(past), 0.0001), 0.0, 1.0);
+    \\        }
+    \\        float away = max(length(to_shines), 0.0001);
+    \\        shines = to_shines / away;
+    \\        wide = reach / (2.0 * away);
+    \\    }
+    \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent) * arriving.rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -996,15 +1082,6 @@ const engine_tail =
     \\        p = (vec2(1.0) - abs(vec2(p.y, p.x))) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
     \\    }
     \\    return p;
-    \\}
-    \\
-    \\// Karis's fit, for phones, of the split sum's second half: what of the
-    \\// light round it a surface of `roughness` reflects seen at `nv`, as a
-    \\// scale of its colour at a glance and what is added to it.
-    \\vec2 envBrdf(float roughness, float nv) {
-    \\    vec4 r = vec4(-1.0, -0.0275, -0.572, 0.022) * roughness + vec4(1.0, 0.0425, 1.04, -0.04);
-    \\    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-    \\    return vec2(-1.04, 1.04) * a004 + vec2(r.z, r.w);
     \\}
     \\
     \\// Where square `level` of a reflection probe's block is, from its corner,
@@ -1181,13 +1258,13 @@ const engine_tail =
     \\// and its shadow written out twelve times over takes d3dcompiler
     \\// seconds to compile.
     \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness,
-    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1) {
+    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1, vec4 tangent) {
     \\    vec3 light = vec3(0.0);
     \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
-    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness) * (s == 0 ? baked_sun : 1.0);
+    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, tangent) * (s == 0 ? baked_sun : 1.0);
     \\    }
     \\    [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
-    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness);
+    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, tangent);
     \\    }
     \\    return light;
     \\}
@@ -1196,17 +1273,32 @@ const engine_tail =
     \\// they hold it - hidden below its own horizon - and the light from
     \\// everywhere, `around`, where they do not.
     \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
-    \\    vec3 mirrored = f0 * around;
+    \\    float nv = max(dot(n, v), 0.0);
+    \\    vec3 mirror = mirrorOf(roughness, nv, f0);
+    \\    vec3 mirrored = mirror * around;
+    \\    vec3 r = reflect(-v, n);
+    \\    float horizon = clamp(1.0 + dot(r, ng), 0.0, 1.0);
     \\    if (REFLECTION_INFO.x > 0.5) {
-    \\        vec3 r = reflect(-v, n);
     \\        vec4 seen = probesReflect(p, r, roughness, around);
     \\        if (seen.a > 0.0) {
-    \\            vec2 ab = envBrdf(roughness, max(dot(n, v), 0.0));
-    \\            float horizon = clamp(1.0 + dot(r, ng), 0.0, 1.0);
-    \\            mirrored = seen.rgb * (f0 * ab.x + vec3(ab.y)) * (horizon * horizon) + mirrored * (1.0 - seen.a);
+    \\            mirrored = seen.rgb * mirror * (horizon * horizon) + mirrored * (1.0 - seen.a);
     \\        }
     \\    }
+    \\    if (COAT.x > 0.0) {
+    \\        vec3 coated = around;
+    \\        if (REFLECTION_INFO.x > 0.5) {
+    \\            vec4 seen = probesReflect(p, r, COAT.y, around);
+    \\            coated = seen.rgb + around * (1.0 - seen.a);
+    \\        }
+    \\        float coat_f = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * COAT.x;
+    \\        mirrored = mirrored * (1.0 - coat_f) + coated * (coat_f * horizon * horizon);
+    \\    }
     \\    return mirrored;
+    \\}
+    \\
+    \\// What of the light from everywhere it scatters: what it does not mirror.
+    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo) {
+    \\    return albedo * (1.0 - m) * (vec3(1.0) - mirrorOf(roughness, max(dot(n, v), 0.0), f0));
     \\}
     \\
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
@@ -1217,7 +1309,7 @@ const engine_tail =
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1);
+    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent);
     \\    // The screen's occlusion: all of it on the light from everywhere, and
     \\    // `AO_LIGHT` of it on the lights' own.
     \\    float occluded = screenAo(p);
@@ -1225,7 +1317,7 @@ const engine_tail =
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around);
-    \\    light = light + (albedo * (1.0 - m) * around + mirrored) * (ao * occluded);
+    \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo) * around + mirrored) * (ao * occluded);
     \\    vec3 color = mix(light, albedo, FEEL.x) + emission;
     \\    float far = length(p - CAMERA_POSITION.xyz);
     \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
@@ -1254,10 +1346,10 @@ const engine_tail =
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    int shown = int(DEBUG_VIEW + 0.5);
     \\    if (shown == 1) {
-    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1) * mix(1.0, occluded, AO_LIGHT);
+    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent) * mix(1.0, occluded, AO_LIGHT);
     \\    }
     \\    if (shown == 2) {
-    \\        return (albedo * (1.0 - m) * around + mirroredOf(p, ng, n, v, roughness, f0, around)) * (ao * occluded);
+    \\        return (scattersOf(n, v, roughness, f0, m, albedo) * around + mirroredOf(p, ng, n, v, roughness, f0, around)) * (ao * occluded);
     \\    }
     \\    if (shown == 3) {
     \\        float seen = 1.0;
@@ -1282,7 +1374,7 @@ const engine_tail =
     \\        return around;
     \\    }
     \\    // The light on it alone, as though it were white and not metal.
-    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1);
+    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1, tangent);
     \\    return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\}
     \\
@@ -2208,7 +2300,7 @@ fn checkLayout(module: *const shader.Module) void {
     const look = module.block("Material").?;
     inline for (.{
         .{ "ALBEDO_COLOR", "albedo_color" }, .{ "EMISSION_COLOR", "emission_color" }, .{ "UV_PLACE", "uv_place" },
-        .{ "SURFACE", "surface" },           .{ "FEEL", "feel" },                     .{ "FACING", "facing" },
+        .{ "SURFACE", "surface" },           .{ "FEEL", "feel" },                     .{ "FACING", "facing" }, .{ "COAT", "coat" },
     }) |pair| std.debug.assert(look.offsetOf(pair[0]).? == @offsetOf(Look, pair[1]));
     std.debug.assert(look.size == @sizeOf(Look));
     const lights = module.block("Lights").?;
@@ -2236,7 +2328,7 @@ fn checkLayout(module: *const shader.Module) void {
 
 test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
-    try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
+    try testing.expectEqual(@as(usize, 112), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 7168), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
     try testing.expect(@sizeOf(shadows3d.Shadows) <= 16384);

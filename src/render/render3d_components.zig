@@ -227,6 +227,17 @@ pub const Material3DData = extern struct {
     /// Blender's Principled BSDF says it: 0.5 is what its `ior` gives, 0 is
     /// none - a matte stain - and 1 twice that.
     specular: f32 = 0.5,
+    /// A clear coat of varnish over it, mirroring on its own: nought for
+    /// none, one for a coat as glossy as varnish is.
+    clearcoat: f32 = 0,
+    /// How rough its coat is: nought is a mirror, one is chalk.
+    clearcoat_roughness: f32 = 0.05,
+    /// How far its gloss is drawn out along its grain, as a brushed metal's
+    /// is: nought for none, up to one along its mesh's tangents, down to minus
+    /// one across them.
+    anisotropy: f32 = 0,
+    /// How far its grain is turned from its mesh's tangents, in radians.
+    anisotropy_rotation: f32 = 0,
     /// What the surface is made of, by how it bends light: 1.5 for most
     /// plastic and glass, 1.33 water, 1.45 a painted wall, 2.4 a diamond.
     /// With `specular`, how much light it mirrors face on.
@@ -308,6 +319,10 @@ pub const Material3DData = extern struct {
         .metallic = .{ attr.Group{ .name = "Metal and roughness" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of it is metal: nought for wood, stone and plastic, one for metal" } },
         .roughness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough it is: nought is a mirror, one is chalk" } },
         .specular = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much light it mirrors where it is not metal: 0.5 as its IOR gives, 0 none" } },
+        .clearcoat = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "A clear coat of varnish over it, mirroring on its own: nought for none" } },
+        .clearcoat_roughness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough its coat is: nought is a mirror, one is chalk" } },
+        .anisotropy = .{ attr.Range{ .min = -1, .max = 1 }, attr.Doc{ .text = "How far its gloss is drawn out along its grain, as a brushed metal's is: nought for none" } },
+        .anisotropy_rotation = .{ attr.Angle{}, attr.Doc{ .text = "How far its grain is turned from its mesh's tangents" } },
         .ior = .{ attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How it bends light: 1.5 plastic and glass, 1.33 water, 1.45 paint" } },
         .metallic_roughness_texture = .{attr.Doc{ .text = "Times metallic in its blue and roughness in its green" }},
         .normal_texture = .{ attr.Group{ .name = "Normal map" }, attr.Doc{ .text = "Which way the surface faces at each point: a normal map" } },
@@ -563,6 +578,11 @@ pub const SpotLight3D = extern struct {
     shadow_normal_bias: f32 = 1.5,
     shadow_blur: f32 = 1,
     size: f32 = 0,
+    /// A rectangular lamp's width and height, in units, across its right and
+    /// its up: the shape of the highlight it leaves on what mirrors it, as a
+    /// long ceiling panel's. Nought for a lamp with only a `size`.
+    area_width: f32 = 0,
+    area_height: f32 = 0,
     cookie: assets.TextureHandle = .none,
 
     /// How much dust in the air it shows, a beam you can see with no fog
@@ -589,6 +609,8 @@ pub const SpotLight3D = extern struct {
         .shadow_normal_bias = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How far it is moved out along its surface, in the shadow's texels: what keeps a slope from shadowing itself" } },
         .shadow_blur = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soft the shadow's edge is: one is the project's shadow filter as it is, nought a hard edge" } },
         .size = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "How big it is: a bigger one's shadows soften the further they fall from what casts them" } },
+        .area_width = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "A rectangular lamp's width: the shape of the highlight it leaves on what mirrors it" } },
+        .area_height = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "A rectangular lamp's height" } },
         .cookie = .{ attr.Group{ .name = "Cookie" }, attr.Doc{ .text = "A picture it shines through: its light takes the picture's colours across its cone, the top toward its up" } },
         .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
     };
