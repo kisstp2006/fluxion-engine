@@ -620,13 +620,15 @@ fn useAndroidNdk(b: *std.Build, library: *std.Build.Step.Compile, asked: ?[]cons
     const libc = b.addWriteFiles().add("android.libc", b.fmt(
         \\include_dir={s}
         \\sys_include_dir={s}
+        \\cc_dir={s}
         \\crt_dir={s}
         \\msvc_lib_dir=
         \\kernel32_lib_dir=
-        \\gcc_dir=
+        \\darwin_sdk_dir=
         \\
-    , .{ b.pathJoin(&.{ sysroot, "include" }), b.pathJoin(&.{ sysroot, "include", triple }), libraries }));
+    , .{ b.pathJoin(&.{ sysroot, "include" }), b.pathJoin(&.{ sysroot, "include", triple }), libraries, libraries }));
     library.setLibCFile(libc);
+    translateWithNdk(b, library.root_module, &.{ b.pathJoin(&.{ sysroot, "include" }), b.pathJoin(&.{ sysroot, "include", triple }) });
     // A device may have pages of 16 KB, and maps the library's segments by
     // them: none may be laid on a smaller step.
     library.link_z_max_page_size = 16 << 10;
@@ -638,6 +640,21 @@ fn useAndroidNdk(b: *std.Build, library: *std.Build.Step.Compile, asked: ?[]cons
     // order, and Android's loader refuses the library.
     library.use_llvm = true;
     library.use_lld = true;
+}
+
+/// Have the headers the libraries translate for `root` read from the NDK's
+/// `include` folders. A translation takes no libc file, and given the libc it
+/// reads this machine's headers, which are not an Android program's: Linux's
+/// for an arm64 one ask for files only a 32-bit x86 system has.
+fn translateWithNdk(b: *std.Build, root: *std.Build.Module, include: []const []const u8) void {
+    for (root.getGraph().modules) |module| {
+        const source = module.root_source_file orelse continue;
+        if (source != .generated) continue;
+        const step = b.graph.generated_files.items[@backingInt(source.generated.index)];
+        const translate = step.cast(std.Build.Step.TranslateC) orelse continue;
+        translate.link_libc = false;
+        for (include) |folder| translate.addSystemIncludePath(b.graph.cwdRelativePath(folder));
+    }
 }
 
 /// The Android NDK the environment names, or the newest one in the Android
