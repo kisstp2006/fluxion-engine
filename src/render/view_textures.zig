@@ -18,6 +18,8 @@
 //! A `ViewTexture` on a `Sprite` or a `TextureRect` shows it, as does its
 //! handle - `App.viewTexture` - put anywhere a texture goes.
 
+const worlds2d = @import("worlds2d.zig");
+const World2D = @import("render_components.zig").World2D;
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -90,6 +92,8 @@ pub const Views = struct {
 /// screen, so what shows one shows this frame's. See `view_textures.zig`.
 /// One beside a `Camera3D` sees the 3D world through it.
 pub fn drawAll(app: *App) !void {
+    // A 2D world's first: a camera's picture may have the mesh that shows it.
+    try worlds2d.drawAll(app);
     if (has_3d) try drawAll3D(app);
     try drawAll2D(app);
 }
@@ -128,6 +132,7 @@ fn drawAll2D(app: *App) !void {
             const gpu = (app.assets.get(picture) orelse continue).gpu;
             var through: View = .through(camera, placed, @floatFromInt(@max(view.width, 1)), @floatFromInt(@max(view.height, 1)));
             through.render_view = entity;
+            through.world = worlds2d.worldOf(&app.world, entity);
             try app.sprites.draw(app.gpa, &app.world, &app.assets, &app.tile_sets, &app.snapshots, &app.inherited, .{ .texture = gpu }, through, view.clear_color, app.time.alpha());
         }
     }
@@ -150,6 +155,7 @@ pub fn pictureOf(app: *App, entity: Entity, view: RenderView) !Assets.TextureHan
 /// texture rect, or anything else a texture goes, from code. Made now if it
 /// has not drawn one yet; `error.NotAView` for an entity with no view.
 pub fn textureOfView(app: *App, view: Entity) !Assets.TextureHandle {
+    if (app.world.has(view, World2D)) return worlds2d.pictureOf(app, view);
     const held = app.world.get(view, RenderView) orelse return error.NotAView;
     return pictureOf(app, view, held.*);
 }

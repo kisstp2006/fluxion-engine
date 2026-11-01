@@ -367,6 +367,40 @@ pub const RenderView = extern struct {
     };
 };
 
+/// Everything under it is a 2D world of its own, drawn on the mesh beside it:
+/// sprites, words, lights and controls on a tablet in the player's hands, a
+/// terminal on a wall. Not on the screen: only this picture shows them. Its
+/// controls answer the pointer through the mesh, by its UVs, with no script.
+/// A `Camera2D` under it looks at it; with none its origin is the picture's
+/// top left, a unit to the pixel. See `render/worlds2d.zig`.
+pub const World2D = extern struct {
+    /// The picture's width in pixels.
+    width: u32 = 640,
+    /// The picture's height in pixels.
+    height: u32 = 400,
+    clear_color: Color = .black,
+    /// Nearest keeps a small picture's pixels square when it is shown
+    /// bigger; linear smooths it.
+    filter: RenderView.Filter = .linear,
+    /// How bright the mesh shows it: the light it gives off, times this.
+    energy: f32 = 1,
+    /// Whether its controls answer the pointer through the mesh.
+    interactive: bool = true,
+    /// Off, it keeps the last picture it drew.
+    active: bool = true,
+
+    pub const reflect_name = "World2D";
+    pub const reflect_fields = .{
+        .width = .{ attr.Range{ .min = 1, .max = 4096, .step = 1 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "The picture's width: how much room what is in it has" } },
+        .height = .{ attr.Range{ .min = 1, .max = 4096, .step = 1 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "The picture's height" } },
+        .clear_color = .{attr.Doc{ .text = "What the picture is cleared to before what is in it is drawn" }},
+        .filter = .{attr.Doc{ .text = "Nearest keeps its pixels square when it is shown bigger; linear smooths it" }},
+        .energy = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How bright the mesh shows it" } },
+        .interactive = .{attr.Doc{ .text = "Whether its controls answer the pointer through the mesh" }},
+        .active = .{attr.Doc{ .text = "Off, it keeps the last picture it drew" }},
+    };
+};
+
 /// Shows the picture a `RenderView` draws, in place of its own texture:
 /// beside a `Sprite` or a `TextureRect`.
 pub const ViewTexture = extern struct {

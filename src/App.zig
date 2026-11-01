@@ -130,6 +130,7 @@ const debug3d = @import("render/debug3d.zig");
 const lights = @import("render/lights.zig");
 const shading = @import("render/shaders.zig");
 const view_textures = @import("render/view_textures.zig");
+const world_surfaces = @import("render/worlds2d.zig");
 const mesh_table = @import("render/mesh.zig");
 const csg_shapes = @import("render/csg_shapes.zig");
 
@@ -422,6 +423,8 @@ shaders: shading.Shaders = .{},
 shader_params: shading.Params = .{},
 /// The picture each `RenderView` draws: see `render/view_textures.zig` and `viewTexture`.
 views: view_textures.Views = .{},
+/// The picture each `World2D` draws: see `render/worlds2d.zig`.
+worlds2d: world_surfaces.Worlds = .{},
 /// What each `Drawing2D` has drawn: see `render/drawing.zig`.
 drawings: drawing.Drawings = .{},
 /// Each `Particles2D`'s particles: see `render/particles.zig`.
@@ -640,7 +643,8 @@ const entity_tables = .{
     .names,            .uuids,         .tree,               .groups,
     .slide_collisions, .instances,     .unknown_components, .exports,
     .component_order,  .tweens,        .drawings,           .particles,
-    .texts,            .shader_params, .views,              .animation_players,
+    .texts,            .shader_params, .views,              .worlds2d,
+    .animation_players,
     .signals,          .current_scene, .tile_chunks,        .bodies,
     .areas,            .picking,       .audio,              .control_tree,
     .poses,            .bodies3d,      .areas3d,            .slide_collisions3d,
@@ -718,6 +722,7 @@ pub const engine_components = .{
     control.Control,
     control.CanvasLayer,
     control.Viewport,
+    components.World2D,
     control.BoxContainer,
     control.MarginContainer,
     control.CenterContainer,
@@ -1126,6 +1131,7 @@ pub fn destroy(self: *App) void {
     self.screen_texture.deinit();
     self.shaders.deinit(gpa, &self.device);
     self.views.deinit(gpa);
+    self.worlds2d.deinit(gpa);
     self.assets.deinit();
     self.project.deinit();
     self.jobs.deinit();

@@ -273,6 +273,28 @@ pub const Mesh = struct {
         return self.indices.len / 3;
     }
 
+    /// The nearest triangle `ray` meets from the side it faces - either, for
+    /// `two_sided` - in the mesh's own space, how far along the ray, and
+    /// where on its pictures: what a press on a screen in the world is on.
+    pub fn hitOn(self: Mesh, ray: math.Ray, two_sided: bool) ?struct { t: f32, uv: [2]f32 } {
+        if (ray.intersectAabb(self.bounds) == null) return null;
+        var nearest: ?f32 = null;
+        var uv: [2]f32 = .{ 0, 0 };
+        var at: usize = 0;
+        while (at + 3 <= self.indices.len) : (at += 3) {
+            const a = self.vertices[self.indices[at]];
+            const b = self.vertices[self.indices[at + 1]];
+            const c = self.vertices[self.indices[at + 2]];
+            const hit = ray.intersectTriangle(.fromArray(a.position), .fromArray(b.position), .fromArray(c.position)) orelse continue;
+            if (!two_sided and !hit.front_facing) continue;
+            if (nearest) |best| if (best <= hit.t) continue;
+            nearest = hit.t;
+            const w = 1 - hit.u - hit.v;
+            uv = .{ a.uv[0] * w + b.uv[0] * hit.u + c.uv[0] * hit.v, a.uv[1] * w + b.uv[1] * hit.u + c.uv[1] * hit.v };
+        }
+        return .{ .t = nearest orelse return null, .uv = uv };
+    }
+
     /// The nearest triangle `ray` meets, in the mesh's own space, and how
     /// far along the ray it is: what a click picks.
     pub fn intersectRay(self: Mesh, ray: math.Ray) ?f32 {

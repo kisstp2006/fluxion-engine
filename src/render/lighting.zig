@@ -25,6 +25,7 @@
 //! place some of them reach is part lit: a penumbra, wider the farther it
 //! falls. The light itself is still drawn once.
 
+const worlds2d = @import("worlds2d.zig");
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -229,7 +230,7 @@ pub const Lighting = struct {
         for (self.found.items) |light| {
             if (light.shadows) reach = @max(reach orelse 0, light.shadowReach());
         }
-        if (reach) |far| try self.findOccluders(gpa, world, assets, tile_sets, snapshots, inherited, alpha, view.bounds(), far);
+        if (reach) |far| try self.findOccluders(gpa, world, assets, tile_sets, snapshots, inherited, alpha, view, far);
 
         // Those without shadows first, where they draw together.
         for (self.found.items) |light| if (!light.shadows) try self.drawLight(gpa, light);
@@ -269,9 +270,11 @@ pub const Lighting = struct {
 
     fn findAmbient(self: *Lighting, gpa: Allocator, world: *ecs.World, inherited: *Inherited, view: View) !bool {
         self.ambient = .white;
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try ecs.Query(.{lights.AmbientLight2D}).over(world);
         while (it.next()) |chunk| {
             for (chunk.slice(lights.AmbientLight2D), chunk.entities) |held, entity| {
+                if (!seen.admits(world, entity)) continue;
                 if (!shows(inherited.of(gpa, world, entity), view)) continue;
                 self.ambient = held.color;
                 return true;
@@ -291,10 +294,12 @@ pub const Lighting = struct {
         view: View,
     ) !void {
         const bounds = view.bounds();
+        const seen = worlds2d.Filter.of(world, view.world);
         var points = try ecs.Query(.{ Transform2D, lights.PointLight2D }).over(world);
         while (points.next()) |chunk| {
             for (chunk.slice(Transform2D), chunk.slice(lights.PointLight2D), chunk.entities) |local, held, entity| {
                 if (!(held.radius > 0) or !(held.energy * held.color.a > 0)) continue;
+                if (!seen.admits(world, entity)) continue;
                 if (!shows(inherited.of(gpa, world, entity), view)) continue;
                 const placed = hierarchy.resolve(world, snapshots, entity, local, alpha) orelse continue;
                 const width = 2 * held.radius * placed.scale_x;
@@ -322,6 +327,7 @@ pub const Lighting = struct {
         while (ways.next()) |chunk| {
             for (chunk.slice(lights.DirectionalLight2D), chunk.entities) |held, entity| {
                 if (!(held.energy * held.color.a > 0)) continue;
+                if (!seen.admits(world, entity)) continue;
                 if (!shows(inherited.of(gpa, world, entity), view)) continue;
                 // Along its entity's `+y`: down the screen, unturned.
                 const turn: f32 = if (world.get(entity, Transform2D)) |local|
@@ -355,13 +361,16 @@ pub const Lighting = struct {
         snapshots: *const hierarchy.Snapshots,
         inherited: *Inherited,
         alpha: f32,
-        bounds: Bounds,
+        view: View,
         far: f32,
     ) !void {
+        const bounds = view.bounds();
+        const seen = worlds2d.Filter.of(world, view.world);
         var corners: [lights.max_corners]Vec2 = undefined;
         var own = try ecs.Query(.{ Transform2D, lights.LightOccluder2D }).over(world);
         while (own.next()) |chunk| {
             for (chunk.slice(Transform2D), chunk.slice(lights.LightOccluder2D), chunk.entities) |local, held, entity| {
+                if (!seen.admits(world, entity)) continue;
                 if (!inherited.of(gpa, world, entity).visible) continue;
                 const placed = hierarchy.resolve(world, snapshots, entity, local, alpha) orelse continue;
                 const box: lights.SpriteBox = if (world.get(entity, components.Sprite)) |drawn|
@@ -376,6 +385,7 @@ pub const Lighting = struct {
         while (chunks.next()) |chunk| {
             for (chunk.slice(tilemap.TileChunk)) |*tiles| {
                 const map = world.get(tiles.map, tilemap.TileMap) orelse continue;
+                if (!seen.admits(world, tiles.map)) continue;
                 if (!map.light_occlusion or !inherited.of(gpa, world, tiles.map).visible) continue;
                 const set = tile_sets.get(map.tile_set) orelse continue;
                 const local = world.get(tiles.map, Transform2D) orelse continue;

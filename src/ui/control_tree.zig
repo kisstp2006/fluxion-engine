@@ -57,6 +57,8 @@ const TextureRect = @import("control.zig").TextureRect;
 const ThemeHandle = @import("control.zig").ThemeHandle;
 const ThemeOverride = @import("control.zig").ThemeOverride;
 const Viewport = @import("control.zig").Viewport;
+const worlds2d = @import("../render/worlds2d.zig");
+const World2D = @import("../render/render_components.zig").World2D;
 const idOf = @import("control.zig").idOf;
 
 pub fn padding(self: Insets) ui.Padding {
@@ -142,6 +144,7 @@ pub const ControlTree = struct {
         self.tooltip_under = .none;
         self.seen_mark +%= 1;
         try self.drawRoots(.{ .app = app, .layout = &app.ui, .interactive = true });
+        try worlds2d.layoutAll(app, app.time.unscaled_delta);
         try self.forgetUnseen(app);
         try self.tooltip(app);
         app.interface.textures = self.textures.items;
@@ -223,9 +226,11 @@ pub const ControlTree = struct {
         const app = context.app;
         self.textures.clearRetainingCapacity();
         self.customs.clearRetainingCapacity();
+        const seen = worlds2d.Filter.of(&app.world, context.world);
         for (app.world.archetypeSlice()) |*archetype| {
             for (archetype.entities.items) |entity| {
                 if (!app.world.has(entity, Control) or !app.world.isActive(entity)) continue;
+                if (!seen.admits(&app.world, entity)) continue;
                 if (app.world.get(entity, CanvasLayer)) |layer| {
                     if (layer.visible) try self.root(context, entity, .screen, 0, 0, layer.layer);
                 } else if (app.world.get(entity, Viewport)) |viewport| {
@@ -256,7 +261,7 @@ pub const ControlTree = struct {
         declared.tint = color(shown.modulate);
         // A layer covers the screen whatever is in it: what is not on it
         // reaches the layers under it, unless the layer stops everything.
-        declared.passthrough = control.mouse_filter != .stop;
+        if (app.world.has(entity, CanvasLayer) or app.world.has(entity, Viewport)) declared.passthrough = control.mouse_filter != .stop;
         declared.z_index += layer;
         declared.floating = null;
         if (width > 0) declared.width = .fixed(width) else declared.width = .grow;
@@ -273,7 +278,7 @@ pub const ControlTree = struct {
             if (space == .world) {
                 const place = app.worldTransform(entity) orelse return;
                 const at = context.view.?.toScreen(.init(place.x, place.y));
-                const scale = @max(self.preview_interface.scale, 0.0001);
+                const scale = if (context.world.isNone()) @max(self.preview_interface.scale, 0.0001) else 1;
                 declared.floating = .{ .attach = .root, .offset = .{ .x = at.x / scale - width / 2, .y = at.y / scale - height / 2 }, .z_index = layer };
             } else if (self.preview_canvas) |canvas| {
                 // An editor's preview: the game's screen, where the world's
@@ -651,6 +656,24 @@ pub const ControlTree = struct {
         }
     }
 
+    /// The controls of the `World2D` `view` sees, laid out into its own
+    /// `layout`, keeping what they leave for the drawing in its own lists.
+    pub fn layOutWorld(self: *ControlTree, app: *App, layout: *ui.Ui, view: View, interactive: bool, textures: *std.ArrayList(rhi.Texture), customs: *std.ArrayList(Custom)) !void {
+        std.mem.swap(std.ArrayList(rhi.Texture), &self.textures, textures);
+        std.mem.swap(std.ArrayList(Custom), &self.customs, customs);
+        defer std.mem.swap(std.ArrayList(rhi.Texture), &self.textures, textures);
+        defer std.mem.swap(std.ArrayList(Custom), &self.customs, customs);
+        try self.drawRoots(.{ .app = app, .layout = layout, .interactive = interactive, .view = view, .world = view.world });
+    }
+
+    /// A `World2D`'s controls drawn over what its picture holds: the boxes
+    /// they left for materials read from its own list.
+    pub fn drawWorld(self: *ControlTree, app: *App, interface: *Interface, customs: *std.ArrayList(Custom), into: rhi.RenderTarget, width: f32, height: f32) !void {
+        std.mem.swap(std.ArrayList(Custom), &self.customs, customs);
+        defer std.mem.swap(std.ArrayList(Custom), &self.customs, customs);
+        try interface.draw(app.gpa, &app.device, app.interface.fillFaces(&app.assets), into, width, height);
+    }
+
     pub fn preview(self: *ControlTree, app: *App, into: rhi.Texture, view: View, width: f32, height: f32, faces: Interface.Faces, editing: []const Entity) !void {
         self.preview_editing = editing;
         defer self.preview_editing = &.{};
@@ -660,16 +683,17 @@ pub const ControlTree = struct {
         // The interface is laid out at the game's size, over what the camera
         // shows, and drawn as big as the world is there: a view zoomed in
         // shows it bigger, as it shows a sprite bigger.
+        const in_world = app.world.get(view.world, World2D);
         const screen = app.screenInWorld();
-        const zoom = @max(view.zoom_x * screen.units_per_pixel, 0.0001);
+        const zoom = @max(view.zoom_x * (if (in_world != null) 1 else screen.units_per_pixel), 0.0001);
         self.preview_interface.scale = zoom;
-        const size = app.gameSize();
-        const origin = view.toScreen(screen.top_left);
+        const size: [2]f32 = if (in_world) |held| .{ @floatFromInt(held.width), @floatFromInt(held.height) } else app.gameSize();
+        const origin = view.toScreen(if (in_world != null) .zero else screen.top_left);
         self.preview_canvas = .{ .width = size[0], .height = size[1], .x = origin.x / zoom, .y = origin.y / zoom };
         defer self.preview_canvas = null;
         layout.begin(self.preview_interface.surface(width, height));
         layout.open(.{ .width = .grow, .height = .grow });
-        try self.drawRoots(.{ .app = app, .layout = layout, .view = view });
+        try self.drawRoots(.{ .app = app, .layout = layout, .view = view, .world = view.world });
         layout.close();
         self.preview_interface.commands = try layout.end();
         self.preview_interface.textures = self.textures.items;
@@ -751,7 +775,7 @@ fn shownTexture(app: *App, entity: Entity, own: Assets.TextureHandle) Assets.Tex
 }
 
 /// A box a control left for its material, and what to draw in it.
-const Custom = struct {
+pub const Custom = struct {
     entity: Entity,
     shader: ShaderHandle,
     texture: Assets.TextureHandle,
@@ -764,6 +788,9 @@ pub const Context = struct {
     layout: *ui.Ui,
     interactive: bool = false,
     view: ?View = null,
+    /// The `World2D` whose controls these are, or `.none` for the main
+    /// world's.
+    world: Entity = .none,
 
     /// The same, for one entity: which answers the pointer and the keys
     /// only while it runs. See `App.setPaused`.
@@ -1055,9 +1082,9 @@ fn sliderContent(context: Context, entity: Entity, slider: *Slider, fill_style: 
         var id: [48]u8 = undefined;
         if (layout.boxOf(idOf(&id, entity))) |box| {
             const raw = if (slider.vertical)
-                (app.input.pointer.y - box.y) / @max(box.height, 1)
+                (layout.pointer.position.y - box.y) / @max(box.height, 1)
             else
-                (app.input.pointer.x - box.x) / @max(box.width, 1);
+                (layout.pointer.position.x - box.x) / @max(box.width, 1);
             var next = slider.min + std.math.clamp(raw, 0, 1) * span;
             if (slider.step > 0) next = slider.min + @round((next - slider.min) / slider.step) * slider.step;
             next = std.math.clamp(next, @min(slider.min, slider.max), @max(slider.min, slider.max));
@@ -1210,6 +1237,11 @@ fn hiddenBeside(app: *App, entity: Entity) bool {
 
 pub fn rectOf(app: *App, entity: Entity) ?Rect2 {
     var id: [48]u8 = undefined;
+    // In a `World2D`, as its own layout has it, a pixel to the unit.
+    if (app.worlds2d.layoutOf(worlds2d.worldOf(&app.world, entity))) |own| {
+        const box = own.boxOf(idOf(&id, entity)) orelse return null;
+        return .init(box.x, box.y, box.width, box.height);
+    }
     const box = app.ui.boxOf(idOf(&id, entity)) orelse return null;
     const scale = if (app.interface.scale > 0) app.interface.scale else 1;
     return .init(box.x / scale, box.y / scale, box.width / scale, box.height / scale);

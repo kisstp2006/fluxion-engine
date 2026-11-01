@@ -14,6 +14,7 @@
 //! pixels from the top left, `y` down. With no camera the view is the window:
 //! the origin at the top left, one unit to the pixel.
 
+const worlds2d = @import("worlds2d.zig");
 const std = @import("std");
 const testing = std.testing;
 
@@ -54,6 +55,10 @@ pub const View = struct {
     /// while it is drawn into.
     render_view: ecs.Entity = .none,
 
+    /// The `World2D` it sees, or `.none` for the main world: see
+    /// `render/worlds2d.zig`.
+    world: ecs.Entity = .none,
+
     /// A world with no camera: the origin at the top left, one unit to the
     /// pixel.
     pub fn screen(width: f32, height: f32) View {
@@ -79,6 +84,7 @@ pub const View = struct {
     /// `priority` that draws no picture of its own, or null for none.
     pub fn lookedThrough(world: *ecs.World, snapshots: *const hierarchy.Snapshots) ?Seen {
         var best: ?Seen = null;
+        const main = worlds2d.Filter.of(world, .none);
         var it = Cameras.over(world) catch return null;
         while (it.next()) |chunk| {
             const places = chunk.slice(Transform2D);
@@ -87,6 +93,7 @@ pub const View = struct {
                 // A camera that draws a picture of its own is never looked
                 // through at the screen.
                 if (!camera.active or world.has(entity, components.RenderView)) continue;
+                if (!main.admits(world, entity)) continue;
                 // Ties go to the first found; see `Camera2D.priority`.
                 if (best) |held| if (camera.priority <= held.camera.priority) continue;
                 // A camera may be parented, so it is resolved like anything

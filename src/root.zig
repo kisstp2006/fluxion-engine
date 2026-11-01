@@ -361,6 +361,9 @@ pub const ThemeHandle = theme.ThemeHandle;
 pub const Control = control.Control;
 pub const CanvasLayer = control.CanvasLayer;
 pub const Viewport = control.Viewport;
+/// See `render/worlds2d.zig`.
+pub const World2D = @import("render/render_components.zig").World2D;
+pub const worlds2d = @import("render/worlds2d.zig");
 pub const BoxContainer = control.BoxContainer;
 pub const MarginContainer = control.MarginContainer;
 pub const CenterContainer = control.CenterContainer;
@@ -754,6 +757,7 @@ test {
     _ = @import("time/frame_time.zig");
     _ = @import("time/game_clocks.zig");
     _ = @import("ui/interface.zig");
+    _ = @import("render/worlds2d.zig");
     _ = @import("ui/theme.zig");
     _ = @import("ui/touch_button.zig");
 }

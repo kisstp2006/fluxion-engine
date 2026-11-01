@@ -83,6 +83,7 @@ const mesh = @import("mesh.zig");
 const post3d = @import("post3d.zig");
 const culling = @import("culling.zig");
 const merge3d = @import("merge3d.zig");
+const World2D = @import("render_components.zig").World2D;
 const debug3d = @import("debug3d.zig");
 const reflection_probes = @import("reflection_probes.zig");
 const probe_volumes = @import("probe_volumes.zig");
@@ -2268,7 +2269,7 @@ pub const Renderer3D = struct {
             const entry = &self.statics.entries.items[member];
             if (!self.worlds.admits(app, entry.entity)) return false;
             if (!merge3d.looksAlike(app.inherited.of(app.gpa, &app.world, entry.entity), batch.looks)) return false;
-            const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+            const own: MaterialHandle = ownMaterial(app, entry.entity);
             if (!own.isNone() and !std.meta.eql(own, batch.key.material)) return false;
         }
         return true;
@@ -2287,6 +2288,8 @@ pub const Renderer3D = struct {
         for (statics.entries.items, 0..) |*entry, at| {
             entry.batch = culling.Still.none;
             if (!self.culling.merge or !entry.alive or !entry.in_tree) continue;
+            // What shows a 2D world has a material of its own.
+            if (app.world.has(entry.entity, World2D)) continue;
             const key = try self.mergeKeyOf(app, entry) orelse continue;
             const found = try self.batch_of.getOrPut(gpa, key);
             if (!found.found_existing) {
@@ -2331,7 +2334,7 @@ pub const Renderer3D = struct {
         const made = &kept.mesh;
         if (kept.released or made.vertices.len == 0 or made.vertices.len > merge3d.most_vertices) return null;
         if (made.lods.len > 0 or made.skin.len > 0 or made.surfaces.len != 1) return null;
-        const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+        const own: MaterialHandle = ownMaterial(app, entry.entity);
         const chosen = if (!own.isNone() and app.materials.get(own) != null) own else made.surfaces[0].material;
         const look = materialOf(app, chosen);
         if (look.transparency != .disabled or !look.shader.isNone()) return null;
@@ -2506,7 +2509,7 @@ pub const Renderer3D = struct {
         if (looks.shadows == .only) return false;
         const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, instance) orelse return false;
         if (kept.mesh.indices.len == 0 or kept.mesh.indices.len > occluder_triangles * 3) return false;
-        const own: MaterialHandle = if (app.world.get(entry.entity, Material3D)) |held| held.material else .none;
+        const own: MaterialHandle = ownMaterial(app, entry.entity);
         for (kept.mesh.surfaces) |surface| {
             const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
             const look = materialOf(app, chosen);
@@ -2574,7 +2577,7 @@ pub const Renderer3D = struct {
         const gpu = try kept.uploaded(self.device);
         const depth = bounds.center().sub(view.position).dot(forward);
         const near = distanceTo(bounds, view.position);
-        const own: MaterialHandle = if (merged) |batch| batch.key.material else if (app.world.get(entity, Material3D)) |held| held.material else .none;
+        const own: MaterialHandle = if (merged) |batch| batch.key.material else ownMaterial(app, entity);
         if (merged) |batch| {
             self.batches_drawn += 1;
             self.merged_drawn += @intCast(batch.members.items.len);
@@ -3521,6 +3524,13 @@ const CookieCopy = struct {
         device.destroyShader(self.gpu);
     }
 };
+
+/// The material an entity is drawn with where its surfaces do not say:
+/// the one that shows its `World2D`, or its `Material3D`.
+fn ownMaterial(app: *App, entity: ecs.Entity) MaterialHandle {
+    if (app.worlds2d.materialOn(entity)) |shown| return shown;
+    return if (app.world.get(entity, Material3D)) |held| held.material else .none;
+}
 
 /// Which of a material's colour and glow have their rows from the bottom, as
 /// the shader reads it: one for the colour, two for the glow. A `RenderView`'s

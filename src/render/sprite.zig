@@ -71,6 +71,7 @@ const label_layout = @import("label_layout.zig");
 const Faces = label_layout.Faces;
 const GlyphAtlas = @import("GlyphAtlas.zig");
 
+const worlds2d = @import("worlds2d.zig");
 const Drawable = ecs.Query(.{ Transform2D, Sprite });
 const Labels = ecs.Query(.{ Transform2D, Text2D });
 const TileChunks = ecs.Query(.{tilemap.TileChunk});
@@ -792,6 +793,7 @@ pub const Renderer = struct {
         self.tile_chunks_drawn = 0;
         self.tile_chunks_culled = 0;
 
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try Drawable.over(world);
         while (it.next()) |chunk| {
             const transforms = chunk.slice(Transform2D);
@@ -800,6 +802,7 @@ pub const Renderer = struct {
 
             for (transforms, sprites, chunk.entities, 0..) |local, sprite, entity, row| {
                 if (!sprite.visible or sprite.tint.a <= 0) continue;
+                if (!seen.admits(world, entity)) continue;
                 const looks = has.looks(gpa, world, inherited, entity, row);
                 const tint = looks.tint(sprite.tint);
                 if (!looks.visible or tint.a <= 0 or looks.render_layers & view.cull_mask == 0) continue;
@@ -882,10 +885,12 @@ pub const Renderer = struct {
     ) !void {
         const table = self.particles orelse return;
         const bounds = view.bounds();
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try Emitters.over(world);
         while (it.next()) |chunk| {
             for (chunk.slice(Particles2D), chunk.entities) |*settings, entity| {
                 const emitter = table.get(entity) orelse continue;
+                if (!seen.admits(world, entity)) continue;
                 const looks = inherited.of(gpa, world, entity);
                 if (!looks.visible or looks.modulate.a <= 0 or looks.render_layers & view.cull_mask == 0) continue;
                 // Moved with its emitter, or where they were let go of.
@@ -1072,11 +1077,13 @@ pub const Renderer = struct {
         view: View,
     ) !void {
         const bounds = view.bounds();
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try TileChunks.over(world);
         while (it.next()) |chunk| {
             for (chunk.slice(tilemap.TileChunk)) |tiles| {
                 const map = world.get(tiles.map, tilemap.TileMap) orelse continue;
                 if (!map.visible or map.tint.a <= 0) continue;
+                if (!seen.admits(world, tiles.map)) continue;
                 // A chunk is shown as its map is.
                 const looks = inherited.of(gpa, world, tiles.map);
                 const tint = looks.tint(map.tint);
@@ -1148,6 +1155,7 @@ pub const Renderer = struct {
         view: View,
     ) !void {
         const bounds = view.bounds();
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try Labels.over(world);
         while (it.next()) |chunk| {
             const transforms = chunk.slice(Transform2D);
@@ -1157,6 +1165,7 @@ pub const Renderer = struct {
             for (transforms, labels, chunk.entities, 0..) |local, label, entity, row| {
                 const run = (self.texts orelse return).get(entity, text_key);
                 if (!label.visible or run.len == 0) continue;
+                if (!seen.admits(world, entity)) continue;
                 const looks = has.looks(gpa, world, inherited, entity, row);
                 if (!looks.visible or looks.modulate.a <= 0 or looks.render_layers & view.cull_mask == 0) continue;
                 // A scene's words are UTF-8 by the time they are read, but a
@@ -1410,10 +1419,12 @@ pub const Renderer = struct {
         const table = self.drawings orelse return;
         const bounds = view.bounds();
         const white = assets.get(assets.white) orelse return;
+        const seen = worlds2d.Filter.of(world, view.world);
         var it = try Drawings2D.over(world);
         while (it.next()) |chunk| {
             for (chunk.slice(Drawing2D), chunk.entities) |held, entity| {
                 if (!held.visible) continue;
+                if (!seen.admits(world, entity)) continue;
                 const picture = table.get(entity) orelse continue;
                 if (picture.isEmpty()) continue;
                 const looks = inherited.of(gpa, world, entity);

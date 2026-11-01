@@ -299,18 +299,32 @@ pub fn feed(
     clipboard: *Clipboard,
     dt: f32,
 ) Allocator.Error!void {
+    const down = self.pointerDown(input);
+    const off = input.pointer.locked or (!input.pointer.inside and !down);
+    try self.feedAt(gpa, layout, input, clipboard, dt, if (off) .{ .x = -1, .y = -1, .down = false } else .{ .x = input.pointer.x, .y = input.pointer.y, .down = down });
+}
+
+/// Where the interface's pointer is, in its pixels, and whether it is down.
+pub const Pointer = struct { x: f32, y: f32, down: bool };
+
+/// `feed`, with the pointer somewhere else than the window's: on a picture a
+/// mesh shows.
+pub fn feedAt(
+    self: *Interface,
+    gpa: Allocator,
+    layout: *ui.Ui,
+    input: *Input,
+    clipboard: *Clipboard,
+    dt: f32,
+    pointer: Pointer,
+) Allocator.Error!void {
     layout.tick(dt);
     self.seconds += dt;
     // Said again by this frame's declarations.
     self.field_style = null;
 
     layout.setShift(input.mods.shift);
-    const down = self.pointerDown(input);
-    if (input.pointer.locked or (!input.pointer.inside and !down)) {
-        layout.setPointer(-1, -1, false);
-    } else {
-        layout.setPointer(input.pointer.x, input.pointer.y, down);
-    }
+    layout.setPointer(pointer.x, pointer.y, pointer.down);
 
     for (input.typedThisFrame()) |typed| try receive(gpa, layout, clipboard, typed);
     // A phone's bar above its keyboard: the whole text as it has it, and
