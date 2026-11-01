@@ -185,7 +185,9 @@ pub fn pictureOf(app: *App, entity: Entity) !Assets.TextureHandle {
 fn showOnMesh(app: *App, entity: Entity, held: World2D, surface: *Surface) !void {
     if (!app.world.has(entity, MeshInstance3D)) return;
     const named: MaterialHandle = if (app.world.get(entity, Material3D)) |own| own.material else .none;
-    var look: Material3DData = if (app.materials.get(named)) |base| base.* else .{};
+    // With none named, a screen and nothing else: it mirrors no lamp, so what
+    // it shows is the colour it is. A material named says how it shines.
+    var look: Material3DData = if (app.materials.get(named)) |base| base.* else .{ .specular = 0, .roughness = 1 };
     look.emission_texture = surface.picture;
     look.emission = .white;
     look.emission_energy = held.energy;
