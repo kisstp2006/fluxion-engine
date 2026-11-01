@@ -73,6 +73,13 @@ pub const PointLight2D = extern struct {
     /// softer the farther they fall.
     shadow_softness: f32 = 0,
 
+    /// How much of its light shows in the air, over everything in its reach,
+    /// sprites too: a beam, a glow in the dust. Nought for none.
+    volumetric: f32 = 0,
+    /// How much of that an occluder stops, where the light has `shadows`:
+    /// one all of it, so the shadows are shafts of dark in the beam.
+    volumetric_shadow: f32 = 1,
+
     pub const reflect_name = "PointLight2D";
     pub const reflect_fields = .{
         .energy = .{attr.Range{ .min = 0, .max = 16 }},
@@ -81,6 +88,8 @@ pub const PointLight2D = extern struct {
         .shadows = .{ attr.Doc{ .text = "Stopped by light occluders" }, attr.Group{ .name = "Shadows" } },
         .shadow_color = .{attr.Doc{ .text = "What it is multiplied by in shadow" }},
         .shadow_softness = .{ attr.Range{ .min = 0, .max = 256 }, attr.Doc{ .text = "How wide the light is: its shadows' edges are softer the wider it is" } },
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much of its light shows in the air, over everything in its reach, sprites too: nought for none" } },
+        .volumetric_shadow = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of that an occluder stops, where the light has shadows: one all of it" } },
     };
 };
 
@@ -100,6 +109,13 @@ pub const DirectionalLight2D = extern struct {
     /// How far behind an occluder its shadow reaches.
     max_distance: f32 = 2000,
 
+    /// How much of its light shows in the air, over everything in its reach,
+    /// sprites too: a beam, a glow in the dust. Nought for none.
+    volumetric: f32 = 0,
+    /// How much of that an occluder stops, where the light has `shadows`:
+    /// one all of it, so the shadows are shafts of dark in the beam.
+    volumetric_shadow: f32 = 1,
+
     pub const reflect_name = "DirectionalLight2D";
     pub const reflect_fields = .{
         .energy = .{attr.Range{ .min = 0, .max = 16 }},
@@ -107,6 +123,8 @@ pub const DirectionalLight2D = extern struct {
         .shadow_color = .{attr.Doc{ .text = "What it is multiplied by in shadow" }},
         .shadow_softness = .{ attr.Angle{}, attr.Doc{ .text = "How far either way the light comes from: its shadows are softer the more" } },
         .max_distance = .{attr.Doc{ .text = "How far behind an occluder its shadow reaches" }},
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much of its light shows in the air, over everything in its reach, sprites too: nought for none" } },
+        .volumetric_shadow = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of that an occluder stops, where the light has shadows: one all of it" } },
     };
 };
 

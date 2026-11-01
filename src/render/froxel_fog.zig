@@ -9,12 +9,20 @@
 //!   there (`fog_volumes.density_part`), the colour they give off, and -
 //!   where they scatter - the suns' light and every lamp's that reaches it
 //!   past their shadows, more of it looking toward the light, as dust
-//!   throws it on. Each frame a cell is worked out at a different depth
+//!   throws it on. A light with `volumetric` is thrown back by the air
+//!   itself, with no volume: thin dust that hides nothing, so its beam shows
+//!   in an empty room and the grid is worked out for it alone. Each frame a cell is worked out at a different depth
 //!   inside it, and mixed with what it was last frame, taken back through
 //!   last frame's view: a few frames gathered, its shadows' and its noise's
 //!   steps smoothed away.
 //! - **Integration.** Each cell, front to back: the light given off on the
 //!   way to its far side, and how much of what is behind still shows.
+//! - **As bright as it likes.** Next to a lamp whose light falls with the
+//!   distance the light is spiked, and a half float holds nothing past
+//!   65504: what goes over it is infinite, an infinity through a tone curve
+//!   is no number at all, and no number is drawn black, a dark core in the
+//!   whitest place. So a lamp's spike is taken as far as a cell is wide, and
+//!   a cell's light stops at what the grid can hold.
 //! - **Applied.** A surface reads the grid where it is: `shader_part`, in
 //!   the surfaces' shader, in place of walking the volumes per pixel.
 //!
@@ -57,6 +65,13 @@ pub const light_history = 1;
 pub const integrated_history = 2;
 
 pub const format: rhi.Format = .rgba16_float;
+
+/// How much light a metre of air throws back, for a light's `volumetric`.
+pub fn airOf(volumetric: f32) f32 {
+    return @max(volumetric, 0) * air_per_volumetric;
+}
+
+const air_per_volumetric = 0.02;
 
 /// Whether `device` keeps the grid: volumes of half floats drawn into and
 /// read filtered.
@@ -181,27 +196,46 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\    vec3 at = CAMERA_POSITION.xyz + way * d;
     \\    vec4 medium = fogAt(at);
     \\    vec3 given = medium.rgb;
+    \\    vec3 scatter = vec3(0.0);
     \\    if (medium.a > 0.0) {
-    \\        vec3 scatter = fogScatterAt(at);
-    \\        if (scatter.r + scatter.g + scatter.b > 0.0) {
-    \\            vec3 look = normalize(way);
-    \\            // A cell's depth: how wide a shadow is read over.
-    \\            float reach = d * DEPTHS.z / GRID.z;
-    \\            vec3 light = fogSunlight(at, look, reach);
-    \\            [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
-    \\                if (float(i) < LAMPS.x) {
-    \\                    vec4 arriving = lampArriving(i, at);
-    \\                    if (arriving.r + arriving.g + arriving.b > 0.0) {
-    \\                        vec3 l = (LIGHT_PLACES[i].xyz - at) / max(arriving.w, 0.0001);
-    \\                        float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, l), 1.5);
-    \\                        light = light + arriving.rgb * (phase * fogLampShadow(i, at, l, reach));
-    \\                    }
-    \\                }
-    \\            }
-    \\            given = given + light * scatter;
+    \\        scatter = fogScatterAt(at);
+    \\    }
+    \\    vec3 look = normalize(way);
+    \\    // A cell's depth: how wide a shadow is read over.
+    \\    float reach = d * DEPTHS.z / GRID.z;
+    \\    // A cell's width: how far a lamp's spike is taken.
+    \\    float wide = max(reach, length(RIGHT.xyz) * 2.0 / GRID.x * d);
+    \\    [[dont_unroll]] for (int s = 0; s < 4; s = s + 1) {
+    \\        vec3 c = SUN_COLORS[s].rgb;
+    \\        // What throws it back: the volumes here, and the air, for this one.
+    \\        vec3 takes = scatter + vec3(SUN_DIRECTIONS[s].w);
+    \\        if (c.r + c.g + c.b > 0.0 && takes.r + takes.g + takes.b > 0.0) {
+    \\            float facing = dot(look, SUN_DIRECTIONS[s].xyz);
+    \\            float phase = 0.8775 / pow(1.1225 - 0.7 * facing, 1.5);
+    \\            given = given + c * takes * (phase * fogSunShadow(s, at, reach));
     \\        }
     \\    }
-    \\    vec4 now = vec4(given, medium.a);
+    \\    [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
+    \\        if (float(i) < LAMPS.x) {
+    \\            vec3 takes = scatter + vec3(LIGHT_AIR[i].x);
+    \\            if (takes.r + takes.g + takes.b > 0.0) {
+    \\                vec4 arriving = lampArriving(i, at);
+    \\                if (arriving.r + arriving.g + arriving.b > 0.0) {
+    \\                    vec3 l = (LIGHT_PLACES[i].xyz - at) / max(arriving.w, 0.0001);
+    \\                    float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, l), 1.5);
+    \\                    vec3 light = arriving.rgb;
+    \\                    // Falling with the distance, a cell holds what its
+    \\                    // whole width gets, not the spike in the middle of it.
+    \\                    if (LIGHT_CONES[i].y > 0.5) {
+    \\                        float near = arriving.w * arriving.w;
+    \\                        light = light * pow(near / max(near + wide * wide, 0.000001), LIGHT_COLORS[i].w * 0.5);
+    \\                    }
+    \\                    given = given + light * takes * (phase * fogLampShadow(i, at, l, reach));
+    \\                }
+    \\            }
+    \\        }
+    \\    }
+    \\    vec4 now = vec4(min(given, vec3(8192.0)), medium.a);
     \\    // Last frame's, where this cell's middle was then - not where it was
     \\    // worked out this frame: what the cell holds is the whole of it, and
     \\    // taken back from its middle a still cell reads itself.
@@ -215,6 +249,11 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\                now = mix(sample_level(HISTORY, back, 0.0), now, UP.w);
     \\            }
     \\        }
+    \\    }
+    \\    // What the grid cannot hold stops here, and no number is nothing: it
+    \\    // would stay in what is gathered and spread.
+    \\    if (!(now.r + now.g + now.b + now.a < 1000000.0)) {
+    \\        now = vec4(0.0);
     \\    }
     \\    target = max(now, vec4(0.0));
     \\}
@@ -237,14 +276,18 @@ const integrate_source = shader3d.frame_block ++ block_part ++
     \\            float span = (after - before) * length_a_view;
     \\            vec4 cell = sample_level(LIGHT, vec3(UV, (float(i) + 0.5) / GRID.z), 0.0);
     \\            float kept = exp(-cell.a * span);
+    \\            // With nothing to hide what is behind, as the air: all the
+    \\            // cell's way across is what it gives off.
     \\            if (cell.a > 0.00001) {
     \\                given = given + cell.rgb / cell.a * (through * (1.0 - kept));
+    \\            } else {
+    \\                given = given + cell.rgb * (through * span);
     \\            }
     \\            through = through * kept;
     \\            before = after;
     \\        }
     \\    }
-    \\    target = vec4(given, through);
+    \\    target = vec4(min(given, vec3(30000.0)), through);
     \\}
 ;
 

@@ -19,6 +19,12 @@
 //! lies between the edges that face the light and those that do not, and so
 //! is lit.
 //!
+//! **What shows in the air is a buffer of its own.** A light with `volumetric`
+//! is drawn again, its shadows and all, into a second buffer cleared to black,
+//! which is added over everything once the world is drawn: over sprites too,
+//! as a beam is in front of what it falls on. A byte stops at white, so
+//! however bright it is what it adds is white, and never less.
+//!
 //! **A soft shadow is many sharp ones.** A light as wide as its
 //! `shadow_softness` casts its shadows from `soft_samples` places across it -
 //! or ways, for a directional one - each taking its share of the alpha, so a
@@ -105,6 +111,10 @@ const Light = struct {
     /// How far across it is, for its shadows; an angle, for a directional
     /// light.
     softness: f32 = 0,
+    /// How much of it shows in the air, and how much of that its shadows
+    /// stop.
+    volumetric: f32 = 0,
+    volumetric_shadow: f32 = 1,
 
     const Source = union(enum) {
         /// Where a point light is, and how far its quad reaches from there.
@@ -170,6 +180,10 @@ pub const Lighting = struct {
     /// it after.
     ambient: Color = .white,
     draws: std.ArrayList(Draw) = .empty,
+    /// What is drawn into the buffer of what shows in the air, added over
+    /// everything: none where no light shows there.
+    volumes: std.ArrayList(Draw) = .empty,
+    volume_buffers: [max_buffers]Buffer = @splat(.{}),
     found: std.ArrayList(Light) = .empty,
     /// The occluders' outlines this frame, their corners one after another.
     corners: std.ArrayList(Vec2) = .empty,
@@ -192,7 +206,9 @@ pub const Lighting = struct {
 
     pub fn deinit(self: *Lighting, gpa: Allocator) void {
         for (self.buffers) |held| if (!held.texture.isNone()) self.device.destroyTexture(held.texture);
+        for (self.volume_buffers) |held| if (!held.texture.isNone()) self.device.destroyTexture(held.texture);
         self.draws.deinit(gpa);
+        self.volumes.deinit(gpa);
         self.found.deinit(gpa);
         self.corners.deinit(gpa);
         self.outlines.deinit(gpa);
@@ -215,6 +231,7 @@ pub const Lighting = struct {
         view: View,
     ) !bool {
         self.draws.clearRetainingCapacity();
+        self.volumes.clearRetainingCapacity();
         self.found.clearRetainingCapacity();
         self.corners.clearRetainingCapacity();
         self.outlines.clearRetainingCapacity();
@@ -236,7 +253,18 @@ pub const Lighting = struct {
         for (self.found.items) |light| if (!light.shadows) try self.drawLight(gpa, light);
         for (self.found.items) |light| if (light.shadows) try self.drawLight(gpa, light);
         self.lights_drawn = @intCast(self.found.items.len);
+        for (self.found.items) |light| if (light.volumetric > 0 and light.blend == .add) try self.drawVolume(gpa, light);
+        if (self.volumes.items.len > 0) {
+            // Whole again: it is added by its alpha, and shadows took from it.
+            const last = self.found.items[0];
+            try self.volumes.append(gpa, .{ .instance = overView(view, in_light, .{ 0, 0, 1, 1 }), .texture = last.texture, .sampler = last.sampler, .blend = .mask });
+        }
         return true;
+    }
+
+    /// The buffer of what shows in the air, of a target's size.
+    pub fn volumeBufferOf(self: *Lighting, width: u32, height: u32) !rhi.Texture {
+        return self.keptBuffer(&self.volume_buffers, width, height, "light in the air");
     }
 
     /// What the buffer starts as: half the ambient light, as it holds half.
@@ -247,9 +275,13 @@ pub const Lighting = struct {
     /// A buffer of this size: one kept from before, or a new one in place of
     /// the one least lately used.
     pub fn bufferOf(self: *Lighting, width: u32, height: u32) !rhi.Texture {
+        return self.keptBuffer(&self.buffers, width, height, "light");
+    }
+
+    fn keptBuffer(self: *Lighting, buffers: *[max_buffers]Buffer, width: u32, height: u32, label: [:0]const u8) !rhi.Texture {
         self.clock += 1;
-        var oldest: *Buffer = &self.buffers[0];
-        for (&self.buffers) |*held| {
+        var oldest: *Buffer = &buffers[0];
+        for (buffers) |*held| {
             if (held.width == width and held.height == height) {
                 held.used = self.clock;
                 return held.texture;
@@ -261,7 +293,7 @@ pub const Lighting = struct {
             .height = @max(height, 1),
             .usage = .{ .sampled = true, .render_target = true },
             .clear_color = self.clearColor().array(),
-            .label = "light",
+            .label = label,
         });
         if (!oldest.texture.isNone()) self.device.destroyTexture(oldest.texture);
         oldest.* = .{ .texture = texture, .width = width, .height = height, .used = self.clock };
@@ -318,6 +350,8 @@ pub const Lighting = struct {
                     .shadows = held.shadows,
                     .shadow_color = held.shadow_color,
                     .softness = if (held.shadow_softness > 0) held.shadow_softness else 0,
+                    .volumetric = held.volumetric,
+                    .volumetric_shadow = std.math.clamp(held.volumetric_shadow, 0, 1),
                 });
             }
         }
@@ -345,6 +379,8 @@ pub const Lighting = struct {
                     // Less than a quarter turn either way, or the shadows
                     // would fall back past what casts them.
                     .softness = if (held.shadow_softness > 0) @min(held.shadow_softness, 1.5) else 0,
+                    .volumetric = held.volumetric,
+                    .volumetric_shadow = std.math.clamp(held.volumetric_shadow, 0, 1),
                 });
             }
         }
@@ -494,6 +530,25 @@ pub const Lighting = struct {
             try self.put(gpa, light, tinted(light.quad, .{ own[0] * through[0], own[1] * through[1], own[2] * through[2], 1 }), everywhere);
         }
         try self.put(gpa, light, tinted(light.quad, .{ own[0] * (1 - through[0]), own[1] * (1 - through[1]), own[2] * (1 - through[2]), 1 }), unshadowed);
+    }
+
+    /// One light into the buffer of what shows in the air: as `drawLight`
+    /// does, each as much as it shows, what its shadows stop by its own share.
+    fn drawVolume(self: *Lighting, gpa: Allocator, light: Light) !void {
+        std.mem.swap(std.ArrayList(Draw), &self.draws, &self.volumes);
+        defer std.mem.swap(std.ArrayList(Draw), &self.draws, &self.volumes);
+        const own = light.quad.tint;
+        const shown = [4]f32{ own[0] * light.volumetric, own[1] * light.volumetric, own[2] * light.volumetric, 1 };
+        if (!light.shadows or light.volumetric_shadow <= 0) return self.put(gpa, light, tinted(light.quad, shown), .light);
+        const marked = self.draws.items.len;
+        try self.put(gpa, light, tinted(light.quad, in_light), .mask);
+        if (try self.castShadows(gpa, light) == 0) {
+            self.draws.shrinkRetainingCapacity(marked);
+            return self.put(gpa, light, tinted(light.quad, shown), .light);
+        }
+        const stopped = light.volumetric_shadow;
+        if (stopped < 1) try self.put(gpa, light, tinted(light.quad, .{ shown[0] * (1 - stopped), shown[1] * (1 - stopped), shown[2] * (1 - stopped), 1 }), .light);
+        try self.put(gpa, light, tinted(light.quad, .{ shown[0] * stopped, shown[1] * stopped, shown[2] * stopped, 1 }), .light_unshadowed);
     }
 
     /// The shadows of every kept outline's edges that face away from the

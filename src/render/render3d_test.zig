@@ -865,6 +865,32 @@ test "fog volumes in sight are worked out in froxels a camera in perspective rea
     try testing.expectEqual(@as(f32, 0), r.frame_data.fog_grid[0]);
 }
 
+test "a light with volumetric has the grid worked out for it with no fog volume, and it hides nothing behind it; with none there is no grid" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    const lamp = try app.world.spawnWith(.{ Transform3D.at(0, 2, 0), components.PointLight3D{ .range = 8 } });
+    _ = try app.step();
+    const r = &app.renderer3d;
+    try testing.expect(!r.froxel_on);
+    if (r.froxels == null) return;
+
+    app.world.get(lamp, components.PointLight3D).?.volumetric = 2;
+    _ = try app.step();
+    try testing.expect(r.froxel_on and r.froxel != null);
+    try testing.expectEqual(@as(u32, 0), r.fog_volumes_kept);
+
+    // Off again, and a sun in its place.
+    app.world.get(lamp, components.PointLight3D).?.volumetric = 0;
+    _ = try app.step();
+    try testing.expect(!r.froxel_on);
+    _ = try app.world.spawnWith(.{ Transform3D{}, components.DirectionalLight3D{ .volumetric = 1 } });
+    _ = try app.step();
+    try testing.expect(r.froxel_on);
+    try testing.expect(r.frame_data.sun_directions[0][3] > 0);
+}
+
 test "the fog volumes a camera sees are kept, nearest first, eight at most, and those of another world are not" {
     const app = try headless();
     defer app.destroy();

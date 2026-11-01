@@ -508,6 +508,8 @@ const Lamp = struct {
     cookie_tile: u32 = 0,
     /// Its shadow, where it casts one.
     shadow: ?shadows3d.Settings = null,
+    /// How much of its light the air throws back, a metre.
+    air: f32 = 0,
 
     fn nearer(_: void, a: Lamp, b: Lamp) bool {
         return a.distance < b.distance;
@@ -521,6 +523,8 @@ const Sun = struct {
     color: [4]f32,
     /// Its shadow, where it casts one.
     shadow: ?shadows3d.Sun = null,
+    /// How much of its light the air throws back, a metre.
+    air: f32 = 0,
 };
 
 /// A surface drawn into one view of the shadow atlas.
@@ -1335,7 +1339,7 @@ pub const Renderer3D = struct {
         // The fog volumes in froxels: for a camera that sees in perspective,
         // drawn into the game's own picture, where the project asks.
         self.froxel = null;
-        self.froxel_on = self.froxels != null and rendering.froxel_fog and self.fog_volumes_kept > 0 and view.projection == .perspective and !lighting.capture;
+        self.froxel_on = self.froxels != null and rendering.froxel_fog and (self.fog_volumes_kept > 0 or self.airLit()) and view.projection == .perspective and !lighting.capture;
         try self.uploadFrame(app, drawn_view, drawn_projection, environment, lighting, lit);
         const flat = &self.billboards.?;
         try flat.gather(app, view, frustum, self.worlds);
@@ -1863,7 +1867,7 @@ pub const Renderer3D = struct {
             .time = @floatCast(app.interface.seconds),
         };
         for (self.suns.items, 0..) |sun, at| {
-            frame.sun_directions[at] = .{ sun.toward.x, sun.toward.y, sun.toward.z, 0 };
+            frame.sun_directions[at] = .{ sun.toward.x, sun.toward.y, sun.toward.z, sun.air };
             frame.sun_colors[at] = sun.color;
         }
         if (self.suns.items.len == 0 and lighting.preview) {
@@ -1901,6 +1905,7 @@ pub const Renderer3D = struct {
             .cones = @splat(@splat(0)),
             .ups = @splat(@splat(0)),
             .cookies = @splat(@splat(0)),
+            .air = @splat(@splat(0)),
         };
         const bottom_left = self.device.caps().features.render_target_origin_bottom_left;
         for (self.lamps.items, 0..) |lamp, at| {
@@ -1909,6 +1914,7 @@ pub const Renderer3D = struct {
             lights.aims[at] = .{ lamp.aim.x, lamp.aim.y, lamp.aim.z, lamp.edge };
             lights.cones[at] = .{ lamp.cone, lamp.falloff, lamp.specular, lamp.near };
             lights.ups[at] = .{ lamp.up.x, lamp.up.y, lamp.up.z, @tan(lamp.angle) };
+            lights.air[at] = .{ lamp.air, 0, 0, 0 };
             if (!lamp.cookie.isNone()) lights.cookies[at] = cookieRect(lamp.cookie_tile, bottom_left);
         }
         try self.device.updateBuffer(self.lights, 0, std.mem.asBytes(&lights));
@@ -2013,6 +2019,7 @@ pub const Renderer3D = struct {
                     lamp.specular = @max(light.specular, 0);
                     lamp.near = lightmapper.lampNear(@max(light.size, 0));
                     lamp.entity = entity.toInt();
+                    lamp.air = froxel_fog.airOf(light.volumetric);
                     if (light.shadow) lamp.shadow = .{ .bias = light.shadow_bias, .normal_bias = light.shadow_normal_bias, .blur = light.shadow_blur, .size = @max(light.size, 0) };
                     // Its way and up, which turn its cookie; its cone is none.
                     lamp.aim = placed.forward().tryNorm() orelse .init(0, 0, -1);
@@ -2040,6 +2047,7 @@ pub const Renderer3D = struct {
                     lamp.specular = @max(light.specular, 0);
                     lamp.near = lightmapper.lampNear(@max(light.size, 0));
                     lamp.entity = entity.toInt();
+                    lamp.air = froxel_fog.airOf(light.volumetric);
                     lamp.aim = placed.forward().tryNorm() orelse continue;
                     lamp.angle = std.math.clamp(light.angle, 0, std.math.degreesToRadians(89.9));
                     lamp.edge = @cos(lamp.angle);
@@ -2060,6 +2068,13 @@ pub const Renderer3D = struct {
         std.sort.heap(Lamp, self.lamps.items, {}, Lamp.nearer);
         if (self.lamps.items.len > shader3d.most_lamps) self.lamps.shrinkRetainingCapacity(shader3d.most_lamps);
         self.lamps_kept = @intCast(self.lamps.items.len);
+    }
+
+    /// Whether a light kept shows in the air, with a fog volume or not.
+    fn airLit(self: *const Renderer3D) bool {
+        for (self.lamps.items) |lamp| if (lamp.air > 0) return true;
+        for (self.suns.items) |sun| if (sun.air > 0) return true;
+        return false;
     }
 
     fn keepLamp(self: *Renderer3D, gpa: Allocator, view: View3D, frustum: math.Frustum, lamp: Lamp, fade: DistanceFade) !void {
@@ -2800,6 +2815,7 @@ pub const Renderer3D = struct {
                 try self.suns.append(app.gpa, .{
                     .toward = toward,
                     .color = .{ c[0] * e, c[1] * e, c[2] * e, 1 },
+                    .air = froxel_fog.airOf(light.volumetric),
                     .shadow = if (!light.shadow) null else .{
                         .index = index,
                         .toward = toward,

@@ -419,6 +419,11 @@ pub const DirectionalLight3D = extern struct {
     /// degree; nought is a point.
     angular_size: f32 = 0,
 
+    /// How much dust in the air it shows, a beam you can see with no fog
+    /// volume: nought for none, and more the thicker. It darkens nothing
+    /// behind it, as a fog volume does. See `render/froxel_fog.zig`.
+    volumetric: f32 = 0,
+
     /// How many pictures the sun's shadow is split into, nearer to further:
     /// more is sharper near the camera, and costs more.
     pub const ShadowCascades = enum(u8) {
@@ -447,6 +452,7 @@ pub const DirectionalLight3D = extern struct {
         .shadow_cascades = .{attr.Doc{ .text = "How many pieces the view is cut into for its shadow, nearest smallest: more keeps near shadows sharper" }},
         .shadow_max_distance = .{ attr.Range{ .min = 0.1, .max = 100_000 }, attr.Doc{ .text = "How far from the camera there are shadows: they fade out before it" } },
         .angular_size = .{ attr.Angle{}, attr.Range{ .min = 0, .max = std.math.degreesToRadians(10.0) }, attr.Doc{ .text = "How wide it looks across: a wider one's shadows soften the further they fall from what casts them" } },
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
     };
 };
 
@@ -502,6 +508,11 @@ pub const PointLight3D = extern struct {
     size: f32 = 0,
     cookie: assets.TextureHandle = .none,
 
+    /// How much dust in the air it shows, a beam you can see with no fog
+    /// volume: nought for none, and more the thicker. It darkens nothing
+    /// behind it, as a fog volume does. See `render/froxel_fog.zig`.
+    volumetric: f32 = 0,
+
     pub const reflect_name = "PointLight3D";
     pub const reflect_fields = .{
         .color = .{attr.Doc{ .text = "The light's colour" }},
@@ -520,6 +531,7 @@ pub const PointLight3D = extern struct {
         .shadow_blur = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soft the shadow's edge is: one is the project's shadow filter as it is, nought a hard edge" } },
         .size = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "How big it is: a bigger one's shadows soften the further they fall from what casts them" } },
         .cookie = .{ attr.Group{ .name = "Cookie" }, attr.Doc{ .text = "A panorama it shines through, all the way round: its middle along the light's way, its top toward its up" } },
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
     };
 };
 
@@ -553,6 +565,11 @@ pub const SpotLight3D = extern struct {
     size: f32 = 0,
     cookie: assets.TextureHandle = .none,
 
+    /// How much dust in the air it shows, a beam you can see with no fog
+    /// volume: nought for none, and more the thicker. It darkens nothing
+    /// behind it, as a fog volume does. See `render/froxel_fog.zig`.
+    volumetric: f32 = 0,
+
     pub const reflect_name = "SpotLight3D";
     pub const reflect_fields = .{
         .color = .{attr.Doc{ .text = "The light's colour" }},
@@ -573,6 +590,7 @@ pub const SpotLight3D = extern struct {
         .shadow_blur = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soft the shadow's edge is: one is the project's shadow filter as it is, nought a hard edge" } },
         .size = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "How big it is: a bigger one's shadows soften the further they fall from what casts them" } },
         .cookie = .{ attr.Group{ .name = "Cookie" }, attr.Doc{ .text = "A picture it shines through: its light takes the picture's colours across its cone, the top toward its up" } },
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
     };
 };
 

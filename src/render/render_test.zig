@@ -305,6 +305,7 @@ test "a stretched game is laid out at its own size, drawn apart and put on the w
 }
 
 const lights = @import("lights.zig");
+const material = @import("material.zig");
 const Appearance = @import("../scene/inherited.zig").Appearance;
 const Assets = @import("../assets/assets.zig");
 const View = @import("view.zig").View;
@@ -367,6 +368,37 @@ test "a light on render layers a camera does not see does not light what it sees
     app.world.get(lamp, Appearance).?.render_layers = 0b01;
     _ = try app.step();
     try testing.expectEqual(@as(u32, 1), app.sprites.lighting.lights_drawn);
+}
+
+test "a 2D light with volumetric is drawn again into a buffer of its own, its shadows stopping what they are told to" {
+    const app = try App.create(testing.allocator, .{ .headless = true, .width = 64, .height = 64 });
+    defer app.destroy();
+    const lamp = try app.world.spawnWith(.{ Transform2D.at(32, 32), lights.PointLight2D{ .radius = 30 } });
+    _ = try app.step();
+    const lighting = &app.sprites.lighting;
+    try testing.expectEqual(@as(usize, 0), lighting.volumes.items.len);
+    const drawn = lighting.draws.items.len;
+
+    // A quad, and the alpha made whole. The light on the world is as it was.
+    app.world.get(lamp, lights.PointLight2D).?.volumetric = 1;
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 2), lighting.volumes.items.len);
+    try testing.expectEqual(drawn, lighting.draws.items.len);
+
+    // With something in its way: its reach marked, the shadow taken from it,
+    // the light only where it is not shadowed, and the alpha made whole.
+    app.world.get(lamp, lights.PointLight2D).?.shadows = true;
+    _ = try app.world.spawnWith(.{ Transform2D.at(40, 32), lights.LightOccluder2D{ .shape = .rectangle, .extents = .init(2, 2) } });
+    _ = try app.step();
+    const with_shadow = lighting.volumes.items;
+    try testing.expectEqual(material.Blend.mask, with_shadow[0].blend);
+    try testing.expectEqual(material.Blend.light_unshadowed, with_shadow[with_shadow.len - 2].blend);
+    try testing.expectEqual(material.Blend.mask, with_shadow[with_shadow.len - 1].blend);
+
+    // Told to stop nothing: as a light with no shadows.
+    app.world.get(lamp, lights.PointLight2D).?.volumetric_shadow = 0;
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 2), lighting.volumes.items.len);
 }
 
 test "an occluder, and a map's solid tiles when it says so, cast the shadows of a light that has them" {

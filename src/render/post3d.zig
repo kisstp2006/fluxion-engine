@@ -213,7 +213,10 @@ const vertex_part =
 const bright_source = vertex_part ++
     \\texture2d SOURCE : 0;
     \\fragment {
-    \\    vec3 light = sample(SOURCE, UV).rgb;
+    \\    vec3 light = min(sample(SOURCE, UV).rgb, vec3(16384.0));
+    \\    if (!(light.r + light.g + light.b < 1000000.0)) {
+    \\        light = vec3(16384.0);
+    \\    }
     \\    vec3 seen = light * KNOBS.y;
     \\    float brightest = max(seen.r, max(seen.g, seen.b));
     \\    float knee = KNOBS.x * 0.5 + 0.0001;
@@ -773,7 +776,12 @@ const tone_source = vertex_part ++
     \\            + sample(SOURCE, UV + vec2(0.0, px.y)).rgb + sample(SOURCE, UV - vec2(0.0, px.y)).rgb;
     \\        c = max(c + (c - around * 0.25) * MORE.w, vec3(0.0));
     \\    }
-    \\    vec3 seen = (c + sample(GLOW, UV).rgb * KNOBS.w + sunLight(UV)) * KNOBS.x * GRADE.rgb;
+    \\    vec3 seen = min((c + sample(GLOW, UV).rgb * KNOBS.w + sunLight(UV)) * KNOBS.x * GRADE.rgb, vec3(16384.0));
+    \\    // Past what a half float holds is infinite, and an infinity through a
+    \\    // curve is no number, drawn black: the brightest place is white.
+    \\    if (!(seen.r + seen.g + seen.b < 1000000.0)) {
+    \\        seen = vec3(16384.0);
+    \\    }
     \\    vec3 toned = seen;
     \\    if (KNOBS.z > 2.5) {
     \\        toned = aces(seen);

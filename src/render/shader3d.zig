@@ -239,6 +239,9 @@ pub const Lights = extern struct {
     /// Where its cookie is in the cookie atlas: across and down from where,
     /// and how far for the whole picture; nought across for none.
     cookies: [most_lamps][4]f32,
+    /// How much of its light the air throws back a metre, in its first
+    /// number: `volumetric`, for the froxels.
+    air: [most_lamps][4]f32,
 };
 
 /// One mesh drawn: read by the shader per instance.
@@ -336,6 +339,7 @@ pub const lights_block =
     \\    vec4 LIGHT_CONES[64];
     \\    vec4 LIGHT_UPS[64];
     \\    vec4 LIGHT_COOKIES[64];
+    \\    vec4 LIGHT_AIR[64];
     \\}
     \\
 ;
@@ -2208,7 +2212,7 @@ fn checkLayout(module: *const shader.Module) void {
     }) |pair| std.debug.assert(look.offsetOf(pair[0]).? == @offsetOf(Look, pair[1]));
     std.debug.assert(look.size == @sizeOf(Look));
     const lights = module.block("Lights").?;
-    inline for (.{ .{ "LIGHT_PLACES", "places" }, .{ "LIGHT_COLORS", "colors" }, .{ "LIGHT_AIMS", "aims" }, .{ "LIGHT_CONES", "cones" }, .{ "LIGHT_UPS", "ups" }, .{ "LIGHT_COOKIES", "cookies" } }) |pair| {
+    inline for (.{ .{ "LIGHT_PLACES", "places" }, .{ "LIGHT_COLORS", "colors" }, .{ "LIGHT_AIMS", "aims" }, .{ "LIGHT_CONES", "cones" }, .{ "LIGHT_UPS", "ups" }, .{ "LIGHT_COOKIES", "cookies" }, .{ "LIGHT_AIR", "air" } }) |pair| {
         std.debug.assert(lights.offsetOf(pair[0]).? == @offsetOf(Lights, pair[1]));
     }
     std.debug.assert(lights.size == @sizeOf(Lights));
@@ -2233,7 +2237,7 @@ fn checkLayout(module: *const shader.Module) void {
 test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 96), @sizeOf(Look));
-    try testing.expectEqual(@as(usize, 6144), @sizeOf(Lights));
+    try testing.expectEqual(@as(usize, 7168), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
     try testing.expect(@sizeOf(shadows3d.Shadows) <= 16384);
     try testing.expectEqual(@as(usize, 128), @sizeOf(Instance));

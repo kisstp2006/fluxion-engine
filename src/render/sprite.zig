@@ -506,8 +506,10 @@ pub const Renderer = struct {
         // module comment.
         const items = self.items.items;
         const lights = if (lit) self.lighting.draws.items else &.{};
+        const volumes = if (lit) self.lighting.volumes.items else &.{};
         const laid_over = items.len + lights.len;
-        const total = laid_over + @intFromBool(lit);
+        const volumes_at = laid_over + 1;
+        const total = laid_over + @intFromBool(lit) + (if (volumes.len > 0) volumes.len + 1 else 0);
         if (total > 0) {
             try self.reserve(@intCast(total));
             self.staging.clearRetainingCapacity();
@@ -518,6 +520,8 @@ pub const Renderer = struct {
             // from the bottom, as a render view's picture is.
             const uv: [4]f32 = if (self.device.caps().features.render_target_origin_bottom_left) .{ 0, 1, 1, 0 } else .{ 0, 0, 1, 1 };
             if (lit) self.staging.appendAssumeCapacity(overView(view, @splat(1), uv));
+            for (volumes) |drawn| self.staging.appendAssumeCapacity(drawn.instance);
+            if (volumes.len > 0) self.staging.appendAssumeCapacity(overView(view, @splat(1), uv));
             try self.device.updateBuffer(self.instances, 0, std.mem.sliceAsBytes(self.staging.items));
         }
 
@@ -557,6 +561,29 @@ pub const Renderer = struct {
         try pass.bindPicture(buffer, assets.samplerFor(.nearest, .clamp_to_edge));
         try pass.drawRun(laid_over, 1);
         try self.drawItems(&pass, unshaded, items.len);
+        try pass.end();
+        if (volumes.len == 0) return;
+
+        // What shows in the air: over all of it, unshaded too.
+        const air = try self.lighting.volumeBufferOf(@intFromFloat(view.width), @intFromFloat(view.height));
+        var into_air: Pass = .{ .renderer = self, .target = .{ .texture = air }, .width = view.width, .height = view.height };
+        try into_air.begin(.{ .r = 0, .g = 0, .b = 0, .a = 1 });
+        var from: usize = 0;
+        while (from < volumes.len) {
+            const first = volumes[from];
+            var to = from + 1;
+            while (to < volumes.len and first.sharesDrawWith(volumes[to])) : (to += 1) {}
+            try into_air.useCompiled(&self.lighting.shader, first.blend);
+            try into_air.bindPicture(first.texture, first.sampler);
+            try into_air.drawRun(volumes_at + from, to - from);
+            from = to;
+        }
+        try into_air.end();
+
+        try pass.begin(null);
+        try pass.useCompiled(&self.plain, .additive);
+        try pass.bindPicture(air, assets.samplerFor(.nearest, .clamp_to_edge));
+        try pass.drawRun(volumes_at + volumes.len, 1);
         try pass.end();
     }
 
