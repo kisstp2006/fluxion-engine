@@ -1806,14 +1806,21 @@ pub const Scripts = struct {
     /// A value a scene wrote as the script's own, as a field of `field`'s
     /// kind holds it; null for one it cannot hold.
     fn fluxOf(self: *Scripts, field: flux.FieldInfo, value: json.Value) flux.Vm.Error!?flux.Value {
-        if (flux.annotationOf(field, "entity") != null) {
-            if (value == .null) return .null;
-            const text = value.asString() orelse return null;
-            const uuid = id.Uuid.parse(text) catch return null;
-            const entity = self.app.findUuid(uuid) orelse return .null;
-            return try entityHandle(self, entity);
-        }
+        // A list or a map of entities is one of its own shape, each item
+        // by its UUID.
+        const collection = field.shape.kind == .list or field.shape.kind == .map;
+        if (flux.annotationOf(field, "entity") != null and !collection) return self.entityOfJson(value);
         return self.fluxOfShape(field.shape, field, value, false);
+    }
+
+    /// The entity a scene names by its UUID: null for none, or for one the
+    /// world has not got; nothing for what is not a UUID.
+    fn entityOfJson(self: *Scripts, value: json.Value) flux.Vm.Error!?flux.Value {
+        if (value == .null) return .null;
+        const text = value.asString() orelse return null;
+        const uuid = id.Uuid.parse(text) catch return null;
+        const entity = self.app.findUuid(uuid) orelse return .null;
+        return try entityHandle(self, entity);
     }
 
     /// `value` as a value of `shape` holds it: a list's items and a map's
@@ -1908,6 +1915,7 @@ pub const Scripts = struct {
     /// A file a scene names, as the scripts' value of it: `host` says of
     /// which kind. Null for one that does not load.
     fn hostOfJson(self: *Scripts, host: *const reflect.Type, value: json.Value) flux.Vm.Error!?flux.Value {
+        if (host.same(reflect.typeOf(EntityRef))) return self.entityOfJson(value);
         const path = value.asString() orelse return null;
         inline for (AssetKind.handled) |kind| if (host.same(reflect.typeOf(RefOf(kind)))) {
             const handle = self.app.loadAsset(kind.Handle(), path) catch |err| {

@@ -2195,6 +2195,49 @@ test "a scene gives a script's @exports their values before its ready, and write
     try testing.expect(std.mem.find(u8, written, "\"mood\": \"angry\"") != null);
 }
 
+test "a list of entities an @export holds is given by their UUIDs, one the world has not got as null" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [128]u8 = undefined;
+    const root = try std.mem.print(&buffer, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "screen.flux", .data =
+        \\var first = "";
+        \\var count = 0;
+        \\var gone = false;
+        \\var marked = 0;
+        \\struct Screen {
+        \\    @export var cameras: [Entity];
+        \\    @export @entity var spares: [?Entity];
+        \\    fn ready(self) {
+        \\        count = self.cameras.len;
+        \\        first = self.cameras[0].name();
+        \\        gone = self.spares[1] == null;
+        \\        marked = self.spares.len;
+        \\    }
+        \\}
+    });
+    const app = try scriptedAt(root);
+    defer app.destroy();
+
+    const level =
+        \\{ "fluxion_scene": 3, "entities": [
+        \\  { "uuid": "00000000-0000-4000-8000-00000000000a", "name": "near" },
+        \\  { "uuid": "00000000-0000-4000-8000-00000000000b", "name": "far" },
+        \\  { "uuid": "00000000-0000-4000-8000-00000000000c", "name": "screen", "Script": { "source": "res://screen.flux" },
+        \\    "exports": { "cameras": ["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"],
+        \\                 "spares": ["00000000-0000-4000-8000-00000000000b", "00000000-0000-4000-8000-0000000000ff"] } }
+        \\] }
+    ;
+    _ = try scene.read(app, level, .{});
+    _ = try app.step();
+    const file = app.findScript("res://screen.flux").?;
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try testing.expectEqual(@as(i64, 2), global(app, file, "count").asInt());
+    try testing.expectEqualStrings("near", globalText(app, file, "first"));
+    try testing.expectEqual(@as(i64, 2), global(app, file, "marked").asInt());
+    try testing.expect(global(app, file, "gone").asBool());
+}
+
 test "a default a script's field has is what a scene would write of it" {
     var doc: @import("fluxion_json").Document = try .init(testing.allocator);
     defer doc.deinit();
