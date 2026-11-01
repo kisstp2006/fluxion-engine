@@ -46,6 +46,7 @@
 //! The targets are kept by size, as depth is, and let go of once nothing
 //! has drawn at a size for a few frames.
 
+const Color = @import("../math/color.zig").Color;
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -93,6 +94,12 @@ const Post = extern struct {
     /// One in `x` where the frame is gathered over frames, and the frame's
     /// number in `y`: what moves the effects' noise on.
     frame: [4]f32 = @splat(0),
+    /// The tone pass's lens: the picture's width over its height, how far it
+    /// bends, how far its colours part, and how strong the grain is.
+    lens: [4]f32 = .{ 1, 0, 0, 0 },
+    /// What the dark and the bright of the toned picture are multiplied by.
+    shadow_tint: [4]f32 = @splat(1),
+    highlight_tint: [4]f32 = @splat(1),
 };
 
 /// What the passes reading the geometry are told of the camera, and of the
@@ -185,6 +192,9 @@ const vertex_part =
     \\    mat4 PREVIOUS_VIEW_PROJECTION;
     \\    vec4 JITTER;
     \\    vec4 FRAME;
+    \\    vec4 LENS;
+    \\    vec4 SHADOW_TINT;
+    \\    vec4 HIGHLIGHT_TINT;
     \\}
     \\vertex {
     \\    UV = vec2(CORNER.x * 0.5 + 0.5, CORNER.y * 0.5 * TEXEL.z + 0.5);
@@ -765,18 +775,33 @@ const tone_source = vertex_part ++
     \\        + sample(SHAFTS, uv + vec2(-t.x, t.y)).rgb + sample(SHAFTS, uv + t).rgb) * 0.25;
     \\}
     \\
+    \\// Where on the picture a pixel of the screen shows, through a lens of
+    \\// `k`: the middle larger, the corners where they are. `View3D.throughLens`.
+    \\vec2 throughLens(vec2 uv, float k) {
+    \\    vec2 off = uv - vec2(0.5);
+    \\    vec2 wide = off * vec2(LENS.x, 1.0);
+    \\    float r = dot(wide, wide) / (0.25 * (LENS.x * LENS.x + 1.0));
+    \\    return vec2(0.5) + off * ((1.0 + k * r) / (1.0 + k));
+    \\}
+    \\
     \\fragment {
-    \\    vec4 light = sample(SOURCE, UV);
+    \\    vec2 at = throughLens(UV, LENS.y);
+    \\    vec4 light = sample(SOURCE, at);
     \\    vec3 c = light.rgb;
+    \\    // The colours bent a little more and a little less than each other.
+    \\    if (LENS.z > 0.0) {
+    \\        c.r = sample(SOURCE, throughLens(UV, LENS.y + LENS.z)).r;
+    \\        c.b = sample(SOURCE, throughLens(UV, LENS.y - LENS.z)).b;
+    \\    }
     \\    // Sharpened: the pixel pushed away from its neighbours' mean - its
     \\    // own neighbours, `TEXEL.w` of the targets' where it is larger.
     \\    if (MORE.w > 0.0) {
     \\        vec2 px = TEXEL.xy * TEXEL.w;
-    \\        vec3 around = sample(SOURCE, UV + vec2(px.x, 0.0)).rgb + sample(SOURCE, UV - vec2(px.x, 0.0)).rgb
-    \\            + sample(SOURCE, UV + vec2(0.0, px.y)).rgb + sample(SOURCE, UV - vec2(0.0, px.y)).rgb;
+    \\        vec3 around = sample(SOURCE, at + vec2(px.x, 0.0)).rgb + sample(SOURCE, at - vec2(px.x, 0.0)).rgb
+    \\            + sample(SOURCE, at + vec2(0.0, px.y)).rgb + sample(SOURCE, at - vec2(0.0, px.y)).rgb;
     \\        c = max(c + (c - around * 0.25) * MORE.w, vec3(0.0));
     \\    }
-    \\    vec3 seen = min((c + sample(GLOW, UV).rgb * KNOBS.w + sunLight(UV)) * KNOBS.x * GRADE.rgb, vec3(16384.0));
+    \\    vec3 seen = min((c + sample(GLOW, at).rgb * KNOBS.w + sunLight(at)) * KNOBS.x * GRADE.rgb, vec3(16384.0));
     \\    // Past what a half float holds is infinite, and an infinity through a
     \\    // curve is no number, drawn black: the brightest place is white.
     \\    if (!(seen.r + seen.g + seen.b < 1000000.0)) {
@@ -797,7 +822,17 @@ const tone_source = vertex_part ++
     \\    toned = max((toned - vec3(0.18)) * MORE.y + vec3(0.18), vec3(0.0));
     \\    vec2 off = UV - vec2(0.5);
     \\    toned = toned * clamp(1.0 - dot(off, off) * MORE.z * 2.2, 0.0, 1.0);
-    \\    target = vec4(toSrgb(toned), light.a);
+    \\    // The dark and the bright each in a colour of their own.
+    \\    float bright = clamp(dot(toned, vec3(0.2126, 0.7152, 0.0722)) / 0.6, 0.0, 1.0);
+    \\    toned = toned * mix(SHADOW_TINT.rgb, HIGHLIGHT_TINT.rgb, bright * bright * (3.0 - 2.0 * bright));
+    \\    vec3 shown = toSrgb(toned);
+    \\    // A grain moved on each frame: most in the middle tones, as film's is.
+    \\    if (LENS.w > 0.0) {
+    \\        float g = fract(52.9829189 * fract(dot(UV / TEXEL.xy + vec2(FRAME.y * 5.588238, FRAME.y * 3.1), vec2(0.06711056, 0.00583715))));
+    \\        float mid = dot(shown, vec3(0.3333));
+    \\        shown = clamp(shown + vec3((g - 0.5) * LENS.w * 0.2 * (0.35 + 1.3 * mid * (1.0 - mid))), vec3(0.0), vec3(1.0));
+    \\    }
+    \\    target = vec4(shown, light.a);
     \\}
 ;
 
@@ -964,6 +999,13 @@ pub const Look = struct {
     temperature: f32 = 0,
     vignette: f32 = 0,
     sharpen: f32 = 0,
+    lens_distortion: f32 = 0,
+    chromatic_aberration: f32 = 0,
+    film_grain: f32 = 0,
+    shadow_tint: Color = .white,
+    highlight_tint: Color = .white,
+    /// Seconds since the game started: what moves the grain on.
+    seconds: f32 = 0,
 
     /// Whether anything it asks for reads the geometry pass.
     pub fn readsGeometry(self: Look) bool {
@@ -1010,6 +1052,11 @@ pub const Look = struct {
             .temperature = std.math.clamp(held.temperature, -1, 1),
             .vignette = std.math.clamp(held.vignette, 0, 1),
             .sharpen = std.math.clamp(held.sharpen, 0, 4),
+            .lens_distortion = std.math.clamp(held.lens_distortion, 0, 4),
+            .chromatic_aberration = std.math.clamp(held.chromatic_aberration, 0, 1),
+            .film_grain = std.math.clamp(held.film_grain, 0, 4),
+            .shadow_tint = held.shadow_tint,
+            .highlight_tint = held.highlight_tint,
             .tonemap = held.tonemap,
             .exposure = held.exposure,
             .white = @max(held.white, 0.01),
@@ -1341,6 +1388,10 @@ pub const Post3D = struct {
             .knobs = .{ look.exposure, look.white, curve, if (look.glow) look.glow_intensity / glow.weight else 0 },
             .more = .{ look.saturation, look.contrast, look.vignette, look.sharpen + @as(f32, if (gathered) taa_sharpen else 0) },
             .grade = whiteOf(look.temperature),
+            .frame = .{ 0, @mod(look.seconds * 60, 1024), 0, 0 },
+            .lens = .{ @as(f32, @floatFromInt(out_width)) / @as(f32, @floatFromInt(@max(out_height, 1))), look.lens_distortion, look.chromatic_aberration, look.film_grain },
+            .shadow_tint = look.shadow_tint.array(),
+            .highlight_tint = look.highlight_tint.array(),
         });
         if (smoothing) try self.queue(gpa, if (over) self.smooth.over else self.smooth.pipeline, into, out_width, out_height, if (over) .load else .dont_care, &.{targets.toned.?}, .{
             .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },

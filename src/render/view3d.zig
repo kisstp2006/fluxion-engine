@@ -64,6 +64,10 @@ pub const View3D = struct {
     world: ecs.Entity = .none,
     /// Whether it sees every world at once: an editor's view of a scene.
     every_world: bool = false,
+    /// The environment's `lens_distortion`, where the pointer is asked what it
+    /// points at: the picture is bent over the world as `View3D` sees it. Only
+    /// `App.cameraView3D` says it.
+    lens: f32 = 0,
 
     /// Through `camera`, from where `placed` - all parents applied - is.
     pub fn of(camera: Camera3D, placed: Transform3D, width: f32, height: f32) View3D {
@@ -155,7 +159,8 @@ pub const View3D = struct {
     /// Worked out from the camera's own numbers rather than by undoing its
     /// matrix, which a near plane close up and a far one far away leave
     /// too few digits to undo.
-    pub fn rayThrough(self: View3D, pixel: Vec2) math.Ray {
+    pub fn rayThrough(self: View3D, on_screen: Vec2) math.Ray {
+        const pixel = self.throughLens(on_screen);
         const x = pixel.x / @max(self.width, 1) * 2 - 1;
         const y = 1 - pixel.y / @max(self.height, 1) * 2;
         const near = @max(self.near, 0.0001);
@@ -181,7 +186,37 @@ pub const View3D = struct {
         const w = if (self.projection == .perspective) clipped.w else 1;
         const x = clipped.x / w;
         const y = clipped.y / w;
-        return .init((x + 1) / 2 * self.width, (1 - y) / 2 * self.height);
+        return self.outOfLens(.init((x + 1) / 2 * self.width, (1 - y) / 2 * self.height));
+    }
+
+    /// How far along its way out a place on the screen is bent by the lens,
+    /// `off` from the middle as a part of the width and the height.
+    fn bent(self: View3D, off: Vec2) f32 {
+        const aspect_now = self.aspect();
+        const r = (off.x * aspect_now * off.x * aspect_now + off.y * off.y) / (0.25 * (aspect_now * aspect_now + 1));
+        return (1 + self.lens * r) / (1 + self.lens);
+    }
+
+    /// Which pixel of the picture as drawn a pixel of the screen shows,
+    /// through `lens`: the tone pass's `throughLens`.
+    pub fn throughLens(self: View3D, pixel: Vec2) Vec2 {
+        if (self.lens == 0) return pixel;
+        const off: Vec2 = .init(pixel.x / @max(self.width, 1) - 0.5, pixel.y / @max(self.height, 1) - 0.5);
+        const scale = self.bent(off);
+        return .init((0.5 + off.x * scale) * self.width, (0.5 + off.y * scale) * self.height);
+    }
+
+    /// Where on the screen a pixel of the picture as drawn is shown: the
+    /// way back through `lens`, which has no closed form, walked to it.
+    pub fn outOfLens(self: View3D, pixel: Vec2) Vec2 {
+        if (self.lens == 0) return pixel;
+        const drawn: Vec2 = .init(pixel.x / @max(self.width, 1) - 0.5, pixel.y / @max(self.height, 1) - 0.5);
+        var off = drawn;
+        for (0..8) |_| {
+            const scale = self.bent(off);
+            off = .init(drawn.x / scale, drawn.y / scale);
+        }
+        return .init((0.5 + off.x) * self.width, (0.5 + off.y) * self.height);
     }
 
     /// Whether `point` is behind the camera.
@@ -235,6 +270,26 @@ pub fn makeCurrent(app: *App, entity: ecs.Entity) error{NoCamera}!void {
     while (it.next()) |chunk| {
         for (chunk.slice(Camera3D), chunk.entities) |*camera, other| camera.current = other.eql(entity);
     }
+}
+
+test "through a lens a ray goes where the pixel shows, the middle and the corners staying, and a point comes back to its pixel" {
+    var view: View3D = .{ .position = .init(0, 0, 5), .width = 1280, .height = 720, .lens = 0.4 };
+    const middle: Vec2 = .init(640, 360);
+    try testing.expect(view.throughLens(middle).sub(middle).len() < 0.001);
+    try testing.expect(view.throughLens(.init(0, 0)).sub(.init(0, 0)).len() < 0.01);
+    try testing.expect(view.throughLens(.init(1280, 720)).sub(.init(1280, 720)).len() < 0.01);
+    // Between them it shows nearer the middle: the middle is larger.
+    const half: Vec2 = .init(960, 360);
+    const shown = view.throughLens(half);
+    try testing.expect(shown.x < half.x and shown.x > 640);
+
+    // A point in the world, there and back.
+    const ray = view.rayThrough(half);
+    const point = ray.origin.add(ray.direction.scale(10));
+    try testing.expect(view.toScreen(point).?.sub(half).len() < 0.5);
+    var flat = view;
+    flat.lens = 0;
+    try testing.expect(flat.toScreen(point).?.sub(shown).len() < 0.5);
 }
 
 test "a camera's ray goes through the pixel, and a point comes back to the pixel it is at" {

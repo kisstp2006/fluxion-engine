@@ -2317,7 +2317,13 @@ pub fn makeCurrent3D(self: *App, camera: ecs.Entity) error{NoCamera}!void {
 /// What a 3D camera sees at the game area's size, where it is drawn this
 /// frame: what the pointer is found in.
 pub fn cameraView3D(self: *App, camera: ecs.Entity) ?view3d.View3D {
-    return view3d.viewOf(self, camera, @floatFromInt(self.game_area.width), @floatFromInt(self.game_area.height));
+    var view = view3d.viewOf(self, camera, @floatFromInt(self.game_area.width), @floatFromInt(self.game_area.height)) orelse return null;
+    // The screen's picture is bent: what the pointer is over is on the world
+    // as it is drawn before that.
+    if (!self.world.has(camera, components.RenderView)) if (rendering3d.environmentOf(self)) |held| {
+        view.lens = std.math.clamp(held.lens_distortion, 0, 4);
+    };
+    return view;
 }
 
 /// `cameraView3D` of the current camera: null with none.

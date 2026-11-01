@@ -1220,6 +1220,19 @@ pub const Environment = extern struct {
     temperature: f32 = 0,
     vignette: f32 = 0,
     sharpen: f32 = 0,
+    /// A wide lens: the middle of the picture larger and its edges bent, the
+    /// corners staying where they are. Nought is none; a pointer still points
+    /// at what is drawn under it.
+    lens_distortion: f32 = 0,
+    /// The colours falling apart toward the picture's edges, as a cheap lens
+    /// lets them.
+    chromatic_aberration: f32 = 0,
+    /// A film's grain over the finished picture, different each frame.
+    film_grain: f32 = 0,
+    /// What the dark and the bright of the toned picture are multiplied by:
+    /// the colour of its shadows and of its lights. White changes nothing.
+    shadow_tint: Color = .white,
+    highlight_tint: Color = .white,
 
     /// What is behind everything: the project's clear colour, or one of the
     /// environment's own.
@@ -1279,5 +1292,10 @@ pub const Environment = extern struct {
         .temperature = .{ attr.Range{ .min = -1, .max = 1 }, attr.Doc{ .text = "Warmer, above nought, or cooler, below" } },
         .vignette = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much darker the picture is toward its corners" } },
         .sharpen = .{ attr.Range{ .min = 0, .max = 2 }, attr.Doc{ .text = "How much its edges are sharpened" } },
+        .lens_distortion = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "A wide lens: the middle of the picture larger and its edges bent, the corners staying where they are. The editor's own view is not bent, and a pointer still points at what is drawn under it" } },
+        .chromatic_aberration = .{ attr.Range{ .min = 0, .max = 0.1 }, attr.Doc{ .text = "How far the colours fall apart toward the picture's edges" } },
+        .film_grain = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How strong a film's grain is over the finished picture" } },
+        .shadow_tint = .{attr.Doc{ .text = "What the dark of the toned picture is multiplied by: its shadows' colour. White changes nothing" }},
+        .highlight_tint = .{attr.Doc{ .text = "What the bright of the toned picture is multiplied by: its lights' colour. White changes nothing" }},
     };
 };

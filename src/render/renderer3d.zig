@@ -1373,7 +1373,11 @@ pub const Renderer3D = struct {
         const targets = try post.targetsAt(gpa, drawn_width, drawn_height, samples);
         // Where temporal antialiasing cannot be drawn, the edge smoother.
         const fxaa = lighting.antialias and (rendering.screen_space_aa == .fxaa or (taa_wanted and !self.taa and self.debug.has(.taa)));
-        const look: post3d.Look = if (lighting.capture) post3d.Look.of(environment, false).withoutGeometry() else .of(environment, fxaa);
+        var look: post3d.Look = if (lighting.capture) post3d.Look.of(environment, false).withoutGeometry() else .of(environment, fxaa);
+        look.seconds = @floatCast(app.interface.seconds);
+        // An editor's own view is not bent: its clicks and handles are on the
+        // world as it is.
+        if (lighting.preview or lighting.capture) look.lens_distortion = 0;
         // What is drawn on the front layers: its own frame, the screen's
         // occlusion - the world's behind it - not read.
         {
