@@ -25,6 +25,7 @@
 
 const std = @import("std");
 const shading_kinds = @import("shading.zig");
+const toon_shading = @import("shading/toon.zig");
 
 const math = @import("fluxion_math");
 
@@ -278,6 +279,8 @@ pub const Material3DData = extern struct {
     cull: Cull = .back,
     /// Drawn as its colour, with no light: a sign that glows, a sky.
     unshaded: bool = false,
+    /// What a toon material has of its own.
+    toon: toon_shading.Numbers = .{},
     /// A `.shader3d` file that says what the surface is, from what this
     /// says it is; none draws it as this says. Its numbers are the mesh's
     /// entity's, as a 2D material's are: see `App.setShaderParam`.
@@ -318,22 +321,23 @@ pub const Material3DData = extern struct {
     pub const reflect_name = "Material3DData";
     pub const reflect_fields = .{
         .shading = .{attr.Doc{ .text = "What the surface does with the light that falls on it" }},
+        .toon = .{ attr.ShownWhen{ .field = "shading", .is = "toon" }, attr.Doc{ .text = "What a toon material has of its own" } },
         .albedo_color = .{attr.Doc{ .text = "Multiplied into the picture; the alpha shows with transparency on" }},
         .albedo_texture = .{attr.Doc{ .text = "The picture laid over the mesh; none is white" }},
         .vertex_color = .{attr.Doc{ .text = "The colours the mesh's corners hold, multiplied in" }},
-        .metallic = .{ attr.Group{ .name = "Metal and roughness" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of it is metal: nought for wood, stone and plastic, one for metal" } },
-        .roughness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough it is: nought is a mirror, one is chalk" } },
-        .specular = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much light it mirrors where it is not metal: 0.5 as its IOR gives, 0 none" } },
-        .clearcoat = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "A clear coat of varnish over it, mirroring on its own: nought for none" } },
-        .clearcoat_roughness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough its coat is: nought is a mirror, one is chalk" } },
-        .anisotropy = .{ attr.Range{ .min = -1, .max = 1 }, attr.Doc{ .text = "How far its gloss is drawn out along its grain, as a brushed metal's is: nought for none" } },
-        .anisotropy_rotation = .{ attr.Angle{}, attr.Doc{ .text = "How far its grain is turned from its mesh's tangents" } },
-        .ior = .{ attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How it bends light: 1.5 plastic and glass, 1.33 water, 1.45 paint" } },
-        .metallic_roughness_texture = .{attr.Doc{ .text = "Times metallic in its blue and roughness in its green" }},
+        .metallic = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Group{ .name = "Metal and roughness" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of it is metal: nought for wood, stone and plastic, one for metal" } },
+        .roughness = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough it is: nought is a mirror, one is chalk" } },
+        .specular = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much light it mirrors where it is not metal: 0.5 as its IOR gives, 0 none" } },
+        .clearcoat = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "A clear coat of varnish over it, mirroring on its own: nought for none" } },
+        .clearcoat_roughness = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How rough its coat is: nought is a mirror, one is chalk" } },
+        .anisotropy = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = -1, .max = 1 }, attr.Doc{ .text = "How far its gloss is drawn out along its grain, as a brushed metal's is: nought for none" } },
+        .anisotropy_rotation = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Angle{}, attr.Doc{ .text = "How far its grain is turned from its mesh's tangents" } },
+        .ior = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How it bends light: 1.5 plastic and glass, 1.33 water, 1.45 paint" } },
+        .metallic_roughness_texture = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" },attr.Doc{ .text = "Times metallic in its blue and roughness in its green" }},
         .normal_texture = .{ attr.Group{ .name = "Normal map" }, attr.Doc{ .text = "Which way the surface faces at each point: a normal map" } },
         .normal_scale = .{ attr.Range{ .min = 0, .max = 4 }, attr.Doc{ .text = "How strongly the normal map tilts the surface" } },
-        .occlusion_texture = .{ attr.Group{ .name = "Occlusion" }, attr.Doc{ .text = "How much of the light from everywhere reaches each point, in its red" } },
-        .occlusion_strength = .{ attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much the occlusion picture darkens" } },
+        .occlusion_texture = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Group{ .name = "Occlusion" }, attr.Doc{ .text = "How much of the light from everywhere reaches each point, in its red" } },
+        .occlusion_strength = .{ attr.ShownWhen{ .field = "shading", .is = "pbr" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much the occlusion picture darkens" } },
         .emission = .{ attr.Group{ .name = "Light it gives off" }, attr.Doc{ .text = "Light it gives off whatever lights it" } },
         .emission_energy = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How bright the light it gives off is" } },
         .emission_texture = .{attr.Doc{ .text = "Where on the mesh it gives off light, times the emission" }},

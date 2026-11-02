@@ -228,6 +228,8 @@ pub const Look = extern struct {
     /// How strong its clear coat is, and how rough; how far its gloss is
     /// drawn out along its grain, and how far that grain is turned.
     coat: [4]f32,
+    /// A shading's own numbers: its `material_fields`.
+    more: [9][4]f32 = @splat(@splat(0)),
 };
 
 /// Every lamp of a frame, as the `Lights` block says.
@@ -602,6 +604,8 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\    vec4 FEEL;
     \\    vec4 FACING;
     \\    vec4 COAT;
+    \\
+++ parts.material_fields ++
     \\}
     \\
 ++ lights_block ++
@@ -1363,6 +1367,20 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\}
     \\
 ++ "\n" ++ parts.around ++ "\n" ++
+    \\// A surface's colour in the fog and the fog volumes.
+    \\vec3 hazed(vec3 color, vec3 p) {
+    \\    float far = length(p - CAMERA_POSITION.xyz);
+    \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
+    \\    float fog = (1.0 - exp(-thick * far)) * FOG_HEIGHT.z;
+    \\    vec3 fogged = mix(color, FOG_COLOR.rgb, clamp(fog, 0.0, 1.0));
+    \\    // The fog volumes read from the froxels where the frame has them -
+    \\    // not on the front layers, which see through a lens of their own.
+    \\    if (FOG_GRID.x > 0.5 && FRONT_LAYER < 0.5) {
+    \\        return clamp(froxelFog(fogged, p), vec3(0.0), vec3(1024.0));
+    \\    }
+    \\    return clamp(fogVolumes(fogged, p), vec3(0.0), vec3(1024.0));
+    \\}
+    \\
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
     \\// with what it gives off, in the fog and the fog volumes.
     \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
@@ -1380,17 +1398,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around);
     \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo) * around + mirrored) * (ao * occluded);
-    \\    vec3 color = mix(light, albedo, FEEL.x) + emission;
-    \\    float far = length(p - CAMERA_POSITION.xyz);
-    \\    float thick = FOG_COLOR.w + max(FOG_HEIGHT.x - p.y, 0.0) * FOG_HEIGHT.y;
-    \\    float fog = (1.0 - exp(-thick * far)) * FOG_HEIGHT.z;
-    \\    vec3 hazed = mix(color, FOG_COLOR.rgb, clamp(fog, 0.0, 1.0));
-    \\    // The fog volumes read from the froxels where the frame has them -
-    \\    // not on the front layers, which see through a lens of their own.
-    \\    if (FOG_GRID.x > 0.5 && FRONT_LAYER < 0.5) {
-    \\        return clamp(froxelFog(hazed, p), vec3(0.0), vec3(1024.0));
-    \\    }
-    \\    return clamp(fogVolumes(hazed, p), vec3(0.0), vec3(1024.0));
+    \\    return hazed(mix(light, albedo, FEEL.x) + emission, p);
     \\}
     \\
     \\// One part of a surface's light alone, in place of all of it: what the
@@ -1559,15 +1567,24 @@ const vertex_end_at = "    position = VIEW_PROJECTION * world;\n}\n";
 
 /// The engine's part, for a skinned mesh or not, and for the motion pass
 /// or not.
-fn enginePart(which: Shading, skinned: bool, motion: bool) []const u8 {
+fn enginePart(which: Shading, skinned: bool, motion: bool, outline: bool) []const u8 {
     return switch (which) {
-        inline else => |known| switch (@as(u2, @intFromBool(skinned)) * 2 + @intFromBool(motion)) {
+        inline else => |known| if (outline) (if (skinned) comptime outlined(known, true) else comptime outlined(known, false)) else switch (@as(u2, @intFromBool(skinned)) * 2 + @intFromBool(motion)) {
             0 => comptime engineOf(known),
             1 => comptime spliced(known, false, true),
             2 => comptime spliced(known, true, false),
             3 => comptime spliced(known, true, true),
         },
     };
+}
+
+/// The engine's part for a shading's outline: what it moves the vertices by
+/// at the end of the vertex stage.
+fn outlined(comptime which: Shading, comptime skinned: bool) []const u8 {
+    @setEvalBranchQuota(400_000);
+    const part = if (skinned) spliced(which, true, false) else engineOf(which);
+    const end_at = std.mem.find(u8, part, vertex_end_at).?;
+    return part[0..end_at] ++ "    position = VIEW_PROJECTION * world;\n" ++ shading.modelOf(which).parts.outline_vertex ++ "}\n" ++ part[end_at + vertex_end_at.len..];
 }
 
 fn spliced(comptime which: Shading, comptime skinned: bool, comptime motion: bool) []const u8 {
@@ -1620,6 +1637,8 @@ const caster_epilogue = " if (ALPHA < FEEL.z) { discard; } ";
 
 /// What the geometry pass's ends with: what its alpha leaves out, and of
 /// the rest which way it faces, how far and how smooth.
+const outline_epilogue = " if (ALPHA < FEEL.z) { discard; } target = vec4(hazed(outlineColor(), WORLD_POSITION), 1.0); ";
+
 const geometry_epilogue = " if (ALPHA < FEEL.z) { discard; } target = geometryOf(WORLD_POSITION, WORLD_NORMAL, ROUGHNESS, METALLIC); ";
 
 /// What the motion pass's ends with: what its alpha leaves out, and of the
@@ -1644,7 +1663,7 @@ const motion_epilogue = " if (ALPHA < FEEL.z) { discard; } target = motionOf(MOT
 /// last frame, into `motion_format`: its instance's place then is in the
 /// last three of its instance's numbers, and a bent mesh's bones then in
 /// `previous_skin_slot`.
-pub const Variant = enum { lit, caster, solid, geometry, debug, motion };
+pub const Variant = enum { lit, caster, solid, geometry, debug, motion, outline };
 
 /// What the geometry pass draws into.
 pub const geometry_format: rhi.Format = .rgba16_float;
@@ -1784,12 +1803,13 @@ pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool
             .geometry => geometry_epilogue,
             .debug => debug_epilogue,
             .motion => motion_epilogue,
+            .outline => outline_epilogue,
         }) catch return error.OutOfMemory;
         w.writeAll(text[end..]) catch return error.OutOfMemory;
     } else w.writeAll(text) catch return error.OutOfMemory;
     w.writeAll("\n") catch return error.OutOfMemory;
     out.engine_line = std.mem.count(u8, full.written(), "\n") + 1;
-    w.writeAll(enginePart(which, skinned, variant == .motion)) catch return error.OutOfMemory;
+    w.writeAll(enginePart(which, skinned, variant == .motion, variant == .outline)) catch return error.OutOfMemory;
     // The material's pictures named, as every 3D shader's are, by a function
     // nothing calls: the solid caster reads none of them.
     if (variant == .solid) w.writeAll(solid_unread) catch return error.OutOfMemory;
@@ -1864,6 +1884,8 @@ pub const Compiled = struct {
     /// drawn there, by the side culled.
     motion: ?Caster = null,
     motion_refused: bool = false,
+    outline: ?Outline = null,
+    outline_refused: bool = false,
     /// The surface as a debug view shows it (`Variant.debug`): compiled the
     /// first time it is drawn with one on, with pipelines of its own.
     shown: ?Shown = null,
@@ -1886,6 +1908,14 @@ pub const Compiled = struct {
         /// and side culled.
         depth_first: [sample_counts][3]rhi.Pipeline = @splat(@splat(.none)),
         refused: bool = false,
+    };
+
+    /// Its line, where its shading has one (`Variant.outline`), compiled the
+    /// first time one is drawn: by the count of samples it draws into.
+    pub const Outline = struct {
+        module: shader.Module,
+        gpu: rhi.Shader,
+        pipelines: [sample_counts]rhi.Pipeline = @splat(.none),
     };
 
     /// The debug variant, and its pipelines as the lit one's are.
@@ -1918,6 +1948,11 @@ pub const Compiled = struct {
             device.destroyShader(held.gpu);
             held.module.deinit();
         };
+        if (self.outline) |*held| {
+            for (held.pipelines) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
+            device.destroyShader(held.gpu);
+            held.module.deinit();
+        }
         if (self.shown) |*held| {
             for (held.pipelines) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
             for (held.after_depth) |row| for (row) |pipeline| if (!pipeline.isNone()) device.destroyPipeline(pipeline);
@@ -2071,6 +2106,31 @@ pub const Compiled = struct {
         pipeline.* = makePipeline(device, &held.module, held.gpu, self.skin, described) catch |err| {
             self.shown_refused = true;
             log.err("the graphics driver refused a 3D shader's debug pipeline: {s}", .{device.diagnostics()});
+            return err;
+        };
+        return pipeline.*;
+    }
+
+    /// The pipeline its line is drawn with: its back faces, moved out, which
+    /// show only round what it is of.
+    pub fn outlinePipelineOf(self: *Compiled, device: *rhi.Device, color_format: rhi.Format, depth_format: rhi.Format, samples: u32) !rhi.Pipeline {
+        if (self.outline == null) {
+            if (self.outline_refused) return error.ShaderFailed;
+            var problems: std.Io.Writer.Allocating = .init(self.gpa);
+            defer problems.deinit();
+            const made = compileAs(self.gpa, device, self.text, self.label, .outline, self.skin, self.shading, &problems.writer) catch |err| {
+                self.outline_refused = true;
+                log.err("a 3D shader's outline did not compile: {s}", .{problems.written()});
+                return err;
+            };
+            self.outline = .{ .module = made.module, .gpu = made.gpu };
+        }
+        const held = &self.outline.?;
+        const pipeline = &held.pipelines[std.math.log2_int(u32, samples)];
+        if (!pipeline.isNone()) return pipeline.*;
+        pipeline.* = makePipeline(device, &held.module, held.gpu, self.skin, litWay(color_format, depth_format, samples, .{ .cull = .front, .blend = false }, "3D outline")) catch |err| {
+            self.outline_refused = true;
+            log.err("the graphics driver refused a 3D outline's pipeline: {s}", .{device.diagnostics()});
             return err;
         };
         return pipeline.*;
@@ -2251,7 +2311,7 @@ pub fn compile(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []c
 }
 
 /// `compile`, for a surface of `which` shading.
-pub fn compileFor(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, which: Shading, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error)!Compiled {
+pub fn compileFor(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, which: Shading, problems: *std.Io.Writer) !Compiled {
     return compileWith(gpa, device, text, label, false, which, problems);
 }
 
@@ -2377,7 +2437,7 @@ fn checkLayout(module: *const shader.Module) void {
         .{ "ALBEDO_COLOR", "albedo_color" }, .{ "EMISSION_COLOR", "emission_color" }, .{ "UV_PLACE", "uv_place" },
         .{ "SURFACE", "surface" },           .{ "FEEL", "feel" },                     .{ "FACING", "facing" }, .{ "COAT", "coat" },
     }) |pair| std.debug.assert(look.offsetOf(pair[0]).? == @offsetOf(Look, pair[1]));
-    std.debug.assert(look.size == @sizeOf(Look));
+    std.debug.assert(look.size <= @sizeOf(Look));
     const lights = module.block("Lights").?;
     inline for (.{ .{ "LIGHT_PLACES", "places" }, .{ "LIGHT_COLORS", "colors" }, .{ "LIGHT_AIMS", "aims" }, .{ "LIGHT_CONES", "cones" }, .{ "LIGHT_UPS", "ups" }, .{ "LIGHT_COOKIES", "cookies" }, .{ "LIGHT_AIR", "air" }, .{ "LIGHT_LOBES", "lobes" } }) |pair| {
         std.debug.assert(lights.offsetOf(pair[0]).? == @offsetOf(Lights, pair[1]));
@@ -2403,7 +2463,7 @@ fn checkLayout(module: *const shader.Module) void {
 
 test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
-    try testing.expectEqual(@as(usize, 112), @sizeOf(Look));
+    try testing.expectEqual(@as(usize, 256), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 13568), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
     try testing.expect(@sizeOf(shadows3d.Shadows) <= 16384);
@@ -2428,6 +2488,24 @@ test "the area lights' table turns a gloss the right way up" {
             try testing.expectApproxEqAbs(@as(f32, 0), cell[3], 0.01);
         }
     }
+}
+
+test "every shading's every variant compiles for every backend" {
+    var device = try rhi.Device.init(testing.allocator, .{ .backend = .none });
+    defer device.deinit();
+    for (std.enums.values(Shading)) |which| for ([_]bool{ false, true }) |skinned| {
+        for (std.enums.values(Variant)) |variant| {
+            if (variant == .outline and shading.modelOf(which).parts.outline_vertex.len == 0) continue;
+            var problems: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer problems.deinit();
+            var made = compileAs(testing.allocator, &device, plain, "test", variant, skinned, which, &problems.writer) catch |err| {
+                std.debug.print("{t} {t}: {s}\n", .{ which, variant, problems.written() });
+                return err;
+            };
+            device.destroyShader(made.gpu);
+            made.module.deinit();
+        }
+    };
 }
 
 test "a shader's skinned variant is compiled when first asked for, for every backend, and kept" {

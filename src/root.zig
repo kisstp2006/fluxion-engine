@@ -681,7 +681,9 @@ test {
     _ = @import("render/shadow_moments.zig");
     _ = @import("render/froxel_fog.zig");
     _ = @import("render/shader3d.zig");
+    _ = @import("render/shading.zig");
     _ = @import("render/shading/pbr.zig");
+    _ = @import("render/shading/toon.zig");
     _ = @import("render/shader_cache.zig");
     _ = @import("render/post3d.zig");
     _ = @import("render/materials.zig");

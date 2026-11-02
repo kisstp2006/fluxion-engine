@@ -19,7 +19,12 @@ pub const model: shading.Model = .{
     .fill = fill,
     .scatters = scatters,
     .adopt = adopt,
+    .pictures = pictures,
 };
+
+fn pictures(look: Material3DData) [5]@import("../../assets/assets.zig").TextureHandle {
+    return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, look.occlusion_texture };
+}
 
 /// What a model's material is already: it loses nothing.
 fn adopt(_: *Material3DData) ?[]const u8 {

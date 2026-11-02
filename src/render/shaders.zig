@@ -62,6 +62,7 @@ const materials = @import("materials.zig");
 
 const Entity = ecs.Entity;
 const log = std.log.scoped(.fluxion_engine);
+const shading = @import("shading.zig");
 
 /// What a shader's file ends in.
 pub const extension = ".shader";
@@ -98,6 +99,10 @@ pub const Shader = struct {
     /// What a `.shader3d` file compiled to; null when it did not, or is a
     /// 2D one's.
     compiled_3d: ?shader3d.Compiled = null,
+    /// The same for a surface of each other shading, compiled the first time
+    /// one is drawn; `refused_3d` once one did not compile.
+    shaded_3d: [shading.count]?shader3d.Compiled = @splat(null),
+    refused_3d: [shading.count]bool = @splat(false),
     /// Why it did not, at the file's lines; empty when it did.
     problems: []u8 = &.{},
     /// Counts up each time it is given new text.
@@ -108,6 +113,10 @@ pub const Shader = struct {
         self.compiled = null;
         if (self.compiled_3d) |*held| held.deinit(device);
         self.compiled_3d = null;
+        for (&self.shaded_3d) |*kept| if (kept.*) |*held| {
+            held.deinit(device);
+            kept.* = null;
+        };
         gpa.free(self.text);
         gpa.free(self.problems);
         self.text = &.{};
@@ -325,6 +334,25 @@ pub const Shaders = struct {
     pub fn compiled3DOf(self: *Shaders, handle: ShaderHandle) ?*shader3d.Compiled {
         const held = self.table.get(toId(handle)) orelse return null;
         return if (held.compiled_3d) |*compiled| compiled else null;
+    }
+
+    /// `compiled3DOf`, for a surface of `which` shading: compiled the first time
+    /// one is drawn. Null where it does not compile as that, which is said once.
+    pub fn compiled3DFor(self: *Shaders, app: *App, handle: ShaderHandle, which: shading.Shading) ?*shader3d.Compiled {
+        if (which == .pbr) return self.compiled3DOf(handle);
+        const held = self.table.get(toId(handle)) orelse return null;
+        if (held.compiled_3d == null) return null;
+        const at = @intFromEnum(which);
+        if (held.shaded_3d[at] == null and !held.refused_3d[at]) {
+            var problems: std.Io.Writer.Allocating = .init(app.gpa);
+            defer problems.deinit();
+            held.shaded_3d[at] = shader3d.compileFor(app.gpa, &app.device, held.text, held.source, which, &problems.writer) catch |err| blk: {
+                held.refused_3d[at] = true;
+                log.warn("{s} did not compile for a {s} surface: {t}\n{s}", .{ held.source, shading.modelOf(which).label, err, problems.written() });
+                break :blk null;
+            };
+        }
+        return if (held.shaded_3d[at]) |*compiled| compiled else null;
     }
 
     pub fn sourceOf(self: *const Shaders, handle: ShaderHandle) ?[]const u8 {

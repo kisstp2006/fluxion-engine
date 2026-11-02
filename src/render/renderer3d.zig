@@ -155,7 +155,7 @@ fn ambientOf(environment: ?Environment, lit: ?sky.Lit) [3]f32 {
     return .{ ambient.r, ambient.g, ambient.b };
 }
 
-fn linear(c: Color) [4]f32 {
+pub fn linear(c: Color) [4]f32 {
     return .{ toLinear(c.r), toLinear(c.g), toLinear(c.b), c.a };
 }
 
@@ -404,6 +404,8 @@ const Item = struct {
     index_buffer: rhi.Buffer,
     /// Whether its depth was drawn before its light this draw.
     depth_first: bool = false,
+    /// Whether it is a surface's line: drawn with its light and in no other pass.
+    outline: bool = false,
     first_index: u32,
     index_count: u32,
     /// Albedo, emission, metal and roughness, normal, occlusion.
@@ -453,7 +455,7 @@ const Item = struct {
 
     fn keysOf(item: Item) [14]u64 {
         return .{
-            item.way,                 @intFromPtr(item.compiled),              item.textures[0].toInt(),
+            @as(u64, item.way) | @as(u64, @intFromBool(item.outline)) << 8, @intFromPtr(item.compiled), item.textures[0].toInt(),
             item.textures[1].toInt(), item.textures[2].toInt(),                item.textures[3].toInt(),
             item.textures[4].toInt(), item.sampler.toInt(),                    item.gpu.vertices.toInt(),
             item.first_index,         @as(u64, item.look) << 32 | item.params, item.index_count,
@@ -478,6 +480,8 @@ const SurfaceLook = struct {
     blend: bool,
     /// Its alpha cuts nothing: its depth may be the solid caster's.
     solid: bool,
+    /// Whether a line is drawn round it.
+    outline: bool = false,
 };
 
 /// A point or spot light the frame keeps.
@@ -1519,6 +1523,20 @@ pub const Renderer3D = struct {
             var end = start + 1;
             while (end < items.len and Item.joins(items[start], items[end])) end += 1;
             var first = items[start];
+            // A surface's line: where its shader has none it is drawn without.
+            if (first.outline) {
+                const line = first.compiled.outlinePipelineOf(device, post.light_format, depth_format, samples) catch {
+                    start = end;
+                    continue;
+                };
+                try bind.setPipeline(line);
+                try self.bindSurface(&bind, first, start, shadow_map);
+                try list.drawIndexed(.{ .index_count = first.index_count, .first_index = first.first_index, .instance_count = @intCast(end - start) });
+                self.draw_calls += 1;
+                self.triangles += @as(u64, first.index_count / 3) * (end - start);
+                start = end;
+                continue;
+            }
             // The pictures cut by their alpha after the solid surfaces, and
             // the see-through ones among the see-through, the furthest
             // first: they bind what they draw with, and the pass's bindings
@@ -1607,6 +1625,7 @@ pub const Renderer3D = struct {
             while (end < items.len and Item.joins(items[start], items[end])) end += 1;
             defer start = end;
             const first = items[start];
+            if (first.outline) continue;
             const pipeline = first.compiled.depthFirstPipelineOf(device, depth_format, samples, Way.of(first.way).cull, first.solid) catch continue;
             for (items[start..end]) |*item| item.depth_first = true;
             try bind.setPipeline(pipeline);
@@ -1730,7 +1749,7 @@ pub const Renderer3D = struct {
             while (end < items.len and Item.joins(items[start], items[end])) end += 1;
             defer start = end;
             const first = items[start];
-            if (first.transparent) continue;
+            if (first.transparent or first.outline) continue;
             // Nearest first within a run: what is past the reach is left.
             var last = start;
             while (last < end and (items[last].front or items[last].near <= reach)) last += 1;
@@ -1783,7 +1802,7 @@ pub const Renderer3D = struct {
             while (end < items.len and Item.joins(items[start], items[end])) end += 1;
             defer start = end;
             const first = items[start];
-            if (first.transparent) continue;
+            if (first.transparent or first.outline) continue;
             // A run with nothing that moved is the camera's move alone -
             // but where the depth is this pass's own, it hides what did.
             var drawn = own_depth or first.front or first.skin != no_skin;
@@ -2700,6 +2719,12 @@ pub const Renderer3D = struct {
             };
             const blend = drawn.blend;
             if (seen) try self.items.append(gpa, item);
+            if (seen and drawn.outline and !blend) {
+                var line = item;
+                line.outline = true;
+                line.way = @intCast(Way.index(.{ .cull = .front, .blend = false }));
+                try self.items.append(gpa, line);
+            }
             // What is laid over what is behind it casts no shadow.
             if (casts and !blend) try self.casters.append(gpa, .{
                 .item = item,
@@ -2731,6 +2756,20 @@ pub const Renderer3D = struct {
         return &self.plains[@intFromEnum(which)].?;
     }
 
+    /// `plainOf`, compiled the first time a surface of that shading is drawn.
+    fn plainFor(self: *Renderer3D, gpa: Allocator, which: shading.Shading) !*shader3d.Compiled {
+        const kept = &self.plains[@intFromEnum(which)];
+        if (kept.* == null) {
+            var problems: std.Io.Writer.Allocating = .init(gpa);
+            defer problems.deinit();
+            kept.* = shader3d.compileFor(gpa, self.device, shader3d.plain, shading.modelOf(which).label, which, &problems.writer) catch |err| {
+                log.err("the {s} shader: {s}", .{ shading.modelOf(which).label, problems.written() });
+                return err;
+            };
+        }
+        return &kept.*.?;
+    }
+
     /// What the material `chosen` is drawn as this draw: worked out the
     /// first time a surface has it, and kept until the next.
     fn surfaceLookOf(self: *Renderer3D, app: *App, chosen: MaterialHandle) !SurfaceLook {
@@ -2739,14 +2778,15 @@ pub const Renderer3D = struct {
         if (found.found_existing) return found.value_ptr.*;
         errdefer _ = self.surface_looks.remove(key);
         const look = materialOf(app, chosen);
-        const plain = self.plainOf(look.shading);
-        var compiled = if (look.shader.isNone()) plain else app.shaders.compiled3DOf(look.shader) orelse plain;
+        const plain = try self.plainFor(app.gpa, look.shading);
+        var compiled = if (look.shader.isNone()) plain else app.shaders.compiled3DFor(app, look.shader, look.shading) orelse plain;
         if (compiled.refused) compiled = plain;
         // Between levels too: a surface's pictures are asked for their
         // chains, and read from them once they have them.
         var sampler = app.assets.mipSamplerFor(if (look.texture_filter == .nearest) .nearest else .linear, .repeat);
         var textures: [5]rhi.Texture = .{ self.white, self.white, self.white, self.flat, self.white };
-        for ([_]@TypeOf(look.albedo_texture){ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, look.occlusion_texture }, 0..) |handle, slot| {
+        const model = shading.modelOf(look.shading);
+        for (model.pictures(look), 0..) |handle, slot| {
             if (handle.isNone()) continue;
             const held = app.assets.get(handle) orelse continue;
             app.assets.wantMips(handle);
@@ -2765,6 +2805,7 @@ pub const Renderer3D = struct {
             .way = @intCast(way.index()),
             .blend = blend,
             .solid = look.transparency != .scissor,
+            .outline = model.outlined(look),
         };
         return found.value_ptr.*;
     }

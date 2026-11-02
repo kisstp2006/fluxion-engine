@@ -579,6 +579,42 @@ test "a material's file that names no shading is PBR, and PBR is not written" {
     try testing.expect(std.mem.find(u8, text, "roughness") != null);
 }
 
+test "a toon material draws with a shader of its own, its numbers in its block, and its line in the light's pass alone" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    const toon = try app.addMaterial("toon", .{ .shading = .toon, .toon = .{ .bands = 3, .outline = true, .outline_width = 4 } });
+    const ball = try boxAt(app, 0, 0, 0);
+    try app.world.add(ball, Material3D{ .material = toon });
+    _ = try app.step();
+    const renderer = &app.renderer3d;
+    try testing.expect(renderer.plains[@intFromEnum(@import("shading.zig").Shading.toon)] != null);
+    // The surface and its line.
+    try testing.expectEqual(@as(usize, 2), renderer.items.items.len);
+    var lines: usize = 0;
+    for (renderer.items.items) |item| {
+        try testing.expectEqual(@import("shading.zig").Shading.toon, item.compiled.shading);
+        if (item.outline) lines += 1;
+    }
+    try testing.expectEqual(@as(usize, 1), lines);
+    const look = renderer.looks.items[renderer.items.items[0].look];
+    try testing.expectEqual(@as(f32, 3), look.more[0][0]);
+    try testing.expectEqual(@as(f32, 4), look.more[4][3]);
+    // Nothing of it mirrors.
+    try testing.expectEqual(@as(f32, 1), look.surface[1]);
+    try testing.expectEqual(@as(f32, 0), look.facing[2]);
+
+    // Saved and read, as its file says.
+    const materials = @import("materials.zig");
+    const text = try materials.write(app, testing.allocator, app.materialOf(toon).?.*, &.{});
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "\"shading\": \"toon\"") != null);
+    var back = try materials.read(app, text, null);
+    defer @import("shaders.zig").freeParams(app.gpa, &back.params);
+    try testing.expectEqual(@as(f32, 3), back.material.toon.bands);
+    try testing.expect(back.material.toon.outline);
+}
+
 test "a material naming a 3D shader draws with it, given its numbers by the material and by the mesh's entity" {
     const app = try headless();
     defer app.destroy();
