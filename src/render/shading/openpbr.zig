@@ -244,7 +244,15 @@ fn adopt(look: *Material3DData) ?[]const u8 {
         open.specular_roughness_anisotropy = @abs(look.anisotropy);
         open.geometry_tangent_rotation = look.anisotropy_rotation + @as(f32, if (look.anisotropy < 0) std.math.pi / 2.0 else 0);
     }
-    open.specular_weight = 2 * look.specular;
+    // Its `specular` moves only what is not metal, as an IOR does: OpenPBR's
+    // weight would move the metal too.
+    if (look.specular != 0.5) {
+        const ior = @max(look.ior, 1);
+        const r = (ior - 1) / (ior + 1);
+        const root = @min(@sqrt(r * r * 2 * @max(look.specular, 0)), 0.999);
+        look.ior = (1 + root) / (1 - root);
+        look.specular = 0.5;
+    }
     open.emission_luminance = look.emission_energy * nits_per_unit;
     look.emission_energy = 1;
     return null;

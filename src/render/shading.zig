@@ -138,7 +138,10 @@ test "OpenPBR takes all a model's material says, and PBR says what it cannot sho
     try testing.expectEqual(@as(f32, 0.5), open.openpbr.coat_weight);
     try testing.expectEqual(@as(f32, 1.5), open.openpbr.coat_ior);
     try testing.expectEqual(@as(f32, 0.5), open.openpbr.specular_roughness_anisotropy);
-    try testing.expectEqual(@as(f32, 0.5), open.openpbr.specular_weight);
+    // A specular moves what is not metal: through its IOR, the weight being the
+    // metal's too. It mirrors as much as it did.
+    try testing.expectEqual(@as(f32, 1), open.openpbr.specular_weight);
+    try testing.expectApproxEqAbs(@import("shading/pbr.zig").dielectricF0(look), @import("shading/pbr.zig").dielectricF0(open), 1e-5);
     try testing.expectEqual(@as(f32, 300), open.openpbr.emission_luminance);
     // As bright as it was, by the number a script may still set.
     try testing.expectEqual(@as(f32, 3), modelOf(.openpbr).glow(open));
