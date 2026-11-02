@@ -137,7 +137,7 @@ const gloss_part =
     \\
     \\// `shine` with what its light is: as every shading's, though `wide` lamps
     \\// are one way here.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve) {
+    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve, vec4 layers) {
     \\    float n_l = dot(n, l);
     \\    if (n_l <= 0.0) {
     \\        return vec3(0.0);
@@ -151,8 +151,8 @@ const gloss_part =
     \\    return albedo * toonLight(n_l) + vec3(highlight) + TOON_RIM.rgb * rim;
     \\}
     \\
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve);
+    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve, layers);
     \\}
     \\
     \\
@@ -160,25 +160,25 @@ const gloss_part =
 
 const rect_lamp_part =
     \\// A rectangle's light as a lamp's, from the way most of it comes.
-    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
     \\    vec4 arriving = rectArriving(at, p, to, d);
     \\    vec3 up = LIGHT_UPS[at].xyz;
     \\    vec4 sized = LIGHT_AIR[at];
     \\    vec3 flow = rectFlow(to, cross(LIGHT_AIMS[at].xyz, up) * sized.y, up * sized.z);
     \\    vec3 l = flow / max(length(flow), 0.000001);
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, LIGHT_CONES[at].z, 0.0, tangent, curve) * arriving.rgb;
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, LIGHT_CONES[at].z, 0.0, tangent, curve, layers) * arriving.rgb;
     \\}
     \\
 ;
 
 const around_part =
     \\// It mirrors nothing.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers) {
     \\    return vec3(0.0);
     \\}
     \\
     \\// What the light from everywhere does to it is its unlit side.
-    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo) {
+    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo, float curve, vec4 layers) {
     \\    return albedo * TOON_SHADOW.rgb;
     \\}
     \\

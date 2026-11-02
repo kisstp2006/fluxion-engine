@@ -73,8 +73,8 @@ pub const env_brdf_part =
 ;
 
 const shine_part =
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve);
+    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve, layers);
     \\}
     \\
 ;
@@ -99,7 +99,7 @@ const gloss_part = gloss_head ++ env_brdf_part ++ shine_part ++ mirror_part ++
     \\// scatters and `shines` for what it mirrors, a wide lamp's nearest point
     \\// to the mirrored ray; its gloss times `gloss`, a lamp's `specular`; and
     \\// `wide` more spread, which a wide lamp's gloss has, its peak as much lower.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve) {
+    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve, vec4 layers) {
     \\    float n_l = max(dot(n, l), 0.0);
     \\    float g_l = max(dot(n, shines), 0.0);
     \\    if (n_l <= 0.0 && g_l <= 0.0) {
@@ -163,7 +163,7 @@ const rect_lamp_part =
     \\// transform (Heitz et al. 2016) - and as much as `shineGlossed` gives of
     \\// each. A grain draws the lobe out along it. The clear coat sees it through
     \\// a gloss of its own.
-    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
     \\    vec4 place = LIGHT_PLACES[at];
     \\    vec3 aim = LIGHT_AIMS[at].xyz;
     \\    vec4 sized = LIGHT_AIR[at];
@@ -241,7 +241,7 @@ const around_part =
     \\// What a surface mirrors: the reflection probes' light round it, where
     \\// they hold it - hidden below its own horizon - and the light from
     \\// everywhere, `around`, where they do not.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers) {
     \\    float nv = max(dot(n, v), 0.0);
     \\    vec3 mirror = mirrorOf(roughness, nv, f0);
     \\    vec3 mirrored = mirror * around;
@@ -266,7 +266,7 @@ const around_part =
     \\}
     \\
     \\// What of the light from everywhere it scatters: what it does not mirror.
-    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo) {
+    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo, float curve, vec4 layers) {
     \\    return albedo * (1.0 - m) * (vec3(1.0) - mirrorOf(roughness, max(dot(n, v), 0.0), f0));
     \\}
     \\

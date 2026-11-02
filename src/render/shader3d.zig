@@ -949,8 +949,8 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
     \\// though it faced `n`.
-    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
-    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness, tangent, curve) * SUN_COLORS[which].rgb;
+    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
+    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness, tangent, curve, layers) * SUN_COLORS[which].rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -1022,7 +1022,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\
 ++ "\n" ++ parts.rect_lamp ++ "\n" ++
     \\// One lamp's light on a surface at `p`: none for -1.
-    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
     \\    if (which < 0.0) {
     \\        return vec3(0.0);
     \\    }
@@ -1041,7 +1041,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\        if (through <= 0.0) {
     \\            return vec3(0.0);
     \\        }
-    \\        return rectLamp(at, p, to, d, n, v, albedo, metallic, roughness, tangent, curve) * through;
+    \\        return rectLamp(at, p, to, d, n, v, albedo, metallic, roughness, tangent, curve, layers) * through;
     \\    }
     \\    vec4 arriving = lampArriving(at, p);
     \\    if (arriving.r + arriving.g + arriving.b <= 0.0) {
@@ -1062,7 +1062,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\        shines = to_shines / away;
     \\        wide = radius / (2.0 * away);
     \\    }
-    \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent, curve) * arriving.rgb;
+    \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent, curve, layers) * arriving.rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -1369,13 +1369,13 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// and its shadow written out twelve times over takes d3dcompiler
     \\// seconds to compile.
     \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness,
-    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1, vec4 tangent, float curve) {
+    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1, vec4 tangent, float curve, vec4 layers) {
     \\    vec3 light = vec3(0.0);
     \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
-    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, tangent, curve) * (s == 0 ? baked_sun : 1.0);
+    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, tangent, curve, layers) * (s == 0 ? baked_sun : 1.0);
     \\    }
     \\    [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
-    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, tangent, curve);
+    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, tangent, curve, layers);
     \\    }
     \\    return light;
     \\}
@@ -1398,20 +1398,20 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
     \\// with what it gives off, in the fog and the fog volumes.
     \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
-    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve) {
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve, vec4 layers) {
     \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent, curve);
+    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent, curve, layers);
     \\    // The screen's occlusion: all of it on the light from everywhere, and
     \\    // `AO_LIGHT` of it on the lights' own.
     \\    float occluded = screenAo(p);
     \\    light = light * mix(1.0, occluded, AO_LIGHT);
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
-    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around);
-    \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo) * around + mirrored) * (ao * occluded);
+    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers);
+    \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirrored) * (ao * occluded);
     \\    return hazed(mix(light, albedo, FEEL.x) + emission, p);
     \\}
     \\
@@ -1419,7 +1419,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// debug variant draws, as `DEBUG_VIEW` says - one of
     \\// `debug3d.View.inShader`'s, never nought.
     \\vec3 litDebug(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
-    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve) {
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve, vec4 layers) {
     \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
@@ -1430,10 +1430,10 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    int shown = int(DEBUG_VIEW + 0.5);
     \\    if (shown == 1) {
-    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent, curve) * mix(1.0, occluded, AO_LIGHT);
+    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent, curve, layers) * mix(1.0, occluded, AO_LIGHT);
     \\    }
     \\    if (shown == 2) {
-    \\        return (scattersOf(n, v, roughness, f0, m, albedo) * around + mirroredOf(p, ng, n, v, roughness, f0, around)) * (ao * occluded);
+    \\        return (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers)) * (ao * occluded);
     \\    }
     \\    if (shown == 3) {
     \\        float seen = 1.0;
@@ -1458,7 +1458,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\        return around;
     \\    }
     \\    // The light on it alone, as though it were white and not metal.
-    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1, tangent, curve);
+    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1, tangent, curve, layers);
     \\    return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\}
     \\
@@ -1638,7 +1638,7 @@ pub const prologue_len: u32 = prologue.len;
 const epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
     " vec3 NORMAL_ACROSS = ddx(WORLD_NORMAL); vec3 NORMAL_DOWN = ddy(WORLD_NORMAL); vec3 PLACE_ACROSS = ddx(WORLD_POSITION); vec3 PLACE_DOWN = ddy(WORLD_POSITION);" ++
     " float CURVE = sqrt(max(dot(NORMAL_ACROSS, NORMAL_ACROSS) / max(dot(PLACE_ACROSS, PLACE_ACROSS), 0.0000001), dot(NORMAL_DOWN, NORMAL_DOWN) / max(dot(PLACE_DOWN, PLACE_DOWN), 0.0000001)));" ++
-    " target = vec4(lit(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE), mix(1.0, ALPHA, FACING.y)); ";
+    " target = vec4(lit(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE, vec4(sample_bias(OCCLUSION_TEXTURE, UV, NOISE.z).rgb, SURFACE_TEXEL.a)), mix(1.0, ALPHA, FACING.y)); ";
 
 pub const epilogue_len: u32 = epilogue.len;
 
@@ -1647,7 +1647,7 @@ pub const epilogue_len: u32 = epilogue.len;
 const debug_epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
     " vec3 NORMAL_ACROSS = ddx(WORLD_NORMAL); vec3 NORMAL_DOWN = ddy(WORLD_NORMAL); vec3 PLACE_ACROSS = ddx(WORLD_POSITION); vec3 PLACE_DOWN = ddy(WORLD_POSITION);" ++
     " float CURVE = sqrt(max(dot(NORMAL_ACROSS, NORMAL_ACROSS) / max(dot(PLACE_ACROSS, PLACE_ACROSS), 0.0000001), dot(NORMAL_DOWN, NORMAL_DOWN) / max(dot(PLACE_DOWN, PLACE_DOWN), 0.0000001)));" ++
-    " target = vec4(litDebug(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE), mix(1.0, ALPHA, FACING.y)); ";
+    " target = vec4(litDebug(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE, vec4(sample_bias(OCCLUSION_TEXTURE, UV, NOISE.z).rgb, SURFACE_TEXEL.a)), mix(1.0, ALPHA, FACING.y)); ";
 
 /// What a shadow caster's ends with: only what its alpha leaves out. It is
 /// compiled to give no colour at all.
