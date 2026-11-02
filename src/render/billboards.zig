@@ -130,6 +130,7 @@ const lit_source = vertex_part ++ shader3d.lights_block ++
     \\}
     \\
     \\texture2d_shadow SHADOW_MAP : 5;
+    \\texture2d SHADOW_DEPTH : 6;
     \\texture2d COOKIE_ATLAS : 7;
     \\
 ++ shader3d.spiral_part ++ shader3d.lamp_part ++ fog_volumes.sunlit_part ++ fog_volumes.lamp_shadow_part ++ fog_volumes.still_part ++
@@ -152,8 +153,9 @@ const lit_part =
     \\        vec4 arriving = lampArriving(i, p);
     \\        if (arriving.r + arriving.g + arriving.b > 0.0) {
     \\            vec3 l = (LIGHT_PLACES[i].xyz - p) / max(arriving.w, 0.0001);
-    \\            float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, l), 1.5);
-    \\            light = light + arriving.rgb * (phase * fogLampShadow(i, p, l, SHADOW_WIDTH));
+    \\            vec3 from = LIGHT_AIR[i].z > 0.0 ? rectWay(i, p, look) : l;
+    \\            float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, from), 1.5);
+    \\            light = light + arriving.rgb * (phase * fogLampShadow(i, p, l, SHADOW_WIDTH, 0.0));
     \\        }
     \\    }
     \\    return AMBIENT.rgb + light * 0.5;
@@ -397,6 +399,8 @@ pub const Billboards = struct {
         shadows: rhi.Buffer,
         shadow_map: rhi.Texture,
         comparing: rhi.Sampler,
+        /// What reads it as it is, not by comparing.
+        reading: rhi.Sampler,
         cookies: rhi.Texture,
         cookie_sampler: rhi.Sampler,
         color_format: rhi.Format,
@@ -451,6 +455,7 @@ pub const Billboards = struct {
             try list.setUniformBuffer(2, pass.lights);
             try list.setUniformBuffer(shader3d.shadows_slot, pass.shadows);
             try list.setTexture(shader3d.shadow_map_slot, pass.shadow_map, pass.comparing);
+            try list.setTexture(shader3d.shadow_depth_slot, pass.shadow_map, pass.reading);
             try list.setTexture(shader3d.cookie_slot, pass.cookies, pass.cookie_sampler);
         }
         try list.setTexture(0, batch.texture, batch.sampler);

@@ -128,8 +128,12 @@ pub const sunlit_part =
 /// froxels' fog and a lit particle both ask.
 pub const lamp_shadow_part =
     \\// How much of lamp `at`'s light reaches `q` past its shadow: four readings
-    \\// over a disc as wide as `reach` metres, each through its four texels.
-    \\float fogLampShadow(int at, vec3 q, vec3 l, float reach) {
+    \\// over a disc as wide as `reach` metres, each through its four texels. A
+    \\// rectangle's middle sees only a part of what hides it, so its shadow in the
+    \\// air spreads across each of its sides by how far what casts it is from `q`,
+    \\// as on a surface: what casts it found at a few places, `turn` of a round
+    \\// turned about, which the frames gather.
+    \\float fogLampShadow(int at, vec3 q, vec3 l, float reach, float turn) {
     \\    vec4 s = LAMP_SHADOWS[at];
     \\    if (s.x < 0.0) {
     \\        return 1.0;
@@ -139,6 +143,39 @@ pub const lamp_shadow_part =
     \\    vec3 here = seen.xyz / seen.w;
     \\    vec4 rect = SHADOW_RECTS[view];
     \\    vec4 info = SHADOW_VIEWS[view];
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    if (sized.z > 0.0) {
+    \\        mat4 m = SHADOW_MATRICES[view];
+    \\        vec3 up = LIGHT_UPS[at].xyz;
+    \\        vec4 a = m * vec4(q + cross(LIGHT_AIMS[at].xyz, up) * sized.y, 1.0);
+    \\        vec4 b = m * vec4(q + up * sized.z, 1.0);
+    \\        float least = seen.w * 0.25;
+    \\        vec2 across = a.xy / max(a.w, least) - here.xy;
+    \\        vec2 along = b.xy / max(b.w, least) - here.xy;
+    \\        float blockers = 0.0;
+    \\        float found = 0.0;
+    \\        for (int i = 0; i < 4; i = i + 1) {
+    \\            vec2 r = spiralTurned(i, 4, turn);
+    \\            float depth = sample_level(SHADOW_DEPTH, clamp(here.xy + across * r.x + along * r.y, rect.xy, rect.zw), 0.0).r;
+    \\            if (depth < here.z) {
+    \\                blockers = blockers + depth;
+    \\                found = found + 1.0;
+    \\            }
+    \\        }
+    \\        if (found < 0.5) {
+    \\            return 1.0;
+    \\        }
+    \\        float mean_depth = blockers / found;
+    \\        float caster = info.x * info.y / max(info.y - mean_depth * (info.y - info.x), 0.000001);
+    \\        float receiver = info.x * info.y / max(info.y - here.z * (info.y - info.x), 0.000001);
+    \\        float spread = clamp((receiver - caster) / max(caster, 0.0001), 0.0, 1.0);
+    \\        float sum_lit = 0.0;
+    \\        for (int i = 0; i < 4; i = i + 1) {
+    \\            vec2 r = spiralTurned(i, 4, turn + 0.5);
+    \\            sum_lit = sum_lit + sample_compare(SHADOW_MAP, clamp(here.xy + (across * r.x + along * r.y) * spread, rect.xy, rect.zw), here.z);
+    \\        }
+    \\        return sum_lit * 0.25;
+    \\    }
     \\    float texels = clamp(reach / max(info.z * seen.w, 0.000001), 1.0, 8.0);
     \\    float sum = 0.0;
     \\    for (int i = 0; i < 4; i = i + 1) {

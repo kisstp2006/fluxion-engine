@@ -478,6 +478,20 @@ pub const lamp_part = rect_part ++ std.fmt.comptimePrint("const float RECT_PICTU
     \\    return near * near;
     \\}
     \\
+    \\// The way from `p` to the rectangle's point nearest the ray going `way` from it:
+    \\// what the air throws on toward the eye comes from all of it, not its middle.
+    \\vec3 rectWay(int at, vec3 p, vec3 way) {
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    vec3 aim = LIGHT_AIMS[at].xyz;
+    \\    vec3 up = LIGHT_UPS[at].xyz;
+    \\    vec3 right = cross(aim, up);
+    \\    vec3 to = LIGHT_PLACES[at].xyz - p;
+    \\    float toward = dot(way, aim);
+    \\    float along = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
+    \\    vec3 off = way * max(along, 0.0) - to;
+    \\    return normalize(to + right * clamp(dot(off, right), -sized.y, sized.y) + up * clamp(dot(off, up), -sized.z, sized.z));
+    \\}
+    \\
     \\// A rectangle's light arriving at `p`: what the rectangle gives it, whichever
     \\// way a surface there faces - nothing behind it.
     \\vec4 rectArriving(int at, vec3 p, vec3 to, float d) {

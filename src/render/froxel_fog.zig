@@ -164,6 +164,7 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\
     \\texture3d HISTORY : 0;
     \\texture2d_shadow SHADOW_MAP : 5;
+    \\texture2d SHADOW_DEPTH : 6;
     \\texture2d COOKIE_ATLAS : 7;
     \\
 ++ shader3d.color_part ++ shader3d.spiral_part ++ shader3d.lamp_part ++ fog_volumes.density_part ++ fog_volumes.sunlit_part ++ vertex_part ++ fog_volumes.lamp_shadow_part ++
@@ -201,7 +202,8 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\                vec4 arriving = lampArriving(i, at);
     \\                if (arriving.r + arriving.g + arriving.b > 0.0) {
     \\                    vec3 l = (LIGHT_PLACES[i].xyz - at) / max(arriving.w, 0.0001);
-    \\                    float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, l), 1.5);
+    \\                    vec3 from = LIGHT_AIR[i].z > 0.0 ? rectWay(i, at, look) : l;
+    \\                    float phase = 0.8775 / pow(1.1225 - 0.7 * dot(look, from), 1.5);
     \\                    vec3 light = arriving.rgb;
     \\                    // Falling with the distance, a cell holds what its
     \\                    // whole width gets, not the spike in the middle of it.
@@ -209,7 +211,7 @@ const light_source = shader3d.frame_block ++ block_part ++ shader3d.lights_block
     \\                        float near = arriving.w * arriving.w;
     \\                        light = light * pow(near / max(near + wide * wide, 0.000001), LIGHT_COLORS[i].w * 0.5);
     \\                    }
-    \\                    given = given + light * takes * (phase * fogLampShadow(i, at, l, reach));
+    \\                    given = given + light * takes * (phase * fogLampShadow(i, at, l, reach, fract(LAMPS.z * 7.0 + LAMPS.w * 13.0)));
     \\                }
     \\            }
     \\        }
@@ -314,6 +316,8 @@ pub const Sources = struct {
     fog: rhi.Buffer,
     shadow_map: rhi.Texture,
     comparing: rhi.Sampler,
+    /// What reads it as it is, not by comparing.
+    reading: rhi.Sampler,
     cookies: rhi.Texture,
     cookie_sampler: rhi.Sampler,
     lamps: u32,
@@ -447,6 +451,7 @@ pub const FroxelFog = struct {
             try list.setUniformBuffer(fog_volumes.slot, sources.fog);
             try list.setTexture(0, history, self.sampler);
             try list.setTexture(shader3d.shadow_map_slot, sources.shadow_map, sources.comparing);
+            try list.setTexture(shader3d.shadow_depth_slot, sources.shadow_map, sources.reading);
             try list.setTexture(shader3d.cookie_slot, sources.cookies, sources.cookie_sampler);
             try list.setVertexBuffer(0, self.corners, 0);
             try list.draw(.{ .vertex_count = 4 });
