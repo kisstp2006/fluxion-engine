@@ -26,9 +26,10 @@ fn pictures(look: Material3DData) [5]@import("../../assets/assets.zig").TextureH
     return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, look.occlusion_texture };
 }
 
-/// What a model's material is already: it loses nothing.
-fn adopt(_: *Material3DData) ?[]const u8 {
-    return null;
+/// What a model's material is already, but for what only OpenPBR has a place
+/// for.
+fn adopt(look: *Material3DData) ?[]const u8 {
+    return if (shading.hasMoreThanMetalAndRoughness(look.*)) "its sheen, transmission and thin film do not show" else null;
 }
 
 /// Metallic and roughness, how much it mirrors, its coat and its grain.
@@ -53,9 +54,13 @@ pub fn dielectricF0(look: Material3DData) f32 {
     return std.math.clamp(r * r * 2 * @max(look.specular, 0), 0, 1);
 }
 
-const gloss_part =
+const gloss_head =
     \\// The light that leaves a surface toward the eye, of one that comes
     \\// from `l`, a unit of it: what it scatters, and what it reflects.
+    \\
+;
+
+pub const env_brdf_part =
     \\// Karis's fit, for phones, of the split sum's second half: what of the
     \\// light round it a surface of `roughness` reflects seen at `nv`, as a
     \\// scale of its colour at a glance and what is added to it.
@@ -65,10 +70,16 @@ const gloss_part =
     \\    return vec2(-1.04, 1.04) * a004 + vec2(r.z, r.w);
     \\}
     \\
+;
+
+const shine_part =
     \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent) {
     \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent);
     \\}
     \\
+;
+
+pub const mirror_part =
     \\// How much of the light it mirrors a surface really gives back, seen at
     \\// `nv`: the mirror's one bounce, and what its roughness keeps from it,
     \\// which is not lost but bounces on and comes out in its colour (Fdez-Agüera
@@ -81,6 +92,9 @@ const gloss_part =
     \\    return once + once * mean / (vec3(1.0) - mean * kept) * kept;
     \\}
     \\
+;
+
+const gloss_part = gloss_head ++ env_brdf_part ++ shine_part ++ mirror_part ++
     \\// `shine` with what its light is: `l` the way it comes for what it
     \\// scatters and `shines` for what it mirrors, a wide lamp's nearest point
     \\// to the mirrored ray; its gloss times `gloss`, a lamp's `specular`; and

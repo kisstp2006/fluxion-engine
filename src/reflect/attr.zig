@@ -135,7 +135,11 @@ pub const Restart = struct {};
 /// On a field: an editor shows it only while the field `field` beside it is
 /// `is`, what the fields of a choice not made are kept for. It is kept, written
 /// and read all the same.
-pub const ShownWhen = struct { field: []const u8, is: []const u8 };
+pub const ShownWhen = struct { field: []const u8, is: []const u8, also: []const u8 = "" };
+
+/// On a field: what an editor calls it while the field `field` beside it is
+/// `is`: a field several choices share, under the name one of them gives it.
+pub const LabelWhen = struct { field: []const u8, is: []const u8, text: []const u8 };
 
 /// On a field: it and the fields after it are a group, under this heading
 /// in an editor - a component of many fields, read a part at a time.

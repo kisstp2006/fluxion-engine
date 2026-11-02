@@ -426,6 +426,30 @@ const MaterialDoc = struct {
             anisotropyRotation: f32 = 0,
             anisotropyTexture: ?json.Value = null,
         } = null,
+        KHR_materials_sheen: ?struct {
+            sheenColorFactor: [3]f32 = .{ 0, 0, 0 },
+            sheenColorTexture: ?json.Value = null,
+            sheenRoughnessFactor: f32 = 0,
+            sheenRoughnessTexture: ?json.Value = null,
+        } = null,
+        KHR_materials_transmission: ?struct {
+            transmissionFactor: f32 = 0,
+            transmissionTexture: ?json.Value = null,
+        } = null,
+        KHR_materials_volume: ?struct {
+            thicknessFactor: f32 = 0,
+            thicknessTexture: ?json.Value = null,
+            attenuationDistance: ?f32 = null,
+            attenuationColor: [3]f32 = .{ 1, 1, 1 },
+        } = null,
+        KHR_materials_iridescence: ?struct {
+            iridescenceFactor: f32 = 0,
+            iridescenceTexture: ?json.Value = null,
+            iridescenceIor: f32 = 1.3,
+            iridescenceThicknessMaximum: f32 = 400,
+            iridescenceThicknessTexture: ?json.Value = null,
+        } = null,
+        KHR_materials_dispersion: ?struct { dispersion: f32 = 0 } = null,
     } = .{},
 };
 
@@ -444,7 +468,7 @@ const LightDoc = struct {
 };
 
 /// The extensions a file may need and still be read.
-const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_anisotropy", "KHR_lights_punctual", "KHR_mesh_quantization" };
+const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_dispersion", "KHR_lights_punctual", "KHR_mesh_quantization" };
 
 /// A `.glb`'s two parts: the document, and the binary buffer if it has one.
 fn split(bytes: []const u8) Error!struct { text: []const u8, bin: ?[]const u8 } {
@@ -779,6 +803,42 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
         if (grain.anisotropyTexture != null)
             try model.note("the material {s}: its grain's picture is left out, and its numbers kept", .{given.name});
     }
+    // What metal and roughness have no place for: kept for a shading that does,
+    // and said by one that does not as it takes the material.
+    if (given.extensions.KHR_materials_sheen) |sheen| {
+        const c = sheen.sheenColorFactor;
+        look.openpbr.fuzz_weight = if (c[0] + c[1] + c[2] > 0) 1 else 0;
+        look.openpbr.fuzz_color = Color.fromLinear(c[0], c[1], c[2], 1);
+        look.openpbr.fuzz_roughness = sheen.sheenRoughnessFactor;
+        if (sheen.sheenColorTexture != null or sheen.sheenRoughnessTexture != null)
+            try model.note("the material {s}: its sheen's pictures are left out, and its numbers kept", .{given.name});
+    }
+    if (given.extensions.KHR_materials_transmission) |light| {
+        look.openpbr.transmission_weight = light.transmissionFactor;
+        // With no volume over it, glTF's is a thin sheet.
+        look.openpbr.geometry_thin_walled = true;
+        if (light.transmissionTexture != null)
+            try model.note("the material {s}: its transmission's picture is left out, and its number kept", .{given.name});
+    }
+    if (given.extensions.KHR_materials_volume) |volume| {
+        if (volume.thicknessFactor > 0) look.openpbr.geometry_thin_walled = false;
+        if (volume.attenuationDistance) |distance| look.openpbr.transmission_depth = distance;
+        const c = volume.attenuationColor;
+        look.openpbr.transmission_color = Color.fromLinear(c[0], c[1], c[2], 1);
+    }
+    if (given.extensions.KHR_materials_iridescence) |film| {
+        look.openpbr.thin_film_weight = film.iridescenceFactor;
+        look.openpbr.thin_film_ior = film.iridescenceIor;
+        // In nanometres there; a picture of it is left at its most.
+        look.openpbr.thin_film_thickness = film.iridescenceThicknessMaximum / 1000;
+        if (film.iridescenceTexture != null or film.iridescenceThicknessTexture != null)
+            try model.note("the material {s}: its thin film's pictures are left out, and its numbers kept", .{given.name});
+    }
+    if (given.extensions.KHR_materials_dispersion) |colours| if (colours.dispersion > 0) {
+        // glTF's is 20 over the Abbe number.
+        look.openpbr.transmission_dispersion_scale = 1;
+        look.openpbr.transmission_dispersion_abbe_number = 20 / colours.dispersion;
+    };
     if (std.mem.eql(u8, given.alphaMode, "BLEND")) {
         look.transparency = .alpha;
     } else if (std.mem.eql(u8, given.alphaMode, "MASK")) {
@@ -1236,6 +1296,26 @@ test "a material's clear coat and grain are read, and pictures of them it cannot
     , null);
     defer pictured.deinit();
     try testing.expectEqual(@as(usize, 1), pictured.notes.items.len);
+}
+
+test "what metal and roughness have no place for is read for a shading that does" {
+    var model = try read(testing.allocator,
+        \\{ "asset": { "version": "2.0" }, "extensionsRequired": ["KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_dispersion"],
+        \\  "materials": [{ "name": "Velvet", "extensions": { "KHR_materials_sheen": { "sheenColorFactor": [1, 0, 0], "sheenRoughnessFactor": 0.25 } } },
+        \\    { "name": "Glass", "extensions": { "KHR_materials_transmission": { "transmissionFactor": 0.75 }, "KHR_materials_volume": { "thicknessFactor": 1, "attenuationDistance": 2 }, "KHR_materials_dispersion": { "dispersion": 2 } } },
+        \\    { "name": "Sheet", "extensions": { "KHR_materials_transmission": { "transmissionFactor": 1 } } },
+        \\    { "name": "Oil", "extensions": { "KHR_materials_iridescence": { "iridescenceFactor": 0.5, "iridescenceIor": 1.5, "iridescenceThicknessMaximum": 300 } } }] }
+    , null);
+    defer model.deinit();
+    try testing.expectEqual(@as(f32, 1), model.materials[0].look.openpbr.fuzz_weight);
+    try testing.expectEqual(@as(f32, 0.25), model.materials[0].look.openpbr.fuzz_roughness);
+    try testing.expectEqual(@as(f32, 0.75), model.materials[1].look.openpbr.transmission_weight);
+    try testing.expectEqual(@as(f32, 2), model.materials[1].look.openpbr.transmission_depth);
+    try testing.expect(!model.materials[1].look.openpbr.geometry_thin_walled);
+    try testing.expectEqual(@as(f32, 10), model.materials[1].look.openpbr.transmission_dispersion_abbe_number);
+    try testing.expect(model.materials[2].look.openpbr.geometry_thin_walled);
+    try testing.expectEqual(@as(f32, 0.5), model.materials[3].look.openpbr.thin_film_weight);
+    try testing.expectApproxEqAbs(@as(f32, 0.3), model.materials[3].look.openpbr.thin_film_thickness, 1e-5);
 }
 
 test "a material's metal, roughness, normal map and occlusion are read, each picture by its index" {

@@ -684,6 +684,7 @@ test {
     _ = @import("render/shading.zig");
     _ = @import("render/shading/pbr.zig");
     _ = @import("render/shading/toon.zig");
+    _ = @import("render/shading/openpbr.zig");
     _ = @import("render/shader_cache.zig");
     _ = @import("render/post3d.zig");
     _ = @import("render/materials.zig");

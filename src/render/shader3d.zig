@@ -229,7 +229,7 @@ pub const Look = extern struct {
     /// drawn out along its grain, and how far that grain is turned.
     coat: [4]f32,
     /// A shading's own numbers: its `material_fields`.
-    more: [9][4]f32 = @splat(@splat(0)),
+    more: [25][4]f32 = @splat(@splat(0)),
 };
 
 /// Every lamp of a frame, as the `Lights` block says.
@@ -2463,7 +2463,7 @@ fn checkLayout(module: *const shader.Module) void {
 
 test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
-    try testing.expectEqual(@as(usize, 256), @sizeOf(Look));
+    try testing.expectEqual(@as(usize, 512), @sizeOf(Look));
     try testing.expectEqual(@as(usize, 13568), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
     try testing.expect(@sizeOf(shadows3d.Shadows) <= 16384);

@@ -98,8 +98,8 @@ fn scatters(_: Material3DData) f32 {
 
 /// A model's material keeps its colour, its normal map and what it gives off.
 fn adopt(look: *Material3DData) ?[]const u8 {
-    return if (look.metallic > 0 or look.clearcoat > 0 or look.anisotropy != 0)
-        "its metal, clear coat and grain do not show, and its colour, normal map and light it gives off do"
+    return if (look.metallic > 0 or look.clearcoat > 0 or look.anisotropy != 0 or shading.hasMoreThanMetalAndRoughness(look.*))
+        "its metal, clear coat, grain, sheen, transmission and thin film do not show, and its colour, normal map and light it gives off do"
     else
         null;
 }
