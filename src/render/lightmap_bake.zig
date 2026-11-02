@@ -374,7 +374,7 @@ const Gathering = struct {
         const look = materialData(self.app, handle);
         if (look.transparency == .alpha) return null;
         const albedo = linear(look.albedo_color);
-        const diffuse = 1 - std.math.clamp(look.metallic, 0, 1);
+        const diffuse = @import("shading.zig").modelOf(look.shading).scatters(look);
         const glow = linear(look.emission);
         const e = @max(look.emission_energy, 0);
         var made: lightmapper.Material = .{

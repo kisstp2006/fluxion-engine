@@ -131,11 +131,11 @@ test "particles mixed by alpha take the light where it is, unless unshaded; what
 test "the 3D passes are made the first time anything 3D is drawn, and a debug view's variant only once one is on" {
     const app = try headless();
     defer app.destroy();
-    try testing.expect(app.renderer3d.plain == null);
+    try testing.expect(app.renderer3d.plains[0] == null);
     // A mesh with no camera to see it: nothing 3D drawn, nothing compiled.
     _ = try boxAt(app, 0, 0, 0);
     _ = try app.step();
-    try testing.expect(app.renderer3d.plain == null);
+    try testing.expect(app.renderer3d.plains[0] == null);
     try testing.expect(app.renderer3d.post == null);
     try testing.expect(app.renderer3d.reflections == null);
 
@@ -145,13 +145,13 @@ test "the 3D passes are made the first time anything 3D is drawn, and a debug vi
     try testing.expect(app.renderer3d.post != null);
     try testing.expect(app.renderer3d.sky_draw != null);
     try testing.expect(app.renderer3d.reflections != null);
-    try testing.expect(app.renderer3d.plain.?.shown == null);
+    try testing.expect(app.renderer3d.plains[0].?.shown == null);
 
     // A debug view the shader draws: with the variant made for it.
     app.renderer3d.debug.view = .direct_light;
     _ = try app.step();
     try testing.expectEqual(@as(u32, 1), app.renderer3d.drawn);
-    try testing.expect(app.renderer3d.plain.?.shown != null);
+    try testing.expect(app.renderer3d.plains[0].?.shown != null);
 }
 
 test "a mesh past its visibility range is not drawn, and every draw of a frame is counted together" {
@@ -566,6 +566,19 @@ test "a sky is drawn behind the world, and a hidden one is not" {
     try testing.expect(!app.renderer3d.sky_drawn);
 }
 
+test "a material's file that names no shading is PBR, and PBR is not written" {
+    const app = try headless();
+    defer app.destroy();
+    const materials = @import("materials.zig");
+    var old = try materials.read(app, "{ \"roughness\": 0.25 }", null);
+    defer @import("shaders.zig").freeParams(app.gpa, &old.params);
+    try testing.expectEqual(@import("shading.zig").Shading.pbr, old.material.shading);
+    const text = try materials.write(app, testing.allocator, old.material, &.{});
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "shading") == null);
+    try testing.expect(std.mem.find(u8, text, "roughness") != null);
+}
+
 test "a material naming a 3D shader draws with it, given its numbers by the material and by the mesh's entity" {
     const app = try headless();
     defer app.destroy();
@@ -610,7 +623,7 @@ test "a material naming a 3D shader draws with it, given its numbers by the mate
     // The items are sorted by where their shaders are in memory, so either
     // one may come first.
     const items = app.renderer3d.items.items;
-    const plain = &app.renderer3d.plain.?;
+    const plain = &app.renderer3d.plains[0].?;
     const first_plain = items[0].compiled == plain;
     try testing.expect(items[if (first_plain) 0 else 1].compiled == plain);
     try testing.expect(items[if (first_plain) 1 else 0].compiled == app.shaders.compiled3DOf(waves).?);
@@ -1156,7 +1169,7 @@ test "a solid surface's depth is drawn by the engine's solid caster, reading no 
     const leaf = try app.materials.add(app.gpa, "leaf", .{ .transparency = .scissor });
     _ = try app.world.spawnWith(.{ Transform3D.at(1, 0, 0), MeshInstance3D{}, PrimitiveMesh3D{ .shape = .sphere }, Material3D{ .material = leaf } });
     _ = try app.step();
-    const plain = &app.renderer3d.plain.?;
+    const plain = &app.renderer3d.plains[0].?;
     try testing.expect(plain.solid != null);
     try testing.expect(plain.casterFor(true) == &plain.solid.?);
     var solid: usize = 0;

@@ -185,6 +185,7 @@ pub const render = struct {
     pub const renderer3d = @import("render/renderer3d.zig");
     /// A `.shader3d` file: a mesh's surface, which the engine lights.
     pub const shader3d = @import("render/shader3d.zig");
+    pub const shading = @import("render/shading.zig");
     /// What the device compiles, kept on disk between runs: `Options.shader_cache`.
     pub const shader_cache = @import("render/shader_cache.zig");
     /// The 3D layer's light turned into a picture: glow, tone, smoothing.
@@ -680,6 +681,7 @@ test {
     _ = @import("render/shadow_moments.zig");
     _ = @import("render/froxel_fog.zig");
     _ = @import("render/shader3d.zig");
+    _ = @import("render/shading/pbr.zig");
     _ = @import("render/shader_cache.zig");
     _ = @import("render/post3d.zig");
     _ = @import("render/materials.zig");

@@ -96,6 +96,7 @@ const froxel_fog = @import("froxel_fog.zig");
 const shaders = @import("shaders.zig");
 const shadows3d = @import("shadows3d.zig");
 const area_lobes = @import("area_lobes.zig");
+const shading = @import("shading.zig");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
 const View3D = @import("view3d.zig").View3D;
 const fog_volumes = @import("fog_volumes.zig");
@@ -638,7 +639,8 @@ pub const Renderer3D = struct {
     /// The engine's own shader: a material with none of its own. This and
     /// the passes below are made by `prepare`, the first time anything 3D
     /// is drawn: null until then.
-    plain: ?shader3d.Compiled = null,
+    /// The engine's own shader, by the shading of what it draws.
+    plains: [shading.count]?shader3d.Compiled = @splat(null),
     /// Whether `prepare` failed.
     prepare_failed: bool = false,
     post: ?post3d.Post3D = null,
@@ -1000,20 +1002,21 @@ pub const Renderer3D = struct {
     /// draws into no depth. One that fails fails every draw after it the
     /// same way, rather than compile it all again each frame.
     pub fn prepare(self: *Renderer3D, gpa: Allocator) !void {
-        if (self.plain != null) return;
+        if (self.plains[@intFromEnum(shading.Shading.pbr)] != null) return;
         if (self.prepare_failed) return error.ShaderFailed;
         const depth_format = self.depth_format orelse return;
         errdefer self.prepare_failed = true;
         const device = self.device;
         var problems: std.Io.Writer.Allocating = .init(gpa);
         defer problems.deinit();
-        self.plain = shader3d.compile(gpa, device, shader3d.plain, "3D", &problems.writer) catch |err| {
+        const first_plain = &self.plains[@intFromEnum(shading.Shading.pbr)];
+        first_plain.* = shader3d.compile(gpa, device, shader3d.plain, "3D", &problems.writer) catch |err| {
             log.err("the 3D shader: {s}", .{problems.written()});
             return err;
         };
         errdefer {
-            self.plain.?.deinit(device);
-            self.plain = null;
+            first_plain.*.?.deinit(device);
+            first_plain.* = null;
         }
         self.post = try .init(gpa, device, depth_format);
         errdefer {
@@ -1097,7 +1100,7 @@ pub const Renderer3D = struct {
         self.merge_parts.deinit(gpa);
         if (self.billboards) |*held| held.deinit(gpa);
         if (self.post) |*held| held.deinit(gpa);
-        if (self.plain) |*held| held.deinit(device);
+        for (&self.plains) |*kept| if (kept.*) |*held| held.deinit(device);
         self.blocks.deinit(gpa, device);
         self.skins.deinit(gpa);
         self.skin_revisions.deinit(gpa);
@@ -1527,7 +1530,7 @@ pub const Renderer3D = struct {
             // engine's own, and is not asked again.
             const way: shader3d.Way = .of(first.way);
             const pipeline = self.litPipelineOf(first.compiled, post.light_format, depth_format, samples, way, first.depth_first) catch |err| blk: {
-                const plain = &self.plain.?;
+                const plain = self.plainOf(first.compiled.shading);
                 if (first.compiled == plain) return err;
                 first.params = no_params;
                 break :blk try self.litPipelineOf(plain, post.light_format, depth_format, samples, way, first.depth_first);
@@ -2723,6 +2726,11 @@ pub const Renderer3D = struct {
         return compiled.pipelineOf(device, color_format, depth_format, samples, way);
     }
 
+    /// The engine's own shader for a surface of `which` shading.
+    fn plainOf(self: *Renderer3D, which: shading.Shading) *shader3d.Compiled {
+        return &self.plains[@intFromEnum(which)].?;
+    }
+
     /// What the material `chosen` is drawn as this draw: worked out the
     /// first time a surface has it, and kept until the next.
     fn surfaceLookOf(self: *Renderer3D, app: *App, chosen: MaterialHandle) !SurfaceLook {
@@ -2731,7 +2739,7 @@ pub const Renderer3D = struct {
         if (found.found_existing) return found.value_ptr.*;
         errdefer _ = self.surface_looks.remove(key);
         const look = materialOf(app, chosen);
-        const plain = &self.plain.?;
+        const plain = self.plainOf(look.shading);
         var compiled = if (look.shader.isNone()) plain else app.shaders.compiled3DOf(look.shader) orelse plain;
         if (compiled.refused) compiled = plain;
         // Between levels too: a surface's pictures are asked for their
@@ -3149,7 +3157,7 @@ pub const Renderer3D = struct {
             // comes at its back, as a solid one does.
             // A shader whose caster the device refuses casts as the engine's.
             const pipeline = first.compiled.casterPipelineOf(device, format, .disabled, first.solid) catch |err| blk: {
-                const plain = &self.plain.?;
+                const plain = self.plainOf(first.compiled.shading);
                 if (first.compiled == plain) return err;
                 first.params = no_params;
                 break :blk try plain.casterPipelineOf(device, format, .disabled, false);
@@ -3620,15 +3628,15 @@ fn picturesTurned(app: *App, look: Material3DData) f32 {
 fn lookOf(look: Material3DData, normal_map: bool) Look {
     const glow = linear(look.emission);
     const energy = look.emission_energy;
-    return .{
+    var out: Look = .{
         .albedo_color = linear(look.albedo_color),
         // Its fourth number, the energy the picture is added by: nought
         // where it is multiplied in, or there is none.
         .emission_color = .{ glow[0] * energy, glow[1] * energy, glow[2] * energy, if (look.emission_mode == .add and !look.emission_texture.isNone()) energy else 0 },
         .uv_place = .{ look.uv_scale.x, look.uv_scale.y, look.uv_offset.x, look.uv_offset.y },
         .surface = .{
-            std.math.clamp(look.metallic, 0, 1),
-            std.math.clamp(look.roughness, 0, 1),
+            0,
+            0,
             look.normal_scale,
             if (look.occlusion_texture.isNone()) 0 else std.math.clamp(look.occlusion_strength, 0, 1),
         },
@@ -3638,25 +3646,11 @@ fn lookOf(look: Material3DData, normal_map: bool) Look {
             if (look.transparency == .scissor) look.alpha_scissor_threshold else 0,
             if (normal_map) 1 else 0,
         },
-        .facing = .{ if (look.cull == .back) 0 else 1, if (look.transparency == .alpha) 1 else 0, dielectricF0(look), 0 },
-        .coat = .{ std.math.clamp(look.clearcoat, 0, 1), std.math.clamp(look.clearcoat_roughness, 0, 1), std.math.clamp(look.anisotropy, -0.95, 0.95), look.anisotropy_rotation },
+        .facing = .{ if (look.cull == .back) 0 else 1, if (look.transparency == .alpha) 1 else 0, 0, 0 },
+        .coat = @splat(0),
     };
-}
-
-/// How much light a surface that is not metal mirrors face on: Fresnel's
-/// for its IOR, times twice its `specular` - Blender's Principled BSDF's
-/// "Specular IOR Level", 0.5 giving the IOR's own.
-pub fn dielectricF0(look: Material3DData) f32 {
-    const ior = @max(look.ior, 1);
-    const r = (ior - 1) / (ior + 1);
-    return std.math.clamp(r * r * 2 * @max(look.specular, 0), 0, 1);
-}
-
-test "a material mirrors what its IOR says, scaled by its specular" {
-    try testing.expectApproxEqAbs(@as(f32, 0.04), dielectricF0(.{}), 1e-4);
-    try testing.expectApproxEqAbs(@as(f32, 0), dielectricF0(.{ .specular = 0 }), 1e-6);
-    try testing.expectApproxEqAbs(@as(f32, 0.0337), dielectricF0(.{ .ior = 1.45 }), 1e-3);
-    try testing.expectApproxEqAbs(@as(f32, 0.08), dielectricF0(.{ .specular = 1 }), 1e-4);
+    shading.modelOf(look.shading).fill(look, &out);
+    return out;
 }
 
 /// A lamp, from what a point or spot light says.

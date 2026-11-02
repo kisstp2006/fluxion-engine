@@ -24,6 +24,7 @@
 //! ```
 
 const std = @import("std");
+const shading_kinds = @import("shading.zig");
 
 const math = @import("fluxion_math");
 
@@ -207,6 +208,9 @@ pub const Material3D = extern struct {
 /// rough it is, say how sharp what it reflects is and of what colour.
 /// Colours are written as a picture shows them, and lit as light adds up.
 pub const Material3DData = extern struct {
+    /// What the surface does with the light that falls on it: see
+    /// `render/shading.zig`.
+    shading: shading_kinds.Shading = .pbr,
     /// Multiplied into the picture; its alpha is how see-through it is,
     /// with `transparency` on.
     albedo_color: Color = .white,
@@ -313,6 +317,7 @@ pub const Material3DData = extern struct {
 
     pub const reflect_name = "Material3DData";
     pub const reflect_fields = .{
+        .shading = .{attr.Doc{ .text = "What the surface does with the light that falls on it" }},
         .albedo_color = .{attr.Doc{ .text = "Multiplied into the picture; the alpha shows with transparency on" }},
         .albedo_texture = .{attr.Doc{ .text = "The picture laid over the mesh; none is white" }},
         .vertex_color = .{attr.Doc{ .text = "The colours the mesh's corners hold, multiplied in" }},

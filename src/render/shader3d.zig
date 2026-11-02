@@ -71,6 +71,8 @@ const smooth_parts = @import("fluxion_smooth").parts;
 const shadow_moments = @import("shadow_moments.zig");
 const froxel_fog = @import("froxel_fog.zig");
 const Material3DData = @import("render3d_components.zig").Material3DData;
+const shading = @import("shading.zig");
+const Shading = shading.Shading;
 
 const log = std.log.scoped(.fluxion_engine);
 
@@ -550,9 +552,16 @@ pub const lamp_part = rect_part ++ std.fmt.comptimePrint("const float RECT_PICTU
     \\
 ;
 
-const engine_part = engine_head ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shifted_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engine_tail;
+/// The engine's part for a surface of `which` shading: all but what it does
+/// with light is the same for every one.
+fn engineOf(comptime which: Shading) []const u8 {
+    const parts = shading.modelOf(which).parts;
+    return engineHead(parts) ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shifted_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engineTail(parts);
+}
 
-const engine_head =
+fn engineHead(comptime parts: shading.Parts) []const u8 {
+    @setEvalBranchQuota(200_000);
+    return
     \\// The engine's part: what a 3D shader's file reads, and the vertex stage.
     \\
     \\attribute vec3 VERTEX_POSITION : 0;
@@ -656,95 +665,7 @@ const engine_head =
     \\
     \\const float PI = 3.14159265;
     \\
-++ color_part ++
-    \\// The light that leaves a surface toward the eye, of one that comes
-    \\// from `l`, a unit of it: what it scatters, and what it reflects.
-    \\// Karis's fit, for phones, of the split sum's second half: what of the
-    \\// light round it a surface of `roughness` reflects seen at `nv`, as a
-    \\// scale of its colour at a glance and what is added to it.
-    \\vec2 envBrdf(float roughness, float nv) {
-    \\    vec4 r = vec4(-1.0, -0.0275, -0.572, 0.022) * roughness + vec4(1.0, 0.0425, 1.04, -0.04);
-    \\    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-    \\    return vec2(-1.04, 1.04) * a004 + vec2(r.z, r.w);
-    \\}
-    \\
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent) {
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent);
-    \\}
-    \\
-    \\// How much of the light it mirrors a surface really gives back, seen at
-    \\// `nv`: the mirror's one bounce, and what its roughness keeps from it,
-    \\// which is not lost but bounces on and comes out in its colour (Fdez-Agüera
-    \\// 2019). Without it a rough metal goes dark, which no metal does.
-    \\vec3 mirrorOf(float roughness, float nv, vec3 f0) {
-    \\    vec2 ab = envBrdf(roughness, nv);
-    \\    vec3 once = f0 * ab.x + vec3(ab.y);
-    \\    float kept = max(1.0 - ab.x - ab.y, 0.0);
-    \\    vec3 mean = f0 + (vec3(1.0) - f0) / 21.0;
-    \\    return once + once * mean / (vec3(1.0) - mean * kept) * kept;
-    \\}
-    \\
-    \\// `shine` with what its light is: `l` the way it comes for what it
-    \\// scatters and `shines` for what it mirrors, a wide lamp's nearest point
-    \\// to the mirrored ray; its gloss times `gloss`, a lamp's `specular`; and
-    \\// `wide` more spread, which a wide lamp's gloss has, its peak as much lower.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent) {
-    \\    float n_l = max(dot(n, l), 0.0);
-    \\    float g_l = max(dot(n, shines), 0.0);
-    \\    if (n_l <= 0.0 && g_l <= 0.0) {
-    \\        return vec3(0.0);
-    \\    }
-    \\    vec3 h = normalize(v + shines);
-    \\    float n_v = max(dot(n, v), 0.0001);
-    \\    float n_h = max(dot(n, h), 0.0);
-    \\    // Held to one: a lamp at the eye makes `h` the very `v`, and a dot a
-    \\    // hair over one gives the Fresnel term below the power of a number
-    \\    // under nought - no number at all, a white speck in rings round it.
-    \\    float h_v = clamp(dot(h, v), 0.0, 1.0);
-    \\    float rough = max(roughness, 0.045);
-    \\    float a = rough * rough;
-    \\    float a_wide = min(a + wide, 1.0);
-    \\    float a2 = a_wide * a_wide;
-    \\    float d = n_h * n_h * (a2 - 1.0) + 1.0;
-    \\    float spread = a2 / (PI * d * d);
-    \\    // Drawn out along the surface's grain, where it has one and its mesh says
-    \\    // which way that is.
-    \\    if (abs(COAT.z) > 0.001 && dot(tangent.xyz, tangent.xyz) > 0.001) {
-    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
-    \\        vec3 b = cross(n, t) * tangent.w;
-    \\        vec3 along = t * cos(COAT.w) + b * sin(COAT.w);
-    \\        vec3 across = b * cos(COAT.w) - t * sin(COAT.w);
-    \\        float a_t = max(a_wide * (1.0 + COAT.z), 0.002);
-    \\        float a_b = max(a_wide * (1.0 - COAT.z), 0.002);
-    \\        float t_h = dot(along, h) / a_t;
-    \\        float b_h = dot(across, h) / a_b;
-    \\        float q = t_h * t_h + b_h * b_h + n_h * n_h;
-    \\        spread = 1.0 / (PI * a_t * a_b * q * q);
-    \\    }
-    \\    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    \\    float hidden = (n_v / (n_v * (1.0 - k) + k)) * (g_l / (g_l * (1.0 - k) + k));
-    \\    vec3 f0 = mix(vec3(FACING.z), albedo, metallic);
-    \\    vec3 fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - h_v, 5.0);
-    \\    vec3 reflected = fresnel * (spread * hidden / (4.0 * n_v * g_l + 0.0001));
-    \\    // What its one bounce loses, as `mirrorOf` says.
-    \\    vec2 ab = envBrdf(roughness, n_v);
-    \\    reflected = reflected * (vec3(1.0) + f0 * (1.0 / max(ab.x + ab.y, 0.05) - 1.0));
-    \\    vec3 scattered = (vec3(1.0) - fresnel) * (1.0 - metallic) * albedo;
-    \\    vec3 under = scattered * n_l + reflected * (PI * gloss * g_l);
-    \\    if (COAT.x <= 0.0) {
-    \\        return under;
-    \\    }
-    \\    // The clear coat over all of it: a mirror of its own, of varnish.
-    \\    float coat_a = max(COAT.y, 0.045);
-    \\    coat_a = min(coat_a * coat_a + wide, 1.0);
-    \\    float coat_a2 = coat_a * coat_a;
-    \\    float coat_d = n_h * n_h * (coat_a2 - 1.0) + 1.0;
-    \\    float coat_f = (0.04 + 0.96 * pow(1.0 - h_v, 5.0)) * COAT.x;
-    \\    float coat = coat_f * coat_a2 / (PI * coat_d * coat_d) * 0.25 / max(h_v * h_v, 0.01);
-    \\    return under * (1.0 - coat_f) + vec3(coat * PI * gloss * g_l);
-    \\}
-    \\
-++ lamp_part ++ smooth_parts.noise ++
+++ color_part ++ parts.gloss ++ lamp_part ++ smooth_parts.noise ++
     \\// How far from its light a depth seen in a shadow view is: `info` is the
     \\// view's near, far, texel and whether it is seen in perspective.
     \\float shadowDistance(vec4 info, float depth) {
@@ -1081,83 +1002,7 @@ const engine_head =
     \\    return max(sum, 0.0);
     \\}
     \\
-    \\// A rectangle's light on a surface: what it scatters by how the surface
-    \\// sees the rectangle, what it mirrors by how its gloss sees it - the table's
-    \\// transform (Heitz et al. 2016) - and as much as `shineGlossed` gives of
-    \\// each. A grain draws the lobe out along it. The clear coat sees it through
-    \\// a gloss of its own.
-    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
-    \\    vec4 place = LIGHT_PLACES[at];
-    \\    vec3 aim = LIGHT_AIMS[at].xyz;
-    \\    vec4 sized = LIGHT_AIR[at];
-    \\    vec3 up = LIGHT_UPS[at].xyz;
-    \\    vec3 right = cross(aim, up);
-    \\    vec3 across = right * sized.y;
-    \\    vec3 along = up * sized.z;
-    \\    vec3 c0 = to - across - along;
-    \\    vec3 c1 = to + across - along;
-    \\    vec3 c2 = to + across + along;
-    \\    vec3 c3 = to - across + along;
-    \\    float n_v = clamp(dot(n, v), 0.0001, 1.0);
-    \\    vec3 flat_v = v - n * dot(n, v);
-    \\    float flat_length = length(flat_v);
-    \\    vec3 x = flat_length > 0.0001 ? flat_v / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    \\    vec3 y = cross(n, x);
-    \\    float gloss = LIGHT_CONES[at].z;
-    \\    vec3 f0 = mix(vec3(FACING.z), albedo, metallic);
-    \\    vec2 ab = envBrdf(roughness, n_v);
-    \\    vec3 once = f0 * ab.x + vec3(ab.y);
-    \\    vec3 off = p - place.xyz;
-    \\    vec2 nearest = clamp(vec2(dot(off, right) / sized.y, dot(off, up) / sized.z), vec2(-1.0), vec2(1.0));
-    \\    // Far off it is small over the horizon, and how it lies across that hardly
-    \\    // counts: what it gives whichever way a surface faces is enough, turned to
-    \\    // from the whole sum over a stretch, so no ring shows where one ends.
-    \\    float seen = 0.0;
-    \\    if (metallic < 1.0) {
-    \\        float far = dot(to, to) / (dot(across, across) + dot(along, along));
-    \\        if (far > 16.0) {
-    \\            seen = max(dot(n, rectFlow(to, across, along)), 0.0);
-    \\        }
-    \\        if (far < 36.0) {
-    \\            seen = mix(rectSeen(c0, c1, c2, c3, x, y, n), seen, smoothstep(16.0, 36.0, far));
-    \\        }
-    \\    }
-    \\    vec3 scattered = max(vec3(1.0) - once, vec3(0.0)) * (1.0 - metallic) * albedo * rectPicture(at, nearest, 3.0) * seen;
-    \\    // Where the mirrored ray meets it, for what colours what it mirrors.
-    \\    vec3 mirrored_ray = reflect(-v, n);
-    \\    float toward = dot(mirrored_ray, aim);
-    \\    float along_ray = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
-    \\    vec3 hit = mirrored_ray * max(along_ray, 0.0) - to;
-    \\    vec2 mirrored = clamp(vec2(dot(hit, right) / sized.y, dot(hit, up) / sized.z), vec2(-1.0), vec2(1.0));
-    \\    vec3 picture = rectPicture(at, mirrored, 4.0 * sqrt(max(roughness, 0.0)));
-    \\    vec4 m = rectLobe(roughness, n_v);
-    \\    vec3 lobe_x = x * m.x + n * m.y;
-    \\    vec3 lobe_y = y * m.z;
-    \\    vec3 lobe_z = x * m.w + n;
-    \\    // Drawn out along its grain, in the lobe's own space: where its peak, the
-    \\    // way it mirrors, stays where it is.
-    \\    if (abs(COAT.z) > 0.001 && dot(tangent.xyz, tangent.xyz) > 0.001) {
-    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
-    \\        vec3 b = cross(n, t) * tangent.w;
-    \\        vec3 grain = t * cos(COAT.w) + b * sin(COAT.w);
-    \\        vec2 g = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
-    \\        float by_grain = 1.0 / max(1.0 + COAT.z, 0.01) - 1.0;
-    \\        float by_against = 1.0 / max(1.0 - COAT.z, 0.01) - 1.0;
-    \\        vec3 along_grain = lobe_x * g.x + lobe_y * g.y;
-    \\        vec3 against_grain = lobe_y * g.x - lobe_x * g.y;
-    \\        lobe_x = lobe_x + along_grain * (g.x * by_grain) - against_grain * (g.y * by_against);
-    \\        lobe_y = lobe_y + along_grain * (g.y * by_grain) + against_grain * (g.x * by_against);
-    \\    }
-    \\    vec3 under = scattered + mirrorOf(roughness, n_v, f0) * picture * (gloss * rectSeen(c0, c1, c2, c3, lobe_x, lobe_y, lobe_z));
-    \\    if (COAT.x > 0.0) {
-    \\        vec4 coat = rectLobe(COAT.y, n_v);
-    \\        float coat_f = (0.04 + 0.96 * pow(1.0 - n_v, 5.0)) * COAT.x;
-    \\        float coat_seen = rectSeen(c0, c1, c2, c3, x * coat.x + n * coat.y, y * coat.z, x * coat.w + n);
-    \\        under = under * (1.0 - coat_f) + picture * (coat_f * gloss * coat_seen);
-    \\    }
-    \\    return LIGHT_COLORS[at].rgb * under * rectFade(d, place.w);
-    \\}
-    \\
+++ "\n" ++ parts.rect_lamp ++ "\n" ++
     \\// One lamp's light on a surface at `p`: none for -1.
     \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
     \\    if (which < 0.0) {
@@ -1307,8 +1152,10 @@ const engine_head =
     \\}
     \\
 ;
+}
 
-const engine_tail =
+fn engineTail(comptime parts: shading.Parts) []const u8 {
+    return
     \\// How much of the light from everywhere reaches `p`, as the screen's
     \\// occlusion says where it is drawn.
     \\float screenAo(vec3 p) {
@@ -1515,38 +1362,7 @@ const engine_tail =
     \\    return light;
     \\}
     \\
-    \\// What a surface mirrors: the reflection probes' light round it, where
-    \\// they hold it - hidden below its own horizon - and the light from
-    \\// everywhere, `around`, where they do not.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
-    \\    float nv = max(dot(n, v), 0.0);
-    \\    vec3 mirror = mirrorOf(roughness, nv, f0);
-    \\    vec3 mirrored = mirror * around;
-    \\    vec3 r = reflect(-v, n);
-    \\    float horizon = clamp(1.0 + dot(r, ng), 0.0, 1.0);
-    \\    if (REFLECTION_INFO.x > 0.5) {
-    \\        vec4 seen = probesReflect(p, r, roughness, around);
-    \\        if (seen.a > 0.0) {
-    \\            mirrored = seen.rgb * mirror * (horizon * horizon) + mirrored * (1.0 - seen.a);
-    \\        }
-    \\    }
-    \\    if (COAT.x > 0.0) {
-    \\        vec3 coated = around;
-    \\        if (REFLECTION_INFO.x > 0.5) {
-    \\            vec4 seen = probesReflect(p, r, COAT.y, around);
-    \\            coated = seen.rgb + around * (1.0 - seen.a);
-    \\        }
-    \\        float coat_f = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * COAT.x;
-    \\        mirrored = mirrored * (1.0 - coat_f) + coated * (coat_f * horizon * horizon);
-    \\    }
-    \\    return mirrored;
-    \\}
-    \\
-    \\// What of the light from everywhere it scatters: what it does not mirror.
-    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo) {
-    \\    return albedo * (1.0 - m) * (vec3(1.0) - mirrorOf(roughness, max(dot(n, v), 0.0), f0));
-    \\}
-    \\
+++ "\n" ++ parts.around ++ "\n" ++
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
     \\// with what it gives off, in the fog and the fog volumes.
     \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
@@ -1656,6 +1472,7 @@ const engine_tail =
     \\}
     \\
 ;
+}
 
 /// What a skinned variant's engine part has after its attributes: each
 /// vertex's bones and weights, and the bones.
@@ -1742,17 +1559,20 @@ const vertex_end_at = "    position = VIEW_PROJECTION * world;\n}\n";
 
 /// The engine's part, for a skinned mesh or not, and for the motion pass
 /// or not.
-fn enginePart(skinned: bool, motion: bool) []const u8 {
-    return switch (@as(u2, @intFromBool(skinned)) * 2 + @intFromBool(motion)) {
-        0 => engine_part,
-        1 => comptime spliced(false, true),
-        2 => comptime spliced(true, false),
-        3 => comptime spliced(true, true),
+fn enginePart(which: Shading, skinned: bool, motion: bool) []const u8 {
+    return switch (which) {
+        inline else => |known| switch (@as(u2, @intFromBool(skinned)) * 2 + @intFromBool(motion)) {
+            0 => comptime engineOf(known),
+            1 => comptime spliced(known, false, true),
+            2 => comptime spliced(known, true, false),
+            3 => comptime spliced(known, true, true),
+        },
     };
 }
 
-fn spliced(comptime skinned: bool, comptime motion: bool) []const u8 {
+fn spliced(comptime which: Shading, comptime skinned: bool, comptime motion: bool) []const u8 {
     @setEvalBranchQuota(200_000);
+    const engine_part = engineOf(which);
     const attributes = "attribute vec4 GI : 13;\n";
     const head_at = std.mem.find(u8, engine_part, attributes).? + attributes.len;
     const bend_at = std.mem.find(u8, engine_part, skin_bend_at).? + skin_bend_at.len;
@@ -1896,12 +1716,13 @@ pub fn whole(gpa: Allocator, text: []const u8) Allocator.Error!Whole {
 /// `whole` for `variant`: a caster's stage ends by leaving out what its alpha
 /// does, and writes nothing.
 pub fn wholeAs(gpa: Allocator, text: []const u8, variant: Variant) Allocator.Error!Whole {
-    return wholeOf(gpa, text, variant, false);
+    return wholeOf(gpa, text, variant, false, .pbr);
 }
 
 /// `wholeAs` for a mesh a skeleton bends, or not: a skinned one's engine
-/// part reads each vertex's bones and the `Skin` block, and bends it.
-pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool) Allocator.Error!Whole {
+/// part reads each vertex's bones and the `Skin` block, and bends it. Of a
+/// surface of `which` shading: what it does with light is that one's.
+pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool, which: Shading) Allocator.Error!Whole {
     var failure: shader.lex.Failure = undefined;
     const tokens = shader.lex.tokenize(gpa, text, &failure) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -1968,7 +1789,7 @@ pub fn wholeOf(gpa: Allocator, text: []const u8, variant: Variant, skinned: bool
     } else w.writeAll(text) catch return error.OutOfMemory;
     w.writeAll("\n") catch return error.OutOfMemory;
     out.engine_line = std.mem.count(u8, full.written(), "\n") + 1;
-    w.writeAll(enginePart(skinned, variant == .motion)) catch return error.OutOfMemory;
+    w.writeAll(enginePart(which, skinned, variant == .motion)) catch return error.OutOfMemory;
     // The material's pictures named, as every 3D shader's are, by a function
     // nothing calls: the solid caster reads none of them.
     if (variant == .solid) w.writeAll(solid_unread) catch return error.OutOfMemory;
@@ -2033,6 +1854,8 @@ pub const Compiled = struct {
     reads_time: bool = false,
     /// Whether it is the variant that bends a mesh a skeleton bends.
     skin: bool = false,
+    /// What its surface does with light.
+    shading: Shading = .pbr,
     /// What the geometry pass draws it with: compiled the first time it is
     /// drawn there, by the side culled.
     geometry: ?Caster = null,
@@ -2118,7 +1941,7 @@ pub const Compiled = struct {
         var problems: std.Io.Writer.Allocating = .init(self.gpa);
         defer problems.deinit();
         const made = self.gpa.create(Compiled) catch return null;
-        made.* = compileWith(self.gpa, device, self.text, self.label, true, &problems.writer) catch {
+        made.* = compileWith(self.gpa, device, self.text, self.label, true, self.shading, &problems.writer) catch {
             self.gpa.destroy(made);
             self.skin_refused = true;
             log.err("a 3D shader's skinned variant did not compile: {s}", .{problems.written()});
@@ -2136,7 +1959,7 @@ pub const Compiled = struct {
             if (self.geometry_refused) return error.ShaderFailed;
             var problems: std.Io.Writer.Allocating = .init(self.gpa);
             defer problems.deinit();
-            const made = compileAs(self.gpa, device, self.text, self.label, .geometry, self.skin, &problems.writer) catch |err| {
+            const made = compileAs(self.gpa, device, self.text, self.label, .geometry, self.skin, self.shading, &problems.writer) catch |err| {
                 self.geometry_refused = true;
                 log.err("a 3D shader's geometry variant did not compile: {s}", .{problems.written()});
                 return err;
@@ -2168,7 +1991,7 @@ pub const Compiled = struct {
             if (self.motion_refused) return error.ShaderFailed;
             var problems: std.Io.Writer.Allocating = .init(self.gpa);
             defer problems.deinit();
-            const made = compileAs(self.gpa, device, self.text, self.label, .motion, self.skin, &problems.writer) catch |err| {
+            const made = compileAs(self.gpa, device, self.text, self.label, .motion, self.skin, self.shading, &problems.writer) catch |err| {
                 self.motion_refused = true;
                 log.err("a 3D shader's motion variant did not compile: {s}", .{problems.written()});
                 return err;
@@ -2229,7 +2052,7 @@ pub const Compiled = struct {
             if (self.shown_refused) return error.ShaderFailed;
             var problems: std.Io.Writer.Allocating = .init(self.gpa);
             defer problems.deinit();
-            const made = compileAs(self.gpa, device, self.text, self.label, .debug, self.skin, &problems.writer) catch |err| {
+            const made = compileAs(self.gpa, device, self.text, self.label, .debug, self.skin, self.shading, &problems.writer) catch |err| {
                 self.shown_refused = true;
                 log.err("a 3D shader's debug variant did not compile: {s}", .{problems.written()});
                 return err;
@@ -2424,18 +2247,23 @@ fn vertexFormat(name: []const u8, ty: shader.Type) ?rhi.VertexFormat {
 /// `problems`, at the file's own lines, and is `error.ShaderFailed`.
 /// Its pipelines are made when it is first drawn.
 pub fn compile(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error || rhi.Error)!Compiled {
-    return compileWith(gpa, device, text, label, false, problems);
+    return compileWith(gpa, device, text, label, false, .pbr, problems);
+}
+
+/// `compile`, for a surface of `which` shading.
+pub fn compileFor(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, which: Shading, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error)!Compiled {
+    return compileWith(gpa, device, text, label, false, which, problems);
 }
 
 /// `compile`, as the variant that bends a mesh a skeleton bends or not.
-fn compileWith(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, skinned: bool, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error || rhi.Error)!Compiled {
-    var lit = try compileAs(gpa, device, text, label, .lit, skinned, problems);
+fn compileWith(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, skinned: bool, which: Shading, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error || rhi.Error)!Compiled {
+    var lit = try compileAs(gpa, device, text, label, .lit, skinned, which, problems);
     errdefer {
         device.destroyShader(lit.gpu);
         lit.module.deinit();
     }
     // The caster is the same file: what is wrong with it was said above.
-    var caster = try compileAs(gpa, device, text, label, .caster, skinned, problems);
+    var caster = try compileAs(gpa, device, text, label, .caster, skinned, which, problems);
     errdefer {
         device.destroyShader(caster.gpu);
         caster.module.deinit();
@@ -2446,7 +2274,7 @@ fn compileWith(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []c
     if (std.mem.eql(u8, text, plain)) {
         var quiet: std.Io.Writer.Allocating = .init(gpa);
         defer quiet.deinit();
-        if (compileAs(gpa, device, text, label, .solid, skinned, &quiet.writer)) |made| {
+        if (compileAs(gpa, device, text, label, .solid, skinned, which, &quiet.writer)) |made| {
             solid = .{ .module = made.module, .gpu = made.gpu };
         } else |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
@@ -2469,6 +2297,7 @@ fn compileWith(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []c
         .solid = solid,
         .reads_time = std.mem.find(u8, text, "TIME") != null,
         .skin = skinned,
+        .shading = which,
         .gpa = gpa,
         .text = own_text,
         .label = own_label,
@@ -2482,8 +2311,8 @@ const Variant3D = struct {
     writes_normal_map: bool,
 };
 
-fn compileAs(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, variant: Variant, skinned: bool, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error || rhi.Error)!Variant3D {
-    const built = try wholeOf(gpa, text, variant, skinned);
+fn compileAs(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []const u8, variant: Variant, skinned: bool, which: Shading, problems: *std.Io.Writer) (error{ShaderFailed} || Allocator.Error || rhi.Error)!Variant3D {
+    const built = try wholeOf(gpa, text, variant, skinned, which);
     defer gpa.free(built.source);
     if (try built.trespassMessage(gpa, text)) |message| {
         defer gpa.free(message);
