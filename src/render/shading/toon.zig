@@ -173,7 +173,7 @@ const rect_lamp_part =
 
 const around_part =
     \\// It mirrors nothing.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers) {
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers, float m, vec3 albedo) {
     \\    return vec3(0.0);
     \\}
     \\

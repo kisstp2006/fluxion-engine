@@ -1410,7 +1410,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    light = light * mix(1.0, occluded, AO_LIGHT);
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
-    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers);
+    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers, m, albedo);
     \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirrored) * (ao * occluded);
     \\    return hazed(mix(light, albedo, FEEL.x) + emission, p);
     \\}
@@ -1433,7 +1433,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent, curve, layers) * mix(1.0, occluded, AO_LIGHT);
     \\    }
     \\    if (shown == 2) {
-    \\        return (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers)) * (ao * occluded);
+    \\        return (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers, m, albedo)) * (ao * occluded);
     \\    }
     \\    if (shown == 3) {
     \\        float seen = 1.0;

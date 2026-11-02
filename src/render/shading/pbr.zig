@@ -241,7 +241,7 @@ const around_part =
     \\// What a surface mirrors: the reflection probes' light round it, where
     \\// they hold it - hidden below its own horizon - and the light from
     \\// everywhere, `around`, where they do not.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers) {
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers, float m, vec3 albedo) {
     \\    float nv = max(dot(n, v), 0.0);
     \\    vec3 mirror = mirrorOf(roughness, nv, f0);
     \\    vec3 mirrored = mirror * around;
