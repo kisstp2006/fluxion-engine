@@ -92,6 +92,69 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     return done;
 }
 
+/// How much a thinned key may be off from the key it was: a rotation's parts and
+/// a position, of a bone a model's units are small to.
+const thin_tolerance = 0.0004;
+
+/// The model's animations written to `path`, a `.anim`, to edit: each track thinned
+/// of the keys a sampled file has that a straight way between others gives, and
+/// a bone's left out where it only ever stands as it does at rest. The model's
+/// root plays them from now on. Its own stay as they are in the file, for an
+/// import taken back. Says how many animations.
+pub fn animations(app: *App, model: []const u8, path: []const u8) !Extracted {
+    const gpa = app.gpa;
+    const anim = @import("../animation/animation.zig");
+    var part_buffer: [512]u8 = undefined;
+    const part = std.mem.print(&part_buffer, "{s}#animations", .{model}) catch return error.NameTooLong;
+    const handle = try app.loadAnimations(part);
+    const own = try app.animation_libraries.textOf(app, gpa, handle);
+    defer gpa.free(own);
+    var library: anim.Library = .{ .source = &.{}, .on_disc = false };
+    defer library.deinitContent(gpa);
+    try anim.read(gpa, &library, own);
+    var skeleton_buffer: [512]u8 = undefined;
+    const skeleton_part = std.mem.print(&skeleton_buffer, "{s}#skeleton/0", .{model}) catch return error.NameTooLong;
+    const skeleton = if (app.findSkeleton(skeleton_part)) |found| app.skeletons.get(found) else null;
+    for (library.animations.items) |*held| {
+        var at: usize = 0;
+        while (at < held.tracks.items.len) {
+            const track = &held.tracks.items[at];
+            track.thin(thin_tolerance);
+            if (track.keys.items.len == 1 and restsAt(skeleton, track.*)) {
+                held.removeTrack(gpa, at);
+            } else at += 1;
+        }
+    }
+    const text = try anim.textOfLibrary(gpa, &library);
+    defer gpa.free(text);
+    try writeFile(app, path, text);
+    var settings = try models.settingsOf(gpa, app.project.files(), model);
+    defer settings.deinit(gpa);
+    try settings.setAnimations(gpa, path);
+    try models.writeSettings(gpa, app.project.files(), model, settings);
+    return .{ .written = library.animations.items.len };
+}
+
+/// Whether a bone's track of one key holds what the bone is at rest anyway.
+fn restsAt(skeleton: ?*const @import("../render/skeleton.zig").Skeleton, track: @import("../animation/animation.zig").Track) bool {
+    if (track.bone.len == 0) return false;
+    const value = track.keys.items[0].value;
+    const held = skeleton orelse return false;
+    const bone = for (held.bones) |*one| {
+        if (std.mem.eql(u8, one.name, track.bone)) break one;
+    } else return false;
+    const Value = @TypeOf(value);
+    const rest: Value = if (std.mem.eql(u8, track.property, "position"))
+        .{ .vec3 = .{ bone.rest.translation.x, bone.rest.translation.y, bone.rest.translation.z } }
+    else if (std.mem.eql(u8, track.property, "rotation"))
+        .{ .quat = .{ bone.rest.rotation.x, bone.rest.rotation.y, bone.rest.rotation.z, bone.rest.rotation.w } }
+    else if (std.mem.eql(u8, track.property, "scale"))
+        .{ .vec3 = .{ bone.rest.scale.x, bone.rest.scale.y, bone.rest.scale.z } }
+    else
+        return false;
+    return value.apart(rest) <= thin_tolerance;
+}
+
 /// Every material of the MaterialX document at `document` written into `folder` as
 /// a `.mat3d`, each named after itself, to edit: the document is left as it is, and
 /// what draws with it goes on drawing with it until it is told otherwise.

@@ -126,6 +126,35 @@ pub const Track = struct {
         return before.value.lerp(key.value, key.ease.apply(t));
     }
 
+    /// The keys a straight way between their neighbours gives to within
+    /// `tolerance` left out, and one key left of a track that never moves: what
+    /// a sampled track - a key a frame, from a model's file - is thinned to, for
+    /// someone to edit. Only a track that goes straight from key to key.
+    pub fn thin(self: *Track, tolerance: f32) void {
+        const keys = self.keys.items;
+        if (keys.len < 2 or self.update != .continuous) return;
+        for (keys) |key| if (key.ease != .linear) return;
+        var kept: usize = 1;
+        var anchor: usize = 0;
+        var at: usize = 2;
+        while (at < keys.len) : (at += 1) {
+            // Whether everything since the anchor lies on the way to this one.
+            const straight = for (keys[anchor + 1..at]) |between| {
+                const t = (between.time - keys[anchor].time) / (keys[at].time - keys[anchor].time);
+                if (keys[anchor].value.lerp(keys[at].value, t).apart(between.value) > tolerance) break false;
+            } else true;
+            if (straight) continue;
+            anchor = at - 1;
+            keys[kept] = keys[anchor];
+            kept += 1;
+        }
+        const last = keys[keys.len - 1];
+        keys[kept] = last;
+        kept += 1;
+        self.keys.items.len = kept;
+        if (kept == 2 and keys[0].value.apart(last.value) <= tolerance) self.keys.items.len = 1;
+    }
+
     /// Put `key` in its place among the others, or in place of the one
     /// already at its time, which keeps its time. Where it went.
     pub fn setKey(self: *Track, gpa: Allocator, key: Key) Allocator.Error!usize {
@@ -385,6 +414,11 @@ fn writeValue(w: *json.Writer, value: Value) json.Writer.Error!void {
 }
 
 const write_options: json.WriteOptions = .{ .indent = 2 };
+
+/// A library as its file's text, the caller's.
+pub fn textOfLibrary(gpa: Allocator, library: *const Library) ![]u8 {
+    return json.stringify(gpa, Document{ .library = library }, write_options);
+}
 
 /// A library as its file, for `json.save` and `json.stringify`.
 const Document = struct {
@@ -1201,4 +1235,30 @@ test "a library is read back as it was written" {
     try testing.expectEqual(@as(f32, 0.5), again.length);
     try testing.expectEqual(@as(f32, 2), again.tracks.items[1].keys.items[0].value.vec2[1]);
     try testing.expectError(error.NotAnimations, read(testing.allocator, &back, "{ \"fluxion_scene\": 3 }"));
+}
+
+test "a sampled track is thinned to the keys its way turns at, and one that never moves to one" {
+    const gpa = testing.allocator;
+    var track: Track = .{ .target = try gpa.dupe(u8, "A"), .property = try gpa.dupe(u8, "position") };
+    defer track.deinit(gpa);
+    // Straight up to one, straight down to nought: a key every tenth of a second.
+    for (0..21) |i| {
+        const time = @as(f32, @floatFromInt(i)) * 0.1;
+        const y = if (time <= 1) time else 2 - time;
+        try track.keys.append(gpa, .{ .time = time, .value = .{ .vec3 = .{ 0, y, 0 } } });
+    }
+    const before = track.sample(0.55).?.vec3[1];
+    track.thin(0.001);
+    try testing.expectEqual(@as(usize, 3), track.keys.items.len);
+    try testing.expectApproxEqAbs(@as(f32, 1), track.keys.items[1].time, 0.001);
+    try testing.expectApproxEqAbs(before, track.sample(0.55).?.vec3[1], 0.002);
+
+    for (track.keys.items) |*key| key.value = .{ .vec3 = .{ 2, 2, 2 } };
+    track.thin(0.001);
+    try testing.expectEqual(@as(usize, 1), track.keys.items.len);
+
+    // A rotation written the other way round is the same rotation.
+    const same: Value = .{ .quat = .{ 0, 0, 0, 1 } };
+    try testing.expectEqual(@as(f32, 0), same.apart(.{ .quat = .{ 0, 0, 0, -1 } }));
+    try testing.expect(std.math.isInf(same.apart(.{ .number = 1 })));
 }

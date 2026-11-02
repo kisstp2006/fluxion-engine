@@ -212,12 +212,17 @@ pub const ImportSettings = struct {
     /// What `extract.textures` writes. One that does not read is said, and
     /// its own is drawn.
     textures: []const TextureFile = &.{},
+    /// The `.anim` its root plays in place of its own animations: what
+    /// `model_extract.animations` writes, to edit. Empty for its own. One that
+    /// is not there is said, and its own are played.
+    animations: []const u8 = "",
 
     // The files put in place are named in the file, not changed in an
     // inspector.
     pub const reflect_fields = .{
         .materials = .{attr.Hidden{}},
         .textures = .{attr.Hidden{}},
+        .animations = .{attr.Hidden{}},
     };
 
     pub const TextureCompression = enum { project, compressed, uncompressed };
@@ -308,7 +313,15 @@ pub const ImportSettings = struct {
         list.* = grown;
     }
 
+    /// The library put in place of the model's own: the settings' own copy.
+    pub fn setAnimations(self: *ImportSettings, gpa: Allocator, path: []const u8) Allocator.Error!void {
+        const copy = try gpa.dupe(u8, path);
+        if (self.animations.len > 0) gpa.free(self.animations);
+        self.animations = copy;
+    }
+
     pub fn deinit(self: ImportSettings, gpa: Allocator) void {
+        if (self.animations.len > 0) gpa.free(self.animations);
         for (self.materials) |entry| {
             gpa.free(entry.name);
             gpa.free(entry.material);
@@ -342,7 +355,17 @@ pub fn settingsOf(gpa: Allocator, files: Project.Files, file: []const u8) Alloca
     // Its own copy of the names: what was read goes with `parsed`.
     out.materials = &.{};
     out.textures = &.{};
+    out.animations = "";
     errdefer out.deinit(gpa);
+    if (parsed.value.animations.len > 0) {
+        if (files.read(gpa, parsed.value.animations, .limited(file_table.file_limit))) |found| {
+            gpa.free(found);
+            out.animations = try gpa.dupe(u8, parsed.value.animations);
+        } else |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => log.warn("{s}: its animations {s} are not there, and its own are played", .{ file, parsed.value.animations }),
+        }
+    }
     for (parsed.value.materials) |entry| try out.setMaterialFor(gpa, entry.name, entry.material);
     for (parsed.value.textures) |entry| try out.setTextureFor(gpa, entry.name, entry.texture);
     return out;
@@ -1162,7 +1185,8 @@ const ModelScene = struct {
             var name: [512]u8 = undefined;
             try w.key("AnimationPlayer");
             try w.beginObject();
-            try w.field("library", std.mem.print(&name, "{s}#animations", .{self.source}) catch "");
+            const animations = self.prepared.settings.animations;
+            try w.field("library", if (animations.len > 0) animations else std.mem.print(&name, "{s}#animations", .{self.source}) catch "");
             try w.endObject();
         }
         try w.endObject();

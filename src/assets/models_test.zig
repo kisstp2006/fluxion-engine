@@ -914,3 +914,40 @@ test "a model's pictures and materials are written as files of the project's own
     _ = root;
     try testing.expect(app.materials.find("res://models/tri_materials/Red.mat3d") != null);
 }
+
+test "a model's animations written to a file of their own are thinned, are what its root plays, and can be taken back" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try gltf.skinnedGltf(testing.allocator);
+    defer testing.allocator.free(text);
+    try folder.put("models/skinned.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+    _ = try app.loadScene("res://models/skinned.gltf");
+
+    const done = try @import("model_extract.zig").animations(app, "res://models/skinned.gltf", "res://models/skinned.anim");
+    try testing.expectEqual(@as(usize, 1), done.written);
+    const written = try app.readText(testing.allocator, "res://models/skinned.anim");
+    defer testing.allocator.free(written);
+    try testing.expect(std.mem.find(u8, written, "\"Bend\"") != null);
+    try testing.expect(std.mem.find(u8, written, "\"bone\"") != null);
+
+    var settings = try models.settingsOf(testing.allocator, app.project.files(), "res://models/skinned.gltf");
+    defer settings.deinit(testing.allocator);
+    try testing.expectEqualStrings("res://models/skinned.anim", settings.animations);
+
+    // Read again, its root plays the file, which can be changed and saved.
+    _ = try app.reloadScene(app.findScene("res://models/skinned.gltf").?);
+    const root = try app.instantiate(app.findScene("res://models/skinned.gltf").?, .none);
+    const library = app.findAnimations("res://models/skinned.anim").?;
+    try testing.expect(app.world.get(root, AnimationPlayer).?.library.eql(library));
+    try testing.expectEqualStrings("Bend", app.animation_libraries.get(library).?.animations.items[0].name);
+    try app.animation_libraries.save(app, library);
+
+    // A file that is gone is said, and its own are played.
+    try folder.put("models/skinned.gltf.import", "{ \"animations\": \"res://models/gone.anim\" }");
+    var without = try models.settingsOf(testing.allocator, app.project.files(), "res://models/skinned.gltf");
+    defer without.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 0), without.animations.len);
+}

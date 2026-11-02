@@ -94,6 +94,29 @@ pub const Value = union(enum) {
         };
     }
 
+    /// How far two values are, their largest difference in any part: a rotation
+    /// by the nearer of the two ways of writing it. Infinite for two of different
+    /// kinds, or a flag or a name that differs.
+    pub fn apart(a: Value, b: Value) f32 {
+        if (std.meta.activeTag(a) != std.meta.activeTag(b)) return std.math.inf(f32);
+        const largest = struct {
+            fn of(x: []const f32, y: []const f32, sign: f32) f32 {
+                var most: f32 = 0;
+                for (x, y) |p, q| most = @max(most, @abs(p - q * sign));
+                return most;
+            }
+        }.of;
+        return switch (a) {
+            .number => |x| @floatCast(@abs(x - b.number)),
+            .vec2 => |x| largest(&x, &b.vec2, 1),
+            .vec3 => |x| largest(&x, &b.vec3, 1),
+            .quat => |x| @min(largest(&x, &b.quat, 1), largest(&x, &b.quat, -1)),
+            .color => |x| largest(&x, &b.color, 1),
+            .flag => |x| if (x == b.flag) 0 else std.math.inf(f32),
+            .name => |x| if (std.mem.eql(u8, &x, &b.name)) 0 else std.math.inf(f32),
+        };
+    }
+
     /// `b` added to `a`: what a move by is from where it starts.
     pub fn plus(a: Value, b: Value) Value {
         if (std.meta.activeTag(a) != std.meta.activeTag(b)) return b;
