@@ -84,6 +84,9 @@ pub const Model = struct {
     pictures: *const fn (look: Material3DData) [5]TextureHandle,
     /// Whether a line is drawn round it.
     outlined: *const fn (look: Material3DData) bool = neverOutlined,
+    /// Whether it lets light through: it is drawn after what is solid, and reads
+    /// what was drawn before it in place of its occlusion picture.
+    transmits: *const fn (look: Material3DData) bool = neverOutlined,
 };
 
 fn commonGlow(look: Material3DData) f32 {

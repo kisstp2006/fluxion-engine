@@ -406,6 +406,8 @@ const Item = struct {
     depth_first: bool = false,
     /// Whether it is a surface's line: drawn with its light and in no other pass.
     outline: bool = false,
+    /// Whether it reads what was drawn before it.
+    transmits: bool = false,
     first_index: u32,
     index_count: u32,
     /// Albedo, emission, metal and roughness, normal, occlusion.
@@ -482,6 +484,8 @@ const SurfaceLook = struct {
     solid: bool,
     /// Whether a line is drawn round it.
     outline: bool = false,
+    /// Whether it lets light through: see `seen_behind.zig`.
+    transmits: bool = false,
 };
 
 /// A point or spot light the frame keeps.
@@ -813,6 +817,9 @@ pub const Renderer3D = struct {
     cookie_atlas: ?rhi.Texture = null,
     cookie_tiles: [cookie_across * cookie_across]rhi.Texture = @splat(.none),
     cookie_copy: ?CookieCopy = null,
+    /// What surfaces that let light through read: made the first time one is
+    /// drawn.
+    seen_behind: ?@import("seen_behind.zig").SeenBehind = null,
     /// Each view's `Frame`, in one buffer the shadow pass binds a part of.
     shadow_frames: UniformBlocks = .{ .label = "3D shadow views" },
     frame_offsets: std.ArrayList(u32) = .empty,
@@ -1158,6 +1165,7 @@ pub const Renderer3D = struct {
         self.frame_offsets.deinit(gpa);
         if (self.cookie_atlas) |atlas| device.destroyTexture(atlas);
         if (self.cookie_copy) |*copy| copy.deinit(device);
+        if (self.seen_behind) |*held| held.deinit(device);
         self.gathered.deinit(gpa);
         self.items.deinit(gpa);
         self.staging.deinit(gpa);
@@ -1488,6 +1496,7 @@ pub const Renderer3D = struct {
         var bind: Binder = .{ .list = list };
         var start: usize = 0;
         var fronted = false;
+        var seen_behind: ?rhi.Texture = null;
         self.frame_in_use = self.frame;
         // The froxels' fog over what is behind everything, after the sky.
         var behind_waits = self.froxel != null;
@@ -1525,6 +1534,27 @@ pub const Renderer3D = struct {
             var end = start + 1;
             while (end < items.len and Item.joins(items[start], items[end])) end += 1;
             var first = items[start];
+            // What lets light through reads the world as it is drawn so far: taken
+            // when the first comes, a pass of its own, and the world's again.
+            if (first.transmits) {
+                if (seen_behind == null and !first.front) {
+                    try flat.drawRest(pass);
+                    try list.endPass();
+                    if (self.seen_behind == null) self.seen_behind = try .init(gpa, device, post.light_format);
+                    seen_behind = try self.seen_behind.?.take(device, list, targets.light, drawn_width, drawn_height);
+                    try list.beginPass(.{
+                        .color = .{
+                            .target = .{ .texture = targets.drawnInto() },
+                            .load = .load,
+                            .resolve = if (targets.multisampled != null) .{ .texture = targets.light } else null,
+                        },
+                        .depth = .{ .texture = targets.depth, .load = .load },
+                    });
+                    try list.setViewport(.{ .width = @floatFromInt(drawn_width), .height = @floatFromInt(drawn_height) });
+                    bind = .{ .list = list, .skipped = bind.skipped };
+                }
+                first.textures[4] = seen_behind orelse self.white;
+            }
             // A surface's line: where its shader has none it is drawn without.
             if (first.outline) {
                 const line = first.compiled.outlinePipelineOf(device, post.light_format, depth_format, samples) catch {
@@ -2702,7 +2732,8 @@ pub const Renderer3D = struct {
             };
             const item: Item = .{
                 .way = drawn.way,
-                .transparent = drawn.blend,
+                .transparent = drawn.blend or drawn.transmits,
+                .transmits = drawn.transmits,
                 .front = front,
                 .compiled = compiled,
                 .gpu = gpu,
@@ -2727,8 +2758,9 @@ pub const Renderer3D = struct {
                 line.way = @intCast(Way.index(.{ .cull = .front, .blend = false }));
                 try self.items.append(gpa, line);
             }
-            // What is laid over what is behind it casts no shadow.
-            if (casts and !blend) try self.casters.append(gpa, .{
+            // What is laid over what is behind it casts no shadow, nor what
+            // lets light through.
+            if (casts and !blend and !drawn.transmits) try self.casters.append(gpa, .{
                 .item = item,
                 .bounds = bounds,
                 .still = still,
@@ -2808,6 +2840,7 @@ pub const Renderer3D = struct {
             .blend = blend,
             .solid = look.transparency != .scissor,
             .outline = model.outlined(look),
+            .transmits = model.transmits(look),
         };
         return found.value_ptr.*;
     }

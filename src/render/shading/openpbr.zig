@@ -14,6 +14,12 @@
 //! thin film Belcour and Barla's (2017) folded into the Fresnel factors. Coat
 //! darkening and roughening are the specification's own recommendations.
 //!
+//! What cannot be drawn as it is in real time: transmission reads the picture
+//! as drawn so far, so one such surface does not show through another and depth
+//! is what the material says, not the mesh's; subsurface scattering wraps each
+//! colour's light by how much the surface curves within its radius. The
+//! specification allows such approximations.
+//!
 //! The base colour, its opacity, the metalness, the specular roughness and IOR,
 //! the normal map and the emission colour are the material's common fields, shown
 //! under the specification's names. See `shading.zig` for what a shading is.
@@ -115,7 +121,14 @@ pub const model: shading.Model = .{
     .glow = glow,
     .adopt = adopt,
     .pictures = pictures,
+    .transmits = transmits,
 };
+
+/// Whether light goes through it, read from what is behind: what is laid over
+/// what is behind by its alpha has no use for that.
+fn transmits(look: Material3DData) bool {
+    return look.openpbr.transmission_weight > 0 and look.transparency == .disabled and look.metallic < 1;
+}
 
 /// What the specification's emission luminance is, of the engine's units: a
 /// surface lit white under light of one gives back about one.
@@ -178,12 +191,14 @@ fn fill(look: Material3DData, out: *Look) void {
     out.more[1] = .{ clamp01(open.base_diffuse_roughness), clamp01(open.specular_roughness_anisotropy), open.geometry_tangent_rotation, if (open.geometry_thin_walled) 1 else 0 };
     out.more[2] = .{ coat[0], coat[1], coat[2], coat_weight };
     out.more[3] = .{ clamp01(open.coat_roughness), clamp01(open.coat_roughness_anisotropy), coat_r * coat_r, coat_ior };
-    out.more[4] = .{ clamp01(open.coat_darkening), coatInternalReflection(coat_ior), rough_estimate, 0 };
+    out.more[4] = .{ clamp01(open.coat_darkening), coatInternalReflection(coat_ior), rough_estimate, baseIorRatio(look) };
     out.more[5] = .{ fuzz[0], fuzz[1], fuzz[2], clamp01(open.fuzz_weight) };
     out.more[6] = .{ std.math.clamp(open.fuzz_roughness, 0.01, 1), clamp01(open.thin_film_weight), @max(open.thin_film_thickness, 0) * 1000, @max(open.thin_film_ior, 1) };
     out.more[7] = .{ through[0], through[1], through[2], clamp01(open.transmission_weight) };
     out.more[8] = .{ @max(open.transmission_depth, 0), clamp01(open.transmission_dispersion_scale), @max(open.transmission_dispersion_abbe_number, 1), std.math.clamp(open.transmission_scatter_anisotropy, -1, 1) };
-    out.more[9] = .{ scatter[0], scatter[1], scatter[2], 0 };
+    out.more[9] = .{ scatter[0], scatter[1], scatter[2], if (transmits(look)) 1 else 0 };
+    // What it reads where the occlusion picture is, then, is what is behind it.
+    if (transmits(look)) out.surface[3] = 0;
     out.more[10] = .{ sub[0], sub[1], sub[2], clamp01(open.subsurface_weight) };
     out.more[11] = .{ scale[0] * open.subsurface_radius, scale[1] * open.subsurface_radius, scale[2] * open.subsurface_radius, std.math.clamp(open.subsurface_scatter_anisotropy, -1, 1) };
     // What it gives off, through its coat straight on.
@@ -223,7 +238,7 @@ fn adopt(look: *Material3DData) ?[]const u8 {
 }
 
 fn pictures(look: Material3DData) [5]assets.TextureHandle {
-    return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, look.occlusion_texture };
+    return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, if (transmits(look)) .none else look.occlusion_texture };
 }
 
 const material_fields =
@@ -377,6 +392,21 @@ const gloss_part =
     \\    return mix(albedo, OPBR_SUB.rgb, OPBR_SUB.w);
     \\}
     \\
+    \\// Light scattered under the surface comes out further round it than it fell,
+    \\// the more the surface curves within its radius: each colour's cosine wrapped
+    \\// by that (as a pre-integrated skin's is), and on a thin sheet light from
+    \\// behind it let through as well. `facing` runs from minus one to one.
+    \\vec3 opbrSubsurface(float facing, float curve) {
+    \\    vec3 wrap = clamp(OPBR_SUB_RADIUS.rgb * curve * (1.0 + 0.5 * OPBR_SUB_RADIUS.w), vec3(0.0), vec3(1.0));
+    \\    vec3 turned = clamp((vec3(facing) + wrap) / (vec3(1.0) + wrap), vec3(0.0), vec3(1.0));
+    \\    vec3 lit = turned * turned * (vec3(1.0) + wrap) / (vec3(1.0) + wrap * 0.5);
+    \\    if (OPBR_BASE.w > 0.5) {
+    \\        float through = 0.5 * max(-facing, 0.0) * (1.0 - 0.5 * OPBR_SUB_RADIUS.w);
+    \\        lit = lit * 0.5 * (1.0 + 0.5 * OPBR_SUB_RADIUS.w) + vec3(through);
+    \\    }
+    \\    return lit;
+    \\}
+    \\
     \\// How much of the fuzz's hairs throw back, seen at `mu`: Zeltner's fit.
     \\float opbrFuzzAlbedo(float x, float y) {
     \\    float s = y * (0.0206607 + 1.58491 * y) / (0.0379424 + y * (1.32227 + y));
@@ -435,12 +465,14 @@ const gloss_part =
     \\// `shine` with what its light is: `l` the way it comes for what scatters and
     \\// `shines` for what mirrors, a wide lamp's nearest point to the mirrored ray;
     \\// `gloss` a lamp's `specular`; and `wide` more spread, as a wide lamp's has.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent) {
-    \\    float n_l = max(dot(n, l), 0.0);
+    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve) {
+    \\    float facing = dot(n, l);
+    \\    float n_l = max(facing, 0.0);
     \\    float g_l = max(dot(n, shines), 0.0);
-    \\    if (n_l <= 0.0 && g_l <= 0.0) {
+    \\    if (n_l <= 0.0 && g_l <= 0.0 && OPBR_SUB.w <= 0.0) {
     \\        return vec3(0.0);
     \\    }
+    \\    g_l = max(g_l, 0.0001);
     \\    vec3 h = normalize(v + shines);
     \\    float n_v = max(dot(n, v), 0.0001);
     \\    float h_v = clamp(dot(h, v), 0.0, 1.0);
@@ -448,7 +480,7 @@ const gloss_part =
     \\    float rough = opbrRoughened(roughness);
     \\    vec2 alphas = opbrAlphas(rough, OPBR_BASE.y);
     \\    alphas = min(alphas + vec2(wide), vec2(1.0));
-    \\    float shape = opbrGgx(n, h, alphas, tangent) * opbrVisible(n_v, g_l, rough) * (PI * gloss * g_l);
+    \\    float shape = dot(n, shines) > 0.0 ? opbrGgx(n, h, alphas, tangent) * opbrVisible(n_v, g_l, rough) * (PI * gloss * g_l) : 0.0;
     \\    float f0 = FACING.z;
     \\    vec3 dielectric = OPBR_SPECULAR.rgb * (f0 + (1.0 - f0) * over_edge);
     \\    vec3 metal = opbrMetal(albedo, h_v);
@@ -462,10 +494,14 @@ const gloss_part =
     \\    dielectric = dielectric * (1.0 + f0 * kept);
     \\    metal = metal * (vec3(1.0) + albedo * kept);
     \\    float mirrored = f0 * ab.x + ab.y;
-    \\    vec3 scattered = opbrDiffuse(opbrScatterColor(albedo), n_v, n_l, dot(l, v), OPBR_BASE.x) * (n_l * (1.0 - mirrored) * (1.0 - OPBR_TRANSMIT.w));
+    \\    vec3 scattered = opbrDiffuse(albedo, n_v, n_l, dot(l, v), OPBR_BASE.x) * n_l;
+    \\    if (OPBR_SUB.w > 0.0) {
+    \\        scattered = mix(scattered, OPBR_SUB.rgb * opbrSubsurface(facing, curve), OPBR_SUB.w);
+    \\    }
+    \\    scattered = scattered * ((1.0 - mirrored) * (1.0 - OPBR_TRANSMIT.w));
     \\    vec3 under = mix(dielectric * shape + scattered, metal * shape, metallic);
     \\    vec3 out_light = under * opbrUnderCoat(albedo, metallic, n_v, n_l);
-    \\    if (OPBR_COAT.w > 0.0) {
+    \\    if (OPBR_COAT.w > 0.0 && dot(n, shines) > 0.0) {
     \\        vec2 coat_alphas = opbrAlphas(OPBR_COAT_GLOSS.x, OPBR_COAT_GLOSS.y);
     \\        coat_alphas = min(coat_alphas + vec2(wide), vec2(1.0));
     \\        float coat_f = OPBR_COAT_GLOSS.z + (1.0 - OPBR_COAT_GLOSS.z) * over_edge;
@@ -478,8 +514,8 @@ const gloss_part =
     \\    return out_light;
     \\}
     \\
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent) {
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent);
+    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve);
     \\}
     \\
     \\
@@ -489,7 +525,7 @@ const rect_lamp_part =
     \\// A rectangle's light on a surface: each lobe sees it through its own table,
     \\// the diffuse as a Lambertian does, scaled by what its roughness leaves of it
     \\// seen from here, the fuzz through its own transform.
-    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
+    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
     \\    vec4 place = LIGHT_PLACES[at];
     \\    vec3 aim = LIGHT_AIMS[at].xyz;
     \\    vec4 sized = LIGHT_AIR[at];
@@ -525,7 +561,13 @@ const rect_lamp_part =
     \\        }
     \\    }
     \\    float flat_diffuse = OPBR_BASE.x > 0.0 ? opbrFujiiAlbedo(n_v, OPBR_BASE.x) : 1.0;
-    \\    vec3 scattered = opbrScatterColor(albedo) * rectPicture(at, nearest, 3.0) * (seen * flat_diffuse * (1.0 - mirrored) * (1.0 - OPBR_TRANSMIT.w));
+    \\    vec3 diffuse_light = albedo * (seen * flat_diffuse);
+    \\    if (OPBR_SUB.w > 0.0) {
+    \\        vec3 way_to = rectFlow(to, across, along);
+    \\        float strength = length(way_to);
+    \\        diffuse_light = mix(diffuse_light, OPBR_SUB.rgb * opbrSubsurface(dot(n, way_to) / max(strength, 0.000001), curve) * strength, OPBR_SUB.w);
+    \\    }
+    \\    vec3 scattered = diffuse_light * rectPicture(at, nearest, 3.0) * ((1.0 - mirrored) * (1.0 - OPBR_TRANSMIT.w));
     \\    vec3 mirrored_ray = reflect(-v, n);
     \\    float toward = dot(mirrored_ray, aim);
     \\    float along_ray = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
@@ -595,6 +637,45 @@ const around_part =
     \\    return OPBR_FUZZ.w > 0.0 ? OPBR_FUZZ.w * clamp(opbrFuzzAlbedo(n_v, OPBR_FUZZ_FILM.x), 0.0, 1.0) : 0.0;
     \\}
     \\
+    \\// What is behind it, at `p`, read along a ray bent by `ior` going `depth` on.
+    \\vec3 opbrSeenBehind(vec3 p, vec3 n, vec3 v, float ior, float depth, float level) {
+    \\    float ratio = 1.0 / max(ior, 0.01);
+    \\    float c = dot(n, v);
+    \\    float k = 1.0 - ratio * ratio * (1.0 - c * c);
+    \\    vec3 ray = k > 0.0 ? -v * ratio + n * (ratio * c - sqrt(k)) : -v;
+    \\    vec4 onto = VIEW_PROJECTION * vec4(p + ray * depth, 1.0);
+    \\    vec2 ndc = onto.xy / max(onto.w, 0.0001);
+    \\    vec2 uv = clamp(vec2(ndc.x * 0.5 + 0.5, ndc.y * 0.5 * SCREEN.z + 0.5), vec2(0.002), vec2(0.998));
+    \\    return sample_level(OCCLUSION_TEXTURE, uv, level).rgb;
+    \\}
+    \\
+    \\// The light that comes through it: bent as its IOR says unless it is a thin
+    \\// sheet, split by its Abbe number, blurred as much as it is rough, coloured by
+    \\// the way through it, and what scatters in the medium added.
+    \\vec3 opbrTransmitted(vec3 p, vec3 n, vec3 v, float roughness, vec3 around) {
+    \\    float thin = OPBR_BASE.w;
+    \\    float depth = thin > 0.5 ? 0.0 : (OPBR_TRANSMIT_MEDIUM.x > 0.0 ? OPBR_TRANSMIT_MEDIUM.x : 0.25);
+    \\    float ior = OPBR_COAT_DARK.w;
+    \\    float level = 7.0 * sqrt(max(roughness, 0.0));
+    \\    vec3 seen = vec3(0.0);
+    \\    if (OPBR_TRANSMIT_MEDIUM.y > 0.0 && thin < 0.5) {
+    \\        float spread = OPBR_TRANSMIT_MEDIUM.y * (ior - 1.0) / max(OPBR_TRANSMIT_MEDIUM.z, 1.0);
+    \\        seen.r = opbrSeenBehind(p, n, v, ior - spread * 0.5, depth, level).r;
+    \\        seen.g = opbrSeenBehind(p, n, v, ior, depth, level).g;
+    \\        seen.b = opbrSeenBehind(p, n, v, ior + spread * 0.5, depth, level).b;
+    \\    } else {
+    \\        seen = opbrSeenBehind(p, n, v, thin > 0.5 ? 1.0 : ior, depth, level);
+    \\    }
+    \\    vec3 tint = OPBR_TRANSMIT.rgb;
+    \\    if (OPBR_TRANSMIT_MEDIUM.x > 0.0 && thin < 0.5) {
+    \\        // Beer's law, along the slant of the ray through the depth it says.
+    \\        float c = max(dot(n, v), 0.05);
+    \\        tint = pow(max(tint, vec3(0.0001)), vec3(1.0 / sqrt(max(1.0 - (1.0 - c * c) / (ior * ior), 0.01))));
+    \\    }
+    \\    float forward = 1.0 + OPBR_TRANSMIT_MEDIUM.w * dot(n, v) * 0.5;
+    \\    return seen * tint + OPBR_TRANSMIT_SCATTER.rgb * around * forward;
+    \\}
+    \\
     \\// What a surface mirrors: the reflection probes' light round it where they
     \\// hold it, and the light from everywhere, `around`, where they do not.
     \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around) {
@@ -615,6 +696,11 @@ const around_part =
     \\    }
     \\    // Its metal is known by what `f0` holds beyond the dielectric's own.
     \\    float metal_like = clamp((max(max(f0.x, f0.y), f0.z) - FACING.z) / max(1.0 - FACING.z, 0.0001), 0.0, 1.0);
+    \\    if (OPBR_TRANSMIT_SCATTER.w > 0.5) {
+    \\        vec2 passed = envBrdf(rough, max(nv, 0.0001));
+    \\        float not_mirrored = max(1.0 - FACING.z * passed.x - passed.y, 0.0);
+    \\        mirrored = mirrored + opbrTransmitted(p, n, v, rough, around) * (OPBR_TRANSMIT.w * (1.0 - metal_like) * not_mirrored);
+    \\    }
     \\    mirrored = mirrored * opbrAroundUnder(f0, metal_like, max(nv, 0.0001));
     \\    if (OPBR_COAT.w > 0.0) {
     \\        vec3 coated = around;
