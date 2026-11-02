@@ -208,7 +208,8 @@ const flat_normal = [4]u8{ 128, 128, 255, 255 };
 /// no more than `threshold` pixels on `view`'s picture, where `bounds` is:
 /// null for the whole mesh.
 fn lodOf(made: *const mesh.Mesh, bounds: math.Aabb, model: math.Mat4, view: View3D, threshold: f32) ?usize {
-    if (made.lods.len == 0 or !(threshold > 0)) return null;
+    // A level is made of the mesh as it stands: what bones take apart it would join.
+    if (made.lods.len == 0 or made.skin.len > 0 or !(threshold > 0)) return null;
     // Pixels a metre is there: nearest side of the box, for a box the
     // camera is in drawn whole.
     const per_metre = switch (view.projection) {

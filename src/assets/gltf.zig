@@ -1218,8 +1218,10 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         try lightmap_uv.unwrap(gpa, &built);
     }
     // Its levels: kept in the model's file of them for this very mesh, or
-    // made now.
-    const levels = (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
+    // made now. None for one a skeleton bends: a level is made of the mesh as it
+    // stands, and would join across what bones take apart, as parts on their own
+    // bones lie against each other at rest.
+    const levels = if (skinned) try gpa.alloc(mesh.Lod, 0) else (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
         if (model.make_lods) try lods.make(gpa, built.vertices, built.indices, surfaces.items) else try gpa.alloc(mesh.Lod, 0);
     errdefer {
         for (levels) |*level| level.deinit(gpa);
