@@ -5312,6 +5312,11 @@ pub fn loadMaterial(self: *App, path: []const u8) !material_table.MaterialHandle
 
 /// A material made in code, kept under `name`: a name given before gets
 /// the new one and keeps its handle.
+/// What a new material does with light, as the project says: PBR with none.
+pub fn defaultShading(self: *const App) @import("render/shading.zig").Shading {
+    return if (self.project.settings) |held| held.rendering.default_shading else .pbr;
+}
+
 pub fn addMaterial(self: *App, name: []const u8, material: components3d.Material3DData) !material_table.MaterialHandle {
     return self.materials.add(self.gpa, name, material);
 }

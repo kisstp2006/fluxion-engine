@@ -48,6 +48,7 @@ const attr = @import("../reflect/attr.zig");
 const flux = @import("fluxion_script");
 const Color = @import("../math/color.zig").Color;
 const settings_file = @import("settings_file.zig");
+const Shading = @import("../render/shading.zig").Shading;
 const stretch = @import("../render/stretch.zig");
 const geometry = @import("../math/geometry.zig");
 
@@ -254,6 +255,10 @@ pub const Rendering = struct {
     /// Whether a 3D surface's picture is kept on the graphics card as BC's
     /// compressed blocks, where the card has them.
     texture_compression: bool = true,
+    /// What a new 3D material does with light: a material file an editor makes,
+    /// and a model's materials as they are imported. One a file already says
+    /// is as that says, and a file that says none is PBR.
+    default_shading: Shading = .pbr,
     /// How many samples a pixel the 3D layer is drawn with: smoother edges
     /// for more work. Where the device has fewer, the most it has.
     msaa_3d: Msaa = .disabled,
@@ -523,6 +528,7 @@ pub const Rendering = struct {
         .default_texture_filter = .{ attr.Restart{}, attr.Doc{ .text = "How a texture is sampled when it does not say: nearest for pixel art, linear for a painting." } },
         .texture_max_size = .{ attr.Range{ .min = 0, .max = 16384, .step = 1 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "The longest side a 3D surface's picture is kept at on the graphics card, halved until it fits: a 2048 picture takes 21 MiB there, a 1024 one 5. Nought keeps each at its own size; sprites and the interface are never made smaller." } },
         .texture_compression = .{attr.Doc{ .text = "Whether a 3D surface's picture is kept on the graphics card as BC's compressed blocks where the card has them - every desktop one: a quarter of the memory, an eighth for one with no alpha, at a little of its finest detail. A picture's or a model's import settings can say otherwise." }},
+        .default_shading = .{attr.Doc{ .text = "What a new 3D material does with light: a material file made here, and a model's materials as they are imported. A file that says none is PBR, whatever this says." }},
         .msaa_3d = .{ attr.Label{ .text = "MSAA 3D" }, attr.Doc{ .text = "How many samples a pixel the 3D layer is drawn with: smoother edges for more work. Where the device has fewer, the most it has." } },
         .screen_space_aa = .{ attr.Label{ .text = "Screen space AA" }, attr.Doc{ .text = "An edge smoother over the 3D picture. FXAA runs over the finished picture: cheaper than more samples, and softer. TAA draws each frame a part of a pixel aside and adds it to the last ones along how each pixel moved: the smoothest edges, soft shadows and fog, at a little softness. Where TAA cannot be drawn - an orthographic camera - FXAA." } },
         .shadow_atlas_size = .{attr.Doc{ .text = "How large the one picture every 3D shadow is drawn into is, a side: larger is sharper, and more memory." }},
