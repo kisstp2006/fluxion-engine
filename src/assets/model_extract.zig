@@ -77,14 +77,7 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     const made_shading = settings.shading.of(app.defaultShading());
     for (read.model.materials, 0..) |material, at| {
         var look = @import("../render/shading.zig").adopted(material.look, made_shading, model, material.name);
-        if (material.albedo) |ref| {
-            look.albedo_texture = handles[ref.image];
-            if (ref.nearest) look.texture_filter = .nearest;
-        }
-        if (material.emission) |ref| look.emission_texture = handles[ref.image];
-        if (material.metallic_roughness) |ref| look.metallic_roughness_texture = handles[ref.image];
-        if (material.normal) |ref| look.normal_texture = handles[ref.image];
-        if (material.occlusion) |ref| look.occlusion_texture = handles[ref.image];
+        material.layPictures(&look, handles);
         const text = try material_files.write(app, gpa, look, &.{});
         defer gpa.free(text);
         var stem_buffer: [160]u8 = undefined;

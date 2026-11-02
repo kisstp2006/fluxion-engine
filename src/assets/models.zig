@@ -620,16 +620,7 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
     const made_shading = prepared.settings.shading.of(app.defaultShading());
     for (model.materials, materials, 0..) |material, *out, at| {
         var look = shading_kinds.adopted(material.look, made_shading, source, material.name);
-        // Read as the file says its colour picture is: texel by texel, or
-        // smoothly.
-        if (material.albedo) |ref| {
-            look.albedo_texture = pictures[ref.image];
-            if (ref.nearest) look.texture_filter = .nearest;
-        }
-        if (material.emission) |ref| look.emission_texture = pictures[ref.image];
-        if (material.metallic_roughness) |ref| look.metallic_roughness_texture = pictures[ref.image];
-        if (material.normal) |ref| look.normal_texture = pictures[ref.image];
-        if (material.occlusion) |ref| look.occlusion_texture = pictures[ref.image];
+        material.layPictures(&look, pictures);
         var name: [512]u8 = undefined;
         out.* = try app.materials.add(gpa, try std.mem.print(&name, "{s}#material/{d}", .{ source, at }), look);
         // Drawn with a material file in its place where the import says so.

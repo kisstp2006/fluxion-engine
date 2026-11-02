@@ -35,49 +35,94 @@ const Look = @import("../shader3d.zig").Look;
 const shading = @import("../shading.zig");
 const toLinear = @import("../renderer3d.zig").linear;
 
+/// Which of a picture's channels a number reads.
+pub const Channel = enum(u32) { red, green, blue, alpha };
+
+/// A picture that a number is times, across the surface.
+pub const Map = extern struct {
+    texture: assets.TextureHandle = .none,
+    channel: Channel = .red,
+
+    pub const reflect_name = "OpenPbrMap";
+    pub const reflect_fields = .{
+        .texture = .{attr.Doc{ .text = "The picture" }},
+        .channel = .{attr.Doc{ .text = "Which of its channels" }},
+    };
+};
+
 /// What a material has of its own in this shading, by the specification's names.
+/// Past those, the pictures each number is times: `_map`. Its IORs have none: they
+/// are what a whole draw's Fresnel is worked out from.
 pub const Numbers = extern struct {
     base_weight: f32 = 1,
+    base_weight_map: Map = .{},
     base_diffuse_roughness: f32 = 0,
+    base_diffuse_roughness_map: Map = .{},
     specular_weight: f32 = 1,
+    specular_weight_map: Map = .{},
     specular_color: Color = .white,
+    specular_color_map: assets.TextureHandle = .none,
     specular_roughness_anisotropy: f32 = 0,
+    specular_roughness_anisotropy_map: Map = .{},
     transmission_weight: f32 = 0,
+    transmission_weight_map: Map = .{},
     transmission_color: Color = .white,
+    transmission_color_map: assets.TextureHandle = .none,
     transmission_depth: f32 = 0,
     transmission_scatter: Color = .black,
     transmission_scatter_anisotropy: f32 = 0,
     transmission_dispersion_scale: f32 = 0,
     transmission_dispersion_abbe_number: f32 = 20,
     subsurface_weight: f32 = 0,
+    subsurface_weight_map: Map = .{},
     subsurface_color: Color = .{ .r = 0.8, .g = 0.8, .b = 0.8, .a = 1 },
+    subsurface_color_map: assets.TextureHandle = .none,
     subsurface_radius: f32 = 1,
+    subsurface_radius_map: Map = .{},
     subsurface_radius_scale: Color = .{ .r = 1, .g = 0.5, .b = 0.25, .a = 1 },
     subsurface_scatter_anisotropy: f32 = 0,
     coat_weight: f32 = 0,
+    coat_weight_map: Map = .{},
     coat_color: Color = .white,
+    coat_color_map: assets.TextureHandle = .none,
     coat_roughness: f32 = 0,
+    coat_roughness_map: Map = .{},
     coat_roughness_anisotropy: f32 = 0,
+    coat_roughness_anisotropy_map: Map = .{},
     coat_ior: f32 = 1.6,
     coat_darkening: f32 = 1,
+    coat_darkening_map: Map = .{},
     fuzz_weight: f32 = 0,
+    fuzz_weight_map: Map = .{},
     fuzz_color: Color = .white,
+    fuzz_color_map: assets.TextureHandle = .none,
     fuzz_roughness: f32 = 0.5,
+    fuzz_roughness_map: Map = .{},
     thin_film_weight: f32 = 0,
+    thin_film_weight_map: Map = .{},
     thin_film_thickness: f32 = 0.5,
+    thin_film_thickness_map: Map = .{},
     thin_film_ior: f32 = 1.4,
     /// How bright the light it gives off is, in nits. The specification starts it
     /// at nought; here the emission colour starts black, which is no light as well,
     /// and this at what one of the engine's units is, so a colour alone shines.
     emission_luminance: f32 = nits_per_unit,
-    /// A picture that says how much of what is where across the surface: the
-    /// coat's weight in its red, the coat's roughness in its green, the fuzz's
-    /// weight in its blue. It takes the occlusion picture's place. The alpha of
-    /// the surface picture is the transmission's weight, as much as this.
-    mask_texture: assets.TextureHandle = .none,
+    /// The base colour's opacity, past its alpha.
+    geometry_opacity_map: Map = .{},
+    /// The metalness and the specular roughness, read from a channel each: for
+    /// files that keep them apart, as the surface picture does not.
+    base_metalness_map: Map = .{},
+    specular_roughness_map: Map = .{},
     geometry_thin_walled: bool = false,
-    /// How far the way of the mesh's tangents is turned, as a tangent map would.
+    /// How far the way of the mesh's tangents is turned.
     geometry_tangent_rotation: f32 = 0,
+    /// The coat's own normal map: without one it lies over the geometry, not over
+    /// the base's normal map.
+    geometry_coat_normal_map: assets.TextureHandle = .none,
+    /// Which way across the surface anisotropy goes, in red and green as a normal
+    /// map's are: one for its gloss, and one for its coat that else follows it.
+    geometry_tangent_map: assets.TextureHandle = .none,
+    geometry_coat_tangent_map: assets.TextureHandle = .none,
 
     pub const reflect_name = "OpenPbrMaterial";
     pub const reflect_fields = .{
@@ -111,9 +156,11 @@ pub const Numbers = extern struct {
         .thin_film_thickness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Unit{ .text = "µm" }, attr.Doc{ .text = "How thick the film is, in micrometres" } },
         .thin_film_ior = .{ attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How the film bends light" } },
         .emission_luminance = .{ attr.Group{ .name = "Emission" }, attr.Range{ .min = 0, .max = 10000 }, attr.Unit{ .text = "nits" }, attr.Doc{ .text = "How bright the light it gives off is: 100 is one of the engine's units" } },
-        .mask_texture = .{ attr.Group{ .name = "Pictures" }, attr.Doc{ .text = "How much of what is where: the coat's weight in its red, the coat's roughness in its green, the fuzz's weight in its blue. It takes the occlusion picture's place, and the alpha of the metalness and roughness picture is the transmission's weight" } },
         .geometry_thin_walled = .{ attr.Group{ .name = "Geometry" }, attr.Doc{ .text = "Whether it is a sheet with no inside: both sides look alike, and what it lets through does not bend" } },
         .geometry_tangent_rotation = .{ attr.Angle{}, attr.Doc{ .text = "How far the way anisotropy goes is turned from the mesh's tangents" } },
+        .geometry_coat_normal_map = .{attr.Doc{ .text = "The coat's own normal map: without one it lies over the geometry, not over the base's normal map" }},
+        .geometry_tangent_map = .{attr.Doc{ .text = "Which way anisotropy goes across the surface, in red and green as a normal map's are" }},
+        .geometry_coat_tangent_map = .{attr.Doc{ .text = "Which way the coat's anisotropy goes: without one, as the base's" }},
     };
 };
 
@@ -122,6 +169,7 @@ pub const model: shading.Model = .{
     .parts = .{
         .material_fields = material_fields,
         .gloss = gloss_part,
+        .pixel = "",
         .rect_lamp = rect_lamp_part,
         .around = around_part,
     },
@@ -130,6 +178,7 @@ pub const model: shading.Model = .{
     .glow = glow,
     .adopt = adopt,
     .pictures = pictures,
+    .layered = layered,
     .transmits = transmits,
 };
 
@@ -159,14 +208,6 @@ pub fn dielectricF0(look: Material3DData) f32 {
     return std.math.clamp(r * r * @max(look.openpbr.specular_weight, 0), 0, 1);
 }
 
-/// The ratio of IORs that mirrors that much: `modulated_ior`'s `eta`, on the same
-/// side of one as it was.
-fn modulatedIorRatio(look: Material3DData) f32 {
-    const root = @min(@sqrt(dielectricF0(look)), 0.999);
-    const sign: f32 = if (baseIorRatio(look) < 1) -1 else 1;
-    return (1 + sign * root) / (1 - sign * root);
-}
-
 /// How much of what leaves the base comes back from inside the coat, a rough
 /// base's (`internal_diffuse_reflection_coefficient_for_rough_base`), by Kulla
 /// and Conty's fit of the mean of Fresnel's factor.
@@ -185,12 +226,9 @@ fn fill(look: Material3DData, out: *Look) void {
     }.of;
     const weight = clamp01(open.base_weight);
     for (out.albedo_color[0..3]) |*c| c.* *= weight;
-    const metal = clamp01(look.metallic);
-    const rough = clamp01(look.roughness);
-    out.surface[0] = metal;
-    out.surface[1] = rough;
-    const f0 = dielectricF0(look);
-    out.facing[2] = f0;
+    out.surface[0] = clamp01(look.metallic);
+    out.surface[1] = clamp01(look.roughness);
+    out.facing[2] = dielectricF0(look);
     const tint = toLinear(open.specular_color);
     const coat = toLinear(open.coat_color);
     const fuzz = toLinear(open.fuzz_color);
@@ -202,22 +240,21 @@ fn fill(look: Material3DData, out: *Look) void {
     // How far the coat's roughness and its ratio go: worked out once, per draw.
     const coat_ior = @max(open.coat_ior, 1);
     const coat_r = (coat_ior - 1) / (coat_ior + 1);
-    // The roughness estimate darkening reads (`dielectric_roughness_estimate`).
-    const rough_estimate = std.math.lerp(std.math.lerp(1, rough, clamp01(f0)), rough, metal);
     out.more[0] = .{ tint[0], tint[1], tint[2], @max(open.specular_weight, 0) };
     out.more[1] = .{ clamp01(open.base_diffuse_roughness), clamp01(open.specular_roughness_anisotropy), open.geometry_tangent_rotation, if (open.geometry_thin_walled) 1 else 0 };
     out.more[2] = .{ coat[0], coat[1], coat[2], coat_weight };
     out.more[3] = .{ clamp01(open.coat_roughness), clamp01(open.coat_roughness_anisotropy), coat_r * coat_r, coat_ior };
-    out.more[4] = .{ clamp01(open.coat_darkening), coatInternalReflection(coat_ior), rough_estimate, modulatedIorRatio(look) };
+    out.more[4] = .{ clamp01(open.coat_darkening), coatInternalReflection(coat_ior), 0, @max(look.ior, 0.01) };
     out.more[5] = .{ fuzz[0], fuzz[1], fuzz[2], clamp01(open.fuzz_weight) };
     out.more[6] = .{ std.math.clamp(open.fuzz_roughness, 0.01, 1), clamp01(open.thin_film_weight), @max(open.thin_film_thickness, 0) * 1000, @max(open.thin_film_ior, 1) };
     out.more[7] = .{ through[0], through[1], through[2], clamp01(open.transmission_weight) };
     out.more[8] = .{ @max(open.transmission_depth, 0), clamp01(open.transmission_dispersion_scale), @max(open.transmission_dispersion_abbe_number, 1), std.math.clamp(open.transmission_scatter_anisotropy, -1, 1) };
     out.more[9] = .{ scatter[0], scatter[1], scatter[2], if (transmits(look)) 1 else 0 };
-    // What it reads where the occlusion picture is, then, is what is behind it;
-    // or its mask, where it has one.
-    if (transmits(look) or !open.mask_texture.isNone()) out.surface[3] = 0;
-    out.more[12] = .{ if (!open.mask_texture.isNone() and !transmits(look)) 1 else 0, 0, 0, 0 };
+    // What it reads where the occlusion picture is, then, is what is behind it.
+    if (transmits(look)) out.surface[3] = 0;
+    var unused: shading.Layered = .{};
+    const maps = mapsOf(open, &unused);
+    for (out.more[12..19], 0..) |*row, r| row.* = maps[r * 4..][0..4].*;
     out.more[10] = .{ sub[0], sub[1], sub[2], clamp01(open.subsurface_weight) };
     out.more[11] = .{ scale[0] * open.subsurface_radius, scale[1] * open.subsurface_radius, scale[2] * open.subsurface_radius, std.math.clamp(open.subsurface_scatter_anisotropy, -1, 1) };
     // What it gives off, through its coat straight on.
@@ -267,7 +304,35 @@ fn adopt(look: *Material3DData) ?[]const u8 {
 }
 
 fn pictures(look: Material3DData) [5]assets.TextureHandle {
-    return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, if (transmits(look)) .none else if (!look.openpbr.mask_texture.isNone()) look.openpbr.mask_texture else look.occlusion_texture };
+    return .{ look.albedo_texture, look.emission_texture, look.metallic_roughness_texture, look.normal_texture, if (transmits(look)) .none else look.occlusion_texture };
+}
+
+/// Each picture in the order of its shader's `OPBR_MAPS_A` to `_G`.
+const map_fields = [_][]const u8{
+    "coat_weight_map",            "coat_roughness_map",                "fuzz_weight_map",         "transmission_weight_map",
+    "fuzz_roughness_map",         "thin_film_weight_map",              "thin_film_thickness_map", "coat_roughness_anisotropy_map",
+    "base_diffuse_roughness_map", "specular_roughness_anisotropy_map", "specular_weight_map",     "coat_darkening_map",
+    "subsurface_weight_map",      "subsurface_radius_map",             "base_weight_map",         "base_metalness_map",
+    "specular_color_map",         "coat_color_map",                    "fuzz_color_map",          "subsurface_color_map",
+    "transmission_color_map",     "geometry_coat_normal_map",          "geometry_tangent_map",    "geometry_coat_tangent_map",
+    "specular_roughness_map",     "geometry_opacity_map",
+};
+
+/// What its shader is told of each picture: nothing where it has none, else its
+/// layer times four and the channel. The layers are `out`'s.
+fn mapsOf(open: Numbers, out: *shading.Layered) [(map_fields.len + 3) / 4 * 4]f32 {
+    var said: [(map_fields.len + 3) / 4 * 4]f32 = @splat(-1);
+    inline for (map_fields, 0..) |name, at| {
+        const held = @field(open, name);
+        if (@TypeOf(held) == Map) {
+            if (!held.texture.isNone()) said[at] = @floatFromInt(out.layerOf(held.texture) * 4 + @intFromEnum(held.channel));
+        } else if (!held.isNone()) said[at] = @floatFromInt(out.layerOf(held) * 4);
+    }
+    return said;
+}
+
+fn layered(look: Material3DData, out: *shading.Layered) void {
+    _ = mapsOf(look.openpbr, out);
 }
 
 const material_fields =
@@ -283,27 +348,112 @@ const material_fields =
     \\    vec4 OPBR_TRANSMIT_SCATTER;
     \\    vec4 OPBR_SUB;
     \\    vec4 OPBR_SUB_RADIUS;
-    \\    vec4 OPBR_LAYERS;
+    \\    vec4 OPBR_MAPS_A;
+    \\    vec4 OPBR_MAPS_B;
+    \\    vec4 OPBR_MAPS_C;
+    \\    vec4 OPBR_MAPS_D;
+    \\    vec4 OPBR_MAPS_E;
+    \\    vec4 OPBR_MAPS_F;
+    \\    vec4 OPBR_MAPS_G;
     \\
 ;
 
 const gloss_part =
-    \\// What its mask's picture and the alpha of its surface's make of its numbers at
-    \\// this pixel: its coat, the coat's roughness, its fuzz, and what it lets through.
-    \\float opbrCoat(vec4 layers) {
-    \\    return OPBR_COAT.w * mix(1.0, layers.x, OPBR_LAYERS.x);
+    \\// What the surface is at this pixel: its numbers times its pictures, worked out
+    \\// once and read by everything that lights it. The numbers' own layout, with
+    \\// `atBase.z` what it mirrors face on, and `atCoatDark.z` and `.w` the estimate
+    \\// of its roughness and its ratio of IORs that mirrors that much.
+    \\private vec4 atSpecular;
+    \\private vec4 atBase;
+    \\private vec4 atCoat;
+    \\private vec4 atCoatGloss;
+    \\private vec4 atCoatDark;
+    \\private vec4 atFuzz;
+    \\private vec4 atFuzzFilm;
+    \\private vec4 atTransmit;
+    \\private vec4 atSub;
+    \\private vec4 atSubRadius;
+    \\// The coat's normal, the geometry's unless a picture says otherwise; and the
+    \\// two ways the lobes are drawn out along, turned, with their side in `w`.
+    \\private vec3 atCoatNormal;
+    \\private vec4 atAlong;
+    \\private vec4 atCoatAlong;
+    \\
+    \\// A layer's texel: `at` is its layer times four, and a channel.
+    \\vec4 opbrTexel(float at, vec2 uv, float level) {
+    \\    return sample_level(MATERIAL_MAPS, vec3(uv, floor(at * 0.25)), level);
     \\}
     \\
-    \\float opbrCoatRough(vec4 layers) {
-    \\    return OPBR_COAT_GLOSS.x * mix(1.0, layers.y, OPBR_LAYERS.x);
+    \\float opbrMapped(float at, vec2 uv, float level) {
+    \\    if (at < 0.0) {
+    \\        return 1.0;
+    \\    }
+    \\    vec4 texel = opbrTexel(at, uv, level);
+    \\    float channel = at - 4.0 * floor(at * 0.25);
+    \\    return channel < 0.5 ? texel.r : (channel < 1.5 ? texel.g : (channel < 2.5 ? texel.b : texel.a));
     \\}
     \\
-    \\float opbrFuzzWeight(vec4 layers) {
-    \\    return OPBR_FUZZ.w * mix(1.0, layers.z, OPBR_LAYERS.x);
+    \\vec3 opbrMappedColor(float at, vec2 uv, float level) {
+    \\    return at < 0.0 ? vec3(1.0) : toLinear(opbrTexel(at, uv, level).rgb);
     \\}
     \\
-    \\float opbrTransmit(vec4 layers) {
-    \\    return OPBR_TRANSMIT.w * layers.w;
+    \\// Which way a picture says, on the surface, from its red and green.
+    \\vec2 opbrMappedWay(float at, vec2 uv, float level, vec2 otherwise) {
+    \\    if (at < 0.0) {
+    \\        return otherwise;
+    \\    }
+    \\    vec2 way = opbrTexel(at, uv, level).rg * 2.0 - vec2(1.0);
+    \\    return dot(way, way) > 0.0001 ? normalize(way) : otherwise;
+    \\}
+    \\
+    \\vec4 pixelOf(vec2 uv, vec2 uv_across, vec2 uv_down, float bias, vec3 p, vec3 normal, vec4 tangent, float roughness, float metallic) {
+    \\    float level = 0.5 * log2(max(max(dot(uv_across, uv_across), dot(uv_down, uv_down)), 0.00000001)) + MATERIAL_MAPS_SIDE.x + bias;
+    \\    atSpecular = vec4(OPBR_SPECULAR.rgb * opbrMappedColor(OPBR_MAPS_E.x, uv, level), OPBR_SPECULAR.w * opbrMapped(OPBR_MAPS_C.z, uv, level));
+    \\    atCoat = vec4(OPBR_COAT.rgb * opbrMappedColor(OPBR_MAPS_E.y, uv, level), OPBR_COAT.w * opbrMapped(OPBR_MAPS_A.x, uv, level));
+    \\    atCoatGloss = vec4(OPBR_COAT_GLOSS.x * opbrMapped(OPBR_MAPS_A.y, uv, level), OPBR_COAT_GLOSS.y * opbrMapped(OPBR_MAPS_B.w, uv, level), OPBR_COAT_GLOSS.z, OPBR_COAT_GLOSS.w);
+    \\    atFuzz = vec4(OPBR_FUZZ.rgb * opbrMappedColor(OPBR_MAPS_E.z, uv, level), OPBR_FUZZ.w * opbrMapped(OPBR_MAPS_A.z, uv, level));
+    \\    atFuzzFilm = vec4(max(OPBR_FUZZ_FILM.x * opbrMapped(OPBR_MAPS_B.x, uv, level), 0.01), OPBR_FUZZ_FILM.y * opbrMapped(OPBR_MAPS_B.y, uv, level), OPBR_FUZZ_FILM.z * opbrMapped(OPBR_MAPS_B.z, uv, level), OPBR_FUZZ_FILM.w);
+    \\    atTransmit = vec4(OPBR_TRANSMIT.rgb * opbrMappedColor(OPBR_MAPS_F.x, uv, level), OPBR_TRANSMIT.w * opbrMapped(OPBR_MAPS_A.w, uv, level));
+    \\    atSub = vec4(OPBR_SUB.rgb * opbrMappedColor(OPBR_MAPS_E.w, uv, level), OPBR_SUB.w * opbrMapped(OPBR_MAPS_D.x, uv, level));
+    \\    atSubRadius = vec4(OPBR_SUB_RADIUS.rgb * opbrMapped(OPBR_MAPS_D.y, uv, level), OPBR_SUB_RADIUS.w);
+    \\    // The dielectric's Fresnel, by its ratio of IORs under as much coat as there
+    \\    // is, times its weight and no more than all of it (`modulated_ior`).
+    \\    float ior = OPBR_COAT_DARK.w;
+    \\    float ratio = mix(ior, ior / max(OPBR_COAT_GLOSS.w, 0.01), atCoat.w);
+    \\    float reflects = (1.0 - ratio) / (1.0 + ratio);
+    \\    float f0 = clamp(reflects * reflects * atSpecular.w, 0.0, 1.0);
+    \\    float root = min(sqrt(f0), 0.999);
+    \\    float side = ratio < 1.0 ? -1.0 : 1.0;
+    \\    atBase = vec4(OPBR_BASE.x * opbrMapped(OPBR_MAPS_C.x, uv, level), OPBR_BASE.y * opbrMapped(OPBR_MAPS_C.y, uv, level), f0, OPBR_BASE.w);
+    \\    float rough_map = opbrMapped(OPBR_MAPS_G.x, uv, level);
+    \\    float metal_map = opbrMapped(OPBR_MAPS_D.w, uv, level);
+    \\    float rough = clamp(roughness * rough_map, 0.0, 1.0);
+    \\    atCoatDark = vec4(OPBR_COAT_DARK.x * opbrMapped(OPBR_MAPS_C.w, uv, level), OPBR_COAT_DARK.y, mix(mix(1.0, rough, f0), rough, clamp(metallic * metal_map, 0.0, 1.0)), (1.0 + side * root) / (1.0 - side * root));
+    \\    // A coat is over the geometry, not over the base's normal map, unless it has
+    \\    // a map of its own (`geometry_coat_normal`).
+    \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
+    \\    vec3 ng = normalize(normal);
+    \\    if (FACING.x > 0.5 && dot(ng, v) < 0.0) {
+    \\        ng = -ng;
+    \\    }
+    \\    atCoatNormal = ng;
+    \\    atAlong = vec4(0.0);
+    \\    atCoatAlong = vec4(0.0);
+    \\    if (dot(tangent.xyz, tangent.xyz) > 0.001) {
+    \\        vec3 t = normalize(tangent.xyz - ng * dot(ng, tangent.xyz));
+    \\        vec3 b = cross(ng, t) * tangent.w;
+    \\        if (OPBR_MAPS_F.y >= 0.0) {
+    \\            vec2 tilt = opbrTexel(OPBR_MAPS_F.y, uv, level).rg * 2.0 - vec2(1.0);
+    \\            atCoatNormal = normalize(t * tilt.x + b * tilt.y + ng * sqrt(max(1.0 - dot(tilt, tilt), 0.0)));
+    \\        }
+    \\        float turned_c = cos(OPBR_BASE.z);
+    \\        float turned_s = sin(OPBR_BASE.z);
+    \\        vec2 way = opbrMappedWay(OPBR_MAPS_F.z, uv, level, vec2(1.0, 0.0));
+    \\        atAlong = vec4(t * (way.x * turned_c - way.y * turned_s) + b * (way.y * turned_c + way.x * turned_s), tangent.w);
+    \\        vec2 coat_way = opbrMappedWay(OPBR_MAPS_F.w, uv, level, way);
+    \\        atCoatAlong = vec4(t * (coat_way.x * turned_c - coat_way.y * turned_s) + b * (coat_way.y * turned_c + coat_way.x * turned_s), tangent.w);
+    \\    }
+    \\    return vec4(opbrMapped(OPBR_MAPS_D.z, uv, level), rough_map, metal_map, opbrMapped(OPBR_MAPS_G.y, uv, level));
     \\}
     \\
     \\float opbrPow5(float x) {
@@ -355,11 +505,11 @@ const gloss_part =
     \\
     \\// The base's roughness, as much as a rough coat over it spreads it: the
     \\// specification's coat roughening.
-    \\float opbrRoughened(float r, vec4 layers) {
+    \\float opbrRoughened(float r) {
     \\    float rr = r * r;
-    \\    float cc = opbrCoatRough(layers) * opbrCoatRough(layers);
+    \\    float cc = atCoatGloss.x * atCoatGloss.x;
     \\    float through = sqrt(sqrt(min(1.0, rr * rr + 2.0 * cc * cc)));
-    \\    return mix(r, through, opbrCoat(layers));
+    \\    return mix(r, through, atCoat.w);
     \\}
     \\
     \\// The two widths of a lobe of roughness `r`: what stays `alpha` squared on
@@ -371,14 +521,12 @@ const gloss_part =
     \\    return vec2(long_way, (1.0 - anisotropy) * long_way);
     \\}
     \\
-    \\// GGX of those widths, along the mesh's tangents turned as it says.
-    \\float opbrGgx(vec3 n, vec3 h, vec2 alphas, vec4 tangent) {
+    \\// GGX of those widths, drawn out along `way`.
+    \\float opbrGgx(vec3 n, vec3 h, vec2 alphas, vec4 way) {
     \\    float n_h = max(dot(n, h), 0.0);
-    \\    if (alphas.x - alphas.y > 0.00001 && dot(tangent.xyz, tangent.xyz) > 0.001) {
-    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
-    \\        vec3 b = cross(n, t) * tangent.w;
-    \\        vec3 along = t * cos(OPBR_BASE.z) + b * sin(OPBR_BASE.z);
-    \\        vec3 across = b * cos(OPBR_BASE.z) - t * sin(OPBR_BASE.z);
+    \\    if (alphas.x - alphas.y > 0.00001 && dot(way.xyz, way.xyz) > 0.001) {
+    \\        vec3 along = normalize(way.xyz - n * dot(n, way.xyz));
+    \\        vec3 across = cross(n, along) * way.w;
     \\        float t_h = dot(along, h) / alphas.x;
     \\        float b_h = dot(across, h) / alphas.y;
     \\        float q = t_h * t_h + b_h * b_h + n_h * n_h;
@@ -401,14 +549,14 @@ const gloss_part =
     \\// The metal's Fresnel: F82-tint (Kutz 2021), tinted at its edge by
     \\// `specular_color`, times `specular_weight`.
     \\vec3 opbrMetal(vec3 color, float mu) {
-    \\    vec3 tint = OPBR_SPECULAR.rgb;
+    \\    vec3 tint = atSpecular.rgb;
     \\    float mu_bar = 1.0 / 7.0;
     \\    vec3 at_bar = color + (vec3(1.0) - color) * opbrPow5(1.0 - mu_bar);
     \\    vec3 schlick = color + (vec3(1.0) - color) * opbrPow5(1.0 - mu);
     \\    float over = 1.0 - mu;
     \\    float bar_over = 1.0 - mu_bar;
     \\    vec3 f82 = schlick - (at_bar - tint * at_bar) * (mu * over * over * over * over * over * over / (mu_bar * bar_over * bar_over * bar_over * bar_over * bar_over * bar_over));
-    \\    return max(f82, vec3(0.0)) * OPBR_SPECULAR.w;
+    \\    return max(f82, vec3(0.0)) * atSpecular.w;
     \\}
     \\
     \\// What the whole lobe of the metal gives back seen `n_v` from straight on: its
@@ -430,11 +578,11 @@ const gloss_part =
     \\    return vec3(3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z, -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z, 0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
     \\}
     \\
-    \\// What the surface mirrors at `mu`, with a film of `OPBR_FUZZ_FILM` over what
+    \\// What the surface mirrors at `mu`, with a film of `atFuzzFilm` over what
     \\// mirrors `f0` face on: Belcour and Barla's two-beam sum, over the colours.
     \\vec3 opbrFilm(float mu, vec3 f0) {
-    \\    float thick = OPBR_FUZZ_FILM.z;
-    \\    float film = mix(1.0, OPBR_FUZZ_FILM.w, smoothstep(0.0, 30.0, thick));
+    \\    float thick = atFuzzFilm.z;
+    \\    float film = mix(1.0, atFuzzFilm.w, smoothstep(0.0, 30.0, thick));
     \\    float sin2 = (1.0 - mu * mu) / (film * film);
     \\    if (sin2 >= 1.0) {
     \\        return vec3(1.0);
@@ -507,7 +655,7 @@ const gloss_part =
     \\// What the dielectric base scatters: its colour, as much subsurface as it
     \\// has, a subsurface read as diffuse off the surface.
     \\vec3 opbrScatterColor(vec3 albedo) {
-    \\    return mix(albedo, OPBR_SUB.rgb, OPBR_SUB.w);
+    \\    return mix(albedo, atSub.rgb, atSub.w);
     \\}
     \\
     \\// Light scattered under the surface comes out further round it than it fell:
@@ -517,8 +665,8 @@ const gloss_part =
     \\vec3 opbrSubsurface(float facing, float curve) {
     \\    float theta = acos(clamp(facing, -1.0, 1.0));
     \\    float radius = 1.0 / max(curve, 0.01);
-    \\    float forward = max(1.0 - OPBR_SUB_RADIUS.w, 0.05);
-    \\    vec3 shape = forward / max(OPBR_SUB_RADIUS.rgb, vec3(0.1));
+    \\    float forward = max(1.0 - atSubRadius.w, 0.05);
+    \\    vec3 shape = forward / max(atSubRadius.rgb, vec3(0.1));
     \\    vec3 sum_lit = vec3(0.0);
     \\    vec3 sum_all = vec3(0.0);
     \\    for (int i = 0; i < 16; i = i + 1) {
@@ -529,7 +677,7 @@ const gloss_part =
     \\        sum_all = sum_all + held;
     \\    }
     \\    vec3 lit = sum_lit / max(sum_all, vec3(0.0001));
-    \\    if (OPBR_BASE.w > 0.5) {
+    \\    if (atBase.w > 0.5) {
     \\        lit = lit * 0.5 + vec3(0.5 * max(-facing, 0.0));
     \\    }
     \\    return lit;
@@ -571,85 +719,89 @@ const gloss_part =
     \\// What the coat does to what is under it, seen at `n_v`, lit at `n_l`: as its
     \\// coverage says, what it lets through at those slants, what it mirrors away,
     \\// and what bounces inside it (the specification's `coat_darkening`).
-    \\vec3 opbrUnderCoat(vec3 albedo, float metallic, float n_v, float n_l, vec4 layers) {
-    \\    float weight = opbrCoat(layers);
+    \\vec3 opbrUnderCoat(vec3 albedo, float metallic, float n_v, float n_l) {
+    \\    float weight = atCoat.w;
     \\    if (weight <= 0.0) {
     \\        return vec3(1.0);
     \\    }
-    \\    float ior = OPBR_COAT_GLOSS.w;
+    \\    float ior = atCoatGloss.w;
     \\    float in_v = sqrt(max(1.0 - (1.0 - n_v * n_v) / (ior * ior), 0.01));
     \\    float in_l = sqrt(max(1.0 - (1.0 - n_l * n_l) / (ior * ior), 0.01));
-    \\    vec3 through = pow(max(OPBR_COAT.rgb, vec3(0.0001)), vec3(0.5 * (1.0 / in_v + 1.0 / in_l)));
-    \\    float rough = opbrCoatRough(layers);
-    \\    vec2 alphas = opbrAlphas(rough, OPBR_COAT_GLOSS.y);
+    \\    vec3 through = pow(max(atCoat.rgb, vec3(0.0001)), vec3(0.5 * (1.0 / in_v + 1.0 / in_l)));
+    \\    float rough = atCoatGloss.x;
+    \\    vec2 alphas = opbrAlphas(rough, atCoatGloss.y);
     \\    float mean = sqrt(alphas.x * alphas.y);
     \\    vec2 ab = opbrLobeAlbedo(n_v, mean);
     \\    float at_view = opbrFresnel(n_v, ior);
-    \\    float mirrored = (OPBR_COAT_GLOSS.z * ab.x + ab.y) * opbrKept(ab, vec3(at_view)).x;
-    \\    float k = mix(at_view, OPBR_COAT_DARK.y, OPBR_COAT_DARK.z);
-    \\    vec3 e = mix(opbrScatterColor(albedo), albedo * OPBR_SPECULAR.w, metallic);
+    \\    float mirrored = (atCoatGloss.z * ab.x + ab.y) * opbrKept(ab, vec3(at_view)).x;
+    \\    float k = mix(at_view, atCoatDark.y, atCoatDark.z);
+    \\    vec3 e = mix(opbrScatterColor(albedo), albedo * atSpecular.w, metallic);
     \\    vec3 dark = vec3(1.0 - k) / max(vec3(1.0) - e * k, vec3(0.0001));
-    \\    dark = mix(vec3(1.0), dark, weight * OPBR_COAT_DARK.x);
+    \\    dark = mix(vec3(1.0), dark, weight * atCoatDark.x);
     \\    return mix(vec3(1.0), through, weight) * (1.0 - weight * clamp(mirrored, 0.0, 1.0)) * dark;
     \\}
     \\
     \\// `shine` with what its light is: `l` the way it comes for what scatters and
     \\// `shines` for what mirrors, a wide lamp's nearest point to the mirrored ray;
     \\// `gloss` a lamp's `specular`; and `wide` more spread, as a wide lamp's has.
-    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve, vec4 layers) {
+    \\vec3 shineGlossed(vec3 n, vec3 v, vec3 l, vec3 shines, vec3 albedo, float metallic, float roughness, float gloss, float wide, vec4 tangent, float curve) {
     \\    float facing = dot(n, l);
     \\    float n_l = max(facing, 0.0);
     \\    float signed_gloss = dot(n, shines);
-    \\    if (n_l <= 0.0 && signed_gloss <= 0.0 && OPBR_SUB.w <= 0.0) {
+    \\    vec3 coat_n = atCoatNormal;
+    \\    float coat_signed = dot(coat_n, shines);
+    \\    if (n_l <= 0.0 && signed_gloss <= 0.0 && atSub.w <= 0.0 && (atCoat.w <= 0.0 || coat_signed <= 0.0)) {
     \\        return vec3(0.0);
     \\    }
     \\    float g_l = max(signed_gloss, 0.0001);
     \\    vec3 h = normalize(v + shines);
     \\    float n_v = max(dot(n, v), 0.0001);
     \\    float h_v = clamp(dot(h, v), 0.0, 1.0);
-    \\    float rough = opbrRoughened(roughness, layers);
-    \\    vec2 alphas = min(opbrAlphas(rough, OPBR_BASE.y) + vec2(wide), vec2(1.0));
+    \\    float rough = opbrRoughened(roughness);
+    \\    vec2 alphas = min(opbrAlphas(rough, atBase.y) + vec2(wide), vec2(1.0));
     \\    float mean = sqrt(alphas.x * alphas.y);
-    \\    float shape = signed_gloss > 0.0 ? opbrGgx(n, h, alphas, tangent) * opbrVisible(n_v, g_l, mean) * (PI * gloss * g_l) : 0.0;
-    \\    float f0 = FACING.z;
-    \\    float eta = OPBR_COAT_DARK.w;
+    \\    float shape = signed_gloss > 0.0 ? opbrGgx(n, h, alphas, atAlong) * opbrVisible(n_v, g_l, mean) * (PI * gloss * g_l) : 0.0;
+    \\    float f0 = atBase.z;
+    \\    float eta = atCoatDark.w;
     \\    vec3 dielectric = vec3(opbrFresnel(h_v, eta));
     \\    vec3 metal = opbrMetal(albedo, h_v);
     \\    vec2 ab = opbrLobeAlbedo(n_v, mean);
     \\    vec3 whole = vec3(opbrDielectricWhole(f0, ab));
-    \\    if (OPBR_FUZZ_FILM.y > 0.0) {
-    \\        float film = OPBR_FUZZ_FILM.y;
+    \\    if (atFuzzFilm.y > 0.0) {
+    \\        float film = atFuzzFilm.y;
     \\        dielectric = mix(dielectric, opbrFilm(h_v, vec3(f0)), film);
-    \\        metal = mix(metal, opbrFilm(h_v, albedo) * OPBR_SPECULAR.w, film);
+    \\        metal = mix(metal, opbrFilm(h_v, albedo) * atSpecular.w, film);
     \\        whole = mix(whole, opbrFilmWhole(n_v, vec3(f0), ab, mean), film);
     \\    }
     \\    vec3 kept_dielectric = opbrKept(ab, dielectric);
     \\    float not_mirrored = max(1.0 - dot(whole * kept_dielectric, vec3(1.0 / 3.0)), 0.0);
-    \\    vec3 scattered = opbrDiffuse(albedo, n_v, n_l, dot(l, v), OPBR_BASE.x) * n_l;
-    \\    if (OPBR_SUB.w > 0.0) {
-    \\        scattered = mix(scattered, OPBR_SUB.rgb * opbrSubsurface(facing, curve), OPBR_SUB.w);
+    \\    vec3 scattered = opbrDiffuse(albedo, n_v, n_l, dot(l, v), atBase.x) * n_l;
+    \\    if (atSub.w > 0.0) {
+    \\        scattered = mix(scattered, atSub.rgb * opbrSubsurface(facing, curve), atSub.w);
     \\    }
-    \\    scattered = scattered * (not_mirrored * (1.0 - opbrTransmit(layers)));
-    \\    vec3 under = mix(OPBR_SPECULAR.rgb * dielectric * kept_dielectric * shape + scattered, metal * opbrKept(ab, metal) * shape, metallic);
-    \\    vec3 out_light = under * opbrUnderCoat(albedo, metallic, n_v, n_l, layers);
-    \\    float coat_weight = opbrCoat(layers);
-    \\    if (coat_weight > 0.0 && signed_gloss > 0.0) {
-    \\        vec2 coat_alphas = min(opbrAlphas(opbrCoatRough(layers), OPBR_COAT_GLOSS.y) + vec2(wide), vec2(1.0));
+    \\    scattered = scattered * (not_mirrored * (1.0 - atTransmit.w));
+    \\    vec3 under = mix(atSpecular.rgb * dielectric * kept_dielectric * shape + scattered, metal * opbrKept(ab, metal) * shape, metallic);
+    \\    float coat_v = max(dot(coat_n, v), 0.0001);
+    \\    vec3 out_light = under * opbrUnderCoat(albedo, metallic, coat_v, max(dot(coat_n, l), 0.0));
+    \\    float coat_weight = atCoat.w;
+    \\    if (coat_weight > 0.0 && coat_signed > 0.0) {
+    \\        float coat_g_l = max(coat_signed, 0.0001);
+    \\        vec2 coat_alphas = min(opbrAlphas(atCoatGloss.x, atCoatGloss.y) + vec2(wide), vec2(1.0));
     \\        float coat_mean = sqrt(coat_alphas.x * coat_alphas.y);
-    \\        float coat_f = opbrFresnel(h_v, OPBR_COAT_GLOSS.w);
-    \\        vec3 coat_kept = opbrKept(opbrLobeAlbedo(n_v, coat_mean), vec3(coat_f));
-    \\        out_light = out_light + coat_kept * (coat_weight * coat_f * opbrGgx(n, h, coat_alphas, tangent) * opbrVisible(n_v, g_l, coat_mean) * (PI * gloss * g_l));
+    \\        float coat_f = opbrFresnel(h_v, atCoatGloss.w);
+    \\        vec3 coat_kept = opbrKept(opbrLobeAlbedo(coat_v, coat_mean), vec3(coat_f));
+    \\        out_light = out_light + coat_kept * (coat_weight * coat_f * opbrGgx(coat_n, h, coat_alphas, atCoatAlong) * opbrVisible(coat_v, coat_g_l, coat_mean) * (PI * gloss * coat_g_l));
     \\    }
-    \\    float fuzz_weight = opbrFuzzWeight(layers);
+    \\    float fuzz_weight = atFuzz.w;
     \\    if (fuzz_weight > 0.0) {
-    \\        float fuzz_albedo = clamp(opbrFuzzAlbedo(n_v, OPBR_FUZZ_FILM.x), 0.0, 1.0);
-    \\        out_light = out_light * (1.0 - fuzz_weight * fuzz_albedo) + OPBR_FUZZ.rgb * (fuzz_weight * fuzz_albedo * opbrFuzzLobe(n, v, l, n_v, OPBR_FUZZ_FILM.x) * PI);
+    \\        float fuzz_albedo = clamp(opbrFuzzAlbedo(n_v, atFuzzFilm.x), 0.0, 1.0);
+    \\        out_light = out_light * (1.0 - fuzz_weight * fuzz_albedo) + atFuzz.rgb * (fuzz_weight * fuzz_albedo * opbrFuzzLobe(n, v, l, n_v, atFuzzFilm.x) * PI);
     \\    }
     \\    return out_light;
     \\}
     \\
-    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
-    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve, layers);
+    \\vec3 shine(vec3 n, vec3 v, vec3 l, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\    return shineGlossed(n, v, l, l, albedo, metallic, roughness, 1.0, 0.0, tangent, curve);
     \\}
     \\
     \\
@@ -670,7 +822,7 @@ const rect_lamp_part =
     \\// A rectangle's light on a surface: each lobe sees it through its own table,
     \\// the diffuse as a Lambertian does, scaled by what its roughness leaves of it
     \\// seen from here, the fuzz through its own transform.
-    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
+    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
     \\    vec4 place = LIGHT_PLACES[at];
     \\    vec3 aim = LIGHT_AIMS[at].xyz;
     \\    vec4 sized = LIGHT_AIR[at];
@@ -688,11 +840,11 @@ const rect_lamp_part =
     \\    vec3 x = flat_length > 0.0001 ? flat_v / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     \\    vec3 y = cross(n, x);
     \\    float gloss = LIGHT_CONES[at].z;
-    \\    float rough = opbrRoughened(roughness, layers);
-    \\    vec2 alphas = opbrAlphas(rough, OPBR_BASE.y);
+    \\    float rough = opbrRoughened(roughness);
+    \\    vec2 alphas = opbrAlphas(rough, atBase.y);
     \\    float mean = sqrt(alphas.x * alphas.y);
     \\    vec2 ab = opbrLobeAlbedo(n_v, mean);
-    \\    float f0 = FACING.z;
+    \\    float f0 = atBase.z;
     \\    vec3 off = p - place.xyz;
     \\    vec2 nearest = clamp(vec2(dot(off, right) / sized.y, dot(off, up) / sized.z), vec2(-1.0), vec2(1.0));
     \\    float seen = 0.0;
@@ -707,21 +859,21 @@ const rect_lamp_part =
     \\    }
     \\    vec3 whole = vec3(opbrDielectricWhole(f0, ab));
     \\    vec3 metal = opbrMetalWhole(albedo, n_v, ab);
-    \\    float at_view = opbrFresnel(n_v, OPBR_COAT_DARK.w);
-    \\    if (OPBR_FUZZ_FILM.y > 0.0) {
-    \\        whole = mix(whole, opbrFilmWhole(n_v, vec3(f0), ab, mean), OPBR_FUZZ_FILM.y);
-    \\        metal = mix(metal, opbrFilmWhole(n_v, albedo, ab, mean) * OPBR_SPECULAR.w, OPBR_FUZZ_FILM.y);
+    \\    float at_view = opbrFresnel(n_v, atCoatDark.w);
+    \\    if (atFuzzFilm.y > 0.0) {
+    \\        whole = mix(whole, opbrFilmWhole(n_v, vec3(f0), ab, mean), atFuzzFilm.y);
+    \\        metal = mix(metal, opbrFilmWhole(n_v, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
     \\    }
     \\    vec3 dielectric = whole * opbrKept(ab, vec3(at_view));
     \\    metal = metal * opbrKept(ab, opbrMetal(albedo, n_v));
     \\    float not_mirrored = max(1.0 - dot(dielectric, vec3(1.0 / 3.0)), 0.0);
-    \\    vec3 diffuse_light = opbrDiffuseWhole(albedo, n_v, OPBR_BASE.x) * seen;
-    \\    if (OPBR_SUB.w > 0.0) {
+    \\    vec3 diffuse_light = opbrDiffuseWhole(albedo, n_v, atBase.x) * seen;
+    \\    if (atSub.w > 0.0) {
     \\        vec3 way_to = rectFlow(to, across, along);
     \\        float strength = length(way_to);
-    \\        diffuse_light = mix(diffuse_light, OPBR_SUB.rgb * opbrSubsurface(dot(n, way_to) / max(strength, 0.000001), curve) * strength, OPBR_SUB.w);
+    \\        diffuse_light = mix(diffuse_light, atSub.rgb * opbrSubsurface(dot(n, way_to) / max(strength, 0.000001), curve) * strength, atSub.w);
     \\    }
-    \\    vec3 scattered = diffuse_light * rectPicture(at, nearest, 3.0) * (not_mirrored * (1.0 - opbrTransmit(layers)));
+    \\    vec3 scattered = diffuse_light * rectPicture(at, nearest, 3.0) * (not_mirrored * (1.0 - atTransmit.w));
     \\    vec3 mirrored_ray = reflect(-v, n);
     \\    float toward = dot(mirrored_ray, aim);
     \\    float along_ray = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
@@ -732,13 +884,9 @@ const rect_lamp_part =
     \\    vec3 lobe_x = x * m.x + n * m.y;
     \\    vec3 lobe_y = y * m.z;
     \\    vec3 lobe_z = x * m.w + n;
-    \\    vec3 grain = vec3(0.0);
-    \\    bool grained = dot(tangent.xyz, tangent.xyz) > 0.001;
-    \\    if (grained) {
-    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
-    \\        grain = t * cos(OPBR_BASE.z) + cross(n, t) * (tangent.w * sin(OPBR_BASE.z));
-    \\    }
-    \\    if (OPBR_BASE.y > 0.0 && grained) {
+    \\    bool grained = dot(atAlong.xyz, atAlong.xyz) > 0.001;
+    \\    vec3 grain = grained ? normalize(atAlong.xyz - n * dot(n, atAlong.xyz)) : vec3(0.0);
+    \\    if (atBase.y > 0.0 && grained) {
     \\        vec2 g = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
     \\        float a_mean = max(rough, 0.045) * max(rough, 0.045);
     \\        vec2 by = vec2(a_mean, a_mean) / max(alphas, vec2(0.0001)) - vec2(1.0);
@@ -748,39 +896,46 @@ const rect_lamp_part =
     \\    }
     \\    float mirror_seen = rectSeen(c0, c1, c2, c3, lobe_x, lobe_y, lobe_z);
     \\    vec3 shone = picture * (gloss * mirror_seen);
-    \\    vec3 under = mix(OPBR_SPECULAR.rgb * dielectric * shone + scattered, metal * shone, metallic);
+    \\    vec3 under = mix(atSpecular.rgb * dielectric * shone + scattered, metal * shone, metallic);
     \\    // Lit from as far round as its flow says, for how the coat bends it.
     \\    vec3 flow = rectFlow(to, across, along);
-    \\    float n_l = clamp(dot(n, flow) / max(length(flow), 0.000001), 0.0, 1.0);
-    \\    vec3 out_light = under * opbrUnderCoat(albedo, metallic, n_v, n_l, layers);
-    \\    float coat_weight = opbrCoat(layers);
+    \\    vec3 coat_n = atCoatNormal;
+    \\    float coat_v = clamp(dot(coat_n, v), 0.0001, 1.0);
+    \\    float coat_l = clamp(dot(coat_n, flow) / max(length(flow), 0.000001), 0.0, 1.0);
+    \\    vec3 out_light = under * opbrUnderCoat(albedo, metallic, coat_v, coat_l);
+    \\    float coat_weight = atCoat.w;
     \\    if (coat_weight > 0.0) {
-    \\        float coat_rough = opbrCoatRough(layers);
-    \\        vec2 coat_alphas = opbrAlphas(coat_rough, OPBR_COAT_GLOSS.y);
+    \\        float coat_rough = atCoatGloss.x;
+    \\        vec2 coat_alphas = opbrAlphas(coat_rough, atCoatGloss.y);
     \\        float coat_mean = sqrt(coat_alphas.x * coat_alphas.y);
-    \\        vec2 coat_ab = opbrLobeAlbedo(n_v, coat_mean);
-    \\        float coat_whole = (OPBR_COAT_GLOSS.z * coat_ab.x + coat_ab.y) * opbrKept(coat_ab, vec3(opbrFresnel(n_v, OPBR_COAT_GLOSS.w))).x;
-    \\        vec4 coat = rectLobe(coat_rough, n_v);
-    \\        vec3 coat_x = x * coat.x + n * coat.y;
-    \\        vec3 coat_y = y * coat.z;
-    \\        if (OPBR_COAT_GLOSS.y > 0.0 && grained) {
-    \\            vec2 g = normalize(vec2(dot(coat_x, grain), dot(coat_y, grain)));
+    \\        vec2 coat_ab = opbrLobeAlbedo(coat_v, coat_mean);
+    \\        float coat_whole = (atCoatGloss.z * coat_ab.x + coat_ab.y) * opbrKept(coat_ab, vec3(opbrFresnel(coat_v, atCoatGloss.w))).x;
+    \\        vec3 coat_flat = v - coat_n * dot(coat_n, v);
+    \\        float coat_flat_length = length(coat_flat);
+    \\        vec3 coat_side = coat_flat_length > 0.0001 ? coat_flat / coat_flat_length : normalize(cross(coat_n, abs(coat_n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    \\        vec3 coat_other = cross(coat_n, coat_side);
+    \\        vec4 coat = rectLobe(coat_rough, coat_v);
+    \\        vec3 coat_x = coat_side * coat.x + coat_n * coat.y;
+    \\        vec3 coat_y = coat_other * coat.z;
+    \\        if (atCoatGloss.y > 0.0 && dot(atCoatAlong.xyz, atCoatAlong.xyz) > 0.001) {
+    \\            vec3 coat_grain = normalize(atCoatAlong.xyz - coat_n * dot(coat_n, atCoatAlong.xyz));
+    \\            vec2 g = normalize(vec2(dot(coat_x, coat_grain), dot(coat_y, coat_grain)));
     \\            float a_mean = max(coat_rough, 0.045) * max(coat_rough, 0.045);
     \\            vec2 by = vec2(a_mean, a_mean) / max(coat_alphas, vec2(0.0001)) - vec2(1.0);
     \\            vec3 drawn_x = opbrDrawnX(coat_x, coat_y, g, by);
     \\            coat_y = opbrDrawnY(coat_x, coat_y, g, by);
     \\            coat_x = drawn_x;
     \\        }
-    \\        out_light = out_light + picture * (coat_weight * coat_whole * gloss * rectSeen(c0, c1, c2, c3, coat_x, coat_y, x * coat.w + n));
+    \\        out_light = out_light + picture * (coat_weight * coat_whole * gloss * rectSeen(c0, c1, c2, c3, coat_x, coat_y, coat_side * coat.w + coat_n));
     \\    }
-    \\    float fuzz_weight = opbrFuzzWeight(layers);
+    \\    float fuzz_weight = atFuzz.w;
     \\    if (fuzz_weight > 0.0) {
-    \\        float fuzz_rough = OPBR_FUZZ_FILM.x;
+    \\        float fuzz_rough = atFuzzFilm.x;
     \\        float fuzz_albedo = clamp(opbrFuzzAlbedo(n_v, fuzz_rough), 0.0, 1.0);
     \\        float a_inv = opbrFuzzA(n_v, fuzz_rough);
     \\        float b_inv = opbrFuzzB(n_v, fuzz_rough);
     \\        float fuzz_seen = rectSeen(c0, c1, c2, c3, x * a_inv + n * b_inv, y * a_inv, n);
-    \\        out_light = out_light * (1.0 - fuzz_weight * fuzz_albedo) + OPBR_FUZZ.rgb * rectPicture(at, nearest, 3.0) * (fuzz_weight * fuzz_albedo * fuzz_seen);
+    \\        out_light = out_light * (1.0 - fuzz_weight * fuzz_albedo) + atFuzz.rgb * rectPicture(at, nearest, 3.0) * (fuzz_weight * fuzz_albedo * fuzz_seen);
     \\    }
     \\    return LIGHT_COLORS[at].rgb * out_light * rectFade(d, place.w);
     \\}
@@ -788,9 +943,9 @@ const rect_lamp_part =
 ;
 
 const around_part =
-    \\float opbrAroundFuzz(float n_v, vec4 layers) {
-    \\    float weight = opbrFuzzWeight(layers);
-    \\    return weight > 0.0 ? weight * clamp(opbrFuzzAlbedo(n_v, OPBR_FUZZ_FILM.x), 0.0, 1.0) : 0.0;
+    \\float opbrAroundFuzz(float n_v) {
+    \\    float weight = atFuzz.w;
+    \\    return weight > 0.0 ? weight * clamp(opbrFuzzAlbedo(n_v, atFuzzFilm.x), 0.0, 1.0) : 0.0;
     \\}
     \\
     \\// What is behind it, at `p`, read along a ray bent by `ior` going `depth` on.
@@ -809,9 +964,9 @@ const around_part =
     \\// sheet, split by its Abbe number, blurred as much as it is rough, coloured by
     \\// the way through it, and what scatters in the medium added.
     \\vec3 opbrTransmitted(vec3 p, vec3 n, vec3 v, float roughness, vec3 around) {
-    \\    float thin = OPBR_BASE.w;
+    \\    float thin = atBase.w;
     \\    float depth = thin > 0.5 ? 0.0 : (OPBR_TRANSMIT_MEDIUM.x > 0.0 ? OPBR_TRANSMIT_MEDIUM.x : 0.25);
-    \\    float ior = OPBR_COAT_DARK.w;
+    \\    float ior = atCoatDark.w;
     \\    float level = 7.0 * sqrt(max(roughness, 0.0));
     \\    vec3 seen = vec3(0.0);
     \\    if (OPBR_TRANSMIT_MEDIUM.y > 0.0 && thin < 0.5) {
@@ -822,7 +977,7 @@ const around_part =
     \\    } else {
     \\        seen = opbrSeenBehind(p, n, v, thin > 0.5 ? 1.0 : ior, depth, level);
     \\    }
-    \\    vec3 tint = OPBR_TRANSMIT.rgb;
+    \\    vec3 tint = atTransmit.rgb;
     \\    if (OPBR_TRANSMIT_MEDIUM.x > 0.0 && thin < 0.5) {
     \\        // Beer's law, along the slant of the ray through the depth it says.
     \\        float c = max(dot(n, v), 0.05);
@@ -835,21 +990,21 @@ const around_part =
     \\// What a surface mirrors: the reflection probes' light round it where they
     \\// hold it, and the light from everywhere, `around`, where they do not. What it
     \\// lets through comes with it, being no colour of its own.
-    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, vec4 layers, float m, vec3 albedo) {
+    \\vec3 mirroredOf(vec3 p, vec3 ng, vec3 n, vec3 v, float roughness, vec3 f0, vec3 around, float curve, float m, vec3 albedo) {
     \\    float nv = max(dot(n, v), 0.0001);
-    \\    float rough = opbrRoughened(roughness, layers);
-    \\    vec2 alphas = opbrAlphas(rough, OPBR_BASE.y);
+    \\    float rough = opbrRoughened(roughness);
+    \\    vec2 alphas = opbrAlphas(rough, atBase.y);
     \\    float mean = sqrt(alphas.x * alphas.y);
     \\    vec2 ab = opbrLobeAlbedo(nv, mean);
-    \\    float at_view = opbrFresnel(nv, OPBR_COAT_DARK.w);
-    \\    vec3 dielectric = vec3(opbrDielectricWhole(FACING.z, ab));
+    \\    float at_view = opbrFresnel(nv, atCoatDark.w);
+    \\    vec3 dielectric = vec3(opbrDielectricWhole(atBase.z, ab));
     \\    vec3 metal = opbrMetalWhole(albedo, nv, ab);
-    \\    if (OPBR_FUZZ_FILM.y > 0.0) {
-    \\        dielectric = mix(dielectric, opbrFilmWhole(nv, vec3(FACING.z), ab, mean), OPBR_FUZZ_FILM.y);
-    \\        metal = mix(metal, opbrFilmWhole(nv, albedo, ab, mean) * OPBR_SPECULAR.w, OPBR_FUZZ_FILM.y);
+    \\    if (atFuzzFilm.y > 0.0) {
+    \\        dielectric = mix(dielectric, opbrFilmWhole(nv, vec3(atBase.z), ab, mean), atFuzzFilm.y);
+    \\        metal = mix(metal, opbrFilmWhole(nv, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
     \\    }
     \\    vec3 whole_dielectric = dielectric * opbrKept(ab, vec3(at_view));
-    \\    vec3 mirror = mix(OPBR_SPECULAR.rgb * whole_dielectric, metal * opbrKept(ab, opbrMetal(albedo, nv)), m);
+    \\    vec3 mirror = mix(atSpecular.rgb * whole_dielectric, metal * opbrKept(ab, opbrMetal(albedo, nv)), m);
     \\    vec3 mirrored = mirror * around;
     \\    vec3 r = reflect(-v, n);
     \\    float horizon = clamp(1.0 + dot(r, ng), 0.0, 1.0);
@@ -861,43 +1016,48 @@ const around_part =
     \\    }
     \\    if (OPBR_TRANSMIT_SCATTER.w > 0.5) {
     \\        float not_mirrored = max(1.0 - dot(whole_dielectric, vec3(1.0 / 3.0)), 0.0);
-    \\        mirrored = mirrored + opbrTransmitted(p, n, v, rough, around) * (opbrTransmit(layers) * (1.0 - m) * not_mirrored);
+    \\        mirrored = mirrored + opbrTransmitted(p, n, v, rough, around) * (atTransmit.w * (1.0 - m) * not_mirrored);
     \\    }
-    \\    mirrored = mirrored * opbrUnderCoat(albedo, m, nv, nv, layers);
-    \\    float coat_weight = opbrCoat(layers);
+    \\    vec3 coat_n = atCoatNormal;
+    \\    float coat_v = max(dot(coat_n, v), 0.0001);
+    \\    mirrored = mirrored * opbrUnderCoat(albedo, m, coat_v, coat_v);
+    \\    float coat_weight = atCoat.w;
     \\    if (coat_weight > 0.0) {
-    \\        float coat_rough = opbrCoatRough(layers);
-    \\        vec2 coat_alphas = opbrAlphas(coat_rough, OPBR_COAT_GLOSS.y);
+    \\        float coat_rough = atCoatGloss.x;
+    \\        vec2 coat_alphas = opbrAlphas(coat_rough, atCoatGloss.y);
     \\        float coat_mean = sqrt(coat_alphas.x * coat_alphas.y);
-    \\        vec2 coat_ab = opbrLobeAlbedo(nv, coat_mean);
+    \\        vec2 coat_ab = opbrLobeAlbedo(coat_v, coat_mean);
     \\        vec3 coated = around;
+    \\        vec3 coat_r = reflect(-v, coat_n);
+    \\        float coat_horizon = clamp(1.0 + dot(coat_r, ng), 0.0, 1.0);
     \\        if (REFLECTION_INFO.x > 0.5) {
-    \\            vec4 seen = probesReflect(p, r, coat_rough, around);
+    \\            vec4 seen = probesReflect(p, coat_r, coat_rough, around);
     \\            coated = seen.rgb + around * (1.0 - seen.a);
     \\        }
-    \\        float coat_whole = (OPBR_COAT_GLOSS.z * coat_ab.x + coat_ab.y) * opbrKept(coat_ab, vec3(opbrFresnel(nv, OPBR_COAT_GLOSS.w))).x;
-    \\        mirrored = mirrored + coated * (coat_weight * coat_whole * horizon * horizon);
+    \\        float coat_whole = (atCoatGloss.z * coat_ab.x + coat_ab.y) * opbrKept(coat_ab, vec3(opbrFresnel(coat_v, atCoatGloss.w))).x;
+    \\        mirrored = mirrored + coated * (coat_weight * coat_whole * coat_horizon * coat_horizon);
     \\    }
-    \\    return mirrored * (1.0 - opbrAroundFuzz(nv, layers));
+    \\    return mirrored * (1.0 - opbrAroundFuzz(nv));
     \\}
     \\
     \\// What of the light from everywhere it scatters: what it does not mirror nor
     \\// let through, under its coat and fuzz, and what the fuzz throws back.
-    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo, float curve, vec4 layers) {
+    \\vec3 scattersOf(vec3 n, vec3 v, float roughness, vec3 f0, float m, vec3 albedo, float curve) {
     \\    float nv = max(dot(n, v), 0.0001);
-    \\    float rough = opbrRoughened(roughness, layers);
-    \\    vec2 alphas = opbrAlphas(rough, OPBR_BASE.y);
+    \\    float rough = opbrRoughened(roughness);
+    \\    vec2 alphas = opbrAlphas(rough, atBase.y);
     \\    float mean = sqrt(alphas.x * alphas.y);
     \\    vec2 ab = opbrLobeAlbedo(nv, mean);
-    \\    vec3 whole = vec3(opbrDielectricWhole(FACING.z, ab));
-    \\    if (OPBR_FUZZ_FILM.y > 0.0) {
-    \\        whole = mix(whole, opbrFilmWhole(nv, vec3(FACING.z), ab, mean), OPBR_FUZZ_FILM.y);
+    \\    vec3 whole = vec3(opbrDielectricWhole(atBase.z, ab));
+    \\    if (atFuzzFilm.y > 0.0) {
+    \\        whole = mix(whole, opbrFilmWhole(nv, vec3(atBase.z), ab, mean), atFuzzFilm.y);
     \\    }
-    \\    float not_mirrored = max(1.0 - dot(whole * opbrKept(ab, vec3(opbrFresnel(nv, OPBR_COAT_DARK.w))), vec3(1.0 / 3.0)), 0.0);
-    \\    vec3 base = mix(opbrDiffuseWhole(albedo, nv, OPBR_BASE.x), OPBR_SUB.rgb, OPBR_SUB.w) * ((1.0 - m) * (1.0 - opbrTransmit(layers)) * not_mirrored);
-    \\    vec3 under = base * opbrUnderCoat(albedo, m, nv, nv, layers);
-    \\    float fuzz = opbrAroundFuzz(nv, layers);
-    \\    return under * (1.0 - fuzz) + OPBR_FUZZ.rgb * fuzz;
+    \\    float not_mirrored = max(1.0 - dot(whole * opbrKept(ab, vec3(opbrFresnel(nv, atCoatDark.w))), vec3(1.0 / 3.0)), 0.0);
+    \\    vec3 base = mix(opbrDiffuseWhole(albedo, nv, atBase.x), atSub.rgb, atSub.w) * ((1.0 - m) * (1.0 - atTransmit.w) * not_mirrored);
+    \\    float coat_v = max(dot(atCoatNormal, v), 0.0001);
+    \\    vec3 under = base * opbrUnderCoat(albedo, m, coat_v, coat_v);
+    \\    float fuzz = opbrAroundFuzz(nv);
+    \\    return under * (1.0 - fuzz) + atFuzz.rgb * fuzz;
     \\}
     \\
 ;

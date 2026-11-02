@@ -88,7 +88,7 @@ pub const shadow_map_slot = 5;
 pub const shadow_depth_slot = 6;
 /// How many textures a 3D shader reads: the material's five, the shadow
 /// atlas twice, the lights' cookies, the lightmap, the sky's noise, the
-/// screen's occlusion, the lightmap's baked shadow of the sun, the
+/// screen's occlusion, what a material reads past its five pictures, the
 /// reflection probes' atlas, the probe volume's light and distances, and
 /// the fog in froxels (`froxel_fog.slot`).
 pub const texture_count = 16;
@@ -104,9 +104,9 @@ pub const sky_noise_slot = 9;
 /// How much of the light from everywhere reaches each pixel of the screen,
 /// worked out from the geometry pass: `render/post3d.zig`'s occlusion.
 pub const screen_ao_slot = 10;
-/// How much of the first sun's light reaches each texel of the lightmap,
-/// baked: `render/lightmaps.zig`.
-pub const lightmap_sun_slot = 11;
+/// What a material reads past its five pictures, as layers of one:
+/// `render/material_maps.zig`.
+pub const material_maps_slot = 11;
 /// What smooth surfaces reflect: the reflection probes' numbers are the
 /// block at this slot, their atlas the texture at this one. See
 /// `render/reflection_probes.zig`.
@@ -228,8 +228,10 @@ pub const Look = extern struct {
     /// How strong its clear coat is, and how rough; how far its gloss is
     /// drawn out along its grain, and how far that grain is turned.
     coat: [4]f32,
+    /// The log of the larger side of what it reads past its five pictures, in `x`.
+    material_maps_side: [4]f32 = @splat(0),
     /// A shading's own numbers: its `material_fields`.
-    more: [25][4]f32 = @splat(@splat(0)),
+    more: [24][4]f32 = @splat(@splat(0)),
 };
 
 /// Every lamp of a frame, as the `Lights` block says.
@@ -618,6 +620,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\    vec4 FEEL;
     \\    vec4 FACING;
     \\    vec4 COAT;
+    \\    vec4 MATERIAL_MAPS_SIDE;
     \\
 ++ parts.material_fields ++
     \\}
@@ -648,14 +651,15 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\texture2d SHADOW_DEPTH : 6;
     \\// The lights' cookies.
     \\texture2d COOKIE_ATLAS : 7;
-    \\// The light from everywhere, baked.
+    \\// The light from everywhere, baked; in its alpha how much of the first sun's
+    \\// light reaches each texel, where `GI_ENERGY.y` says so.
     \\texture2d LIGHTMAP : 8;
     \\// The sky's noise: where its clouds are.
     \\texture2d SKY_NOISE : 9;
     \\// How much of the light from everywhere reaches each pixel.
     \\texture2d SCREEN_AO : 10;
-    \\// How much of the first sun's light reaches the lightmap's texels, baked.
-    \\texture2d LIGHTMAP_SUN : 11;
+    \\// What the material reads past its five pictures, as layers of one.
+    \\texture2d_array MATERIAL_MAPS : 11;
     \\// The reflection probes round what is drawn: how many, one over their
     \\// atlas's width and height, and whether its rows are stored bottom
     \\// first, as drawn into on such a device; four `vec4`s each - the low
@@ -683,7 +687,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\
     \\const float PI = 3.14159265;
     \\
-++ color_part ++ parts.gloss ++ lamp_part ++ smooth_parts.noise ++
+++ color_part ++ parts.pixel ++ parts.gloss ++ lamp_part ++ smooth_parts.noise ++
     \\// How far from its light a depth seen in a shadow view is: `info` is the
     \\// view's near, far, texel and whether it is seen in perspective.
     \\float shadowDistance(vec4 info, float depth) {
@@ -949,8 +953,8 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
     \\// though it faced `n`.
-    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
-    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness, tangent, curve, layers) * SUN_COLORS[which].rgb;
+    \\vec3 sun(int which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
+    \\    vec3 light = shine(n, v, SUN_DIRECTIONS[which].xyz, albedo, metallic, roughness, tangent, curve) * SUN_COLORS[which].rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -1022,7 +1026,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\
 ++ "\n" ++ parts.rect_lamp ++ "\n" ++
     \\// One lamp's light on a surface at `p`: none for -1.
-    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve, vec4 layers) {
+    \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent, float curve) {
     \\    if (which < 0.0) {
     \\        return vec3(0.0);
     \\    }
@@ -1041,7 +1045,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\        if (through <= 0.0) {
     \\            return vec3(0.0);
     \\        }
-    \\        return rectLamp(at, p, to, d, n, v, albedo, metallic, roughness, tangent, curve, layers) * through;
+    \\        return rectLamp(at, p, to, d, n, v, albedo, metallic, roughness, tangent, curve) * through;
     \\    }
     \\    vec4 arriving = lampArriving(at, p);
     \\    if (arriving.r + arriving.g + arriving.b <= 0.0) {
@@ -1062,7 +1066,7 @@ fn engineHead(comptime parts: shading.Parts) []const u8 {
     \\        shines = to_shines / away;
     \\        wide = radius / (2.0 * away);
     \\    }
-    \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent, curve, layers) * arriving.rgb;
+    \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent, curve) * arriving.rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
     \\        return light;
     \\    }
@@ -1339,7 +1343,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\float bakedSun(vec4 gi_at) {
     \\    float baked_sun = 1.0;
     \\    if (GI_ENERGY.y > 0.5 && gi_at.w > 0.5 && gi_at.w < 1.5) {
-    \\        baked_sun = sample_level(LIGHTMAP_SUN, gi_at.xy, 0.0).r;
+    \\        baked_sun = sample_level(LIGHTMAP, gi_at.xy, 0.0).a;
     \\    }
     \\    if (GI_ENERGY.z > 0.5 && gi_at.w > 1.5) {
     \\        baked_sun = gi_at.x;
@@ -1369,13 +1373,13 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// and its shadow written out twelve times over takes d3dcompiler
     \\// seconds to compile.
     \\vec3 direct(vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float m, float roughness,
-    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1, vec4 tangent, float curve, vec4 layers) {
+    \\        float baked_sun, vec4 lamps_0, vec4 lamps_1, vec4 tangent, float curve) {
     \\    vec3 light = vec3(0.0);
     \\    [[dont_unroll]] for (int s = 0; s < 4; s += 1) {
-    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, tangent, curve, layers) * (s == 0 ? baked_sun : 1.0);
+    \\        light = light + sun(s, p, ng, n, v, albedo, m, roughness, tangent, curve) * (s == 0 ? baked_sun : 1.0);
     \\    }
     \\    [[dont_unroll]] for (int k = 0; k < 8; k += 1) {
-    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, tangent, curve, layers);
+    \\        light = light + lamp(lampAt(lamps_0, lamps_1, k), p, ng, n, v, albedo, m, roughness, tangent, curve);
     \\    }
     \\    return light;
     \\}
@@ -1398,20 +1402,20 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// A surface lit: by the suns, its lamps and the light from everywhere,
     \\// with what it gives off, in the fog and the fog volumes.
     \\vec3 lit(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
-    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve, vec4 layers) {
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve) {
     \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
-    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent, curve, layers);
+    \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent, curve);
     \\    // The screen's occlusion: all of it on the light from everywhere, and
     \\    // `AO_LIGHT` of it on the lights' own.
     \\    float occluded = screenAo(p);
     \\    light = light * mix(1.0, occluded, AO_LIGHT);
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
-    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers, m, albedo);
-    \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirrored) * (ao * occluded);
+    \\    vec3 mirrored = mirroredOf(p, ng, n, v, roughness, f0, around, curve, m, albedo);
+    \\    light = light + (scattersOf(n, v, roughness, f0, m, albedo, curve) * around + mirrored) * (ao * occluded);
     \\    return hazed(mix(light, albedo, FEEL.x) + emission, p);
     \\}
     \\
@@ -1419,7 +1423,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\// debug variant draws, as `DEBUG_VIEW` says - one of
     \\// `debug3d.View.inShader`'s, never nought.
     \\vec3 litDebug(vec3 albedo, float metallic, float roughness, vec3 emission, vec3 normal_map, float ao,
-    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve, vec4 layers) {
+    \\        vec3 p, vec3 normal, vec4 tangent, vec4 lamps_0, vec4 lamps_1, vec4 gi_at, float curve) {
     \\    vec3 v = normalize(mix(CAMERA_POSITION.xyz - p, -CAMERA_FORWARD.xyz, CAMERA_FORWARD.w));
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
@@ -1430,10 +1434,10 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    vec3 around = indirect(p, n, v, gi_at) * INDIRECT;
     \\    int shown = int(DEBUG_VIEW + 0.5);
     \\    if (shown == 1) {
-    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent, curve, layers) * mix(1.0, occluded, AO_LIGHT);
+    \\        return direct(p, ng, n, v, albedo, m, roughness, baked_sun, lamps_0, lamps_1, tangent, curve) * mix(1.0, occluded, AO_LIGHT);
     \\    }
     \\    if (shown == 2) {
-    \\        return (scattersOf(n, v, roughness, f0, m, albedo, curve, layers) * around + mirroredOf(p, ng, n, v, roughness, f0, around, curve, layers, m, albedo)) * (ao * occluded);
+    \\        return (scattersOf(n, v, roughness, f0, m, albedo, curve) * around + mirroredOf(p, ng, n, v, roughness, f0, around, curve, m, albedo)) * (ao * occluded);
     \\    }
     \\    if (shown == 3) {
     \\        float seen = 1.0;
@@ -1458,7 +1462,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\        return around;
     \\    }
     \\    // The light on it alone, as though it were white and not metal.
-    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1, tangent, curve, layers);
+    \\    vec3 on = direct(p, ng, n, v, vec3(1.0), 0.0, roughness, baked_sun, lamps_0, lamps_1, tangent, curve);
     \\    return on * mix(1.0, occluded, AO_LIGHT) + around * (ao * occluded);
     \\}
     \\
@@ -1633,31 +1637,35 @@ const prologue = " vec4 ALBEDO_TEXEL = sample_bias(ALBEDO_TEXTURE, vec2(UV.x, mi
 
 pub const prologue_len: u32 = prologue.len;
 
+/// What every stage's end starts with: what the shading works out for this pixel,
+/// and what its alpha leaves out.
+const pixel_cut = " vec4 PIXEL = pixelOf(UV, ddx(UV), ddy(UV), NOISE.z, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, ROUGHNESS, METALLIC); if (ALPHA * PIXEL.w < FEEL.z) { discard; }";
+
 /// What it ends with: the surface lit. One line, written before the
 /// stage's `}`.
-const epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
+const epilogue = pixel_cut ++
     " vec3 NORMAL_ACROSS = ddx(WORLD_NORMAL); vec3 NORMAL_DOWN = ddy(WORLD_NORMAL); vec3 PLACE_ACROSS = ddx(WORLD_POSITION); vec3 PLACE_DOWN = ddy(WORLD_POSITION);" ++
     " float CURVE = sqrt(max(dot(NORMAL_ACROSS, NORMAL_ACROSS) / max(dot(PLACE_ACROSS, PLACE_ACROSS), 0.0000001), dot(NORMAL_DOWN, NORMAL_DOWN) / max(dot(PLACE_DOWN, PLACE_DOWN), 0.0000001)));" ++
-    " target = vec4(lit(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE, vec4(sample_bias(OCCLUSION_TEXTURE, UV, NOISE.z).rgb, SURFACE_TEXEL.a)), mix(1.0, ALPHA, FACING.y)); ";
+        " target = vec4(lit(decals(ALBEDO * PIXEL.x, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC * PIXEL.z, ROUGHNESS * PIXEL.y, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE), mix(1.0, ALPHA * PIXEL.w, FACING.y)); ";
 
 pub const epilogue_len: u32 = epilogue.len;
 
 /// What the debug variant's ends with: the part of the light a debug view
 /// shows, in place of all of it.
-const debug_epilogue = " if (ALPHA < FEEL.z) { discard; }" ++
+const debug_epilogue = pixel_cut ++
     " vec3 NORMAL_ACROSS = ddx(WORLD_NORMAL); vec3 NORMAL_DOWN = ddy(WORLD_NORMAL); vec3 PLACE_ACROSS = ddx(WORLD_POSITION); vec3 PLACE_DOWN = ddy(WORLD_POSITION);" ++
     " float CURVE = sqrt(max(dot(NORMAL_ACROSS, NORMAL_ACROSS) / max(dot(PLACE_ACROSS, PLACE_ACROSS), 0.0000001), dot(NORMAL_DOWN, NORMAL_DOWN) / max(dot(PLACE_DOWN, PLACE_DOWN), 0.0000001)));" ++
-    " target = vec4(litDebug(decals(ALBEDO, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE, vec4(sample_bias(OCCLUSION_TEXTURE, UV, NOISE.z).rgb, SURFACE_TEXEL.a)), mix(1.0, ALPHA, FACING.y)); ";
+        " target = vec4(litDebug(decals(ALBEDO * PIXEL.x, WORLD_POSITION, WORLD_NORMAL, ddx(WORLD_POSITION), ddy(WORLD_POSITION)), METALLIC * PIXEL.z, ROUGHNESS * PIXEL.y, EMISSION, NORMAL_MAP, AO, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, LIGHT_LIST_0, LIGHT_LIST_1, GI_AT, CURVE), mix(1.0, ALPHA * PIXEL.w, FACING.y)); ";
 
 /// What a shadow caster's ends with: only what its alpha leaves out. It is
 /// compiled to give no colour at all.
-const caster_epilogue = " if (ALPHA < FEEL.z) { discard; } ";
+const caster_epilogue = pixel_cut;
 
 /// What the geometry pass's ends with: what its alpha leaves out, and of
 /// the rest which way it faces, how far and how smooth.
-const outline_epilogue = " if (ALPHA < FEEL.z) { discard; } target = vec4(hazed(outlineColor(), WORLD_POSITION), 1.0); ";
+const outline_epilogue = pixel_cut ++ " target = vec4(hazed(outlineColor(), WORLD_POSITION), 1.0); ";
 
-const geometry_epilogue = " if (ALPHA < FEEL.z) { discard; } target = geometryOf(WORLD_POSITION, WORLD_NORMAL, ROUGHNESS, METALLIC); ";
+const geometry_epilogue = pixel_cut ++ " target = geometryOf(WORLD_POSITION, WORLD_NORMAL, ROUGHNESS * PIXEL.y, METALLIC * PIXEL.z); ";
 
 /// What the motion pass's ends with: what its alpha leaves out, and of the
 /// rest how far it moved on the screen.
@@ -2453,7 +2461,7 @@ fn checkLayout(module: *const shader.Module) void {
     const look = module.block("Material").?;
     inline for (.{
         .{ "ALBEDO_COLOR", "albedo_color" }, .{ "EMISSION_COLOR", "emission_color" }, .{ "UV_PLACE", "uv_place" },
-        .{ "SURFACE", "surface" },           .{ "FEEL", "feel" },                     .{ "FACING", "facing" }, .{ "COAT", "coat" },
+        .{ "MATERIAL_MAPS_SIDE", "material_maps_side" }, .{ "SURFACE", "surface" },           .{ "FEEL", "feel" },                     .{ "FACING", "facing" }, .{ "COAT", "coat" },
     }) |pair| std.debug.assert(look.offsetOf(pair[0]).? == @offsetOf(Look, pair[1]));
     std.debug.assert(look.size <= @sizeOf(Look));
     const lights = module.block("Lights").?;

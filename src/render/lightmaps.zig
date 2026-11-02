@@ -542,7 +542,6 @@ pub const Lightmaps = struct {
         lightmap: Lightmap,
         texture: ?rhi.Texture = null,
         /// The sun's baked shadow on the device, where the lightmap has one.
-        sun_texture: ?rhi.Texture = null,
         /// Whether it has one, kept once the bytes are let go of.
         has_sun: bool = false,
         /// Counts up each time it is replaced, for what keeps something of it.
@@ -568,7 +567,6 @@ pub const Lightmaps = struct {
         gpa.free(entry.source);
         entry.lightmap.deinit(gpa);
         if (entry.texture) |texture| device.destroyTexture(texture);
-        if (entry.sun_texture) |texture| device.destroyTexture(texture);
     }
 
     /// Keep `lightmap`, which is the table's from here, under `name`: a
@@ -584,8 +582,6 @@ pub const Lightmaps = struct {
             held.lightmap.deinit(gpa);
             if (held.texture) |texture| device.destroyTexture(texture);
             held.texture = null;
-            if (held.sun_texture) |texture| device.destroyTexture(texture);
-            held.sun_texture = null;
             held.has_sun = false;
             held.lightmap = lightmap;
             held.on_disc = on_disc;
@@ -659,34 +655,23 @@ pub const Lightmaps = struct {
         return held.version;
     }
 
-    /// The sun's baked shadow on the device, made the first time it is asked
-    /// for; null where the lightmap holds none.
-    pub fn sunTextureOf(self: *Lightmaps, device: *rhi.Device, handle: LightmapHandle) rhi.Error!?rhi.Texture {
-        const held = self.table.get(toId(handle)) orelse return null;
-        if (held.sun_texture) |texture| return texture;
-        const lightmap = &held.lightmap;
-        if (lightmap.sun.len == 0 or lightmap.width == 0 or lightmap.height == 0) return null;
-        held.sun_texture = try device.createTexture(.{
-            .width = lightmap.width,
-            .height = lightmap.height,
-            .format = .r8_unorm,
-            .data = lightmap.sun,
-            .label = "lightmap, sun",
-        });
-        held.has_sun = true;
-        self.gpa.free(lightmap.sun);
-        lightmap.sun = &.{};
-        return held.sun_texture;
+    /// Whether its picture's alpha is the sun's baked shadow.
+    pub fn hasSun(self: *Lightmaps, handle: LightmapHandle) bool {
+        const held = self.table.get(toId(handle)) orelse return false;
+        return held.has_sun or held.lightmap.sun.len > 0;
     }
 
-    /// Its picture on the device, made the first time it is asked for.
+    /// Its picture on the device, made the first time it is asked for, the sun's
+    /// baked shadow in its alpha where it holds one: a surface has a slot for one
+    /// picture of it.
     pub fn textureOf(self: *Lightmaps, device: *rhi.Device, handle: LightmapHandle) rhi.Error!?rhi.Texture {
         const held = self.table.get(toId(handle)) orelse return null;
         if (held.texture) |texture| return texture;
         const lightmap = &held.lightmap;
         if (lightmap.width == 0 or lightmap.height == 0 or lightmap.pixels.len == 0) return null;
         const support = device.caps().formatSupport(.rg11b10_float);
-        if (support.sampled and support.filterable) {
+        const sun = lightmap.sun;
+        if (sun.len == 0 and support.sampled and support.filterable) {
             held.texture = try device.createTexture(.{
                 .width = lightmap.width,
                 .height = lightmap.height,
@@ -695,13 +680,14 @@ pub const Lightmaps = struct {
                 .label = "lightmap",
             });
         } else {
-            // A device that reads no small floats is given half floats,
-            // made for it and let go of.
+            // Half floats, made for it and let go of: for the alpha, or for a
+            // device that reads no small floats.
             const halves = self.gpa.alloc(u16, lightmap.pixels.len * 4) catch return error.OutOfMemory;
             defer self.gpa.free(halves);
             for (lightmap.pixels, 0..) |texel, t| {
                 const rgb = unpack(texel);
-                halves[t * 4 ..][0..4].* = .{ toHalf(rgb[0]), toHalf(rgb[1]), toHalf(rgb[2]), toHalf(1) };
+                const shadow: f32 = if (sun.len > 0) @as(f32, @floatFromInt(sun[t])) / 255 else 1;
+                halves[t * 4 ..][0..4].* = .{ toHalf(rgb[0]), toHalf(rgb[1]), toHalf(rgb[2]), toHalf(shadow) };
             }
             held.texture = try device.createTexture(.{
                 .width = lightmap.width,
@@ -715,6 +701,9 @@ pub const Lightmaps = struct {
         // what is kept.
         self.gpa.free(lightmap.pixels);
         lightmap.pixels = &.{};
+        held.has_sun = sun.len > 0;
+        self.gpa.free(sun);
+        lightmap.sun = &.{};
         return held.texture;
     }
 

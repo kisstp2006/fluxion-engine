@@ -21,8 +21,8 @@
         // the 3D one, the 2D one, the interface -
         // goes through this and through nothing else.
         .fluxion_rhi = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-rhi#7d3c85f66c96e324ce38a96588fe9a6221c50f85",
-            .hash = "fluxion_rhi-0.2.3--pvwD2xuEgDAdwhOwTWkYarlBb5Ct2MCY_5uUonmAtzi",
+            .url = "git+https://github.com/kisstp2006/fluxion-rhi#4ca27cdd03f8ef65f9683a36da1646db2ec7ef24",
+            .hash = "fluxion_rhi-0.2.3--pvwD1KcEgA1U8zRXaVTmgfJmV5q-dB_2Vp7nZkOWtex",
         },
 
         // Windows, input and the event loop. A library may not depend on
@@ -50,8 +50,8 @@
         // Without this the same shader would be in this repository twice, in
         // two languages, drifting apart.
         .fluxion_shader = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-shader#d9782cbdf823e506651f4f372adfcbed09000a7c",
-            .hash = "fluxion_shader-0.2.1-FqFMEsJGCAC8HUVr_swp9AWyte8XmG5_mulHtCss6eOB",
+            .url = "git+https://github.com/kisstp2006/fluxion-shader#bebd2bcd83eaf46f1d71e36cd141ae134b8a7b18",
+            .hash = "fluxion_shader-0.2.1-FqFMEqFmCAC19fS9QDmi32Ltvf5cdJxq_l4gHg2einHi",
         },
 
         // Projections and matrices, and the one type that knows OpenGL's

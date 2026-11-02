@@ -87,6 +87,7 @@ const World2D = @import("render_components.zig").World2D;
 const debug3d = @import("debug3d.zig");
 const reflection_probes = @import("reflection_probes.zig");
 const probe_volumes = @import("probe_volumes.zig");
+const material_maps = @import("material_maps.zig");
 const screenFlip = @import("material.zig").screenFlip;
 const shader3d = @import("shader3d.zig");
 const smoothing = @import("smoothing.zig");
@@ -412,6 +413,7 @@ const Item = struct {
     index_count: u32,
     /// Albedo, emission, metal and roughness, normal, occlusion.
     textures: [5]rhi.Texture,
+    maps: rhi.Texture,
     sampler: rhi.Sampler,
     /// Its material's numbers, among the frame's.
     look: u32,
@@ -455,13 +457,13 @@ const Item = struct {
         return .eq;
     }
 
-    fn keysOf(item: Item) [14]u64 {
+    fn keysOf(item: Item) [15]u64 {
         return .{
             @as(u64, item.way) | @as(u64, @intFromBool(item.outline)) << 8, @intFromPtr(item.compiled), item.textures[0].toInt(),
             item.textures[1].toInt(), item.textures[2].toInt(),                item.textures[3].toInt(),
             item.textures[4].toInt(), item.sampler.toInt(),                    item.gpu.vertices.toInt(),
             item.first_index,         @as(u64, item.look) << 32 | item.params, item.index_count,
-            item.skin,                item.index_buffer.toInt(),
+            item.skin,                item.index_buffer.toInt(),         item.maps.toInt(),
         };
     }
 
@@ -476,6 +478,8 @@ const Item = struct {
 const SurfaceLook = struct {
     compiled: *shader3d.Compiled,
     textures: [5]rhi.Texture,
+    /// What it reads past those: see `material_maps.zig`.
+    maps: rhi.Texture,
     sampler: rhi.Sampler,
     look: u32,
     way: u8,
@@ -757,8 +761,8 @@ pub const Renderer3D = struct {
     probes: rhi.Buffer,
     probe_data: shader3d.Probes = .{ .samples = @splat(@splat(0)), .energy = .{ 1, 0, 0, 0 } },
     lightmap: ?rhi.Texture = null,
+    lightmap_has_sun: bool = false,
     /// The first sun's baked shadow on the lightmap's texels, where it holds one.
-    lightmap_sun: ?rhi.Texture = null,
     /// Whether the first sun's shadow is the bake's this draw - its
     /// `bake` is `shadows`, and the lightmap holds its shadow: the still
     /// meshes take it from the lightmap, what moves from the probes, and
@@ -820,6 +824,7 @@ pub const Renderer3D = struct {
     /// What surfaces that let light through read: made the first time one is
     /// drawn.
     seen_behind: ?@import("seen_behind.zig").SeenBehind = null,
+    material_maps: ?material_maps.MaterialMaps = null,
     /// Each view's `Frame`, in one buffer the shadow pass binds a part of.
     shadow_frames: UniformBlocks = .{ .label = "3D shadow views" },
     frame_offsets: std.ArrayList(u32) = .empty,
@@ -1166,6 +1171,7 @@ pub const Renderer3D = struct {
         if (self.cookie_atlas) |atlas| device.destroyTexture(atlas);
         if (self.cookie_copy) |*copy| copy.deinit(device);
         if (self.seen_behind) |*held| held.deinit(gpa, device);
+        if (self.material_maps) |*held| held.deinit(gpa, device);
         self.gathered.deinit(gpa);
         self.items.deinit(gpa);
         self.staging.deinit(gpa);
@@ -1721,6 +1727,7 @@ pub const Renderer3D = struct {
     fn bindMaterial(self: *Renderer3D, bind: *Binder, first: Item) !void {
         try self.bindNumbers(bind, first);
         for (first.textures, 0..) |texture, slot| try bind.texture(@intCast(slot), texture, first.sampler);
+        try bind.texture(shader3d.material_maps_slot, first.maps, first.sampler);
     }
 
     /// Its look's numbers and its shader's.
@@ -1744,7 +1751,6 @@ pub const Renderer3D = struct {
         try bind.texture(shader3d.lightmap_slot, self.lightmap orelse self.white, self.lightmap_sampler);
         if (self.sky_draw) |*held| try bind.texture(shader3d.sky_noise_slot, held.noise, held.repeating);
         try bind.texture(shader3d.screen_ao_slot, self.screen_ao orelse self.white, self.lightmap_sampler);
-        try bind.texture(shader3d.lightmap_sun_slot, self.lightmap_sun orelse self.white, self.lightmap_sampler);
         if (self.reflections) |*held| {
             try bind.uniform(reflection_probes.slot, held.block);
             try bind.texture(reflection_probes.atlas_slot, held.atlasOr(self.white), held.sampler);
@@ -1998,7 +2004,7 @@ pub const Renderer3D = struct {
     fn findBaked(self: *Renderer3D, app: *App) !void {
         self.baked = null;
         self.lightmap = null;
-        self.lightmap_sun = null;
+        self.lightmap_has_sun = false;
         self.probe_data.energy = .{ 1, 0, 0, 0 };
         var it = try ecs.Query(.{LightmapGI}).over(&app.world);
         while (it.next()) |chunk| {
@@ -2009,9 +2015,9 @@ pub const Renderer3D = struct {
                 const held = app.lightmaps.get(gi.data) orelse continue;
                 self.baked = held;
                 self.lightmap = try app.lightmaps.textureOf(self.device, gi.data);
-                // The sun's baked shadow with it, where the lightmap holds one.
-                self.lightmap_sun = try app.lightmaps.sunTextureOf(self.device, gi.data);
-                self.probe_data.energy = .{ @max(gi.energy, 0), if (self.lightmap_sun != null) 1 else 0, 0, 0 };
+                // The sun's baked shadow in its alpha, where the lightmap holds one.
+                self.lightmap_has_sun = app.lightmaps.hasSun(gi.data);
+                self.probe_data.energy = .{ @max(gi.energy, 0), if (self.lightmap_has_sun) 1 else 0, 0, 0 };
                 return;
             }
         }
@@ -2255,6 +2261,7 @@ pub const Renderer3D = struct {
         self.looks.clearRetainingCapacity();
         self.look_found.clearRetainingCapacity();
         self.surface_looks.clearRetainingCapacity();
+        if (self.material_maps) |*held| held.startFrame(self.device);
         self.param_bytes.clearRetainingCapacity();
         self.param_sets.clearRetainingCapacity();
         self.param_found.clearRetainingCapacity();
@@ -2741,6 +2748,7 @@ pub const Renderer3D = struct {
                 .first_index = surface.first_index,
                 .index_count = surface.index_count,
                 .textures = drawn.textures,
+                .maps = drawn.maps,
                 .sampler = drawn.sampler,
                 .look = drawn.look,
                 .params = try self.paramSetOf(app, compiled, chosen, entity),
@@ -2827,13 +2835,24 @@ pub const Renderer3D = struct {
             textures[slot] = held.gpu;
             if (slot == 0 and look.texture_filter == .texture) sampler = app.assets.mipSamplerFor(held.filter, .repeat);
         }
+        var layered: shading.Layered = .{};
+        model.layered(look, &layered);
+        var sources: [shading.most_layers]material_maps.Source = undefined;
+        for (layered.pictures[0..layered.count], sources[0..layered.count]) |handle, *source| {
+            const held = app.assets.get(handle);
+            source.* = if (held) |one| .{ .texture = one.gpu, .width = one.width, .height = one.height } else .{ .texture = self.white, .width = 1, .height = 1 };
+        }
+        if (self.material_maps == null) self.material_maps = try .init(app.gpa, self.device);
+        const maps = try self.material_maps.?.of(app.gpa, self.device, sources[0..layered.count]);
         const blend = look.transparency == .alpha;
         const way: Way = .{ .cull = look.cull, .blend = blend };
         var seen = lookOf(look, !look.normal_texture.isNone() or compiled.writes_normal_map);
         seen.facing[3] = picturesTurned(app, look);
+        seen.material_maps_side[0] = @log2(@as(f32, @floatFromInt(@max(maps.width, maps.height))));
         found.value_ptr.* = .{
             .compiled = compiled,
             .textures = textures,
+            .maps = maps.texture,
             .sampler = sampler,
             .look = try self.lookIndex(app.gpa, seen),
             .way = @intCast(way.index()),
@@ -2947,7 +2966,7 @@ pub const Renderer3D = struct {
                 const c = linear(light.color);
                 const e = @max(light.energy, 0);
                 const index: u32 = @intCast(self.suns.items.len);
-                if (index == 0) self.sun_baked = light.bake == .shadows and self.lightmap_sun != null;
+                if (index == 0) self.sun_baked = light.bake == .shadows and self.lightmap_has_sun;
                 try self.suns.append(app.gpa, .{
                     .toward = toward,
                     .color = .{ c[0] * e, c[1] * e, c[2] * e, 1 },

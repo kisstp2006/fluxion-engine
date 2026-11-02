@@ -40,6 +40,7 @@ const mesh = @import("../render/mesh.zig");
 const lightmap_uv = @import("../render/lightmap_uv.zig");
 const lods = @import("../render/lods.zig");
 const Material3D = @import("../render/render3d_components.zig").Material3DData;
+const TextureHandle = @import("assets.zig").TextureHandle;
 
 const Vec3 = math.Vec3;
 
@@ -74,10 +75,57 @@ pub const Material = struct {
     metallic_roughness: ?TextureRef = null,
     normal: ?TextureRef = null,
     occlusion: ?TextureRef = null,
+    /// The rest of what its extensions name: where a shading has a place for it.
+    coat_weight: ?TextureRef = null,
+    coat_roughness: ?TextureRef = null,
+    coat_normal: ?TextureRef = null,
+    anisotropy: ?TextureRef = null,
+    sheen_color: ?TextureRef = null,
+    sheen_roughness: ?TextureRef = null,
+    transmission: ?TextureRef = null,
+    film_weight: ?TextureRef = null,
+    film_thickness: ?TextureRef = null,
+    specular_weight: ?TextureRef = null,
+    specular_color: ?TextureRef = null,
 
     /// Every picture it names, for what goes through them all.
-    pub fn pictures(self: Material) [5]?TextureRef {
-        return .{ self.albedo, self.emission, self.metallic_roughness, self.normal, self.occlusion };
+    pub fn pictures(self: Material) [16]?TextureRef {
+        return .{
+            self.albedo,          self.emission,       self.metallic_roughness, self.normal,          self.occlusion,
+            self.coat_weight,     self.coat_roughness, self.coat_normal,        self.anisotropy,      self.sheen_color,
+            self.sheen_roughness, self.transmission,   self.film_weight,        self.film_thickness,  self.specular_weight,
+            self.specular_color,
+        };
+    }
+
+    /// Its pictures into `look`, each image's handle being `handles`' at its
+    /// number: what glTF keeps in which channel is what it says, the coat's
+    /// weight in red and its roughness in green, the anisotropy's strength in
+    /// blue under its way.
+    pub fn layPictures(self: Material, look: *Material3D, handles: []const TextureHandle) void {
+        if (self.albedo) |ref| {
+            look.albedo_texture = handles[ref.image];
+            if (ref.nearest) look.texture_filter = .nearest;
+        }
+        if (self.emission) |ref| look.emission_texture = handles[ref.image];
+        if (self.metallic_roughness) |ref| look.metallic_roughness_texture = handles[ref.image];
+        if (self.normal) |ref| look.normal_texture = handles[ref.image];
+        if (self.occlusion) |ref| look.occlusion_texture = handles[ref.image];
+        const open = &look.openpbr;
+        if (self.coat_weight) |ref| open.coat_weight_map = .{ .texture = handles[ref.image], .channel = .red };
+        if (self.coat_roughness) |ref| open.coat_roughness_map = .{ .texture = handles[ref.image], .channel = .green };
+        if (self.coat_normal) |ref| open.geometry_coat_normal_map = handles[ref.image];
+        if (self.anisotropy) |ref| {
+            open.geometry_tangent_map = handles[ref.image];
+            open.specular_roughness_anisotropy_map = .{ .texture = handles[ref.image], .channel = .blue };
+        }
+        if (self.sheen_color) |ref| open.fuzz_color_map = handles[ref.image];
+        if (self.sheen_roughness) |ref| open.fuzz_roughness_map = .{ .texture = handles[ref.image], .channel = .alpha };
+        if (self.transmission) |ref| open.transmission_weight_map = .{ .texture = handles[ref.image], .channel = .red };
+        if (self.film_weight) |ref| open.thin_film_weight_map = .{ .texture = handles[ref.image], .channel = .red };
+        if (self.film_thickness) |ref| open.thin_film_thickness_map = .{ .texture = handles[ref.image], .channel = .green };
+        if (self.specular_weight) |ref| open.specular_weight_map = .{ .texture = handles[ref.image], .channel = .alpha };
+        if (self.specular_color) |ref| open.specular_color_map = handles[ref.image];
     }
 };
 
@@ -413,7 +461,7 @@ const MaterialDoc = struct {
         KHR_materials_emissive_strength: ?struct { emissiveStrength: f32 = 1 } = null,
         KHR_materials_unlit: ?json.Value = null,
         KHR_materials_ior: ?struct { ior: f32 = 1.5 } = null,
-        KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 } } = null,
+        KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 }, specularTexture: ?json.Value = null, specularColorTexture: ?json.Value = null } = null,
         KHR_materials_clearcoat: ?struct {
             clearcoatFactor: f32 = 0,
             clearcoatTexture: ?json.Value = null,
@@ -592,6 +640,26 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
         if (given.pbrMetallicRoughness.metallicRoughnessTexture) |info| out.metallic_roughness = textureRef(&model, info);
         if (given.normalTexture) |info| out.normal = textureRef(&model, .{ .index = info.index, .texCoord = info.texCoord });
         if (given.occlusionTexture) |info| out.occlusion = textureRef(&model, .{ .index = info.index, .texCoord = info.texCoord });
+        const extended = given.extensions;
+        if (extended.KHR_materials_clearcoat) |coat| {
+            out.coat_weight = extensionRef(&model, coat.clearcoatTexture);
+            out.coat_roughness = extensionRef(&model, coat.clearcoatRoughnessTexture);
+            out.coat_normal = extensionRef(&model, coat.clearcoatNormalTexture);
+        }
+        if (extended.KHR_materials_anisotropy) |grain| out.anisotropy = extensionRef(&model, grain.anisotropyTexture);
+        if (extended.KHR_materials_sheen) |sheen| {
+            out.sheen_color = extensionRef(&model, sheen.sheenColorTexture);
+            out.sheen_roughness = extensionRef(&model, sheen.sheenRoughnessTexture);
+        }
+        if (extended.KHR_materials_transmission) |light| out.transmission = extensionRef(&model, light.transmissionTexture);
+        if (extended.KHR_materials_iridescence) |film| {
+            out.film_weight = extensionRef(&model, film.iridescenceTexture);
+            out.film_thickness = extensionRef(&model, film.iridescenceThicknessTexture);
+        }
+        if (extended.KHR_materials_specular) |held| {
+            out.specular_weight = extensionRef(&model, held.specularTexture);
+            out.specular_color = extensionRef(&model, held.specularColorTexture);
+        }
     }
 
     model.meshes = try a.alloc(MeshData, doc.meshes.len);
@@ -753,6 +821,14 @@ fn transformOf(given: NodeDoc) math.Transform {
     return out;
 }
 
+/// The picture an extension names, as `{"index": n}`: its value is read as it is
+/// given, an extension's being left as JSON for those it does not know.
+fn extensionRef(model: *Model, given: ?json.Value) ?TextureRef {
+    const value = given orelse return null;
+    const index = value.get("index").asInt(u32) orelse return null;
+    return textureRef(model, .{ .index = index });
+}
+
 fn textureRef(model: *Model, info: TextureInfo) ?TextureRef {
     const doc = model.doc;
     if (info.index >= doc.textures.len) return null;
@@ -790,18 +866,13 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
         const c = held.specularColorFactor;
         look.specular = 0.5 * held.specularFactor * (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
     }
-    // Its numbers: a material here has no pictures of them yet, which is said.
     if (given.extensions.KHR_materials_clearcoat) |coat| {
         look.clearcoat = coat.clearcoatFactor;
         look.clearcoat_roughness = coat.clearcoatRoughnessFactor;
-        if (coat.clearcoatTexture != null or coat.clearcoatRoughnessTexture != null or coat.clearcoatNormalTexture != null)
-            try model.note("the material {s}: its clear coat's pictures are left out, and its numbers kept", .{given.name});
     }
     if (given.extensions.KHR_materials_anisotropy) |grain| {
         look.anisotropy = grain.anisotropyStrength;
         look.anisotropy_rotation = grain.anisotropyRotation;
-        if (grain.anisotropyTexture != null)
-            try model.note("the material {s}: its grain's picture is left out, and its numbers kept", .{given.name});
     }
     // What metal and roughness have no place for: kept for a shading that does,
     // and said by one that does not as it takes the material.
@@ -810,15 +881,11 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
         look.openpbr.fuzz_weight = if (c[0] + c[1] + c[2] > 0) 1 else 0;
         look.openpbr.fuzz_color = Color.fromLinear(c[0], c[1], c[2], 1);
         look.openpbr.fuzz_roughness = sheen.sheenRoughnessFactor;
-        if (sheen.sheenColorTexture != null or sheen.sheenRoughnessTexture != null)
-            try model.note("the material {s}: its sheen's pictures are left out, and its numbers kept", .{given.name});
     }
     if (given.extensions.KHR_materials_transmission) |light| {
         look.openpbr.transmission_weight = light.transmissionFactor;
         // With no volume over it, glTF's is a thin sheet.
         look.openpbr.geometry_thin_walled = true;
-        if (light.transmissionTexture != null)
-            try model.note("the material {s}: its transmission's picture is left out, and its number kept", .{given.name});
     }
     if (given.extensions.KHR_materials_volume) |volume| {
         if (volume.thicknessFactor > 0) look.openpbr.geometry_thin_walled = false;
@@ -829,10 +896,8 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
     if (given.extensions.KHR_materials_iridescence) |film| {
         look.openpbr.thin_film_weight = film.iridescenceFactor;
         look.openpbr.thin_film_ior = film.iridescenceIor;
-        // In nanometres there; a picture of it is left at its most.
+        // In nanometres there; its picture goes up from nought to it, not from its least.
         look.openpbr.thin_film_thickness = film.iridescenceThicknessMaximum / 1000;
-        if (film.iridescenceTexture != null or film.iridescenceThicknessTexture != null)
-            try model.note("the material {s}: its thin film's pictures are left out, and its numbers kept", .{given.name});
     }
     if (given.extensions.KHR_materials_dispersion) |colours| if (colours.dispersion > 0) {
         // glTF's is 20 over the Abbe number.
@@ -1277,7 +1342,7 @@ test "a material's IOR and how much it mirrors are read" {
     try testing.expect(model.notes.items.len == 0);
 }
 
-test "a material's clear coat and grain are read, and pictures of them it cannot hold are said" {
+test "a material's clear coat and grain are read, and their pictures with them, with nothing to say of them" {
     var model = try read(testing.allocator,
         \\{ "asset": { "version": "2.0" }, "extensionsRequired": ["KHR_materials_clearcoat", "KHR_materials_anisotropy"],
         \\  "materials": [{ "name": "Lacquer", "extensions": { "KHR_materials_clearcoat": { "clearcoatFactor": 0.75, "clearcoatRoughnessFactor": 0.25 } } },
@@ -1295,7 +1360,7 @@ test "a material's clear coat and grain are read, and pictures of them it cannot
         \\  "materials": [{ "name": "Lacquer", "extensions": { "KHR_materials_clearcoat": { "clearcoatFactor": 1, "clearcoatTexture": { "index": 0 } } } }] }
     , null);
     defer pictured.deinit();
-    try testing.expectEqual(@as(usize, 1), pictured.notes.items.len);
+    try testing.expectEqual(@as(usize, 0), pictured.notes.items.len);
 }
 
 test "what metal and roughness have no place for is read for a shading that does" {
@@ -1510,4 +1575,25 @@ test "what is not glTF 2.0 is refused, and a number past what it names too" {
     try testing.expectError(error.UnsupportedModel, read(testing.allocator, "{\"asset\":{\"version\":\"1.0\"}}", null));
     try testing.expectError(error.UnsupportedModel, read(testing.allocator, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]}", null));
     try testing.expectError(error.BadModel, read(testing.allocator, "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":4}]}", null));
+}
+
+test "a material's extensions' pictures go to the numbers they are of, in the channels glTF keeps them in" {
+    const handles = [_]TextureHandle{ .{ .index = 1, .generation = 1 }, .{ .index = 2, .generation = 1 }, .{ .index = 3, .generation = 1 } };
+    var look: Material3D = .{};
+    const material: Material = .{
+        .name = "painted",
+        .look = .{},
+        .coat_weight = .{ .image = 0 },
+        .coat_roughness = .{ .image = 0 },
+        .anisotropy = .{ .image = 1 },
+        .sheen_roughness = .{ .image = 2 },
+    };
+    material.layPictures(&look, &handles);
+    try testing.expect(look.openpbr.coat_weight_map.texture.eql(handles[0]));
+    try testing.expectEqual(.red, look.openpbr.coat_weight_map.channel);
+    try testing.expectEqual(.green, look.openpbr.coat_roughness_map.channel);
+    try testing.expect(look.openpbr.geometry_tangent_map.eql(handles[1]));
+    try testing.expectEqual(.blue, look.openpbr.specular_roughness_anisotropy_map.channel);
+    try testing.expectEqual(.alpha, look.openpbr.fuzz_roughness_map.channel);
+    try testing.expect(look.openpbr.transmission_weight_map.texture.isNone());
 }
