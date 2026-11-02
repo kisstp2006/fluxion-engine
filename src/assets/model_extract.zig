@@ -74,8 +74,9 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     var names: Names = .{};
     defer names.deinit(gpa);
     var done: Extracted = .{};
+    const made_shading = settings.shading.of(app.defaultShading());
     for (read.model.materials, 0..) |material, at| {
-        var look = material.look;
+        var look = @import("../render/shading.zig").adopted(material.look, made_shading, model, material.name);
         if (material.albedo) |ref| {
             look.albedo_texture = handles[ref.image];
             if (ref.nearest) look.texture_filter = .nearest;

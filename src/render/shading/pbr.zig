@@ -18,7 +18,13 @@ pub const model: shading.Model = .{
     .parts = .{ .gloss = gloss_part, .rect_lamp = rect_lamp_part, .around = around_part },
     .fill = fill,
     .scatters = scatters,
+    .adopt = adopt,
 };
+
+/// What a model's material is already: it loses nothing.
+fn adopt(_: *Material3DData) ?[]const u8 {
+    return null;
+}
 
 /// Metallic and roughness, how much it mirrors, its coat and its grain.
 fn fill(look: Material3DData, out: *Look) void {

@@ -72,6 +72,7 @@ const mesh = @import("../render/mesh.zig");
 const lods = @import("../render/lods.zig");
 const SceneHandle = @import("scene_table.zig").SceneHandle;
 const MaterialHandle = @import("../render/materials.zig").MaterialHandle;
+const shading_kinds = @import("../render/shading.zig");
 const TextureHandle = @import("assets.zig").TextureHandle;
 const Chain = @import("assets.zig").Chain;
 const assets_module = @import("assets.zig");
@@ -197,6 +198,10 @@ pub const ImportSettings = struct {
     /// The longest side its pictures are kept at on the graphics card,
     /// halved until they fit: nought for the project's.
     texture_max_size: u32 = 0,
+    /// What its materials do with light: as the project's `default_shading`
+    /// says, or one by name. What the shading cannot show of a material is
+    /// said as it is read.
+    shading: shading_kinds.ImportShading = .project,
     /// Materials of its own drawn with a material file in their place, by
     /// name: `[{ "name": "Rust", "material": "res://materials/rust.mat3d" }]`.
     /// One that does not read is said, and its own is drawn.
@@ -612,8 +617,9 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
 
     const materials = try gpa.alloc(MaterialHandle, model.materials.len);
     defer gpa.free(materials);
+    const made_shading = prepared.settings.shading.of(app.defaultShading());
     for (model.materials, materials, 0..) |material, *out, at| {
-        var look = material.look;
+        var look = shading_kinds.adopted(material.look, made_shading, source, material.name);
         // Read as the file says its colour picture is: texel by texel, or
         // smoothly.
         if (material.albedo) |ref| {

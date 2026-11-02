@@ -14,6 +14,8 @@
 //! | `rect_lamp` | `rectLamp`: an `AreaLight3D`'s light on a surface. It may use `rectSeen` and `rectLobe`. |
 //! | `around` | `mirroredOf` and `scattersOf`: what it does with the light from everywhere. |
 
+const log = @import("std").log.scoped(.fluxion_engine);
+
 const Material3DData = @import("render3d_components.zig").Material3DData;
 const Look = @import("shader3d.zig").Look;
 
@@ -21,6 +23,27 @@ pub const Shading = enum(u8) {
     /// Metal and roughness: see `shading/pbr.zig`.
     pbr,
 };
+
+/// What a model's import makes its materials: as the project says, or one by
+/// name. A shading added above is added here: see the check under it.
+pub const ImportShading = enum {
+    project,
+    pbr,
+
+    /// The shading it says, `default` the project's.
+    pub fn of(self: ImportShading, default: Shading) Shading {
+        return switch (self) {
+            .project => default,
+            inline else => |named| @field(Shading, @tagName(named)),
+        };
+    }
+};
+
+comptime {
+    for (@import("std").enums.values(Shading)) |one| {
+        if (!@hasField(ImportShading, @tagName(one))) @compileError("ImportShading has no " ++ @tagName(one));
+    }
+}
 
 /// How many there are.
 pub const count = @import("std").enums.values(Shading).len;
@@ -40,7 +63,19 @@ pub const Model = struct {
     fill: *const fn (look: Material3DData, out: *Look) void,
     /// How much of its colour it scatters, for what a bake bounces.
     scatters: *const fn (look: Material3DData) f32,
+    /// A model's material, read as metal and roughness, made this shading: and
+    /// what of it this cannot show, in words for whoever imported it - or null.
+    adopt: *const fn (look: *Material3DData) ?[]const u8,
 };
+
+/// A model's material made `which` shading, what it cannot show said under the
+/// model's name: what any model's import does with what it read.
+pub fn adopted(look: Material3DData, which: Shading, model_name: []const u8, material_name: []const u8) Material3DData {
+    var out = look;
+    out.shading = which;
+    if (modelOf(which).adopt(&out)) |lost| log.warn("{s}: the material {s} as {s}: {s}", .{ model_name, material_name, modelOf(which).label, lost });
+    return out;
+}
 
 /// The shading `which` is.
 pub fn modelOf(which: Shading) *const Model {

@@ -414,6 +414,18 @@ const MaterialDoc = struct {
         KHR_materials_unlit: ?json.Value = null,
         KHR_materials_ior: ?struct { ior: f32 = 1.5 } = null,
         KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 } } = null,
+        KHR_materials_clearcoat: ?struct {
+            clearcoatFactor: f32 = 0,
+            clearcoatTexture: ?json.Value = null,
+            clearcoatRoughnessFactor: f32 = 0,
+            clearcoatRoughnessTexture: ?json.Value = null,
+            clearcoatNormalTexture: ?json.Value = null,
+        } = null,
+        KHR_materials_anisotropy: ?struct {
+            anisotropyStrength: f32 = 0,
+            anisotropyRotation: f32 = 0,
+            anisotropyTexture: ?json.Value = null,
+        } = null,
     } = .{},
 };
 
@@ -432,7 +444,7 @@ const LightDoc = struct {
 };
 
 /// The extensions a file may need and still be read.
-const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_lights_punctual", "KHR_mesh_quantization" };
+const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_anisotropy", "KHR_lights_punctual", "KHR_mesh_quantization" };
 
 /// A `.glb`'s two parts: the document, and the binary buffer if it has one.
 fn split(bytes: []const u8) Error!struct { text: []const u8, bin: ?[]const u8 } {
@@ -753,6 +765,19 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
     if (given.extensions.KHR_materials_specular) |held| {
         const c = held.specularColorFactor;
         look.specular = 0.5 * held.specularFactor * (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+    }
+    // Its numbers: a material here has no pictures of them yet, which is said.
+    if (given.extensions.KHR_materials_clearcoat) |coat| {
+        look.clearcoat = coat.clearcoatFactor;
+        look.clearcoat_roughness = coat.clearcoatRoughnessFactor;
+        if (coat.clearcoatTexture != null or coat.clearcoatRoughnessTexture != null or coat.clearcoatNormalTexture != null)
+            try model.note("the material {s}: its clear coat's pictures are left out, and its numbers kept", .{given.name});
+    }
+    if (given.extensions.KHR_materials_anisotropy) |grain| {
+        look.anisotropy = grain.anisotropyStrength;
+        look.anisotropy_rotation = grain.anisotropyRotation;
+        if (grain.anisotropyTexture != null)
+            try model.note("the material {s}: its grain's picture is left out, and its numbers kept", .{given.name});
     }
     if (std.mem.eql(u8, given.alphaMode, "BLEND")) {
         look.transparency = .alpha;
@@ -1190,6 +1215,27 @@ test "a material's IOR and how much it mirrors are read" {
     try testing.expectEqual(@as(f32, 0), model.materials[0].look.specular);
     try testing.expectApproxEqAbs(@as(f32, 1), model.materials[1].look.specular, 1e-4);
     try testing.expect(model.notes.items.len == 0);
+}
+
+test "a material's clear coat and grain are read, and pictures of them it cannot hold are said" {
+    var model = try read(testing.allocator,
+        \\{ "asset": { "version": "2.0" }, "extensionsRequired": ["KHR_materials_clearcoat", "KHR_materials_anisotropy"],
+        \\  "materials": [{ "name": "Lacquer", "extensions": { "KHR_materials_clearcoat": { "clearcoatFactor": 0.75, "clearcoatRoughnessFactor": 0.25 } } },
+        \\    { "name": "Brushed", "extensions": { "KHR_materials_anisotropy": { "anisotropyStrength": 0.5, "anisotropyRotation": 1.5 } } }] }
+    , null);
+    defer model.deinit();
+    try testing.expectEqual(@as(f32, 0.75), model.materials[0].look.clearcoat);
+    try testing.expectEqual(@as(f32, 0.25), model.materials[0].look.clearcoat_roughness);
+    try testing.expectEqual(@as(f32, 0.5), model.materials[1].look.anisotropy);
+    try testing.expectEqual(@as(f32, 1.5), model.materials[1].look.anisotropy_rotation);
+    try testing.expect(model.notes.items.len == 0);
+
+    var pictured = try read(testing.allocator,
+        \\{ "asset": { "version": "2.0" },
+        \\  "materials": [{ "name": "Lacquer", "extensions": { "KHR_materials_clearcoat": { "clearcoatFactor": 1, "clearcoatTexture": { "index": 0 } } } }] }
+    , null);
+    defer pictured.deinit();
+    try testing.expectEqual(@as(usize, 1), pictured.notes.items.len);
 }
 
 test "a material's metal, roughness, normal map and occlusion are read, each picture by its index" {
