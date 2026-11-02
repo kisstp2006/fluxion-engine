@@ -106,7 +106,7 @@ const hidden_3d = [_][]const u8{
     "LIGHT_AIMS", "LIGHT_CONES", "LIGHT_LIST_0", "LIGHT_LIST_1",    "WORLD_TANGENT",  "shine",
     "sun",        "lamp",        "lit",          "PI",              "attribute",      "varying",
     "vertex",     "position",    "target",      "CLOUDS",          "CLOUD_SHAPE",    "SKY_NOISE",
-    "cloudCover", "cloudShadow",
+    "cloudCover", "cloudShadow", "LIGHT_LOBES",
 };
 
 /// The engine's textures, declared only in a file that names them: offered

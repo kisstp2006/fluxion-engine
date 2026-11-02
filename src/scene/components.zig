@@ -48,6 +48,7 @@ pub const Camera3D = @import("../render/render3d_components.zig").Camera3D;
 pub const DirectionalLight3D = @import("../render/render3d_components.zig").DirectionalLight3D;
 pub const PointLight3D = @import("../render/render3d_components.zig").PointLight3D;
 pub const SpotLight3D = @import("../render/render3d_components.zig").SpotLight3D;
+pub const AreaLight3D = @import("../render/render3d_components.zig").AreaLight3D;
 pub const Environment = @import("../render/render3d_components.zig").Environment;
 pub const LightmapGI = @import("../render/render3d_components.zig").LightmapGI;
 pub const FogVolume = @import("../render/render3d_components.zig").FogVolume;

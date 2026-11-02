@@ -488,6 +488,26 @@ const Gathering = struct {
                 }
             }
         }
+        {
+            var it = try ecs.Query(.{ Transform3D, components3d.AreaLight3D }).over(&app.world);
+            while (it.next()) |chunk| {
+                for (chunk.slice(components3d.AreaLight3D), chunk.entities) |light, entity| {
+                    const placed = placedLight(app, entity) orelse continue;
+                    const aim = placed.forward().tryNorm() orelse continue;
+                    try self.addLight(entity, light.bake != .none, .{
+                        .kind = .area,
+                        .position = placed.position.array(),
+                        .direction = aim.array(),
+                        .up = (placed.up().tryNorm() orelse math.Vec3.unit_y).array(),
+                        .color = colorOf(light.color, light.energy),
+                        .range = @max(light.range, 0.001),
+                        .halves = light.halves(placed.scale),
+                        .cookie = try self.imageOf(light.cookie),
+                        .direct = light.bake == .all,
+                    });
+                }
+            }
+        }
     }
 
     /// `light` of `entity`: in the lightmap's lights where it is `baked`

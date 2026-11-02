@@ -501,8 +501,9 @@ fn hitsOf(gpa: Allocator, device: *rhi.Device, volume: lightmapper.Volume) !rhi.
 
 /// The lights a volume was baked to see, as they are now, into `into`:
 /// four `vec4`s each - toward a sun or where a lamp is and its kind (one a
-/// sun, two a point light, three a spot light, nought gone), its light and
-/// reach, its aim and cone, how it falls off. How many there are.
+/// sun, two a point light, three a spot light, four an area light, nought
+/// gone), its light and reach, its aim and cone, how it falls off - an area
+/// light's aim and half across, and its up and half up. How many there are.
 fn lightsNow(app: *App, uuids: []const Uuid, into: *[most_lights * 4][4]f32) usize {
     for (uuids[0..@min(uuids.len, most_lights)], 0..) |uuid, l| {
         const at = l * 4;
@@ -528,6 +529,16 @@ fn lightsNow(app: *App, uuids: []const Uuid, into: *[most_lights * 4][4]f32) usi
             into[at + 1] = .{ c[0], c[1], c[2], @max(spot.range, 0.001) };
             into[at + 2] = .{ aim.x, aim.y, aim.z, @cos(angle) };
             into[at + 3] = falloffOf(spot.falloff == .distance, spot.attenuation, spot.size, @max(spot.angle_attenuation, 0.01));
+        } else if (app.world.get(entity, components3d.AreaLight3D)) |area| {
+            const aim = placed.forward().tryNorm() orelse continue;
+            const up = placed.up().tryNorm() orelse math.Vec3.unit_y;
+            const halves = area.halves(placed.scale);
+            const per_area = std.math.pi / (4 * halves[0] * halves[1]);
+            const c = colorOf(area.color, area.energy);
+            into[at] = .{ placed.position.x, placed.position.y, placed.position.z, 4 };
+            into[at + 1] = .{ c[0] * per_area, c[1] * per_area, c[2] * per_area, @max(area.range, 0.001) };
+            into[at + 2] = .{ aim.x, aim.y, aim.z, halves[0] };
+            into[at + 3] = .{ up.x, up.y, up.z, halves[1] };
         }
     }
     return @min(uuids.len, most_lights);
@@ -599,7 +610,7 @@ const relight_part =
 /// on that - each light it sees, as the light is now, and the volume's own
 /// light of the frame before, where light bounces - times its colour; the
 /// sky where it met nothing.
-const rays_source = relight_part ++
+const rays_source = relight_part ++ shader3d.rect_part ++
     \\texture2d HITS : 0;
     \\texture2d BEFORE : 1;
     \\
@@ -619,6 +630,15 @@ const rays_source = relight_part ++
     \\    float d = length(to);
     \\    if (d >= shine.w || d <= 0.0) {
     \\        return vec3(0.0);
+    \\    }
+    \\    if (place.w > 3.5) {
+    \\        if (dot(to, aim.xyz) >= 0.0) {
+    \\            return vec3(0.0);
+    \\        }
+    \\        float cut = d / shine.w;
+    \\        cut = cut * cut;
+    \\        cut = max(1.0 - cut * cut, 0.0);
+    \\        return shine.rgb * (max(dot(n, rectFlow(to, cross(aim.xyz, fall.xyz) * aim.w, fall.xyz * fall.w)), 0.0) * cut * cut);
     \\    }
     \\    vec3 l_way = to / d;
     \\    float fade = 0.0;

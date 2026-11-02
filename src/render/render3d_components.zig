@@ -578,11 +578,6 @@ pub const SpotLight3D = extern struct {
     shadow_normal_bias: f32 = 1.5,
     shadow_blur: f32 = 1,
     size: f32 = 0,
-    /// A rectangular lamp's width and height, in units, across its right and
-    /// its up: the shape of the highlight it leaves on what mirrors it, as a
-    /// long ceiling panel's. Nought for a lamp with only a `size`.
-    area_width: f32 = 0,
-    area_height: f32 = 0,
     cookie: assets.TextureHandle = .none,
 
     /// How much dust in the air it shows, a beam you can see with no fog
@@ -609,9 +604,72 @@ pub const SpotLight3D = extern struct {
         .shadow_normal_bias = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How far it is moved out along its surface, in the shadow's texels: what keeps a slope from shadowing itself" } },
         .shadow_blur = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soft the shadow's edge is: one is the project's shadow filter as it is, nought a hard edge" } },
         .size = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "How big it is: a bigger one's shadows soften the further they fall from what casts them" } },
-        .area_width = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "A rectangular lamp's width: the shape of the highlight it leaves on what mirrors it" } },
-        .area_height = .{ attr.Range{ .min = 0, .max = 100 }, attr.Doc{ .text = "A rectangular lamp's height" } },
         .cookie = .{ attr.Group{ .name = "Cookie" }, attr.Doc{ .text = "A picture it shines through: its light takes the picture's colours across its cone, the top toward its up" } },
+        .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
+    };
+};
+
+/// Light from a rectangle, on one side of it: a ceiling panel, a window, a
+/// screen. It faces along its `Transform3D`'s `-z`, `width` across its `+x`
+/// and `height` up its `+y`, its scale counted in, and is what a surface sees
+/// of it: every point of it lights what is in front of it, a gloss mirrors
+/// the whole of it, and its shadows soften across each side by as much as
+/// that side is long. It falls with the distance as light does, by itself.
+/// With a `cookie`, the rectangle shows that picture, its top toward its
+/// `+y`.
+pub const AreaLight3D = extern struct {
+    color: Color = .white,
+    /// How bright: as a point light falling with the distance is of this
+    /// energy, from afar, straight in front of it. A bigger rectangle of the
+    /// same energy gives the same light, from more of it.
+    energy: f32 = 1,
+    /// What of its light a `LightmapGI` bakes.
+    bake: LightBake = .indirect,
+    /// How wide it is along its `+x`, in units.
+    width: f32 = 1,
+    /// How high it is along its `+y`, in units.
+    height: f32 = 1,
+    /// How far from its middle it reaches, in units: nothing further is lit
+    /// by it, and it is cut off smoothly on the way.
+    range: f32 = 10,
+    /// How much of its light a surface gives back as a gloss: one as the
+    /// surface's roughness and metal say, nought none, more brighter.
+    specular: f32 = 1,
+    distance_fade: bool = false,
+    distance_fade_begin: f32 = 40,
+    distance_fade_length: f32 = 10,
+    shadow: bool = false,
+    shadow_bias: f32 = 1,
+    shadow_normal_bias: f32 = 1.5,
+    shadow_blur: f32 = 1,
+    cookie: assets.TextureHandle = .none,
+    /// How much dust in the air it shows, a beam you can see with no fog
+    /// volume: nought for none, and more the thicker. It darkens nothing
+    /// behind it, as a fog volume does. See `render/froxel_fog.zig`.
+    volumetric: f32 = 0,
+
+    /// Half of it across and half of it up, in units, as its `scale` makes it.
+    pub fn halves(self: AreaLight3D, scale: math.Vec3) [2]f32 {
+        return .{ @max(self.width * @abs(scale.x), 0.01) * 0.5, @max(self.height * @abs(scale.y), 0.01) * 0.5 };
+    }
+
+    pub const reflect_name = "AreaLight3D";
+    pub const reflect_fields = .{
+        .color = .{attr.Doc{ .text = "The light's colour" }},
+        .energy = .{ attr.Range{ .min = 0, .max = 1000 }, attr.Doc{ .text = "How bright: as a point light falling with the distance is of this energy, from afar, straight in front of it; a bigger rectangle of the same energy gives the same light, from more of it" } },
+        .bake = .{attr.Doc{ .text = bake_doc }},
+        .width = .{ attr.Range{ .min = 0.01, .max = 1000 }, attr.Doc{ .text = "How wide it is along its +x, in units" } },
+        .height = .{ attr.Range{ .min = 0.01, .max = 1000 }, attr.Doc{ .text = "How high it is along its +y, in units" } },
+        .range = .{ attr.Range{ .min = 0.01, .max = 4096 }, attr.Doc{ .text = "How far from its middle it reaches: nothing further is lit by it, and it is cut off smoothly on the way" } },
+        .specular = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much of its light a surface gives back as a gloss: one as the surface says, nought none" } },
+        .distance_fade = .{ attr.Group{ .name = "Distance fade" }, attr.Doc{ .text = "Whether it fades out as the camera moves away from it" } },
+        .distance_fade_begin = .{ attr.Range{ .min = 0, .max = 1_000_000 }, attr.Doc{ .text = "How far from the camera it starts to fade" } },
+        .distance_fade_length = .{ attr.Range{ .min = 0.01, .max = 1_000_000 }, attr.Doc{ .text = "How much further it takes to disappear" } },
+        .shadow = .{ attr.Group{ .name = "Shadow" }, attr.Doc{ .text = "Whether what it lights casts a shadow: soft across each side of it by as much as that side is long" } },
+        .shadow_bias = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How far the point a shadow is looked up for is moved toward the light, in the shadow's texels: more keeps a surface from shadowing itself, and moves the shadow off what casts it" } },
+        .shadow_normal_bias = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How far it is moved out along its surface, in the shadow's texels: what keeps a slope from shadowing itself" } },
+        .shadow_blur = .{ attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How soft the shadow's edge is: one is the project's shadow filter as it is, nought a hard edge" } },
+        .cookie = .{ attr.Group{ .name = "Cookie" }, attr.Doc{ .text = "A picture the rectangle shows: its light takes the picture's colours across it, the top toward its up" } },
         .volumetric = .{ attr.Group{ .name = "Volumetric" }, attr.Range{ .min = 0, .max = 16 }, attr.Doc{ .text = "How much dust in the air it shows, a beam you can see with no fog volume: nought for none, more the thicker" } },
     };
 };

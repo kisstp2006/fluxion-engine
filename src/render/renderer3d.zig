@@ -95,6 +95,7 @@ const shadow_moments = @import("shadow_moments.zig");
 const froxel_fog = @import("froxel_fog.zig");
 const shaders = @import("shaders.zig");
 const shadows3d = @import("shadows3d.zig");
+const area_lobes = @import("area_lobes.zig");
 const UniformBlocks = @import("uniform_blocks.zig").UniformBlocks;
 const View3D = @import("view3d.zig").View3D;
 const fog_volumes = @import("fog_volumes.zig");
@@ -112,6 +113,7 @@ const Material3DData = components3d.Material3DData;
 const DirectionalLight3D = components3d.DirectionalLight3D;
 const PointLight3D = components3d.PointLight3D;
 const SpotLight3D = components3d.SpotLight3D;
+const AreaLight3D = components3d.AreaLight3D;
 const Falloff = components3d.Falloff;
 const lightmapper = @import("fluxion_lightmapper");
 const Environment = components3d.Environment;
@@ -501,8 +503,8 @@ const Lamp = struct {
     specular: f32 = 1,
     /// The nearest its light is counted from: see `lightmapper.lampNear`.
     near: f32 = lightmapper.least_lamp_distance,
-    /// How wide it looks from what it mirrors in: half a rectangle across
-    /// and up, or a ball's radius and nought. Noughts for a point.
+    /// How wide it is: half a rectangle across and up, or a ball's radius and
+    /// nought. Noughts for a point.
     half_size: [2]f32 = .{ 0, 0 },
     /// A spot light's up: its cookie's top.
     up: math.Vec3 = .unit_y,
@@ -925,7 +927,7 @@ pub const Renderer3D = struct {
     /// Draws an atlas no light has needed is kept for.
     const atlas_kept = 3;
     /// How large a cookie's tile is, and how many there are across.
-    const cookie_size = 256;
+    const cookie_size = shader3d.cookie_tile;
     const cookie_across = 4;
 
     /// What every draw needs and nothing has to compile: its buffers, its
@@ -1921,6 +1923,7 @@ pub const Renderer3D = struct {
             .ups = @splat(@splat(0)),
             .cookies = @splat(@splat(0)),
             .air = @splat(@splat(0)),
+            .lobes = area_lobes.table,
         };
         const bottom_left = self.device.caps().features.render_target_origin_bottom_left;
         for (self.lamps.items, 0..) |lamp, at| {
@@ -2016,7 +2019,7 @@ pub const Renderer3D = struct {
         return if (best) |cell| cell.gi() else @splat(0);
     }
 
-    /// The point and spot lights the camera sees some of, nearest first,
+    /// The point, spot and area lights the camera sees some of, nearest first,
     /// up to `shader3d.most_lamps`.
     fn gatherLamps(self: *Renderer3D, app: *App, view: View3D, frustum: math.Frustum) !void {
         const gpa = app.gpa;
@@ -2064,10 +2067,7 @@ pub const Renderer3D = struct {
                     lamp.near = lightmapper.lampNear(@max(light.size, 0));
                     lamp.entity = entity.toInt();
                     lamp.air = froxel_fog.airOf(light.volumetric);
-                    lamp.half_size = if (light.area_width > 0 or light.area_height > 0)
-                        .{ @max(light.area_width, 0.001) * 0.5, @max(light.area_height, 0.001) * 0.5 }
-                    else
-                        .{ @max(light.size, 0) * 0.5, 0 };
+                    lamp.half_size = .{ @max(light.size, 0) * 0.5, 0 };
                     lamp.aim = placed.forward().tryNorm() orelse continue;
                     lamp.angle = std.math.clamp(light.angle, 0, std.math.degreesToRadians(89.9));
                     lamp.edge = @cos(lamp.angle);
@@ -2077,6 +2077,37 @@ pub const Renderer3D = struct {
                     };
                     lamp.cone = @max(light.angle_attenuation, 0.01);
                     if (light.shadow) lamp.shadow = .{ .bias = light.shadow_bias, .normal_bias = light.shadow_normal_bias, .blur = light.shadow_blur, .size = @max(light.size, 0) };
+                    try self.keepLamp(gpa, view, frustum, lamp, .{
+                        .enabled = light.distance_fade,
+                        .begin = light.distance_fade_begin,
+                        .length = light.distance_fade_length,
+                    });
+                }
+            }
+        }
+        {
+            var it = try ecs.Query(.{ Transform3D, AreaLight3D }).over(&app.world);
+            while (it.next()) |chunk| {
+                for (chunk.slice(AreaLight3D), chunk.entities) |light, entity| {
+                    if (light.bake == .all and self.baked != null) continue;
+                    if (!self.worlds.admits(app, entity)) continue;
+                    if (!self.lightShown(entity)) continue;
+                    const placed = placedLight(app, entity) orelse continue;
+                    const halves = light.halves(placed.scale);
+                    // What each of its points gives, so that from afar the whole
+                    // of it gives what a point of this energy does.
+                    const per_area = std.math.pi / (4 * halves[0] * halves[1]);
+                    var lamp = lampOf(placed.position, light.color, @max(light.energy, 0) * per_area, light.range, 1, .range);
+                    lamp.specular = @max(light.specular, 0);
+                    lamp.entity = entity.toInt();
+                    lamp.air = froxel_fog.airOf(light.volumetric);
+                    lamp.half_size = halves;
+                    lamp.aim = placed.forward().tryNorm() orelse continue;
+                    lamp.up = placed.up().tryNorm() orelse .unit_y;
+                    if (!light.cookie.isNone()) if (app.assets.get(light.cookie)) |held| {
+                        lamp.cookie = held.gpu;
+                    };
+                    if (light.shadow) lamp.shadow = .{ .bias = light.shadow_bias, .normal_bias = light.shadow_normal_bias, .blur = light.shadow_blur, .size = @max(halves[0], halves[1]) };
                     try self.keepLamp(gpa, view, frustum, lamp, .{
                         .enabled = light.distance_fade,
                         .begin = light.distance_fade_begin,
@@ -2904,6 +2935,7 @@ pub const Renderer3D = struct {
                 .place = lamp.place,
                 .range = lamp.range,
                 .spot = if (lamp.edge > -1.5) .{ .aim = lamp.aim, .angle = lamp.angle } else null,
+                .facing = if (lamp.half_size[1] > 0) lamp.aim else null,
                 .settings = settings,
                 .distance = lamp.distance,
             });

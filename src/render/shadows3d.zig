@@ -153,6 +153,9 @@ pub const Lamp = struct {
     range: f32,
     /// A spot light's way and half its cone; none for a point light.
     spot: ?struct { aim: Vec3, angle: f32 } = null,
+    /// The way a light that shines on one side of it shines: a side of its
+    /// cube wholly behind it holds nothing.
+    facing: ?Vec3 = null,
     settings: Settings,
     /// How far it is from the camera.
     distance: f32,
@@ -453,7 +456,10 @@ pub fn plan(gpa: Allocator, out: *Plan, cache: *Cache, camera: View3D, suns: []c
         // both are given as many texels across - an eighth of the atlas,
         // for a lamp lighting what is near the camera - as only the faces
         // the camera looks through take room.
-        const wanted = lampTile(options.atlas / 8, lamp.range, lamp.distance);
+        // A light that shines on one side of it is wide, and its shadow soft: half
+        // of that across a side of its cube, its five taking about one spot's room.
+        const tile_base = if (lamp.facing != null) options.atlas / 16 else options.atlas / 8;
+        const wanted = lampTile(tile_base, lamp.range, lamp.distance);
         var sizes: [6]u32 = @splat(wanted);
         var looked: [6]bool = @splat(true);
         if (lamp.spot) |spot| {
@@ -461,7 +467,7 @@ pub fn plan(gpa: Allocator, out: *Plan, cache: *Cache, camera: View3D, suns: []c
         } else {
             var any = false;
             for (&looked, &sizes, 0..) |*sees, *tile_size, face| {
-                sees.* = meets(sight, perspectiveOf(lamp, face_ways[face], widened(std.math.pi / 4.0, cache.tiles.unit)));
+                sees.* = sideShines(lamp, @intCast(face)) and meets(sight, perspectiveOf(lamp, face_ways[face], widened(std.math.pi / 4.0, cache.tiles.unit)));
                 if (!sees.*) tile_size.* = cache.tiles.unit;
                 any = any or sees.*;
             }
@@ -478,6 +484,18 @@ pub fn plan(gpa: Allocator, out: *Plan, cache: *Cache, camera: View3D, suns: []c
         block.lamps[lamp.index] = .{ @floatFromInt(first), @floatFromInt(faces), lamp.settings.bias, lamp.settings.normal_bias };
         block.lamp_softness[lamp.index] = .{ lamp.settings.blur * options.filter.radius(), lamp.settings.size, 0, 0 };
     }
+}
+
+/// Whether any of what side `face` of a lamp's cube looks at is lit by it.
+fn sideShines(lamp: Lamp, face: u32) bool {
+    const facing = lamp.facing orelse return true;
+    const way = face_ways[face];
+    const up = upFor(way);
+    const right = way.cross(up);
+    for ([_]f32{ -1, 1 }) |x| for ([_]f32{ -1, 1 }) |y| {
+        if (way.add(right.scale(x)).add(up.scale(y)).dot(facing) > 0) return true;
+    };
+    return false;
 }
 
 /// A lamp's view `way` from it, `half_angle` to each side, in OpenGL's
@@ -788,6 +806,32 @@ test "a spot light's view puts what it shines on in its tile, nearer smaller" {
     try testing.expect(higher.z < below.z and higher.z > 0 and below.z < 1);
     // Well outside the cone is outside the tile.
     try testing.expect(!inside(&out.block, 0, seen(&out.block, 0, .init(10, 0, 0))));
+}
+
+test "a light that shines on one side of it keeps no view of the other, and has half the texels of a point light" {
+    var out: Plan = .{};
+    defer out.deinit(testing.allocator);
+    const point: Lamp = .{ .index = 0, .light = 1, .place = .init(0, 2, 0), .range = 10, .settings = .{}, .distance = 2 };
+    var one_side = point;
+    one_side.index = 1;
+    one_side.light = 2;
+    one_side.facing = .init(0, -1, 0);
+    var cache: Cache = try .init(testing.allocator, 4096);
+    defer cache.deinit(testing.allocator);
+    const camera: View3D = .{ .position = .init(0, 0, 8) };
+    try plan(testing.allocator, &out, &cache, camera, &.{}, &.{ point, one_side }, .{ .atlas = 4096, .filter = .soft_medium, .clip = .gl, .bottom_left = false });
+    try testing.expectEqual(@as(usize, 12), out.views.items.len);
+    // The side looking up holds nothing of a light that shines down: its tile
+    // is the smallest there is, and it is not drawn.
+    const up_side = out.views.items[6 + 2];
+    try testing.expect(!up_side.seen);
+    try testing.expectEqual(cache.tiles.unit, up_side.tile.size);
+    // A side it does shine on, looked through, has half as many texels across.
+    var biggest_point: u32 = 0;
+    var biggest_side: u32 = 0;
+    for (out.views.items[0..6]) |view| biggest_point = @max(biggest_point, view.tile.size);
+    for (out.views.items[6..]) |view| biggest_side = @max(biggest_side, view.tile.size);
+    try testing.expectEqual(biggest_point / 2, biggest_side);
 }
 
 test "a point light's six faces each see the side the shader picks for them" {

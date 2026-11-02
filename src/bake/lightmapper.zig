@@ -132,6 +132,9 @@ pub const Light = struct {
     by_distance: bool = false,
     /// How big a lamp is across, in units; how wide a sun looks, in radians.
     size: f32 = 0,
+    /// Half an area light across and half up, in units: it faces along
+    /// `direction`, and `up` is its up.
+    halves: [2]f32 = .{ 0, 0 },
     /// A cookie's top, and how wide a spot light's is: the tangent of half
     /// its cone.
     up: [3]f32 = .{ 0, 1, 0 },
@@ -141,7 +144,7 @@ pub const Light = struct {
     /// is. A light baked whole is not drawn over the lightmap.
     direct: bool,
 
-    pub const Kind = enum { sun, point, spot };
+    pub const Kind = enum { sun, point, spot, area };
 };
 
 pub const Scene = struct {
@@ -530,6 +533,41 @@ const World = struct {
                 }
                 return color * splat(facing * fade * seen / @as(f32, @floatFromInt(count)));
             },
+            .area => {
+                const place = vec(light.position);
+                const d = length(place - p);
+                if (d >= light.range) return splat(0);
+                const aim = normalize(vec(light.direction));
+                const up = normalize(vec(light.up));
+                const right = cross(aim, up);
+                var near = d / light.range;
+                near = near * near;
+                near = @max(1 - near * near, 0);
+                const count = @max(rays, 1);
+                var sum = splat(0);
+                // Its light, from points of it as many as the rays: each as a
+                // point of its share of the energy, as far off and as aslant
+                // of it as it is. See the shader's `rectLamp`.
+                for (0..count) |_| {
+                    const across = (random.float(f32) * 2 - 1) * light.halves[0];
+                    const along = (random.float(f32) * 2 - 1) * light.halves[1];
+                    const target = place + right * splat(across) + up * splat(along);
+                    const toward = target - p;
+                    const far = @max(length(toward), least_lamp_distance);
+                    const l = toward / splat(far);
+                    const facing = dot(n, l);
+                    const leaving = -dot(l, aim);
+                    if (facing <= 0 or leaving <= 0) continue;
+                    if (self.tree.blocked(p, l, far * 0.999, holes_filter)) continue;
+                    var from = vec(light.color);
+                    if (light.cookie) |image| {
+                        const c = self.texel(image, .{ std.math.clamp(0.5 + 0.5 * across / light.halves[0], 0.002, 0.998), std.math.clamp(0.5 - 0.5 * along / light.halves[1], 0.002, 0.998) });
+                        from *= Vec3{ c[0], c[1], c[2] };
+                    }
+                    sum += from * splat(facing * leaving / (far * far));
+                }
+                return sum * splat(near * near / @as(f32, @floatFromInt(count)));
+            },
         }
     }
 
@@ -538,10 +576,11 @@ const World = struct {
     fn sees(self: *const World, light: Light, p: Vec3) bool {
         switch (light.kind) {
             .sun => return !self.tree.blocked(p, normalize(vec(light.direction)), std.math.floatMax(f32), self.holes()),
-            .point, .spot => {
+            .point, .spot, .area => {
                 const to = vec(light.position) - p;
                 const d = length(to);
                 if (d <= 0 or d >= light.range) return false;
+                if (light.kind == .area and dot(to, normalize(vec(light.direction))) >= 0) return false;
                 return !self.tree.blocked(p, to / splat(d), d * 0.999, self.holes());
             },
         }
@@ -1560,6 +1599,39 @@ fn meanOf(result: Result, instance: u32) [3]f32 {
     const middle = 3 * across / 4 - across / 4;
     const n: f64 = @floatFromInt(middle * middle);
     return .{ @floatCast(sum[0] / n), @floatCast(sum[1] / n), @floatCast(sum[2] / n) };
+}
+
+test "an area light from afar lights as a point of its energy, up close as much of the sky as it fills, and nothing behind it" {
+    var triangles: std.ArrayList(Triangle) = .empty;
+    defer triangles.deinit(testing.allocator);
+    // Far under all of it: only there for the rays to have something.
+    try quad(&triangles, .{ .{ -1, -50, 1 }, .{ 1, -50, 1 }, .{ 1, -50, -1 }, .{ -1, -50, -1 } }, .{ 0, 1, 0 }, 0, 0);
+    var materials = [_]Material{.{}};
+    var world = try World.init(testing.allocator, .{
+        .triangles = triangles.items,
+        .instances = &.{.{ .lit = true, .least_texels = 8 }},
+        .materials = &materials,
+        .images = &.{},
+        .lights = &.{},
+    }, .{});
+    defer world.deinit(testing.allocator);
+    var prng: std.Random.DefaultPrng = .init(3);
+    const random = prng.random();
+    const up: Vec3 = .{ 0, 1, 0 };
+    const area: Light = .{ .kind = .area, .position = .{ 0, 10, 0 }, .direction = .{ 0, -1, 0 }, .up = .{ 0, 0, 1 }, .color = .{ 8, 8, 8 }, .range = 1000, .halves = .{ 0.1, 0.1 }, .direct = true };
+    const point: Light = .{ .kind = .point, .position = .{ 0, 10, 0 }, .color = .{ 8, 8, 8 }, .range = 1000, .attenuation = 2, .by_distance = true, .direct = true };
+    const far = world.lightOn(area, .{ 0, 0, 0 }, up, 64, random);
+    const as_point = world.lightOn(point, .{ 0, 0, 0 }, up, 64, random);
+    try testing.expectApproxEqRel(as_point[0], far[0], 0.002);
+    // Behind it, none.
+    const behind = world.lightOn(area, .{ 0, 11, 0 }, .{ 0, -1, 0 }, 64, random);
+    try testing.expectEqual(@as(f32, 0), behind[0]);
+    // Right under a big one: a surface sees it fill its sky, each point of it
+    // giving pi over its area, as the shader's `rectLamp` has it.
+    var big = area;
+    big.halves = .{ 50, 50 };
+    const near = world.lightOn(big, .{ 0, 9.9, 0 }, up, 4000, random);
+    try testing.expectApproxEqRel(8 * std.math.pi / (100.0 * 100.0), near[0], 0.15);
 }
 
 test "emission pictures multiply the colour or add their own light, including black texels and no picture" {

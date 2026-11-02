@@ -272,6 +272,7 @@ pub const Camera3D = components.Camera3D;
 pub const DirectionalLight3D = components.DirectionalLight3D;
 pub const PointLight3D = components.PointLight3D;
 pub const SpotLight3D = components.SpotLight3D;
+pub const AreaLight3D = components.AreaLight3D;
 pub const Environment = components.Environment;
 pub const FogVolume = components.FogVolume;
 pub const ReflectionProbe3D = components.ReflectionProbe3D;

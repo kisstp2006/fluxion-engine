@@ -20,6 +20,7 @@ const PrimitiveMesh3D = components.PrimitiveMesh3D;
 const Material3D = components.Material3D;
 const Camera3D = components.Camera3D;
 const DirectionalLight3D = components.DirectionalLight3D;
+const AreaLight3D = components.AreaLight3D;
 const PointLight3D = components.PointLight3D;
 const SpotLight3D = components.SpotLight3D;
 const Environment = components.Environment;
@@ -388,6 +389,37 @@ test "a lamp that falls off with the distance says so to the shader, with its gl
     var widest: f32 = 0;
     for (app.renderer3d.lamps.items) |held| widest = @max(widest, held.near);
     try testing.expectEqual(@as(f32, 0.25), widest);
+}
+
+test "an area light is its rectangle as its scale makes it, each point of it a share of its energy, and shines on one side of it" {
+    const app = try headless();
+    defer app.destroy();
+    _ = try looking(app);
+    _ = try boxAt(app, 0, 0, 0);
+    var placed: Transform3D = .at(0, 3, 0);
+    placed.scale = .init(2, 1, 1);
+    placed.lookAt(.zero, .unit_z);
+    _ = try app.world.spawnWith(.{ placed, AreaLight3D{ .width = 1, .height = 0.5, .energy = 4, .range = 8, .specular = 0.25, .volumetric = 2, .shadow = true } });
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.lamps_kept);
+    const lamp = app.renderer3d.lamps.items[0];
+    try testing.expectEqual(@as(f32, 1), lamp.half_size[0]);
+    try testing.expectEqual(@as(f32, 0.25), lamp.half_size[1]);
+    // From afar a point of this energy: spread over a rectangle of one square
+    // unit, by pi, as its light is counted over the sky.
+    try testing.expectApproxEqAbs(@as(f32, 4 * std.math.pi), lamp.color[0], 0.001);
+    // It has no cone, and falls by itself.
+    try testing.expectEqual(@as(f32, -2), lamp.edge);
+    try testing.expectEqual(@as(f32, 0), lamp.falloff);
+    try testing.expectEqual(@as(f32, 0.25), lamp.specular);
+    try testing.expect(lamp.air > 0);
+    try testing.expectApproxEqAbs(@as(f32, -1), lamp.aim.y, 0.001);
+    try testing.expectEqual(@as(f32, 1), lamp.shadow.?.size);
+    // Its shadow sees the sides of a cube, and that over it none of what is
+    // drawn, as nothing there is lit.
+    const up_side = app.renderer3d.plan.views.items[2].seen;
+    try testing.expectEqual(@as(usize, 6), app.renderer3d.plan.views.items.len);
+    try testing.expect(!up_side);
 }
 
 test "a light that casts a shadow draws what it sees into the atlas: a spot one view, a point light six, a sun its cascades" {

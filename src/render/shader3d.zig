@@ -63,6 +63,7 @@ const shader = @import("fluxion_shader");
 const material = @import("material.zig");
 const mesh = @import("mesh.zig");
 const shadows3d = @import("shadows3d.zig");
+const area_lobes = @import("area_lobes.zig");
 const fog_volumes = @import("fog_volumes.zig");
 const sky = @import("sky.zig");
 const decals = @import("decals.zig");
@@ -90,6 +91,8 @@ pub const shadow_depth_slot = 6;
 /// the fog in froxels (`froxel_fog.slot`).
 pub const texture_count = 16;
 pub const cookie_slot = 7;
+/// How many texels across a light's cookie is in the atlas.
+pub const cookie_tile = 256;
 /// The light from everywhere baked for a frame: the lightmap at this slot,
 /// and the probes' samples, `Probes`, the block at this one.
 pub const lightmap_slot = 8;
@@ -243,8 +246,11 @@ pub const Lights = extern struct {
     /// and how far for the whole picture; nought across for none.
     cookies: [most_lamps][4]f32,
     /// How much of its light the air throws back a metre, in its first
-    /// number: `volumetric`, for the froxels.
+    /// number: `volumetric`, for the froxels; then how wide it is: a ball's
+    /// radius and nought, or a rectangle's half across and half up.
     air: [most_lamps][4]f32,
+    /// How the gloss sees a rectangle: see `area_lobes.zig`.
+    lobes: [area_lobes.side * area_lobes.side][4]f32,
 };
 
 /// One mesh drawn: read by the shader per instance.
@@ -343,6 +349,8 @@ pub const lights_block =
     \\    vec4 LIGHT_UPS[64];
     \\    vec4 LIGHT_COOKIES[64];
     \\    vec4 LIGHT_AIR[64];
+    \\
+++ std.fmt.comptimePrint("    vec4 LIGHT_LOBES[{d}];\n", .{area_lobes.side * area_lobes.side}) ++
     \\}
     \\
 ;
@@ -380,7 +388,42 @@ pub const spiral_part =
 /// Where a lamp's light reaches and which of its shadow's views looks at a
 /// point: what the surfaces' `lamp` and the froxels' fog both ask. Wants
 /// `toLinear`, the `Lights` and `Shadows` blocks and `COOKIE_ATLAS`.
-pub const lamp_part =
+/// How a rectangle is seen from a point: what `lamp_part` and the probe
+/// volumes' relighting both read.
+pub const rect_part =
+    \\// What an edge of a polygon, from `a` to `b` round the sphere, adds to what
+    \\// the polygon gives a surface: Hill and Heitz's fit to its arc over its sine,
+    \\// over two pi, as a sum over a whole hemisphere is one.
+    \\vec3 edgeFlow(vec3 a, vec3 b) {
+    \\    float x = dot(a, b);
+    \\    float y = abs(x);
+    \\    float top = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    \\    float under = 3.4175940 + (4.1616724 + y) * y;
+    \\    float v = top / under;
+    \\    float part = x > 0.0 ? v : 0.5 / sqrt(max(1.0 - x * x, 0.0000001)) - v;
+    \\    return cross(a, b) * part;
+    \\}
+    \\
+    \\// How a rectangle lights what is here, `to` its middle and half of it
+    \\// `across` and `along`: a way pointing at the light it gives, whose length
+    \\// is the share of a whole sky of it a surface facing that way gets. Far from
+    \\// it, as much as a point gives, as the sum would lose to rounding.
+    \\vec3 rectFlow(vec3 to, vec3 across, vec3 along) {
+    \\    float far = dot(to, to);
+    \\    if (far > 64.0 * (dot(across, across) + dot(along, along))) {
+    \\        vec3 facing = cross(across, along) * 1.27323954;
+    \\        return to * (abs(dot(to, facing)) / (far * far));
+    \\    }
+    \\    vec3 a = normalize(to - across - along);
+    \\    vec3 b = normalize(to + across - along);
+    \\    vec3 c = normalize(to + across + along);
+    \\    vec3 d = normalize(to - across + along);
+    \\    return edgeFlow(a, b) + edgeFlow(b, c) + edgeFlow(c, d) + edgeFlow(d, a);
+    \\}
+    \\
+;
+
+pub const lamp_part = rect_part ++ std.fmt.comptimePrint("const float RECT_PICTURE = {d}.0;\n\n", .{cookie_tile}) ++
     \\// Which of lamp `at`'s shadow views looks at a point `l` from the lamp's
     \\// way: a spot light's one, the side of a point light's cube it is on.
     \\int lampView(int at, vec3 l) {
@@ -409,6 +452,44 @@ pub const lamp_part =
     \\    return view;
     \\}
     \\
+    \\// What a rectangle's light is at its point `at` half-way across and up, from
+    \\// minus one to one, by its cookie: blurred by `level`, of `RECT_PICTURE`
+    \\// texels across.
+    \\vec3 rectPicture(int at, vec2 on, float level) {
+    \\    vec4 cookie = LIGHT_COOKIES[at];
+    \\    if (cookie.z <= 0.0) {
+    \\        return vec3(1.0);
+    \\    }
+    \\    float edge = 0.5 * exp2(level) / RECT_PICTURE;
+    \\    vec2 uv = clamp(vec2(0.5 + 0.5 * on.x, 0.5 - 0.5 * on.y), vec2(edge), vec2(1.0 - edge));
+    \\    return toLinear(sample_level(COOKIE_ATLAS, cookie.xy + uv * cookie.zw, level).rgb);
+    \\}
+    \\
+    \\// How much of a rectangle's light is left `d` from it: it falls with the
+    \\// distance by itself, and is cut off smoothly toward its range.
+    \\float rectFade(float d, float range) {
+    \\    float near = d / range;
+    \\    near = near * near;
+    \\    near = max(1.0 - near * near, 0.0);
+    \\    return near * near;
+    \\}
+    \\
+    \\// A rectangle's light arriving at `p`: what the rectangle gives it, whichever
+    \\// way a surface there faces - nothing behind it.
+    \\vec4 rectArriving(int at, vec3 p, vec3 to, float d) {
+    \\    vec3 aim = LIGHT_AIMS[at].xyz;
+    \\    if (dot(to, aim) >= 0.0) {
+    \\        return vec4(0.0);
+    \\    }
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    vec3 up = LIGHT_UPS[at].xyz;
+    \\    vec3 right = cross(aim, up);
+    \\    vec3 off = p - LIGHT_PLACES[at].xyz;
+    \\    vec2 nearest = clamp(vec2(dot(off, right) / sized.y, dot(off, up) / sized.z), vec2(-1.0), vec2(1.0));
+    \\    float flow = length(rectFlow(to, right * sized.y, up * sized.z));
+    \\    return vec4(LIGHT_COLORS[at].rgb * rectPicture(at, nearest, 3.0) * (flow * rectFade(d, LIGHT_PLACES[at].w)), d);
+    \\}
+    \\
     \\// Lamp `at`'s light arriving at `p`, before a surface takes any or a
     \\// shadow stops it: its colour as far as it reaches, its cone lets it
     \\// and its cookie colours it, and in `w` how far away the lamp is. None
@@ -419,6 +500,9 @@ pub const lamp_part =
     \\    float d = length(to);
     \\    if (d >= place.w) {
     \\        return vec4(0.0);
+    \\    }
+    \\    if (LIGHT_AIR[at].z > 0.0) {
+    \\        return rectArriving(at, p, to, d);
     \\    }
     \\    vec3 l = to / max(d, 0.0001);
     \\    vec4 color = LIGHT_COLORS[at];
@@ -690,7 +774,9 @@ const engine_head =
     \\// How lit `p`, on a surface facing `ng`, is in shadow view `view` of a
     \\// light that is `l` from it: one where nothing nearer the light stands
     \\// between, nought where something does. `how` is the light's bias toward
-    \\// it and along the surface, in texels, its blur in texels, and its size.
+    \\// it and along the surface, in texels, its blur in texels, and its size;
+    \\// `axes` the ways a reading round the point goes, across and up: one and none
+    \\// for a round light, as a rectangle's sides are seen for one.
     \\//
     \\// A reading beside the point is compared with the depth the surface
     \\// itself has there - its plane, followed across the shadow's picture -
@@ -698,7 +784,7 @@ const engine_head =
     \\// shadow itself however wide the filter, and the push that keeps it out
     \\// of its own shadow can be small, which is what lets no light in at the
     \\// foot of a wall.
-    \\float shadowOf(int view, vec3 p, vec3 ng, vec3 l, vec4 how) {
+    \\float shadowOf(int view, vec3 p, vec3 ng, vec3 l, vec4 how, vec4 axes) {
     \\    vec4 info = SHADOW_VIEWS[view];
     \\    mat4 m = SHADOW_MATRICES[view];
     \\    vec4 seen = m * vec4(p, 1.0);
@@ -770,7 +856,8 @@ const engine_head =
     \\        float blockers = 0.0;
     \\        float found = 0.0;
     \\        for (int i = 0; i < taps; i = i + 1) {
-    \\            vec2 off = spiralTurned(i, taps, turn) * (search * one);
+    \\            vec2 ring = spiralTurned(i, taps, turn);
+    \\            vec2 off = (axes.xy * ring.x + axes.zw * ring.y) * (search * one);
     \\            float depth = sample_level(SHADOW_DEPTH, clamp(here.xy + off, rect.xy, rect.zw), 0.0).r;
     \\            if (depth < here.z + dot(lean, off)) {
     \\                blockers = blockers + depth;
@@ -827,7 +914,8 @@ const engine_head =
     \\    float amount = 0.0;
     \\    [[dont_unroll]] for (int i = 0; i < 64; i = i + 1) {
     \\        if (i < count) {
-    \\            vec2 off = spiralTurned(i, count, turn) * (radius * one);
+    \\            vec2 ring = spiralTurned(i, count, turn);
+    \\            vec2 off = (axes.xy * ring.x + axes.zw * ring.y) * (radius * one);
     \\            amount = amount + sample_compare(SHADOW_MAP, clamp(here.xy + off, rect.xy, rect.zw), here.z + dot(lean, off));
     \\        }
     \\    }
@@ -886,9 +974,9 @@ const engine_head =
     \\        }
     \\        toward = 0.0;
     \\    }
-    \\    float amount = shadowOf(first + cascade, p, ng, l, how);
+    \\    float amount = shadowOf(first + cascade, p, ng, l, how, vec4(1.0, 0.0, 0.0, 1.0));
     \\    if (toward > 0.0) {
-    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how), toward);
+    \\        amount = mix(amount, shadowOf(first + cascade + 1, p, ng, l, how, vec4(1.0, 0.0, 0.0, 1.0)), toward);
     \\    }
     \\    return mix(amount, 1.0, smoothstep(soft.z, soft.w, d));
     \\}
@@ -901,7 +989,23 @@ const engine_head =
     \\        return 1.0;
     \\    }
     \\    vec4 soft = LAMP_SOFTNESS[at];
-    \\    return shadowOf(lampView(at, l), p, ng, l, vec4(s.z, s.w, soft.x, soft.y));
+    \\    int view = lampView(at, l);
+    \\    vec4 axes = vec4(1.0, 0.0, 0.0, 1.0);
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    if (sized.z > 0.0) {
+    \\        // A rectangle's shadow spreads across each of its sides by as much as
+    \\        // that side is seen across from here: how far its half moves in the
+    \\        // shadow's picture, against a round light of its size.
+    \\        mat4 m = SHADOW_MATRICES[view];
+    \\        vec4 seen = m * vec4(p, 1.0);
+    \\        vec3 up = LIGHT_UPS[at].xyz;
+    \\        vec4 a = m * vec4(p + cross(LIGHT_AIMS[at].xyz, up) * sized.y, 1.0);
+    \\        vec4 b = m * vec4(p + up * sized.z, 1.0);
+    \\        float least = seen.w * 0.25;
+    \\        float per = SHADOW_VIEWS[view].z * seen.w / max(SHADOW_ATLAS.x * soft.y, 0.000001);
+    \\        axes = vec4((a.xy / max(a.w, least) - seen.xy / seen.w) * per, (b.xy / max(b.w, least) - seen.xy / seen.w) * per);
+    \\    }
+    \\    return shadowOf(view, p, ng, l, vec4(s.z, s.w, soft.x, soft.y), axes);
     \\}
     \\
     \\// One sun's light on a surface at `p`, which faces `ng` and is lit as
@@ -914,44 +1018,169 @@ const engine_head =
     \\    return light * (sunShadow(which, p, ng) * cloudShadow(p, SUN_DIRECTIONS[which].xyz));
     \\}
     \\
+++ std.fmt.comptimePrint("const float RECT_LOBES = {d}.0;\nconst float RECT_LEAST_ROUGH = {d};\n\n", .{ area_lobes.side, area_lobes.least_roughness }) ++
+    \\// What the gloss of a surface so rough, seen `n_v` from straight on, makes of
+    \\// the world: `(a 0 b) (0 c 0) (d 0 1)`, read between the cells of the table.
+    \\vec4 rectLobe(float roughness, float n_v) {
+    \\    float rough = max(roughness, RECT_LEAST_ROUGH);
+    \\    vec2 place = vec2((rough - RECT_LEAST_ROUGH) / (1.0 - RECT_LEAST_ROUGH), sqrt(max(1.0 - n_v, 0.0))) * (RECT_LOBES - 1.0);
+    \\    vec2 low = min(floor(place), vec2(RECT_LOBES - 2.0));
+    \\    vec2 f = place - low;
+    \\    int row = int(RECT_LOBES + 0.5);
+    \\    int cell = int(low.x + 0.5) + int(low.y + 0.5) * row;
+    \\    vec4 m = mix(mix(LIGHT_LOBES[cell], LIGHT_LOBES[cell + 1], f.x), mix(LIGHT_LOBES[cell + row], LIGHT_LOBES[cell + row + 1], f.x), f.y);
+    \\    float alpha = rough * rough;
+    \\    return vec4(m.x / alpha, m.y / alpha, m.z / alpha, m.w);
+    \\}
+    \\
+    \\// Where the edge from `a`, over the horizon, to `b`, under it, crosses it.
+    \\vec3 rectCut(vec3 a, vec3 b) {
+    \\    return normalize(a * (-b.z) + b * a.z);
+    \\}
+    \\
+    \\// What an edge gives that of it over the horizon, in a space whose `z` is up.
+    \\float rectEdgeOver(vec3 a, vec3 b) {
+    \\    if (a.z <= 0.0 && b.z <= 0.0) {
+    \\        return 0.0;
+    \\    }
+    \\    if (a.z <= 0.0) {
+    \\        return edgeFlow(rectCut(b, a), b).z;
+    \\    }
+    \\    if (b.z <= 0.0) {
+    \\        return edgeFlow(a, rectCut(a, b)).z;
+    \\    }
+    \\    return edgeFlow(a, b).z;
+    \\}
+    \\
+    \\// How a lobe in which up is `z` sees the rectangle with the corners `c0` to
+    \\// `c3`, from here, through the rows `x`, `y` and `z`, as a share of all of it:
+    \\// the edges over its horizon, and the arc of the horizon between where they
+    \\// go under and where they come back. A flat shape crosses a plane through
+    \\// the eye twice or not at all.
+    \\float rectSeen(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 x, vec3 y, vec3 z) {
+    \\    vec3 a = normalize(vec3(dot(c0, x), dot(c0, y), dot(c0, z)));
+    \\    vec3 b = normalize(vec3(dot(c1, x), dot(c1, y), dot(c1, z)));
+    \\    vec3 c = normalize(vec3(dot(c2, x), dot(c2, y), dot(c2, z)));
+    \\    vec3 d = normalize(vec3(dot(c3, x), dot(c3, y), dot(c3, z)));
+    \\    float sum = rectEdgeOver(a, b) + rectEdgeOver(b, c) + rectEdgeOver(c, d) + rectEdgeOver(d, a);
+    \\    float highest = max(max(a.z, b.z), max(c.z, d.z));
+    \\    float lowest = min(min(a.z, b.z), min(c.z, d.z));
+    \\    if (highest > 0.0 && lowest <= 0.0) {
+    \\        vec3 gone = vec3(1.0, 0.0, 0.0);
+    \\        vec3 back = vec3(1.0, 0.0, 0.0);
+    \\        if (a.z > 0.0 && b.z <= 0.0) { gone = rectCut(a, b); }
+    \\        if (b.z > 0.0 && c.z <= 0.0) { gone = rectCut(b, c); }
+    \\        if (c.z > 0.0 && d.z <= 0.0) { gone = rectCut(c, d); }
+    \\        if (d.z > 0.0 && a.z <= 0.0) { gone = rectCut(d, a); }
+    \\        if (b.z > 0.0 && a.z <= 0.0) { back = rectCut(b, a); }
+    \\        if (c.z > 0.0 && b.z <= 0.0) { back = rectCut(c, b); }
+    \\        if (d.z > 0.0 && c.z <= 0.0) { back = rectCut(d, c); }
+    \\        if (a.z > 0.0 && d.z <= 0.0) { back = rectCut(a, d); }
+    \\        sum = sum + edgeFlow(gone, back).z;
+    \\    }
+    \\    return max(sum, 0.0);
+    \\}
+    \\
+    \\// A rectangle's light on a surface: what it scatters by how the surface
+    \\// sees the rectangle, what it mirrors by how its gloss sees it - the table's
+    \\// transform (Heitz et al. 2016) - and as much as `shineGlossed` gives of
+    \\// each. A grain draws the lobe out along it. The clear coat sees it through
+    \\// a gloss of its own.
+    \\vec3 rectLamp(int at, vec3 p, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
+    \\    vec4 place = LIGHT_PLACES[at];
+    \\    vec3 to = place.xyz - p;
+    \\    float d = length(to);
+    \\    vec3 aim = LIGHT_AIMS[at].xyz;
+    \\    if (d >= place.w || dot(to, aim) >= 0.0) {
+    \\        return vec3(0.0);
+    \\    }
+    \\    vec4 sized = LIGHT_AIR[at];
+    \\    vec3 up = LIGHT_UPS[at].xyz;
+    \\    vec3 right = cross(aim, up);
+    \\    vec3 across = right * sized.y;
+    \\    vec3 along = up * sized.z;
+    \\    vec3 c0 = to - across - along;
+    \\    vec3 c1 = to + across - along;
+    \\    vec3 c2 = to + across + along;
+    \\    vec3 c3 = to - across + along;
+    \\    float n_v = clamp(dot(n, v), 0.0001, 1.0);
+    \\    vec3 flat_v = v - n * dot(n, v);
+    \\    float flat_length = length(flat_v);
+    \\    vec3 x = flat_length > 0.0001 ? flat_v / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    \\    vec3 y = cross(n, x);
+    \\    float gloss = LIGHT_CONES[at].z;
+    \\    vec3 f0 = mix(vec3(FACING.z), albedo, metallic);
+    \\    vec2 ab = envBrdf(roughness, n_v);
+    \\    vec3 once = f0 * ab.x + vec3(ab.y);
+    \\    vec3 off = p - place.xyz;
+    \\    vec2 nearest = clamp(vec2(dot(off, right) / sized.y, dot(off, up) / sized.z), vec2(-1.0), vec2(1.0));
+    \\    vec3 scattered = max(vec3(1.0) - once, vec3(0.0)) * (1.0 - metallic) * albedo * rectPicture(at, nearest, 3.0) * rectSeen(c0, c1, c2, c3, x, y, n);
+    \\    // Where the mirrored ray meets it, for what colours what it mirrors.
+    \\    vec3 mirrored_ray = reflect(-v, n);
+    \\    float toward = dot(mirrored_ray, aim);
+    \\    float along_ray = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
+    \\    vec3 hit = mirrored_ray * max(along_ray, 0.0) - to;
+    \\    vec2 mirrored = clamp(vec2(dot(hit, right) / sized.y, dot(hit, up) / sized.z), vec2(-1.0), vec2(1.0));
+    \\    vec3 picture = rectPicture(at, mirrored, 4.0 * sqrt(max(roughness, 0.0)));
+    \\    vec4 m = rectLobe(roughness, n_v);
+    \\    vec3 lobe_x = x * m.x + n * m.y;
+    \\    vec3 lobe_y = y * m.z;
+    \\    vec3 lobe_z = x * m.w + n;
+    \\    // Drawn out along its grain, in the lobe's own space: where its peak, the
+    \\    // way it mirrors, stays where it is.
+    \\    if (abs(COAT.z) > 0.001 && dot(tangent.xyz, tangent.xyz) > 0.001) {
+    \\        vec3 t = normalize(tangent.xyz - n * dot(n, tangent.xyz));
+    \\        vec3 b = cross(n, t) * tangent.w;
+    \\        vec3 grain = t * cos(COAT.w) + b * sin(COAT.w);
+    \\        vec2 g = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
+    \\        float by_grain = 1.0 / max(1.0 + COAT.z, 0.01) - 1.0;
+    \\        float by_against = 1.0 / max(1.0 - COAT.z, 0.01) - 1.0;
+    \\        vec3 along_grain = lobe_x * g.x + lobe_y * g.y;
+    \\        vec3 against_grain = lobe_y * g.x - lobe_x * g.y;
+    \\        lobe_x = lobe_x + along_grain * (g.x * by_grain) - against_grain * (g.y * by_against);
+    \\        lobe_y = lobe_y + along_grain * (g.y * by_grain) + against_grain * (g.x * by_against);
+    \\    }
+    \\    vec3 under = scattered + mirrorOf(roughness, n_v, f0) * picture * (gloss * rectSeen(c0, c1, c2, c3, lobe_x, lobe_y, lobe_z));
+    \\    if (COAT.x > 0.0) {
+    \\        vec4 coat = rectLobe(COAT.y, n_v);
+    \\        float coat_f = (0.04 + 0.96 * pow(1.0 - n_v, 5.0)) * COAT.x;
+    \\        float coat_seen = rectSeen(c0, c1, c2, c3, x * coat.x + n * coat.y, y * coat.z, x * coat.w + n);
+    \\        under = under * (1.0 - coat_f) + picture * (coat_f * gloss * coat_seen);
+    \\    }
+    \\    return LIGHT_COLORS[at].rgb * under * rectFade(d, place.w);
+    \\}
+    \\
     \\// One lamp's light on a surface at `p`: none for -1.
     \\vec3 lamp(float which, vec3 p, vec3 ng, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
     \\    if (which < 0.0) {
     \\        return vec3(0.0);
     \\    }
     \\    int at = int(which + 0.5);
+    \\    if (LIGHT_AIR[at].z > 0.0) {
+    \\        vec3 lit = rectLamp(at, p, n, v, albedo, metallic, roughness, tangent);
+    \\        if (lit.r + lit.g + lit.b <= 0.0) {
+    \\            return lit;
+    \\        }
+    \\        return lit * lampShadow(at, p, ng, normalize(LIGHT_PLACES[at].xyz - p));
+    \\    }
     \\    vec4 arriving = lampArriving(at, p);
     \\    if (arriving.r + arriving.g + arriving.b <= 0.0) {
     \\        return vec3(0.0);
     \\    }
     \\    vec3 l = (LIGHT_PLACES[at].xyz - p) / max(arriving.w, 0.0001);
     \\    // A lamp with a size: what it mirrors comes from its point nearest the
-    \\    // mirrored ray, and spreads the wider it looks from here. A rectangle
-    \\    // `LIGHT_AIR.yz` half across its up and right, or a ball of `y`.
+    \\    // mirrored ray, and spreads the wider it looks from here.
     \\    vec3 shines = l;
     \\    float wide = 0.0;
-    \\    vec4 sized = LIGHT_AIR[at];
-    \\    if (sized.y > 0.0) {
+    \\    float radius = LIGHT_AIR[at].y;
+    \\    if (radius > 0.0) {
     \\        vec3 mirrored_ray = reflect(-v, n);
     \\        vec3 to = LIGHT_PLACES[at].xyz - p;
-    \\        vec3 to_shines = to;
-    \\        float reach = sized.y;
-    \\        if (sized.z > 0.0) {
-    \\            vec3 aim = LIGHT_AIMS[at].xyz;
-    \\            vec3 up = LIGHT_UPS[at].xyz;
-    \\            vec3 right = cross(aim, up);
-    \\            float toward = dot(mirrored_ray, aim);
-    \\            float along = toward < -0.0001 ? dot(to, aim) / toward : 0.0;
-    \\            vec3 off = mirrored_ray * max(along, 0.0) - to;
-    \\            to_shines = to + right * clamp(dot(off, right), -sized.y, sized.y) + up * clamp(dot(off, up), -sized.z, sized.z);
-    \\            reach = (sized.y + sized.z) * 0.5;
-    \\        } else {
-    \\            vec3 past = mirrored_ray * dot(to, mirrored_ray) - to;
-    \\            to_shines = to + past * clamp(sized.y / max(length(past), 0.0001), 0.0, 1.0);
-    \\        }
+    \\        vec3 past = mirrored_ray * dot(to, mirrored_ray) - to;
+    \\        vec3 to_shines = to + past * clamp(radius / max(length(past), 0.0001), 0.0, 1.0);
     \\        float away = max(length(to_shines), 0.0001);
     \\        shines = to_shines / away;
-    \\        wide = reach / (2.0 * away);
+    \\        wide = radius / (2.0 * away);
     \\    }
     \\    vec3 light = shineGlossed(n, v, l, shines, albedo, metallic, roughness, LIGHT_CONES[at].z, wide, tangent) * arriving.rgb;
     \\    if (light.r + light.g + light.b <= 0.0) {
@@ -2304,7 +2533,7 @@ fn checkLayout(module: *const shader.Module) void {
     }) |pair| std.debug.assert(look.offsetOf(pair[0]).? == @offsetOf(Look, pair[1]));
     std.debug.assert(look.size == @sizeOf(Look));
     const lights = module.block("Lights").?;
-    inline for (.{ .{ "LIGHT_PLACES", "places" }, .{ "LIGHT_COLORS", "colors" }, .{ "LIGHT_AIMS", "aims" }, .{ "LIGHT_CONES", "cones" }, .{ "LIGHT_UPS", "ups" }, .{ "LIGHT_COOKIES", "cookies" }, .{ "LIGHT_AIR", "air" } }) |pair| {
+    inline for (.{ .{ "LIGHT_PLACES", "places" }, .{ "LIGHT_COLORS", "colors" }, .{ "LIGHT_AIMS", "aims" }, .{ "LIGHT_CONES", "cones" }, .{ "LIGHT_UPS", "ups" }, .{ "LIGHT_COOKIES", "cookies" }, .{ "LIGHT_AIR", "air" }, .{ "LIGHT_LOBES", "lobes" } }) |pair| {
         std.debug.assert(lights.offsetOf(pair[0]).? == @offsetOf(Lights, pair[1]));
     }
     std.debug.assert(lights.size == @sizeOf(Lights));
@@ -2329,7 +2558,7 @@ fn checkLayout(module: *const shader.Module) void {
 test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 464), @sizeOf(Frame));
     try testing.expectEqual(@as(usize, 112), @sizeOf(Look));
-    try testing.expectEqual(@as(usize, 7168), @sizeOf(Lights));
+    try testing.expectEqual(@as(usize, 13568), @sizeOf(Lights));
     // Under the sixteen kilobytes every device binds a block of.
     try testing.expect(@sizeOf(shadows3d.Shadows) <= 16384);
     try testing.expectEqual(@as(usize, 128), @sizeOf(Instance));
@@ -2339,6 +2568,20 @@ test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 12288), @sizeOf(Skin));
     try testing.expectEqual(@as(usize, 20), @sizeOf(mesh.SkinVertex));
     for (0..Way.count) |at| try testing.expectEqual(at, Way.of(at).index());
+}
+
+test "the area lights' table turns a gloss the right way up" {
+    for (area_lobes.table, 0..) |cell, at| {
+        // Its determinant is above nought: a rectangle's corners stay in turn.
+        try testing.expect(cell[0] > 0 and cell[2] > 0);
+        try testing.expect(cell[0] > cell[1] * cell[3] * 0.001);
+        // Seen from straight on, a gloss leans no way.
+        if (at < area_lobes.side) {
+            try testing.expectApproxEqAbs(cell[0], cell[2], 0.01);
+            try testing.expectApproxEqAbs(@as(f32, 0), cell[1], 0.01);
+            try testing.expectApproxEqAbs(@as(f32, 0), cell[3], 0.01);
+        }
+    }
 }
 
 test "a shader's skinned variant is compiled when first asked for, for every backend, and kept" {

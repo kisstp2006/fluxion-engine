@@ -669,6 +669,7 @@ pub const engine_components = .{
     components3d.DirectionalLight3D,
     components3d.PointLight3D,
     components3d.SpotLight3D,
+    components3d.AreaLight3D,
     components3d.Environment,
     components3d.LightmapGI,
     components3d.ReflectionProbe3D,
