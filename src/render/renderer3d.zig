@@ -1165,7 +1165,7 @@ pub const Renderer3D = struct {
         self.frame_offsets.deinit(gpa);
         if (self.cookie_atlas) |atlas| device.destroyTexture(atlas);
         if (self.cookie_copy) |*copy| copy.deinit(device);
-        if (self.seen_behind) |*held| held.deinit(device);
+        if (self.seen_behind) |*held| held.deinit(gpa, device);
         self.gathered.deinit(gpa);
         self.items.deinit(gpa);
         self.staging.deinit(gpa);
@@ -1541,7 +1541,7 @@ pub const Renderer3D = struct {
                     try flat.drawRest(pass);
                     try list.endPass();
                     if (self.seen_behind == null) self.seen_behind = try .init(gpa, device, post.light_format);
-                    seen_behind = try self.seen_behind.?.take(device, list, targets.light, drawn_width, drawn_height);
+                    seen_behind = try self.seen_behind.?.take(gpa, device, list, targets.light, drawn_width, drawn_height);
                     try list.beginPass(.{
                         .color = .{
                             .target = .{ .texture = targets.drawnInto() },
@@ -2457,7 +2457,7 @@ pub const Renderer3D = struct {
         const own: MaterialHandle = ownMaterial(app, entry.entity);
         const chosen = if (!own.isNone() and app.materials.get(own) != null) own else made.surfaces[0].material;
         const look = materialOf(app, chosen);
-        if (look.transparency != .disabled or !look.shader.isNone()) return null;
+        if (look.transparency != .disabled or !look.shader.isNone() or shading.modelOf(look.shading).transmits(look)) return null;
         const looks = app.inherited.of(app.gpa, &app.world, entry.entity);
         if (!looks.visible or !std.meta.eql(looks.modulate, Color.white)) return null;
         return .{
@@ -2634,7 +2634,7 @@ pub const Renderer3D = struct {
         for (kept.mesh.surfaces) |surface| {
             const chosen = if (!own.isNone() and app.materials.get(own) != null) own else surface.material;
             const look = materialOf(app, chosen);
-            if (look.transparency != .disabled or look.cull == .front or !look.shader.isNone()) return false;
+            if (look.transparency != .disabled or look.cull == .front or !look.shader.isNone() or shading.modelOf(look.shading).transmits(look)) return false;
         }
         return true;
     }

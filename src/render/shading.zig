@@ -140,6 +140,11 @@ test "OpenPBR takes all a model's material says, and PBR says what it cannot sho
     try testing.expectEqual(@as(f32, 0.5), open.openpbr.specular_roughness_anisotropy);
     try testing.expectEqual(@as(f32, 0.5), open.openpbr.specular_weight);
     try testing.expectEqual(@as(f32, 300), open.openpbr.emission_luminance);
+    // As bright as it was, by the number a script may still set.
+    try testing.expectEqual(@as(f32, 3), modelOf(.openpbr).glow(open));
+    var running = open;
+    running.emission_energy = 2;
+    try testing.expectEqual(@as(f32, 6), modelOf(.openpbr).glow(running));
     try testing.expectEqual(@as(f32, 1), open.openpbr.fuzz_weight);
     var as_pbr = look;
     try testing.expect(modelOf(.pbr).adopt(&as_pbr) != null);

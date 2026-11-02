@@ -66,7 +66,10 @@ pub const Numbers = extern struct {
     thin_film_weight: f32 = 0,
     thin_film_thickness: f32 = 0.5,
     thin_film_ior: f32 = 1.4,
-    emission_luminance: f32 = 0,
+    /// How bright the light it gives off is, in nits. The specification starts it
+    /// at nought; here the emission colour starts black, which is no light as well,
+    /// and this at what one of the engine's units is, so a colour alone shines.
+    emission_luminance: f32 = nits_per_unit,
     /// A picture that says how much of what is where across the surface: the
     /// coat's weight in its red, the coat's roughness in its green, the fuzz's
     /// weight in its blue. It takes the occlusion picture's place. The alpha of
@@ -107,7 +110,7 @@ pub const Numbers = extern struct {
         .thin_film_weight = .{ attr.Group{ .name = "Thin film" }, attr.Range{ .min = 0, .max = 1 }, attr.Doc{ .text = "How much of the surface a thin film covers, which colours what it mirrors: oil, soap, tempered steel" } },
         .thin_film_thickness = .{ attr.Range{ .min = 0, .max = 1 }, attr.Unit{ .text = "µm" }, attr.Doc{ .text = "How thick the film is, in micrometres" } },
         .thin_film_ior = .{ attr.Range{ .min = 1, .max = 3 }, attr.Doc{ .text = "How the film bends light" } },
-        .emission_luminance = .{ attr.Group{ .name = "Emission" }, attr.Range{ .min = 0, .max = 1000 }, attr.Unit{ .text = "nits" }, attr.Doc{ .text = "How bright the light it gives off is: 100 is one of the engine's units" } },
+        .emission_luminance = .{ attr.Group{ .name = "Emission" }, attr.Range{ .min = 0, .max = 10000 }, attr.Unit{ .text = "nits" }, attr.Doc{ .text = "How bright the light it gives off is: 100 is one of the engine's units" } },
         .mask_texture = .{ attr.Group{ .name = "Pictures" }, attr.Doc{ .text = "How much of what is where: the coat's weight in its red, the coat's roughness in its green, the fuzz's weight in its blue. It takes the occlusion picture's place, and the alpha of the metalness and roughness picture is the transmission's weight" } },
         .geometry_thin_walled = .{ attr.Group{ .name = "Geometry" }, attr.Doc{ .text = "Whether it is a sheet with no inside: both sides look alike, and what it lets through does not bend" } },
         .geometry_tangent_rotation = .{ attr.Angle{}, attr.Doc{ .text = "How far the way anisotropy goes is turned from the mesh's tangents" } },
@@ -138,7 +141,7 @@ fn transmits(look: Material3DData) bool {
 
 /// What the specification's emission luminance is, of the engine's units: a
 /// surface lit white under light of one gives back about one.
-const nits_per_unit = 100;
+pub const nits_per_unit = 100;
 
 /// The ratio of IORs at the base, under as much of the coat as there is:
 /// `specular_ior_ratio`.
@@ -211,7 +214,7 @@ fn fill(look: Material3DData, out: *Look) void {
     out.more[11] = .{ scale[0] * open.subsurface_radius, scale[1] * open.subsurface_radius, scale[2] * open.subsurface_radius, std.math.clamp(open.subsurface_scatter_anisotropy, -1, 1) };
     // What it gives off, through its coat straight on.
     const light = toLinear(look.emission);
-    const energy = @max(open.emission_luminance, 0) / nits_per_unit;
+    const energy = glow(look);
     for (out.emission_color[0..3], light[0..3], coat[0..3]) |*c, l, through_coat| c.* = l * energy * std.math.lerp(1, through_coat, coat_weight);
     if (look.emission_mode == .add and !look.emission_texture.isNone()) out.emission_color[3] = energy;
 }
@@ -223,7 +226,8 @@ fn scatters(look: Material3DData) f32 {
 }
 
 fn glow(look: Material3DData) f32 {
-    return @max(look.openpbr.emission_luminance, 0) / nits_per_unit;
+    // Times the common number, which a script or a World2D sets while it runs.
+    return @max(look.emission_energy, 0) * @max(look.openpbr.emission_luminance, 0) / nits_per_unit;
 }
 
 /// A material read as metal and roughness, and what its file said of the coat,
@@ -242,6 +246,7 @@ fn adopt(look: *Material3DData) ?[]const u8 {
     }
     open.specular_weight = 2 * look.specular;
     open.emission_luminance = look.emission_energy * nits_per_unit;
+    look.emission_energy = 1;
     return null;
 }
 
