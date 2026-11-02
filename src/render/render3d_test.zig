@@ -593,7 +593,7 @@ test "a toon material draws with a shader of its own, its numbers in its block, 
     try testing.expectEqual(@as(usize, 2), renderer.items.items.len);
     var lines: usize = 0;
     for (renderer.items.items) |item| {
-        try testing.expectEqual(@import("shading.zig").Shading.toon, item.compiled.shading);
+        try testing.expectEqual(@import("shading.zig").Program.toon, item.compiled.shading);
         if (item.outline) lines += 1;
     }
     try testing.expectEqual(@as(usize, 1), lines);

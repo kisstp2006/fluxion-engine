@@ -652,7 +652,7 @@ pub const Renderer3D = struct {
     /// the passes below are made by `prepare`, the first time anything 3D
     /// is drawn: null until then.
     /// The engine's own shader, by the shading of what it draws.
-    plains: [shading.count]?shader3d.Compiled = @splat(null),
+    plains: [shading.program_count]?shader3d.Compiled = @splat(null),
     /// Whether `prepare` failed.
     prepare_failed: bool = false,
     post: ?post3d.Post3D = null,
@@ -1018,14 +1018,14 @@ pub const Renderer3D = struct {
     /// draws into no depth. One that fails fails every draw after it the
     /// same way, rather than compile it all again each frame.
     pub fn prepare(self: *Renderer3D, gpa: Allocator) !void {
-        if (self.plains[@intFromEnum(shading.Shading.pbr)] != null) return;
+        if (self.plains[@intFromEnum(shading.Program.pbr)] != null) return;
         if (self.prepare_failed) return error.ShaderFailed;
         const depth_format = self.depth_format orelse return;
         errdefer self.prepare_failed = true;
         const device = self.device;
         var problems: std.Io.Writer.Allocating = .init(gpa);
         defer problems.deinit();
-        const first_plain = &self.plains[@intFromEnum(shading.Shading.pbr)];
+        const first_plain = &self.plains[@intFromEnum(shading.Program.pbr)];
         first_plain.* = shader3d.compile(gpa, device, shader3d.plain, "3D", &problems.writer) catch |err| {
             log.err("the 3D shader: {s}", .{problems.written()});
             return err;
@@ -2794,18 +2794,18 @@ pub const Renderer3D = struct {
     }
 
     /// The engine's own shader for a surface of `which` shading.
-    fn plainOf(self: *Renderer3D, which: shading.Shading) *shader3d.Compiled {
+    fn plainOf(self: *Renderer3D, which: shading.Program) *shader3d.Compiled {
         return &self.plains[@intFromEnum(which)].?;
     }
 
     /// `plainOf`, compiled the first time a surface of that shading is drawn.
-    fn plainFor(self: *Renderer3D, gpa: Allocator, which: shading.Shading) !*shader3d.Compiled {
+    fn plainFor(self: *Renderer3D, gpa: Allocator, which: shading.Program) !*shader3d.Compiled {
         const kept = &self.plains[@intFromEnum(which)];
         if (kept.* == null) {
             var problems: std.Io.Writer.Allocating = .init(gpa);
             defer problems.deinit();
-            kept.* = shader3d.compileFor(gpa, self.device, shader3d.plain, shading.modelOf(which).label, which, &problems.writer) catch |err| {
-                log.err("the {s} shader: {s}", .{ shading.modelOf(which).label, problems.written() });
+            kept.* = shader3d.compileFor(gpa, self.device, shader3d.plain, shading.labelOf(which), which, &problems.writer) catch |err| {
+                log.err("the {s} shader: {s}", .{ shading.labelOf(which), problems.written() });
                 return err;
             };
         }
@@ -2820,8 +2820,9 @@ pub const Renderer3D = struct {
         if (found.found_existing) return found.value_ptr.*;
         errdefer _ = self.surface_looks.remove(key);
         const look = materialOf(app, chosen);
-        const plain = try self.plainFor(app.gpa, look.shading);
-        var compiled = if (look.shader.isNone()) plain else app.shaders.compiled3DFor(app, look.shader, look.shading) orelse plain;
+        const program = shading.modelOf(look.shading).program(look);
+        const plain = try self.plainFor(app.gpa, program);
+        var compiled = if (look.shader.isNone()) plain else app.shaders.compiled3DFor(app, look.shader, program) orelse plain;
         if (compiled.refused) compiled = plain;
         // Between levels too: a surface's pictures are asked for their
         // chains, and read from them once they have them.
@@ -2849,6 +2850,7 @@ pub const Renderer3D = struct {
         var seen = lookOf(look, !look.normal_texture.isNone() or compiled.writes_normal_map);
         seen.facing[3] = picturesTurned(app, look);
         seen.material_maps_side[0] = @log2(@as(f32, @floatFromInt(@max(maps.width, maps.height))));
+        seen.material_maps_side[2] = if (layered.count > 0) 1 else 0;
         found.value_ptr.* = .{
             .compiled = compiled,
             .textures = textures,

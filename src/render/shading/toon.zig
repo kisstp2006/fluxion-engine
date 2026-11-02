@@ -71,6 +71,11 @@ pub const model: shading.Model = .{
     .scatters = scatters,
     .adopt = adopt,
     .pictures = pictures,
+    .program = struct {
+        fn of(_: Material3DData) shading.Program {
+            return .toon;
+        }
+    }.of,
     .outlined = outlined,
 };
 

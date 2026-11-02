@@ -101,8 +101,8 @@ pub const Shader = struct {
     compiled_3d: ?shader3d.Compiled = null,
     /// The same for a surface of each other shading, compiled the first time
     /// one is drawn; `refused_3d` once one did not compile.
-    shaded_3d: [shading.count]?shader3d.Compiled = @splat(null),
-    refused_3d: [shading.count]bool = @splat(false),
+    shaded_3d: [shading.program_count]?shader3d.Compiled = @splat(null),
+    refused_3d: [shading.program_count]bool = @splat(false),
     /// Why it did not, at the file's lines; empty when it did.
     problems: []u8 = &.{},
     /// Counts up each time it is given new text.
@@ -338,7 +338,7 @@ pub const Shaders = struct {
 
     /// `compiled3DOf`, for a surface of `which` shading: compiled the first time
     /// one is drawn. Null where it does not compile as that, which is said once.
-    pub fn compiled3DFor(self: *Shaders, app: *App, handle: ShaderHandle, which: shading.Shading) ?*shader3d.Compiled {
+    pub fn compiled3DFor(self: *Shaders, app: *App, handle: ShaderHandle, which: shading.Program) ?*shader3d.Compiled {
         if (which == .pbr) return self.compiled3DOf(handle);
         const held = self.table.get(toId(handle)) orelse return null;
         if (held.compiled_3d == null) return null;
@@ -348,7 +348,7 @@ pub const Shaders = struct {
             defer problems.deinit();
             held.shaded_3d[at] = shader3d.compileFor(app.gpa, &app.device, held.text, held.source, which, &problems.writer) catch |err| blk: {
                 held.refused_3d[at] = true;
-                log.warn("{s} did not compile for a {s} surface: {t}\n{s}", .{ held.source, shading.modelOf(which).label, err, problems.written() });
+                log.warn("{s} did not compile for a {s} surface: {t}\n{s}", .{ held.source, shading.labelOf(which), err, problems.written() });
                 break :blk null;
             };
         }

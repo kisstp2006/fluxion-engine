@@ -54,6 +54,34 @@ comptime {
     }
 }
 
+/// What a surface is drawn by: a shading, or a shorter way of drawing some of what
+/// its materials are. Never in a file: a material says its shading.
+pub const Program = enum(u8) {
+    pbr,
+    toon,
+    openpbr,
+    openpbr_lean,
+};
+
+pub const program_count = @import("std").enums.values(Program).len;
+
+/// What goes into a program's shader.
+pub fn partsOf(comptime which: Program) Parts {
+    return switch (which) {
+        .pbr, .toon, .openpbr => modelOf(@field(Shading, @tagName(which))).parts,
+        .openpbr_lean => @import("shading/openpbr.zig").lean_parts,
+    };
+}
+
+/// A program's name, for what is said of it.
+pub fn labelOf(which: Program) []const u8 {
+    return switch (which) {
+        .pbr, .openpbr_lean => modelOf(if (which == .pbr) .pbr else .openpbr).label,
+        .toon => modelOf(.toon).label,
+        .openpbr => modelOf(.openpbr).label,
+    };
+}
+
 /// The most pictures a material reads past its five.
 pub const most_layers = 26;
 
@@ -80,7 +108,8 @@ pub const count = @import("std").enums.values(Shading).len;
 pub const Parts = struct {
     /// Worked out once a pixel, in the stage, before anything lights it: what
     /// a shading keeps in `private` values. It gives what the colour, the
-    /// roughness, the metalness and the alpha are times.
+    /// roughness, the metalness and the alpha are times. And `viewOf`, once the
+    /// normal is known, what every light would otherwise work out for itself.
     pixel: []const u8 = no_pixel,
     material_fields: []const u8 = "",
     gloss: []const u8,
@@ -106,6 +135,8 @@ pub const Model = struct {
     /// Its five pictures: what its shader reads as the colour, the light given
     /// off, the surface, the normal map and the occlusion.
     pictures: *const fn (look: Material3DData) [5]TextureHandle,
+    /// What draws this material.
+    program: *const fn (look: Material3DData) Program,
     /// The pictures it reads past those five.
     layered: *const fn (look: Material3DData, out: *Layered) void = noneLayered,
     /// Whether a line is drawn round it.
@@ -124,6 +155,9 @@ fn commonGlow(look: Material3DData) f32 {
 const no_pixel =
     \\vec4 pixelOf(vec2 uv, vec2 uv_across, vec2 uv_down, float bias, vec3 p, vec3 normal, vec4 tangent, float roughness, float metallic) {
     \\    return MATERIAL_MAPS_SIDE.y > 0.5 ? sample_level(MATERIAL_MAPS, vec3(uv, 0.0), 0.0) : vec4(1.0);
+    \\}
+    \\
+    \\void viewOf(vec3 n, vec3 v, float roughness, float metallic) {
     \\}
     \\
     \\
@@ -243,4 +277,22 @@ test "a picture is one layer however many numbers read it, and a shading without
     try testing.expectEqual(@as(f32, 1), out.more[12][1]);
     try testing.expectEqual(@as(f32, -1), out.more[12][2]);
     try testing.expectEqual(@as(f32, 4), out.more[16][2]);
+}
+
+test "a material that uses nothing past a base and a gloss goes by the lean program, and one that does by the whole" {
+    const testing = @import("std").testing;
+    const open = modelOf(.openpbr);
+    var look: Material3DData = .{ .shading = .openpbr, .metallic = 0.5, .roughness = 0.25 };
+    try testing.expectEqual(Program.openpbr_lean, open.program(look));
+    look.openpbr.coat_weight = 0.25;
+    try testing.expectEqual(Program.openpbr, open.program(look));
+    look.openpbr.coat_weight = 0;
+    look.openpbr.specular_color = .{ .r = 1, .g = 0.5, .b = 0.5, .a = 1 };
+    try testing.expectEqual(Program.openpbr, open.program(look));
+    look.openpbr.specular_color = .white;
+    look.openpbr.fuzz_color_map = .{ .index = 1, .generation = 1 };
+    try testing.expectEqual(Program.openpbr, open.program(look));
+    try testing.expectEqual(Program.pbr, modelOf(.pbr).program(.{}));
+    try testing.expectEqual(Program.toon, modelOf(.toon).program(.{ .shading = .toon }));
+    try testing.expectEqualStrings(open.label, labelOf(.openpbr_lean));
 }

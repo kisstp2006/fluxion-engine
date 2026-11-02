@@ -72,7 +72,7 @@ const shadow_moments = @import("shadow_moments.zig");
 const froxel_fog = @import("froxel_fog.zig");
 const Material3DData = @import("render3d_components.zig").Material3DData;
 const shading = @import("shading.zig");
-const Shading = shading.Shading;
+const Shading = shading.Program;
 
 const log = std.log.scoped(.fluxion_engine);
 
@@ -228,7 +228,8 @@ pub const Look = extern struct {
     /// How strong its clear coat is, and how rough; how far its gloss is
     /// drawn out along its grain, and how far that grain is turned.
     coat: [4]f32,
-    /// The log of the larger side of what it reads past its five pictures, in `x`.
+    /// The log of the larger side of what it reads past its five pictures, in `x`;
+    /// one in `z` where it reads any.
     material_maps_side: [4]f32 = @splat(0),
     /// A shading's own numbers: its `material_fields`.
     more: [24][4]f32 = @splat(@splat(0)),
@@ -573,7 +574,7 @@ pub const lamp_part = rect_part ++ std.fmt.comptimePrint("const float RECT_PICTU
 /// The engine's part for a surface of `which` shading: all but what it does
 /// with light is the same for every one.
 fn engineOf(comptime which: Shading) []const u8 {
-    const parts = shading.modelOf(which).parts;
+    const parts = shading.partsOf(which);
     return engineHead(parts) ++ sky.cloud_part ++ fog_volumes.sunlit_part ++ fog_volumes.shifted_part ++ fog_volumes.shader_part ++ froxel_fog.shader_part ++ decals.shader_part ++ engineTail(parts);
 }
 
@@ -1407,6 +1408,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
+    \\    viewOf(n, v, roughness, m);
     \\    vec3 light = direct(p, ng, n, v, albedo, m, roughness, bakedSun(gi_at), lamps_0, lamps_1, tangent, curve);
     \\    // The screen's occlusion: all of it on the light from everywhere, and
     \\    // `AO_LIGHT` of it on the lights' own.
@@ -1428,6 +1430,7 @@ fn engineTail(comptime parts: shading.Parts) []const u8 {
     \\    vec3 ng = normalize(normal);
     \\    vec3 n = facingOf(ng, v, normal_map, tangent);
     \\    float m = clamp(metallic, 0.0, 1.0);
+    \\    viewOf(n, v, roughness, m);
     \\    float baked_sun = bakedSun(gi_at);
     \\    float occluded = screenAo(p);
     \\    vec3 f0 = mix(vec3(FACING.z), albedo, m);
@@ -1602,7 +1605,7 @@ fn outlined(comptime which: Shading, comptime skinned: bool) []const u8 {
     @setEvalBranchQuota(400_000);
     const part = if (skinned) spliced(which, true, false) else engineOf(which);
     const end_at = std.mem.find(u8, part, vertex_end_at).?;
-    return part[0..end_at] ++ "    position = VIEW_PROJECTION * world;\n" ++ shading.modelOf(which).parts.outline_vertex ++ "}\n" ++ part[end_at + vertex_end_at.len..];
+    return part[0..end_at] ++ "    position = VIEW_PROJECTION * world;\n" ++ shading.partsOf(which).outline_vertex ++ "}\n" ++ part[end_at + vertex_end_at.len..];
 }
 
 fn spliced(comptime which: Shading, comptime skinned: bool, comptime motion: bool) []const u8 {
@@ -2521,7 +2524,9 @@ test "every shading's every variant compiles for every backend" {
     defer device.deinit();
     for (std.enums.values(Shading)) |which| for ([_]bool{ false, true }) |skinned| {
         for (std.enums.values(Variant)) |variant| {
-            if (variant == .outline and shading.modelOf(which).parts.outline_vertex.len == 0) continue;
+            if (variant == .outline and switch (which) {
+                inline else => |known| shading.partsOf(known).outline_vertex.len == 0,
+            }) continue;
             var problems: std.Io.Writer.Allocating = .init(testing.allocator);
             defer problems.deinit();
             var made = compileAs(testing.allocator, &device, plain, "test", variant, skinned, which, &problems.writer) catch |err| {

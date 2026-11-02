@@ -20,6 +20,11 @@ pub const model: shading.Model = .{
     .scatters = scatters,
     .adopt = adopt,
     .pictures = pictures,
+    .program = struct {
+        fn of(_: Material3DData) shading.Program {
+            return .pbr;
+        }
+    }.of,
 };
 
 fn pictures(look: Material3DData) [5]@import("../../assets/assets.zig").TextureHandle {
