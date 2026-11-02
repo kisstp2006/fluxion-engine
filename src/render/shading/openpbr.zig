@@ -414,7 +414,8 @@ const gloss_part =
     \\    atCoat = vec4(OPBR_COAT.rgb * opbrMappedColor(OPBR_MAPS_E.y, uv, level), OPBR_COAT.w * opbrMapped(OPBR_MAPS_A.x, uv, level));
     \\    atCoatGloss = vec4(OPBR_COAT_GLOSS.x * opbrMapped(OPBR_MAPS_A.y, uv, level), OPBR_COAT_GLOSS.y * opbrMapped(OPBR_MAPS_B.w, uv, level), OPBR_COAT_GLOSS.z, OPBR_COAT_GLOSS.w);
     \\    atFuzz = vec4(OPBR_FUZZ.rgb * opbrMappedColor(OPBR_MAPS_E.z, uv, level), OPBR_FUZZ.w * opbrMapped(OPBR_MAPS_A.z, uv, level));
-    \\    atFuzzFilm = vec4(max(OPBR_FUZZ_FILM.x * opbrMapped(OPBR_MAPS_B.x, uv, level), 0.01), OPBR_FUZZ_FILM.y * opbrMapped(OPBR_MAPS_B.y, uv, level), OPBR_FUZZ_FILM.z * opbrMapped(OPBR_MAPS_B.z, uv, level), OPBR_FUZZ_FILM.w);
+    \\    float film_thick = OPBR_FUZZ_FILM.z * opbrMapped(OPBR_MAPS_B.z, uv, level);
+    \\    atFuzzFilm = vec4(max(OPBR_FUZZ_FILM.x * opbrMapped(OPBR_MAPS_B.x, uv, level), 0.01), film_thick > 0.0 ? OPBR_FUZZ_FILM.y * opbrMapped(OPBR_MAPS_B.y, uv, level) : 0.0, film_thick, OPBR_FUZZ_FILM.w);
     \\    atTransmit = vec4(OPBR_TRANSMIT.rgb * opbrMappedColor(OPBR_MAPS_F.x, uv, level), OPBR_TRANSMIT.w * opbrMapped(OPBR_MAPS_A.w, uv, level));
     \\    atSub = vec4(OPBR_SUB.rgb * opbrMappedColor(OPBR_MAPS_E.w, uv, level), OPBR_SUB.w * opbrMapped(OPBR_MAPS_D.x, uv, level));
     \\    atSubRadius = vec4(OPBR_SUB_RADIUS.rgb * opbrMapped(OPBR_MAPS_D.y, uv, level), OPBR_SUB_RADIUS.w);
@@ -550,7 +551,7 @@ const gloss_part =
     \\
     \\// The metal's Fresnel: F82-tint (Kutz 2021), tinted at its edge by
     \\// `specular_color`, times `specular_weight`.
-    \\vec3 opbrMetal(vec3 color, float mu) {
+    \\vec3 opbrMetalAlone(vec3 color, float mu) {
     \\    vec3 tint = atSpecular.rgb;
     \\    float mu_bar = 1.0 / 7.0;
     \\    vec3 at_bar = color + (vec3(1.0) - color) * opbrPow5(1.0 - mu_bar);
@@ -558,7 +559,11 @@ const gloss_part =
     \\    float over = 1.0 - mu;
     \\    float bar_over = 1.0 - mu_bar;
     \\    vec3 f82 = schlick - (at_bar - tint * at_bar) * (mu * over * over * over * over * over * over / (mu_bar * bar_over * bar_over * bar_over * bar_over * bar_over * bar_over));
-    \\    return max(f82, vec3(0.0)) * atSpecular.w;
+    \\    return max(f82, vec3(0.0));
+    \\}
+    \\
+    \\vec3 opbrMetal(vec3 color, float mu) {
+    \\    return opbrMetalAlone(color, mu) * atSpecular.w;
     \\}
     \\
     \\// What the whole lobe of the metal gives back seen `n_v` from straight on: its
@@ -569,6 +574,7 @@ const gloss_part =
     \\    return (color * ab.x + vec3(ab.y)) * ratio;
     \\}
     \\
+    \\// Belcour and Barla's fit of what a film's path difference gives, in XYZ.
     \\vec3 opbrFilmSensitivity(float opd, vec3 shift) {
     \\    float phase = 2.0 * PI * opd * 0.000000001;
     \\    vec3 val = vec3(0.00000000000054856, 0.00000000000044201, 0.00000000000052481);
@@ -576,50 +582,85 @@ const gloss_part =
     \\    vec3 spread = vec3(4327800000.0, 9304600000.0, 6612100000.0);
     \\    vec3 xyz = val * sqrt(spread * (2.0 * PI)) * cos(pos * phase + shift) * exp(-spread * (phase * phase));
     \\    xyz.x = xyz.x + 0.000000000000097470 * sqrt(2.0 * PI * 4528200000.0) * cos(2239900.0 * phase + shift.x) * exp(-4528200000.0 * phase * phase);
-    \\    xyz = xyz / 0.00000010685;
-    \\    return vec3(3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z, -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z, 0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
+    \\    return xyz / 0.00000010685;
     \\}
     \\
-    \\// What the surface mirrors at `mu`, with a film of `atFuzzFilm` over what
-    \\// mirrors `f0` face on: Belcour and Barla's two-beam sum, over the colours.
-    \\vec3 opbrFilm(float mu, vec3 f0) {
-    \\    float thick = atFuzzFilm.z;
-    \\    float film = mix(1.0, atFuzzFilm.w, smoothstep(0.0, 30.0, thick));
-    \\    float sin2 = (1.0 - mu * mu) / (film * film);
-    \\    if (sin2 >= 1.0) {
+    \\// The sum of the beams of one polarization: `r12` what the film's face reflects,
+    \\// `r23` what is under it, `phi` the turn they take between them, in XYZ.
+    \\vec3 opbrFilmBeams(float r12, vec3 r23, vec3 phi, float opd) {
+    \\    float t = 1.0 - r12;
+    \\    vec3 between = sqrt(max(r23 * r12, vec3(0.0)));
+    \\    vec3 kept = r23 * (t * t) / (vec3(1.0) - r23 * r12);
+    \\    vec3 beam = (kept - vec3(t)) * between;
+    \\    vec3 sum = vec3(r12) + kept + beam * opbrFilmSensitivity(opd, phi) * 2.0;
+    \\    beam = beam * between;
+    \\    return sum + beam * opbrFilmSensitivity(2.0 * opd, phi * 2.0) * 2.0;
+    \\}
+    \\
+    \\// Fresnel's factor as it is, for each polarization.
+    \\vec2 opbrFresnelPolarized(float c, float eta) {
+    \\    float cc = clamp(c, 0.0, 1.0) * clamp(c, 0.0, 1.0);
+    \\    float ss = 1.0 - cc;
+    \\    float t0 = max(eta * eta - ss, 0.0);
+    \\    float t1 = t0 + cc;
+    \\    float t2 = 2.0 * sqrt(t0) * clamp(c, 0.0, 1.0);
+    \\    float rs = (t1 - t2) / (t1 + t2);
+    \\    float t3 = cc * t0 + ss * ss;
+    \\    float t4 = t2 * ss;
+    \\    return vec2(rs * (t3 - t4) / (t3 + t4), rs);
+    \\}
+    \\
+    \\vec3 opbrFromXyz(vec3 xyz) {
+    \\    return clamp(vec3(2.3706743 * xyz.x - 0.9000405 * xyz.y - 0.4706338 * xyz.z, -0.5138850 * xyz.x + 1.4253036 * xyz.y + 0.0885814 * xyz.z, 0.0052982 * xyz.x - 0.0146949 * xyz.y + 1.0093968 * xyz.z), vec3(0.0), vec3(1.0));
+    \\}
+    \\
+    \\// What the dielectric mirrors at `mu` under its film: the Airy sum as MaterialX
+    \\// has it, by polarization.
+    \\vec3 opbrFilmDielectric(float mu) {
+    \\    float film = atFuzzFilm.w;
+    \\    float eta = atCoatDark.w;
+    \\    float cos_t2 = 1.0 - (1.0 - mu * mu) / (film * film);
+    \\    if (cos_t2 <= 0.0) {
     \\        return vec3(1.0);
     \\    }
-    \\    float cos2 = sqrt(1.0 - sin2);
-    \\    float r0 = (film - 1.0) / (film + 1.0);
-    \\    r0 = r0 * r0;
-    \\    float r12 = r0 + (1.0 - r0) * opbrPow5(1.0 - mu);
-    \\    float t121 = 1.0 - r12;
-    \\    float phi12 = film < 1.0 ? PI : 0.0;
-    \\    vec3 root = sqrt(clamp(f0, vec3(0.0), vec3(0.9999)));
-    \\    vec3 base_ior = (vec3(1.0) + root) / max(vec3(1.0) - root, vec3(0.0001));
-    \\    vec3 r1 = (base_ior - vec3(film)) / (base_ior + vec3(film));
-    \\    r1 = r1 * r1;
-    \\    vec3 r23 = r1 + (vec3(1.0) - r1) * opbrPow5(1.0 - cos2);
-    \\    vec3 phi23 = vec3(base_ior.x < film ? PI : 0.0, base_ior.y < film ? PI : 0.0, base_ior.z < film ? PI : 0.0);
-    \\    float opd = 2.0 * film * thick * cos2;
-    \\    vec3 phi = vec3(PI - phi12) + phi23;
-    \\    vec3 r123 = clamp(r23 * r12, vec3(0.00001), vec3(0.9999));
-    \\    vec3 root123 = sqrt(r123);
-    \\    vec3 rs = r23 * (t121 * t121) / (vec3(1.0) - r123);
-    \\    vec3 sum = vec3(r12) + rs;
-    \\    vec3 term = rs - vec3(t121);
-    \\    term = term * root123;
-    \\    sum = sum + term * opbrFilmSensitivity(opd, phi) * 2.0;
-    \\    term = term * root123;
-    \\    sum = sum + term * opbrFilmSensitivity(2.0 * opd, phi * 2.0) * 2.0;
-    \\    return max(sum, vec3(0.0));
+    \\    float cos_t = sqrt(cos_t2);
+    \\    vec2 r12 = opbrFresnelPolarized(mu, film);
+    \\    vec2 r23 = opbrFresnelPolarized(cos_t, eta / film);
+    \\    float first = mu < 1.0 / sqrt(1.0 + film * film) ? 0.0 : PI;
+    \\    float under = eta * eta - film * film * (1.0 - cos_t2);
+    \\    float phi_p = eta * eta * eta * eta * cos_t2 - film * film * max(under, 0.0) > 0.0 ? 0.0 : PI;
+    \\    float phi_s = max(under, 0.0) - film * film * cos_t2 > 0.0 ? 0.0 : PI;
+    \\    float opd = 2.0 * film * cos_t * atFuzzFilm.z;
+    \\    return opbrFromXyz((opbrFilmBeams(r12.x, vec3(r23.x), vec3(phi_p + first), opd) + opbrFilmBeams(r12.y, vec3(r23.y), vec3(phi_s + PI), opd)) * 0.5);
+    \\}
+    \\
+    \\// What the metal mirrors at `mu` under its film, its colour's IOR being real as
+    \\// MaterialX takes it, and half of its Fresnel for each polarization as it has it.
+    \\vec3 opbrFilmMetal(float mu, vec3 color) {
+    \\    float film = atFuzzFilm.w;
+    \\    float cos_t2 = 1.0 - (1.0 - mu * mu) / (film * film);
+    \\    if (cos_t2 <= 0.0) {
+    \\        return vec3(1.0);
+    \\    }
+    \\    float cos_t = sqrt(cos_t2);
+    \\    vec2 r12 = opbrFresnelPolarized(mu, film);
+    \\    vec3 r23 = opbrMetalAlone(color, cos_t) * 0.5;
+    \\    vec3 root = sqrt(clamp(color, vec3(0.01), vec3(0.99)));
+    \\    vec3 ior = (vec3(1.0) + root) / (vec3(1.0) - root);
+    \\    vec3 phi = vec3(ior.x < film ? PI : 0.0, ior.y < film ? PI : 0.0, ior.z < film ? PI : 0.0);
+    \\    float first = mu < 1.0 / sqrt(1.0 + film * film) ? 0.0 : PI;
+    \\    float opd = 2.0 * film * cos_t * atFuzzFilm.z;
+    \\    return opbrFromXyz((opbrFilmBeams(r12.x, r23, phi + vec3(first), opd) + opbrFilmBeams(r12.y, r23, phi + vec3(PI), opd)) * 0.5);
     \\}
     \\
     \\// What a whole lobe with a film gives back: between what the film mirrors from
-    \\// here, for a smooth one, and a rough one's average, as MaterialX has it, the
-    \\// average sooner: measured, a lobe's slants take the film's edge away quickly.
-    \\vec3 opbrFilmWhole(float n_v, vec3 f0, vec2 ab, float alpha) {
-    \\    return mix(opbrFilm(n_v, f0), opbrFilm(1.0, f0) * ab.x + vec3(ab.y), sqrt(sqrt(alpha)));
+    \\// here, for a smooth one, and a rough one's average, as MaterialX has it.
+    \\vec3 opbrFilmDielectricWhole(float n_v, vec2 ab, float alpha) {
+    \\    return mix(opbrFilmDielectric(n_v), opbrFilmDielectric(1.0) * ab.x + vec3(ab.y), sqrt(alpha));
+    \\}
+    \\
+    \\vec3 opbrFilmMetalWhole(float n_v, vec3 color, vec2 ab, float alpha) {
+    \\    return mix(opbrFilmMetal(n_v, color), opbrFilmMetal(1.0, color) * ab.x + vec3(ab.y), sqrt(alpha));
     \\}
     \\
     \\float opbrFujiiAlbedo(float mu, float r) {
@@ -771,9 +812,9 @@ const gloss_part =
     \\    vec3 whole = vec3(opbrDielectricWhole(f0, ab));
     \\    if (atFuzzFilm.y > 0.0) {
     \\        float film = atFuzzFilm.y;
-    \\        dielectric = mix(dielectric, opbrFilm(h_v, vec3(f0)), film);
-    \\        metal = mix(metal, opbrFilm(h_v, albedo) * atSpecular.w, film);
-    \\        whole = mix(whole, opbrFilmWhole(n_v, vec3(f0), ab, mean), film);
+    \\        dielectric = mix(dielectric, opbrFilmDielectric(h_v), film);
+    \\        metal = mix(metal, opbrFilmMetal(h_v, albedo) * atSpecular.w, film);
+    \\        whole = mix(whole, opbrFilmDielectricWhole(n_v, ab, mean), film);
     \\    }
     \\    vec3 kept_dielectric = opbrKept(ab, dielectric);
     \\    float not_mirrored = max(1.0 - dot(whole * kept_dielectric, vec3(1.0 / 3.0)), 0.0);
@@ -863,8 +904,8 @@ const rect_lamp_part =
     \\    vec3 metal = opbrMetalWhole(albedo, n_v, ab);
     \\    float at_view = opbrFresnel(n_v, atCoatDark.w);
     \\    if (atFuzzFilm.y > 0.0) {
-    \\        whole = mix(whole, opbrFilmWhole(n_v, vec3(f0), ab, mean), atFuzzFilm.y);
-    \\        metal = mix(metal, opbrFilmWhole(n_v, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
+    \\        whole = mix(whole, opbrFilmDielectricWhole(n_v, ab, mean), atFuzzFilm.y);
+    \\        metal = mix(metal, opbrFilmMetalWhole(n_v, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
     \\    }
     \\    vec3 dielectric = whole * opbrKept(ab, vec3(at_view));
     \\    metal = metal * opbrKept(ab, opbrMetal(albedo, n_v));
@@ -1002,8 +1043,8 @@ const around_part =
     \\    vec3 dielectric = vec3(opbrDielectricWhole(atBase.z, ab));
     \\    vec3 metal = opbrMetalWhole(albedo, nv, ab);
     \\    if (atFuzzFilm.y > 0.0) {
-    \\        dielectric = mix(dielectric, opbrFilmWhole(nv, vec3(atBase.z), ab, mean), atFuzzFilm.y);
-    \\        metal = mix(metal, opbrFilmWhole(nv, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
+    \\        dielectric = mix(dielectric, opbrFilmDielectricWhole(nv, ab, mean), atFuzzFilm.y);
+    \\        metal = mix(metal, opbrFilmMetalWhole(nv, albedo, ab, mean) * atSpecular.w, atFuzzFilm.y);
     \\    }
     \\    vec3 whole_dielectric = dielectric * opbrKept(ab, vec3(at_view));
     \\    vec3 mirror = mix(atSpecular.rgb * whole_dielectric, metal * opbrKept(ab, opbrMetal(albedo, nv)), m);
@@ -1052,7 +1093,7 @@ const around_part =
     \\    vec2 ab = opbrLobeAlbedo(nv, mean);
     \\    vec3 whole = vec3(opbrDielectricWhole(atBase.z, ab));
     \\    if (atFuzzFilm.y > 0.0) {
-    \\        whole = mix(whole, opbrFilmWhole(nv, vec3(atBase.z), ab, mean), atFuzzFilm.y);
+    \\        whole = mix(whole, opbrFilmDielectricWhole(nv, ab, mean), atFuzzFilm.y);
     \\    }
     \\    float not_mirrored = max(1.0 - dot(whole * opbrKept(ab, vec3(opbrFresnel(nv, atCoatDark.w))), vec3(1.0 / 3.0)), 0.0);
     \\    vec3 base = mix(opbrDiffuseWhole(albedo, nv, atBase.x), atSub.rgb, atSub.w) * ((1.0 - m) * (1.0 - atTransmit.w) * not_mirrored);
