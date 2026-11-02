@@ -624,15 +624,17 @@ const rect_lamp_part =
     \\        lobe_y = lobe_y + along_grain * (g.y * by_grain) + against_grain * (g.x * by_against);
     \\    }
     \\    float mirror_seen = rectSeen(c0, c1, c2, c3, lobe_x, lobe_y, lobe_z);
-    \\    vec3 dielectric = OPBR_SPECULAR.rgb * (f0 * ab.x + ab.y);
-    \\    vec3 metal = opbrMetal(albedo, n_v);
+    \\    // What the whole lobe gives back seen from here, as PBR's: Fresnel's factor
+    \\    // at the eye's slant alone would be near one at every rough edge. The metal's
+    \\    // tint is on its edge, as much of it as comes from there.
+    \\    vec3 dielectric = OPBR_SPECULAR.rgb * mirrorOf(rough, n_v, vec3(f0));
+    \\    float at_edge = ab.y / max(ab.x + ab.y, 0.0001);
+    \\    vec3 metal = mirrorOf(rough, n_v, albedo) * mix(vec3(1.0), OPBR_SPECULAR.rgb, at_edge) * OPBR_SPECULAR.w;
     \\    if (OPBR_FUZZ_FILM.y > 0.0) {
-    \\        dielectric = mix(dielectric, OPBR_SPECULAR.rgb * opbrFilm(n_v, vec3(f0)), OPBR_FUZZ_FILM.y);
-    \\        metal = mix(metal, opbrFilm(n_v, albedo) * OPBR_SPECULAR.w, OPBR_FUZZ_FILM.y);
+    \\        float whole = ab.x + ab.y;
+    \\        dielectric = mix(dielectric, OPBR_SPECULAR.rgb * opbrFilm(n_v, vec3(f0)) * whole, OPBR_FUZZ_FILM.y);
+    \\        metal = mix(metal, opbrFilm(n_v, albedo) * (OPBR_SPECULAR.w * whole), OPBR_FUZZ_FILM.y);
     \\    }
-    \\    float kept = 1.0 / max(ab.x + ab.y, 0.05) - 1.0;
-    \\    metal = metal * (vec3(1.0) + albedo * kept) * (ab.x + ab.y);
-    \\    dielectric = dielectric * (1.0 + f0 * kept);
     \\    vec3 shone = picture * (gloss * mirror_seen);
     \\    vec3 under = mix(dielectric * shone + scattered, metal * shone, metallic);
     \\    // Lit from as far round as its flow says, for how the coat bends it.
