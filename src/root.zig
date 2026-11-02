@@ -233,6 +233,8 @@ pub const MeshHandle = mesh.MeshHandle;
 /// `.mat3d` files: a `Material3DData` kept as a file with its shader's
 /// numbers, and a model's materials.
 pub const materials = @import("render/materials.zig");
+/// MaterialX documents read as materials: see `render/materialx.zig`.
+pub const materialx = @import("render/materialx.zig");
 pub const MaterialHandle = materials.MaterialHandle;
 /// `.lightmap` files: what a `LightmapGI` bakes. See `render/lightmaps.zig`,
 /// and `render/lightmap_uv.zig` for the UVs it is laid out by.

@@ -75,11 +75,13 @@ pub const Numbers = extern struct {
     transmission_dispersion_abbe_number: f32 = 20,
     subsurface_weight: f32 = 0,
     subsurface_weight_map: Map = .{},
-    subsurface_color: Color = .{ .r = 0.8, .g = 0.8, .b = 0.8, .a = 1 },
+    /// The specification's 0.8 is in linear light, as a colour here is not.
+    subsurface_color: Color = .{ .r = 0.9063, .g = 0.9063, .b = 0.9063, .a = 1 },
     subsurface_color_map: assets.TextureHandle = .none,
     subsurface_radius: f32 = 1,
     subsurface_radius_map: Map = .{},
-    subsurface_radius_scale: Color = .{ .r = 1, .g = 0.5, .b = 0.25, .a = 1 },
+    /// So is its 1, 0.5, 0.25.
+    subsurface_radius_scale: Color = .{ .r = 1, .g = 0.7354, .b = 0.5371, .a = 1 },
     subsurface_scatter_anisotropy: f32 = 0,
     coat_weight: f32 = 0,
     coat_weight_map: Map = .{},

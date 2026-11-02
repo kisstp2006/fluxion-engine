@@ -92,6 +92,34 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     return done;
 }
 
+/// Every material of the MaterialX document at `document` written into `folder` as
+/// a `.mat3d`, each named after itself, to edit: the document is left as it is, and
+/// what draws with it goes on drawing with it until it is told otherwise.
+pub fn materialx(app: *App, document: []const u8, folder: []const u8) !Extracted {
+    const gpa = app.gpa;
+    const materialx_files = @import("../render/materialx.zig");
+    const file = materialx_files.fileOf(document);
+    const bytes = try app.project.files().read(gpa, file, .limited(file_table.file_limit));
+    defer gpa.free(bytes);
+    var memory: std.heap.ArenaAllocator = .init(gpa);
+    defer memory.deinit();
+    const surfaces = try materialx_files.read(memory.allocator(), bytes, materialx_files.folderOf(file), materialx_files.projectPictures(app));
+    var names: Names = .{};
+    defer names.deinit(gpa);
+    var done: Extracted = .{};
+    for (surfaces, 0..) |surface, at| {
+        const text = try material_files.write(app, gpa, surface.look, &.{});
+        defer gpa.free(text);
+        var stem_buffer: [160]u8 = undefined;
+        const stem = try names.unique(gpa, fileStem(&stem_buffer, surface.name, "material", at));
+        var path_buffer: [512]u8 = undefined;
+        const path = std.mem.print(&path_buffer, "{s}/{s}{s}", .{ std.mem.trimEnd(u8, folder, "/"), stem, material_files.extension }) catch return error.NameTooLong;
+        try writeFile(app, path, text);
+        done.written += 1;
+    }
+    return done;
+}
+
 /// The model's document read, its pictures' bytes with it: the glTF an
 /// editor made of an FBX or a Blender file, for one of those.
 const Read = struct {

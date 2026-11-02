@@ -37,6 +37,8 @@ const shaders = @import("shaders.zig");
 pub const extension = ".mat3d";
 
 /// A material, the way a `TextureHandle` is a picture.
+const materialx = @import("materialx.zig");
+
 pub const MaterialHandle = file_table.Handle("MaterialHandle");
 
 /// What a material's file holds: the material, and its shader's numbers -
@@ -103,7 +105,7 @@ pub const Materials = struct {
     /// Material bytes read by a streaming worker; textures must already be
     /// adopted. Keeps the normal editable file provenance without rereading IO.
     pub fn adoptFile(self: *Materials, app: *App, path: []const u8, bytes: []const u8) !MaterialHandle {
-        var made = try read(app, bytes, null);
+        var made = try readAt(app, path, bytes);
         errdefer shaders.freeParams(app.gpa, &made.params);
         return self.keep(app.gpa, path, made, true);
     }
@@ -123,8 +125,8 @@ pub const Materials = struct {
         return fromId(try self.table.add(gpa, .{ .source = source, .on_disc = on_disc, .material = made.material, .params = made.params }));
     }
 
-    /// The material in the `.mat3d` file at `path`, read now unless it was
-    /// read before.
+    /// The material in the `.mat3d` file - or a MaterialX document's, see
+    /// `materialx.zig` - at `path`, read now unless it was read before.
     pub fn load(self: *Materials, app: *App, path: []const u8) !MaterialHandle {
         if (self.find(path)) |known| return known;
         const source = try app.project.canonical(app.gpa, path);
@@ -137,8 +139,14 @@ pub const Materials = struct {
     }
 
     fn readFile(app: *App, source: []const u8) !Read {
-        const bytes = try app.project.readFileAlloc(app.gpa, source, .limited(file_table.file_limit));
+        const bytes = try app.project.readFileAlloc(app.gpa, materialx.fileOf(source), .limited(file_table.file_limit));
         defer app.gpa.free(bytes);
+        return readAt(app, source, bytes);
+    }
+
+    /// The material at `source`, its file's text being `bytes`: as its ending says.
+    fn readAt(app: *App, source: []const u8, bytes: []const u8) !Read {
+        if (materialx.isIt(source)) return .{ .material = try materialx.materialOf(app, source, bytes), .params = .empty };
         return read(app, bytes, null);
     }
 
