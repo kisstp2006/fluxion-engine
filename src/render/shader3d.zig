@@ -407,12 +407,12 @@ pub const rect_part =
     \\// How a rectangle lights what is here, `to` its middle and half of it
     \\// `across` and `along`: a way pointing at the light it gives, whose length
     \\// is the share of a whole sky of it a surface facing that way gets. Far from
-    \\// it, as much as a point gives, as the sum would lose to rounding.
+    \\// it, what a disc of its area gives, which is as near and takes no sum.
     \\vec3 rectFlow(vec3 to, vec3 across, vec3 along) {
     \\    float far = dot(to, to);
-    \\    if (far > 64.0 * (dot(across, across) + dot(along, along))) {
+    \\    if (far > 16.0 * (dot(across, across) + dot(along, along))) {
     \\        vec3 facing = cross(across, along) * 1.27323954;
-    \\        return to * (abs(dot(to, facing)) / (far * far));
+    \\        return to * (abs(dot(to, facing)) / (far * (far + length(facing))));
     \\    }
     \\    vec3 a = normalize(to - across - along);
     \\    vec3 b = normalize(to + across - along);
@@ -1086,14 +1086,9 @@ const engine_head =
     \\// transform (Heitz et al. 2016) - and as much as `shineGlossed` gives of
     \\// each. A grain draws the lobe out along it. The clear coat sees it through
     \\// a gloss of its own.
-    \\vec3 rectLamp(int at, vec3 p, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
+    \\vec3 rectLamp(int at, vec3 p, vec3 to, float d, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, vec4 tangent) {
     \\    vec4 place = LIGHT_PLACES[at];
-    \\    vec3 to = place.xyz - p;
-    \\    float d = length(to);
     \\    vec3 aim = LIGHT_AIMS[at].xyz;
-    \\    if (d >= place.w || dot(to, aim) >= 0.0) {
-    \\        return vec3(0.0);
-    \\    }
     \\    vec4 sized = LIGHT_AIR[at];
     \\    vec3 up = LIGHT_UPS[at].xyz;
     \\    vec3 right = cross(aim, up);
@@ -1114,7 +1109,20 @@ const engine_head =
     \\    vec3 once = f0 * ab.x + vec3(ab.y);
     \\    vec3 off = p - place.xyz;
     \\    vec2 nearest = clamp(vec2(dot(off, right) / sized.y, dot(off, up) / sized.z), vec2(-1.0), vec2(1.0));
-    \\    vec3 scattered = max(vec3(1.0) - once, vec3(0.0)) * (1.0 - metallic) * albedo * rectPicture(at, nearest, 3.0) * rectSeen(c0, c1, c2, c3, x, y, n);
+    \\    // Far off it is small over the horizon, and how it lies across that hardly
+    \\    // counts: what it gives whichever way a surface faces is enough, turned to
+    \\    // from the whole sum over a stretch, so no ring shows where one ends.
+    \\    float seen = 0.0;
+    \\    if (metallic < 1.0) {
+    \\        float far = dot(to, to) / (dot(across, across) + dot(along, along));
+    \\        if (far > 16.0) {
+    \\            seen = max(dot(n, rectFlow(to, across, along)), 0.0);
+    \\        }
+    \\        if (far < 36.0) {
+    \\            seen = mix(rectSeen(c0, c1, c2, c3, x, y, n), seen, smoothstep(16.0, 36.0, far));
+    \\        }
+    \\    }
+    \\    vec3 scattered = max(vec3(1.0) - once, vec3(0.0)) * (1.0 - metallic) * albedo * rectPicture(at, nearest, 3.0) * seen;
     \\    // Where the mirrored ray meets it, for what colours what it mirrors.
     \\    vec3 mirrored_ray = reflect(-v, n);
     \\    float toward = dot(mirrored_ray, aim);
@@ -1157,11 +1165,20 @@ const engine_head =
     \\    }
     \\    int at = int(which + 0.5);
     \\    if (LIGHT_AIR[at].z > 0.0) {
-    \\        vec3 lit = rectLamp(at, p, n, v, albedo, metallic, roughness, tangent);
-    \\        if (lit.r + lit.g + lit.b <= 0.0) {
-    \\            return lit;
+    \\        vec4 place = LIGHT_PLACES[at];
+    \\        vec3 to = place.xyz - p;
+    \\        float d = length(to);
+    \\        if (d >= place.w || dot(to, LIGHT_AIMS[at].xyz) >= 0.0) {
+    \\            return vec3(0.0);
     \\        }
-    \\        return lit * lampShadow(at, p, ng, normalize(LIGHT_PLACES[at].xyz - p));
+    \\        // Its shadow first, unlike a point's: a rectangle takes far longer to
+    \\        // see than a shadow to read, and most of those behind a wall are all
+    \\        // in shadow.
+    \\        float through = lampShadow(at, p, ng, to / max(d, 0.0001));
+    \\        if (through <= 0.0) {
+    \\            return vec3(0.0);
+    \\        }
+    \\        return rectLamp(at, p, to, d, n, v, albedo, metallic, roughness, tangent) * through;
     \\    }
     \\    vec4 arriving = lampArriving(at, p);
     \\    if (arriving.r + arriving.g + arriving.b <= 0.0) {
