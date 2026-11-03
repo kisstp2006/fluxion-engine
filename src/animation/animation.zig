@@ -129,10 +129,19 @@ pub const Track = struct {
     /// The keys a straight way between their neighbours gives to within
     /// `tolerance` left out, and one key left of a track that never moves: what
     /// a sampled track - a key a frame, from a model's file - is thinned to, for
-    /// someone to edit. Only a track that goes straight from key to key.
+    /// someone to edit. Keys between are left out only of a track that goes
+    /// straight from key to key; one that never moves is one key however it goes.
     pub fn thin(self: *Track, tolerance: f32) void {
         const keys = self.keys.items;
-        if (keys.len < 2 or self.update != .continuous) return;
+        if (keys.len < 2) return;
+        const still = for (keys[1..]) |key| {
+            if (keys[0].value.apart(key.value) > tolerance) break false;
+        } else true;
+        if (still) {
+            self.keys.items.len = 1;
+            return;
+        }
+        if (self.update != .continuous) return;
         for (keys) |key| if (key.ease != .linear) return;
         var kept: usize = 1;
         var anchor: usize = 0;
@@ -1237,7 +1246,7 @@ test "a library is read back as it was written" {
     try testing.expectError(error.NotAnimations, read(testing.allocator, &back, "{ \"fluxion_scene\": 3 }"));
 }
 
-test "a sampled track is thinned to the keys its way turns at, and one that never moves to one" {
+test "a sampled track is thinned to the keys its way turns at, and one that never moves to one, stepped or not" {
     const gpa = testing.allocator;
     var track: Track = .{ .target = try gpa.dupe(u8, "A"), .property = try gpa.dupe(u8, "position") };
     defer track.deinit(gpa);
@@ -1256,6 +1265,16 @@ test "a sampled track is thinned to the keys its way turns at, and one that neve
     for (track.keys.items) |*key| key.value = .{ .vec3 = .{ 2, 2, 2 } };
     track.thin(0.001);
     try testing.expectEqual(@as(usize, 1), track.keys.items.len);
+
+    // One that steps from key to key, and never moves, is one key too: a file's channel that holds still.
+    try track.keys.append(gpa, .{ .time = 2, .value = .{ .vec3 = .{ 2, 2, 2 } } });
+    track.update = .discrete;
+    track.thin(0.001);
+    try testing.expectEqual(@as(usize, 1), track.keys.items.len);
+    // Stepping somewhere, it keeps its keys.
+    try track.keys.append(gpa, .{ .time = 2, .value = .{ .vec3 = .{ 3, 2, 2 } } });
+    track.thin(0.001);
+    try testing.expectEqual(@as(usize, 2), track.keys.items.len);
 
     // A rotation written the other way round is the same rotation.
     const same: Value = .{ .quat = .{ 0, 0, 0, 1 } };
