@@ -61,6 +61,10 @@ pub fn open(app: *App, scene_handle: SceneHandle) !void {
     // What is wrong with the file is said with where it is - the line, the
     // column and the value's path - not only as an error's name.
     var diagnostics: json.Diagnostics = .{};
+    // Pictures and material files read ahead for it that it did not ask
+    // for are asked for by nothing now.
+    defer app.assets.forgetAhead();
+    defer app.materials.forgetAhead(app.gpa);
     _ = scene.read(app, held.bytes, .{ .spawned = &made, .diagnostics = &diagnostics }) catch |err| {
         if (err != error.OutOfMemory) log.err("{s}: {f}", .{ app.sceneSource(scene_handle) orelse "the scene", diagnostics });
         return err;

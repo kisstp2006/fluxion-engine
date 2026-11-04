@@ -66,6 +66,47 @@ pub fn write(app: *App, gpa: Allocator, material: Material3DData, params: []cons
 /// Every material read or made, under its handle.
 pub const Materials = struct {
     table: Inner = .empty,
+    /// Material files a loading thread read ahead of whoever loads them:
+    /// each taken by the `load` that asks for it, and those none asked for
+    /// let go of when the next scene has opened.
+    ahead: std.ArrayList(Ahead) = .empty,
+
+    /// A material file's text read on a loading thread, and its `.uid`
+    /// file: what `load` would have read on the game's.
+    pub const Ahead = struct {
+        /// What its memory is from: the loading thread's allocator.
+        gpa: Allocator,
+        /// Its path as `Project.canonical` spells it.
+        source: []u8,
+        bytes: []u8,
+        uid: Project.UidRead,
+
+        pub fn deinit(self: *Ahead) void {
+            self.gpa.free(self.source);
+            self.gpa.free(self.bytes);
+            self.* = undefined;
+        }
+    };
+
+    /// Keep `ahead` for the `load` that asks for its file, or let it go of
+    /// when it cannot be kept.
+    pub fn keepAhead(self: *Materials, gpa: Allocator, ahead: Ahead) void {
+        var held = ahead;
+        self.ahead.append(gpa, held) catch held.deinit();
+    }
+
+    /// Every material file read ahead and not asked for, let go of.
+    pub fn forgetAhead(self: *Materials, gpa: Allocator) void {
+        for (self.ahead.items) |*held| held.deinit();
+        self.ahead.clearAndFree(gpa);
+    }
+
+    fn takeAhead(self: *Materials, source: []const u8) ?Ahead {
+        for (self.ahead.items, 0..) |held, at| {
+            if (std.mem.eql(u8, held.source, source)) return self.ahead.swapRemove(at);
+        }
+        return null;
+    }
 
     const Inner = id.handle.Table(Entry);
 
@@ -87,6 +128,7 @@ pub const Materials = struct {
     }
 
     pub fn deinit(self: *Materials, gpa: Allocator) void {
+        self.forgetAhead(gpa);
         var it = self.table.iterator();
         while (it.next()) |entry| {
             gpa.free(entry.value.source);
@@ -132,9 +174,14 @@ pub const Materials = struct {
         const source = try app.project.canonical(app.gpa, path);
         defer app.gpa.free(source);
         if (self.find(source)) |known| return known;
-        var made = try readFile(app, source);
+        // Read ahead on a loading thread: read as it would be here.
+        var ahead = self.takeAhead(source);
+        defer if (ahead) |*held| held.deinit();
+        var made = if (ahead) |held| try readAt(app, source, held.bytes) else try readFile(app, source);
         errdefer shaders.freeParams(app.gpa, &made.params);
-        if (Project.isProjectPath(source)) _ = app.project.uidOf(source) catch {};
+        if (Project.isProjectPath(source)) {
+            if (ahead) |held| app.project.learnUid(source, held.uid) catch {} else _ = app.project.uidOf(source) catch {};
+        }
         return self.keep(app.gpa, source, made, true);
     }
 

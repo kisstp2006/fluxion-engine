@@ -5011,8 +5011,11 @@ pub fn loadInBackground(self: *App, path: []const u8) !void {
 /// The models the scene at `path` names, read in the background - each
 /// model's meshes and pictures steps on whichever loading thread is free -
 /// for a load of the scene to take as made: what a game reads behind its
-/// intro or its loading screen. The scene's own pictures and sounds are
-/// left for it to read as it says. `loadProgress`, `loadStatus` and
+/// intro or its loading screen. What else the scene's opening would read
+/// the same whoever reads it is read there too - its material files and
+/// their pictures, its animation files, the project's `.uid` files - and
+/// its own pictures are decoded there, made only when it reads them, as it
+/// says; its sounds are left for it. `loadProgress`, `loadStatus` and
 /// `finishLoad` follow it as they do `loadInBackground`'s.
 ///
 /// ```zig

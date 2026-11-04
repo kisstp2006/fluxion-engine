@@ -265,8 +265,9 @@ test "a scene naming a model reads the model with it in the background, a step a
         if (report.finished) break;
         _ = try app.step();
     }
-    // The scene, the model, its picture and its mesh.
-    try testing.expectEqual(@as(u32, 4), most);
+    // The scene, the project's .uid files looked through, the model, its
+    // picture and its mesh.
+    try testing.expectEqual(@as(u32, 5), most);
     const all = app.loadsReport(&words);
     try testing.expect(all.finished);
 
@@ -313,6 +314,157 @@ test "a scene's models read in the background alone are the ones its read takes,
     try app.openScene(try app.loadScene("res://level.json"));
     try testing.expect(app.world.get(app.find("Thing").?, MeshInstance3D).?.mesh.eql(app.findMesh("res://models/tri.gltf#mesh/0").?));
     try testing.expect(app.assets.findTexture("res://models/red.png") != null);
+}
+
+/// A second picture beside the first, green, at `name` under `models/`.
+fn putGreen(folder: *Folder, name: []const u8) !void {
+    var pixels: [4 * 4 * 4]u8 = undefined;
+    for (0..16) |at| pixels[at * 4 ..][0..4].* = .{ 30, 200, 60, 255 };
+    var path: [200]u8 = undefined;
+    try image.png.writeFile(testing.allocator, testing.io, try std.mem.print(&path, "{s}/models/{s}", .{ folder.root(), name }), .{ .width = 4, .height = 4, .pixels = &pixels, .row_pitch = 16 }, .{});
+}
+
+/// Whether `a` and `b` are the same texture made twice: the same picture,
+/// kept and sampled the same way.
+fn expectSameTexture(a: *const @import("assets.zig").Texture, b: *const @import("assets.zig").Texture) !void {
+    try testing.expectEqualStrings(a.source, b.source);
+    try testing.expectEqual(a.width, b.width);
+    try testing.expectEqual(a.height, b.height);
+    try testing.expectEqual(a.format, b.format);
+    try testing.expectEqual(a.mips, b.mips);
+    try testing.expectEqual(a.role, b.role);
+    try testing.expectEqual(a.compress, b.compress);
+    try testing.expectEqual(a.max_size, b.max_size);
+    try testing.expectEqual(a.filter, b.filter);
+    try testing.expectEqual(a.wrap, b.wrap);
+    try testing.expectEqual(a.limited, b.limited);
+    try testing.expectEqualSlices(u8, &a.fingerprint.?, &b.fingerprint.?);
+}
+
+test "a material file a model's import names has its pictures read ahead with the model, made as they are made without" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try putGreen(&folder, "green.png");
+    try putGreen(&folder, "bump.png");
+    try folder.put("models/brick.mat3d", "{ \"albedo_texture\": \"res://models/green.png\", \"normal_texture\": \"res://models/bump.png\", \"params\": { \"tint\": [1, 2] } }");
+    try folder.put("models/tri.gltf.import", "{ \"materials\": [{ \"name\": \"Red\", \"material\": \"res://models/brick.mat3d\" }] }");
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    try app.loadInBackground("res://models/tri.gltf");
+    const load = app.loads.of("res://models/tri.gltf").?;
+    load.finish();
+    // One as a colour's and one as a normal map.
+    var read: usize = 0;
+    for (load.ahead) |held| {
+        if (held != null) read += 1;
+    }
+    try testing.expectEqual(@as(usize, 2), read);
+    // The material's file read with them.
+    try testing.expectEqual(@as(usize, 1), load.read_materials.items.len);
+    try app.finishLoad("res://models/tri.gltf");
+    // Each taken by the material's read.
+    try testing.expectEqual(@as(usize, 0), app.assets.ahead.items.len);
+    try testing.expectEqual(@as(usize, 0), app.materials.ahead.items.len);
+    const brick = app.materialOf(app.findMaterial("res://models/brick.mat3d").?).?;
+    try testing.expect(!brick.albedo_texture.eql(brick.normal_texture));
+
+    const plain = try appIn(&folder);
+    defer plain.destroy();
+    const direct = plain.materialOf(try plain.loadMaterial("res://models/brick.mat3d")).?;
+    try expectSameTexture(app.assets.get(brick.albedo_texture).?, plain.assets.get(direct.albedo_texture).?);
+    try expectSameTexture(app.assets.get(brick.normal_texture).?, plain.assets.get(direct.normal_texture).?);
+    try testing.expectEqual(@import("assets.zig").Role.normal, app.assets.get(brick.normal_texture).?.role);
+}
+
+test "a scene read for its models alone has its pictures and its materials' read ahead, each made as the scene says, the rest let go of once it opens" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try putGreen(&folder, "green.png");
+    try putGreen(&folder, "unused.png");
+    try folder.put("models/brick.mat3d", "{ \"albedo_texture\": \"res://models/green.png\" }");
+    try folder.put("level.json",
+        \\{ "fluxion_scene": 3, "entities": [ { "name": "Thing", "Transform3D": {}, "MeshInstance3D": { "mesh": "res://models/tri.gltf#mesh/0" }, "Material3D": { "material": "res://models/brick.mat3d" } },
+        \\  { "name": "Picture", "Sprite": { "texture": "res://models/red.png" } }, { "name": "res://models/unused.png" } ] }
+    );
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    try background_load.startModels(app, "res://level.json");
+    try app.finishLoad("res://level.json");
+    // Its picture decoded, its material's chained, and one named where no
+    // picture is read: kept for the scene.
+    try testing.expectEqual(@as(usize, 3), app.assets.ahead.items.len);
+    try testing.expectEqual(@as(usize, 1), app.materials.ahead.items.len);
+    try testing.expect(app.assets.findTexture("res://models/red.png") == null);
+
+    try app.openScene(try app.loadScene("res://level.json"));
+    try testing.expectEqual(@as(usize, 0), app.assets.ahead.items.len);
+    try testing.expectEqual(@as(usize, 0), app.materials.ahead.items.len);
+    try testing.expect(app.findMaterial("res://models/brick.mat3d") != null);
+
+    const plain = try appIn(&folder);
+    defer plain.destroy();
+    try plain.openScene(try plain.loadScene("res://level.json"));
+    try expectSameTexture(app.assets.get(app.assets.findTexture("res://models/red.png").?).?, plain.assets.get(plain.assets.findTexture("res://models/red.png").?).?);
+    try expectSameTexture(app.assets.get(app.assets.findTexture("res://models/green.png").?).?, plain.assets.get(plain.assets.findTexture("res://models/green.png").?).?);
+    try testing.expect(app.assets.get(app.assets.findTexture("res://models/green.png").?).?.mips);
+}
+
+test "a scene read in the background reads its animation files and looks through the project's .uid files for it, as its opening would" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.put("moves.anim",
+        \\{ "fluxion_animation": 1, "animations": [
+        \\  { "name": "wave", "length": 2, "loop": "linear", "tracks": [
+        \\    { "target": "Thing", "property": "Transform3D.position", "keys": [ { "time": 0, "value": [0, 0, 0] }, { "time": 2, "value": [0, 1, 0], "ease": "quad_out" } ] },
+        \\    { "target": "Thing", "bone": "arm", "property": "rotation", "update": "discrete", "keys": [ { "time": 1, "value": { "x": 0, "y": 0, "z": 0, "w": 1 } } ] } ] },
+        \\  { "name": "still", "tracks": [] } ] }
+    );
+    try folder.put("models/red.png.uid", "uid://6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b");
+    try folder.put("level.json",
+        \\{ "fluxion_scene": 3, "entities": [ { "name": "Thing", "Transform3D": {}, "AnimationPlayer": { "library": "res://moves.anim" } } ] }
+    );
+    const app = try appIn(&folder);
+    defer app.destroy();
+    try testing.expect(!app.project.scanned);
+
+    try background_load.startModels(app, "res://level.json");
+    try app.finishLoad("res://level.json");
+    try testing.expect(app.project.scanned);
+    try testing.expectEqualStrings("res://models/red.png", (try app.project.pathOf(try @import("fluxion_id").Uuid.parse("6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"))).?);
+    const read = app.animation_libraries.get(app.findAnimations("res://moves.anim") orelse return error.TestExpectedRead).?;
+
+    const plain = try appIn(&folder);
+    defer plain.destroy();
+    const direct = plain.animation_libraries.get(try plain.loadAnimations("res://moves.anim")).?;
+    try testing.expectEqual(direct.animations.items.len, read.animations.items.len);
+    for (direct.animations.items, read.animations.items) |a, b| {
+        try testing.expectEqualStrings(a.name, b.name);
+        try testing.expectEqual(a.length, b.length);
+        try testing.expectEqual(a.loop, b.loop);
+        try testing.expectEqual(a.tracks.items.len, b.tracks.items.len);
+        for (a.tracks.items, b.tracks.items) |x, y| {
+            try testing.expectEqualStrings(x.target, y.target);
+            try testing.expectEqualStrings(x.property, y.property);
+            try testing.expectEqualStrings(x.bone, y.bone);
+            try testing.expectEqual(x.update, y.update);
+            try testing.expectEqual(x.keys.items.len, y.keys.items.len);
+            for (x.keys.items, y.keys.items) |k, l| {
+                try testing.expectEqual(k.time, l.time);
+                try testing.expectEqual(k.ease, l.ease);
+                try testing.expect(std.meta.eql(k.value, l.value));
+            }
+        }
+    }
+    try testing.expect(read.on_disc);
+
+    // The scene opens with the library read.
+    try app.openScene(try app.loadScene("res://level.json"));
+    try testing.expect(app.world.get(app.find("Thing").?, AnimationPlayer).?.library.eql(app.findAnimations("res://moves.anim").?));
 }
 
 test "an FBX no editor has turned into glTF is refused, and read once one has" {

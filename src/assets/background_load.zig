@@ -12,6 +12,14 @@
 //!   free, all made when it is taken;
 //! - a model is read, then each of its meshes is made and each of its
 //!   pictures decoded in a step of its own; see `assets/models.zig`;
+//! - the pictures of the material files a scene or a model's import names
+//!   are read ahead, each a step, as a 3D surface's chains - found kept, or
+//!   made and kept - and those of a scene read for its models alone
+//!   decoded: whoever loads one then takes it as made, sampled as it says.
+//!   See `Assets.Ahead`;
+//! - a scene's animation files are read and understood, and the project's
+//!   `.uid` files looked through, where the game's thread has not yet:
+//!   each a step, taken as read;
 //! - the engine's other files - a tile set, a theme, an animation - are read,
 //!   and understood when taken, which is quick.
 //!
@@ -43,6 +51,8 @@ const Project = @import("../project/Project.zig");
 const file_table = @import("file_table.zig");
 const gltf = @import("gltf.zig");
 const models = @import("models.zig");
+const materials = @import("../render/materials.zig");
+const animation = @import("../animation/animation.zig");
 
 const log = std.log.scoped(.fluxion_engine);
 
@@ -58,7 +68,7 @@ const Step = struct {
     kind: Kind,
     index: u32 = 0,
 
-    const Kind = enum { read, picture, sound, image, mesh };
+    const Kind = enum { read, picture, sound, image, mesh, ahead, library, uids };
 
     fn run(self: Step) void {
         const load = self.load;
@@ -73,6 +83,11 @@ const Step = struct {
                 if (load.streaming and load.prepared.?.model.meshes[self.index].built)
                     load.cacheStreamLods(self.index) catch {};
             },
+            // One that does not read is read again by whoever loads it,
+            // which says what is wrong then.
+            .ahead => load.readAhead(self.index) catch {},
+            .library => load.readLibrary(self.index) catch {},
+            .uids => load.uids = Project.findUids(load.gpa, load.files.io, load.uid_root.?) catch null,
         }
         load.stepDone();
     }
@@ -86,6 +101,9 @@ const Step = struct {
             .sound => 1 + @as(u32, @intCast(load.pictures.len)) + self.index,
             .image => 1 + self.index,
             .mesh => 1 + @as(u32, @intCast(load.prepared.?.model.images.len)) + self.index,
+            .ahead => 1 + load.others() + self.index,
+            .library => 1 + load.others() + @as(u32, @intCast(load.wants.len)) + self.index,
+            .uids => 0,
         };
     }
 };
@@ -242,8 +260,33 @@ pub const Load = struct {
     // Main-thread snapshot; workers never inspect mutable asset tables.
     cached_pictures: std.StringHashMapUnmanaged(void) = .empty,
     material_files: []MaterialFile = &.{},
+    /// Pictures read ahead of whoever loads them, each a step - see
+    /// `readAhead` - and what each made, until the load is taken.
+    wants: []Want = &.{},
+    ahead: []?assets.Ahead = &.{},
+    /// The scene's load a model's is under.
+    parent: ?*Load = null,
+    /// A load that is under none: the pictures it or one under it reads
+    /// ahead, by what they are wanted as and their paths, read once.
+    claimed: std.StringHashMapUnmanaged(void) = .empty,
+    /// The `.mat3d` files it names, or its import does, read ahead with
+    /// their `.uid` files: taken as `Materials.load` would have read them.
+    read_materials: std.ArrayList(materials.Materials.Ahead) = .empty,
+    /// The animation files a scene names, and each as read: taken as the
+    /// game's own read of the file would have read it.
+    library_paths: [][]u8 = &.{},
+    libraries: []?animation.Library = &.{},
+    /// The project's folder, where its `.uid` files are to be looked
+    /// through ahead of the game's thread - which has not yet - and what
+    /// was found there.
+    uid_root: ?[]u8 = null,
+    uids: ?[]Project.FoundUid = null,
 
     pub const MaterialFile = struct { source: []u8, bytes: []u8 };
+
+    /// A picture to read ahead: as a 3D surface's, to what it is to its
+    /// surface, or as one with no chain.
+    pub const Want = struct { path: []u8, mips: bool, role: assets.Role };
 
     /// A picture decoded, waiting for the GPU.
     pub const Decoded = struct {
@@ -303,10 +346,23 @@ pub const Load = struct {
             const m = at - 1 - model.images.len;
             if (m < model.meshes.len) return std.mem.print(buffer, "{s}: making {s}", .{ self.source, model.meshes[m].name }) catch buffer[0..0];
         }
+        const before = 1 + self.others();
+        if (at >= before and at - before < self.wants.len) return std.mem.print(buffer, "Reading {s}", .{self.wants[at - before].path}) catch buffer[0..0];
+        const later = before + @as(u32, @intCast(self.wants.len));
+        if (at >= later and at - later < self.library_paths.len) return std.mem.print(buffer, "Reading {s}", .{self.library_paths[at - later]}) catch buffer[0..0];
+        if (self.prepared != null) return std.mem.print(buffer, "{s}", .{self.source}) catch buffer[0..0];
         if (at <= self.pictures.len) return std.mem.print(buffer, "Decoding {s}", .{self.pictures[at - 1]}) catch buffer[0..0];
         const s = at - 1 - self.pictures.len;
         if (s < self.sounds.len) return std.mem.print(buffer, "Reading {s}", .{self.sounds[s]}) catch buffer[0..0];
         return std.mem.print(buffer, "{s}", .{self.source}) catch buffer[0..0];
+    }
+
+    /// The steps after the first that come before those reading pictures
+    /// ahead: a model's pictures and meshes, or a scene's pictures and
+    /// sounds.
+    fn others(self: *const Load) u32 {
+        if (self.prepared) |*held| return @intCast(held.model.images.len + held.model.meshes.len + self.pictures.len);
+        return @intCast(self.pictures.len + self.sounds.len);
     }
 
     fn stepDone(self: *Load) void {
@@ -363,11 +419,19 @@ pub const Load = struct {
             }
             model.unwrap_lightmap = self.prepared.?.settings.lightmap_uvs;
             model.lod_file = try models.lodFileOf(self.gpa, self.files, self.source);
+            // The pictures of the material files its import draws it with,
+            // which its take reads.
+            if (!self.streaming) {
+                var wants: std.ArrayList(Want) = .empty;
+                errdefer freeWants(self.gpa, &wants);
+                for (self.prepared.?.settings.materials) |override| try self.wantMaterial(&wants, override.material);
+                try self.keepWants(&wants);
+            }
             var picture_steps: usize = 0;
             for (self.pictures) |path| if (!self.cached_pictures.contains(path)) {
                 picture_steps += 1;
             };
-            const more: u32 = @intCast(model.images.len + model.meshes.len + picture_steps);
+            const more: u32 = @intCast(model.images.len + model.meshes.len + picture_steps + self.wants.len);
             self.expect(more);
             for (0..model.images.len) |at| try self.pool.push(.{ .load = self, .kind = .image, .index = @intCast(at) });
             for (0..model.meshes.len) |at| try self.pool.push(.{ .load = self, .kind = .mesh, .index = @intCast(at) });
@@ -375,6 +439,7 @@ pub const Load = struct {
                 if (self.cached_pictures.contains(path)) continue;
                 try self.pool.push(.{ .load = self, .kind = .picture, .index = @intCast(at) });
             }
+            for (0..self.wants.len) |at| try self.pool.push(.{ .load = self, .kind = .ahead, .index = @intCast(at) });
             return;
         }
         self.bytes = try self.files.read(self.gpa, self.file, .limited(file_table.file_limit));
@@ -463,6 +528,19 @@ pub const Load = struct {
         var named_models: std.ArrayList([]u8) = .empty;
         defer named_models.deinit(self.gpa);
         defer for (named_models.items) |held| self.gpa.free(held);
+        var named_materials: std.ArrayList([]u8) = .empty;
+        defer named_materials.deinit(self.gpa);
+        defer for (named_materials.items) |held| self.gpa.free(held);
+        var named_libraries: std.ArrayList([]u8) = .empty;
+        defer named_libraries.deinit(self.gpa);
+        defer for (named_libraries.items) |held| self.gpa.free(held);
+        // The project's `.uid` files looked through first, beside the rest.
+        if (self.uid_root != null) {
+            self.expect(1);
+            try self.pool.push(.{ .load = self, .kind = .uids });
+        }
+        var wants: std.ArrayList(Want) = .empty;
+        errdefer freeWants(self.gpa, &wants);
         errdefer {
             for (pictures.items) |held| self.gpa.free(held);
             pictures.deinit(self.gpa);
@@ -478,9 +556,18 @@ pub const Load = struct {
             };
             if (!std.mem.startsWith(u8, text, Project.scheme)) continue;
             const path = models.baseOf(text) orelse text;
-            const list = if (models.isModel(path)) &named_models else if (self.models_only) continue else switch (AssetKind.ofPath(path) orelse continue) {
-                .texture => &pictures,
-                .audio => &sounds,
+            const kind = AssetKind.ofPath(path);
+            // A picture of a scene read for its models alone: decoded
+            // ahead, for the scene to make as it says.
+            if (self.models_only and kind == .texture and !models.isModel(path)) {
+                try self.want(&wants, path, false, .color);
+                continue;
+            }
+            const list = if (models.isModel(path)) &named_models else switch (kind orelse continue) {
+                .material => &named_materials,
+                .animation => &named_libraries,
+                .texture => if (self.models_only) continue else &pictures,
+                .audio => if (self.models_only) continue else &sounds,
                 else => continue,
             };
             if (names(list.items, path)) continue;
@@ -494,6 +581,11 @@ pub const Load = struct {
         @memset(self.decoded, null);
         self.heard = try self.gpa.alloc(?Read, self.sounds.len);
         @memset(self.heard, null);
+        for (named_materials.items) |path| try self.wantMaterial(&wants, path);
+        try self.keepWants(&wants);
+        self.libraries = try self.gpa.alloc(?animation.Library, named_libraries.items.len);
+        @memset(self.libraries, null);
+        self.library_paths = try named_libraries.toOwnedSlice(self.gpa);
         // Each model its own load, under this one.
         var children: std.ArrayList(*Load) = .empty;
         errdefer {
@@ -505,11 +597,138 @@ pub const Load = struct {
             try children.append(self.gpa, made_load);
         }
         self.children = try children.toOwnedSlice(self.gpa);
-        const more: u32 = @intCast(self.pictures.len + self.sounds.len);
+        const more: u32 = @intCast(self.pictures.len + self.sounds.len + self.wants.len + self.library_paths.len);
         self.expect(more);
+        for (0..self.library_paths.len) |at| try self.pool.push(.{ .load = self, .kind = .library, .index = @intCast(at) });
         for (0..self.pictures.len) |at| try self.pool.push(.{ .load = self, .kind = .picture, .index = @intCast(at) });
         for (0..self.sounds.len) |at| try self.pool.push(.{ .load = self, .kind = .sound, .index = @intCast(at) });
+        for (0..self.wants.len) |at| try self.pool.push(.{ .load = self, .kind = .ahead, .index = @intCast(at) });
         for (self.children) |child| try self.pool.push(.{ .load = child, .kind = .read });
+    }
+
+    /// The pictures the material file at `path` names, to read ahead as a
+    /// 3D surface's are: its `normal_texture` as a normal map, any other as
+    /// a colour's, as `scene_read` reads them. A file that is not a
+    /// `.mat3d`, or does not read, is left for whoever loads it.
+    fn wantMaterial(self: *Load, wants: *std.ArrayList(Want), path: []const u8) !void {
+        if (!std.ascii.endsWithIgnoreCase(path, materials.extension)) return;
+        // Read once whatever names it: what reads it again takes the
+        // first read.
+        if (!try self.claim("material", path)) return;
+        const bytes = self.files.read(self.gpa, path, .limited(file_table.file_limit)) catch return;
+        defer self.gpa.free(bytes);
+        // Kept for its load, its `.uid` file read with it.
+        {
+            const source = try self.gpa.dupe(u8, path);
+            errdefer self.gpa.free(source);
+            const kept = try self.gpa.dupe(u8, bytes);
+            errdefer self.gpa.free(kept);
+            try self.read_materials.append(self.gpa, .{ .gpa = self.gpa, .source = source, .bytes = kept, .uid = Project.readUidWith(self.gpa, self.files, path) });
+        }
+        var reader: json.Reader = .init(self.gpa, bytes, .{ .syntax = .json5 });
+        defer reader.deinit();
+        var depth: u32 = 0;
+        var normal = false;
+        while (reader.next() catch return) |token| switch (token) {
+            .object_begin, .array_begin => depth += 1,
+            .object_end, .array_end => depth -|= 1,
+            .key => |name| if (depth == 1) {
+                normal = std.mem.eql(u8, name, "normal_texture");
+            },
+            .string => |text| {
+                if (!std.mem.startsWith(u8, text, Project.scheme)) continue;
+                if (AssetKind.ofPath(text) != .texture or models.isModel(models.baseOf(text) orelse text)) continue;
+                try self.want(wants, text, true, if (depth == 1 and normal) .normal else .color);
+            },
+            else => {},
+        };
+    }
+
+    /// `path` to read ahead as `mips` and `role` say, unless this load or
+    /// another under the same one reads it so already.
+    fn want(self: *Load, wants: *std.ArrayList(Want), path: []const u8, mips: bool, role: assets.Role) !void {
+        const how: [2]u8 = .{ if (mips) 'm' else 'p', if (role == .normal) 'n' else 'c' };
+        if (!try self.claim(&how, path)) return;
+        const copy = try self.gpa.dupe(u8, path);
+        errdefer self.gpa.free(copy);
+        try wants.append(self.gpa, .{ .path = copy, .mips = mips, .role = role });
+    }
+
+    /// Whether `path`, read as `how` says, is this load's to read: no load
+    /// under the same one has said so of it before.
+    fn claim(self: *Load, how: []const u8, path: []const u8) !bool {
+        const top = self.parent orelse self;
+        const name = try std.mem.concat(self.gpa, u8, &.{ how, "\x00", path });
+        top.lock.lockUncancelable(top.pool.io);
+        defer top.lock.unlock(top.pool.io);
+        const slot = top.claimed.getOrPut(top.gpa, name) catch |err| {
+            self.gpa.free(name);
+            return err;
+        };
+        if (slot.found_existing) self.gpa.free(name);
+        return !slot.found_existing;
+    }
+
+    /// `wants` the load's, with a place for what each makes.
+    fn keepWants(self: *Load, wants: *std.ArrayList(Want)) !void {
+        const ahead = try self.gpa.alloc(?assets.Ahead, wants.items.len);
+        @memset(ahead, null);
+        self.wants = wants.toOwnedSlice(self.gpa) catch |err| {
+            self.gpa.free(ahead);
+            return err;
+        };
+        self.ahead = ahead;
+    }
+
+    fn freeWants(gpa: Allocator, wants: *std.ArrayList(Want)) void {
+        for (wants.items) |held| gpa.free(held.path);
+        wants.deinit(gpa);
+    }
+
+    /// The animation file `at` of `library_paths`, read and understood.
+    /// One that does not is left for the game's thread to read, which says
+    /// what is wrong with it then.
+    fn readLibrary(self: *Load, at: u32) !void {
+        const path = self.library_paths[at];
+        const text = try self.files.read(self.gpa, path, .limited(file_table.file_limit));
+        defer self.gpa.free(text);
+        var library: animation.Library = .{ .source = path, .on_disc = true };
+        errdefer library.deinitContent(self.gpa);
+        try animation.read(self.gpa, &library, text);
+        self.libraries[at] = library;
+    }
+
+    /// The picture `at` of `wants`, read as `loadTexture` would read it,
+    /// but for the GPU's part: for a 3D surface's, its chain to the recipe
+    /// its own import settings and its role come to - as kept, or made and
+    /// kept - and for one with none, decoded.
+    fn readAhead(self: *Load, at: u32) !void {
+        const wanted = self.wants[at];
+        const bytes = try self.files.read(self.gpa, wanted.path, .limited(file_table.file_limit));
+        defer self.gpa.free(bytes);
+        const source = try self.gpa.dupe(u8, wanted.path);
+        errdefer self.gpa.free(source);
+        const uid = Project.readUidWith(self.gpa, self.files, wanted.path);
+        if (!wanted.mips) {
+            var picture = try image.decode(self.gpa, bytes);
+            errdefer picture.deinit(self.gpa);
+            self.ahead[at] = .{ .gpa = self.gpa, .source = source, .uid = uid, .made = .{ .pixels = .{ .width = picture.width, .height = picture.height, .rgba = picture.pixels } } };
+            return;
+        }
+        const base = self.recipes orelse return error.NoRecipes;
+        const own: assets.TextureSettings = .of(self.gpa, self.files, wanted.path);
+        const compress = own.compress();
+        const max_size = own.maxSize();
+        const recipe = base.recipeFor(.{ .mips = true, .role = wanted.role, .compress = compress, .max_size = max_size });
+        const key = texture_cache.Cache.keyOf(bytes, recipe);
+        const kept = if (self.chain_cache) |cache| cache.load(self.gpa, key) else null;
+        var chain = kept orelse made: {
+            var picture = try image.decode(self.gpa, bytes);
+            defer picture.deinit(self.gpa);
+            break :made try texture_cache.chainOf(self.gpa, self.chain_cache, key, picture.width, picture.height, picture.pixels, recipe);
+        };
+        errdefer chain.deinit(self.gpa);
+        self.ahead[at] = .{ .gpa = self.gpa, .source = source, .uid = uid, .made = .{ .chain = .{ .recipe = recipe, .compress = compress, .max_size = max_size, .key = key, .chain = chain } } };
     }
 
     /// A load of the model at `source`, under this one: its file as this
@@ -525,7 +744,7 @@ pub const Load = struct {
         const owned = try self.gpa.dupe(u8, source);
         errdefer self.gpa.free(owned);
         const load = try self.gpa.create(Load);
-        load.* = .{ .gpa = self.gpa, .pool = self.pool, .kind = .scene, .model = true, .source = owned, .file = file, .files = self.files, .chain_cache = self.chain_cache, .recipes = self.recipes };
+        load.* = .{ .gpa = self.gpa, .pool = self.pool, .kind = .scene, .model = true, .source = owned, .file = file, .files = self.files, .chain_cache = self.chain_cache, .recipes = self.recipes, .parent = self };
         return load;
     }
 
@@ -599,6 +818,47 @@ pub const Load = struct {
         var cached = self.cached_pictures.keyIterator();
         while (cached.next()) |key| gpa.free(key.*);
         self.cached_pictures.deinit(gpa);
+        for (self.wants) |held| gpa.free(held.path);
+        gpa.free(self.wants);
+        for (self.ahead) |*held| if (held.*) |*ahead| ahead.deinit();
+        gpa.free(self.ahead);
+        var claimed = self.claimed.keyIterator();
+        while (claimed.next()) |key| gpa.free(key.*);
+        self.claimed.deinit(gpa);
+        for (self.read_materials.items) |*held| held.deinit();
+        self.read_materials.deinit(gpa);
+        for (self.libraries) |*held| if (held.*) |*library| library.deinitContent(gpa);
+        gpa.free(self.libraries);
+        for (self.library_paths) |held| gpa.free(held);
+        gpa.free(self.library_paths);
+        if (self.uid_root) |held| gpa.free(held);
+        if (self.uids) |held| Project.freeFound(gpa, held);
+    }
+
+    /// What it read ahead that is the app's, not a picture's: the
+    /// animation files a scene names, and the project's `.uid` files.
+    fn handRead(self: *Load, app: *App) void {
+        for (self.children) |child| child.handRead(app);
+        for (self.read_materials.items) |held| app.materials.keepAhead(app.gpa, held);
+        self.read_materials.clearRetainingCapacity();
+        if (self.uids) |found| app.project.adoptScan(found) catch {};
+        for (self.library_paths, self.libraries) |path, *held| if (held.*) |*library| {
+            const canonical = app.project.canonical(app.gpa, path) catch continue;
+            defer app.gpa.free(canonical);
+            // As `Libraries.load` would have read it: its UUID learned.
+            if (Project.isProjectPath(canonical)) _ = app.project.uidOf(canonical) catch {};
+            app.animation_libraries.adoptRead(app.gpa, canonical, library) catch {};
+        };
+    }
+
+    /// What it and every load under it read ahead, handed to `held` for
+    /// whoever loads the pictures.
+    fn handAhead(self: *Load, held: *assets) void {
+        for (self.children) |child| child.handAhead(held);
+        for (self.ahead) |*slot| if (slot.*) |ahead| {
+            held.keepAhead(ahead);
+            slot.* = null;
+        };
     }
 };
 
@@ -714,7 +974,9 @@ pub fn startStreaming(app: *App, path: []const u8) !void {
 /// alone - each a load of its own, its meshes and pictures steps on
 /// whichever loading thread is free - which a load of the scene then takes
 /// as made: the same models, read side by side rather than one after
-/// another. Its pictures and sounds are the scene's to read.
+/// another. Its pictures are decoded ahead and its materials' read, each
+/// made when the scene asks for it as it says, and its animation files and
+/// the project's `.uid` files read; its sounds are the scene's to read.
 pub fn startModels(app: *App, path: []const u8) !void {
     return startWithOptions(app, path, false, true);
 }
@@ -741,6 +1003,12 @@ fn startWithOptions(app: *App, path: []const u8, streaming: bool, models_only: b
     const load = try gpa.create(Load);
     errdefer gpa.destroy(load);
     load.* = .{ .gpa = gpa, .pool = pool, .kind = kind, .model = model, .source = source, .file = file, .files = app.project.files(), .streaming = streaming, .models_only = models_only, .chain_cache = app.assets.texture_cache, .recipes = app.assets.recipeBase() };
+    // A scene's load looks through the project's `.uid` files where the
+    // game's thread has not, which a scene naming its files by them does as
+    // it opens.
+    if (kind == .scene and !model and !app.project.scanned and app.project.pack == null and app.project.io != null)
+        load.uid_root = gpa.dupe(u8, app.project.root) catch null;
+    errdefer if (load.uid_root) |held| gpa.free(held);
     errdefer {
         var cached = load.cached_pictures.keyIterator();
         while (cached.next()) |key| gpa.free(key.*);
@@ -881,6 +1149,8 @@ fn isRead(app: *App, kind: AssetKind, path: []const u8) bool {
 fn take(app: *App, load: *Load) !void {
     defer app.loads.drop(load);
     load.finish();
+    load.handAhead(&app.assets);
+    load.handRead(app);
     try made(app, load);
 }
 

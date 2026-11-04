@@ -806,9 +806,28 @@ fn forget(self: *Project) void {
 fn scan(self: *Project) Allocator.Error!void {
     self.scanned = true;
     const io = self.io orelse return;
-    var root = std.Io.Dir.cwd().openDir(io, self.root, .{ .iterate = true }) catch return;
+    const found = try findUids(self.gpa, io, self.root);
+    defer freeFound(self.gpa, found);
+    for (found) |one| try self.learnFound(one);
+}
+
+/// A `.uid` file `findUids` found: its UUID, and the project's path of the
+/// file beside it.
+pub const FoundUid = struct { uid: Uuid, path: []u8 };
+
+/// Every `.uid` file under the project's folder `root` whose file is still
+/// beside it, read through `io` with `gpa`: from any thread. What `scan`
+/// reads, for a loading thread to read ahead of the game's - see
+/// `adoptScan`. A directory that cannot be read is passed over.
+pub fn findUids(gpa: Allocator, io: std.Io, root_path: []const u8) Allocator.Error![]FoundUid {
+    var found: std.ArrayList(FoundUid) = .empty;
+    errdefer {
+        for (found.items) |one| gpa.free(one.path);
+        found.deinit(gpa);
+    }
+    var root = std.Io.Dir.cwd().openDir(io, root_path, .{ .iterate = true }) catch return found.toOwnedSlice(gpa);
     defer root.close(io);
-    var walker = try root.walkSelectively(self.gpa);
+    var walker = try root.walkSelectively(gpa);
     defer walker.deinit();
 
     while (true) {
@@ -821,10 +840,29 @@ fn scan(self: *Project) Allocator.Error!void {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => {},
             },
-            .file => if (std.mem.endsWith(u8, entry.basename, uid_extension)) try self.learn(io, entry),
+            .file => if (std.mem.endsWith(u8, entry.basename, uid_extension)) if (try readFound(gpa, io, entry)) |one| {
+                found.append(gpa, one) catch |err| {
+                    gpa.free(one.path);
+                    return err;
+                };
+            },
             else => {},
         }
     }
+    return found.toOwnedSlice(gpa);
+}
+
+pub fn freeFound(gpa: Allocator, found: []FoundUid) void {
+    for (found) |one| gpa.free(one.path);
+    gpa.free(found);
+}
+
+/// What `findUids` found, learned as `scan` learns it - unless the project
+/// was looked through already, which found what was there then.
+pub fn adoptScan(self: *Project, found: []const FoundUid) Allocator.Error!void {
+    if (self.scanned) return;
+    self.scanned = true;
+    for (found) |one| try self.learnFound(one);
 }
 
 fn passedOver(name: []const u8) bool {
@@ -832,30 +870,33 @@ fn passedOver(name: []const u8) bool {
         std.mem.eql(u8, name, "zig-out") or std.mem.eql(u8, name, "zig-pkg");
 }
 
-/// Remember one `.uid` file found by `scan`, if it reads and its file is
-/// there.
-fn learn(self: *Project, io: std.Io, entry: std.Io.Dir.Walker.Entry) Allocator.Error!void {
+/// One `.uid` file `findUids` came to, if it reads and its file is there.
+fn readFound(gpa: Allocator, io: std.Io, entry: std.Io.Dir.Walker.Entry) Allocator.Error!?FoundUid {
     const named = entry.basename[0 .. entry.basename.len - uid_extension.len];
-    entry.dir.access(io, named, .{}) catch return;
-    const text = entry.dir.readFileAlloc(io, entry.basename, self.gpa, .limited(256)) catch |err| switch (err) {
+    entry.dir.access(io, named, .{}) catch return null;
+    const text = entry.dir.readFileAlloc(io, entry.basename, gpa, .limited(256)) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => return,
+        else => return null,
     };
-    defer self.gpa.free(text);
+    defer gpa.free(text);
     const uid = parseUid(text) orelse {
         log.warn("{s} does not hold a UUID", .{entry.path});
-        return;
+        return null;
     };
 
     const inside = entry.path[0 .. entry.path.len - uid_extension.len];
-    const project_path = try std.mem.concat(self.gpa, u8, &.{ scheme, inside });
-    defer self.gpa.free(project_path);
+    const project_path = try std.mem.concat(gpa, u8, &.{ scheme, inside });
     if (std.Io.Dir.path.sep != '/') std.mem.replaceScalar(u8, project_path, std.Io.Dir.path.sep, '/');
-    if (self.by_uid.get(uid)) |first| {
-        if (!std.mem.eql(u8, first, project_path)) log.warn("{s} and {s} have one UUID; the first is kept", .{ first, project_path });
+    return .{ .uid = uid, .path = project_path };
+}
+
+/// Remember one `.uid` file found by `scan`.
+fn learnFound(self: *Project, one: FoundUid) Allocator.Error!void {
+    if (self.by_uid.get(one.uid)) |first| {
+        if (!std.mem.eql(u8, first, one.path)) log.warn("{s} and {s} have one UUID; the first is kept", .{ first, one.path });
         return;
     }
-    try self.remember(uid, project_path);
+    try self.remember(one.uid, one.path);
 }
 
 // -------------------------------------------------------------------------

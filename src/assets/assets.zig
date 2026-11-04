@@ -336,6 +336,72 @@ mip_upload: ?MipUpload = null,
 /// rather than made again: see `texture_cache.zig`. None for a game read
 /// from its pack.
 texture_cache: ?chain_cache.Cache = null,
+/// Pictures a loading thread read ahead of whoever loads them - a
+/// material's, a scene's - each taken by the `loadTexture` that asks for it
+/// as it would have read it: see `Ahead`. Those no load asked for are let
+/// go of when the next scene has opened.
+ahead: std.ArrayList(Ahead) = .empty,
+
+/// A picture's file a loading thread read ahead of the game's: what
+/// `loadTexture` would have made of it, but for the GPU's part.
+pub const Ahead = struct {
+    /// What its memory is from: the loading thread's allocator.
+    gpa: Allocator,
+    /// Its path as `Project.canonical` spells it.
+    source: []u8,
+    /// The `.uid` file beside it, read with it.
+    uid: Project.UidRead,
+    made: union(enum) {
+        /// A 3D surface's picture's chain - found kept, or made and kept -
+        /// to `recipe`, worked out with its own import settings,
+        /// `compress` and `max_size`, and kept under `key`.
+        chain: struct { recipe: Recipe, compress: ?bool, max_size: ?u32, key: u64, chain: Chain },
+        /// A picture with no chain, decoded.
+        pixels: struct { width: u32, height: u32, rgba: []u8 },
+    },
+
+    pub fn deinit(self: *Ahead) void {
+        switch (self.made) {
+            .chain => |*held| held.chain.deinit(self.gpa),
+            .pixels => |held| self.gpa.free(held.rgba),
+        }
+        self.gpa.free(self.source);
+        self.* = undefined;
+    }
+};
+
+/// Keep `ahead` for the `loadTexture` that asks for its picture. It is let
+/// go of when it cannot be kept.
+pub fn keepAhead(self: *Assets, ahead: Ahead) void {
+    var held = ahead;
+    self.ahead.append(self.gpa, held) catch held.deinit();
+}
+
+/// Every picture read ahead and not asked for, let go of.
+pub fn forgetAhead(self: *Assets) void {
+    for (self.ahead.items) |*held| held.deinit();
+    self.ahead.clearAndFree(self.gpa);
+}
+
+/// The picture read ahead at `source` that is what `loadTexture` would make
+/// of it with `options` - a chain to the recipe they come to, or pixels for
+/// one with none - taken out of the list.
+fn takeAhead(self: *Assets, source: []const u8, options: LoadOptions) ?Ahead {
+    for (self.ahead.items, 0..) |*held, at| {
+        if (!std.mem.eql(u8, held.source, source)) continue;
+        const fits = switch (held.made) {
+            .chain => |chain| options.mips and std.meta.eql(chain.recipe, self.recipeOf(.{
+                .mips = true,
+                .role = options.role,
+                .compress = options.compress orelse chain.compress,
+                .max_size = options.max_size orelse chain.max_size,
+            })),
+            .pixels => !options.mips,
+        };
+        if (fits) return self.ahead.swapRemove(at);
+    }
+    return null;
+}
 
 /// A picture to read again and make into a chain, as it is wanted now: made
 /// on the mip maker's thread, `prepare`, and only uploaded on the game's.
@@ -438,6 +504,7 @@ pub fn keepChainsIn(self: *Assets, root: []const u8) Allocator.Error!void {
 }
 
 pub fn deinit(self: *Assets) void {
+    self.forgetAhead();
     if (self.texture_cache) |held| self.gpa.free(held.folder);
     self.texture_cache = null;
     var it = self.textures.iterator();
@@ -1128,6 +1195,32 @@ pub fn resizeRenderTexture(self: *Assets, handle: TextureHandle, width: u32, hei
 pub fn loadTexture(self: *Assets, path: []const u8, options: LoadOptions) !TextureHandle {
     const source = try self.project.canonical(self.gpa, path);
     errdefer self.gpa.free(source);
+    // Read ahead on a loading thread: made as it would be here.
+    if (self.takeAhead(source, options)) |taken| {
+        var ahead = taken;
+        defer ahead.deinit();
+        self.learnUidRead(source, ahead.uid);
+        switch (ahead.made) {
+            .chain => |*held| return self.addChain(&held.chain, .{
+                .filter = options.filter orelse self.default_filter,
+                .wrap = options.wrap,
+                .label = if (options.label.len == 0) source else options.label,
+                .mips = true,
+                .role = options.role,
+                .compress = options.compress orelse held.compress,
+                .max_size = options.max_size orelse held.max_size,
+                .cache_key = held.key,
+            }, source),
+            .pixels => |held| return self.addTexture(held.width, held.height, held.rgba, .{
+                .filter = options.filter orelse self.default_filter,
+                .wrap = options.wrap,
+                .label = if (options.label.len == 0) source else options.label,
+                .role = options.role,
+                .compress = options.compress,
+                .max_size = options.max_size,
+            }, source),
+        }
+    }
     const bytes = try self.project.readFileAlloc(self.gpa, source, .limited(picture_limit));
     defer self.gpa.free(bytes);
     // A 3D surface's picture as its own import settings say, where the one

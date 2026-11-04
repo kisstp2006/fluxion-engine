@@ -219,6 +219,25 @@ pub const Animation = struct {
         self.tracks.deinit(gpa);
     }
 
+    /// The same animation in `gpa`'s memory: what a library read on a
+    /// loading thread is made of once it is the game's.
+    fn copy(self: *const Animation, gpa: Allocator) Allocator.Error!Animation {
+        // Every field copied: one added is copied too.
+        comptime std.debug.assert(@typeInfo(Animation).@"struct".field_names.len == 4 and @typeInfo(Track).@"struct".field_names.len == 5);
+        var out: Animation = .{ .name = try gpa.dupe(u8, self.name), .length = self.length, .loop = self.loop };
+        errdefer out.deinit(gpa);
+        try out.tracks.ensureTotalCapacity(gpa, self.tracks.items.len);
+        for (self.tracks.items) |*track| {
+            var made: Track = .{ .target = try gpa.dupe(u8, track.target), .property = &.{}, .update = track.update };
+            errdefer made.deinit(gpa);
+            made.property = try gpa.dupe(u8, track.property);
+            made.bone = try gpa.dupe(u8, track.bone);
+            try made.keys.appendSlice(gpa, track.keys.items);
+            out.tracks.appendAssumeCapacity(made);
+        }
+        return out;
+    }
+
     /// The track of `target`'s `property`, if there is one.
     pub fn trackOf(self: *Animation, target: []const u8, property: []const u8) ?*Track {
         return self.boneTrackOf(target, "", property);
@@ -524,6 +543,20 @@ pub const Libraries = struct {
                 log.warn("the {s} file beside {s} does not read: {t}", .{ Project.uid_extension, source, err });
         }
         return self.keep(app.gpa, source, text, true);
+    }
+
+    /// A library a loading thread read from the file at `source` - in the
+    /// memory of its own allocator - kept as `load` keeps one, copied into
+    /// `gpa`'s. Nothing for a file read already.
+    pub fn adoptRead(self: *Libraries, gpa: Allocator, source: []const u8, given: *const Library) !void {
+        if (self.find(source) != null) return;
+        const name = try gpa.dupe(u8, source);
+        errdefer gpa.free(name);
+        var made: Library = .{ .source = name, .on_disc = true };
+        errdefer made.deinitContent(gpa);
+        try made.animations.ensureTotalCapacity(gpa, given.animations.items.len);
+        for (given.animations.items) |*held| made.animations.appendAssumeCapacity(try held.copy(gpa));
+        _ = try self.table.add(gpa, made);
     }
 
     /// A library from text rather than a file: a test's, or a tool's. A
