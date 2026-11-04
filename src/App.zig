@@ -5008,6 +5008,25 @@ pub fn loadInBackground(self: *App, path: []const u8) !void {
     return background_load.start(self, path);
 }
 
+/// The models the scene at `path` names, read in the background - each
+/// model's meshes and pictures steps on whichever loading thread is free -
+/// for a load of the scene to take as made: what a game reads behind its
+/// intro or its loading screen. The scene's own pictures and sounds are
+/// left for it to read as it says. `loadProgress`, `loadStatus` and
+/// `finishLoad` follow it as they do `loadInBackground`'s.
+///
+/// ```zig
+/// try app.loadModelsInBackground("res://levels/two.json");
+/// // each frame, behind the logos:
+/// if (app.loadStatus("res://levels/two.json") != .loading) {
+///     app.finishLoad("res://levels/two.json") catch {};
+///     app.changeScene(try app.loadScene("res://levels/two.json"));
+/// }
+/// ```
+pub fn loadModelsInBackground(self: *App, path: []const u8) !void {
+    return background_load.startModels(self, path);
+}
+
 /// Whether every mesh a `StreamMesh3D` near the camera names is in: what a
 /// loading screen waits for before it lets the player go. It asks, and
 /// waits for nothing.
@@ -7264,6 +7283,7 @@ pub const reflect_methods = .{
     .scriptStats = .{attr.Params{ .names = &.{"vm"} }},
     // Files of every kind
     .loadInBackground = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
+    .loadModelsInBackground = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
     .streamingReady = .{},
     .captureReflectionProbes = .{},
     .streamingProgress = .{},

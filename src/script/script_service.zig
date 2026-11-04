@@ -190,6 +190,7 @@ const named = [_]Named{
     .{ .call = "saveScene", .param = "path", .what = .{ .file = &.{.scene} } },
     .{ .call = "readScene", .param = "path", .what = .{ .file = &.{.scene} } },
     .{ .call = "loadInBackground", .param = "path", .what = .{ .file = &.{} } },
+    .{ .call = "loadModelsInBackground", .param = "path", .what = .{ .file = &.{.scene} } },
     .{ .call = "loadProgress", .param = "path", .what = .{ .file = &.{} } },
     .{ .call = "loadStatus", .param = "path", .what = .{ .file = &.{} } },
     .{ .call = "finishLoad", .param = "path", .what = .{ .file = &.{} } },
