@@ -749,6 +749,10 @@ pub const Renderer3D = struct {
     /// Whether the geometry pass drew what is on the camera's front layers:
     /// then the depth it leaves is theirs, not the world's.
     geometry_fronted: bool = false,
+    /// Whether the geometry pass drew into the frame's own depth, every solid
+    /// surface there, so that the surfaces' light is drawn over it with no
+    /// pass of depth before: see `draw`.
+    depth_shared: bool = false,
     /// Whether this draw drew the motion pass, with how many draws, and the
     /// picture of how far each pixel moved.
     motion_drawn: bool = false,
@@ -1429,6 +1433,7 @@ pub const Renderer3D = struct {
         // from everywhere reaches each.
         self.screen_ao = null;
         self.geometry_drawn = false;
+        self.depth_shared = false;
         if ((look.readsGeometry() or self.wants_motion) and post.drawsGeometry() and view.projection == .perspective) {
             post.camera = self.cameraOf(drawn_view, view_projection);
             post.camera.frame = self.frame_data.noise;
@@ -1436,11 +1441,18 @@ pub const Renderer3D = struct {
             // How far each pixel moved wants every surface's depth, however
             // far.
             const reach = if (self.wants_motion) std.math.inf(f32) else look.geometryReach();
-            try self.drawGeometry(geometry.color, geometry.depth, depth_format, drawn_width, drawn_height, shadow_map, reach);
+            // Where it draws every solid surface - all of them, however far,
+            // one sample a pixel, none on the camera's front layers - the
+            // depth it leaves is the depth the surfaces would draw first,
+            // their corners placed by the same lines and cut by the same
+            // alpha: drawn into the frame's own, the pass that would draw it
+            // again is left out.
+            self.depth_shared = rendering.depth_prepass and samples == 1 and reach == std.math.inf(f32) and !self.anyFront();
+            try self.drawGeometry(geometry.color, if (self.depth_shared) targets.depth else geometry.depth, depth_format, drawn_width, drawn_height, shadow_map, reach);
             self.geometry_drawn = true;
             if (self.wants_motion) {
                 const drawn = try post.motionDrawnOf(targets, self.geometry_fronted);
-                try self.drawMotion(drawn.color, drawn.depth orelse geometry.depth, self.geometry_fronted, depth_format, drawn_width, drawn_height, shadow_map);
+                try self.drawMotion(drawn.color, drawn.depth orelse if (self.depth_shared) targets.depth else geometry.depth, self.geometry_fronted, depth_format, drawn_width, drawn_height, shadow_map);
                 self.motion = try post.motionOf(gpa, targets);
                 self.motion_drawn = true;
             }
@@ -1468,7 +1480,8 @@ pub const Renderer3D = struct {
             self.sky_drawn = try drawer.drawPicture(gpa, device, list, drawn_view, block, size, post.light_format, &app.smoothing.histories, view_key);
         };
         var sky_waits = self.sky_drawn;
-        const depth_first = rendering.depth_prepass and try self.drawDepthFirst(list, targets.depth, depth_format, samples, drawn_width, drawn_height, shadow_map);
+        // Drawn already where the geometry pass drew into the frame's depth.
+        const depth_first = self.depth_shared or (rendering.depth_prepass and try self.drawDepthFirst(list, targets.depth, depth_format, samples, drawn_width, drawn_height, shadow_map));
         try list.beginPass(.{
             .color = .{
                 .target = .{ .texture = targets.drawnInto() },
@@ -1774,6 +1787,12 @@ pub const Renderer3D = struct {
     /// Only what comes within `reach` of the camera: what the effects are
     /// seen on near by, at a fraction of the frame's draws. Further off the
     /// screen reads as nothing drawn.
+    /// Whether anything this draw gathered is on the camera's front layers.
+    fn anyFront(self: *const Renderer3D) bool {
+        for (self.items.items) |item| if (item.front) return true;
+        return false;
+    }
+
     fn drawGeometry(self: *Renderer3D, color: rhi.Texture, depth: rhi.Texture, depth_format: rhi.Format, width: u32, height: u32, shadow_map: rhi.Texture, reach: f32) !void {
         const device = self.device;
         const items = self.items.items;
@@ -1808,6 +1827,11 @@ pub const Renderer3D = struct {
             try self.bindSurface(&bind, first, start, shadow_map);
             try list.drawIndexed(.{ .index_count = first.index_count, .first_index = first.first_index, .instance_count = @intCast(last - start) });
             self.geometry_draws += 1;
+            // Its depth is the frame's: its light is drawn over it, as over
+            // a pass of depth before.
+            if (self.depth_shared) for (items[start..last]) |*drawn| {
+                drawn.depth_first = true;
+            };
         }
         try list.endPass();
         try device.submit();
