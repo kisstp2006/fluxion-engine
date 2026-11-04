@@ -137,11 +137,19 @@ fn decode(gpa: Allocator, bytes: []const u8) !Chain {
 }
 
 /// The chain of `rgba` to `recipe`: as kept under `key` where `cache` has
-/// it, else made and kept there. Without a cache, made.
+/// it, else made and kept there. Without a cache, made. Given a `key` -
+/// what the picture's file was kept under - and nothing under it, a chain
+/// kept under its pixels is taken and kept under the key too, rather than
+/// made again: what was kept before keys were given still counts.
 pub fn chainOf(gpa: Allocator, cache: ?Cache, key: ?u64, width: u32, height: u32, rgba: []const u8, recipe: Recipe) Allocator.Error!Chain {
     const held = cache orelse return assets.makeChain(gpa, width, height, rgba, recipe);
-    const named = key orelse Cache.keyOf(rgba[0 .. @as(usize, width) * height * 4], recipe);
+    const by_pixels = if (key == null) Cache.keyOf(rgba[0 .. @as(usize, width) * height * 4], recipe) else null;
+    const named = key orelse by_pixels.?;
     if (held.load(gpa, named)) |kept| return kept;
+    if (key != null) if (held.load(gpa, Cache.keyOf(rgba[0 .. @as(usize, width) * height * 4], recipe))) |kept| {
+        held.store(gpa, named, &kept);
+        return kept;
+    };
     var made = try assets.makeChain(gpa, width, height, rgba, recipe);
     errdefer made.deinit(gpa);
     held.store(gpa, named, &made);
@@ -149,6 +157,30 @@ pub fn chainOf(gpa: Allocator, cache: ?Cache, key: ?u64, width: u32, height: u32
 }
 
 const testing = std.testing;
+
+test "a chain kept under its pixels is found by its file's key too, and kept under it from then on" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buffer: [160]u8 = undefined;
+    const folder = try std.fmt.bufPrint(&buffer, ".zig-cache/tmp/{s}/textures", .{tmp.sub_path});
+    const cache: Cache = .{ .io = testing.io, .folder = folder };
+    var pixels: [8 * 8 * 4]u8 = undefined;
+    for (&pixels, 0..) |*p, at| p.* = @truncate(at * 5);
+    const recipe: Recipe = .{ .bc1 = true, .bc3 = true };
+    // Kept as a picture with no file's key was.
+    var first = try chainOf(testing.allocator, cache, null, 8, 8, &pixels, recipe);
+    defer first.deinit(testing.allocator);
+    const file_key: u64 = 0xF11E_0000_0000_0001;
+    try testing.expect(cache.load(testing.allocator, file_key) == null);
+    // Asked for by its file's key: the one kept under its pixels, now kept
+    // under the key as well.
+    var second = try chainOf(testing.allocator, cache, file_key, 8, 8, &pixels, recipe);
+    defer second.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, &first.fingerprint, &second.fingerprint);
+    var kept = cache.load(testing.allocator, file_key).?;
+    defer kept.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, &first.fingerprint, &kept.fingerprint);
+}
 
 test "a chain kept is the chain made, and a picture changed finds nothing kept" {
     var tmp = testing.tmpDir(.{});

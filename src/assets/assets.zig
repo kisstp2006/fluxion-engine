@@ -1176,6 +1176,9 @@ pub fn adoptTexture(self: *Assets, path: []const u8, width: u32, height: u32, rg
         .role = options.role,
         .compress = options.compress orelse own.compress(),
         .max_size = options.max_size orelse own.maxSize(),
+        // Kept under what whoever read the picture worked out from its file:
+        // found the next time without decoding it.
+        .cache_key = options.cache_key,
     }, source);
 }
 

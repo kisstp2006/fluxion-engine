@@ -278,6 +278,21 @@ test "a scene naming a model reads the model with it in the background, a step a
     try testing.expect(app.world.get(thing, MeshInstance3D).?.mesh.eql(app.findMesh("res://models/tri.gltf#mesh/0").?));
 }
 
+test "a picture adopted with what its file is kept under is kept under that, for the next read to find without decoding" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const app = try appIn(&folder);
+    defer app.destroy();
+    const cache = app.assets.texture_cache orelse return error.SkipZigTest;
+    var pixels: [4 * 4 * 4]u8 = undefined;
+    for (&pixels, 0..) |*p, at| p.* = @truncate(at * 11);
+    const key: u64 = 0x0DEC_0DED_0000_0001;
+    _ = try app.assets.adoptTexture("res://models/tri.gltf#image/9", 4, 4, &pixels, .{ .mips = true, .cache_key = key });
+    var kept = cache.load(testing.allocator, key) orelse return error.TestExpectedKept;
+    kept.deinit(testing.allocator);
+}
+
 test "a scene's models read in the background alone are the ones its read takes, its own pictures left for it to read as it says" {
     var folder: Folder = undefined;
     try folder.init();
