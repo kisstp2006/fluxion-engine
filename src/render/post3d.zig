@@ -493,8 +493,20 @@ const gather_source = vertex_part ++
     \\}
 ;
 
+/// The geometry's distances alone, a half float a pixel - the same numbers
+/// as its `z`: what the reflections step along. Each of their steps then
+/// brings a quarter of what reading the whole geometry would through the
+/// texture cache, so more of the steps around find theirs already there.
+const depths_source = vertex_part ++
+    \\texture2d GEOMETRY : 0;
+    \\fragment {
+    \\    target = vec4(sample_level(GEOMETRY, UV, 0.0).z, 0.0, 0.0, 1.0);
+    \\}
+;
+
 /// The light, with what smooth surfaces reflect of the screen added:
-/// `KNOBS.x` how far a reflection is looked for, `KNOBS.y` how strong.
+/// `KNOBS.x` how far a reflection is looked for, `KNOBS.y` how strong. The
+/// steps read the distances from `DEPTHS`: see `depths_source`.
 const reflect_head = vertex_part ++
     \\texture2d SOURCE : 0;
     \\
@@ -504,6 +516,8 @@ const reflect_head = vertex_part ++
 /// `rgb`, and how much of what is behind it shows, in `a`: none and all of it,
 /// where the frame has no grid of the air.
 const reflect_no_air =
+    \\texture2d DEPTHS : 2;
+    \\
     \\vec4 airAt(vec2 uv, float depth) {
     \\    return vec4(0.0, 0.0, 0.0, 1.0);
     \\}
@@ -514,6 +528,7 @@ const reflect_no_air =
 /// log of how far it reaches, and its slices. See `froxel_fog.shader_part`.
 const reflect_air =
     \\texture3d AIR : 2;
+    \\texture2d DEPTHS : 3;
     \\
     \\vec4 airAt(vec2 uv, float depth) {
     \\    float count = MORE.w;
@@ -555,7 +570,7 @@ const reflect_body =
     \\                if (!onScreen(there) || own <= 0.0 || t > reach) {
     \\                    found = -1.0;
     \\                } else {
-    \\                    float depth = sample_level(GEOMETRY, there, 0.0).z;
+    \\                    float depth = sample_level(DEPTHS, there, 0.0).r;
     \\                    if (depth > 0.0 && own > depth && own - depth < max(0.3, stride * 1.5)) {
     \\                        found = 1.0;
     \\                        hit = there;
@@ -574,7 +589,7 @@ const reflect_body =
     \\                float mid = (low + high) * 0.5;
     \\                vec3 q = from + r * mid;
     \\                vec2 there = uvOf(q);
-    \\                float depth = sample_level(GEOMETRY, there, 0.0).z;
+    \\                float depth = sample_level(DEPTHS, there, 0.0).r;
     \\                if (depth > 0.0 && alongView(q) > depth) {
     \\                    high = mid;
     \\                    hit = there;
@@ -606,7 +621,7 @@ const reflect_body =
     \\            // What was seen has the air before it in the picture already,
     \\            // the air between the eye and there. Reflected it would show twice:
     \\            // only the surface goes back, as what lies before this one shows it.
-    \\            vec4 before_hit = airAt(hit, sample_level(GEOMETRY, hit, 0.0).z);
+    \\            vec4 before_hit = airAt(hit, sample_level(DEPTHS, hit, 0.0).r);
     \\            seen = max(seen - before_hit.rgb, vec3(0.0)) / max(before_hit.a, 0.05);
     \\            float facing = clamp(dot(-v, n), 0.0, 1.0);
     \\            float f0 = g.w < 0.0 ? 0.6 : 0.04;
@@ -1005,6 +1020,8 @@ pub const Targets = struct {
     geometry_depth: ?rhi.Texture = null,
     occlusion: [2]?rhi.Texture = .{ null, null },
     reflected: ?rhi.Texture = null,
+    /// The geometry's distances alone, for the reflections to step along.
+    depths: ?rhi.Texture = null,
     shafts: ?rhi.Texture = null,
     /// The light in the air, at half the size, and smoothed.
     rays: [2]?rhi.Texture = .{ null, null },
@@ -1025,7 +1042,7 @@ pub const Targets = struct {
         device.destroyTexture(self.depth);
         if (self.toned) |held| device.destroyTexture(held);
         for (self.glow) |held| if (held) |texture| device.destroyTexture(texture);
-        for ([_]?rhi.Texture{ self.geometry, self.geometry_depth, self.occlusion[0], self.occlusion[1], self.reflected, self.shafts, self.rays[0], self.rays[1], self.motion_drawn, self.motion_depth, self.motion }) |held| {
+        for ([_]?rhi.Texture{ self.geometry, self.geometry_depth, self.occlusion[0], self.occlusion[1], self.reflected, self.depths, self.shafts, self.rays[0], self.rays[1], self.motion_drawn, self.motion_depth, self.motion }) |held| {
             if (held) |texture| device.destroyTexture(texture);
         }
     }
@@ -1172,6 +1189,8 @@ pub const Post3D = struct {
     /// light: see `Gathering`.
     gather_bytes: Stage = .{},
     gather_light: Stage = .{},
+    /// The geometry's distances alone, and the reflections stepping along them.
+    depths: Stage = .{},
     reflect: Stage = .{},
     reflect_through_air: Stage = .{},
     shafts: Stage = .{},
@@ -1217,6 +1236,7 @@ pub const Post3D = struct {
         try self.compile(gpa, &self.smooth, smooth_source, .rgba8_unorm, false, "3D smoothing");
         try self.compile(gpa, &self.occlusion, occlusion_source, .rgba8_unorm, false, "3D occlusion");
         try self.compile(gpa, &self.occlusion_blur, occlusion_blur_source, .rgba8_unorm, false, "3D occlusion, smoothed");
+        try self.compile(gpa, &self.depths, depths_source, .r16_float, false, "3D depths");
         try self.compile(gpa, &self.reflect, reflect_source, light_format, false, "3D reflections");
         try self.compile(gpa, &self.reflect_through_air, reflect_air_source, light_format, false, "3D reflections, through the air");
         try self.compile(gpa, &self.shafts, shafts_source, light_format, false, "3D sun's rays");
@@ -1238,7 +1258,7 @@ pub const Post3D = struct {
         self.targets.deinit(gpa);
         self.blocks.deinit(gpa, device);
         self.passes.deinit(gpa);
-        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.reflect, &self.reflect_through_air, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.over_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
+        for ([_]*Stage{ &self.bright, &self.down, &self.up, &self.tone, &self.smooth, &self.occlusion, &self.occlusion_blur, &self.depths, &self.reflect, &self.reflect_through_air, &self.shafts, &self.rays, &self.rays_blur, &self.show_stage, &self.over_stage, &self.motion_stage, &self.resolve, &self.upscale, &self.gather_bytes, &self.gather_light }) |stage| stage.deinit(device);
         device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyTexture(self.black);
@@ -1377,9 +1397,20 @@ pub const Post3D = struct {
                 .usage = .{ .sampled = true, .render_target = true },
                 .label = "3D reflected",
             });
+            if (targets.depths == null) targets.depths = try device.createTexture(.{
+                .width = width,
+                .height = height,
+                .format = .r16_float,
+                .usage = .{ .sampled = true, .render_target = true },
+                .label = "3D depths",
+            });
+            const texel: [4]f32 = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 };
+            try self.queueReading(gpa, self.depths.pipeline, .{ .texture = targets.depths.? }, width, height, .dont_care, &.{geometry}, 0b1, .{ .texel = texel, .knobs = @splat(0) });
             const pipeline = if (through != null) self.reflect_through_air.pipeline else self.reflect.pipeline;
-            const sources: []const rhi.Texture = if (through) |held| &.{ targets.light, geometry, held.grid } else &.{ targets.light, geometry };
-            try self.queueReading(gpa, pipeline, .{ .texture = targets.reflected.? }, width, height, .dont_care, sources, 0b10, .{
+            // The geometry and the distances read texel by texel.
+            const sources: []const rhi.Texture = if (through) |held| &.{ targets.light, geometry, held.grid, targets.depths.? } else &.{ targets.light, geometry, targets.depths.? };
+            const nearest: u8 = if (through != null) 0b1010 else 0b110;
+            try self.queueReading(gpa, pipeline, .{ .texture = targets.reflected.? }, width, height, .dont_care, sources, nearest, .{
                 .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, 0 },
                 .knobs = .{ look.ssr_distance, look.ssr_intensity, 0, 0 },
                 .more = if (through) |held| held.numbers else @splat(0),
@@ -1773,7 +1804,7 @@ fn whiteOf(temperature: f32) [4]f32 {
 }
 
 test "every pass's shader compiles for every backend, and its numbers are laid out as the engine writes them" {
-    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, over_source, reflect_air_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
+    for ([_][]const u8{ bright_source, down_source, up_source, tone_source, smooth_source, occlusion_source, occlusion_blur_source, over_source, depths_source, reflect_air_source, reflect_source, shafts_source, rays_source, rays_blur_source, show_source, motion_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {
