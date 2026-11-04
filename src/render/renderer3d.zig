@@ -817,6 +817,9 @@ pub const Renderer3D = struct {
     shadow_lamps: std.ArrayList(shadows3d.Lamp) = .empty,
     casters: std.ArrayList(Caster) = .empty,
     shadow_items: std.ArrayList(ShadowItem) = .empty,
+    /// A view's shadow items' keys and their sorted copies: see `sortShadowItems`.
+    shadow_keys: std.ArrayList([15]u64) = .empty,
+    shadow_scratch: std.ArrayList(ShadowItem) = .empty,
     /// Where sorting writes: the order found, and the sorted copies.
     sort_order: std.ArrayList(u32) = .empty,
     sorted_items: std.ArrayList(Item) = .empty,
@@ -1169,6 +1172,8 @@ pub const Renderer3D = struct {
         self.shadow_lamps.deinit(gpa);
         self.casters.deinit(gpa);
         self.shadow_items.deinit(gpa);
+        self.shadow_keys.deinit(gpa);
+        self.shadow_scratch.deinit(gpa);
         self.sort_order.deinit(gpa);
         self.sorted_items.deinit(gpa);
         self.sorted_casters.deinit(gpa);
@@ -3137,10 +3142,42 @@ pub const Renderer3D = struct {
             // A coarser level is another buffer and other indices, which
             // the order is by: the view's put in order again, the same way
             // every frame.
-            if (relevelled) std.sort.heap(ShadowItem, self.shadow_items.items[from..], {}, ShadowItem.before);
+            if (relevelled) try self.sortShadowItems(gpa, from);
         }
         if (@import("builtin").optimize.runtimeSafety()) std.debug.assert(std.sort.isSorted(ShadowItem, self.shadow_items.items, {}, ShadowItem.before));
         self.shadow_casters = @intCast(self.shadow_items.items.len);
+    }
+
+    /// The shadow items from `from` on - one view's - in the order
+    /// `ShadowItem.before` gives, those equal as they were: each one's keys
+    /// worked out once and their indices sorted by them, then each item
+    /// moved once. An item is large and its keys many: sorting the items
+    /// themselves, their keys worked out again at each comparison, was most
+    /// of what a frame's shadows cost the processor.
+    fn sortShadowItems(self: *Renderer3D, gpa: Allocator, from: usize) !void {
+        const items = self.shadow_items.items[from..];
+        if (items.len < 2) return;
+        self.shadow_keys.clearRetainingCapacity();
+        try self.shadow_keys.ensureTotalCapacity(gpa, items.len);
+        for (items) |shadowed| self.shadow_keys.appendAssumeCapacity(Item.keysOf(shadowed.item));
+        self.sort_order.clearRetainingCapacity();
+        try self.sort_order.ensureTotalCapacity(gpa, items.len);
+        for (0..items.len) |at| self.sort_order.appendAssumeCapacity(@intCast(at));
+        const Context = struct {
+            keys: []const [15]u64,
+            pub fn lessThan(context: @This(), a: u32, b: u32) bool {
+                return switch (std.mem.order(u64, &context.keys[a], &context.keys[b])) {
+                    .lt => true,
+                    .gt => false,
+                    .eq => a < b,
+                };
+            }
+        };
+        std.sort.pdq(u32, self.sort_order.items, Context{ .keys = self.shadow_keys.items }, Context.lessThan);
+        self.shadow_scratch.clearRetainingCapacity();
+        try self.shadow_scratch.ensureTotalCapacity(gpa, items.len);
+        for (self.sort_order.items) |at| self.shadow_scratch.appendAssumeCapacity(items[at]);
+        @memcpy(items, self.shadow_scratch.items);
     }
 
     /// What `caster` draws into `shadow_view`: the coarsest level of its

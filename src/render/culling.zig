@@ -419,6 +419,11 @@ pub const Occlusion = struct {
     forward: Vec3 = .zero,
     /// What was drawn into it this frame: nothing tests hidden on an empty one.
     drawn: u32 = 0,
+    /// The depth a triangle's plane has at the corners of a row of texels,
+    /// the row's top and its bottom, turn about: kept here, not made for
+    /// each triangle, which a safe build fills first, and swapped, not
+    /// copied, from one row to the next.
+    rows: [2][side_width + 1]f32 = undefined,
 
     pub const side_width = 128;
     pub const side_height = 72;
@@ -497,12 +502,12 @@ pub const Occlusion = struct {
         const inverse = 1 / -area;
         // The plane's depth at each corner of a row of texels: the row's
         // top and its bottom.
-        var above: [side_width + 1]f32 = undefined;
-        var below: [side_width + 1]f32 = undefined;
-        planeRow(t, inverse, y0, x0, x1, &above);
+        var above: *[side_width + 1]f32 = &self.rows[0];
+        var below: *[side_width + 1]f32 = &self.rows[1];
+        planeRow(t, inverse, y0, x0, x1, above);
         var y = y0;
         while (y < y1) : (y += 1) {
-            planeRow(t, inverse, y + 1, x0, x1, &below);
+            planeRow(t, inverse, y + 1, x0, x1, below);
             const row = self.depth[y * self.width ..][0..self.width];
             const py = @as(f32, @floatFromInt(y)) + 0.5;
             for (x0..x1) |x| {
@@ -512,7 +517,7 @@ pub const Occlusion = struct {
                 const furthest = @max(@max(above[k], above[k + 1]), @max(below[k], below[k + 1]));
                 if (furthest < row[x]) row[x] = furthest;
             }
-            above = below;
+            std.mem.swap(*[side_width + 1]f32, &above, &below);
         }
     }
 
