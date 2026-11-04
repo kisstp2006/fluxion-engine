@@ -39,8 +39,11 @@ pub const max_levels = mesh.max_lods;
 pub const step_error = 0.05;
 
 /// The levels of the mesh `vertices`, `indices` and `surfaces` are, the
-/// caller's. None for one of fewer than `min_triangles`.
-pub fn make(gpa: Allocator, vertices: []const Vertex, indices: []const u32, surfaces: []const Surface) Allocator.Error![]Lod {
+/// caller's. None for one of fewer than `min_triangles`. `parts`, where
+/// given, is each vertex's piece of a mesh whose pieces move apart - a
+/// skeleton's mesh, each vertex its bone's: no level joins two pieces, so
+/// as the bones take them apart no triangle stretches between them.
+pub fn make(gpa: Allocator, vertices: []const Vertex, indices: []const u32, surfaces: []const Surface, parts: []const u32) Allocator.Error![]Lod {
     if (indices.len / 3 < min_triangles) return &.{};
     const positions = try gpa.alloc([3]f32, vertices.len);
     defer gpa.free(positions);
@@ -72,15 +75,15 @@ pub fn make(gpa: Allocator, vertices: []const Vertex, indices: []const u32, surf
     var distance: f32 = 0;
     while (levels.items.len < max_levels) {
         // The surfaces one after another, each a group of its own.
-        var parts: std.ArrayList(u32) = .empty;
-        defer parts.deinit(gpa);
+        var joined: std.ArrayList(u32) = .empty;
+        defer joined.deinit(gpa);
         const ends = try gpa.alloc(u32, from_surfaces.len);
         defer gpa.free(ends);
         for (from_surfaces, ends) |surface, *end| {
-            try parts.appendSlice(gpa, from_indices[surface.first_index..][0..surface.index_count]);
-            end.* = @intCast(parts.items.len);
+            try joined.appendSlice(gpa, from_indices[surface.first_index..][0..surface.index_count]);
+            end.* = @intCast(joined.items.len);
         }
-        const fewer = try simplify.simplify(gpa, parts.items, positions, .{ .target_index_count = parts.items.len / 2, .target_error = step_error, .group_ends = ends, .uvs = uvs });
+        const fewer = try simplify.simplify(gpa, joined.items, positions, .{ .target_index_count = joined.items.len / 2, .target_error = step_error, .group_ends = ends, .uvs = uvs, .parts = parts });
         defer gpa.free(fewer.group_ends);
         errdefer gpa.free(fewer.indices);
         const before = from_indices.len;
@@ -119,9 +122,9 @@ pub fn hashOf(vertices: []const Vertex, indices: []const u32) u64 {
 // The file
 
 /// What a file of a model's levels starts with. One of an earlier version -
-/// levels made holding every seam still, or letting the picture slide - is
-/// not read: they are made again.
-pub const magic = "FXLODS03";
+/// levels made holding every seam still, or letting the picture slide, or
+/// none for a skeleton's mesh - is not read: they are made again.
+pub const magic = "FXLODS04";
 
 /// One mesh's levels, as a file keeps them: by the mesh's place in its
 /// model, and its hash.
@@ -280,7 +283,7 @@ test "a dense mesh gets coarser levels, each about half the one before, further 
     defer gpa.free(ball.vertices);
     defer gpa.free(ball.indices);
     const surfaces = [_]Surface{.{ .first_index = 0, .index_count = @intCast(ball.indices.len) }};
-    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces);
+    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces, &.{});
     defer {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);
@@ -298,8 +301,43 @@ test "a dense mesh gets coarser levels, each about half the one before, further 
         distance = level.distance;
     }
     // Small: none.
-    const small = try make(gpa, ball.vertices, ball.indices[0..300], &.{.{ .first_index = 0, .index_count = 300 }});
+    const small = try make(gpa, ball.vertices, ball.indices[0..300], &.{.{ .first_index = 0, .index_count = 300 }}, &.{});
     try testing.expectEqual(@as(usize, 0), small.len);
+}
+
+test "a mesh of two pieces on bones of their own gets levels that never join them" {
+    const gpa = testing.allocator;
+    const ball = try ballMesh(gpa, 96, 48);
+    defer gpa.free(ball.vertices);
+    defer gpa.free(ball.indices);
+    // Two balls in one place, each its own piece: every vertex of one lies
+    // on one of the other's, as parts on their own bones lie at rest.
+    const count: u32 = @intCast(ball.vertices.len);
+    const vertices = try gpa.alloc(Vertex, count * 2);
+    defer gpa.free(vertices);
+    @memcpy(vertices[0..count], ball.vertices);
+    @memcpy(vertices[count..], ball.vertices);
+    const indices = try gpa.alloc(u32, ball.indices.len * 2);
+    defer gpa.free(indices);
+    @memcpy(indices[0..ball.indices.len], ball.indices);
+    for (indices[ball.indices.len..], ball.indices) |*to, from| to.* = from + count;
+    const parts = try gpa.alloc(u32, count * 2);
+    defer gpa.free(parts);
+    for (parts, 0..) |*part, v| part.* = @intCast(v / count);
+    const surfaces = [_]Surface{.{ .first_index = 0, .index_count = @intCast(indices.len) }};
+    const levels = try make(gpa, vertices, indices, &surfaces, parts);
+    defer {
+        for (levels) |*level| level.deinit(gpa);
+        gpa.free(levels);
+    }
+    try testing.expect(levels.len >= 2);
+    for (levels) |level| {
+        var t: usize = 0;
+        while (t < level.indices.len) : (t += 3) {
+            const piece = parts[level.indices[t]];
+            for (level.indices[t..][0..3]) |v| try testing.expectEqual(piece, parts[v]);
+        }
+    }
 }
 
 test "a mesh of two surfaces gets levels with no gap where they meet" {
@@ -313,7 +351,7 @@ test "a mesh of two surfaces gets levels with no gap where they meet" {
         .{ .first_index = 0, .index_count = half },
         .{ .first_index = half, .index_count = @intCast(ball.indices.len - half) },
     };
-    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces);
+    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces, &.{});
     defer {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);
@@ -356,7 +394,7 @@ test "levels kept in a file are read back for the mesh they were made for, and n
     defer gpa.free(ball.vertices);
     defer gpa.free(ball.indices);
     const surfaces = [_]Surface{.{ .first_index = 0, .index_count = @intCast(ball.indices.len) }};
-    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces);
+    const levels = try make(gpa, ball.vertices, ball.indices, &surfaces, &.{});
     defer {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);

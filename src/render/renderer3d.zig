@@ -208,7 +208,8 @@ const flat_normal = [4]u8{ 128, 128, 255, 255 };
 /// no more than `threshold` pixels on `view`'s picture, where `bounds` is:
 /// null for the whole mesh.
 fn lodOf(made: *const mesh.Mesh, bounds: math.Aabb, model: math.Mat4, view: View3D, threshold: f32) ?usize {
-    // A level is made of the mesh as it stands: what bones take apart it would join.
+    // A mesh a skeleton bends is drawn whole: its levels are measured as it
+    // was made, and only its shadows take them, where a texel hides them.
     if (made.lods.len == 0 or made.skin.len > 0 or !(threshold > 0)) return null;
     // Pixels a metre is there: nearest side of the box, for a box the
     // camera is in drawn whole.
@@ -2773,12 +2774,14 @@ pub const Renderer3D = struct {
                 .item = item,
                 .bounds = bounds,
                 .still = still,
-                // A bent mesh casts as the camera sees it: its levels are
-                // of the mesh as it was made.
-                .lods = if (bent == null) kept.mesh.lods else &.{},
+                // A bent mesh's levels keep each bone's piece apart, but are
+                // measured as it was made: it casts the coarsest a texel of
+                // the view's own hides, no coarser - its shadow as the whole
+                // mesh casts it, from far fewer triangles.
+                .lods = kept.mesh.lods,
                 .surface = @intCast(surface_at),
                 .scale = scaleOf(model),
-                .threshold = lod_threshold * @max(instance.lod_bias, 0),
+                .threshold = if (bent == null) lod_threshold * @max(instance.lod_bias, 0) else @min(lod_threshold * @max(instance.lod_bias, 0), 1),
                 .level = level,
             });
         }

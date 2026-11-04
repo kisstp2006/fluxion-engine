@@ -182,7 +182,7 @@ test "a dense mesh far off is drawn at a coarser level, near it whole, and with 
     defer app.destroy();
     _ = try looking(app);
     var dense = try mesh.sphere(testing.allocator, 1, 64, 96);
-    dense.lods = try @import("lods.zig").make(testing.allocator, dense.vertices, dense.indices, dense.surfaces);
+    dense.lods = try @import("lods.zig").make(testing.allocator, dense.vertices, dense.indices, dense.surfaces, &.{});
     try testing.expect(dense.lods.len >= 2);
     const whole: u64 = dense.indices.len / 3;
     const handle = try app.addMesh("dense", dense);

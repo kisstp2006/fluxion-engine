@@ -1284,7 +1284,7 @@ test "a mesh's coarser levels go to its file and back, and a level naming no ver
     const gpa = testing.allocator;
     var made = try sphereOf(gpa);
     defer made.deinit(gpa);
-    made.lods = try @import("lods.zig").make(gpa, made.vertices, made.indices, made.surfaces);
+    made.lods = try @import("lods.zig").make(gpa, made.vertices, made.indices, made.surfaces, &.{});
     try testing.expect(made.lods.len >= 2);
     const bytes = try write(gpa, made);
     defer gpa.free(bytes);

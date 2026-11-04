@@ -1218,11 +1218,13 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         try lightmap_uv.unwrap(gpa, &built);
     }
     // Its levels: kept in the model's file of them for this very mesh, or
-    // made now. None for one a skeleton bends: a level is made of the mesh as it
-    // stands, and would join across what bones take apart, as parts on their own
-    // bones lie against each other at rest.
-    const levels = if (skinned) try gpa.alloc(mesh.Lod, 0) else (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
-        if (model.make_lods) try lods.make(gpa, built.vertices, built.indices, surfaces.items) else try gpa.alloc(mesh.Lod, 0);
+    // made now. One a skeleton bends is made of pieces, each vertex its
+    // heaviest bone's: no level joins two, though parts on their own bones lie
+    // against each other at rest - what bones take apart stays apart.
+    const parts: []const u32 = if (skinned) try piecesOf(gpa, skin.items) else &.{};
+    defer gpa.free(parts);
+    const levels = (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
+        if (model.make_lods) try lods.make(gpa, built.vertices, built.indices, surfaces.items, parts) else try gpa.alloc(mesh.Lod, 0);
     errdefer {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);
@@ -1235,6 +1237,20 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     held.uv2_texels = built.uv2_texels;
     held.lods = levels;
     held.built = true;
+}
+
+/// Each vertex's piece, for the levels of a mesh a skeleton bends: the bone
+/// that moves it most.
+fn piecesOf(gpa: Allocator, skin: []const mesh.SkinVertex) Allocator.Error![]u32 {
+    const out = try gpa.alloc(u32, skin.len);
+    for (skin, out) |held, *piece| {
+        var most: usize = 0;
+        for (held.weights, 0..) |weight, at| {
+            if (weight > held.weights[most]) most = at;
+        }
+        piece.* = held.joints[most];
+    }
+    return out;
 }
 
 /// A primitive with no normals made flat, as glTF says it is: each of its

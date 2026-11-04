@@ -55,6 +55,12 @@ pub const Options = struct {
     /// collapse may not slide further than the shape may move. None: the
     /// shape alone.
     uvs: []const [2]f32 = &.{},
+    /// Each vertex's part, as `positions` are given, where the mesh is of
+    /// pieces that move apart - a body's parts, each on a bone of its own:
+    /// vertices of two parts are never one place, though they lie together
+    /// at rest, so no collapse joins two pieces and each keeps its outline.
+    /// None: every vertex one part.
+    parts: []const u32 = &.{},
 };
 
 pub const Result = struct {
@@ -81,7 +87,7 @@ pub fn simplify(gpa: Allocator, indices: []const u32, positions: []const [3]f32,
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var work: Work = try .init(arena, indices, positions, options.group_ends);
+    var work: Work = try .init(arena, indices, positions, options.group_ends, if (options.parts.len == positions.len) options.parts else &.{});
     if (options.uvs.len == positions.len) work.uvs = options.uvs;
     const scale = work.extent;
     const limit: f64 = @as(f64, options.target_error) * scale;
@@ -184,7 +190,7 @@ const Work = struct {
     /// How big the mesh is: its box's longest side.
     extent: f64,
 
-    fn init(arena: Allocator, indices: []const u32, positions: []const [3]f32, group_ends: []const u32) Allocator.Error!Work {
+    fn init(arena: Allocator, indices: []const u32, positions: []const [3]f32, group_ends: []const u32, parts: []const u32) Allocator.Error!Work {
         const count = indices.len / 3;
         const corners = try arena.alloc([3]u32, count);
         const dead = try arena.alloc(bool, count);
@@ -206,7 +212,7 @@ const Work = struct {
         if (positions.len > 0) for (0..3) |k| {
             extent = @max(extent, @as(f64, high[k] - low[k]));
         };
-        const place = try placesOf(arena, positions, extent * weld_share);
+        const place = try placesOf(arena, positions, extent * weld_share, parts);
         const quadrics = try arena.alloc(Quadric, positions.len);
         @memset(quadrics, .{});
         var work: Work = .{ .positions = positions, .corners = corners, .dead = dead, .group = group, .alive = count, .place = place, .quadrics = quadrics, .extent = extent };
@@ -276,8 +282,9 @@ const Work = struct {
 
     /// Each vertex's place: the first vertex given as near as `weld` to
     /// it, along each axis - a seam's two sides, though their positions
-    /// were worked out apart and came out a hair different.
-    fn placesOf(arena: Allocator, positions: []const [3]f32, weld: f64) Allocator.Error![]u32 {
+    /// were worked out apart and came out a hair different - and of the same
+    /// part, where `parts` are given.
+    fn placesOf(arena: Allocator, positions: []const [3]f32, weld: f64, parts: []const u32) Allocator.Error![]u32 {
         const place = try arena.alloc(u32, positions.len);
         // The places found so far, by the box of `weld` a side they are in;
         // each box's a list through `next`.
@@ -292,6 +299,7 @@ const Work = struct {
                 const by: [3]i64 = .{ @as(i64, @intCast(n % 3)) - 1, @as(i64, @intCast(n / 3 % 3)) - 1, @as(i64, @intCast(n / 9)) - 1 };
                 var known = boxes.get(.{ box[0] + by[0], box[1] + by[1], box[2] + by[2] }) orelse continue;
                 while (known != none) : (known = next[known]) {
+                    if (parts.len > 0 and parts[known] != parts[v]) continue;
                     const q = positions[known];
                     if (@abs(@as(f64, q[0] - p[0])) <= weld and @abs(@as(f64, q[1] - p[1])) <= weld and @abs(@as(f64, q[2] - p[2])) <= weld) {
                         at.* = known;
@@ -941,6 +949,35 @@ test "a seam - one place, two vertices - shortens along itself, and each side ke
         try halves[half].appendSlice(gpa, fewer.indices[t..][0..3]);
     }
     for (halves) |half| try testing.expectApproxEqAbs(@as(f64, 64), areaOf(half.items, positions.items), 1e-6);
+}
+
+test "parts lying on each other are never joined: each triangle keeps its own part's vertices, and each part its outline" {
+    const gpa = testing.allocator;
+    // Two squares of 8 by 8 cells in one plane, the second half over the
+    // first: along that half every vertex of one lies on one of the other's,
+    // as a body's parts on their own bones lie against each other at rest.
+    var positions: std.ArrayList([3]f32) = .empty;
+    defer positions.deinit(gpa);
+    var indices: std.ArrayList(u32) = .empty;
+    defer indices.deinit(gpa);
+    try sheet(gpa, &positions, &indices, 8, 8, 0);
+    try sheet(gpa, &positions, &indices, 8, 8, 4);
+    const each = 9 * 9;
+    const parts = try gpa.alloc(u32, positions.items.len);
+    defer gpa.free(parts);
+    for (parts, 0..) |*part, v| part.* = @intCast(v / each);
+    const fewer = try simplify(gpa, indices.items, positions.items, .{ .target_index_count = 12, .target_error = 0.01, .parts = parts });
+    defer fewer.deinit(gpa);
+    try testing.expect(fewer.indices.len / 3 <= 8);
+    var own: [2]std.ArrayList(u32) = .{ .empty, .empty };
+    defer for (&own) |*part| part.deinit(gpa);
+    var t: usize = 0;
+    while (t < fewer.indices.len) : (t += 3) {
+        const part = fewer.indices[t] / each;
+        for (fewer.indices[t..][0..3]) |v| try testing.expectEqual(part, v / each);
+        try own[part].appendSlice(gpa, fewer.indices[t..][0..3]);
+    }
+    for (own) |part| try testing.expectApproxEqAbs(@as(f64, 64), areaOf(part.items, positions.items), 1e-6);
 }
 
 test "groups made fewer together stay apart, and meet along the same line with no gap" {
