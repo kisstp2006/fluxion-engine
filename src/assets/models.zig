@@ -474,6 +474,33 @@ fn prepareWithImages(gpa: Allocator, files: Project.Files, file: []const u8, sou
     return .{ .model = model, .settings = settings, .bytes = bytes };
 }
 
+/// `model`'s levels of detail, every mesh's - each built - written to the
+/// file of them for `source`: whole, or not at all, as an editor and a game
+/// may both read it.
+fn keepLodFile(gpa: Allocator, files: Project.Files, source: []const u8, model: *const gltf.Model) !void {
+    const entries = try gpa.alloc(lods.Entry, model.meshes.len);
+    defer gpa.free(entries);
+    for (model.meshes, entries) |*held, *entry| {
+        if (!held.built) return;
+        entry.* = .{ .hash = lods.hashOf(held.vertices, held.indices), .levels = held.lods };
+    }
+    const bytes = try lods.write(gpa, entries);
+    defer gpa.free(bytes);
+    const path = try lodsPath(gpa, source);
+    defer gpa.free(path);
+    const file = try Project.underRoot(gpa, files.root, path);
+    defer gpa.free(file);
+    var suffix: u64 = undefined;
+    files.io.random(std.mem.asBytes(&suffix));
+    const temp = try gpa.print("{s}.{x}.tmp", .{ file, suffix });
+    defer gpa.free(temp);
+    const dir = std.Io.Dir.cwd();
+    if (std.Io.Dir.path.dirname(file)) |folder| try dir.createDirPath(files.io, folder);
+    defer dir.deleteFile(files.io, temp) catch {};
+    try dir.writeFile(files.io, .{ .sub_path = temp, .data = bytes });
+    try dir.rename(temp, dir, file, files.io);
+}
+
 /// Make the levels of detail of the model at `source` afresh and keep them
 /// in its file of them - `lodsPath` - for a game to read rather than make:
 /// what an editor does as it brings a model in, on a thread of its own if
@@ -551,6 +578,13 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
     const gpa = app.gpa;
     const model = &prepared.model;
     for (model.notes.items) |note| log.warn("{s}: {s}", .{ source, note });
+    // Levels made, where the model's file of them had none - or held them
+    // as another version made them: kept in it again, read on this thread
+    // or a loading one, so that the next read, the editor's or a game's,
+    // takes them rather than makes them.
+    if (model.lods_made.load(.monotonic) and app.project.pack == null) keepLodFile(gpa, app.project.files(), source, model) catch |err| {
+        log.warn("{s}: its levels of detail were made but not kept: {t}", .{ source, err });
+    };
 
     // The pictures, filtered as the first texture that uses each says.
     const nearest = try gpa.alloc(bool, model.images.len);

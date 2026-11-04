@@ -289,6 +289,11 @@ pub const Model = struct {
     lod_file: []const u8 = &.{},
     /// Whether `buildMesh` makes the levels of a mesh the file has none for.
     make_lods: bool = true,
+    /// Whether `buildMesh` made the levels of some mesh, the file having
+    /// none for it - none at all, or one of another version or of the mesh
+    /// as it was: the file to be written again, so the next read finds them.
+    /// Set from whichever loading thread builds the mesh.
+    lods_made: std.atomic.Value(bool) = .init(false),
 
     pub fn deinit(self: *Model) void {
         for (self.meshes) |*held| {
@@ -1224,7 +1229,10 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     const parts: []const u32 = if (skinned) try piecesOf(gpa, skin.items) else &.{};
     defer gpa.free(parts);
     const levels = (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
-        if (model.make_lods) try lods.make(gpa, built.vertices, built.indices, surfaces.items, parts) else try gpa.alloc(mesh.Lod, 0);
+        if (model.make_lods) made: {
+            model.lods_made.store(true, .monotonic);
+            break :made try lods.make(gpa, built.vertices, built.indices, surfaces.items, parts);
+        } else try gpa.alloc(mesh.Lod, 0);
     errdefer {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);

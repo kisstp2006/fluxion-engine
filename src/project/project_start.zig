@@ -11,6 +11,7 @@ const ecs = @import("fluxion_ecs");
 const App = @import("../App.zig");
 const Project = @import("Project.zig");
 const plugins = @import("plugins.zig");
+const background_load = @import("../assets/background_load.zig");
 const components = @import("../scene/components.zig");
 const layers = @import("../render/layers.zig");
 const Script = @import("../script/script.zig").Script;
@@ -26,7 +27,22 @@ pub fn open(app: *App) !void {
     const application = settings.application;
     if (application.boot_splash.show) showBootSplash(app, application.boot_splash);
     try openAutoloads(app);
-    if (application.main_scene.len > 0) try app.openScene(try app.loadScene(application.main_scene));
+    if (application.main_scene.len > 0) {
+        readModelsOf(app, application.main_scene);
+        try app.openScene(try app.loadScene(application.main_scene));
+    }
+}
+
+/// The models the scene at `path` names, read first on the loading threads
+/// - each model's meshes and pictures steps on whichever is free, this
+/// thread helping - and then taken by the scene's own read as made: not one
+/// after another on this thread, which was most of a large scene's start.
+/// Where that goes wrong, the scene reads them itself as before, and says
+/// what is wrong then.
+fn readModelsOf(app: *App, path: []const u8) void {
+    if (comptime !background_load.threaded) return;
+    background_load.startModels(app, path) catch return;
+    app.finishLoad(path) catch {};
 }
 
 /// The project's `application.autoload` list, made: each scene or script an

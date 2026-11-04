@@ -229,6 +229,10 @@ pub const Load = struct {
     prepared: ?models.Prepared = null,
     /// Small runtime packages opt into bounded, nonblocking GPU adoption.
     streaming: bool = false,
+    /// A scene's load that reads the models it names and nothing else of
+    /// it: its pictures and sounds are left for the scene to read as it
+    /// says, sampled as it says. See `startModels`.
+    models_only: bool = false,
     /// Where the chains of pictures are kept, and what their recipes are
     /// made from: a model's pictures found kept are never decoded. Taken
     /// on the game's thread as the load starts. See `texture_cache.zig`.
@@ -474,7 +478,7 @@ pub const Load = struct {
             };
             if (!std.mem.startsWith(u8, text, Project.scheme)) continue;
             const path = models.baseOf(text) orelse text;
-            const list = if (models.isModel(path)) &named_models else switch (AssetKind.ofPath(path) orelse continue) {
+            const list = if (models.isModel(path)) &named_models else if (self.models_only) continue else switch (AssetKind.ofPath(path) orelse continue) {
                 .texture => &pictures,
                 .audio => &sounds,
                 else => continue,
@@ -698,15 +702,24 @@ pub const Report = struct {
 /// `App.loadInBackground`. `error.NotAnAsset` for a file the engine does
 /// not read by its ending.
 pub fn start(app: *App, path: []const u8) !void {
-    return startWithOptions(app, path, false);
+    return startWithOptions(app, path, false, false);
 }
 
 pub fn startStreaming(app: *App, path: []const u8) !void {
     if (!models.isModel(path)) return error.NotAnAsset;
-    return startWithOptions(app, path, true);
+    return startWithOptions(app, path, true, false);
 }
 
-fn startWithOptions(app: *App, path: []const u8, streaming: bool) !void {
+/// The scene at `path` read in the background for the models it names
+/// alone - each a load of its own, its meshes and pictures steps on
+/// whichever loading thread is free - which a load of the scene then takes
+/// as made: the same models, read side by side rather than one after
+/// another. Its pictures and sounds are the scene's to read.
+pub fn startModels(app: *App, path: []const u8) !void {
+    return startWithOptions(app, path, false, true);
+}
+
+fn startWithOptions(app: *App, path: []const u8, streaming: bool, models_only: bool) !void {
     if (app.io == null) return error.NoIo;
     const gpa = poolAllocator(app.gpa);
     const source = try app.project.canonical(gpa, path);
@@ -727,7 +740,7 @@ fn startWithOptions(app: *App, path: []const u8, streaming: bool) !void {
     pool.start();
     const load = try gpa.create(Load);
     errdefer gpa.destroy(load);
-    load.* = .{ .gpa = gpa, .pool = pool, .kind = kind, .model = model, .source = source, .file = file, .files = app.project.files(), .streaming = streaming, .chain_cache = app.assets.texture_cache, .recipes = app.assets.recipeBase() };
+    load.* = .{ .gpa = gpa, .pool = pool, .kind = kind, .model = model, .source = source, .file = file, .files = app.project.files(), .streaming = streaming, .models_only = models_only, .chain_cache = app.assets.texture_cache, .recipes = app.assets.recipeBase() };
     errdefer {
         var cached = load.cached_pictures.keyIterator();
         while (cached.next()) |key| gpa.free(key.*);

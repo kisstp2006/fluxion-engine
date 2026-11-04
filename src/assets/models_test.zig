@@ -16,6 +16,7 @@ const components = @import("../scene/components.zig");
 const materials = @import("../render/materials.zig");
 const gltf = @import("gltf.zig");
 const models = @import("models.zig");
+const background_load = @import("background_load.zig");
 const animation = @import("../animation/animation.zig");
 const math = @import("fluxion_math");
 const rhi = @import("fluxion_rhi");
@@ -275,6 +276,28 @@ test "a scene naming a model reads the model with it in the background, a step a
     try app.openScene(level);
     const thing = app.find("Thing").?;
     try testing.expect(app.world.get(thing, MeshInstance3D).?.mesh.eql(app.findMesh("res://models/tri.gltf#mesh/0").?));
+}
+
+test "a scene's models read in the background alone are the ones its read takes, its own pictures left for it to read as it says" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.put("level.json",
+        \\{ "fluxion_scene": 3, "entities": [ { "name": "Thing", "Transform3D": {}, "MeshInstance3D": { "mesh": "res://models/tri.gltf#mesh/0" } },
+        \\  { "name": "Picture", "Sprite": { "texture": "res://models/red.png" } } ] }
+    );
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    try background_load.startModels(app, "res://level.json");
+    try app.finishLoad("res://level.json");
+    try testing.expectEqual(@as(usize, 0), app.loads.list.items.len);
+    try testing.expect(app.scenes.find("res://models/tri.gltf") != null);
+    try testing.expect(app.assets.findTexture("res://models/red.png") == null);
+
+    try app.openScene(try app.loadScene("res://level.json"));
+    try testing.expect(app.world.get(app.find("Thing").?, MeshInstance3D).?.mesh.eql(app.findMesh("res://models/tri.gltf#mesh/0").?));
+    try testing.expect(app.assets.findTexture("res://models/red.png") != null);
 }
 
 test "an FBX no editor has turned into glTF is refused, and read once one has" {
@@ -601,6 +624,38 @@ test "a dense model's meshes get levels of detail as it is read, kept in a file 
     _ = try app.loadScene("res://models/ball.glb");
     const read = app.meshOf(app.findMesh("res://models/ball.glb#mesh/0").?).?;
     try testing.expectEqual(@as(f32, 123), read.lods[0].distance);
+}
+
+test "a model's file of levels another version wrote is written again as the model is read, and read from then on" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const glb = try ballGlb(testing.allocator, 96, 48);
+    defer testing.allocator.free(glb);
+    try folder.put("models/ball.glb", glb);
+    const lods = @import("../render/lods.zig");
+    const path = ".fluxion/imported/models/ball.glb.lods";
+    try folder.tmp.dir.createDirPath(testing.io, ".fluxion/imported/models");
+    try folder.put(path, "FXLODS03, a version gone");
+    {
+        // Not read: made, and the file written again as this version writes it.
+        const app = try appIn(&folder);
+        defer app.destroy();
+        _ = try app.loadScene("res://models/ball.glb");
+        try testing.expect(app.meshOf(app.findMesh("res://models/ball.glb#mesh/0").?).?.lods.len >= 2);
+    }
+    const bytes = try folder.tmp.dir.readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 24));
+    defer testing.allocator.free(bytes);
+    try testing.expectEqualStrings(lods.magic, bytes[0..lods.magic.len]);
+    // Read from there the next time: the first level's distance changed in
+    // the file is the one the mesh has.
+    const distance_at = lods.magic.len + 4 + 8 + 4;
+    std.mem.writeInt(u32, bytes[distance_at..][0..4], @bitCast(@as(f32, 321)), .little);
+    try folder.tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = bytes });
+    const app = try appIn(&folder);
+    defer app.destroy();
+    _ = try app.loadScene("res://models/ball.glb");
+    try testing.expectEqual(@as(f32, 321), app.meshOf(app.findMesh("res://models/ball.glb#mesh/0").?).?.lods[0].distance);
 }
 
 test "an app let go of with loads under way and loads done but not taken frees them all" {
