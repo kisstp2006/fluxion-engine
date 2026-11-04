@@ -16,7 +16,10 @@
 //!   last frame's view: a few frames gathered, its shadows' and its noise's
 //!   steps smoothed away.
 //! - **Integration.** Each cell, front to back: the light given off on the
-//!   way to its far side, and how much of what is behind still shows.
+//!   way to its far side, and how much of what is behind still shows. The
+//!   column is carried from one slice to the next in full floats, each slice
+//!   taking on its own cell, where the device draws into them; otherwise
+//!   each slice sums its column again from the front.
 //! - **As bright as it likes.** Next to a lamp whose light falls with the
 //!   distance the light is spiked, and a half float holds nothing past
 //!   65504: what goes over it is infinite, an infinity through a tone curve
@@ -272,6 +275,51 @@ const integrate_source = shader3d.frame_block ++ block_part ++
     \\}
 ;
 
+/// The integration a slice at a time: the column as far as the last slice's
+/// far side, in full floats, and this slice's cell taken on - what
+/// `integrate_source` works out again from the front for each slice, the
+/// same sums in the same order.
+const carry_source = shader3d.frame_block ++ block_part ++
+    \\texture3d LIGHT : 0;
+    \\texture2d CARRIED : 1;
+    \\
+++ vertex_part ++
+    \\fragment {
+    \\    float length_a_view = length(froxelWay(UV));
+    \\    vec4 so_far = GRID.w > 0.5 ? sample_level(CARRIED, UV, 0.0) : vec4(0.0, 0.0, 0.0, 1.0);
+    \\    vec3 given = so_far.rgb;
+    \\    float through = so_far.a;
+    \\    float before = DEPTHS.x * exp(GRID.w / GRID.z * DEPTHS.z);
+    \\    float after = DEPTHS.x * exp((GRID.w + 1.0) / GRID.z * DEPTHS.z);
+    \\    float span = (after - before) * length_a_view;
+    \\    vec4 cell = sample_level(LIGHT, vec3(UV, (GRID.w + 0.5) / GRID.z), 0.0);
+    \\    float kept = exp(-cell.a * span);
+    \\    if (cell.a > 0.00001) {
+    \\        given = given + cell.rgb / cell.a * (through * (1.0 - kept));
+    \\    } else {
+    \\        given = given + cell.rgb * (through * span);
+    \\    }
+    \\    through = through * kept;
+    \\    target = vec4(given, through);
+    \\}
+;
+
+/// A slice of the integrated grid from the column carried as far as its far
+/// side: what `integrate_source` gives it.
+const settle_source = shader3d.frame_block ++ block_part ++
+    \\texture2d CARRIED : 0;
+    \\
+++ vertex_part ++
+    \\fragment {
+    \\    vec4 so_far = sample_level(CARRIED, UV, 0.0);
+    \\    target = vec4(min(so_far.rgb, vec3(30000.0)), so_far.a);
+    \\}
+;
+
+/// What the column is carried in from one slice to the next: full floats,
+/// so each slice's sum is the one worked out from the front.
+const carried_format: rhi.Format = .rgba32_float;
+
 /// The fog over what is behind everything - the sky, a skybox, the colour
 /// cleared to - where no surface is: drawn at the far plane, tested against
 /// the frame's depth, what is there times how much of it shows, plus the
@@ -339,8 +387,18 @@ pub const Camera = struct {
 pub const FroxelFog = struct {
     light_stage: Stage = .{},
     integrate_stage: Stage = .{},
+    /// The integration a slice at a time, where the device draws into full
+    /// floats: the column carried on, and each slice settled from it.
+    carry_stage: Stage = .{},
+    settle_stage: Stage = .{},
+    /// What the column is carried in, one written while the other is read,
+    /// and how many cells across and down they are.
+    carried: [2]rhi.Texture = @splat(.none),
+    carried_cells: [2]u32 = @splat(0),
     corners: rhi.Buffer,
     sampler: rhi.Sampler,
+    /// What reads a carried column, a cell as it is.
+    nearest: rhi.Sampler,
     blocks: UniformBlocks = .{ .label = "froxel fog" },
     /// A volume of one cell with no fog in it: what the surfaces read where
     /// there is no grid.
@@ -359,14 +417,21 @@ pub const FroxelFog = struct {
         errdefer device.destroyBuffer(buffer);
         const sampler = try device.createSampler(.{ .min_filter = .linear, .mag_filter = .linear, .wrap_u = .clamp_to_edge, .wrap_v = .clamp_to_edge, .wrap_w = .clamp_to_edge });
         errdefer device.destroySampler(sampler);
+        const nearest = try device.createSampler(.{ .min_filter = .nearest, .mag_filter = .nearest, .wrap_u = .clamp_to_edge, .wrap_v = .clamp_to_edge });
+        errdefer device.destroySampler(nearest);
         // Half floats: nothing given off, all of what is behind showing.
         const clear = [4]u16{ 0, 0, 0, 0x3C00 };
         const none = try device.createTexture(.{ .dimension = .d3, .width = 1, .height = 1, .depth_or_layers = 1, .format = format, .data = std.mem.asBytes(&clear), .label = "no froxel fog" });
         errdefer device.destroyTexture(none);
-        var self: FroxelFog = .{ .corners = buffer, .sampler = sampler, .none = none };
+        var self: FroxelFog = .{ .corners = buffer, .sampler = sampler, .nearest = nearest, .none = none };
         errdefer self.deinit(gpa, device);
-        try compile(gpa, device, &self.light_stage, light_source, "froxel fog, light");
-        try compile(gpa, device, &self.integrate_stage, integrate_source, "froxel fog, integrated");
+        try compile(gpa, device, &self.light_stage, light_source, format, "froxel fog, light");
+        try compile(gpa, device, &self.integrate_stage, integrate_source, format, "froxel fog, integrated");
+        const carrying = device.caps().formatSupport(carried_format);
+        if (carrying.render_target and carrying.sampled) {
+            try compile(gpa, device, &self.carry_stage, carry_source, carried_format, "froxel fog, carried");
+            try compile(gpa, device, &self.settle_stage, settle_source, format, "froxel fog, settled");
+        }
         var said: std.Io.Writer.Allocating = .init(gpa);
         defer said.deinit();
         self.backdrop = shader.compile(gpa, backdrop_source, &said.writer) catch |err| {
@@ -390,8 +455,12 @@ pub const FroxelFog = struct {
         if (self.backdrop) |*held| held.deinit();
         self.light_stage.deinit(device);
         self.integrate_stage.deinit(device);
+        self.carry_stage.deinit(device);
+        self.settle_stage.deinit(device);
+        for (self.carried) |texture| if (!texture.isNone()) device.destroyTexture(texture);
         self.blocks.deinit(gpa, device);
         device.destroyTexture(self.none);
+        device.destroySampler(self.nearest);
         device.destroySampler(self.sampler);
         device.destroyBuffer(self.corners);
     }
@@ -457,7 +526,34 @@ pub const FroxelFog = struct {
             try list.draw(.{ .vertex_count = 4 });
             try list.endPass();
         }
-        for (offsets, 0..) |at, z| {
+        if (!self.carry_stage.pipeline.isNone()) {
+            // The column carried on a slice at a time, each slice settled
+            // from it: what is carried after slice z is in carried[z % 2].
+            try self.keepCarried(device, cells);
+            for (offsets, 0..) |at, z| {
+                const into = self.carried[z % 2];
+                const from = self.carried[(z + 1) % 2];
+                try list.beginPass(.{ .color = .{ .target = .{ .texture = into }, .load = .dont_care } });
+                try list.setViewport(.{ .width = across, .height = down });
+                try list.setPipeline(self.carry_stage.pipeline);
+                try list.setUniformBuffer(0, sources.frame);
+                try list.setUniformBufferRange(1, buffer, at, @sizeOf(Block));
+                try list.setTexture(0, writing, self.sampler);
+                try list.setTexture(1, from, self.nearest);
+                try list.setVertexBuffer(0, self.corners, 0);
+                try list.draw(.{ .vertex_count = 4 });
+                try list.endPass();
+                try list.beginPass(.{ .color = .{ .target = .{ .texture = integrated }, .layer = @intCast(z), .load = .dont_care } });
+                try list.setViewport(.{ .width = across, .height = down });
+                try list.setPipeline(self.settle_stage.pipeline);
+                try list.setUniformBuffer(0, sources.frame);
+                try list.setUniformBufferRange(1, buffer, at, @sizeOf(Block));
+                try list.setTexture(0, into, self.nearest);
+                try list.setVertexBuffer(0, self.corners, 0);
+                try list.draw(.{ .vertex_count = 4 });
+                try list.endPass();
+            }
+        } else for (offsets, 0..) |at, z| {
             try list.beginPass(.{ .color = .{ .target = .{ .texture = integrated }, .layer = @intCast(z), .load = .dont_care } });
             try list.setViewport(.{ .width = across, .height = down });
             try list.setPipeline(self.integrate_stage.pipeline);
@@ -470,6 +566,21 @@ pub const FroxelFog = struct {
         }
         try device.submit();
         return integrated;
+    }
+
+    /// The two pictures a column is carried in, `cells` across and down:
+    /// made again when the grid's size changes.
+    fn keepCarried(self: *FroxelFog, device: *rhi.Device, cells: [2]u32) !void {
+        if (!self.carried[0].isNone() and std.meta.eql(self.carried_cells, cells)) return;
+        for (&self.carried) |*texture| {
+            if (!texture.isNone()) device.destroyTexture(texture.*);
+            texture.* = .none;
+        }
+        self.carried_cells = @splat(0);
+        for (&self.carried) |*texture| {
+            texture.* = try device.createTexture(.{ .width = cells[0], .height = cells[1], .format = carried_format, .usage = .{ .render_target = true }, .label = "froxel fog, carried" });
+        }
+        self.carried_cells = cells;
     }
 };
 
@@ -509,7 +620,7 @@ pub fn drawBackdrop(self: *FroxelFog, device: *rhi.Device, list: *rhi.CommandLis
     try list.draw(.{ .vertex_count = 4 });
 }
 
-fn compile(gpa: Allocator, device: *rhi.Device, stage: *Stage, source: []const u8, label: []const u8) !void {
+fn compile(gpa: Allocator, device: *rhi.Device, stage: *Stage, source: []const u8, color_format: rhi.Format, label: []const u8) !void {
     var said: std.Io.Writer.Allocating = .init(gpa);
     defer said.deinit();
     var module = shader.compile(gpa, source, &said.writer) catch |err| {
@@ -530,7 +641,7 @@ fn compile(gpa: Allocator, device: *rhi.Device, stage: *Stage, source: []const u
         .attributes = &.{.{ .location = 0, .format = .float2, .offset = 0 }},
         .buffers = &.{.{ .stride = 8 }},
         .topology = .triangle_strip,
-        .color_format = format,
+        .color_format = color_format,
         .uniform_blocks = try slotNames(&module, .blocks),
         .textures = try slotNames(&module, .textures),
         .label = label,
@@ -554,7 +665,7 @@ pub fn slotNames(module: *shader.Module, comptime which: enum { blocks, textures
 const testing = std.testing;
 
 test "the froxels' passes compile for every backend" {
-    for ([_][]const u8{ light_source, integrate_source, backdrop_source }) |source| {
+    for ([_][]const u8{ light_source, integrate_source, carry_source, settle_source, backdrop_source }) |source| {
         var said: std.Io.Writer.Allocating = .init(testing.allocator);
         defer said.deinit();
         var module = shader.compile(testing.allocator, source, &said.writer) catch |err| {
