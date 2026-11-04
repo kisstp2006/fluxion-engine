@@ -29,6 +29,22 @@
 //! is the one package in the stack that may open a window.
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+// A laptop with two cards draws a program on the one that saves power unless
+// the program says otherwise: NVIDIA's and AMD's drivers read these two from
+// the program that is running and draw it on the fast card, whatever the
+// backend - OpenGL too, which has no way to ask. Every program made with the
+// engine has them: the runtime, a game exported, the editor and what it
+// plays.
+const fast_card_nvidia: u32 = 1;
+const fast_card_amd: u32 = 1;
+comptime {
+    if (builtin.os.tag == .windows and builtin.output_mode == .Exe) {
+        @export(&fast_card_nvidia, .{ .name = "NvOptimusEnablement" });
+        @export(&fast_card_amd, .{ .name = "AmdPowerXpressRequestHighPerformance" });
+    }
+}
 
 pub const App = @import("App.zig");
 /// The engine's version: what a plugin's manifest is checked against.

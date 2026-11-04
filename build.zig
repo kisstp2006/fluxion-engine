@@ -524,6 +524,9 @@ fn runtime(b: *std.Build, e: Engine, target: std.Build.ResolvedTarget, optimize:
         b.addExecutable(.{ .name = "fluxion-runtime", .root_module = runtime_mod });
     if (android) useAndroidNdk(b, program, ndk);
     if (target.result.os.tag == .windows and optimize != .debug and !server) program.subsystem = .windows;
+    // In the program's own export table, where the card makers' drivers look
+    // for what the engine exports to be drawn on the fast card: see root.zig.
+    if (target.result.os.tag == .windows) program.dll_export_fns = true;
     if (target.result.cpu.arch.isWasm()) {
         // A page's module, for wasm32-wasi: no `main` - the page calls
         // `init`, `frame` and `deinit` - its exports kept, and a reactor,
