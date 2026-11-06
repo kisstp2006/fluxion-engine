@@ -10,6 +10,7 @@
 //! one steps by a fixed amount instead, which is what a test wants.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 const Time = @This();
 
@@ -211,10 +212,43 @@ pub fn sleepUntilNextFrame(self: *Time, target_fps: f32) std.Io.Cancelable!void 
         .clock => |io| io,
         .fixed => return,
     };
-    if (self.advanceFrameDeadline(.now(io, .awake), target_fps)) {
-        try self.next_frame.withClock(.awake).wait(io);
+    if (!self.advanceFrameDeadline(.now(io, .awake), target_fps)) return;
+    finerTimer();
+    // A sleep ends on the system's next tick, which can be a millisecond or
+    // more after it was asked to: slept to just before the deadline, and the
+    // rest given back a slice at a time, so a frame held to 120 a second is
+    // 8.3 ms and not whatever the tick rounds it to.
+    const early = self.next_frame.subDuration(.fromNanoseconds(spin_margin_ns));
+    if (std.Io.Timestamp.now(io, .awake).durationTo(early).nanoseconds > 0) {
+        try early.withClock(.awake).wait(io);
+    }
+    while (std.Io.Timestamp.now(io, .awake).durationTo(self.next_frame).nanoseconds > 0) {
+        if (comptime builtin.single_threaded) break;
+        std.Thread.yield() catch break;
     }
 }
+
+/// How long before a frame's deadline a sleep is woken, to wait out the rest
+/// without one: about what a sleep overshoots by at a millisecond's timer.
+const spin_margin_ns = 1_500_000;
+
+/// Windows wakes a sleeping thread on its timer's tick, which is 15.6 ms
+/// unless a process asks for a finer one: without this a 2 ms sleep takes
+/// 15 and every frame limit lands near 64 a second. Asked once, for the
+/// whole process, the first time a frame is held; nothing elsewhere.
+fn finerTimer() void {
+    if (comptime builtin.os.tag != .windows) return;
+    const asked = struct {
+        var done: bool = false;
+    };
+    if (asked.done) return;
+    asked.done = true;
+    var current: u32 = 0;
+    // In hundreds of nanoseconds: one millisecond.
+    _ = NtSetTimerResolution(10_000, 1, &current);
+}
+
+extern "ntdll" fn NtSetTimerResolution(desired: u32, set: u8, current: *u32) callconv(.winapi) i32;
 
 /// For a loop that may not wait - a page's, called once an animation frame:
 /// whether a frame held to `target_fps` is due now, moving the deadline on
