@@ -77,7 +77,7 @@ pub fn build(b: *std.Build) void {
     // And for a browser, whatever the target: a change that breaks the page's
     // build is found where the change is made.
     if (!web) {
-        const browser = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi });
+        const browser = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .wasi, .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}) });
         test_step.dependOn(&runtime(b, engine(b, browser, .small, false, rhi_source), browser, .small, null, false).step);
     }
 

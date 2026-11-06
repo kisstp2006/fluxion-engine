@@ -245,7 +245,7 @@ does the packing.
 zig build                                          # zig-out/bin/fluxion-runtime
 zig build -Dtarget=x86_64-linux-gnu.2.31           # a Linux one, from any system
 zig build -Dtarget=aarch64-linux-android           # zig-out/lib/libmain.so, with the Android NDK
-zig build -Dtarget=wasm32-wasi -Doptimize=ReleaseSmall   # a page's module
+zig build -Dtarget=wasm32-wasi -Dcpu=generic+simd128 -Doptimize=ReleaseSmall   # a page's module
 ```
 
 ## 📦 Install
