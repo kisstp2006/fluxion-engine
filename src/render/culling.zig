@@ -423,10 +423,24 @@ pub const Occlusion = struct {
     /// the row's top and its bottom, turn about: kept here, not made for
     /// each triangle, which a safe build fills first, and swapped, not
     /// copied, from one row to the next.
-    rows: [2][side_width + 1]f32 = undefined,
+    rows: [2][row_len]f32 = undefined,
+    /// Where each vertex of the mesh being drawn is on the picture, worked
+    /// out once for the mesh rather than once for each triangle it is in.
+    screen: [most_vertices]?[3]f32 = undefined,
 
     pub const side_width = 128;
     pub const side_height = 72;
+    /// A row of plane depths, and two vectors' width more: `planeRow` works
+    /// whole vectors past the triangle's last corner, so that the last
+    /// vector of texels of a row reads corners worked out, not left over.
+    const row_len = side_width + 1 + 2 * lanes;
+    /// How many texels are worked at once: what one AVX register holds,
+    /// two SSE ones, as the compiler finds.
+    const lanes = 8;
+    const Lane = @Vector(lanes, f32);
+    /// The most vertices a mesh has to have them placed once each; one with
+    /// more places them triangle by triangle.
+    pub const most_vertices = 4096;
 
     pub fn deinit(self: *Occlusion, gpa: Allocator) void {
         gpa.free(self.depth);
@@ -465,6 +479,22 @@ pub const Occlusion = struct {
     /// alone - by where they are on the picture, as it does, so a mirrored
     /// place shows the other side.
     pub fn drawMesh(self: *Occlusion, vertices: anytype, indices: []const u32, model: Mat4) void {
+        if (vertices.len <= most_vertices) {
+            for (vertices, 0..) |vertex, i| {
+                const v = vertex.position;
+                const world = apply(model, .init(v[0], v[1], v[2]));
+                self.screen[i] = self.onScreen(.init(world[0], world[1], world[2]));
+            }
+            var at: usize = 0;
+            while (at + 2 < indices.len) : (at += 3) {
+                const a = self.screen[indices[at]] orelse continue;
+                const b = self.screen[indices[at + 1]] orelse continue;
+                const c = self.screen[indices[at + 2]] orelse continue;
+                self.drawTriangle(.{ a, b, c });
+            }
+            self.drawn += 1;
+            return;
+        }
         var at: usize = 0;
         while (at + 2 < indices.len) : (at += 3) {
             var points: [3][3]f32 = undefined;
@@ -502,35 +532,66 @@ pub const Occlusion = struct {
         const inverse = 1 / -area;
         // The plane's depth at each corner of a row of texels: the row's
         // top and its bottom.
-        var above: *[side_width + 1]f32 = &self.rows[0];
-        var below: *[side_width + 1]f32 = &self.rows[1];
+        var above: *[row_len]f32 = &self.rows[0];
+        var below: *[row_len]f32 = &self.rows[1];
         planeRow(t, inverse, y0, x0, x1, above);
+        // Eight texels at a time, each worked out exactly as one alone is -
+        // the same products and sums in the same order - so the picture is
+        // the one texel-by-texel drawing gives. The last vector of a row
+        // leaves out the texels past it; only at the picture's right edge,
+        // where a vector would leave the row, are they taken one by one.
+        const step: Lane = std.simd.iota(f32, lanes);
         var y = y0;
         while (y < y1) : (y += 1) {
             planeRow(t, inverse, y + 1, x0, x1, below);
             const row = self.depth[y * self.width ..][0..self.width];
             const py = @as(f32, @floatFromInt(y)) + 0.5;
-            for (x0..x1) |x| {
+            var x = x0;
+            while (x < x1 and x + lanes <= self.width) : (x += lanes) {
+                const px = @as(Lane, @splat(@as(f32, @floatFromInt(x)))) + step + @as(Lane, @splat(0.5));
+                const past = step >= @as(Lane, @splat(@as(f32, @floatFromInt(x1 - x))));
+                const out = past | (edgeLanes(t[1], t[2], px, py) > @as(Lane, @splat(0))) |
+                    (edgeLanes(t[2], t[0], px, py) > @as(Lane, @splat(0))) |
+                    (edgeLanes(t[0], t[1], px, py) > @as(Lane, @splat(0)));
+                if (@reduce(.And, out)) continue;
+                const k = x - x0;
+                const a0: Lane = above[k..][0..lanes].*;
+                const a1: Lane = above[k + 1 ..][0..lanes].*;
+                const b0: Lane = below[k..][0..lanes].*;
+                const b1: Lane = below[k + 1 ..][0..lanes].*;
+                const furthest = @max(@max(a0, a1), @max(b0, b1));
+                const now: Lane = row[x..][0..lanes].*;
+                const nearer = (furthest < now) & !out;
+                row[x..][0..lanes].* = @select(f32, nearer, furthest, now);
+            }
+            while (x < x1) : (x += 1) {
                 const px = @as(f32, @floatFromInt(x)) + 0.5;
                 if (edge(t[1], t[2], px, py) > 0 or edge(t[2], t[0], px, py) > 0 or edge(t[0], t[1], px, py) > 0) continue;
                 const k = x - x0;
                 const furthest = @max(@max(above[k], above[k + 1]), @max(below[k], below[k + 1]));
                 if (furthest < row[x]) row[x] = furthest;
             }
-            std.mem.swap(*[side_width + 1]f32, &above, &below);
+            std.mem.swap(*[row_len]f32, &above, &below);
         }
     }
 
     /// The depth triangle `t`'s plane has at each texel corner of row `y`
-    /// from column `x0` to `x1`.
-    fn planeRow(t: [3][3]f32, inverse: f32, y: usize, x0: usize, x1: usize, out: *[side_width + 1]f32) void {
+    /// from column `x0` to `x1`, and on in whole vectors to a vector past
+    /// `x1`: what the last vector of texels reads.
+    fn planeRow(t: [3][3]f32, inverse: f32, y: usize, x0: usize, x1: usize, out: *[row_len]f32) void {
         const py: f32 = @floatFromInt(y);
-        for (x0..x1 + 1) |x| {
-            const px: f32 = @floatFromInt(x);
-            const b0 = -edge(t[1], t[2], px, py);
-            const b1 = -edge(t[2], t[0], px, py);
-            const b2 = -edge(t[0], t[1], px, py);
-            out[x - x0] = (b0 * t[0][2] + b1 * t[1][2] + b2 * t[2][2]) * inverse;
+        const step: Lane = std.simd.iota(f32, lanes);
+        const z0: Lane = @splat(t[0][2]);
+        const z1: Lane = @splat(t[1][2]);
+        const z2: Lane = @splat(t[2][2]);
+        const by: Lane = @splat(inverse);
+        var at: usize = 0;
+        while (at <= x1 - x0 + lanes - 1) : (at += lanes) {
+            const px = @as(Lane, @splat(@as(f32, @floatFromInt(x0 + at)))) + step;
+            const b0 = -edgeLanes(t[1], t[2], px, py);
+            const b1 = -edgeLanes(t[2], t[0], px, py);
+            const b2 = -edgeLanes(t[0], t[1], px, py);
+            out[at..][0..lanes].* = (b0 * z0 + b1 * z1 + b2 * z2) * by;
         }
     }
 
@@ -547,6 +608,12 @@ pub const Occlusion = struct {
 
     fn edge(a: [3]f32, b: [3]f32, px: f32, py: f32) f32 {
         return (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+    }
+
+    /// `edge` at eight points of one row, each lane as `edge` gives it.
+    fn edgeLanes(a: [3]f32, b: [3]f32, px: Lane, py: f32) Lane {
+        const across: Lane = @splat((b[0] - a[0]) * (py - a[1]));
+        return across - @as(Lane, @splat(b[1] - a[1])) * (px - @as(Lane, @splat(a[0])));
     }
 
     /// Whether everything of `box` is behind what was drawn: false for one
@@ -647,6 +714,128 @@ test "a shadow falls in the frustum from in front, beside it towards it, and abo
     try testing.expect(!shadowMisses(seen.frustum, .fromCenterExtents(.init(0, 0, 10), small), .init(0, 0, -1)));
     // Off to the right, the light going further right: away.
     try testing.expect(shadowMisses(seen.frustum, .fromCenterExtents(.init(60, 0, -10), small), .init(1, 0, 0)));
+}
+
+/// The picture as one texel at a time draws it: what the eight-at-once
+/// `drawTriangle` is held to, texel for texel and bit for bit.
+const OneTexelAtATime = struct {
+    depth: [Occlusion.side_width * Occlusion.side_height]f32 = @splat(std.math.inf(f32)),
+
+    fn edge(a: [3]f32, b: [3]f32, px: f32, py: f32) f32 {
+        return (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+    }
+
+    fn plane(t: [3][3]f32, inverse: f32, px: f32, py: f32) f32 {
+        const b0 = -edge(t[1], t[2], px, py);
+        const b1 = -edge(t[2], t[0], px, py);
+        const b2 = -edge(t[0], t[1], px, py);
+        return (b0 * t[0][2] + b1 * t[1][2] + b2 * t[2][2]) * inverse;
+    }
+
+    fn draw(self: *OneTexelAtATime, t: [3][3]f32) void {
+        const area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]);
+        if (area > -1e-6) return;
+        const w: f32 = Occlusion.side_width;
+        const h: f32 = Occlusion.side_height;
+        const x0: usize = @intFromFloat(@max(@floor(@min(t[0][0], t[1][0], t[2][0])), 0));
+        const x1: usize = @intFromFloat(@max(@min(@ceil(@max(t[0][0], t[1][0], t[2][0])), w), 0));
+        const y0: usize = @intFromFloat(@max(@floor(@min(t[0][1], t[1][1], t[2][1])), 0));
+        const y1: usize = @intFromFloat(@max(@min(@ceil(@max(t[0][1], t[1][1], t[2][1])), h), 0));
+        if (x0 >= x1 or y0 >= y1) return;
+        const inverse = 1 / -area;
+        for (y0..y1) |y| for (x0..x1) |x| {
+            const px = @as(f32, @floatFromInt(x)) + 0.5;
+            const py = @as(f32, @floatFromInt(y)) + 0.5;
+            if (edge(t[1], t[2], px, py) > 0 or edge(t[2], t[0], px, py) > 0 or edge(t[0], t[1], px, py) > 0) continue;
+            const fx: f32 = @floatFromInt(x);
+            const fy: f32 = @floatFromInt(y);
+            const furthest = @max(
+                @max(plane(t, inverse, fx, fy), plane(t, inverse, fx + 1, fy)),
+                @max(plane(t, inverse, fx, fy + 1), plane(t, inverse, fx + 1, fy + 1)),
+            );
+            const at = y * Occlusion.side_width + x;
+            if (furthest < self.depth[at]) self.depth[at] = furthest;
+        };
+    }
+};
+
+test "eight texels at a time draw the picture one at a time does, bit for bit" {
+    var occlusion: Occlusion = .{};
+    defer occlusion.deinit(testing.allocator);
+    try occlusion.begin(testing.allocator, .identity, .zero, .init(0, 0, -1));
+    var one: OneTexelAtATime = .{};
+    var random = std.Random.DefaultPrng.init(0x0cc1);
+    const r = random.random();
+    for (0..4000) |n| {
+        // Mostly small, some across the whole picture and past its sides,
+        // some long and thin: every way a triangle meets a row.
+        const reach: f32 = switch (n % 4) {
+            0 => 6,
+            1 => 40,
+            2 => 220,
+            else => 90,
+        };
+        const cx = r.float(f32) * 160 - 16;
+        const cy = r.float(f32) * 100 - 14;
+        var t: [3][3]f32 = undefined;
+        for (&t) |*corner| corner.* = .{ cx + (r.float(f32) - 0.5) * reach, cy + (r.float(f32) - 0.5) * reach * 0.6, 1 + r.float(f32) * 50 };
+        occlusion.drawTriangle(t);
+        one.draw(t);
+    }
+    try testing.expect(std.mem.eql(u8, std.mem.sliceAsBytes(occlusion.depth), std.mem.sliceAsBytes(&one.depth)));
+    // And something was drawn, near and far.
+    var covered: usize = 0;
+    for (one.depth) |d| covered += @intFromBool(d != std.math.inf(f32));
+    try testing.expect(covered > one.depth.len / 2);
+}
+
+test "a mesh's vertices placed once draw what they draw placed for each triangle" {
+    const seen = lookingDownZ();
+    var once: Occlusion = .{};
+    defer once.deinit(testing.allocator);
+    var each: Occlusion = .{};
+    defer each.deinit(testing.allocator);
+    try once.begin(testing.allocator, seen.view_projection, .zero, .init(0, 0, -1));
+    try each.begin(testing.allocator, seen.view_projection, .zero, .init(0, 0, -1));
+    // A bumpy grid of a wall, some of it behind the camera.
+    const Vertex = struct { position: [3]f32 };
+    var vertices: [21 * 21]Vertex = undefined;
+    for (0..21) |j| for (0..21) |i| {
+        const x = @as(f32, @floatFromInt(i)) - 10;
+        const y = @as(f32, @floatFromInt(j)) - 10;
+        vertices[j * 21 + i] = .{ .position = .{ x, y, -6 + @sin(x * 0.7) * @cos(y * 0.5) * 3 + @as(f32, if (i == 0) 9 else 0) } };
+    };
+    var indices: [20 * 20 * 6]u32 = undefined;
+    var k: usize = 0;
+    for (0..20) |j| for (0..20) |i| {
+        const a: u32 = @intCast(j * 21 + i);
+        for ([_]u32{ a, a + 21, a + 1, a + 1, a + 21, a + 22 }) |v| {
+            indices[k] = v;
+            k += 1;
+        }
+    };
+    const model = Mat4.fromTrs(.init(0.5, -0.25, -2), .identity, .one);
+    once.drawMesh(&vertices, &indices, model);
+    // Triangle by triangle, as a mesh with too many vertices is.
+    var at: usize = 0;
+    while (at + 2 < indices.len) : (at += 3) {
+        var points: [3][3]f32 = undefined;
+        var ok = true;
+        for (0..3) |c| {
+            const v = vertices[indices[at + c]].position;
+            const world = Occlusion.apply(model, .init(v[0], v[1], v[2]));
+            points[c] = each.onScreen(.init(world[0], world[1], world[2])) orelse {
+                ok = false;
+                break;
+            };
+        }
+        if (ok) each.drawTriangle(points);
+    }
+    try testing.expect(std.mem.eql(u8, std.mem.sliceAsBytes(once.depth), std.mem.sliceAsBytes(each.depth)));
+    // Some of it drawn: the part in front of the camera, facing it.
+    var covered: usize = 0;
+    for (once.depth) |d| covered += @intFromBool(d != std.math.inf(f32));
+    try testing.expect(covered > 20);
 }
 
 test "a wall hides what is behind it, not what is beside it or in front, and an empty picture hides nothing" {
