@@ -150,7 +150,7 @@ pub fn chainOf(gpa: Allocator, cache: ?Cache, key: ?u64, width: u32, height: u32
         held.store(gpa, named, &kept);
         return kept;
     };
-    var made = try assets.makeChain(gpa, width, height, rgba, recipe);
+    var made = try assets.makeChainOn(gpa, held.io, width, height, rgba, recipe);
     errdefer made.deinit(gpa);
     held.store(gpa, named, &made);
     return made;

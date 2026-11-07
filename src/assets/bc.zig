@@ -39,10 +39,26 @@ pub const Kind = enum {
 /// `kind.size(width, height)` bytes. Rows of blocks are shared between
 /// threads where the picture is large and the program has them.
 pub fn encode(kind: Kind, out: []u8, rgba: []const u8, width: u32, height: u32) void {
+    encodeOn(null, kind, out, rgba, width, height);
+}
+
+/// `encode`, its rows of blocks worked on `io`'s threads where there is
+/// one: the threads it keeps, shared with whatever else is being encoded,
+/// instead of some started for this picture alone.
+pub fn encodeOn(io: ?std.Io, kind: Kind, out: []u8, rgba: []const u8, width: u32, height: u32) void {
     const rows = (height + 3) / 4;
     const blocks = @as(usize, (width + 3) / 4) * rows;
     const threads = if (builtin.single_threaded or blocks < 4096) 1 else @min(std.Thread.getCpuCount() catch 1, 8, rows);
     if (threads <= 1) return encodeRows(kind, out, rgba, width, height, 0, rows);
+    if (io) |on| {
+        const per = (rows + @as(u32, @intCast(threads)) - 1) / @as(u32, @intCast(threads));
+        var group: std.Io.Group = .init;
+        var first: u32 = 0;
+        while (first < rows) : (first += per) group.async(on, encodeRows, .{ kind, out, rgba, width, height, first, @min(first + per, rows) });
+        // Every part is done when this returns, cancelled or not.
+        group.await(on) catch {};
+        return;
+    }
     var workers: [8]?std.Thread = @splat(null);
     const per = (rows + @as(u32, @intCast(threads)) - 1) / @as(u32, @intCast(threads));
     var first: u32 = 0;

@@ -746,9 +746,18 @@ pub const Chain = struct {
 };
 
 pub fn makeChain(gpa: Allocator, width: u32, height: u32, rgba: []const u8, recipe: Recipe) Allocator.Error!Chain {
+    return makeChainOn(gpa, null, width, height, rgba, recipe);
+}
+
+/// `makeChain`, its big levels' rows worked on `io`'s threads: the ones it
+/// keeps, as many as the machine has, shared by every chain being made at
+/// once - several pictures read side by side do not start a thread each
+/// for each of their levels, more than there are cores, and wait for them
+/// all to start. Without one, threads of its own, as `makeChain`.
+pub fn makeChainOn(gpa: Allocator, io: ?std.Io, width: u32, height: u32, rgba: []const u8, recipe: Recipe) Allocator.Error!Chain {
     const size = limitedSize(width, height, recipe.max_size);
     const limited = size[0] != width or size[1] != height;
-    const first = if (limited) try halved(gpa, width, height, rgba, size) else try gpa.dupe(u8, rgba[0 .. @as(usize, width) * height * 4]);
+    const first = if (limited) try halvedOn(gpa, io, width, height, rgba, size) else try gpa.dupe(u8, rgba[0 .. @as(usize, width) * height * 4]);
     errdefer gpa.free(first);
     const kind: ?bc.Kind = blk: {
         if (!recipe.partial_blocks and (size[0] % 4 != 0 or size[1] % 4 != 0)) break :blk null;
@@ -786,11 +795,11 @@ pub fn makeChain(gpa: Allocator, width: u32, height: u32, rgba: []const u8, reci
     for (levels) |*level| {
         level.* = try gpa.alloc(u8, k.size(w, h));
         made += 1;
-        bc.encode(k, level.*, pixels, w, h);
+        bc.encodeOn(io, k, level.*, pixels, w, h);
         if (w == 1 and h == 1) break;
         const nw = @max(w / 2, 1);
         const nh = @max(h / 2, 1);
-        const next = try halved(gpa, w, h, pixels, .{ nw, nh });
+        const next = try halvedOn(gpa, io, w, h, pixels, .{ nw, nh });
         gpa.free(pixels);
         pixels = next;
         w = nw;
@@ -815,6 +824,10 @@ pub fn limitedSize(width: u32, height: u32, max_size: u32) [2]u32 {
 /// `rgba`, `width` by `height`, halved until it is `to`: each texel the mean
 /// of the two by two above it, as a level below it would be.
 fn halved(gpa: Allocator, width: u32, height: u32, rgba: []const u8, to: [2]u32) Allocator.Error![]u8 {
+    return halvedOn(gpa, null, width, height, rgba, to);
+}
+
+fn halvedOn(gpa: Allocator, io: ?std.Io, width: u32, height: u32, rgba: []const u8, to: [2]u32) Allocator.Error![]u8 {
     var w = width;
     var h = height;
     // The picture given is read, never copied whole: each level is made
@@ -825,7 +838,7 @@ fn halved(gpa: Allocator, width: u32, height: u32, rgba: []const u8, to: [2]u32)
         const nw = @max(w / 2, 1);
         const nh = @max(h / 2, 1);
         const next = try gpa.alloc(u8, @as(usize, nw) * nh * 4);
-        halveOnce(from orelse rgba, w, h, next, nw, nh);
+        halveOnce(io, from orelse rgba, w, h, next, nw, nh);
         if (from) |held| gpa.free(held);
         from = next;
         w = nw;
@@ -835,9 +848,18 @@ fn halved(gpa: Allocator, width: u32, height: u32, rgba: []const u8, to: [2]u32)
 }
 
 /// One level down: rows shared between threads where the picture is large.
-fn halveOnce(from: []const u8, w: u32, h: u32, to: []u8, nw: u32, nh: u32) void {
+fn halveOnce(io: ?std.Io, from: []const u8, w: u32, h: u32, to: []u8, nw: u32, nh: u32) void {
     const threads: u32 = if (builtin.single_threaded or @as(usize, nw) * nh < 256 * 256) 1 else @intCast(@min(std.Thread.getCpuCount() catch 1, 8, nh));
     if (threads <= 1) return halveRows(from, w, h, to, nw, 0, nh);
+    if (io) |on| {
+        const per = (nh + threads - 1) / threads;
+        var group: std.Io.Group = .init;
+        var first: u32 = 0;
+        while (first < nh) : (first += per) group.async(on, halveRows, .{ from, w, h, to, nw, first, @min(first + per, nh) });
+        // Every part is done when this returns, cancelled or not.
+        group.await(on) catch {};
+        return;
+    }
     var workers: [8]?std.Thread = @splat(null);
     const per = (nh + threads - 1) / threads;
     var first: u32 = 0;
@@ -2443,4 +2465,23 @@ test "a picture inside a model is read again out of the model's file" {
     defer decoded.deinit(testing.allocator);
     try testing.expectEqualSlices(u8, &.{ 9, 8, 7, 255 }, decoded.pixels[0..4]);
     try testing.expectError(error.FileNotFound, mip_maker_table.readPicture(testing.allocator, disk.project.files(), "res://art/crate.glb#image/1", 1 << 20));
+}
+
+test "a chain made on the program's threads is the chain made on threads of its own, byte for byte" {
+    const side = 512;
+    const pixels = try testing.allocator.alloc(u8, side * side * 4);
+    defer testing.allocator.free(pixels);
+    for (pixels, 0..) |*p, i| p.* = @truncate(i *% 2654435761 >> 11);
+    // Opaque, so BC1; and a corner see-through, so BC3.
+    for (0..2) |round| {
+        if (round == 1) pixels[3] = 7;
+        const recipe: Recipe = .{ .bc1 = true, .bc3 = true, .max_size = 256 };
+        var own = try makeChain(testing.allocator, side, side, pixels, recipe);
+        defer own.deinit(testing.allocator);
+        var shared = try makeChainOn(testing.allocator, testing.io, side, side, pixels, recipe);
+        defer shared.deinit(testing.allocator);
+        try testing.expectEqual(own.format, shared.format);
+        try testing.expectEqual(own.levels.len, shared.levels.len);
+        for (own.levels, shared.levels) |a, b| try testing.expectEqualSlices(u8, a, b);
+    }
 }
