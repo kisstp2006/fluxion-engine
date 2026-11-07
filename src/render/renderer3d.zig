@@ -551,14 +551,18 @@ const Sun = struct {
 const ShadowItem = struct {
     view: u32,
     item: Item,
+    /// Its caster stands: see `Caster.stands`.
+    stands: bool = false,
 
     fn before(_: void, a: ShadowItem, b: ShadowItem) bool {
         if (a.view != b.view) return a.view < b.view;
         return Item.order(a.item, b.item) == .lt;
     }
 
+    /// Drawn in one call: one view's, the same surface, all standing or all
+    /// moving - the two are drawn into different atlases.
     fn joins(a: ShadowItem, b: ShadowItem) bool {
-        return a.view == b.view and Item.joins(a.item, b.item);
+        return a.view == b.view and a.stands == b.stands and Item.joins(a.item, b.item);
     }
 };
 
@@ -580,6 +584,11 @@ const Caster = struct {
     /// Whether it is a still mesh the lightmap holds - whose shadow is in
     /// the bake, and which a baked sun's live shadow leaves out.
     still: bool = false,
+    /// Whether it stands where it stood: a still mesh of the tree or of a
+    /// batch, bent by no skeleton, whose shader reads no time. A view's
+    /// standing casters are drawn into the standing atlas and copied from
+    /// there while only what moves changes.
+    stands: bool = false,
 
     fn lessThan(a: Caster, b: Caster) bool {
         return Item.order(a.item, b.item) == .lt;
@@ -798,6 +807,15 @@ pub const Renderer3D = struct {
     atlas_fresh: bool = false,
     /// What clears one tile of the atlas, when its view is drawn again.
     tile_clear: ?TileClear = null,
+    /// What casts into the atlas and stands, each view's in its own tile as
+    /// in the atlas: made the first time a view has a mover in it, and let
+    /// go with the atlas. See `drawShadows`.
+    standing_atlas: ?rhi.Texture = null,
+    depth_copy: ?DepthCopy = null,
+    /// Whose standing casters each tile of the standing atlas holds: the
+    /// signature they were drawn under, which names the view and its tile.
+    standing_tiles: std.AutoHashMapUnmanaged(shadows3d.Tile, u64) = .empty,
+    shadow_copies: u32 = 0,
     /// The shadows' moments, where the project asks for them and the device
     /// keeps them: made the first time, and whether this draw reads them.
     moments: ?shadow_moments.ShadowMoments = null,
@@ -813,6 +831,12 @@ pub const Renderer3D = struct {
     atlas_picture: ?AtlasPicture = null,
     signatures: std.ArrayList(u64) = .empty,
     redraw: std.ArrayList(bool) = .empty,
+    /// Per view: drawn as its standing casters copied in and its movers over
+    /// them; its standing casters drawn again into the standing atlas; and
+    /// their signature.
+    copied: std.ArrayList(bool) = .empty,
+    restood: std.ArrayList(bool) = .empty,
+    standing_signatures: std.ArrayList(u64) = .empty,
     suns: std.ArrayList(Sun) = .empty,
     shadow_lamps: std.ArrayList(shadows3d.Lamp) = .empty,
     casters: std.ArrayList(Caster) = .empty,
@@ -1156,6 +1180,12 @@ pub const Renderer3D = struct {
         if (self.volumes) |*held| held.deinit();
         device.destroySampler(self.lightmap_sampler);
         if (self.atlas) |atlas| device.destroyTexture(atlas);
+        if (self.standing_atlas) |held| device.destroyTexture(held);
+        if (self.depth_copy) |*copy| copy.deinit(device);
+        self.copied.deinit(gpa);
+        self.restood.deinit(gpa);
+        self.standing_signatures.deinit(gpa);
+        self.standing_tiles.deinit(gpa);
         if (self.shadow_cache) |*cache| cache.deinit(gpa);
         if (self.tile_clear) |*clear| clear.deinit(device);
         if (self.moments) |*held| held.deinit(gpa, device);
@@ -1218,6 +1248,29 @@ pub const Renderer3D = struct {
             if (self.shadow_cache) |*cache| cache.deinit(gpa);
             self.shadow_cache = null;
         }
+        self.dropStandingAtlas();
+    }
+
+    /// The standing atlas goes with the atlas, as their tiles' signatures
+    /// do with the cache.
+    fn dropStandingAtlas(self: *Renderer3D) void {
+        if (self.standing_atlas) |held| self.device.destroyTexture(held);
+        self.standing_atlas = null;
+        self.standing_tiles.clearRetainingCapacity();
+    }
+
+    /// A tile of the standing atlas drawn again under `signature`: what any
+    /// tile it lies over held is gone.
+    fn keepStanding(self: *Renderer3D, gpa: Allocator, tile: shadows3d.Tile, signature: u64) !void {
+        var stale: std.ArrayList(shadows3d.Tile) = .empty;
+        defer stale.deinit(gpa);
+        var it = self.standing_tiles.keyIterator();
+        while (it.next()) |held| {
+            const apart = held.x + held.size <= tile.x or tile.x + tile.size <= held.x or held.y + held.size <= tile.y or tile.y + tile.size <= held.y;
+            if (!apart) try stale.append(gpa, held.*);
+        }
+        for (stale.items) |held| _ = self.standing_tiles.remove(held);
+        try self.standing_tiles.put(gpa, tile, signature);
     }
 
     /// One more frame: targets no draw has used for a few are let go - a
@@ -1237,6 +1290,7 @@ pub const Renderer3D = struct {
                 self.atlas_size = 0;
                 if (self.shadow_cache) |*cache| cache.deinit(gpa);
                 self.shadow_cache = null;
+                self.dropStandingAtlas();
             }
         }
     }
@@ -1255,6 +1309,7 @@ pub const Renderer3D = struct {
         self.lamps_kept = 0;
         self.shadow_views = 0;
         self.shadow_views_drawn = 0;
+        self.shadow_copies = 0;
         self.shadow_casters = 0;
         self.shadow_draws = 0;
         self.gi_lightmapped = 0;
@@ -2806,6 +2861,7 @@ pub const Renderer3D = struct {
                 .item = item,
                 .bounds = bounds,
                 .still = still,
+                .stands = (still_placed != null or merged != null) and bent == null and !compiled.reads_time,
                 // A bent mesh's levels keep each bone's piece apart, but are
                 // measured as it was made: it casts the coarsest a texel of
                 // the view's own hides, no coarser - its shadow as the whole
@@ -3091,6 +3147,7 @@ pub const Renderer3D = struct {
             self.atlas = null;
             if (self.shadow_cache) |*cache| cache.deinit(gpa);
             self.shadow_cache = null;
+            self.dropStandingAtlas();
             self.atlas = try device.createTexture(.{ .width = size, .height = size, .format = format, .usage = .{ .sampled = true, .render_target = true }, .label = "shadow atlas" });
             self.atlas_size = size;
             self.shadow_cache = try .init(gpa, size);
@@ -3140,7 +3197,7 @@ pub const Renderer3D = struct {
                 if (!self.takes(shadow_view, caster.bounds)) continue;
                 const item = levelFor(caster, shadow_view) orelse continue;
                 relevelled = relevelled or item.index_buffer.toInt() != caster.item.index_buffer.toInt();
-                try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = item });
+                try self.shadow_items.append(gpa, .{ .view = @intCast(at), .item = item, .stands = caster.stands });
             }
             // A coarser level is another buffer and other indices, which
             // the order is by: the view's put in order again, the same way
@@ -3206,10 +3263,16 @@ pub const Renderer3D = struct {
     /// and its material - or a new number every time, where a surface's
     /// shader reads the time.
     fn signatureOf(self: *const Renderer3D, shadow_view: shadows3d.View, items: []const ShadowItem) u64 {
+        return self.signatureOfSome(shadow_view, items, false);
+    }
+
+    /// `signatureOf`, of every item or of those that stand alone.
+    fn signatureOfSome(self: *const Renderer3D, shadow_view: shadows3d.View, items: []const ShadowItem, standing_only: bool) u64 {
         var hash: std.hash.Wyhash = .init(0);
         hash.update(std.mem.asBytes(&shadow_view.render));
         hash.update(std.mem.asBytes(&shadow_view.tile));
         for (items) |shadowed| {
+            if (standing_only and !shadowed.stands) continue;
             const item = shadowed.item;
             if (item.compiled.reads_time) return self.shadow_cache.?.draw *% 0x9E37_79B9_7F4A_7C15 | 1;
             hash.update(std.mem.asBytes(&self.gathered.items[item.instance].model));
@@ -3252,20 +3315,40 @@ pub const Renderer3D = struct {
         const format = self.atlas_format.?;
         const cache = &self.shadow_cache.?;
 
-        // Which views changed: the items are sorted by view.
+        // Which views changed: the items are sorted by view. A view that did
+        // and has something that moves in it is its standing casters,
+        // copied in from the standing atlas - drawn there again only when
+        // they changed - and the movers drawn over them: depth is the
+        // nearest of what is drawn whichever comes first, so the tile is the
+        // one drawing them all gives, bit for bit.
         const all = self.shadow_items.items;
         try self.signatures.resize(gpa, views.len);
         try self.redraw.resize(gpa, views.len);
+        try self.copied.resize(gpa, views.len);
+        try self.restood.resize(gpa, views.len);
+        try self.standing_signatures.resize(gpa, views.len);
         var stale = false;
+        var any_copied = false;
         {
             var at: usize = 0;
             for (views, 0..) |shadow_view, index| {
                 const from = at;
                 while (at < all.len and all[at].view == index) at += 1;
-                self.signatures.items[index] = self.signatureOf(shadow_view, all[from..at]);
+                const items = all[from..at];
+                self.signatures.items[index] = self.signatureOf(shadow_view, items);
                 const entry = cache.entries.getPtr(shadow_view.key).?;
                 self.redraw.items[index] = self.atlas_fresh or entry.signature != self.signatures.items[index];
                 stale = stale or self.redraw.items[index];
+                var moves = false;
+                for (items) |shadowed| moves = moves or !shadowed.stands;
+                self.copied.items[index] = self.redraw.items[index] and moves;
+                any_copied = any_copied or self.copied.items[index];
+                self.restood.items[index] = false;
+                if (self.copied.items[index]) {
+                    self.standing_signatures.items[index] = self.signatureOfSome(shadow_view, items, true);
+                    const held = self.standing_tiles.get(shadow_view.tile) orelse 0;
+                    self.restood.items[index] = held != self.standing_signatures.items[index];
+                }
             }
         }
         if (!stale) return;
@@ -3280,72 +3363,136 @@ pub const Renderer3D = struct {
             try self.frame_offsets.append(gpa, try self.shadow_frames.place(gpa, device, std.mem.asBytes(&frame)));
         }
         try self.shadow_frames.upload(device);
+        const first_instance = self.items.items.len;
+
+        // The standing casters of the views that copy them and whose
+        // standing casters changed, into the standing atlas.
+        if (any_copied) {
+            var fresh_standing = false;
+            if (self.standing_atlas == null) {
+                self.standing_tiles.clearRetainingCapacity();
+                self.standing_atlas = try device.createTexture(.{ .width = self.atlas_size, .height = self.atlas_size, .format = format, .usage = .{ .sampled = true, .render_target = true }, .label = "shadow atlas, standing" });
+                fresh_standing = true;
+            }
+            if (self.depth_copy == null) self.depth_copy = try .init(gpa, device, format);
+            var any_restood = false;
+            for (views, 0..) |shadow_view, index| {
+                if (!self.copied.items[index]) continue;
+                if (fresh_standing) self.restood.items[index] = true;
+                any_restood = any_restood or self.restood.items[index];
+                if (self.restood.items[index]) try self.keepStanding(gpa, shadow_view.tile, self.standing_signatures.items[index]);
+            }
+            if (any_restood) {
+                const list = device.begin();
+                try list.beginPass(.{ .depth = .{ .texture = self.standing_atlas.?, .load = if (fresh_standing) .clear else .load, .clear_depth = 1 } });
+                for (views, 0..) |shadow_view, index| {
+                    if (!self.restood.items[index] or fresh_standing) continue;
+                    const tile = shadow_view.tile;
+                    try list.setViewport(.{ .x = @floatFromInt(tile.x), .y = @floatFromInt(tile.y), .width = @floatFromInt(tile.size), .height = @floatFromInt(tile.size) });
+                    try list.setScissor(.{ .x = @intCast(tile.x), .y = @intCast(tile.y), .width = tile.size, .height = tile.size });
+                    try self.tile_clear.?.draw(list);
+                }
+                var bind: Binder = .{ .list = list };
+                defer self.bindings_skipped += bind.skipped;
+                try self.castShadows(list, &bind, views, first_instance, .standing);
+                try list.endPass();
+                try device.submit();
+            }
+        }
 
         const list = device.begin();
         try list.beginPass(.{ .depth = .{ .texture = atlas, .load = if (self.atlas_fresh) .clear else .load, .clear_depth = 1 } });
-        const items = self.shadow_items.items;
-        const first_instance = self.items.items.len;
-        // Each view drawn again: its tile cleared, before what casts into it.
+        // Each view drawn again: its tile cleared, or its standing casters
+        // copied in, before what casts into it.
         for (views, 0..) |shadow_view, index| {
             if (!self.redraw.items[index]) continue;
             cache.entries.getPtr(shadow_view.key).?.signature = self.signatures.items[index];
             self.shadow_views_drawn += 1;
-            if (self.atlas_fresh) continue;
+            if (self.atlas_fresh and !self.copied.items[index]) continue;
             const tile = shadow_view.tile;
             try list.setViewport(.{ .x = @floatFromInt(tile.x), .y = @floatFromInt(tile.y), .width = @floatFromInt(tile.size), .height = @floatFromInt(tile.size) });
             try list.setScissor(.{ .x = @intCast(tile.x), .y = @intCast(tile.y), .width = tile.size, .height = tile.size });
-            try self.tile_clear.?.draw(list);
+            if (self.copied.items[index]) {
+                try self.depth_copy.?.draw(list, self.standing_atlas.?, self.reading);
+                self.shadow_copies += 1;
+            } else try self.tile_clear.?.draw(list);
         }
-        // After the tiles' clears, which bind their own.
+        // After the tiles' clears and copies, which bind their own.
         var bind: Binder = .{ .list = list };
         defer self.bindings_skipped += bind.skipped;
-        var start: usize = 0;
-        var current: ?u32 = null;
-        while (start < items.len) {
-            var end = start + 1;
-            while (end < items.len and ShadowItem.joins(items[start], items[end])) end += 1;
-            const shadowed = items[start];
-            // A view as it was is skipped whole.
-            if (!self.redraw.items[shadowed.view]) {
-                start = end;
-                continue;
-            }
-            if (current != shadowed.view) {
-                current = shadowed.view;
-                const tile = views[shadowed.view].tile;
-                try list.setViewport(.{ .x = @floatFromInt(tile.x), .y = @floatFromInt(tile.y), .width = @floatFromInt(tile.size), .height = @floatFromInt(tile.size) });
-                try list.setScissor(.{ .x = @intCast(tile.x), .y = @intCast(tile.y), .width = tile.size, .height = tile.size });
-            }
-            var first = shadowed.item;
-            // Both sides of every surface cast, whichever its material
-            // draws: a wall or a roof made of one side stops the light that
-            // comes at its back, as a solid one does.
-            // A shader whose caster the device refuses casts as the engine's.
-            const pipeline = first.compiled.casterPipelineOf(device, format, .disabled, first.solid) catch |err| blk: {
-                const plain = self.plainOf(first.compiled.shading);
-                if (first.compiled == plain) return err;
-                first.params = no_params;
-                break :blk try plain.casterPipelineOf(device, format, .disabled, false);
-            };
-            try bind.setPipeline(pipeline);
-            try bind.uniformRange(0, self.shadow_frames.buffer.?, self.frame_offsets.items[shadowed.view], @sizeOf(Frame));
-            if (first.solid) try self.bindNumbers(&bind, first) else try self.bindMaterial(&bind, first);
-            try bind.texture(shader3d.shadow_map_slot, self.no_shadow, self.comparing);
-            try bind.texture(shader3d.shadow_depth_slot, self.no_shadow, self.reading);
-            try self.bindShared(&bind);
-            try bind.vertexBuffer(0, first.gpu.vertices, 0);
-            try bind.vertexBuffer(1, self.instances, @intCast((first_instance + start) * @sizeOf(Instance)));
-            try self.bindSkin(&bind, first);
-            try bind.indexBuffer(first.index_buffer);
-            try list.drawIndexed(.{ .index_count = first.index_count, .first_index = first.first_index, .instance_count = @intCast(end - start) });
-            self.shadow_draws += 1;
-            start = end;
-        }
+        try self.castShadows(list, &bind, views, first_instance, .atlas);
         try list.endPass();
         try device.submit();
         if (self.moments_read) try self.moments.?.draw(gpa, device, atlas, self.atlas_size, views, self.redraw.items, &self.plan.block, device.caps().features.render_target_origin_bottom_left, screenFlip(device));
         self.atlas_fresh = false;
     }
+
+    /// Which atlas a pass of `castShadows` draws into.
+    const ShadowPass = enum { atlas, standing };
+
+    /// Whether `shadowed` is drawn by a pass into `into`: into the atlas,
+    /// each item of a view drawn again but a standing one its copy brings;
+    /// into the standing atlas, each standing item of a view whose standing
+    /// casters changed.
+    fn drawnInto(self: *const Renderer3D, shadowed: ShadowItem, into: ShadowPass) bool {
+        const view = shadowed.view;
+        return switch (into) {
+            .atlas => self.redraw.items[view] and !(self.copied.items[view] and shadowed.stands),
+            .standing => self.restood.items[view] and shadowed.stands,
+        };
+    }
+
+    /// What casts into the views a pass draws, depth alone, by each
+    /// surface's own shader's caster.
+    fn castShadows(self: *Renderer3D, list: *rhi.CommandList, bind: *Binder, views: []const shadows3d.View, first_instance: usize, into: ShadowPass) !void {
+        const device = self.device;
+        const format = self.atlas_format.?;
+        const items = self.shadow_items.items;
+        var start: usize = 0;
+    var current: ?u32 = null;
+    while (start < items.len) {
+        var end = start + 1;
+        while (end < items.len and ShadowItem.joins(items[start], items[end])) end += 1;
+        const shadowed = items[start];
+        // What this pass does not draw: a view as it was, whole; the
+        // standing atlas's movers; the atlas's standing casters where
+        // they are copied in.
+        if (!self.drawnInto(shadowed, into)) {
+            start = end;
+            continue;
+        }
+        if (current != shadowed.view) {
+            current = shadowed.view;
+            const tile = views[shadowed.view].tile;
+            try list.setViewport(.{ .x = @floatFromInt(tile.x), .y = @floatFromInt(tile.y), .width = @floatFromInt(tile.size), .height = @floatFromInt(tile.size) });
+            try list.setScissor(.{ .x = @intCast(tile.x), .y = @intCast(tile.y), .width = tile.size, .height = tile.size });
+        }
+        var first = shadowed.item;
+        // Both sides of every surface cast, whichever its material
+        // draws: a wall or a roof made of one side stops the light that
+        // comes at its back, as a solid one does.
+        // A shader whose caster the device refuses casts as the engine's.
+        const pipeline = first.compiled.casterPipelineOf(device, format, .disabled, first.solid) catch |err| blk: {
+            const plain = self.plainOf(first.compiled.shading);
+            if (first.compiled == plain) return err;
+            first.params = no_params;
+            break :blk try plain.casterPipelineOf(device, format, .disabled, false);
+        };
+        try bind.setPipeline(pipeline);
+        try bind.uniformRange(0, self.shadow_frames.buffer.?, self.frame_offsets.items[shadowed.view], @sizeOf(Frame));
+        if (first.solid) try self.bindNumbers(bind, first) else try self.bindMaterial(bind, first);
+        try bind.texture(shader3d.shadow_map_slot, self.no_shadow, self.comparing);
+        try bind.texture(shader3d.shadow_depth_slot, self.no_shadow, self.reading);
+        try self.bindShared(bind);
+        try bind.vertexBuffer(0, first.gpu.vertices, 0);
+        try bind.vertexBuffer(1, self.instances, @intCast((first_instance + start) * @sizeOf(Instance)));
+        try self.bindSkin(bind, first);
+        try bind.indexBuffer(first.index_buffer);
+        try list.drawIndexed(.{ .index_count = first.index_count, .first_index = first.first_index, .instance_count = @intCast(end - start) });
+        self.shadow_draws += 1;
+        start = end;
+    }
+}
 
     /// A picture a lamp or a decal of the draw shines onto surfaces, and
     /// the tile of the atlas it is in: both the keeper's own.
@@ -3699,6 +3846,75 @@ const TileClear = struct {
     /// The tile the viewport is on cleared.
     fn draw(self: *const TileClear, list: *rhi.CommandList) !void {
         try list.setPipeline(self.pipeline);
+        try list.setVertexBuffer(0, self.corners, 0);
+        try list.draw(.{ .vertex_count = 4 });
+    }
+};
+
+/// What copies a tile of the standing atlas into the same tile of the atlas:
+/// a quad over the tile whose every pixel gives the depth of the texel under
+/// it in the other, read as it is. The two are one size and one format, and
+/// a pixel's place is a texel's place in both, so the depth arrives bit for
+/// bit, with no coordinate worked out on the way.
+const DepthCopy = struct {
+    gpu: rhi.Shader,
+    pipeline: rhi.Pipeline,
+    corners: rhi.Buffer,
+
+    const source =
+        \\attribute vec2 corner : 0;
+        \\texture2d standing : 0;
+        \\vertex {
+        \\    position = vec4(corner * 2.0 - 1.0, 1.0, 1.0);
+        \\}
+        \\fragment {
+        \\    frag_depth = texel_fetch(standing, ivec2(frag_coord), 0).r;
+        \\}
+    ;
+
+    fn init(gpa: Allocator, device: *rhi.Device, depth_format: rhi.Format) !DepthCopy {
+        var said: std.Io.Writer.Allocating = .init(gpa);
+        defer said.deinit();
+        var module = shader.compileWith(gpa, source, &said.writer, .{ .depth_only = true }) catch |err| {
+            log.err("the shadow copy shader: {s}", .{said.written()});
+            return err;
+        };
+        defer module.deinit();
+        const gpu = try device.createShader(.{
+            .glsl = .{ .vertex = module.glsl.vertex, .fragment = module.glsl.fragment },
+            .glsl_es = .{ .vertex = module.glsl_es.vertex, .fragment = module.glsl_es.fragment },
+            .hlsl = .{ .vertex = module.hlsl.vertex, .fragment = module.hlsl.fragment },
+            .spirv = .{ .vertex = module.spirv.vertex, .fragment = module.spirv.fragment },
+            .label = "shadow copy",
+        });
+        errdefer device.destroyShader(gpu);
+        const pipeline = try device.createPipeline(.{
+            .shader = gpu,
+            .attributes = &.{.{ .location = 0, .format = .float2, .offset = 0 }},
+            .buffers = &.{.{ .stride = 8 }},
+            .topology = .triangle_strip,
+            .depth = .{ .test_enabled = true, .write = true, .compare = .always },
+            .color_format = null,
+            .depth_format = depth_format,
+            .textures = &.{"standing"},
+            .label = "shadow copy",
+        });
+        errdefer device.destroyPipeline(pipeline);
+        const corners = [8]f32{ 0, 0, 1, 0, 0, 1, 1, 1 };
+        const buffer = try device.createBuffer(.{ .kind = .vertex, .size = @sizeOf(@TypeOf(corners)), .data = std.mem.asBytes(&corners), .label = "shadow copy quad" });
+        return .{ .gpu = gpu, .pipeline = pipeline, .corners = buffer };
+    }
+
+    fn deinit(self: *DepthCopy, device: *rhi.Device) void {
+        device.destroyBuffer(self.corners);
+        device.destroyPipeline(self.pipeline);
+        device.destroyShader(self.gpu);
+    }
+
+    /// The tile the viewport is on, as it is in `standing`.
+    fn draw(self: *const DepthCopy, list: *rhi.CommandList, standing: rhi.Texture, reading: rhi.Sampler) !void {
+        try list.setPipeline(self.pipeline);
+        try list.setTexture(0, standing, reading);
         try list.setVertexBuffer(0, self.corners, 0);
         try list.draw(.{ .vertex_count = 4 });
     }
