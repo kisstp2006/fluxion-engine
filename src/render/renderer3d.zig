@@ -2630,12 +2630,15 @@ pub const Renderer3D = struct {
         if (self.occluder_order.items.len == 0) return;
         std.sort.heap(Occluder, self.occluder_order.items, {}, Occluder.larger);
         try self.occlusion.begin(gpa, view.matrix(.gl), view.position, view.forward());
+        // Placed here, drawn after in bands of rows on the program's threads.
+        self.occlusion.queueing = true;
         for (self.occluder_order.items[0..@min(self.occluder_order.items.len, max_occluders)]) |held| {
             const entry = &statics.entries.items[held.at];
             const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, entry.instance) orelse continue;
             self.occlusion.drawMesh(kept.mesh.vertices, kept.mesh.indices, entry.model);
             self.occluders_drawn += 1;
         }
+        self.occlusion.finish(app.io);
         self.occlusion_ready = self.occluders_drawn > 0;
     }
 

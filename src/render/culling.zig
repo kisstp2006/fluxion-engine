@@ -13,6 +13,7 @@
 //! camera. What moves is gathered as before, every frame.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -427,6 +428,16 @@ pub const Occlusion = struct {
     /// Where each vertex of the mesh being drawn is on the picture, worked
     /// out once for the mesh rather than once for each triangle it is in.
     screen: [most_vertices]?[3]f32 = undefined,
+    /// With `queueing` on, what `drawMesh` places is kept here, its
+    /// triangles on the picture, and drawn by `finish` in bands of rows
+    /// side by side. A texel ends as the nearest of what covers it whatever
+    /// order they come in, so the picture is the one drawing them as they
+    /// come gives, bit for bit.
+    queueing: bool = false,
+    queued: std.ArrayList([3][3]f32) = .empty,
+    gpa: ?Allocator = null,
+    /// Each band's rows of plane depths, one band to a thread.
+    band_rows: [most_bands][2][row_len]f32 = undefined,
 
     pub const side_width = 128;
     pub const side_height = 72;
@@ -441,8 +452,13 @@ pub const Occlusion = struct {
     /// The most vertices a mesh has to have them placed once each; one with
     /// more places them triangle by triangle.
     pub const most_vertices = 4096;
+    /// The most bands of rows `finish` draws at once, and the fewest
+    /// triangles worth sharing out.
+    const most_bands = 8;
+    const fewest_to_share = 256;
 
     pub fn deinit(self: *Occlusion, gpa: Allocator) void {
+        self.queued.deinit(gpa);
         gpa.free(self.depth);
         self.* = undefined;
     }
@@ -457,6 +473,8 @@ pub const Occlusion = struct {
             self.height = side_height;
         }
         @memset(self.depth, std.math.inf(f32));
+        self.queued.clearRetainingCapacity();
+        self.gpa = gpa;
         self.view_projection = view_projection;
         self.eye = eye;
         self.forward = forward;
@@ -490,7 +508,7 @@ pub const Occlusion = struct {
                 const a = self.screen[indices[at]] orelse continue;
                 const b = self.screen[indices[at + 1]] orelse continue;
                 const c = self.screen[indices[at + 2]] orelse continue;
-                self.drawTriangle(.{ a, b, c });
+                self.take(.{ a, b, c });
             }
             self.drawn += 1;
             return;
@@ -507,9 +525,54 @@ pub const Occlusion = struct {
                     break;
                 };
             }
-            if (ok) self.drawTriangle(points);
+            if (ok) self.take(points);
         }
         self.drawn += 1;
+    }
+
+    /// A triangle on the picture: kept for `finish` while queueing, drawn
+    /// now otherwise - or where there is no room to keep it, which draws
+    /// the same picture.
+    fn take(self: *Occlusion, t: [3][3]f32) void {
+        if (self.queueing) if (self.gpa) |gpa| {
+            if (self.queued.append(gpa, t)) return else |_| {}
+        };
+        self.drawTriangle(t);
+    }
+
+    /// Draw what was queued since `begin`: the picture's rows in bands, one
+    /// to each of `io`'s threads, each band every triangle's part of it.
+    /// On one thread without `io`, or for a few triangles.
+    pub fn finish(self: *Occlusion, io: ?std.Io) void {
+        defer self.queued.clearRetainingCapacity();
+        const triangles = self.queued.items;
+        if (triangles.len == 0) return;
+        const bands: usize = if (builtin.single_threaded or io == null or triangles.len < fewest_to_share) 1 else @min(cpuCount(), most_bands, self.height);
+        if (bands <= 1) {
+            for (triangles) |t| self.drawTriangle(t);
+            return;
+        }
+        const on = io.?;
+        var group: std.Io.Group = .init;
+        for (0..bands) |band| {
+            const from = self.height * band / bands;
+            const to = self.height * (band + 1) / bands;
+            group.async(on, drawBand, .{ self, triangles, @as(usize, from), @as(usize, to), &self.band_rows[band] });
+        }
+        // Every band is drawn when this returns, cancelled or not.
+        group.await(on) catch {};
+    }
+
+    fn drawBand(self: *Occlusion, triangles: []const [3][3]f32, from: usize, to: usize, rows: *[2][row_len]f32) void {
+        for (triangles) |t| self.drawTriangleRows(t, from, to, rows);
+    }
+
+    fn cpuCount() usize {
+        const held = struct {
+            var count: usize = 0;
+        };
+        if (held.count == 0) held.count = std.Thread.getCpuCount() catch 1;
+        return held.count;
     }
 
     /// One triangle on the picture, where it shows its front - wound round
@@ -520,20 +583,26 @@ pub const Occlusion = struct {
     /// mesh's own seams leave no gaps; `hides` tests a texel more round
     /// each box for what a triangle's edge covers of a texel but not whole.
     fn drawTriangle(self: *Occlusion, t: [3][3]f32) void {
+        self.drawTriangleRows(t, 0, self.height, &self.rows);
+    }
+
+    /// `drawTriangle`, onto the picture's rows `from` up to `to` alone, its
+    /// rows of plane depths worked in `rows`: what one band of `finish` is.
+    fn drawTriangleRows(self: *Occlusion, t: [3][3]f32, from: usize, to: usize, rows: *[2][row_len]f32) void {
         const area = (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]);
         if (area > -1e-6) return;
         const w: f32 = @floatFromInt(self.width);
         const h: f32 = @floatFromInt(self.height);
         const x0: usize = @intFromFloat(@max(@floor(@min(t[0][0], t[1][0], t[2][0])), 0));
         const x1: usize = @intFromFloat(@max(@min(@ceil(@max(t[0][0], t[1][0], t[2][0])), w), 0));
-        const y0: usize = @intFromFloat(@max(@floor(@min(t[0][1], t[1][1], t[2][1])), 0));
-        const y1: usize = @intFromFloat(@max(@min(@ceil(@max(t[0][1], t[1][1], t[2][1])), h), 0));
+        const y0: usize = @max(@as(usize, @intFromFloat(@max(@floor(@min(t[0][1], t[1][1], t[2][1])), 0))), from);
+        const y1: usize = @min(@as(usize, @intFromFloat(@max(@min(@ceil(@max(t[0][1], t[1][1], t[2][1])), h), 0))), to);
         if (x0 >= x1 or y0 >= y1) return;
         const inverse = 1 / -area;
         // The plane's depth at each corner of a row of texels: the row's
         // top and its bottom.
-        var above: *[row_len]f32 = &self.rows[0];
-        var below: *[row_len]f32 = &self.rows[1];
+        var above: *[row_len]f32 = &rows[0];
+        var below: *[row_len]f32 = &rows[1];
         planeRow(t, inverse, y0, x0, x1, above);
         // Eight texels at a time, each worked out exactly as one alone is -
         // the same products and sums in the same order - so the picture is
@@ -787,6 +856,32 @@ test "eight texels at a time draw the picture one at a time does, bit for bit" {
     var covered: usize = 0;
     for (one.depth) |d| covered += @intFromBool(d != std.math.inf(f32));
     try testing.expect(covered > one.depth.len / 2);
+}
+
+test "triangles queued and drawn in bands on the program's threads draw the picture drawing them one by one does" {
+    var banded: Occlusion = .{};
+    defer banded.deinit(testing.allocator);
+    var one: Occlusion = .{};
+    defer one.deinit(testing.allocator);
+    try banded.begin(testing.allocator, .identity, .zero, .init(0, 0, -1));
+    try one.begin(testing.allocator, .identity, .zero, .init(0, 0, -1));
+    banded.queueing = true;
+    var random = std.Random.DefaultPrng.init(0xba4d);
+    const r = random.random();
+    for (0..3000) |n| {
+        const reach: f32 = if (n % 9 == 0) 160 else if (n % 3 == 0) 30 else 6;
+        const cx = r.float(f32) * 150 - 10;
+        const cy = r.float(f32) * 90 - 9;
+        var t: [3][3]f32 = undefined;
+        for (&t) |*c| c.* = .{ cx + (r.float(f32) - 0.5) * reach, cy + (r.float(f32) - 0.5) * reach * 0.6, 1 + r.float(f32) * 40 };
+        banded.take(t);
+        one.drawTriangle(t);
+    }
+    // Nothing drawn till it is finished.
+    for (banded.depth) |d| try testing.expect(d == std.math.inf(f32));
+    banded.finish(testing.io);
+    try testing.expect(std.mem.eql(u8, std.mem.sliceAsBytes(banded.depth), std.mem.sliceAsBytes(one.depth)));
+    try testing.expectEqual(@as(usize, 0), banded.queued.items.len);
 }
 
 test "a mesh's vertices placed once draw what they draw placed for each triangle" {
