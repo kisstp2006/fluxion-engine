@@ -50,8 +50,8 @@
         // Without this the same shader would be in this repository twice, in
         // two languages, drifting apart.
         .fluxion_shader = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-shader#b9cb42fd5e9809b58031de7fe9060f4955dcd36d",
-            .hash = "fluxion_shader-0.2.1-FqFMEm0fCQDHXvU4Y2XxyA1phZbeUiy4bM3taadX2nlo",
+            .url = "git+https://github.com/kisstp2006/fluxion-shader#0621e1bbc1f29b9ff86d84ad51a8cb9fe883e42d",
+            .hash = "fluxion_shader-0.2.1-FqFMEm0fCQC4v4NzBzyQ9tcZOI8KxAA34ZKV9oAzlcGi",
         },
 
         // Projections and matrices, and the one type that knows OpenGL's
@@ -117,16 +117,16 @@
         // an editor's inspector reads and writes, and what a console calls by
         // name. Its fluxion-json is the one above, so its JSON is the scenes'.
         .fluxion_reflect = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-reflect#32b8bdf16be89deb49ade57e92aa1046f6ef9905",
-            .hash = "fluxion_reflect-0.2.2-Aw2l__AfBgCQSWNX7i69-hDX6nUENzGpJ81ejdiM1hRr",
+            .url = "git+https://github.com/kisstp2006/fluxion-reflect#8e3e8c51cded0ba49d322703fe7f4f08c5270e6d",
+            .hash = "fluxion_reflect-0.2.2-Aw2l__AfBgBts_lfv0j3-HICI0RdLsgOM9ROWU78Xrho",
         },
         // Flux, the scripting language: one VM on the App for a game that
         // calls `useScripts`, and a `Script` component per entity. Its own
         // fluxion-reflect and fluxion-json are pinned where these are, so a
         // `reflect.Value` is one type across the two.
         .fluxion_script = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-script#e004a9be9e738fae2389b555bf4c2c11d63c0557",
-            .hash = "fluxion_script-0.2.1-rt2DKivoFQDZhLmYZXuSSrZ_lapGYXeluN84dW62WLhc",
+            .url = "git+https://github.com/kisstp2006/fluxion-script#5c686fd6662006c2710320419d62da0092d1a4a8",
+            .hash = "fluxion_script-0.2.1-rt2DKivoFQDOJ66IdndAmih2QayiV6vRaoO7jnilS8pU",
         },
         // Web requests: a script's `web` global, each request on a thread of
         // its own and its answer handed over once a frame.
@@ -161,8 +161,8 @@
         // Packs: a shipped game's files in one, sealed and signed if it
         // asks, which `res://` is read out of.
         .fluxion_vfs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-vfs#0377f97fa0973eb5ffd3c48cdc3844085d2e165e",
-            .hash = "fluxion_vfs-0.2.0-L2GtlSC-AwDUV3qS8M1YOztaDDzVdHkuKfWZDk1XdQqc",
+            .url = "git+https://github.com/kisstp2006/fluxion-vfs#496c480961375f44f4e98be28e5124b3063776d5",
+            .hash = "fluxion_vfs-0.2.0-L2GtlSC-AwCnD3C8mzUw1IVmJqQs36T7Y1n_xrh4Q_ZQ",
         },
         // Scripts drawn as graphs, made Flux as they are read and run on its
         // VM: a language of `script/languages.zig`. Built over this
