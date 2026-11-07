@@ -50,8 +50,8 @@
         // Without this the same shader would be in this repository twice, in
         // two languages, drifting apart.
         .fluxion_shader = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-shader#bebd2bcd83eaf46f1d71e36cd141ae134b8a7b18",
-            .hash = "fluxion_shader-0.2.1-FqFMEqFmCAC19fS9QDmi32Ltvf5cdJxq_l4gHg2einHi",
+            .url = "git+https://github.com/kisstp2006/fluxion-shader#b9cb42fd5e9809b58031de7fe9060f4955dcd36d",
+            .hash = "fluxion_shader-0.2.1-FqFMEm0fCQDHXvU4Y2XxyA1phZbeUiy4bM3taadX2nlo",
         },
 
         // Projections and matrices, and the one type that knows OpenGL's
