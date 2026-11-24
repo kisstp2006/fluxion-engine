@@ -194,6 +194,8 @@ const named = [_]Named{
     .{ .call = "loadProgress", .param = "path", .what = .{ .file = &.{} } },
     .{ .call = "loadStatus", .param = "path", .what = .{ .file = &.{} } },
     .{ .call = "finishLoad", .param = "path", .what = .{ .file = &.{} } },
+    .{ .call = "finishLoadStep", .param = "path", .what = .{ .file = &.{} } },
+    .{ .call = "loadWhat", .param = "path", .what = .{ .file = &.{} } },
     .{ .call = "loadSpriteFrames", .param = "path", .what = .{ .file = &.{.frames} } },
     .{ .call = "saveSpriteFrames", .param = "path", .what = .{ .file = &.{.frames} } },
     .{ .call = "readData", .param = "path", .what = .{ .file = &.{.data} } },

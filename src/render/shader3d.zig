@@ -2449,6 +2449,70 @@ fn compileAs(gpa: Allocator, device: *rhi.Device, text: []const u8, label: []con
     return .{ .module = module, .gpu = gpu, .params = params, .writes_normal_map = built.writes_normal_map };
 }
 
+/// What `precompileVariant` did: how many of a variant's stages it compiled
+/// now and how many the cache had.
+pub const Precompiled = struct {
+    compiled: u8 = 0,
+    cached: u8 = 0,
+};
+
+/// One variant of a shader, its HLSL made and compiled into the shader
+/// cache without a device - on any thread, with `gpa` one any thread may
+/// use - so that the device finds both stages there when this variant is
+/// first drawn and compiles nothing. The same source `compileAs` makes, so
+/// the same cache key. `error.ShaderFailed` for one that does not compile:
+/// what compiling it for a draw would say is said then.
+pub fn precompileVariant(gpa: Allocator, compiler: rhi.HlslPrecompiler, text: []const u8, variant: Variant, skinned: bool, which: Shading) (error{ShaderFailed} || Allocator.Error)!Precompiled {
+    const built = try wholeOf(gpa, text, variant, skinned, which);
+    defer gpa.free(built.source);
+    if (built.trespass != null) return error.ShaderFailed;
+    var said: std.Io.Writer.Allocating = .init(gpa);
+    defer said.deinit();
+    var module = shader.compileWith(gpa, built.source, &said.writer, .{ .depth_only = variant == .caster or variant == .solid }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.CompileFailed => return error.ShaderFailed,
+    };
+    defer module.deinit();
+    var done: Precompiled = .{};
+    const stages = [_]struct { []const u8, rhi.HlslStage }{
+        .{ module.hlsl.vertex, .vertex },
+        .{ module.hlsl.fragment, .fragment },
+    };
+    for (stages) |stage| {
+        const outcome = compiler.precompile(gpa, stage[0], stage[1], &said.writer) catch return error.ShaderFailed;
+        switch (outcome) {
+            .cached => done.cached += 1,
+            .compiled => done.compiled += 1,
+        }
+    }
+    return done;
+}
+
+/// The variants a shader of this text is drawn as, in the order a frame
+/// first asks for them: what a warm-up compiles. The solid caster is the
+/// engine's own shader's alone.
+pub fn variantsOf(text: []const u8, with_outline: bool, with_debug: bool, out: *[7]Variant) []const Variant {
+    var count: usize = 0;
+    const always = [_]Variant{ .lit, .caster, .geometry, .motion };
+    for (always) |variant| {
+        out[count] = variant;
+        count += 1;
+    }
+    if (std.mem.eql(u8, text, plain)) {
+        out[count] = .solid;
+        count += 1;
+    }
+    if (with_outline) {
+        out[count] = .outline;
+        count += 1;
+    }
+    if (with_debug) {
+        out[count] = .debug;
+        count += 1;
+    }
+    return out[0..count];
+}
+
 /// The blocks are where the engine writes them.
 fn checkLayout(module: *const shader.Module) void {
     const frame = module.block("Frame").?;

@@ -94,6 +94,7 @@ pub fn open(app: *App, gpa: Allocator, options: Options, resolved: Resolved, bac
         .gl = if (wants_gl and app.window != null) app.window.?.hooks() else null,
         .debug = options.gpu_debug,
         .shader_cache = if (app.shader_cache) |*folder| folder.cache() else null,
+        .hlsl_optimization = app.hlslOptimization(),
     });
     errdefer app.device.deinit();
 

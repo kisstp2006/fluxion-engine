@@ -21,8 +21,8 @@
         // the 3D one, the 2D one, the interface -
         // goes through this and through nothing else.
         .fluxion_rhi = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-rhi#0ada776cdd9ade3addda039ec9158fa465dc483a",
-            .hash = "fluxion_rhi-0.2.3--pvwD4cgEwBQQIiOCHc4bqQpyoRoeoXGd_yqncaeGUUR",
+            .url = "git+https://github.com/kisstp2006/fluxion-rhi#1753e28c46cee659a3a502a1601affe9a5ae1d6c",
+            .hash = "fluxion_rhi-0.2.3--pvwD_dREwDnaM_TcIk1ADZTHuJDGlrCE5tYmTALuKhv",
         },
 
         // Windows, input and the event loop. A library may not depend on

@@ -95,6 +95,18 @@ test "the engine's flags are read by name, and a game's own sit beside them" {
     try testing.expectEqual(@as(u32, 640), mine.app.width.?);
 }
 
+test "a run that loads by itself can end by itself: after seconds, or once a scene has played" {
+    const flags = try parseFlags(Flags, &.{ "game", "--seconds", "60", "--exit-after-scene", "res://levels/one.json", "--exit-after-frames", "5" });
+    try testing.expectEqual(@as(u32, 60), flags.seconds.?);
+    const options = flags.apply(.{});
+    try testing.expectEqual(@as(u32, 60), options.seconds.?);
+    try testing.expectEqualStrings("res://levels/one.json", options.exit_in_scene.?);
+    try testing.expectEqual(@as(u32, 5), options.exit_scene_frames);
+    // Without the frames, a scene plays sixty.
+    const plain = (try parseFlags(Flags, &.{ "game", "--exit-after-scene", "res://a.json" })).apply(.{});
+    try testing.expectEqual(@as(u32, 60), plain.exit_scene_frames);
+}
+
 test "a flag that is wrong stops the program rather than being passed over" {
     try testing.expectError(error.UnknownFlag, parseFlags(Flags, &.{ "game", "--frame", "10" }));
     try testing.expectError(error.MissingValue, parseFlags(Flags, &.{ "game", "--frames" }));

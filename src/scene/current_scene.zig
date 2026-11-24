@@ -81,5 +81,23 @@ pub fn open(app: *App, scene_handle: SceneHandle) !void {
 pub fn openAsked(app: *App) !void {
     const next = app.current_scene.next orelse return;
     app.current_scene.next = null;
-    open(app, next) catch |err| log.err("the scene {s} did not open: {t}", .{ app.sceneSource(next) orelse "?", err });
+    open(app, next) catch |err| {
+        log.err("the scene {s} did not open: {t}", .{ app.sceneSource(next) orelse "?", err });
+        app.warm_on_change = null;
+        return;
+    };
+    // The world drawn once, where no one sees it, before the first frame of
+    // it that is shown: see `App.changeSceneWarm`.
+    if (app.warm_on_change) |options| {
+        app.warm_on_change = null;
+        const began = if (app.io) |io| std.Io.Timestamp.now(io, .awake) else null;
+        var took: [6]u32 = @splat(0);
+        var timed = options;
+        timed.took_ms = &took;
+        const drawn = @import("../render/layers.zig").warmUp(app, timed) catch |err| blk: {
+            log.warn("the scene {s} was not drawn ahead: {t}", .{ app.sceneSource(next) orelse "?", err });
+            break :blk 0;
+        };
+        if (app.io) |io| log.info("the scene {s} drawn ahead in {d} directions: {d} ms (each: {any} ms)", .{ app.sceneSource(next) orelse "?", drawn, @divTrunc(began.?.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds, 1_000_000), took[0..drawn] });
+    }
 }

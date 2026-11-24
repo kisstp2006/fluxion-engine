@@ -408,6 +408,14 @@ pub const Prepared = struct {
     /// done. A background parse borrows Load.bytes instead and leaves this
     /// empty: there is exactly one owner in either path.
     bytes: []u8 = &.{},
+    /// Where `takeStep` is in making the model the app's, when it is made a
+    /// piece at a time: the stage, the next item of it, and what the pictures
+    /// and materials made so far are - kept in the app's allocator.
+    take_stage: u8 = 0,
+    take_at: usize = 0,
+    take_gpa: ?Allocator = null,
+    take_pictures: []TextureHandle = &.{},
+    take_materials: []MaterialHandle = &.{},
 
     /// Room for `chains` and `chain_keys`, each empty.
     pub fn holdChains(self: *Prepared) Allocator.Error!void {
@@ -440,6 +448,10 @@ pub const Prepared = struct {
     }
 
     pub fn deinit(self: *Prepared) void {
+        if (self.take_gpa) |held| {
+            held.free(self.take_pictures);
+            held.free(self.take_materials);
+        }
         const gpa = self.model.gpa;
         for (self.chains) |*held| if (held.*) |*chain| chain.deinit(gpa);
         gpa.free(self.chains);
@@ -570,14 +582,43 @@ fn prepareAt(app: *App, source: []const u8) !Prepared {
     };
 }
 
+/// How long `takeStep` may go on in one call: a loading screen's few
+/// milliseconds of a frame.
+pub const Budget = struct {
+    io: std.Io,
+    began: std.Io.Timestamp,
+    ns: i96,
+
+    /// A budget of `milliseconds`, starting now.
+    pub fn start(io: std.Io, milliseconds: f32) Budget {
+        const ns: i96 = @intFromFloat(@max(milliseconds, 0.0) * 1_000_000.0);
+        return .{ .io = io, .began = std.Io.Timestamp.now(io, .awake), .ns = ns };
+    }
+
+    pub fn spent(self: Budget) bool {
+        return self.began.durationTo(std.Io.Timestamp.now(self.io, .awake)).nanoseconds >= self.ns;
+    }
+};
+
+/// Make what a prepared model holds the app's, all at once: see `takeStep`.
+pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
+    return (try takeStep(app, source, prepared, null)).?;
+}
+
 /// Make what a prepared model holds the app's - its pictures textures, its
 /// materials and meshes kept under their names - and keep the scene of its
 /// nodes under `source`: what `instantiate` takes.
-pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
+/// A piece of it at a time: the pictures, the materials and the meshes each
+/// one after another, stopping between two when `budget` is spent - after at
+/// least one, so it always goes on. Null while there is more to take, the
+/// scene's handle once all is. Call it again, as long as it answers null.
+pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Budget) !?SceneHandle {
     if (!has_3d) return error.No3DWorld;
     const gpa = app.gpa;
     const model = &prepared.model;
-    for (model.notes.items) |note| log.warn("{s}: {s}", .{ source, note });
+    var done_any = false;
+    if (prepared.take_stage == 0) {
+        for (model.notes.items) |note| log.warn("{s}: {s}", .{ source, note });
     // Levels made, where the model's file of them had none - or held them
     // as another version made them: kept in it again, read on this thread
     // or a loading one, so that the next read, the editor's or a game's,
@@ -585,6 +626,14 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
     if (model.lods_made.load(.monotonic) and app.project.pack == null) keepLodFile(gpa, app.project.files(), source, model) catch |err| {
         log.warn("{s}: its levels of detail were made but not kept: {t}", .{ source, err });
     };
+        prepared.take_gpa = gpa;
+        prepared.take_pictures = try gpa.alloc(TextureHandle, model.images.len);
+        @memset(prepared.take_pictures, .none);
+        prepared.take_materials = try gpa.alloc(MaterialHandle, model.materials.len);
+        @memset(prepared.take_materials, .none);
+        prepared.take_stage = 1;
+        prepared.take_at = 0;
+    }
 
     // The pictures, filtered as the first texture that uses each says.
     const nearest = try gpa.alloc(bool, model.images.len);
@@ -600,9 +649,14 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         };
         if (material.normal) |ref| normal[ref.image] = true;
     }
-    const pictures = try gpa.alloc(TextureHandle, model.images.len);
-    defer gpa.free(pictures);
-    for (model.images, pictures, 0..) |*picture, *out, at| {
+    const pictures = prepared.take_pictures;
+    if (prepared.take_stage == 1) {
+    while (prepared.take_at < model.images.len) : (prepared.take_at += 1) {
+        if (done_any) if (budget) |held| if (held.spent()) return null;
+        done_any = true;
+        const at = prepared.take_at;
+        const picture = &model.images[at];
+        const out = &pictures[at];
         out.* = .none;
         // Drawn from a picture file in its place where the import says so:
         // its own is not made at all.
@@ -671,11 +725,19 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         picture.pixels = &.{};
         picture.decoded = false;
     }
+    prepared.take_stage = 2;
+    prepared.take_at = 0;
+    }
 
-    const materials = try gpa.alloc(MaterialHandle, model.materials.len);
-    defer gpa.free(materials);
+    const materials = prepared.take_materials;
     const made_shading = prepared.settings.shading.of(app.defaultShading());
-    for (model.materials, materials, 0..) |material, *out, at| {
+    if (prepared.take_stage == 2) {
+    while (prepared.take_at < model.materials.len) : (prepared.take_at += 1) {
+        if (done_any) if (budget) |held| if (held.spent()) return null;
+        done_any = true;
+        const at = prepared.take_at;
+        const material = model.materials[at];
+        const out = &materials[at];
         var look = shading_kinds.adopted(material.look, made_shading, source, material.name);
         material.layPictures(&look, pictures);
         var name: [512]u8 = undefined;
@@ -688,11 +750,19 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
             };
         }
     }
+    prepared.take_stage = 3;
+    prepared.take_at = 0;
+    }
 
     // Made on a loading thread, the meshes' memory is that thread's
     // allocator's: copied into the app's, which lets them go.
     const same = model.gpa.ptr == gpa.ptr and model.gpa.vtable == gpa.vtable;
-    for (model.meshes, 0..) |*held, at| {
+    if (prepared.take_stage == 3) {
+    while (prepared.take_at < model.meshes.len) : (prepared.take_at += 1) {
+        if (done_any) if (budget) |stop| if (stop.spent()) return null;
+        done_any = true;
+        const at = prepared.take_at;
+        const held = &model.meshes[at];
         if (!held.built) try gltf.buildMesh(model, at);
         const vertices, const indices, const surfaces, const skin, const levels = if (same) held.take() else .{
             try gpa.dupe(mesh.Vertex, held.vertices),
@@ -729,6 +799,9 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
         var name: [512]u8 = undefined;
         _ = try app.meshes.add(gpa, &app.device, try std.mem.print(&name, "{s}#mesh/{d}", .{ source, at }), made);
     }
+    prepared.take_stage = 4;
+    prepared.take_at = 0;
+    }
 
     // Each skin a skeleton of its bones, in its order.
     const parents = try parentsOf(gpa, model);
@@ -752,7 +825,8 @@ pub fn take(app: *App, source: []const u8, prepared: *Prepared) !SceneHandle {
 
     const text = try sceneText(gpa, source, prepared);
     defer gpa.free(text);
-    return app.scenes.add(gpa, source, text);
+    const handle = try app.scenes.add(gpa, source, text);
+    return handle;
 }
 
 /// A material file read for a model: its errors named rather than worked

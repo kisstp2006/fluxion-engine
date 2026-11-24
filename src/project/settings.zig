@@ -309,9 +309,26 @@ pub const Rendering = struct {
     occlusion_culling: bool = true,
     small_object_pixels: f32 = 0,
     merge_static_meshes: bool = false,
+    /// Compile the shaders ahead, on every core, as the game starts - when the
+    /// cache has not got them, or every time - rather than as each is first
+    /// drawn: see `render/shader_warm.zig`. A game shows how it goes with
+    /// `shaderWarmProgress` and `shaderWarmWhat`.
+    shader_warm_up: ShaderWarmUp = .off,
+    /// How Direct3D compiles the shaders: fully optimised, or quickly with
+    /// the optimiser skipped - see `rhi.HlslOptimization`.
+    shader_optimization: @import("fluxion_rhi").HlslOptimization = .full,
+    /// Draw a new scene once where no one sees it as it opens, before its
+    /// first frame is shown, so that its pipelines are made then: see
+    /// `App.changeSceneWarm`.
+    draw_ahead_on_scene_change: bool = false,
+    /// How many directions a scene is drawn in ahead: ahead, right, behind,
+    /// left, up and down, the first so many.
+    draw_ahead_views: u8 = 6,
     /// What a phone and a page in a browser draw the 3D world with, in place
     /// of the settings above of the same names: their GPUs do less.
     mobile: Mobile = .{},
+
+    pub const ShaderWarmUp = enum { off, when_cold, always };
 
     /// The 3D world's settings on Android and in a browser, where `enabled`.
     pub const Mobile = struct {
@@ -542,6 +559,10 @@ pub const Rendering = struct {
         .occlusion_culling = .{ attr.Doc{ .text = "Leave out what is hidden behind the near walls, floors and boxes: they are drawn small on the CPU first, and what is behind them is not drawn - its shadow still is." } },
         .small_object_pixels = .{ attr.Range{ .min = 0, .max = 32 }, attr.Unit{ .text = "px" }, attr.Doc{ .text = "Leave out a mesh fewer pixels across than this on the picture, and its shadow; nought draws everything however small." } },
         .merge_static_meshes = .{ attr.Advanced{}, attr.Doc{ .text = "Merge the meshes that stand still into one draw for each material a few metres round: fewer draws for a level of many small things, each a mesh of its own, though each is then left out only with the rest." } },
+        .shader_warm_up = .{ attr.Label{ .text = "Shader warm-up" }, attr.Doc{ .text = "Compile the shaders on every core as the game starts, before they are drawn - when cold: only when the shader cache has not got them, as on a player's first start; always: every start. Off compiles each as it is first drawn, which on a first start can freeze the game for minutes. Scripts show how it goes with app.shaderWarmProgress() and app.shaderWarmWhat()." } },
+        .draw_ahead_views = .{ attr.Label{ .text = "Draw ahead directions" }, attr.Range{ .min = 1, .max = 6 }, attr.Doc{ .text = "How many directions a scene is drawn in ahead, from its camera: ahead, right, behind, left, up and down, the first so many. Fewer is quicker; more makes the pipelines of more of what is around." } },
+        .shader_optimization = .{ attr.Label{ .text = "Shader optimization" }, attr.Doc{ .text = "Direct3D: full runs the HLSL compiler's optimiser - the smallest shaders, and for a large one minutes of compiling. Fast compile skips it: twenty times quicker to compile, and a bake or a first start with it a matter of seconds; the graphics driver optimises each shader again as it makes its pipeline, so what a frame costs differs little - measure your game with both. The two are kept apart in the shader cache." } },
+        .draw_ahead_on_scene_change = .{ attr.Label{ .text = "Draw ahead on scene change" }, attr.Doc{ .text = "Draw each new scene once, where no one sees it, in six directions from its camera, before its first frame is shown: the GPU's pipelines for what is around are made behind the last frame of the old scene, not in the first frames of the new one." } },
         .mobile = .{attr.Doc{ .text = "What a phone and a page in a browser draw the 3D world with, in place of the settings above." }},
     };
 };

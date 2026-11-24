@@ -171,6 +171,67 @@ pub fn drawWorld3D(app: *App, into: rhi.Texture, view: View3D, lighting: Lightin
     try draw3D(app, .{ .texture = into }, @intFromFloat(@max(view.width, 1)), @intFromFloat(@max(view.height, 1)), seen, app.clear_color, lighting);
 }
 
+/// How `warmUp` draws.
+pub const WarmUp = struct {
+    /// How many directions the world is drawn in, from where the current
+    /// camera stands: ahead, right, behind, left, up and down - the first so
+    /// many. Everything a camera turning about on the spot sees is made.
+    views: u8 = 6,
+    /// The width of what it draws into; nought is the window's.
+    width: u32 = 0,
+    /// Its height; nought is the window's.
+    height: u32 = 0,
+    /// Where it puts how long each direction took, in milliseconds - the
+    /// first makes the pipelines, the rest mostly draw - if anywhere.
+    took_ms: ?*[6]u32 = null,
+};
+
+/// Draw the 3D world, as it is now, into a target nobody sees, in a few
+/// directions from the current camera: every pipeline the surfaces in sight
+/// need is made then, rather than by the first frames a player sees. What a
+/// game does behind a loading screen, or as it changes scene. How many
+/// directions were drawn; none where there is no 3D world or no camera.
+pub fn warmUp(app: *App, options: WarmUp) !u32 {
+    if (!has_3d) return 0;
+    if (!app.world_on_screen or !app.worlds().has3D()) return 0;
+    const width = if (options.width > 0) options.width else @max(app.width, 1);
+    const height = if (options.height > 0) options.height else @max(app.height, 1);
+    const camera = view3d.currentCamera(app) orelse return 0;
+    const first = view3d.viewOf(app, camera, @floatFromInt(width), @floatFromInt(height)) orelse return 0;
+    const hidden = try app.device.createTexture(.{
+        .width = width,
+        .height = height,
+        .usage = .{ .sampled = true, .render_target = true },
+        .clear_color = app.clear_color.array(),
+        .label = "warm-up",
+    });
+    defer app.device.destroyTexture(hidden);
+    const math = @import("fluxion_math");
+    const right = math.Vec3.init(1, 0, 0);
+    const up = math.Vec3.init(0, 1, 0);
+    const quarter = std.math.pi / 2.0;
+    const turns = [6]math.Quat{
+        .identity,
+        math.Quat.fromAxisAngle(up, -quarter),
+        math.Quat.fromAxisAngle(up, std.math.pi),
+        math.Quat.fromAxisAngle(up, quarter),
+        math.Quat.fromAxisAngle(right, quarter),
+        math.Quat.fromAxisAngle(right, -quarter),
+    };
+    var drawn: u32 = 0;
+    for (turns[0..@min(options.views, turns.len)], 0..) |turn, at| {
+        const began = if (app.io) |io| std.Io.Timestamp.now(io, .awake) else null;
+        var seen = first;
+        seen.rotation = first.rotation.mul(turn).norm();
+        try drawWorld3D(app, hidden, seen, .{ .antialias = true });
+        drawn += 1;
+        if (options.took_ms) |into| if (app.io) |io| {
+            into[at] = @intCast(@divTrunc(began.?.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds, 1_000_000));
+        };
+    }
+    return drawn;
+}
+
 /// The 3D world into a target `width` by `height`, and `debug_3d` over it,
 /// hidden behind what is in front of it - or over all of it, after a draw
 /// with several samples a pixel, whose depth cannot be drawn against.

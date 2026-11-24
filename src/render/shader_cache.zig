@@ -46,25 +46,172 @@ pub const Folder = struct {
     gpa: Allocator,
     io: std.Io,
     path: []u8,
+    /// A folder that came with the game, read where `path` has none and
+    /// never written: what an export baked.
+    shipped: ?[]u8 = null,
 
     pub fn init(gpa: Allocator, io: std.Io, path: []const u8) Allocator.Error!Folder {
         return .{ .gpa = gpa, .io = io, .path = try gpa.dupe(u8, path) };
     }
 
+    /// Read `path` too, after the folder's own, and write nothing there.
+    pub fn useShipped(self: *Folder, path: []const u8) Allocator.Error!void {
+        if (self.shipped) |held| self.gpa.free(held);
+        self.shipped = try self.gpa.dupe(u8, path);
+    }
+
     pub fn deinit(self: *Folder) void {
+        if (self.shipped) |held| self.gpa.free(held);
         self.gpa.free(self.path);
         self.* = undefined;
+    }
+
+    /// Whether a warm-up of what `tag` stands for has gone through to the
+    /// end, in this folder or in the one that came with the game.
+    pub fn hasMarker(self: *Folder, tag: u64) bool {
+        var name: [32]u8 = undefined;
+        const file = std.fmt.bufPrint(&name, "warm-{x:0>16}.ok", .{tag}) catch return false;
+        if (self.markerIn(self.path, file)) return true;
+        if (self.shipped) |path| return self.markerIn(path, file);
+        return false;
+    }
+
+    fn markerIn(self: *Folder, path: []const u8, file: []const u8) bool {
+        var dir = std.Io.Dir.cwd().openDir(self.io, path, .{}) catch return false;
+        defer dir.close(self.io);
+        dir.access(self.io, file, .{}) catch return false;
+        return true;
+    }
+
+    /// Say a warm-up of what `tag` stands for has gone through to the end.
+    pub fn writeMarker(self: *Folder, tag: u64) void {
+        var name: [32]u8 = undefined;
+        const file = std.fmt.bufPrint(&name, "warm-{x:0>16}.ok", .{tag}) catch return;
+        self.writeMarkerFile(file) catch |err| log.warn("the shader warm-up's marker was not kept in {s}: {t}", .{ self.path, err });
+    }
+
+    fn writeMarkerFile(self: *Folder, file: []const u8) !void {
+        const io = self.io;
+        try std.Io.Dir.cwd().createDirPath(io, self.path);
+        var dir = try std.Io.Dir.cwd().openDir(io, self.path, .{});
+        defer dir.close(io);
+        var atomic = try dir.createFileAtomic(io, file, .{ .replace = true });
+        defer atomic.deinit(io);
+        var buffer: [64]u8 = undefined;
+        var writer = atomic.file.writer(io, &buffer);
+        try writer.interface.writeAll("warm\n");
+        try writer.interface.flush();
+        try atomic.replace(io);
     }
 
     /// The folder as the device is given it. It points at `self`, which has
     /// to stay where it is for as long as the device does.
     pub fn cache(self: *Folder) rhi.ShaderCache {
-        return .{ .context = self, .load = load, .store = store };
+        return .{ .context = self, .load = load, .store = store, .keep_source = keepSource };
+    }
+
+    /// The extension a kept source's file has: `<key>.hlsl`, its target on
+    /// the first line and the source after.
+    pub const source_extension = ".hlsl";
+
+    /// A stage's source, kept beside its bytecode the first time it is made
+    /// - whether compiled or found - so a warm-up can compile it ahead
+    /// where the bytecode is missing: on a player's first start, from the
+    /// sources an export shipped. Kept once; one in either folder is kept.
+    fn keepSource(context: *anyopaque, key: rhi.ShaderCache.Key, target: []const u8, source: []const u8) void {
+        const self: *Folder = @ptrCast(@alignCast(context));
+        // Named by what it is, not by how it was compiled: one file for a
+        // source, whichever way the device compiles it.
+        _ = key;
+        const named = rhi.hlslKeyFor(source, target, .full);
+        var name: [64 + source_extension.len]u8 = undefined;
+        const file = std.fmt.bufPrint(&name, "{s}{s}", .{ std.fmt.bytesToHex(named, .lower), source_extension }) catch return;
+        if (self.markerIn(self.path, file)) return;
+        if (self.shipped) |path| if (self.markerIn(path, file)) return;
+        self.writeSource(file, target, source) catch |err| log.warn("a shader's source was not kept in {s}: {t}", .{ self.path, err });
+    }
+
+    fn writeSource(self: *Folder, file: []const u8, target: []const u8, source: []const u8) !void {
+        const io = self.io;
+        try std.Io.Dir.cwd().createDirPath(io, self.path);
+        var dir = try std.Io.Dir.cwd().openDir(io, self.path, .{});
+        defer dir.close(io);
+        var atomic = try dir.createFileAtomic(io, file, .{ .replace = true });
+        defer atomic.deinit(io);
+        var buffer: [4096]u8 = undefined;
+        var writer = atomic.file.writer(io, &buffer);
+        try writer.interface.writeAll(target);
+        try writer.interface.writeAll("\n");
+        try writer.interface.writeAll(source);
+        try writer.interface.flush();
+        try atomic.replace(io);
+    }
+
+    /// A kept source whose bytecode neither folder has.
+    pub const Missing = struct {
+        /// `vs_5_0`, `ps_5_0`: what it is compiled for.
+        target: [:0]u8,
+        source: []u8,
+
+        pub fn deinit(self: Missing, gpa: Allocator) void {
+            gpa.free(self.target);
+            gpa.free(self.source);
+        }
+    };
+
+    /// Every kept source - in this folder or the one that came with the
+    /// game - whose bytecode is in neither: what a warm-up compiles, beside
+    /// the materials' shaders, for the engine's own passes it does not make
+    /// itself. The caller's, each with `gpa`.
+    pub fn missingSources(self: *Folder, gpa: Allocator, optimization: rhi.HlslOptimization) Allocator.Error![]Missing {
+        var out: std.ArrayList(Missing) = .empty;
+        errdefer {
+            for (out.items) |held| held.deinit(gpa);
+            out.deinit(gpa);
+        }
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        defer {
+            var keys = seen.keyIterator();
+            while (keys.next()) |key| gpa.free(key.*);
+            seen.deinit(gpa);
+        }
+        const places = [2]?[]const u8{ self.path, self.shipped };
+        for (places) |maybe| {
+            const path = maybe orelse continue;
+            var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch continue;
+            defer dir.close(self.io);
+            var walk = dir.iterate();
+            while (walk.next(self.io) catch null) |entry| {
+                if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, source_extension)) continue;
+                const hex = entry.name[0 .. entry.name.len - source_extension.len];
+                if (hex.len != 64 or seen.contains(hex)) continue;
+                try seen.put(gpa, try gpa.dupe(u8, hex), {});
+                const text = dir.readFileAlloc(self.io, entry.name, gpa, .limited(max_size)) catch continue;
+                defer gpa.free(text);
+                const line = std.mem.findScalar(u8, text, '\n') orelse continue;
+                // Its bytecode, as this device compiles it: under that key.
+                const wanted = std.fmt.bytesToHex(rhi.hlslKeyFor(text[line + 1 ..], std.mem.trimEnd(u8, text[0..line], "\r"), optimization), .lower);
+                if (self.markerIn(self.path, &wanted)) continue;
+                if (self.shipped) |other| if (self.markerIn(other, &wanted)) continue;
+                const target = try gpa.dupeSentinel(u8, std.mem.trimEnd(u8, text[0..line], "\r"), 0);
+                errdefer gpa.free(target);
+                const source = try gpa.dupe(u8, text[line + 1 ..]);
+                errdefer gpa.free(source);
+                try out.append(gpa, .{ .target = target, .source = source });
+            }
+        }
+        return out.toOwnedSlice(gpa);
     }
 
     fn load(context: *anyopaque, gpa: Allocator, key: rhi.ShaderCache.Key) ?[]u8 {
         const self: *Folder = @ptrCast(@alignCast(context));
-        var dir = std.Io.Dir.cwd().openDir(self.io, self.path, .{}) catch return null;
+        if (self.readFrom(self.path, gpa, key)) |bytes| return bytes;
+        if (self.shipped) |path| return self.readFrom(path, gpa, key);
+        return null;
+    }
+
+    fn readFrom(self: *Folder, path: []const u8, gpa: Allocator, key: rhi.ShaderCache.Key) ?[]u8 {
+        var dir = std.Io.Dir.cwd().openDir(self.io, path, .{}) catch return null;
         defer dir.close(self.io);
         const name = std.fmt.bytesToHex(key, .lower);
         const file = dir.readFileAlloc(self.io, &name, gpa, .limited(header_len + max_size)) catch return null;

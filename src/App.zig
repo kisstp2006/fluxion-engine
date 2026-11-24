@@ -148,6 +148,7 @@ const view3d = @import("render/view3d.zig");
 const rendering3d = @import("render/renderer3d.zig");
 const smoothing_state = @import("render/smoothing.zig");
 const shader_cache_folder = @import("render/shader_cache.zig");
+const shader_warm = @import("render/shader_warm.zig");
 const stretching = @import("render/stretch.zig");
 const DebugViews = @import("render/debug_views.zig");
 const View = @import("render/view.zig").View;
@@ -246,6 +247,15 @@ started: bool = false,
 /// The frames left before the run ends: `Options.frames`, counted down.
 /// Null runs until something else stops it.
 frames_left: ?u32,
+/// How the world is drawn ahead as the next scene opens, when it is to be:
+/// `changeSceneWarm`.
+warm_on_change: ?layers.WarmUp = null,
+/// The seconds left before the run ends: `Options.seconds`, counted down.
+seconds_left: ?f32 = null,
+/// The scene a run ends in, and the frames of it still to play:
+/// `Options.exit_in_scene`.
+exit_scene: ?[]const u8 = null,
+exit_scene_left: u32 = 0,
 /// The program's command line: `Options.arguments`. Borrowed.
 arguments: []const []const u8 = &.{},
 /// The page's address, as `name=value`: `Options.page`. Borrowed.
@@ -406,6 +416,13 @@ device: rhi.Device,
 /// Where the device keeps what it compiles between runs: `Options.shader_cache`.
 /// The device points at it, so it lives as long as the device does.
 shader_cache: ?shader_cache_folder.Folder = null,
+/// The shaders being compiled ahead, on threads of their own: see
+/// `warmShaders`.
+shader_warm_state: shader_warm.Warm = .{},
+/// What `shaderWarmWhat` hands out, kept where its caller can read it.
+shader_warm_words: [192]u8 = undefined,
+/// What `loadWhat` hands out.
+load_words: [256]u8 = undefined,
 /// What the frame is drawn into: a swapchain image, or a texture when there
 /// is no window.
 surface: ?rhi.Surface = null,
@@ -869,6 +886,9 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
         .running = true,
         .close_pressed = false,
         .frames_left = options.frames,
+        .seconds_left = if (options.seconds) |s| @floatFromInt(s) else null,
+        .exit_scene = options.exit_in_scene,
+        .exit_scene_left = options.exit_scene_frames,
         .frame_stats = .{ .path = options.stats },
         .arguments = options.arguments,
         .server_build = options.server,
@@ -980,6 +1000,7 @@ pub fn create(gpa: Allocator, options: Options) Error!*App {
     // told of, and kept here, where it stays put.
     if (options.shader_cache) |path| if (options.io) |io| {
         self.shader_cache = try .init(gpa, io, path);
+        if (options.shader_cache_shipped) |shipped| try self.shader_cache.?.useShipped(shipped);
     };
     errdefer if (self.shader_cache) |*held| held.deinit();
     for (candidates, 0..) |backend, attempt| {
@@ -1145,6 +1166,7 @@ pub fn destroy(self: *App) void {
     if (self.offscreen) |t| self.device.destroyTexture(t);
     if (self.surface) |s| self.device.destroySurface(s);
     self.device.deinit();
+    self.shader_warm_state.deinit();
     if (self.shader_cache) |*held| held.deinit();
     if (self.window) |*w| w.close();
 
@@ -1173,6 +1195,13 @@ pub fn startup(self: *App) anyerror!void {
     if (self.started) return;
     self.started = true;
     if (self.open_project) try self.openProject();
+    // The shaders compiled ahead as the project says: on threads of their
+    // own, while the game starts.
+    if (self.project.settings) |held| switch (held.rendering.shader_warm_up) {
+        .off => {},
+        .when_cold => if (!self.shaderCacheReady(.{ .programs = .project })) self.warmShaders(.{ .programs = .project }) catch |err| log.warn("the shaders were not compiled ahead: {t}", .{err}),
+        .always => self.warmShaders(.{ .programs = .project }) catch |err| log.warn("the shaders were not compiled ahead: {t}", .{err}),
+    };
     try self.schedule.run(.startup, self);
     try States.enterFirst(self);
 }
@@ -1256,6 +1285,16 @@ pub fn step(self: *App) anyerror!bool {
         });
     }
 
+    if (self.exit_scene) |wanted| {
+        const handle = self.current_scene.handle;
+        if (!handle.isNone()) if (self.sceneSource(handle)) |name| if (std.mem.eql(u8, name, wanted)) {
+            if (self.exit_scene_left <= 1) self.running = false else self.exit_scene_left -= 1;
+        };
+    }
+    if (self.seconds_left) |left| {
+        self.seconds_left = left - self.time.unscaled_delta;
+        if (self.seconds_left.? <= 0) self.running = false;
+    }
     if (self.frames_left) |left| {
         if (left <= 1) {
             self.running = false;
@@ -2739,7 +2778,43 @@ pub fn makeLocal(self: *App, root: ecs.Entity) void {
 /// app.changeScene(try app.loadScene("res://levels/two.json"));
 /// ```
 pub fn changeScene(self: *App, scene_handle: SceneHandle) void {
+    if (self.project.settings) |held| if (held.rendering.draw_ahead_on_scene_change) {
+        self.warm_on_change = .{ .views = held.rendering.draw_ahead_views };
+    };
     self.current_scene.next = scene_handle;
+}
+
+/// `changeScene`, and the new scene drawn once as it opens - in a few
+/// directions from its camera, into a target nobody sees - before the first
+/// frame of it that is shown: the pipelines its surfaces need are made then,
+/// behind whatever the player is looking at, a loading screen's last frame
+/// or a transition's black, rather than by the first frames of the scene
+/// itself.
+///
+/// ```zig
+/// app.changeSceneWarm(try app.loadScene("res://levels/two.json"), .{});
+/// ```
+pub fn changeSceneWarm(self: *App, scene_handle: SceneHandle, options: layers.WarmUp) void {
+    self.warm_on_change = options;
+    self.current_scene.next = scene_handle;
+}
+
+/// `changeSceneWarm` with the defaults: for a script.
+pub fn changeSceneWarmed(self: *App, scene_handle: SceneHandle) void {
+    const views: u8 = if (self.project.settings) |held| held.rendering.draw_ahead_views else 6;
+    self.changeSceneWarm(scene_handle, .{ .views = views });
+}
+
+/// Draw the world now into a target nobody sees, in the first `views` of
+/// ahead, right, behind, left, up and down from the current camera: see
+/// `render/layers.zig`'s `warmUp`. How many were drawn.
+pub fn warmUpDraw(self: *App, options: layers.WarmUp) !u32 {
+    return layers.warmUp(self, options);
+}
+
+/// `warmUpDraw` in `views` directions, for a script.
+pub fn warmUpDrawViews(self: *App, views: i32) !i32 {
+    return @intCast(try layers.warmUp(self, .{ .views = @intCast(std.math.clamp(views, 1, 6)) }));
 }
 
 /// `changeScene`, now: before the first frame, or from a tool.
@@ -5076,11 +5151,142 @@ pub fn finishLoad(self: *App, path: []const u8) !void {
     return background_load.finish(self, path);
 }
 
+/// `finishLoad` a piece at a time: what the background load of `path` read,
+/// taken for at most `budget_ms` milliseconds of this frame - a model, a
+/// picture or a sound at a time - where `finishLoad` takes it all at once, in
+/// one long frame. True once it is all taken, and when nothing is reading
+/// `path`; false while there is more, or while the loading threads are
+/// still reading it. Call it each frame, behind a loading screen, until it
+/// answers true; the next load of the file then finds it made.
+///
+/// ```zig
+/// // each frame, behind the loading screen:
+/// if (try app.finishLoadStep("res://levels/two.json", 3.0))
+///     app.changeScene(try app.loadScene("res://levels/two.json"));
+/// ```
+pub fn finishLoadStep(self: *App, path: []const u8, budget_ms: f32) !bool {
+    const ns: i96 = @intFromFloat(@max(budget_ms, 0.0) * 1_000_000.0);
+    return background_load.finishStep(self, path, ns);
+}
+
+// -------------------------------------------------------------------------
+// Compiling the shaders ahead
+// -------------------------------------------------------------------------
+//
+// See `render/shader_warm.zig`.
+
+/// How a shader warm-up is set up.
+pub const ShaderWarmOptions = shader_warm.Options;
+pub const ShaderWarmStatus = shader_warm.Status;
+pub const ShaderWarmReport = shader_warm.Report;
+
+/// Whether the shader cache already has what a warm-up would compile: it
+/// has been gone through for these shaders, here or on the machine that
+/// made the game. A game's start asks this and warms the shaders only when
+/// it is false. Quick: nothing is compiled. True where there is nothing to
+/// compile ahead - no cache folder, or a device that does not take HLSL.
+pub fn shaderCacheReady(self: *App, options: shader_warm.Options) bool {
+    return shader_warm.isReady(self, options);
+}
+
+/// How Direct3D compiles HLSL, as the project says: see
+/// `rhi.HlslOptimization`. What the device is made with and what a shader
+/// warm-up compiles with.
+pub fn hlslOptimization(self: *const App) rhi.HlslOptimization {
+    return if (self.project.settings) |held| held.rendering.shader_optimization else .full;
+}
+
+/// `shaderCacheReady` with the defaults: for a script.
+pub fn shaderCacheReadyDefault(self: *App) bool {
+    return shader_warm.isReady(self, .{});
+}
+
+/// Compile the shaders the game draws into the shader cache, on every core,
+/// and return: `shaderWarmStatus`, `shaderWarmProgress` and `shaderWarmWhat`
+/// say how it goes, and `finishShaderWarm` waits for it. Done at the start
+/// of a game with no cache, so that its first frames compile nothing. Has no
+/// effect while one is going on.
+pub fn warmShaders(self: *App, options: shader_warm.Options) !void {
+    return self.shader_warm_state.start(self, options);
+}
+
+/// `warmShaders` with the defaults: for a script.
+pub fn warmShadersDefault(self: *App) !void {
+    return self.shader_warm_state.start(self, .{});
+}
+
+/// `warmShaders` for every shading and the project's every shader: for a
+/// script that bakes, or that knows no scene yet.
+pub fn warmShadersAll(self: *App) !void {
+    return self.shader_warm_state.start(self, .{ .programs = .all });
+}
+
+/// `warmShaders` on `threads` threads, nought for one fewer than the cores:
+/// for a script.
+pub fn warmShadersOn(self: *App, threads: i32) !void {
+    return self.shader_warm_state.start(self, .{ .threads = @intCast(@max(threads, 0)) });
+}
+
+/// Where a shader warm-up is: `none` before one, `working`, and `done`.
+pub fn shaderWarmStatus(self: *const App) shader_warm.Status {
+    return self.shader_warm_state.status();
+}
+
+/// How far it has got, from nought to one: one where there is nothing to
+/// compile ahead.
+pub fn shaderWarmProgress(self: *App) f32 {
+    var words: [8]u8 = undefined;
+    return self.shader_warm_state.report(&words).fraction();
+}
+
+/// How it is getting on, in numbers, and what it is on in words in `buffer`.
+pub fn shaderWarmReport(self: *App, buffer: []u8) shader_warm.Report {
+    return self.shader_warm_state.report(buffer);
+}
+
+/// What the warm-up is compiling, in words: what a loading screen shows. An
+/// empty text when it is not going.
+pub fn shaderWarmWhat(self: *App) []const u8 {
+    return self.shader_warm_state.report(&self.shader_warm_words).current;
+}
+
+/// How many of its variants it has gone through, and how many there are.
+pub fn shaderWarmDone(self: *App) i32 {
+    var words: [8]u8 = undefined;
+    return @intCast(self.shader_warm_state.report(&words).done);
+}
+
+/// How many variants the shader warm-up has to go through in all.
+pub fn shaderWarmTotal(self: *App) i32 {
+    var words: [8]u8 = undefined;
+    return @intCast(self.shader_warm_state.report(&words).total);
+}
+
+/// How many stages the warm-up compiled, against how many the cache had:
+/// a warm-up that compiled none had nothing to do.
+pub fn shaderWarmCompiled(self: *App) i32 {
+    var words: [8]u8 = undefined;
+    return @intCast(self.shader_warm_state.report(&words).compiled);
+}
+
+/// Wait for the warm-up to end, and let go of its threads.
+pub fn finishShaderWarm(self: *App) void {
+    self.shader_warm_state.join();
+}
+
 /// How far the background load of `path` has got - steps done of how many,
 /// the models a scene names counted in - and what it is on, in words in
 /// `buffer`: what a loading screen shows. Null while nothing is reading it.
 pub fn loadReport(self: *App, path: []const u8, buffer: []u8) ?background_load.Report {
     return background_load.report(self, path, buffer);
+}
+
+/// What the background load of `path` is on, in words - "Reading
+/// res://office.glb" - for a loading screen to show: `loadReport`'s
+/// `current`, for a script. An empty text when nothing is reading it.
+pub fn loadWhat(self: *App, path: []const u8) []const u8 {
+    const report = background_load.report(self, path, &self.load_words) orelse return "";
+    return report.current;
 }
 
 /// Every background load at once: what a window says while files come in.
@@ -7293,6 +7499,22 @@ pub const reflect_methods = .{
     .loadProgress = .{attr.Params{ .names = &.{"path"} }},
     .loadStatus = .{attr.Params{ .names = &.{"path"} }},
     .finishLoad = .{ attr.Params{ .names = &.{"path"} }, flux.GivesErrors{} },
+    .finishLoadStep = .{ attr.Params{ .names = &.{ "path", "budget_ms" } }, flux.GivesErrors{} },
+    .loadWhat = .{attr.Params{ .names = &.{"path"} }},
+    // Shaders compiled ahead
+    .changeSceneWarmed = .{attr.Params{ .names = &.{"scene"} }},
+    .warmUpDrawViews = .{ attr.Params{ .names = &.{"views"} }, flux.GivesErrors{} },
+    .warmShadersDefault = .{flux.GivesErrors{}},
+    .warmShadersAll = .{flux.GivesErrors{}},
+    .warmShadersOn = .{ attr.Params{ .names = &.{"threads"} }, flux.GivesErrors{} },
+    .shaderCacheReadyDefault = .{},
+    .shaderWarmStatus = .{},
+    .shaderWarmProgress = .{},
+    .shaderWarmWhat = .{},
+    .shaderWarmDone = .{},
+    .shaderWarmTotal = .{},
+    .shaderWarmCompiled = .{},
+    .finishShaderWarm = .{},
     // Materials
     .setTextureMaxSize = .{attr.Params{ .names = &.{"size"} }},
     .textureMaxSize = .{},

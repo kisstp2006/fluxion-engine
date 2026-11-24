@@ -59,6 +59,13 @@ const Flags = struct {
     /// `--pack game.fxpack`: this pack, instead of the one the program
     /// looks for.
     pack: ?[]const u8 = null,
+    /// `--bake-shaders <folder>`: no game, no window - every shader the game
+    /// can draw compiled, on every core, into this folder, which an export
+    /// ships beside the game. See `render/shader_warm.zig`.
+    bake_shaders: ?[]const u8 = null,
+    /// `--bake-threads 8`: the threads it compiles on; one fewer than the
+    /// cores without.
+    bake_threads: ?u32 = null,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -147,6 +154,7 @@ const page = struct {
 
 /// The game, until it ends. What goes wrong is logged.
 fn run(gpa: std.mem.Allocator, io: std.Io, flags: Flags, arguments: []const []const u8) !void {
+    if (flags.bake_shaders != null) return bake(gpa, io, flags);
     const app = try start(gpa, io, flags, arguments, &.{});
     defer {
         journal.close();
@@ -157,6 +165,47 @@ fn run(gpa: std.mem.Allocator, io: std.Io, flags: Flags, arguments: []const []co
         if (app.saveCapture(path)) |_| log.info("wrote {s}", .{path}) else |err| log.err("{s} was not written: {t}", .{ path, err });
     }
     app.stop() catch |err| return failed(app, err);
+}
+
+/// Every shader of the game compiled into a folder: what `--bake-shaders`
+/// asks. The game is not played and nothing is drawn; its project is opened
+/// for the shaders in it and for the engine's own, which are compiled for
+/// every shading, bent by a skeleton or not.
+fn bake(gpa: std.mem.Allocator, io: std.Io, flags: Flags) !void {
+    const pack: ?fx.vfs.Pack = if (flags.app.root != null and flags.pack == null) null else shipped.openPack(gpa, io, flags.pack) catch |err| {
+        log.err("the game's pack did not open: {t}", .{err});
+        return err;
+    };
+    var options = flags.app.apply(.{});
+    options.io = io;
+    options.pack = pack;
+    options.open_project = true;
+    options.headless = true;
+    options.shader_cache = flags.bake_shaders.?;
+    const app = App.create(gpa, options) catch |err| {
+        log.err("the project did not open to bake its shaders: {t}", .{err});
+        return err;
+    };
+    defer app.destroy();
+    app.warmShaders(.{ .programs = .project, .threads = flags.bake_threads orelse 0 }) catch |err| {
+        log.err("the shaders could not be compiled: {t}", .{err});
+        return err;
+    };
+    var words: [192]u8 = undefined;
+    var shown: u32 = 0;
+    while (app.shaderWarmStatus() == .working) {
+        io.sleep(.fromMilliseconds(250), .awake) catch {};
+        const report = app.shaderWarmReport(&words);
+        // A line a few seconds, not a flood.
+        if (report.done != shown and (report.done == report.total or report.done >= shown + 4)) {
+            shown = report.done;
+            log.info("shaders {d}/{d}: {s}", .{ report.done, report.total, report.current });
+        }
+    }
+    app.finishShaderWarm();
+    const report = app.shaderWarmReport(&words);
+    if (!report.supported) log.warn("this machine has no HLSL compiler: nothing was baked", .{});
+    log.info("baked {d} variants: {d} stages compiled, {d} already in the folder, {d} variants did not compile", .{ report.total, report.compiled, report.cached, report.failed });
 }
 
 /// The game made and started: its pack opened, its project, its scripts and
@@ -197,6 +246,11 @@ fn start(gpa: std.mem.Allocator, io: std.Io, flags: Flags, arguments: []const []
     const shared_cache = if (flags.app.shader_cache == null and !server) fx.render.shader_cache.defaultFolder(gpa, io) catch null else null;
     defer if (shared_cache) |path| gpa.free(path);
     if (shared_cache) |path| options.shader_cache = path;
+    // What the export baked, beside the program: read where the shared one
+    // has none, so a first start compiles nothing it came with.
+    const shipped_cache = if (flags.app.shader_cache == null and !server) shippedShaderCache(gpa, io) else null;
+    defer if (shipped_cache) |path| gpa.free(path);
+    if (shipped_cache) |path| options.shader_cache_shipped = path;
     const app = App.create(gpa, options) catch |err| {
         log.err("the game did not start: {t}", .{err});
         return err;
@@ -218,6 +272,20 @@ fn start(gpa: std.mem.Allocator, io: std.Io, flags: Flags, arguments: []const []
         log.info("a dedicated server: type the console's commands here", .{});
     }
     return app;
+}
+
+/// The `shader-cache` folder beside the program, where an export baked the
+/// game's compiled shaders: null where there is none.
+fn shippedShaderCache(gpa: std.mem.Allocator, io: std.Io) ?[]u8 {
+    const program = std.process.executableDirPathAlloc(io, gpa) catch return null;
+    defer gpa.free(program);
+    const path = std.Io.Dir.path.join(gpa, &.{ program, "shader-cache" }) catch return null;
+    var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch {
+        gpa.free(path);
+        return null;
+    };
+    dir.close(io);
+    return path;
 }
 
 fn failed(app: *App, err: anyerror) anyerror {

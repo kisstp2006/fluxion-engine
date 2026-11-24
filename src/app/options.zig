@@ -236,6 +236,22 @@ pub const Options = struct {
     /// compiled every run.
     shader_cache: ?[]const u8 = null,
 
+    /// A folder of compiled shaders that came with the game, read after
+    /// `shader_cache` and never written: what an export bakes, so that the
+    /// first start on a player's machine does not compile them. See
+    /// `render/shader_cache.zig`.
+    shader_cache_shipped: ?[]const u8 = null,
+
+    /// Stop once the scene at this path has been playing for
+    /// `exit_scene_frames` frames: what a test or a benchmark waits for, so a
+    /// run that loads the game by itself ends by itself.
+    exit_in_scene: ?[]const u8 = null,
+    exit_scene_frames: u32 = 60,
+
+    /// Stop after this many seconds. What a shader bake runs for, in a
+    /// program that draws in real time, where frames are no measure of it.
+    seconds: ?u32 = null,
+
     /// A key that ends the game, handled after the `.input` stage. Null leaves
     /// every key to the game.
     quit_key: ?platform.Key = null,

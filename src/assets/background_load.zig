@@ -244,6 +244,12 @@ pub const Load = struct {
     heard: []?Read = &.{},
     /// The models a scene names, each a load of its own.
     children: []*Load = &.{},
+    /// Where `finishStep` is in taking it, a few at a time: whether what the
+    /// load read is handed over, and the next child, picture and sound.
+    slice_handed: bool = false,
+    slice_child: usize = 0,
+    slice_picture: usize = 0,
+    slice_sound: usize = 0,
     prepared: ?models.Prepared = null,
     /// Small runtime packages opt into bounded, nonblocking GPU adoption.
     streaming: bool = false,
@@ -1154,30 +1160,91 @@ fn take(app: *App, load: *Load) !void {
     try made(app, load);
 }
 
+const Budget = models.Budget;
+
+/// Take a load that is read, a few steps a frame: see `App.finishLoadStep`.
+/// True once everything it read is taken.
+pub fn finishStep(app: *App, path: []const u8, budget_ns: i96) !bool {
+    if (app.loads.list.items.len == 0) return true;
+    const named = try app.project.canonical(app.gpa, path);
+    defer app.gpa.free(named);
+    const load = app.loads.of(named) orelse return true;
+    const io = app.io orelse {
+        try take(app, load);
+        return true;
+    };
+    // Its threads are still reading: nothing is waited for.
+    if (!load.done()) return false;
+    const budget: Budget = .{ .io = io, .began = std.Io.Timestamp.now(io, .awake), .ns = budget_ns };
+    const finished = sliced(app, load, budget) catch |err| {
+        app.loads.drop(load);
+        return err;
+    };
+    if (finished) app.loads.drop(load);
+    return finished;
+}
+
+fn sliced(app: *App, load: *Load, budget: Budget) !bool {
+    // What it makes is put in the GPU's buffers as it is made: not by the
+    // first frame that draws it, which would make them all at once.
+    app.meshes.eager_upload = true;
+    defer app.meshes.eager_upload = false;
+    if (!load.slice_handed) {
+        load.finish();
+        load.handAhead(&app.assets);
+        load.handRead(app);
+        load.slice_handed = true;
+    }
+    while (load.slice_child < load.children.len) {
+        // A model that does not read is left for the scene to say. One that
+        // is large is taken a piece at a time, as far as the budget goes.
+        const finished = madeOwn(app, load.children[load.slice_child], budget) catch true;
+        if (!finished) return false;
+        load.slice_child += 1;
+        if (budget.spent()) return false;
+    }
+    return try madeOwn(app, load, budget);
+}
+
 fn made(app: *App, load: *Load) !void {
     for (load.children) |child| {
         // A model that does not read is left for the scene to say, as it
         // would have been read then anyway.
         made(app, child) catch {};
     }
+    _ = try madeOwn(app, load, null);
+}
+
+/// What the load itself read made what it is, as far as `budget` goes:
+/// false where it is not all taken yet.
+fn madeOwn(app: *App, load: *Load, budget: ?Budget) !bool {
     if (load.failure) |err| return err;
     if (load.model) {
-        if (app.scenes.find(load.source) == null) _ = try models.take(app, load.source, &load.prepared.?);
-        return;
+        if (app.scenes.find(load.source) == null) {
+            const handle = try models.takeStep(app, load.source, &load.prepared.?, budget);
+            if (handle == null) return false;
+        }
+        return true;
     }
-    for (load.decoded, 0..) |held, at| {
-        const picture = held orelse continue;
+    while (load.slice_picture < load.decoded.len) {
+        const at = load.slice_picture;
+        load.slice_picture += 1;
+        const picture = load.decoded[at] orelse continue;
         const source = if (load.kind == .texture) load.source else load.pictures[at];
         if (app.assets.findTexture(source) != null) continue;
         _ = app.assets.adoptTexture(source, picture.width, picture.height, picture.pixels, .{ .uid = picture.uid }) catch |err|
             log.warn("the picture {s} did not reach the GPU: {t}", .{ source, err });
+        if (budget) |held| if (held.spent()) return false;
     }
-    for (load.heard, 0..) |held, at| {
-        const sound = held orelse continue;
+    while (load.slice_sound < load.heard.len) {
+        const at = load.slice_sound;
+        load.slice_sound += 1;
+        const sound = load.heard[at] orelse continue;
         const source = load.sounds[at];
         if (app.audio.find(source) != null) continue;
         _ = app.audio.adopt(app, source, sound.bytes) catch |err|
             log.warn("the sound {s} was not taken: {t}", .{ source, err });
+        if (budget) |held| if (held.spent()) return false;
     }
     switch (load.kind) {
         .scene => if (app.scenes.find(load.source) == null) {
@@ -1191,4 +1258,5 @@ fn made(app: *App, load: *Load) !void {
         },
         else => {},
     }
+    return true;
 }

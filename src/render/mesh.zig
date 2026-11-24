@@ -978,6 +978,10 @@ pub const Meshes = struct {
     clock: u64 = 0,
     /// The last `Kept.stamp` given.
     stamps: u64 = 0,
+    /// Whether a mesh kept is put in its buffers at once, not by the first
+    /// draw of it: set while a loading screen takes a load, so the first
+    /// frame of what it opens does not make them all.
+    eager_upload: bool = false,
 
     const Inner = id.handle.Table(Entry);
 
@@ -1036,7 +1040,12 @@ pub const Meshes = struct {
         }
         const source = try gpa.dupe(u8, name);
         errdefer gpa.free(source);
-        return fromId(try self.table.add(gpa, .{ .source = source, .on_disc = on_disc, .kept = .{ .mesh = mesh, .stamp = self.stamp() } }));
+        const handle = fromId(try self.table.add(gpa, .{ .source = source, .on_disc = on_disc, .kept = .{ .mesh = mesh, .stamp = self.stamp() } }));
+        // A mesh that does not reach its buffers now is tried again by the draw.
+        if (self.eager_upload) if (self.table.get(toId(handle))) |held| {
+            _ = held.kept.uploaded(device) catch {};
+        };
+        return handle;
     }
 
     /// The mesh in the `.mesh` file at `path`, read now unless it was read

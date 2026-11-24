@@ -38,6 +38,12 @@ pub const Flags = struct {
     position_y: ?i32 = null,
     /// `--frames 300`: stop after this many.
     frames: ?u32 = null,
+    /// `--seconds 60`: stop after this many seconds.
+    seconds: ?u32 = null,
+    /// `--exit-after-scene res://levels/one.json`: stop once that scene has
+    /// been playing for `--exit-after-frames` frames (sixty without).
+    exit_after_scene: ?[]const u8 = null,
+    exit_after_frames: ?u32 = null,
     /// `--capture shot.png`: where `saveCapture` puts the last frame. See
     /// `apply`.
     capture: ?[]const u8 = null,
@@ -86,6 +92,9 @@ pub const Flags = struct {
             out.position = .init(self.position_x orelse 0, self.position_y orelse 0);
         }
         if (self.frames) |frames| out.frames = frames;
+        if (self.seconds) |seconds| out.seconds = seconds;
+        if (self.exit_after_scene) |path| out.exit_in_scene = path;
+        if (self.exit_after_frames) |frames| out.exit_scene_frames = frames;
         if (self.root) |root| out.root = root;
         if (self.stats) |path| out.stats = path;
         if (self.vsync) |mode| out.vsync_mode = mode;
