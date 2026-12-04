@@ -657,6 +657,13 @@ fn translateWithNdk(b: *std.Build, root: *std.Build.Module, include: []const []c
         const translate = step.cast(std.Build.Step.TranslateC) orelse continue;
         translate.link_libc = false;
         for (include) |folder| translate.addSystemIncludePath(b.graph.cwdRelativePath(folder));
+        // The Android version the program is for, which Clang takes from the
+        // target's name and the translation does not: since NDK 28 the
+        // headers stop at once without it ("Unversioned target triples are
+        // not supported!").
+        const api = b.fmt("{d}", .{android_api});
+        translate.defineCMacro("__ANDROID_MIN_SDK_VERSION__", api);
+        translate.defineCMacro("__ANDROID_API__", api);
     }
 }
 

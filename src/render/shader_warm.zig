@@ -220,7 +220,7 @@ fn markShading(out: *[shading.program_count]bool, which: shading.Shading) void {
 /// `"shading": "toon"` and the like - and PBR for a material file that names
 /// none, which is what it is drawn as then.
 fn projectPrograms(app: *App, out: *[shading.program_count]bool) !void {
-    const gpa = std.heap.smp_allocator;
+    const gpa = warmAllocator(app);
     var paths: std.ArrayList([]u8) = .empty;
     defer {
         for (paths.items) |held| gpa.free(held);
@@ -357,7 +357,7 @@ fn tagOf(built: *const Plan) u64 {
 pub fn isReady(app: *App, options: Options) bool {
     const folder = if (app.shader_cache) |*held| held else return true;
     if (!supported()) return true;
-    var built = plan(app, std.heap.smp_allocator, options) catch return false;
+    var built = plan(app, warmAllocator(app), options) catch return false;
     defer built.deinit();
     return built.raws.len == 0 and folder.hasMarker(tagOf(&built));
 }
@@ -365,6 +365,12 @@ pub fn isReady(app: *App, options: Options) bool {
 /// Whether this build and this machine can compile ahead at all.
 fn supported() bool {
     return threaded and builtin.target.os.tag == .windows;
+}
+
+/// Memory any thread can ask for, where there are threads; the app's own
+/// where there are none.
+fn warmAllocator(app: *App) Allocator {
+    return if (threaded) std.heap.smp_allocator else app.gpa;
 }
 
 pub const Warm = struct {
@@ -414,7 +420,7 @@ pub const Warm = struct {
         self.precompiler = compiler;
         self.was_supported = true;
 
-        var built = try plan(app, std.heap.smp_allocator, options);
+        var built = try plan(app, warmAllocator(app), options);
         errdefer built.deinit();
         self.tag = tagOf(&built);
         self.plan = built;
@@ -429,7 +435,8 @@ pub const Warm = struct {
         self.live.store(@intCast(count), .release);
         var spawned: u32 = 0;
         for (self.threads[0..count]) |*slot| {
-            slot.* = std.Thread.spawn(.{}, work, .{self}) catch null;
+            // A build with no threads has no `spawn` - nor gets this far.
+            slot.* = if (threaded) std.Thread.spawn(.{}, work, .{self}) catch null else null;
             if (slot.* != null) spawned += 1;
         }
         // Workers that did not start leave their share to those that did; with
@@ -501,6 +508,8 @@ pub const Warm = struct {
 
     /// Wait for the workers, and let go of them.
     pub fn join(self: *Warm) void {
+        // A build with no threads started none, and has no `join` to wait in.
+        if (!threaded) return;
         for (&self.threads) |*slot| if (slot.*) |thread| {
             thread.join();
             slot.* = null;
