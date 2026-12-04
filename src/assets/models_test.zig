@@ -1235,3 +1235,29 @@ test "a model's animations written to a file of their own are thinned, are what 
     defer without.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 0), without.animations.len);
 }
+
+test "an avatar's MToon material is a toon one unless the import names another shading, and any other material is as the project says" {
+    var model = try models.parse(testing.allocator,
+        \\{ "asset": { "version": "2.0" },
+        \\  "materials": [{ "name": "Skin", "extensions": { "KHR_materials_unlit": {}, "VRMC_materials_mtoon": { "specVersion": "1.0", "outlineWidthMode": "worldCoordinates", "outlineWidthFactor": 0.001 } } },
+        \\    { "name": "Steel", "pbrMetallicRoughness": { "metallicFactor": 1 } }] }
+    , null);
+    defer model.deinit();
+    var lost: models.MToonLost = .{};
+    const skin = models.lookOf(&model, 0, .project, .pbr, "doll.vrm", &lost);
+    try testing.expectEqual(.toon, skin.shading);
+    try testing.expect(!skin.unshaded and skin.toon.outline);
+    try testing.expectEqual(@as(u32, 1), lost.count);
+    try testing.expect(lost.lost.outline_metres and !lost.lost.toon_shading);
+    // Any other material as the project's.
+    try testing.expectEqual(.pbr, models.lookOf(&model, 1, .project, .pbr, "doll.vrm", &lost).shading);
+    try testing.expectEqual(@as(u32, 1), lost.count);
+
+    // PBR named: the glTF material in its place, unlit as that one is.
+    var as_pbr: models.MToonLost = .{};
+    const fallback = models.lookOf(&model, 0, .pbr, .toon, "doll.vrm", &as_pbr);
+    try testing.expectEqual(.pbr, fallback.shading);
+    try testing.expect(fallback.unshaded);
+    try testing.expect(as_pbr.lost.toon_shading and as_pbr.lost.outline);
+    try testing.expectEqual(.pbr, as_pbr.shading);
+}

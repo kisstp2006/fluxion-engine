@@ -74,9 +74,10 @@ pub fn materials(app: *App, model: []const u8, folder: []const u8, pictures: []c
     var names: Names = .{};
     defer names.deinit(gpa);
     var done: Extracted = .{};
-    const made_shading = settings.shading.of(app.defaultShading());
+    var mtoon: models.MToonLost = .{};
+    defer mtoon.say(model);
     for (read.model.materials, 0..) |material, at| {
-        var look = @import("../render/shading.zig").adopted(material.look, made_shading, model, material.name);
+        var look = models.lookOf(&read.model, at, settings.shading, app.defaultShading(), model, &mtoon);
         material.layPictures(&look, handles);
         const text = try material_files.write(app, gpa, look, &.{});
         defer gpa.free(text);
@@ -206,7 +207,7 @@ fn readModel(app: *App, model: []const u8) !Read {
     const bytes = try files.read(gpa, path, .limited(file_table.file_limit));
     errdefer gpa.free(bytes);
     var beside: models.Beside = .{ .files = files, .folder = models.folderOf(path) };
-    const parsed = try gltf.parse(gpa, bytes, beside.fetch());
+    const parsed = try models.parse(gpa, bytes, beside.fetch());
     return .{ .model = parsed, .bytes = bytes, .gpa = gpa };
 }
 

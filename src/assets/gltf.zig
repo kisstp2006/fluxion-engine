@@ -911,7 +911,13 @@ pub fn imageOf(model: *const Model, at: u32) ?u32 {
     return if (source < model.images.len) source else null;
 }
 
-fn textureRef(model: *Model, info: TextureInfo) ?TextureRef {
+/// Where the model's texture `at` comes from, filtered as its sampler
+/// says; null for a texture past them, or one that names no picture.
+pub fn textureAt(model: *const Model, at: u32) ?TextureRef {
+    return textureRef(model, .{ .index = at });
+}
+
+fn textureRef(model: *const Model, info: TextureInfo) ?TextureRef {
     const doc = model.doc;
     if (info.index >= doc.textures.len) return null;
     const texture = doc.textures[info.index];

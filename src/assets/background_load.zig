@@ -405,7 +405,7 @@ pub const Load = struct {
             self.bytes = try self.files.read(self.gpa, self.file, .limited(file_table.file_limit));
             var beside: models.Beside = .{ .files = self.files, .folder = models.folderOf(self.file) };
             self.prepared = made: {
-                var model = try gltf.parse(self.gpa, self.bytes, beside.fetch());
+                var model = try models.parse(self.gpa, self.bytes, beside.fetch());
                 errdefer model.deinit();
                 break :made .{ .model = model, .settings = try models.settingsOf(self.gpa, self.files, self.source) };
             };

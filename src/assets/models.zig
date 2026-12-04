@@ -74,11 +74,13 @@ const file_table = @import("file_table.zig");
 const gltf = @import("gltf.zig");
 const vrm = @import("vrm.zig");
 const vrm_meta = @import("vrm_meta.zig");
+const vrm_materials = @import("vrm_materials.zig");
 const mesh = @import("../render/mesh.zig");
 const lods = @import("../render/lods.zig");
 const SceneHandle = @import("scene_table.zig").SceneHandle;
 const MaterialHandle = @import("../render/materials.zig").MaterialHandle;
 const shading_kinds = @import("../render/shading.zig");
+const Material3D = @import("../render/render3d_components.zig").Material3DData;
 const TextureHandle = @import("assets.zig").TextureHandle;
 const Chain = @import("assets.zig").Chain;
 const assets_module = @import("assets.zig");
@@ -205,8 +207,10 @@ pub const ImportSettings = struct {
     /// halved until they fit: nought for the project's.
     texture_max_size: u32 = 0,
     /// What its materials do with light: as the project's `default_shading`
-    /// says, or one by name. What the shading cannot show of a material is
-    /// said as it is read.
+    /// says, or one by name. An avatar's MToon materials are toon ones
+    /// unless one is named: by any other, the glTF material the file gives
+    /// in each one's place is drawn. What the shading cannot show of a
+    /// material is said as it is read.
     shading: shading_kinds.ImportShading = .project,
     /// Materials of its own drawn with a material file in their place, by
     /// name: `[{ "name": "Rust", "material": "res://materials/rust.mat3d" }]`.
@@ -530,6 +534,8 @@ pub const Prepared = struct {
     take_gpa: ?Allocator = null,
     take_pictures: []TextureHandle = &.{},
     take_materials: []MaterialHandle = &.{},
+    /// What its MToon materials made so far lost, said once for them all.
+    take_mtoon: MToonLost = .{},
 
     /// Room for `chains` and `chain_keys`, each empty.
     pub fn holdChains(self: *Prepared) Allocator.Error!void {
@@ -591,7 +597,7 @@ fn prepareWithImages(gpa: Allocator, files: Project.Files, file: []const u8, sou
     var beside: Beside = .{ .files = files, .folder = folderOf(file) };
     const settings = try settingsOf(gpa, files, source orelse file);
     errdefer settings.deinit(gpa);
-    var model = try gltf.parse(gpa, bytes, beside.fetch());
+    var model = try parse(gpa, bytes, beside.fetch());
     errdefer model.deinit();
     model.unwrap_lightmap = settings.lightmap_uvs;
     if (source) |named| model.lod_file = try lodFileOf(gpa, files, named);
@@ -844,7 +850,6 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
     }
 
     const materials = prepared.take_materials;
-    const made_shading = prepared.settings.shading.of(app.defaultShading());
     if (prepared.take_stage == 2) {
     while (prepared.take_at < model.materials.len) : (prepared.take_at += 1) {
         if (done_any) if (budget) |held| if (held.spent()) return null;
@@ -852,7 +857,7 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         const at = prepared.take_at;
         const material = model.materials[at];
         const out = &materials[at];
-        var look = shading_kinds.adopted(material.look, made_shading, source, material.name);
+        var look = lookOf(model, at, prepared.settings.shading, app.defaultShading(), source, &prepared.take_mtoon);
         material.layPictures(&look, pictures);
         var name: [512]u8 = undefined;
         out.* = try app.materials.add(gpa, try std.mem.print(&name, "{s}#material/{d}", .{ source, at }), look);
@@ -864,6 +869,7 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
             };
         }
     }
+    prepared.take_mtoon.say(source);
     prepared.take_stage = 3;
     prepared.take_at = 0;
     }
@@ -942,6 +948,54 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
     const handle = try app.scenes.add(gpa, source, text);
     return handle;
 }
+
+/// A model's file read as glTF, what an avatar's VRM 0.x keeps of its
+/// materials' pictures in its own properties laid on them: what each read of
+/// a model for its materials and pictures goes through.
+pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?gltf.Fetch) gltf.Error!gltf.Model {
+    var model = try gltf.parse(gpa, bytes, fetch);
+    vrm_materials.layOldPictures(&model);
+    return model;
+}
+
+/// Material `at` of `model` as its import makes it, its pictures still to
+/// lay: as `shading` says - `default` the project's - takes it, and an
+/// avatar's MToon as `vrm_materials` draws it, by the toon unless another is
+/// named. What an MToon loses is added to `mtoon`, to be said for them all.
+pub fn lookOf(model: *const gltf.Model, at: usize, shading: shading_kinds.ImportShading, default: shading_kinds.Shading, source: []const u8, mtoon: *MToonLost) Material3D {
+    const material = model.materials[at];
+    if (vrm_materials.of(model, at)) |held| {
+        const which = shading.of(.toon);
+        mtoon.count += 1;
+        mtoon.shading = which;
+        if (which == .toon) {
+            mtoon.lost = mtoon.lost.with(held.lostAsToon());
+            return held.toon(material.look);
+        }
+        mtoon.lost = mtoon.lost.with(held.lostAsFallback());
+        return shading_kinds.adopted(material.look, which, source, material.name);
+    }
+    return shading_kinds.adopted(material.look, shading.of(default), source, material.name);
+}
+
+/// What a model's MToon materials lost as they were made: said once for all
+/// of them, not for each.
+pub const MToonLost = struct {
+    count: u32 = 0,
+    shading: shading_kinds.Shading = .toon,
+    lost: vrm_materials.Lost = .{},
+
+    pub fn say(self: MToonLost, source: []const u8) void {
+        if (self.count == 0 or self.lost.isEmpty()) return;
+        var buffer: [1024]u8 = undefined;
+        const words = self.lost.words(&buffer);
+        if (self.shading == .toon) {
+            log.warn("{s}: its {d} MToon materials as Toon, as near as it comes; not shown: {s}", .{ source, self.count, words });
+        } else {
+            log.warn("{s}: its {d} MToon materials as {s}, by the glTF material each gives in its place; not shown: {s}", .{ source, self.count, shading_kinds.modelOf(self.shading).label, words });
+        }
+    }
+};
 
 /// A material file read for a model: its errors named rather than worked
 /// out, since reading one can read a model, and a model's are worked out
