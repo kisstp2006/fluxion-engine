@@ -1034,6 +1034,99 @@ test "a model's morphs are its mesh's, drawn at the weights the file gives, and 
     try testing.expectApproxEqAbs(@as(f32, 0.25), app.morphWeight(face, "Blink"), 1e-5);
 }
 
+test "an avatar's expressions draw its face's morphs at the end of each frame, VRM's way" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const face_text = try gltf.morphedGltf(testing.allocator);
+    defer testing.allocator.free(face_text);
+    // Happy smiles and blocks the blink; a grin of its own smiles half as
+    // much, and names a morph the face has not.
+    const text = try std.mem.replaceOwned(u8, testing.allocator, face_text, "\"asset\": { \"version\": \"2.0\" },",
+        \\"asset": { "version": "2.0" },
+        \\  "extensions": { "VRMC_vrm": { "specVersion": "1.0", "expressions": {
+        \\    "preset": {
+        \\      "happy": { "overrideBlink": "block", "morphTargetBinds": [{ "node": 0, "index": 0, "weight": 1 }] },
+        \\      "blink": { "morphTargetBinds": [{ "node": 0, "index": 1, "weight": 1 }] } },
+        \\    "custom": { "Grin": { "morphTargetBinds": [{ "node": 0, "index": 0, "weight": 0.5 }, { "node": 0, "index": 7, "weight": 1 }] } } } } },
+    );
+    defer testing.allocator.free(text);
+    try folder.put("models/face.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/face.gltf"), .none);
+    const face = app.find("Face").?;
+    const weights = app.world.get(root, components.Expressions3D).?;
+    try testing.expectEqualStrings("res://models/face.gltf", weights.avatarPath());
+    const set = app.expressionsOf(root).?;
+    try testing.expectEqual(@as(usize, 3), set.expressions.len);
+    try testing.expectEqual(@as(usize, 2), set.presets);
+    try testing.expectEqualStrings("Face", set.expressions[0].morphs[0].path);
+    // The morph the face has not is passed over.
+    try testing.expectEqual(@as(usize, 1), set.expressions[2].morphs.len);
+
+    // The morphs an expression moves are its own: the file's quarter of a
+    // smile is nought while no expression is made.
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(face, "Smile"));
+
+    try testing.expect(app.setExpression(root, "blink", 1));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 1), app.morphWeight(face, "Blink"));
+
+    // Happy made at all blocks the blink all the way.
+    try testing.expect(app.setExpression(root, "happy", 0.5));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0.5), app.morphWeight(face, "Smile"));
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(face, "Blink"));
+
+    // Two that move one morph add up, no further than all the way.
+    try testing.expect(app.setExpression(root, "Grin", 1));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 1), app.morphWeight(face, "Smile"));
+    try testing.expectEqual(@as(f32, 1), app.expressionWeight(root, "Grin"));
+    try testing.expectEqual(@as(f32, 1), weights.custom[0]);
+    try testing.expect(!app.setExpression(root, "wink", 1));
+    try testing.expect(!app.setExpression(face, "happy", 1));
+}
+
+test "an avatar FLUXION_TEST_VRM names makes each of its expressions with its face's morphs" {
+    // A real avatar is not the engine's to ship: the person running the
+    // tests names one of their own, or the test is passed over.
+    const path = testing.environ.getAlloc(testing.allocator, "FLUXION_TEST_VRM") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 30));
+    defer testing.allocator.free(bytes);
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.put("models/avatar.vrm", bytes);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/avatar.vrm"), .none);
+    const set = app.expressionsOf(root) orelse return error.TestUnexpectedResult;
+    try testing.expect(set.expressions.len > 0);
+    for (set.expressions, 0..) |expression, at| {
+        std.debug.print("{s}: {d} morphs\n", .{ expression.name, expression.morphs.len });
+        // Each of its morphs is found where the scene has it: made all the
+        // way, it is drawn as far as the expression says.
+        const weights = app.world.get(root, components.Expressions3D).?;
+        weights.* = .of("res://models/avatar.vrm");
+        (weights.weightOf(set, at) orelse continue).* = 1;
+        _ = try app.step();
+        for (expression.morphs) |bind| {
+            const entity = app.findPath(root, bind.path) orelse return error.TestUnexpectedResult;
+            const drawn = app.world.get(entity, components.MorphWeights3D) orelse return error.TestUnexpectedResult;
+            try testing.expect(drawn.weights[bind.index] >= bind.weight - 1e-5);
+        }
+    }
+}
+
 test "an avatar FLUXION_TEST_VRM names has its face's morphs, each by its name" {
     // A real avatar is not the engine's to ship: the person running the
     // tests names one of their own, or the test is passed over.

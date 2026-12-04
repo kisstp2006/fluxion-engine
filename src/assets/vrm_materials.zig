@@ -465,7 +465,7 @@ fn quad(value: json.Value, default: [4]f32) [4]f32 {
 }
 
 /// A channel as the screen shows it, as linear light.
-fn decode(value: f32) f32 {
+pub fn decode(value: f32) f32 {
     const x = @max(value, 0);
     return if (x <= 0.04045) x / 12.92 else std.math.pow(f32, (x + 0.055) / 1.055, 2.4);
 }

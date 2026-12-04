@@ -20,6 +20,7 @@ const Interface = @import("../ui/interface.zig");
 const Stage = @import("../core/schedule.zig").Stage;
 const States = @import("../core/states.zig");
 const animation = @import("../animation/animation.zig");
+const expressions = @import("../animation/expressions.zig");
 const skeleton = @import("../render/skeleton.zig");
 const ragdolls3d = @import("../physics3d/ragdolls3d.zig");
 const cameras = @import("../render/cameras.zig");
@@ -149,6 +150,9 @@ pub const order = [_]Step{
     .{ .pass = sprite_frames.show },
     .{ .pass = cameras.follow },
     .{ .pass = debugViews },
+    // Every avatar's expressions in its morphs, after all that could
+    // change them.
+    .{ .pass = expressions.update },
     .{ .pass = freshInherited },
     .{ .pass = layOut },
     .{ .pass = skeletons },
@@ -164,7 +168,7 @@ pub const order_names = [_][]const u8{
     "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",   "animation.update", "ragdolls3d.update",       "skeleton.update",
     "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",     "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
     "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "switching.settle", "sound",          "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
-    "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "freshInherited",          "layOut",
+    "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "expressions.update",      "freshInherited",          "layOut",
     "skeleton.update",      "skeleton.drawBones",  "draw",
 };
 

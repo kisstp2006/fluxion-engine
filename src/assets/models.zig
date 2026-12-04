@@ -87,6 +87,7 @@ const assets_module = @import("assets.zig");
 const texture_cache = @import("texture_cache.zig");
 const skeleton_table = @import("../render/skeleton.zig");
 const animation = @import("../animation/animation.zig");
+const expressions = @import("../animation/expressions.zig");
 const Value = @import("../reflect/property.zig").Value;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -552,6 +553,9 @@ pub const Prepared = struct {
     take_materials: []MaterialHandle = &.{},
     /// What its MToon materials made so far lost, said once for them all.
     take_mtoon: MToonLost = .{},
+    /// Whether it is an avatar with expressions, kept as the app's: its
+    /// scene's root has an `Expressions3D`.
+    expressions: bool = false,
 
     /// Room for `chains` and `chain_keys`, each empty.
     pub fn holdChains(self: *Prepared) Allocator.Error!void {
@@ -956,6 +960,17 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         _ = try app.skeletons.add(gpa, try std.mem.print(&name, "{s}#skeleton/{d}", .{ source, at }), made);
     }
 
+    // An avatar's expressions: what each moves, by the entities of its
+    // scene, for the `Expressions3D` on its root.
+    if (try expressionSetOf(gpa, model, parents, source)) |made| {
+        var set = made;
+        app.expression_sets.put(gpa, source, set) catch |err| {
+            set.deinit();
+            return err;
+        };
+        prepared.expressions = true;
+    } else app.expression_sets.remove(gpa, source);
+
     // Its animations, one library: what its root's player plays.
     if (model.animations.len > 0) {
         var made: animation.Library = .{ .source = &.{}, .on_disc = false };
@@ -969,6 +984,55 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
     defer gpa.free(text);
     const handle = try app.scenes.add(gpa, source, text);
     return handle;
+}
+
+/// What an avatar's expressions move, by the entities of its scene: see
+/// `animation/expressions.zig`. Null for a model that is no avatar, or has
+/// no expressions. A morph a bind names that the node does not draw is
+/// said, and passed over.
+fn expressionSetOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source: []const u8) !?expressions.Set {
+    var avatar = (try vrm.read(gpa, model)) orelse return null;
+    defer avatar.deinit();
+    if (avatar.expressions.len == 0) return null;
+    var set: expressions.Set = .init(gpa);
+    errdefer set.deinit();
+    const a = set.arena.allocator();
+    var out: std.ArrayList(expressions.Expression) = .empty;
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    // Its presets come first.
+    for (avatar.expressions) |given| {
+        if (given.preset != null) {
+            set.presets += 1;
+        } else if (out.items.len - set.presets >= expressions.max_custom) {
+            log.warn("{s}: the expression {s} is past the {d} of its own an avatar may have: it is not made", .{ source, given.name, expressions.max_custom });
+            continue;
+        }
+        var morphs: std.ArrayList(expressions.MorphTarget) = .empty;
+        for (given.morphs) |bind| {
+            const node = model.nodes[bind.node];
+            const count = if (node.mesh) |drawn| @min(model.meshes[drawn].morph_names.len, mesh.max_morphs) else 0;
+            if (bind.index >= count) {
+                log.warn("{s}: the expression {s} moves the morph {d} of the node {s}, which has {d}", .{ source, given.name, bind.index, node.name, count });
+                continue;
+            }
+            try entityPath(gpa, model, parents, bind.node, &path);
+            try morphs.append(a, .{ .path = try a.dupe(u8, path.items), .index = @intCast(bind.index), .weight = bind.weight });
+        }
+        try out.append(a, .{
+            .name = try a.dupe(u8, given.name),
+            .preset = given.preset,
+            .binary = given.binary,
+            .override_blink = given.override_blink,
+            .override_look_at = given.override_look_at,
+            .override_mouth = given.override_mouth,
+            .morphs = morphs.items,
+            .colors = try a.dupe(vrm.ColorBind, given.colors),
+            .textures = try a.dupe(vrm.TextureBind, given.textures),
+        });
+    }
+    set.expressions = out.items;
+    return set;
 }
 
 /// A model's file read as glTF, what an avatar's VRM 0.x keeps of its
@@ -1505,6 +1569,13 @@ const ModelScene = struct {
             try w.beginObject();
             const animations = self.prepared.settings.animations;
             try w.field("library", if (animations.len > 0) animations else std.mem.print(&name, "{s}#animations", .{self.source}) catch "");
+            try w.endObject();
+        }
+        // An avatar's expressions, by its model's path.
+        if (self.prepared.expressions) {
+            try w.key("Expressions3D");
+            try w.beginObject();
+            try w.field("avatar", self.source);
             try w.endObject();
         }
         try w.endObject();

@@ -116,6 +116,7 @@ const sound = @import("audio/audio.zig");
 // animation
 const tweening = @import("animation/tween.zig");
 const animation = @import("animation/animation.zig");
+const expressions = @import("animation/expressions.zig");
 const sprite_animation = @import("animation/sprite_frames.zig");
 
 // render
@@ -477,6 +478,9 @@ navigation: Navigation = .{},
 skeletons: skeleton_table.Skeletons = .{},
 /// Each `Skeleton3D`'s pose: where its bones are now.
 poses: skeleton_table.Poses = .{},
+/// Each avatar's expressions, by its model's path: see
+/// `animation/expressions.zig`.
+expression_sets: expressions.Sets = .{},
 /// What draws the 3D world: see `render/renderer3d.zig`.
 renderer3d: rendering3d.Renderer3D,
 /// What is gathered over frames for smooth soft edges: each view's last
@@ -703,6 +707,7 @@ pub const engine_components = .{
     skeleton_table.Skeleton3D,
     skeleton_table.BoneAttachment3D,
     morph.MorphWeights3D,
+    expressions.Expressions3D,
     components.RigidBody2D,
     components.CharacterBody2D,
     components.Collider2D,
@@ -1152,6 +1157,7 @@ pub fn destroy(self: *App) void {
     self.navigation.deinit(gpa);
     self.poses.deinit(gpa);
     self.skeletons.deinit(gpa);
+    self.expression_sets.deinit(gpa);
     self.screen_texture.deinit();
     self.shaders.deinit(gpa, &self.device);
     self.views.deinit(gpa);
@@ -6034,6 +6040,39 @@ pub fn setMorphWeight(self: *App, entity: ecs.Entity, name: []const u8, weight: 
     }
     const weights = self.world.get(entity, morph.MorphWeights3D) orelse return false;
     weights.weights[@intCast(at)] = weight;
+    return true;
+}
+
+// -------------------------------------------------------------------------
+// Expressions: see `animation/expressions.zig`. An avatar's expressions are
+// found by the `Expressions3D` on its root, which names its model; each by
+// its name - a preset by VRM 1.0's spelling, `blinkLeft`, or its field's,
+// `blink_left` - or the avatar's own by theirs.
+// -------------------------------------------------------------------------
+
+/// The expressions of the avatar whose root is `entity`: null for one with
+/// no `Expressions3D`, or whose model has none kept.
+pub fn expressionsOf(self: *App, entity: ecs.Entity) ?*const expressions.Set {
+    const weights = self.world.get(entity, expressions.Expressions3D) orelse return null;
+    return self.expression_sets.get(weights.avatarPath());
+}
+
+/// How far the avatar whose root is `entity` makes the expression called
+/// `name`: nought for one it has not.
+pub fn expressionWeight(self: *App, entity: ecs.Entity, name: []const u8) f32 {
+    const set = self.expressionsOf(entity) orelse return 0;
+    const at = set.find(name) orelse return 0;
+    return self.world.get(entity, expressions.Expressions3D).?.weightAt(set, at);
+}
+
+/// Have the avatar whose root is `entity` make the expression called
+/// `name` `weight` of the way, from nought to one: drawn at the end of the
+/// frame. Says whether it has such an expression.
+pub fn setExpression(self: *App, entity: ecs.Entity, name: []const u8, weight: f32) bool {
+    const set = self.expressionsOf(entity) orelse return false;
+    const at = set.find(name) orelse return false;
+    const held = self.world.get(entity, expressions.Expressions3D).?.weightOf(set, at) orelse return false;
+    held.* = std.math.clamp(weight, 0, 1);
     return true;
 }
 

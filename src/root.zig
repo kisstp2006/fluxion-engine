@@ -321,6 +321,9 @@ pub const BoneAttachment3D = components.BoneAttachment3D;
 /// How far each of a mesh's morphs is drawn: see `render/morph.zig`.
 pub const MorphWeights3D = components.MorphWeights3D;
 pub const morph = render.morph;
+/// The faces an avatar makes, by VRM's names: see `animation/expressions.zig`.
+pub const Expressions3D = components.Expressions3D;
+pub const expressions = @import("animation/expressions.zig");
 pub const skeleton = render.skeleton;
 pub const SkeletonHandle = render.skeleton.SkeletonHandle;
 /// What a 3D camera sees: what `App.drawWorld3D` draws the world through.
@@ -726,6 +729,7 @@ test {
     _ = @import("assets/vrm_meta.zig");
     _ = @import("assets/vrm_materials.zig");
     _ = @import("render/morph.zig");
+    _ = @import("animation/expressions.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

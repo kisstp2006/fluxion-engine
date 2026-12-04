@@ -3,11 +3,14 @@
 //! VRM - a person's avatar in a `.vrm`, which is a `.glb` - read from what
 //! `gltf.zig` keeps of the file's extensions into one `Avatar`, the same
 //! for VRM 0.x and 1.0 and shaped as 1.0 says it: who made it and what
-//! they allow (`Meta`), and which of its nodes are its bones as a person
-//! has them (`Humanoid`). A 0.x's are turned into 1.0's here, so nothing
-//! after has to know which it was: its permissions into 1.0's, its
-//! licence's name into what the licence allows, its thumbs' bones one
-//! further in.
+//! they allow (`Meta`), which of its nodes are its bones as a person has
+//! them (`Humanoid`), and the faces it makes (`Expression`). A 0.x's are
+//! turned into 1.0's here, so nothing after has to know which it was: its
+//! permissions into 1.0's, its licence's name into what the licence
+//! allows, its thumbs' bones one further in, its blend shape groups into
+//! expressions - a mesh's morph bound on each node that draws the mesh,
+//! weights of a hundred made weights of one, a material named made the
+//! material at its index.
 //!
 //! What is read is copied into the avatar's own arena: it outlives the
 //! model it was read from. Plain data, read on any thread.
@@ -24,6 +27,7 @@ const Allocator = std.mem.Allocator;
 const json = @import("fluxion_json");
 
 const gltf = @import("gltf.zig");
+const vrm_materials = @import("vrm_materials.zig");
 
 /// Which VRM a file is.
 pub const Version = enum {
@@ -243,6 +247,83 @@ pub const Humanoid = struct {
     }
 };
 
+/// One of the faces VRM names, which every avatar may make: a game asks
+/// any avatar for `blink` alike.
+pub const Preset = enum {
+    happy,
+    angry,
+    sad,
+    relaxed,
+    surprised,
+    aa,
+    ih,
+    ou,
+    ee,
+    oh,
+    blink,
+    blink_left,
+    blink_right,
+    look_up,
+    look_down,
+    look_left,
+    look_right,
+    neutral,
+
+    /// The presets a blink overridden takes down, a look, and a mouth.
+    pub const blinks = [_]Preset{ .blink, .blink_left, .blink_right };
+    pub const looks = [_]Preset{ .look_up, .look_down, .look_left, .look_right };
+    pub const mouths = [_]Preset{ .aa, .ih, .ou, .ee, .oh };
+};
+
+/// What an expression does to the blinks, the looks or the mouth while it
+/// is made: nothing; stops them while its weight is over nought; or takes
+/// them down by its weight.
+pub const Override = enum { none, block, blend };
+
+/// A morph an expression moves: target `index` of the mesh of node `node`,
+/// as far as `weight` - nought to one - when the expression is made all
+/// the way.
+pub const MorphBind = struct {
+    node: u32,
+    index: u32,
+    weight: f32,
+};
+
+/// Which colour of a material an expression changes.
+pub const ColorKind = enum { color, emission_color, shade_color, matcap_color, rim_color, outline_color };
+
+/// A material's colour an expression takes to `value`, linear - a 0.x's
+/// made so from the screen's - when it is made all the way.
+pub const ColorBind = struct {
+    material: u32,
+    kind: ColorKind,
+    value: [4]f32,
+};
+
+/// How far an expression moves and sizes a material's pictures when it is
+/// made all the way.
+pub const TextureBind = struct {
+    material: u32,
+    scale: [2]f32 = .{ 1, 1 },
+    offset: [2]f32 = .{ 0, 0 },
+};
+
+/// A face the avatar makes: one of VRM's presets, or one of its own by
+/// its name; what it moves, by its weight from nought to one.
+pub const Expression = struct {
+    /// The preset's name as 1.0 spells it - `blinkLeft` - or its own.
+    name: []const u8,
+    preset: ?Preset = null,
+    /// Made all the way at a weight over a half, and not at all below.
+    binary: bool = false,
+    override_blink: Override = .none,
+    override_look_at: Override = .none,
+    override_mouth: Override = .none,
+    morphs: []const MorphBind = &.{},
+    colors: []const ColorBind = &.{},
+    textures: []const TextureBind = &.{},
+};
+
 /// A VRM's avatar, 0.x or 1.0, as 1.0 says it. `deinit` lets go of it all.
 pub const Avatar = struct {
     arena: std.heap.ArenaAllocator,
@@ -253,6 +334,8 @@ pub const Avatar = struct {
     exporter: []const u8 = "",
     meta: Meta = .{},
     humanoid: Humanoid = .{},
+    /// Its presets first, in `Preset`'s order, then its own.
+    expressions: []const Expression = &.{},
     /// What does not hold, in words: one line each.
     notes: std.ArrayList([]const u8) = .empty,
 
@@ -317,12 +400,14 @@ pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
             avatar.spec_version = try reading.string(one.get("specVersion"));
             try reading.metaOne(one.get("meta"));
             try reading.bonesOne(one.get("humanoid").get("humanBones"));
+            try reading.expressionsOne(one.get("expressions"));
         },
         .vrm0 => {
             avatar.spec_version = try reading.string(zero.get("specVersion"));
             avatar.exporter = try reading.string(zero.get("exporterVersion"));
             try reading.metaZero(zero.get("meta"));
             try reading.bonesZero(zero.get("humanoid").get("humanBones"));
+            try reading.expressionsZero(zero.get("blendShapeMaster").get("blendShapeGroups"));
         },
     }
     try reading.checkBones();
@@ -545,6 +630,164 @@ const Reading = struct {
         humanoid.nodes.set(bone, at);
     }
 
+    /// 1.0's expressions: its presets, by their names, then its own.
+    fn expressionsOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        var out: std.ArrayList(Expression) = .empty;
+        const presets = given.get("preset");
+        for (presets.keys(), presets.values()) |name, value| {
+            const preset = spelled(Preset, name) orelse {
+                try self.note("{s} is not an expression VRM 1.0 has: it is passed over", .{name});
+                continue;
+            };
+            try out.append(self.a, try self.expressionOne(value, name, preset));
+        }
+        std.mem.sort(Expression, out.items, {}, presetsFirst);
+        const custom = given.get("custom");
+        for (custom.keys(), custom.values()) |name, value| {
+            if (spelled(Preset, name) != null or findExpression(out.items, name) != null) {
+                try self.note("the expression {s} is given twice: the first is kept", .{name});
+                continue;
+            }
+            try out.append(self.a, try self.expressionOne(value, name, null));
+        }
+        self.avatar.expressions = out.items;
+    }
+
+    fn expressionOne(self: *Reading, given: json.Value, name: []const u8, preset: ?Preset) Allocator.Error!Expression {
+        var morphs: std.ArrayList(MorphBind) = .empty;
+        for (given.get("morphTargetBinds").items()) |bind| {
+            const node = try self.nodeOf(name, bind.get("node")) orelse continue;
+            const index = bind.get("index").asInt(u32) orelse {
+                try self.note("the expression {s} binds a morph that is {f}, which is none", .{ name, bind.get("index") });
+                continue;
+            };
+            try morphs.append(self.a, .{ .node = node, .index = index, .weight = std.math.clamp(bind.get("weight").asFloat(f32) orelse 0, 0, 1) });
+        }
+        var colors: std.ArrayList(ColorBind) = .empty;
+        for (given.get("materialColorBinds").items()) |bind| {
+            const material = try self.materialOf(name, bind.get("material")) orelse continue;
+            const kind = if (bind.get("type").asString()) |text| spelled(ColorKind, text) else null;
+            if (kind == null) {
+                try self.note("the expression {s} changes a colour that is {f}, which VRM 1.0 has not", .{ name, bind.get("type") });
+                continue;
+            }
+            try colors.append(self.a, .{ .material = material, .kind = kind.?, .value = four(bind.get("targetValue"), .{ 0, 0, 0, 1 }) });
+        }
+        var textures: std.ArrayList(TextureBind) = .empty;
+        for (given.get("textureTransformBinds").items()) |bind| {
+            const material = try self.materialOf(name, bind.get("material")) orelse continue;
+            const scale = four(bind.get("scale"), .{ 1, 1, 0, 0 });
+            const offset = four(bind.get("offset"), .{ 0, 0, 0, 0 });
+            try textures.append(self.a, .{ .material = material, .scale = .{ scale[0], scale[1] }, .offset = .{ offset[0], offset[1] } });
+        }
+        return .{
+            .name = try self.a.dupe(u8, name),
+            .preset = preset,
+            .binary = given.get("isBinary").asBool() orelse false,
+            .override_blink = overrideOf(given.get("overrideBlink")),
+            .override_look_at = overrideOf(given.get("overrideLookAt")),
+            .override_mouth = overrideOf(given.get("overrideMouth")),
+            .morphs = morphs.items,
+            .colors = colors.items,
+            .textures = textures.items,
+        };
+    }
+
+    /// 0.x's blend shape groups as 1.0's expressions: a preset by its 0.x
+    /// name, one of its own - `unknown` - by the group's.
+    fn expressionsZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        var out: std.ArrayList(Expression) = .empty;
+        for (given.items()) |group| {
+            const preset_name = group.get("presetName").asString() orelse "unknown";
+            const preset = presetZero(preset_name);
+            const own = group.get("name").asString() orelse "";
+            if (preset == null and !std.ascii.eqlIgnoreCase(preset_name, "unknown")) try self.note("{s} is not a blend shape VRM 0.x has: it is the avatar's own", .{preset_name});
+            const name = if (preset) |held| spelling(held) else own;
+            if (name.len == 0) {
+                try self.note("a blend shape group has no name: it is passed over", .{});
+                continue;
+            }
+            if (findExpression(out.items, name) != null) {
+                try self.note("the expression {s} is given twice: the first is kept", .{name});
+                continue;
+            }
+            var morphs: std.ArrayList(MorphBind) = .empty;
+            for (group.get("binds").items()) |bind| {
+                const mesh = bind.get("mesh").asInt(u32) orelse continue;
+                const index = bind.get("index").asInt(u32) orelse continue;
+                if (mesh >= self.model.meshes.len) {
+                    try self.note("the expression {s} binds a morph of the mesh {d}, and the model has {d}", .{ name, mesh, self.model.meshes.len });
+                    continue;
+                }
+                // A weight out of a hundred, on each node that draws the mesh.
+                const weight = std.math.clamp((bind.get("weight").asFloat(f32) orelse 0) / 100, 0, 1);
+                for (self.model.nodes, 0..) |node, at| if (node.mesh == mesh) {
+                    try morphs.append(self.a, .{ .node = @intCast(at), .index = index, .weight = weight });
+                };
+            }
+            var colors: std.ArrayList(ColorBind) = .empty;
+            var textures: std.ArrayList(TextureBind) = .empty;
+            for (group.get("materialValues").items()) |value| {
+                const material_name = value.get("materialName").asString() orelse continue;
+                const material = materialNamed(self.model, material_name) orelse {
+                    try self.note("the expression {s} changes the material {s}, which the model has not", .{ name, material_name });
+                    continue;
+                };
+                const property = value.get("propertyName").asString() orelse continue;
+                const target = four(value.get("targetValue"), .{ 0, 0, 0, 1 });
+                if (std.mem.eql(u8, property, "_MainTex_ST")) {
+                    // Unity's picture starts at its bottom, glTF's at its top.
+                    try textures.append(self.a, .{ .material = material, .scale = .{ target[0], target[1] }, .offset = .{ target[2], 1 - target[1] - target[3] } });
+                    continue;
+                }
+                const kind = colorZero(property) orelse {
+                    try self.note("the expression {s} changes {s}, which VRM 1.0 has not: it is passed over", .{ name, property });
+                    continue;
+                };
+                // 0.x's colours are as the screen shows them; 1.0's are linear.
+                const decode = vrm_materials.decode;
+                try colors.append(self.a, .{ .material = material, .kind = kind, .value = .{ decode(target[0]), decode(target[1]), decode(target[2]), target[3] } });
+            }
+            try out.append(self.a, .{
+                .name = try self.a.dupe(u8, name),
+                .preset = preset,
+                .binary = group.get("isBinary").asBool() orelse false,
+                .morphs = morphs.items,
+                .colors = colors.items,
+                .textures = textures.items,
+            });
+        }
+        std.mem.sort(Expression, out.items, {}, presetsFirst);
+        self.avatar.expressions = out.items;
+    }
+
+    /// The node an expression's bind names, where it is one of the model's.
+    fn nodeOf(self: *Reading, name: []const u8, given: json.Value) Allocator.Error!?u32 {
+        const at = given.asInt(u32) orelse {
+            try self.note("the expression {s} binds a node that is {f}, which is none", .{ name, given });
+            return null;
+        };
+        if (at >= self.model.nodes.len) {
+            try self.note("the expression {s} binds the node {d}, and the model has {d}", .{ name, at, self.model.nodes.len });
+            return null;
+        }
+        return at;
+    }
+
+    /// The material an expression's bind names, where it is one of the
+    /// model's.
+    fn materialOf(self: *Reading, name: []const u8, given: json.Value) Allocator.Error!?u32 {
+        const at = given.asInt(u32) orelse {
+            try self.note("the expression {s} changes a material that is {f}, which is none", .{ name, given });
+            return null;
+        };
+        if (at >= self.model.materials.len) {
+            try self.note("the expression {s} changes the material {d}, and the model has {d}", .{ name, at, self.model.materials.len });
+            return null;
+        }
+        return at;
+    }
+
     /// Each bone VRM asks for there, and each under the one it hangs from.
     fn checkBones(self: *Reading) Allocator.Error!void {
         const humanoid = self.avatar.humanoid;
@@ -565,6 +808,63 @@ const Reading = struct {
         }
     }
 };
+
+/// Presets in `Preset`'s order first, as they were otherwise.
+fn presetsFirst(_: void, a: Expression, b: Expression) bool {
+    const at_a: usize = if (a.preset) |held| @intFromEnum(held) else std.math.maxInt(usize);
+    const at_b: usize = if (b.preset) |held| @intFromEnum(held) else std.math.maxInt(usize);
+    return at_a < at_b;
+}
+
+/// The expression called `name` among `expressions`.
+pub fn findExpression(expressions: []const Expression, name: []const u8) ?usize {
+    for (expressions, 0..) |held, at| if (std.mem.eql(u8, held.name, name)) return at;
+    return null;
+}
+
+fn overrideOf(given: json.Value) Override {
+    const text = given.asString() orelse return .none;
+    return std.meta.stringToEnum(Override, text) orelse .none;
+}
+
+/// Up to four numbers of an array, the rest `default`'s.
+fn four(given: json.Value, default: [4]f32) [4]f32 {
+    var out = default;
+    for (given.items(), 0..) |item, at| {
+        if (at >= 4) break;
+        out[at] = item.asFloat(f32) orelse out[at];
+    }
+    return out;
+}
+
+/// 0.x's preset names, as 1.0's: `joy` is `happy`, `a` is `aa`.
+fn presetZero(name: []const u8) ?Preset {
+    const table = [_]struct { []const u8, Preset }{
+        .{ "joy", .happy },        .{ "angry", .angry },          .{ "sorrow", .sad },        .{ "fun", .relaxed },
+        .{ "a", .aa },             .{ "i", .ih },                 .{ "u", .ou },              .{ "e", .ee },
+        .{ "o", .oh },             .{ "blink", .blink },          .{ "blink_l", .blink_left }, .{ "blink_r", .blink_right },
+        .{ "lookup", .look_up },   .{ "lookdown", .look_down },   .{ "lookleft", .look_left }, .{ "lookright", .look_right },
+        .{ "neutral", .neutral },
+    };
+    for (table) |pair| if (std.ascii.eqlIgnoreCase(name, pair[0])) return pair[1];
+    return null;
+}
+
+/// 0.x's material property for a colour, as 1.0's.
+fn colorZero(property: []const u8) ?ColorKind {
+    const table = [_]struct { []const u8, ColorKind }{
+        .{ "_Color", .color },         .{ "_EmissionColor", .emission_color }, .{ "_ShadeColor", .shade_color },
+        .{ "_RimColor", .rim_color },  .{ "_OutlineColor", .outline_color },
+    };
+    for (table) |pair| if (std.mem.eql(u8, property, pair[0])) return pair[1];
+    return null;
+}
+
+/// The first of the model's materials called `name`, as the file names it.
+fn materialNamed(model: *const gltf.Model, name: []const u8) ?u32 {
+    for (model.doc.materials, 0..) |held, at| if (std.mem.eql(u8, held.name, name)) return @intCast(at);
+    return null;
+}
 
 /// 0.x's name for a bone. Its thumb's three bones are one further out than
 /// 1.0's: its first is 1.0's metacarpal.
@@ -844,6 +1144,111 @@ test "bones that do not hold are said, and the avatar is read all the same" {
     try testing.expect(hasNote(avatar, "the avatar has no leftUpperLeg"));
     // 1.0 asks for no chest or neck.
     try testing.expect(!hasNote(avatar, "no neck"));
+}
+
+test "a VRM 1.0's expressions are read, its presets first and then its own, and binds that do not hold are said" {
+    var avatar = (try avatarOf(
+        \\{ "asset": { "version": "2.0" }, "materials": [{ "name": "Skin" }, { "name": "Eyes" }],
+        \\  "meshes": [{ "primitives": [] }, { "primitives": [] }],
+        \\  "nodes": [{ "name": "Body", "mesh": 0 }, { "name": "Face", "mesh": 1 }],
+        \\  "extensions": { "VRMC_vrm": { "specVersion": "1.0", "expressions": {
+        \\    "preset": {
+        \\      "blinkLeft": { "isBinary": true, "morphTargetBinds": [{ "node": 1, "index": 2, "weight": 1 }] },
+        \\      "happy": { "overrideBlink": "block", "overrideMouth": "blend",
+        \\        "morphTargetBinds": [{ "node": 1, "index": 0, "weight": 0.5 }, { "node": 9, "index": 0, "weight": 1 }],
+        \\        "materialColorBinds": [{ "material": 1, "type": "emissionColor", "targetValue": [1, 0.5, 0, 1] }, { "material": 0, "type": "glow", "targetValue": [1, 1, 1, 1] }],
+        \\        "textureTransformBinds": [{ "material": 1, "scale": [0.5, 0.5], "offset": [0.25, 0] }, { "material": 7 }] },
+        \\      "aa": { "morphTargetBinds": [{ "node": 1, "index": 1, "weight": 2 }] },
+        \\      "wink": {} },
+        \\    "custom": {
+        \\      "Smirk": { "overrideLookAt": "blend", "morphTargetBinds": [{ "node": 0, "index": 3, "weight": 0.75 }] },
+        \\      "aa": {} } } } } }
+    )).?;
+    defer avatar.deinit();
+    const expressions = avatar.expressions;
+    try testing.expectEqual(@as(usize, 4), expressions.len);
+    // The presets in VRM's order, whatever the file's.
+    try testing.expectEqualStrings("happy", expressions[0].name);
+    try testing.expectEqualStrings("aa", expressions[1].name);
+    try testing.expectEqualStrings("blinkLeft", expressions[2].name);
+    try testing.expectEqualStrings("Smirk", expressions[3].name);
+    try testing.expectEqual(@as(?Preset, .blink_left), expressions[2].preset);
+    try testing.expectEqual(@as(?Preset, null), expressions[3].preset);
+    try testing.expectEqual(@as(?usize, 3), findExpression(expressions, "Smirk"));
+
+    const happy = expressions[0];
+    try testing.expect(!happy.binary);
+    try testing.expectEqual(Override.block, happy.override_blink);
+    try testing.expectEqual(Override.none, happy.override_look_at);
+    try testing.expectEqual(Override.blend, happy.override_mouth);
+    try testing.expectEqual(@as(usize, 1), happy.morphs.len);
+    try testing.expectEqual(MorphBind{ .node = 1, .index = 0, .weight = 0.5 }, happy.morphs[0]);
+    try testing.expectEqual(@as(usize, 1), happy.colors.len);
+    try testing.expectEqual(ColorBind{ .material = 1, .kind = .emission_color, .value = .{ 1, 0.5, 0, 1 } }, happy.colors[0]);
+    try testing.expectEqual(@as(usize, 1), happy.textures.len);
+    try testing.expectEqual(TextureBind{ .material = 1, .scale = .{ 0.5, 0.5 }, .offset = .{ 0.25, 0 } }, happy.textures[0]);
+
+    // A weight is nought to one.
+    try testing.expectEqual(@as(f32, 1), expressions[1].morphs[0].weight);
+    try testing.expect(expressions[2].binary);
+    try testing.expectEqual(Override.blend, expressions[3].override_look_at);
+
+    try testing.expect(hasNote(avatar, "wink is not an expression VRM 1.0 has"));
+    try testing.expect(hasNote(avatar, "the expression happy binds the node 9, and the model has 2"));
+    try testing.expect(hasNote(avatar, "the expression happy changes a colour that is \"glow\""));
+    try testing.expect(hasNote(avatar, "the expression happy changes the material 7, and the model has 2"));
+    try testing.expect(hasNote(avatar, "the expression aa is given twice"));
+}
+
+test "a VRM 0.x's blend shapes are read as 1.0's expressions, each mesh's morph on each node that draws it" {
+    var avatar = (try avatarOf(
+        \\{ "asset": { "version": "2.0" }, "materials": [{ "name": "Skin" }, { "name": "Face_MToon" }],
+        \\  "meshes": [{ "primitives": [] }, { "primitives": [] }],
+        \\  "nodes": [{ "name": "Body", "mesh": 0 }, { "name": "Face", "mesh": 1 }, { "name": "Face too", "mesh": 1 }],
+        \\  "extensions": { "VRM": { "specVersion": "0.0", "blendShapeMaster": { "blendShapeGroups": [
+        \\    { "name": "Joy", "presetName": "joy", "binds": [{ "mesh": 1, "index": 4, "weight": 100 }] },
+        \\    { "name": "A", "presetName": "a", "binds": [{ "mesh": 1, "index": 0, "weight": 50 }, { "mesh": 5, "index": 0, "weight": 100 }] },
+        \\    { "name": "Blink_L", "presetName": "Blink_L", "isBinary": true, "binds": [{ "mesh": 0, "index": 1, "weight": 100 }] },
+        \\    { "name": "Cheeks", "presetName": "unknown", "materialValues": [
+        \\      { "materialName": "Face_MToon", "propertyName": "_Color", "targetValue": [1, 0.5, 0, 1] },
+        \\      { "materialName": "Face_MToon", "propertyName": "_MainTex_ST", "targetValue": [0.5, 0.5, 0.25, 0.125] },
+        \\      { "materialName": "Face_MToon", "propertyName": "_Glossiness", "targetValue": [1, 0, 0, 0] },
+        \\      { "materialName": "Hair", "propertyName": "_Color", "targetValue": [1, 1, 1, 1] } ] },
+        \\    { "name": "Neutral", "presetName": "neutral" },
+        \\    { "name": "Cheeks", "presetName": "unknown" } ] } } } }
+    )).?;
+    defer avatar.deinit();
+    const expressions = avatar.expressions;
+    try testing.expectEqual(@as(usize, 5), expressions.len);
+    // By 1.0's names: joy is happy, a is aa.
+    for ([_][]const u8{ "happy", "aa", "blinkLeft", "neutral", "Cheeks" }, expressions) |name, held| try testing.expectEqualStrings(name, held.name);
+
+    // A weight out of a hundred, on each node that draws the mesh.
+    const happy = expressions[0];
+    try testing.expectEqual(@as(?Preset, .happy), happy.preset);
+    try testing.expectEqual(@as(usize, 2), happy.morphs.len);
+    try testing.expectEqual(MorphBind{ .node = 1, .index = 4, .weight = 1 }, happy.morphs[0]);
+    try testing.expectEqual(MorphBind{ .node = 2, .index = 4, .weight = 1 }, happy.morphs[1]);
+    try testing.expectEqual(@as(f32, 0.5), expressions[1].morphs[0].weight);
+    try testing.expect(expressions[2].binary);
+    try testing.expectEqual(@as(usize, 0), expressions[3].morphs.len);
+
+    // Its colour made linear; its picture's offset from Unity's bottom to
+    // glTF's top.
+    const cheeks = expressions[4];
+    try testing.expectEqual(@as(?Preset, null), cheeks.preset);
+    try testing.expectEqual(@as(usize, 1), cheeks.colors.len);
+    try testing.expectEqual(@as(u32, 1), cheeks.colors[0].material);
+    try testing.expectEqual(ColorKind.color, cheeks.colors[0].kind);
+    try testing.expectApproxEqAbs(@as(f32, 1), cheeks.colors[0].value[0], 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, 0.214), cheeks.colors[0].value[1], 1e-3);
+    try testing.expectEqual(@as(f32, 0), cheeks.colors[0].value[2]);
+    try testing.expectEqual(TextureBind{ .material = 1, .scale = .{ 0.5, 0.5 }, .offset = .{ 0.25, 0.375 } }, cheeks.textures[0]);
+
+    try testing.expect(hasNote(avatar, "the expression aa binds a morph of the mesh 5, and the model has 2"));
+    try testing.expect(hasNote(avatar, "the expression Cheeks changes _Glossiness, which VRM 1.0 has not"));
+    try testing.expect(hasNote(avatar, "the expression Cheeks changes the material Hair, which the model has not"));
+    try testing.expect(hasNote(avatar, "the expression Cheeks is given twice"));
 }
 
 test "a VRM file named by FLUXION_TEST_VRM is an avatar with every bone VRM asks for, and nothing to say of it" {
