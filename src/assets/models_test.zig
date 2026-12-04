@@ -16,6 +16,8 @@ const components = @import("../scene/components.zig");
 const materials = @import("../render/materials.zig");
 const gltf = @import("gltf.zig");
 const models = @import("models.zig");
+const vrm = @import("vrm.zig");
+const vrm_meta = @import("vrm_meta.zig");
 const background_load = @import("background_load.zig");
 const animation = @import("../animation/animation.zig");
 const math = @import("fluxion_math");
@@ -527,6 +529,66 @@ test "import settings keep their material names and release every partial copy o
     const app = try appIn(&folder);
     defer app.destroy();
     try testing.checkAllAllocationFailures(testing.allocator, settingsWithAllocationFailures, .{app.project.files()});
+}
+
+fn vrmSettingsWithAllocationFailures(gpa: std.mem.Allocator, files: Project.Files) !void {
+    const settings = try models.settingsOf(gpa, files, "res://models/doll.vrm");
+    defer settings.deinit(gpa);
+    try testing.expect(settings.vrm != null);
+}
+
+test "what was accepted of a VRM's licence is kept beside it, said of no other model, and asked again when its meta changes" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const app = try appIn(&folder);
+    defer app.destroy();
+    const files = app.project.files();
+
+    var meta: vrm.Meta = .{
+        .name = "Doll",
+        .authors = &.{ "Ann", "Bo" },
+        .license_url = "https://vrm.dev/licenses/1.0/",
+        .avatar_permission = .{ .is = .only_author },
+        .commercial_usage = .{ .is = .personal_non_profit },
+        .allow_redistribution = .{ .is = false },
+    };
+    const accepted = try models.vrmLicenceOf(testing.allocator, meta, "2026-12-04T10:31:00Z");
+    defer accepted.deinit(testing.allocator);
+    try testing.expect(accepted.restricts("allow_redistribution"));
+    try testing.expect(accepted.restricts("commercial_usage"));
+    try testing.expect(!accepted.restricts("credit_notation"));
+    try testing.expect(accepted.credit);
+
+    var settings: models.ImportSettings = .{};
+    try settings.setVrm(testing.allocator, accepted);
+    defer settings.deinit(testing.allocator);
+    try models.writeSettings(testing.allocator, files, "res://models/doll.vrm", settings);
+
+    var read = try models.settingsOf(testing.allocator, files, "res://models/doll.vrm");
+    defer read.deinit(testing.allocator);
+    const hashed = vrm_meta.hash(meta);
+    try testing.expect(read.acceptsVrm(&hashed));
+    try testing.expectEqualStrings("Doll", read.vrm.?.name);
+    try testing.expectEqualStrings("Bo", read.vrm.?.authors[1]);
+    try testing.expectEqualStrings("https://vrm.dev/licenses/1.0/", read.vrm.?.license);
+    try testing.expect(read.vrm.?.restricts("avatar_permission"));
+    try testing.checkAllAllocationFailures(testing.allocator, vrmSettingsWithAllocationFailures, .{files});
+
+    // A meta that says anything else is not what was accepted.
+    meta.allow_redistribution = .{ .is = true };
+    const changed = vrm_meta.hash(meta);
+    try testing.expect(!read.acceptsVrm(&changed));
+
+    // A model that is no VRM says nothing of one.
+    try models.writeSettings(testing.allocator, files, "res://models/tri.gltf", .{ .scale = 0.5 });
+    const text = try app.readText(testing.allocator, "res://models/tri.gltf.import");
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "vrm") == null);
+    var plain = try models.settingsOf(testing.allocator, files, "res://models/tri.gltf");
+    defer plain.deinit(testing.allocator);
+    try testing.expect(plain.vrm == null);
+    try testing.expect(!plain.acceptsVrm(&hashed));
 }
 
 test "a model's import settings scale its root" {

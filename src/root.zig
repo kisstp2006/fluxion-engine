@@ -274,6 +274,9 @@ pub const gltf = @import("assets/gltf.zig");
 /// A VRM's avatar - who made it, what they allow, its bones as a
 /// person's - read from a model's glTF: see `assets/vrm.zig`.
 pub const vrm = @import("assets/vrm.zig");
+/// What a VRM's licence keeps from being done and asks, in words: see
+/// `assets/vrm_meta.zig`.
+pub const vrm_meta = @import("assets/vrm_meta.zig");
 /// A model's pictures and materials written as files of the project's own,
 /// the model drawn from them: see `assets/model_extract.zig`.
 pub const model_extract = @import("assets/model_extract.zig");
@@ -712,6 +715,7 @@ test {
     _ = @import("render/materials.zig");
     _ = @import("assets/gltf.zig");
     _ = @import("assets/vrm.zig");
+    _ = @import("assets/vrm_meta.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

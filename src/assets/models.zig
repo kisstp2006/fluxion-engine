@@ -48,7 +48,9 @@
 //! - **`<file>.import`** beside the model says how it is brought in:
 //!   `{ "scale": 0.01 }` for a model made in centimetres, and
 //!   `"lightmap_uvs": true` for one a lightmap lights that brings no second
-//!   coordinates of its own: they are worked out as it is read.
+//!   coordinates of its own: they are worked out as it is read. A VRM's
+//!   says what was accepted of its licence, in `vrm`: an editor asks before
+//!   it reads one, and a game reads it either way.
 //!
 //! A model read in the background (`App.loadInBackground`) has its meshes
 //! made and its pictures decoded on the loading threads, each on its own;
@@ -70,6 +72,8 @@ const Project = @import("../project/Project.zig");
 const attr = @import("../reflect/attr.zig");
 const file_table = @import("file_table.zig");
 const gltf = @import("gltf.zig");
+const vrm = @import("vrm.zig");
+const vrm_meta = @import("vrm_meta.zig");
 const mesh = @import("../render/mesh.zig");
 const lods = @import("../render/lods.zig");
 const SceneHandle = @import("scene_table.zig").SceneHandle;
@@ -218,14 +222,98 @@ pub const ImportSettings = struct {
     /// `model_extract.animations` writes, to edit. Empty for its own. One that
     /// is not there is said, and its own are played.
     animations: []const u8 = "",
+    /// What a person accepted of a VRM avatar's licence before it came into
+    /// the project, as an editor asks it: null for a model that is not one,
+    /// or one not accepted yet - which an editor does not read.
+    vrm: ?VrmLicence = null,
 
     // The files put in place are named in the file, not changed in an
-    // inspector.
+    // inspector; what was accepted is an editor's to write.
     pub const reflect_fields = .{
         .materials = .{attr.Hidden{}},
         .textures = .{attr.Hidden{}},
         .animations = .{attr.Hidden{}},
+        .vrm = .{attr.Hidden{}},
     };
+
+    /// What was accepted of a VRM's licence, and what an export credits the
+    /// avatar with: see `assets/vrm_meta.zig`.
+    pub const VrmLicence = struct {
+        /// The meta accepted, by `vrm_meta.hash`: a file whose meta says
+        /// anything else is asked about again.
+        meta_hash: []const u8 = "",
+        /// When, in UTC: `2026-12-04T10:31:00Z`.
+        at: []const u8 = "",
+        /// What it keeps from being done, each as `vrm_meta.Restriction.code`
+        /// writes it: `allow_redistribution:false`.
+        restrictions: []const []const u8 = &.{},
+        /// The avatar's name and authors, and where its licence is - or a
+        /// 0.x licence's name: what it is credited with.
+        name: []const u8 = "",
+        authors: []const []const u8 = &.{},
+        license: []const u8 = "",
+        /// Whether its authors are to be named where it is used.
+        credit: bool = true,
+
+        /// Whether it keeps `field` from being done: `"allow_redistribution"`.
+        pub fn restricts(self: VrmLicence, field: []const u8) bool {
+            for (self.restrictions) |code| {
+                if (std.mem.startsWith(u8, code, field) and code.len > field.len and code[field.len] == ':') return true;
+            }
+            return false;
+        }
+
+        /// A copy, each string `gpa`'s.
+        pub fn dupe(self: VrmLicence, gpa: Allocator) Allocator.Error!VrmLicence {
+            var out: VrmLicence = .{ .credit = self.credit };
+            errdefer out.deinit(gpa);
+            out.meta_hash = try gpa.dupe(u8, self.meta_hash);
+            out.at = try gpa.dupe(u8, self.at);
+            out.name = try gpa.dupe(u8, self.name);
+            out.license = try gpa.dupe(u8, self.license);
+            out.restrictions = try dupeAll(gpa, self.restrictions);
+            out.authors = try dupeAll(gpa, self.authors);
+            return out;
+        }
+
+        fn dupeAll(gpa: Allocator, list: []const []const u8) Allocator.Error![]const []const u8 {
+            const out = try gpa.alloc([]const u8, list.len);
+            var made: usize = 0;
+            errdefer {
+                for (out[0..made]) |held| gpa.free(held);
+                gpa.free(out);
+            }
+            for (list, out) |held, *copy| {
+                copy.* = try gpa.dupe(u8, held);
+                made += 1;
+            }
+            return out;
+        }
+
+        /// Lets go of what `dupe` made.
+        pub fn deinit(self: VrmLicence, gpa: Allocator) void {
+            for ([_][]const u8{ self.meta_hash, self.at, self.name, self.license }) |held| gpa.free(held);
+            for ([_][]const []const u8{ self.restrictions, self.authors }) |list| {
+                for (list) |held| gpa.free(held);
+                gpa.free(list);
+            }
+        }
+    };
+
+    /// Whether the VRM licence accepted is that of the meta whose
+    /// `vrm_meta.hash` is `meta_hash`.
+    pub fn acceptsVrm(self: ImportSettings, meta_hash: []const u8) bool {
+        const held = self.vrm orelse return false;
+        return held.meta_hash.len > 0 and std.mem.eql(u8, held.meta_hash, meta_hash);
+    }
+
+    /// What was accepted of a VRM's licence put in place of what was: the
+    /// settings' own copy, freed with `gpa` as the rest are.
+    pub fn setVrm(self: *ImportSettings, gpa: Allocator, licence: ?VrmLicence) Allocator.Error!void {
+        const copy = if (licence) |given| try given.dupe(gpa) else null;
+        if (self.vrm) |held| held.deinit(gpa);
+        self.vrm = copy;
+    }
 
     pub const TextureCompression = enum { project, compressed, uncompressed };
 
@@ -323,6 +411,7 @@ pub const ImportSettings = struct {
     }
 
     pub fn deinit(self: ImportSettings, gpa: Allocator) void {
+        if (self.vrm) |held| held.deinit(gpa);
         if (self.animations.len > 0) gpa.free(self.animations);
         for (self.materials) |entry| {
             gpa.free(entry.name);
@@ -336,6 +425,27 @@ pub const ImportSettings = struct {
         gpa.free(self.textures);
     }
 };
+
+/// What accepting the licence of an avatar of `meta` at `at` - a time in
+/// UTC - keeps: the caller's, to `deinit` with `gpa`.
+pub fn vrmLicenceOf(gpa: Allocator, meta: vrm.Meta, at: []const u8) Allocator.Error!ImportSettings.VrmLicence {
+    var restricted: [vrm_meta.most]vrm_meta.Restriction = undefined;
+    const found = vrm_meta.restrictions(meta, &restricted);
+    var codes: [vrm_meta.most][]const u8 = undefined;
+    var code_buffers: [vrm_meta.most][160]u8 = undefined;
+    for (found, codes[0..found.len], code_buffers[0..found.len]) |restriction, *code, *buffer| code.* = restriction.code(buffer);
+    const hashed = vrm_meta.hash(meta);
+    const given: ImportSettings.VrmLicence = .{
+        .meta_hash = &hashed,
+        .at = at,
+        .restrictions = codes[0..found.len],
+        .name = meta.name,
+        .authors = meta.authors,
+        .license = if (meta.license_url.len > 0) meta.license_url else meta.license_name,
+        .credit = !meta.credit_notation.eql(.unnecessary),
+    };
+    return given.dupe(gpa);
+}
 
 /// A model's import settings, or what they start as when it has none or
 /// they do not read: the caller's, to `deinit` with `gpa`.
@@ -358,7 +468,9 @@ pub fn settingsOf(gpa: Allocator, files: Project.Files, file: []const u8) Alloca
     out.materials = &.{};
     out.textures = &.{};
     out.animations = "";
+    out.vrm = null;
     errdefer out.deinit(gpa);
+    if (parsed.value.vrm) |held| out.vrm = try held.dupe(gpa);
     if (parsed.value.animations.len > 0) {
         if (files.read(gpa, parsed.value.animations, .limited(file_table.file_limit))) |found| {
             gpa.free(found);
@@ -871,9 +983,10 @@ fn textureFile(app: *App, file: []const u8, settings: ImportSettings, normal: bo
 }
 
 /// Write `settings` as the import beside the model `source`: what an editor
-/// changes, and what an extraction adds its files to.
+/// changes, and what an extraction adds its files to. What is null is left
+/// out: a model that is no VRM says nothing of one.
 pub fn writeSettings(gpa: Allocator, files: Project.Files, source: []const u8, settings: ImportSettings) !void {
-    const text = try json.stringify(gpa, settings, .{ .indent = 2 });
+    const text = try json.stringify(gpa, settings, .{ .indent = 2, .skip_nulls = true });
     defer gpa.free(text);
     const path = try std.mem.concat(gpa, u8, &.{ source, import_extension });
     defer gpa.free(path);
