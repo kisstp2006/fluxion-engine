@@ -117,6 +117,7 @@ const sound = @import("audio/audio.zig");
 const tweening = @import("animation/tween.zig");
 const animation = @import("animation/animation.zig");
 const expressions = @import("animation/expressions.zig");
+const avatars = @import("animation/avatars.zig");
 const sprite_animation = @import("animation/sprite_frames.zig");
 
 // render
@@ -481,6 +482,9 @@ poses: skeleton_table.Poses = .{},
 /// Each avatar's expressions, by its model's path: see
 /// `animation/expressions.zig`.
 expression_sets: expressions.Sets = .{},
+/// Each avatar's person - its bones and how it looks - by its model's
+/// path: see `animation/avatars.zig`.
+avatar_rigs: avatars.Rigs = .{},
 /// What draws the 3D world: see `render/renderer3d.zig`.
 renderer3d: rendering3d.Renderer3D,
 /// What is gathered over frames for smooth soft edges: each view's last
@@ -708,6 +712,8 @@ pub const engine_components = .{
     skeleton_table.BoneAttachment3D,
     morph.MorphWeights3D,
     expressions.Expressions3D,
+    avatars.Avatar3D,
+    avatars.LookAt3D,
     components.RigidBody2D,
     components.CharacterBody2D,
     components.Collider2D,
@@ -1158,6 +1164,7 @@ pub fn destroy(self: *App) void {
     self.poses.deinit(gpa);
     self.skeletons.deinit(gpa);
     self.expression_sets.deinit(gpa);
+    self.avatar_rigs.deinit(gpa);
     self.screen_texture.deinit();
     self.shaders.deinit(gpa, &self.device);
     self.views.deinit(gpa);
@@ -6074,6 +6081,20 @@ pub fn setExpression(self: *App, entity: ecs.Entity, name: []const u8, weight: f
     const held = self.world.get(entity, expressions.Expressions3D).?.weightOf(set, at) orelse return false;
     held.* = std.math.clamp(weight, 0, 1);
     return true;
+}
+
+// -------------------------------------------------------------------------
+// Avatars: see `animation/avatars.zig`. An avatar's bones are found by the
+// `Avatar3D` on its root, which names its model; where it looks, by the
+// `LookAt3D` beside it.
+// -------------------------------------------------------------------------
+
+/// Where the avatar whose root is `entity` has one of a person's bones: a
+/// bone of a `Skeleton3D`'s - which `setBoneRotation` and the rest turn -
+/// or an entity of its own. Null for one it has not, or an entity that is
+/// no avatar's root.
+pub fn humanBone(self: *App, entity: ecs.Entity, bone: avatars.HumanBone) ?avatars.BoneAt {
+    return avatars.humanBone(self, entity, bone);
 }
 
 /// Write a lightmap to a `.lightmap` file at `path`.

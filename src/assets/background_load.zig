@@ -410,6 +410,7 @@ pub const Load = struct {
                 break :made .{ .model = model, .settings = try models.settingsOf(self.gpa, self.files, self.source) };
             };
             try self.prepared.?.holdChains();
+            try self.prepared.?.holdSeen();
             const model = &self.prepared.?.model;
             if (self.streaming) {
                 // One GPU mesh/material per package; large authoring models

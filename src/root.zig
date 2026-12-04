@@ -324,6 +324,11 @@ pub const morph = render.morph;
 /// The faces an avatar makes, by VRM's names: see `animation/expressions.zig`.
 pub const Expressions3D = components.Expressions3D;
 pub const expressions = @import("animation/expressions.zig");
+/// A model that is a person, as one: its bones by a person's names, and
+/// where it looks. See `animation/avatars.zig`.
+pub const Avatar3D = components.Avatar3D;
+pub const LookAt3D = components.LookAt3D;
+pub const avatars = @import("animation/avatars.zig");
 pub const skeleton = render.skeleton;
 pub const SkeletonHandle = render.skeleton.SkeletonHandle;
 /// What a 3D camera sees: what `App.drawWorld3D` draws the world through.
@@ -730,6 +735,7 @@ test {
     _ = @import("assets/vrm_materials.zig");
     _ = @import("render/morph.zig");
     _ = @import("animation/expressions.zig");
+    _ = @import("animation/avatars.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

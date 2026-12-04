@@ -20,7 +20,9 @@ const vrm = @import("vrm.zig");
 const vrm_meta = @import("vrm_meta.zig");
 const background_load = @import("background_load.zig");
 const animation = @import("../animation/animation.zig");
+const avatars = @import("../animation/avatars.zig");
 const math = @import("fluxion_math");
+const ecs = @import("fluxion_ecs");
 const rhi = @import("fluxion_rhi");
 
 const Transform3D = components.Transform3D;
@@ -1159,6 +1161,302 @@ test "an avatar FLUXION_TEST_VRM names has its face's morphs, each by its name" 
     std.debug.print("{d} meshes with morphs, {d} morphs, {d} vertices moved in all\n", .{ meshes, morphs, deltas });
     for (model.notes.items) |note| std.debug.print("note: {s}\n", .{note});
     try testing.expect(morphs > 0);
+}
+
+/// A person: hips, a head turned a quarter about x at rest - as a bone made
+/// in Blender is - and two eyes, the left turned about z, bending a body of
+/// three triangles: one on the hips; one a corner of which the head moves
+/// half; and one on the left eye, alone in a second surface. A VRM 1.0 that
+/// looks by `kind`, its outer maps going `outer` for ninety degrees off,
+/// its inner half as far, with a look left and a look up to make.
+fn personGltf(gpa: std.mem.Allocator, kind: []const u8, outer: f32) ![]u8 {
+    var raw: std.ArrayList(u8) = .empty;
+    defer raw.deinit(gpa);
+    const positions = [_]f32{
+        -0.5, 0,    0,    0.5,  0,    0,    0,    0.5,  0,
+        -0.1, 1.4,  0,    0.1,  1.4,  0,    0,    1.6,  0,
+        0.02, 1.55, 0.05, 0.04, 1.55, 0.05, 0.03, 1.57, 0.05,
+    };
+    const weights = [_]f32{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0.5, 0.5, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 };
+    const joints = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0 };
+    const body = [_]u16{ 0, 1, 2, 3, 4, 5 };
+    const eye = [_]u16{ 6, 7, 8 };
+    try raw.appendSlice(gpa, std.mem.sliceAsBytes(&positions)); // 0, 108
+    try raw.appendSlice(gpa, std.mem.sliceAsBytes(&weights)); // 108, 144
+    try raw.appendSlice(gpa, &joints); // 252, 36
+    try raw.appendSlice(gpa, std.mem.sliceAsBytes(&body)); // 288, 12
+    try raw.appendSlice(gpa, std.mem.sliceAsBytes(&eye)); // 300, 6
+    const coded = try gpa.alloc(u8, std.base64.standard.Encoder.calcSize(raw.items.len));
+    defer gpa.free(coded);
+    _ = std.base64.standard.Encoder.encode(coded, raw.items);
+    const half = std.math.sqrt1_2;
+    return std.fmt.allocPrint(gpa,
+        \\{{
+        \\  "asset": {{ "version": "2.0" }},
+        \\  "scene": 0,
+        \\  "scenes": [{{ "nodes": [0] }}],
+        \\  "nodes": [
+        \\    {{ "name": "Person", "children": [1, 5] }},
+        \\    {{ "name": "Hips", "translation": [0, 1, 0], "children": [2] }},
+        \\    {{ "name": "Head", "translation": [0, 0.5, 0], "rotation": [{d}, 0, 0, {d}], "children": [3, 4] }},
+        \\    {{ "name": "LeftEye", "translation": [0.03, 0, 0.05], "rotation": [0, 0, 0.247404, 0.968912] }},
+        \\    {{ "name": "RightEye", "translation": [-0.03, 0, 0.05] }},
+        \\    {{ "name": "Body", "mesh": 0, "skin": 0 }}
+        \\  ],
+        \\  "meshes": [{{ "name": "Body", "primitives": [
+        \\    {{ "attributes": {{ "POSITION": 0, "WEIGHTS_0": 1, "JOINTS_0": 2 }}, "indices": 3 }},
+        \\    {{ "attributes": {{ "POSITION": 0, "WEIGHTS_0": 1, "JOINTS_0": 2 }}, "indices": 4 }} ] }}],
+        \\  "skins": [{{ "name": "Bones", "joints": [1, 2, 3, 4] }}],
+        \\  "accessors": [
+        \\    {{ "bufferView": 0, "componentType": 5126, "count": 9, "type": "VEC3" }},
+        \\    {{ "bufferView": 1, "componentType": 5126, "count": 9, "type": "VEC4" }},
+        \\    {{ "bufferView": 2, "componentType": 5121, "count": 9, "type": "VEC4" }},
+        \\    {{ "bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR" }},
+        \\    {{ "bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR" }}
+        \\  ],
+        \\  "bufferViews": [
+        \\    {{ "buffer": 0, "byteOffset": 0, "byteLength": 108 }}, {{ "buffer": 0, "byteOffset": 108, "byteLength": 144 }},
+        \\    {{ "buffer": 0, "byteOffset": 252, "byteLength": 36 }}, {{ "buffer": 0, "byteOffset": 288, "byteLength": 12 }},
+        \\    {{ "buffer": 0, "byteOffset": 300, "byteLength": 6 }}
+        \\  ],
+        \\  "buffers": [{{ "byteLength": {d}, "uri": "data:application/octet-stream;base64,{s}" }}],
+        \\  "extensions": {{ "VRMC_vrm": {{ "specVersion": "1.0",
+        \\    "humanoid": {{ "humanBones": {{ "hips": {{ "node": 1 }}, "head": {{ "node": 2 }}, "leftEye": {{ "node": 3 }}, "rightEye": {{ "node": 4 }} }} }},
+        \\    "lookAt": {{ "type": "{s}", "offsetFromHeadBone": [0, 0.06, 0],
+        \\      "rangeMapHorizontalOuter": {{ "inputMaxValue": 90, "outputScale": {d} }},
+        \\      "rangeMapHorizontalInner": {{ "inputMaxValue": 90, "outputScale": {d} }},
+        \\      "rangeMapVerticalUp": {{ "inputMaxValue": 90, "outputScale": {d} }},
+        \\      "rangeMapVerticalDown": {{ "inputMaxValue": 90, "outputScale": {d} }} }},
+        \\    "expressions": {{ "preset": {{ "lookLeft": {{}}, "lookUp": {{}} }} }} }} }}
+        \\}}
+    , .{ half, half, raw.items.len, coded, kind, outer, outer / 2, outer, outer });
+}
+
+/// Which way the eye `bone` of `skeleton` looks now, as it looked at rest
+/// along +Z - turned `rest` then, in the model's space.
+fn lookOf(app: *App, skeleton: ecs.Entity, bone: u32, rest: math.Quat) math.Vec3 {
+    const now = app.boneGlobalPose(skeleton, bone).?.rotation;
+    return now.mul(rest.conj()).rotate(.unit_z);
+}
+
+fn expectNear(want: math.Vec3, got: math.Vec3) !void {
+    if (want.sub(got).len() < 1e-3) return;
+    std.debug.print("want {any}, got {any}\n", .{ want, got });
+    return error.TestExpectedApproxEqAbs;
+}
+
+test "an avatar's bones are found by a person's names, and its eyes turn to what it looks at as far as its maps say" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try personGltf(testing.allocator, "bone", 90);
+    defer testing.allocator.free(text);
+    try folder.put("models/person.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    try testing.expectEqualStrings("res://models/person.gltf", app.world.get(root, components.Avatar3D).?.avatarPath());
+    // It looks at nothing until it is told to.
+    try testing.expectEqual(avatars.LookMode.none, app.world.get(root, components.LookAt3D).?.mode);
+
+    // Its bones are its skeleton's, on the entity they hang from.
+    const person = app.find("Person").?;
+    const head = app.humanBone(root, .head).?;
+    try testing.expect(head.entity.eql(person));
+    const head_bone: u32 = @intCast(app.findBone(person, "Head"));
+    try testing.expectEqual(@as(?u32, head_bone), head.bone);
+    const left = app.humanBone(root, .left_eye).?.bone.?;
+    const right = app.humanBone(root, .right_eye).?.bone.?;
+    try testing.expect(app.humanBone(root, .left_upper_arm) == null);
+    try testing.expect(app.humanBone(person, .head) == null);
+
+    // How each eye is turned at rest, in the model's space.
+    const head_rest: math.Quat = .fromAxisAngle(.unit_x, std.math.pi / 2.0);
+    const left_rest = head_rest.mul(.{ .x = 0, .y = 0, .z = 0.247404, .w = 0.968912 });
+    const right_rest = head_rest;
+    _ = try app.step();
+    try expectNear(.unit_z, lookOf(app, person, left, left_rest));
+
+    // A ball to its front left, level with its eyes - 6 cm above its head
+    // bone: the left eye goes out all the way, the right in half as far.
+    const ball = try app.world.spawnWith(.{Transform3D.at(1, 1.56, 1)});
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 2.56, 1), Camera3D{} });
+    const look = app.world.get(root, components.LookAt3D).?;
+    look.* = .{ .mode = .entity, .target = ball };
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 45), look.yaw, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 0), look.pitch, 1e-3);
+    const eighth = std.math.pi / 8.0;
+    try expectNear(.init(std.math.sqrt1_2, 0, std.math.sqrt1_2), lookOf(app, person, left, left_rest));
+    try expectNear(.init(@sin(eighth), 0, @cos(eighth)), lookOf(app, person, right, right_rest));
+
+    // The camera, as far above its eyes as it is in front: both look up.
+    look.mode = .camera;
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 45), look.pitch, 1e-3);
+    try expectNear(.init(0, std.math.sqrt1_2, std.math.sqrt1_2), lookOf(app, person, left, left_rest));
+    try expectNear(.init(0, std.math.sqrt1_2, std.math.sqrt1_2), lookOf(app, person, right, right_rest));
+
+    // Its head turned to its left, the ball there is straight ahead: its
+    // eyes look where its head does.
+    app.setBoneRotation(person, head.bone.?, math.Quat.fromAxisAngle(.unit_y, std.math.pi / 2.0).mul(head_rest));
+    app.world.get(ball, Transform3D).?.position = .init(5, 1.56, 0);
+    look.mode = .entity;
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 0), look.yaw, 1e-3);
+    try expectNear(.unit_x, lookOf(app, person, left, left_rest));
+
+    // Told where to look, it looks there - the right eye out all the way
+    // to its right; told nothing, its eyes are left as they are.
+    app.resetPose(person);
+    look.* = .{ .mode = .angles, .yaw = -90, .pitch = 0 };
+    _ = try app.step();
+    try expectNear(.init(-1, 0, 0), lookOf(app, person, right, right_rest));
+    look.mode = .none;
+    app.resetPose(person);
+    _ = try app.step();
+    try expectNear(.unit_z, lookOf(app, person, right, right_rest));
+}
+
+test "an avatar that looks by its expressions makes its look's, as far as its maps say" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try personGltf(testing.allocator, "expression", 1);
+    defer testing.allocator.free(text);
+    try folder.put("models/person.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    const ball = try app.world.spawnWith(.{Transform3D.at(1, 1.56, 1)});
+    app.world.get(root, components.LookAt3D).?.* = .{ .mode = .entity, .target = ball };
+    _ = try app.step();
+    const weights = app.world.get(root, components.Expressions3D).?;
+    try testing.expectApproxEqAbs(@as(f32, 0.5), weights.look_left, 1e-4);
+    try testing.expectEqual(@as(f32, 0), weights.look_right);
+    try testing.expectApproxEqAbs(@as(f32, 0), weights.look_up, 1e-4);
+    // Its eyes' bones are left as they are.
+    const person = app.find("Person").?;
+    const left = app.humanBone(root, .left_eye).?.bone.?;
+    try testing.expect(app.bonePose(person, left).?.rotation.sameRotation(.{ .x = 0, .y = 0, .z = 0.247404, .w = 0.968912 }));
+}
+
+test "an avatar whose import sets its person's layers is seen whole from elsewhere and without its head from its own eyes" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try personGltf(testing.allocator, "bone", 10);
+    defer testing.allocator.free(text);
+    try folder.put("models/person.gltf", text);
+    try folder.put("models/headless.gltf", text);
+    try folder.put("models/headless.gltf.import", "{ \"first_person_layer\": 9, \"third_person_layer\": 10 }");
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    // Set nothing, it is drawn whole for every camera.
+    const plain = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    const plain_body = app.findPath(plain, "Person/Body").?;
+    try testing.expectEqual(@as(u32, 1), app.world.get(plain_body, MeshInstance3D).?.layers);
+    try testing.expect(app.findPath(plain, "Person/Body/Body (first person)") == null);
+    try testing.expect(app.findMesh("res://models/person.gltf#mesh/0/first_person") == null);
+
+    // Its body - which VRM says nothing of - on the third person's layer,
+    // and a copy of it without the triangles its head and eye move on the
+    // first's, bent by the same bones.
+    const root = try app.instantiate(try app.loadScene("res://models/headless.gltf"), .none);
+    const body = app.findPath(root, "Person/Body").?;
+    const whole = app.world.get(body, MeshInstance3D).?;
+    try testing.expectEqual(@as(u32, 1 << 9), whole.layers);
+    const copy = app.findPath(root, "Person/Body/Body (first person)").?;
+    const own = app.world.get(copy, MeshInstance3D).?;
+    try testing.expectEqual(@as(u32, 1 << 8), own.layers);
+    try testing.expect(own.skeleton.eql(whole.skeleton));
+    const headless = app.meshOf(own.mesh).?;
+    const full = app.meshOf(whole.mesh).?;
+    try testing.expectEqual(@as(usize, 9), full.indices.len);
+    try testing.expectEqual(@as(usize, 2), full.surfaces.len);
+    try testing.expectEqual(@as(usize, 3), headless.indices.len);
+    try testing.expectEqual(@as(usize, 1), headless.surfaces.len);
+    try testing.expectEqual(full.skin.len, headless.skin.len);
+    _ = try app.step();
+}
+
+test "an avatar FLUXION_TEST_VRM names has its bones where its scene has them, looks with its eyes, and is seen without its head from them" {
+    // A real avatar is not the engine's to ship: the person running the
+    // tests names one of their own, or the test is passed over.
+    const path = testing.environ.getAlloc(testing.allocator, "FLUXION_TEST_VRM") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 30));
+    defer testing.allocator.free(bytes);
+    var avatar = (try vrm.fromBytes(testing.allocator, bytes)) orelse return error.TestUnexpectedResult;
+    defer avatar.deinit();
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    try folder.put("models/avatar.vrm", bytes);
+    try folder.put("models/avatar.vrm.import", "{ \"first_person_layer\": 9, \"third_person_layer\": 10 }");
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/avatar.vrm"), .none);
+    // Every bone it has is found, and each one VRM asks for.
+    for (std.enums.values(vrm.HumanBone)) |bone| {
+        const found = app.humanBone(root, bone);
+        if (avatar.humanoid.node(bone) != null and found == null) {
+            std.debug.print("{s} is not found\n", .{vrm.spelling(bone)});
+            return error.TestUnexpectedResult;
+        }
+        if (bone.required(avatar.version)) try testing.expect(found != null);
+    }
+
+    // Something far to its left: each eye turns as far as its maps say.
+    _ = try app.step();
+    const head = app.humanBone(root, .head).?;
+    const head_at = avatars.placeIn(app, root, head).?.translation;
+    const front = math.Vec3.fromArray(avatar.front());
+    const left_way = math.Vec3.unit_y.cross(front);
+    const ball = try app.world.spawnWith(.{Transform3D{ .position = head_at.add(left_way.scale(10)) }});
+    const eyes = [_]?avatars.BoneAt{ app.humanBone(root, .left_eye), app.humanBone(root, .right_eye) };
+    var before: [2]math.Quat = undefined;
+    for (eyes, &before) |eye, *turn| turn.* = if (eye) |held| app.boneGlobalPose(held.entity, held.bone.?).?.rotation else .identity;
+    const look = app.world.get(root, components.LookAt3D).?;
+    look.* = .{ .mode = .entity, .target = ball };
+    _ = try app.step();
+    std.debug.print("looks {d:.2} degrees to its left and {d:.2} up, by its {t}\n", .{ look.yaw, look.pitch, avatar.look_at.kind });
+    try testing.expect(look.yaw > 85 and look.yaw < 95);
+    if (avatar.look_at.kind == .bone) {
+        const maps = [_]vrm.RangeMap{ avatar.look_at.horizontal_outer, avatar.look_at.horizontal_inner };
+        for (eyes, before, maps) |eye, rest, map| {
+            const held = eye orelse continue;
+            const now = app.boneGlobalPose(held.entity, held.bone.?).?.rotation;
+            const turned = now.mul(rest.conj()).angle() * 180 / std.math.pi;
+            const want = @sqrt(map.map(look.yaw) * map.map(look.yaw) + avatar.look_at.vertical_up.map(@abs(look.pitch)) * avatar.look_at.vertical_up.map(@abs(look.pitch)));
+            std.debug.print("an eye turned {d:.3} degrees, its map {d:.3}\n", .{ turned, map.map(look.yaw) });
+            try testing.expectApproxEqAbs(want, turned, 0.25);
+        }
+    }
+
+    // Its meshes on the layers its import sets: a copy of each its bones
+    // bend, without what hangs from its head, where anything is left.
+    var copies: usize = 0;
+    var it = try ecs.Query(.{MeshInstance3D}).over(&app.world);
+    while (it.next()) |chunk| for (chunk.slice(MeshInstance3D), chunk.entities) |instance, entity| {
+        const name = app.nameOf(entity) orelse "";
+        const drawn = app.meshOf(instance.mesh) orelse continue;
+        std.debug.print("{s}: layers {x}, {d} triangles\n", .{ name, instance.layers, drawn.indices.len / 3 });
+        if (std.mem.endsWith(u8, name, " (first person)")) {
+            copies += 1;
+            try testing.expectEqual(@as(u32, 1 << 8), instance.layers);
+            const whole = app.world.get(app.parentOf(entity), MeshInstance3D).?;
+            try testing.expect(drawn.indices.len < app.meshOf(whole.mesh).?.indices.len);
+        }
+    };
+    try testing.expect(copies > 0);
 }
 
 test "a bone hung from its parent through a node that is not a bone moves as that node does" {

@@ -88,6 +88,7 @@ const texture_cache = @import("texture_cache.zig");
 const skeleton_table = @import("../render/skeleton.zig");
 const animation = @import("../animation/animation.zig");
 const expressions = @import("../animation/expressions.zig");
+const avatars = @import("../animation/avatars.zig");
 const Value = @import("../reflect/property.zig").Value;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -247,6 +248,16 @@ pub const ImportSettings = struct {
     /// the project, as an editor asks it: null for a model that is not one,
     /// or one not accepted yet - which an editor does not read.
     vrm: ?VrmLicence = null,
+    /// The render layers, 1 to 32, an avatar's meshes are drawn on as its
+    /// VRM says who sees each: `first_person_layer` for one seen only from
+    /// its own eyes, `third_person_layer` for one seen only from elsewhere -
+    /// a first person camera's `cull_mask` leaves out the second, and any
+    /// other camera's the first. One it calls `auto`, or says nothing of, is
+    /// seen whole from elsewhere and, from its own eyes, as a copy of it
+    /// without what hangs from its head. Nought for either draws every mesh
+    /// whole, on its own layers, for every camera.
+    first_person_layer: u32 = 0,
+    third_person_layer: u32 = 0,
 
     // The files put in place are named in the file, not changed in an
     // inspector; what was accepted is an editor's to write.
@@ -320,6 +331,18 @@ pub const ImportSettings = struct {
             }
         }
     };
+
+    /// The layers an avatar is seen on from its own eyes and from
+    /// elsewhere, each a `layers` bit: null where they are not both set, or
+    /// one is past 32.
+    pub fn personLayers(self: ImportSettings) ?PersonLayers {
+        const first = self.first_person_layer;
+        const third = self.third_person_layer;
+        if (first == 0 or third == 0 or first > 32 or third > 32) return null;
+        return .{ .first = @as(u32, 1) << @intCast(first - 1), .third = @as(u32, 1) << @intCast(third - 1) };
+    }
+
+    pub const PersonLayers = struct { first: u32, third: u32 };
 
     /// Whether the VRM licence accepted is that of the meta whose
     /// `vrm_meta.hash` is `meta_hash`.
@@ -556,6 +579,15 @@ pub const Prepared = struct {
     /// Whether it is an avatar with expressions, kept as the app's: its
     /// scene's root has an `Expressions3D`.
     expressions: bool = false,
+    /// Whether it is an avatar, its person kept as the app's: its scene's
+    /// root has an `Avatar3D` and a `LookAt3D`.
+    avatar: bool = false,
+    /// For an avatar whose import sets the layers it is seen on from its own
+    /// eyes and from elsewhere: who sees each node's mesh - empty for any
+    /// other model - and, for each mesh, whether a copy of it without what
+    /// hangs from its head was made for its own eyes.
+    seen: []Seen = &.{},
+    headless: []bool = &.{},
 
     /// Room for `chains` and `chain_keys`, each empty.
     pub fn holdChains(self: *Prepared) Allocator.Error!void {
@@ -587,6 +619,20 @@ pub const Prepared = struct {
         return true;
     }
 
+    /// Who sees each of an avatar's meshes, as its import says, and room
+    /// to say which got a copy for its own eyes: see `seen`. Once its import
+    /// settings are read.
+    pub fn holdSeen(self: *Prepared) !void {
+        if (self.seen.len > 0) return;
+        const gpa = self.model.gpa;
+        const seen = try seenOf(gpa, &self.model, self.settings);
+        errdefer gpa.free(seen);
+        const headless = try gpa.alloc(bool, if (seen.len > 0) self.model.meshes.len else 0);
+        @memset(headless, false);
+        self.seen = seen;
+        self.headless = headless;
+    }
+
     pub fn deinit(self: *Prepared) void {
         if (self.take_gpa) |held| {
             held.free(self.take_pictures);
@@ -596,6 +642,8 @@ pub const Prepared = struct {
         for (self.chains) |*held| if (held.*) |*chain| chain.deinit(gpa);
         gpa.free(self.chains);
         gpa.free(self.chain_keys);
+        gpa.free(self.seen);
+        gpa.free(self.headless);
         self.settings.deinit(gpa);
         self.model.deinit();
         gpa.free(self.bytes);
@@ -623,7 +671,130 @@ fn prepareWithImages(gpa: Allocator, files: Project.Files, file: []const u8, sou
     if (source) |named| model.lod_file = try lodFileOf(gpa, files, named);
     for (0..model.meshes.len) |at| try gltf.buildMesh(&model, at);
     if (decode_images) for (0..model.images.len) |at| try gltf.decodeImage(&model, at);
-    return .{ .model = model, .settings = settings, .bytes = bytes };
+    var prepared: Prepared = .{ .model = model, .settings = settings, .bytes = bytes };
+    try prepared.holdSeen();
+    return prepared;
+}
+
+/// Who sees an avatar's node's mesh, as its import draws it.
+const Seen = enum(u8) {
+    /// Every camera, on the mesh's own layers.
+    all,
+    /// Its own eyes only.
+    first,
+    /// Every other camera only.
+    third,
+    /// Every other camera whole, and its own eyes without what hangs from
+    /// its head.
+    split,
+};
+
+/// Who sees each node's mesh of the avatar `model` is, where `settings`
+/// set the layers it is seen on from its own eyes and from elsewhere, as
+/// its VRM says - a mesh no bones bend seen only from elsewhere where it
+/// hangs from the head, for one it calls `auto` - or empty for any other
+/// model. The caller's.
+fn seenOf(gpa: Allocator, model: *const gltf.Model, settings: ImportSettings) ![]Seen {
+    if (settings.personLayers() == null) return &.{};
+    var avatar = (try vrm.read(gpa, model)) orelse return &.{};
+    defer avatar.deinit();
+    const parents = try parentsOf(gpa, model);
+    defer gpa.free(parents);
+    const head = avatar.humanoid.node(.head);
+    const out = try gpa.alloc(Seen, model.nodes.len);
+    for (model.nodes, out, 0..) |node, *seen, index| {
+        const at: u32 = @intCast(index);
+        seen.* = switch (avatar.firstPersonOf(at)) {
+            .both => .all,
+            .first_person_only => .first,
+            .third_person_only => .third,
+            .auto => auto: {
+                const top = head orelse break :auto .all;
+                if (node.mesh == null) break :auto .all;
+                if (node.skin) |skin| if (model.skins[skin].joints.len > 0) break :auto .split;
+                break :auto if (at == top or vrm.isUnder(parents, at, top)) .third else .all;
+            },
+        };
+    }
+    return out;
+}
+
+/// Whether a node that draws mesh `at` is seen whole from elsewhere and
+/// headless from the avatar's own eyes.
+fn drawnSplit(prepared: *const Prepared, at: usize) bool {
+    if (prepared.seen.len == 0) return false;
+    for (prepared.model.nodes, prepared.seen) |node, seen| {
+        if (seen == .split and node.mesh != null and node.mesh.? == at) return true;
+    }
+    return false;
+}
+
+/// A copy of `whole`, mesh `at` of `model`, without its triangles that hang
+/// from the avatar's head or anything under it - one whose any corner a bone
+/// there moves at all - for its own eyes: null where nothing is left of it,
+/// or no head is known. Its surfaces left with nothing are let go of; it has
+/// no coarser levels. The caller's.
+fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh, at: usize) !?mesh.Mesh {
+    const skin = skinOf(model, at) orelse return null;
+    if (whole.skin.len != whole.vertices.len) return null;
+    var avatar = (try vrm.read(gpa, model)) orelse return null;
+    defer avatar.deinit();
+    const head = avatar.humanoid.node(.head) orelse return null;
+    const parents = try parentsOf(gpa, model);
+    defer gpa.free(parents);
+    var of_head: [mesh.max_bones]bool = @splat(false);
+    for (skin.joints[0..@min(skin.joints.len, mesh.max_bones)], of_head[0..@min(skin.joints.len, mesh.max_bones)]) |joint, *held| {
+        held.* = joint == head or vrm.isUnder(parents, joint, head);
+    }
+    var indices: std.ArrayList(u32) = .empty;
+    defer indices.deinit(gpa);
+    var surfaces: std.ArrayList(mesh.Surface) = .empty;
+    defer surfaces.deinit(gpa);
+    for (whole.surfaces) |surface| {
+        const first: u32 = @intCast(indices.items.len);
+        var corner = surface.first_index;
+        while (corner + 3 <= surface.first_index + surface.index_count) : (corner += 3) {
+            const triangle = whole.indices[corner..][0..3];
+            if (hangsFrom(whole.skin, &of_head, triangle)) continue;
+            try indices.appendSlice(gpa, triangle);
+        }
+        const count: u32 = @as(u32, @intCast(indices.items.len)) - first;
+        if (count > 0) try surfaces.append(gpa, .{ .first_index = first, .index_count = count, .material = surface.material });
+    }
+    if (surfaces.items.len == 0) return null;
+    const vertices = try gpa.dupe(mesh.Vertex, whole.vertices);
+    errdefer gpa.free(vertices);
+    const own_skin = try gpa.dupe(mesh.SkinVertex, whole.skin);
+    errdefer gpa.free(own_skin);
+    const bone_bounds = try gpa.dupe(math.Aabb, whole.bone_bounds);
+    errdefer gpa.free(bone_bounds);
+    const morphs = try copyMorphs(gpa, whole.morphs);
+    errdefer {
+        for (morphs) |morph| morph.deinit(gpa);
+        gpa.free(morphs);
+    }
+    const own_indices = try indices.toOwnedSlice(gpa);
+    errdefer gpa.free(own_indices);
+    const own_surfaces = try surfaces.toOwnedSlice(gpa);
+    errdefer gpa.free(own_surfaces);
+    var made = try mesh.Mesh.adopt(vertices, own_indices, own_surfaces);
+    made.skin = own_skin;
+    made.bone_bounds = bone_bounds;
+    made.morphs = morphs;
+    made.uv2_texels = whole.uv2_texels;
+    // As far as the whole's reaches: it is never bigger.
+    made.bounds = whole.bounds;
+    return made;
+}
+
+/// Whether a bone `of_head` says is the head's, or under it, moves any of
+/// `triangle`'s corners at all.
+fn hangsFrom(skin: []const mesh.SkinVertex, of_head: []const bool, triangle: *const [3]u32) bool {
+    for (triangle) |corner| {
+        const held = skin[corner];
+        for (held.joints, held.weights) |joint, weight| if (weight > 0 and of_head[joint]) return true;
+    }
+    return false;
 }
 
 /// `model`'s levels of detail, every mesh's - each built - written to the
@@ -942,8 +1113,21 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         } else gpa.free(skin);
         // Its box, and its bones', as far as its morphs reach.
         made.growForMorphs();
+        // An avatar's own eyes see it without what hangs from its head,
+        // where a node that draws it says so.
+        var headless: ?mesh.Mesh = null;
+        if (drawnSplit(prepared, at)) headless = withoutHead(gpa, model, &made, at) catch |err| {
+            made.deinit(gpa);
+            return err;
+        };
+        errdefer if (headless) |*copy| copy.deinit(gpa);
         var name: [512]u8 = undefined;
         _ = try app.meshes.add(gpa, &app.device, try std.mem.print(&name, "{s}#mesh/{d}", .{ source, at }), made);
+        if (headless) |copy| {
+            _ = try app.meshes.add(gpa, &app.device, try std.mem.print(&name, "{s}#mesh/{d}/first_person", .{ source, at }), copy);
+            headless = null;
+            prepared.headless[at] = true;
+        }
     }
     prepared.take_stage = 4;
     prepared.take_at = 0;
@@ -962,7 +1146,7 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
 
     // An avatar's expressions: what each moves, by the entities of its
     // scene, for the `Expressions3D` on its root.
-    if (try expressionSetOf(gpa, model, parents, source)) |made| {
+    if (try expressionSetOf(gpa, prepared, parents, source)) |made| {
         var set = made;
         app.expression_sets.put(gpa, source, set) catch |err| {
             set.deinit();
@@ -970,6 +1154,17 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         };
         prepared.expressions = true;
     } else app.expression_sets.remove(gpa, source);
+
+    // An avatar's person - its bones by a person's names, and how it looks
+    // - for the `Avatar3D` on its root.
+    if (try rigOf(gpa, model, parents, source)) |made| {
+        var rig = made;
+        app.avatar_rigs.put(gpa, source, rig) catch |err| {
+            rig.deinit();
+            return err;
+        };
+        prepared.avatar = true;
+    } else app.avatar_rigs.remove(gpa, source);
 
     // Its animations, one library: what its root's player plays.
     if (model.animations.len > 0) {
@@ -989,8 +1184,10 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
 /// What an avatar's expressions move, by the entities of its scene: see
 /// `animation/expressions.zig`. Null for a model that is no avatar, or has
 /// no expressions. A morph a bind names that the node does not draw is
-/// said, and passed over.
-fn expressionSetOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source: []const u8) !?expressions.Set {
+/// said, and passed over. One of a mesh its own eyes see a copy of is the
+/// copy's too.
+fn expressionSetOf(gpa: Allocator, prepared: *const Prepared, parents: []const ?u32, source: []const u8) !?expressions.Set {
+    const model = &prepared.model;
     var avatar = (try vrm.read(gpa, model)) orelse return null;
     defer avatar.deinit();
     if (avatar.expressions.len == 0) return null;
@@ -1018,6 +1215,10 @@ fn expressionSetOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u
             }
             try entityPath(gpa, model, parents, bind.node, &path);
             try morphs.append(a, .{ .path = try a.dupe(u8, path.items), .index = @intCast(bind.index), .weight = bind.weight });
+            if (prepared.seen.len > 0 and prepared.seen[bind.node] == .split and prepared.headless[node.mesh.?]) {
+                try path.print(gpa, "/{s}{s}", .{ node.name, first_person_suffix });
+                try morphs.append(a, .{ .path = try a.dupe(u8, path.items), .index = @intCast(bind.index), .weight = bind.weight });
+            }
         }
         try out.append(a, .{
             .name = try a.dupe(u8, given.name),
@@ -1034,6 +1235,108 @@ fn expressionSetOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u
     set.expressions = out.items;
     return set;
 }
+
+/// What an avatar is as a person - each of its bones by the entities of its
+/// scene, and how it looks - for the `Avatar3D` on its root: null for a
+/// model that is no avatar. A bone that is a node folded into the place of
+/// a bone below it is said: turning it turns nothing.
+fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source: []const u8) !?avatars.Rig {
+    var avatar = (try vrm.read(gpa, model)) orelse return null;
+    defer avatar.deinit();
+    var rig: avatars.Rig = .init(gpa);
+    errdefer rig.deinit();
+    const a = rig.arena.allocator();
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    const turns = try restTurns(gpa, model, parents);
+    defer gpa.free(turns);
+    for (std.enums.values(vrm.HumanBone)) |bone| {
+        const node = avatar.humanoid.node(bone) orelse continue;
+        rig.bones.set(bone, try placeOf(gpa, a, model, parents, node, &path));
+        if (boneSkin(model, node) == null) if (foldedInto(model, parents, node)) |below| {
+            log.warn("{s}: the bone {s} is the node {s}, which is folded into the place of the bone {s} below it: turning it turns nothing", .{ source, vrm.spelling(bone), model.nodes[node].name, model.nodes[below].name });
+        };
+    }
+    rig.look_at = avatar.look_at;
+    if (avatar.front()[2] < 0) rig.facing = .fromAxisAngle(.unit_y, std.math.pi);
+    if (avatar.humanoid.node(.head)) |head| rig.head_rest = turns[head];
+    const eyes = [_]struct { vrm.HumanBone, *?avatars.Eye }{ .{ .left_eye, &rig.left_eye }, .{ .right_eye, &rig.right_eye } };
+    for (eyes) |pair| {
+        const node = avatar.humanoid.node(pair[0]) orelse continue;
+        pair[1].* = .{
+            .place = rig.bones.get(pair[0]).?,
+            .rest = turns[node],
+            .parent_rest = if (poseParent(model, parents, node)) |above| turns[above] else .identity,
+        };
+    }
+    return rig;
+}
+
+/// How each node is turned at rest in its model's space: its parents' turns
+/// and its own. The caller's.
+fn restTurns(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32) ![]math.Quat {
+    const out = try gpa.alloc(math.Quat, model.nodes.len);
+    for (out, 0..) |*turn, at| {
+        var held = model.nodes[at].transform.rotation;
+        var up = parents[at];
+        var steps: usize = 0;
+        // No higher than the nodes are many, should a broken file go round.
+        while (up) |node| : (up = parents[node]) {
+            steps += 1;
+            if (steps > model.nodes.len) break;
+            held = model.nodes[node].transform.rotation.mul(held);
+        }
+        turn.* = held.norm();
+    }
+    return out;
+}
+
+/// Where node `node` is found from the model's root as a person's bone: a
+/// bone by its skeleton's entity and its name, any other node by its entity.
+fn placeOf(gpa: Allocator, a: Allocator, model: *const gltf.Model, parents: []const ?u32, node: u32, path: *std.ArrayList(u8)) !avatars.Place {
+    if (boneSkin(model, node)) |skin| {
+        try entityPath(gpa, model, parents, skeletonNode(model.skins[skin], parents), path);
+        return .{ .path = try a.dupe(u8, path.items), .bone = try a.dupe(u8, model.nodes[node].name) };
+    }
+    try entityPath(gpa, model, parents, node, path);
+    return .{ .path = try a.dupe(u8, path.items) };
+}
+
+/// Which node the pose of node `node` is from: its parent bone, or its
+/// skeleton's node at the top, for a bone, as `skeletonOf` folds the nodes
+/// between; its parent for any other.
+fn poseParent(model: *const gltf.Model, parents: []const ?u32, node: u32) ?u32 {
+    const skin = model.skins[boneSkin(model, node) orelse return parents[node]];
+    const owner = skeletonNode(skin, parents);
+    var up = parents[node];
+    while (up) |above| : (up = parents[above]) {
+        if (jointIndex(skin, above) != null) return above;
+        if (owner != null and above == owner.?) return above;
+    }
+    return owner;
+}
+
+/// The bone node `node` - no bone itself - is folded into the place of:
+/// one it is between and the bone or skeleton above, which turning it does
+/// not move. Null for one no bone hangs from so.
+fn foldedInto(model: *const gltf.Model, parents: []const ?u32, node: u32) ?u32 {
+    for (model.skins) |skin| {
+        const owner = skeletonNode(skin, parents);
+        for (skin.joints) |joint| {
+            var up = parents[joint];
+            while (up) |above| : (up = parents[above]) {
+                if (jointIndex(skin, above) != null) break;
+                if (owner != null and above == owner.?) break;
+                if (above == node) return joint;
+            }
+        }
+    }
+    return null;
+}
+
+/// What a node's entity is called that draws the copy of its mesh an
+/// avatar's own eyes see: its name and this.
+const first_person_suffix = " (first person)";
 
 /// A model's file read as glTF, what an avatar's VRM 0.x keeps of its
 /// materials' pictures in its own properties laid on them: what each read of
@@ -1578,6 +1881,16 @@ const ModelScene = struct {
             try w.field("avatar", self.source);
             try w.endObject();
         }
+        // An avatar's person, by its model's path, and where it looks.
+        if (self.prepared.avatar) {
+            try w.key("Avatar3D");
+            try w.beginObject();
+            try w.field("avatar", self.source);
+            try w.endObject();
+            try w.key("LookAt3D");
+            try w.beginObject();
+            try w.endObject();
+        }
         try w.endObject();
         // Each node once, under the node that has it - the first that does,
         // where a broken file has two - from the shown scene's roots down.
@@ -1708,6 +2021,7 @@ const ModelScene = struct {
             // and so does one its morphs move.
             if (model.meshes[m].morph_names.len > 0) moves = true;
             if (moves) try w.field("gi_mode", @as([]const u8, "dynamic"));
+            if (self.layersOf(at)) |layers| try w.field("layers", layers);
             try w.endObject();
             // Its morphs, at the weights the node gives, or else its mesh.
             if (model.meshes[m].morph_names.len > 0) {
@@ -1773,7 +2087,55 @@ const ModelScene = struct {
             try w.endObject();
         }
         try w.endObject();
+        if (held.mesh) |m| if (self.prepared.seen.len > 0 and self.prepared.seen[at] == .split and self.prepared.headless[m]) {
+            try self.firstPersonCopy(w, at, m, &uuid, scene);
+        };
         for (held.children) |child| try self.node(w, child, &uuid, scene);
+    }
+
+    /// The layers node `at`'s mesh is drawn on, for an avatar whose import
+    /// sets those it is seen on from its own eyes and from elsewhere: null
+    /// for the mesh's own.
+    fn layersOf(self: ModelScene, at: u32) ?u32 {
+        if (self.prepared.seen.len == 0) return null;
+        const layers = self.prepared.settings.personLayers() orelse return null;
+        return switch (self.prepared.seen[at]) {
+            .all => null,
+            .first => layers.first,
+            .third, .split => layers.third,
+        };
+    }
+
+    /// The copy of node `at`'s mesh `m` the avatar's own eyes see, without
+    /// what hangs from its head: an entity of its own under the node's, bent
+    /// by the same skeleton, on the first person layer, its morphs drawn as
+    /// the node's are.
+    fn firstPersonCopy(self: ModelScene, w: *json.Writer, at: u32, m: u32, parent: []const u8, scene: Scene) json.Writer.Error!void {
+        const model = &self.prepared.model;
+        const held = model.nodes[at];
+        var buffer: [600]u8 = undefined;
+        const uuid = Uuid.fromName(namespace, std.mem.print(&buffer, "{s}#node/{d}/first_person", .{ self.source, at }) catch self.source).toString();
+        try w.beginObject();
+        try w.field("uuid", @as([]const u8, &uuid));
+        try w.field("parent", parent);
+        try w.field("name", std.mem.print(&buffer, "{s}{s}", .{ held.name, first_person_suffix }) catch held.name);
+        try w.key("Transform3D");
+        try w.beginObject();
+        try w.endObject();
+        try w.key("MeshInstance3D");
+        try w.beginObject();
+        try w.field("mesh", std.mem.print(&buffer, "{s}#mesh/{d}/first_person", .{ self.source, m }) catch "");
+        const skeleton = self.skeletonEntity(held.skin.?, scene.parents);
+        try w.field("skeleton", @as([]const u8, &skeleton));
+        try w.field("gi_mode", @as([]const u8, "dynamic"));
+        try w.field("layers", self.prepared.settings.personLayers().?.first);
+        try w.endObject();
+        if (model.meshes[m].morph_names.len > 0) {
+            try w.key("MorphWeights3D");
+            try w.beginObject();
+            try w.endObject();
+        }
+        try w.endObject();
     }
 
     fn vector(w: *json.Writer, name: []const u8, v: [3]f32) json.Writer.Error!void {

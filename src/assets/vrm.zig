@@ -4,13 +4,16 @@
 //! `gltf.zig` keeps of the file's extensions into one `Avatar`, the same
 //! for VRM 0.x and 1.0 and shaped as 1.0 says it: who made it and what
 //! they allow (`Meta`), which of its nodes are its bones as a person has
-//! them (`Humanoid`), and the faces it makes (`Expression`). A 0.x's are
-//! turned into 1.0's here, so nothing after has to know which it was: its
-//! permissions into 1.0's, its licence's name into what the licence
-//! allows, its thumbs' bones one further in, its blend shape groups into
-//! expressions - a mesh's morph bound on each node that draws the mesh,
-//! weights of a hundred made weights of one, a material named made the
-//! material at its index.
+//! them (`Humanoid`), the faces it makes (`Expression`), how its eyes
+//! follow what it looks at (`LookAt`), and which of its meshes are drawn
+//! from its own eyes (`MeshAnnotation`). A 0.x's are turned into 1.0's
+//! here, so nothing after has to know which it was: its permissions into
+//! 1.0's, its licence's name into what the licence allows, its thumbs'
+//! bones one further in, its blend shape groups into expressions - a
+//! mesh's morph bound on each node that draws the mesh, weights of a
+//! hundred made weights of one, a material named made the material at its
+//! index - its look's curves into straight lines, and its first person's
+//! meshes into the nodes that draw them.
 //!
 //! What is read is copied into the avatar's own arena: it outlives the
 //! model it was read from. Plain data, read on any thread.
@@ -324,6 +327,51 @@ pub const Expression = struct {
     textures: []const TextureBind = &.{},
 };
 
+/// How an avatar's eyes follow what it looks at: by turning its eye bones,
+/// or by making its `look*` expressions.
+pub const LookAtKind = enum { bone, expression };
+
+/// How far an avatar's eyes go for how far off what it looks at is, one
+/// way: as far as `output_scale` - degrees an eye bone turns, or an
+/// expression's weight - for `input_max` degrees off and more, and that
+/// share of it for less.
+pub const RangeMap = struct {
+    input_max: f32 = 90,
+    output_scale: f32 = 10,
+
+    /// How far the eyes go for what is `degrees` off, nought or more.
+    pub fn map(self: RangeMap, degrees: f32) f32 {
+        return self.output_scale * std.math.clamp(degrees / self.input_max, 0, 1);
+    }
+};
+
+/// How an avatar looks at things. Its eyes are `offset` from its head bone,
+/// in the model's space as the avatar stands at rest - turned with the head
+/// as it turns - and how far off something is is the turn from the way the
+/// avatar faces to it from there: to its left and up are more than nought.
+/// Each eye goes outward - the left eye to the left - by `horizontal_outer`,
+/// inward by `horizontal_inner`, down and up by `vertical_down` and
+/// `vertical_up`.
+pub const LookAt = struct {
+    kind: LookAtKind = .bone,
+    offset: [3]f32 = .{ 0, 0.06, 0 },
+    horizontal_inner: RangeMap = .{},
+    horizontal_outer: RangeMap = .{},
+    vertical_down: RangeMap = .{},
+    vertical_up: RangeMap = .{},
+};
+
+/// Who sees a mesh of an avatar: from its own eyes, from anywhere else, or
+/// both. `auto` is both, but for what of it hangs from the head, which its
+/// own eyes do not see.
+pub const FirstPersonKind = enum { auto, both, third_person_only, first_person_only };
+
+/// What the avatar says of who sees the mesh of node `node`.
+pub const MeshAnnotation = struct {
+    node: u32,
+    kind: FirstPersonKind,
+};
+
 /// A VRM's avatar, 0.x or 1.0, as 1.0 says it. `deinit` lets go of it all.
 pub const Avatar = struct {
     arena: std.heap.ArenaAllocator,
@@ -336,11 +384,31 @@ pub const Avatar = struct {
     humanoid: Humanoid = .{},
     /// Its presets first, in `Preset`'s order, then its own.
     expressions: []const Expression = &.{},
+    look_at: LookAt = .{},
+    /// What it says of who sees its meshes, by the nodes that draw them:
+    /// each node once.
+    first_person: []const MeshAnnotation = &.{},
     /// What does not hold, in words: one line each.
     notes: std.ArrayList([]const u8) = .empty,
 
     pub fn deinit(self: *Avatar) void {
         self.arena.deinit();
+    }
+
+    /// Which way the avatar faces in its model's space: +Z for a 1.0, -Z
+    /// for a 0.x.
+    pub fn front(self: Avatar) [3]f32 {
+        return switch (self.version) {
+            .vrm1 => .{ 0, 0, 1 },
+            .vrm0 => .{ 0, 0, -1 },
+        };
+    }
+
+    /// Who sees the mesh of node `node`: as the avatar says, and `auto` for
+    /// one it says nothing of.
+    pub fn firstPersonOf(self: Avatar, node: u32) FirstPersonKind {
+        for (self.first_person) |held| if (held.node == node) return held.kind;
+        return .auto;
     }
 };
 
@@ -401,6 +469,8 @@ pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
             try reading.metaOne(one.get("meta"));
             try reading.bonesOne(one.get("humanoid").get("humanBones"));
             try reading.expressionsOne(one.get("expressions"));
+            try reading.lookAtOne(one.get("lookAt"));
+            try reading.firstPersonOne(one.get("firstPerson"));
         },
         .vrm0 => {
             avatar.spec_version = try reading.string(zero.get("specVersion"));
@@ -408,6 +478,7 @@ pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
             try reading.metaZero(zero.get("meta"));
             try reading.bonesZero(zero.get("humanoid").get("humanBones"));
             try reading.expressionsZero(zero.get("blendShapeMaster").get("blendShapeGroups"));
+            try reading.firstPersonZero(zero.get("firstPerson"));
         },
     }
     try reading.checkBones();
@@ -761,6 +832,140 @@ const Reading = struct {
         self.avatar.expressions = out.items;
     }
 
+    /// 1.0's look: how it looks, where its eyes are, and its maps - an
+    /// expression's going as far as a weight of one where it says nothing,
+    /// a bone's ten degrees.
+    fn lookAtOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        const look = &self.avatar.look_at;
+        if (given.get("type").asString()) |text| look.kind = spelled(LookAtKind, text) orelse kind: {
+            try self.note("the avatar looks by {s}, which VRM 1.0 has not: it looks by its eye bones", .{text});
+            break :kind .bone;
+        };
+        const offset = given.get("offsetFromHeadBone");
+        if (offset != .null) {
+            const held = four(offset, .{ look.offset[0], look.offset[1], look.offset[2], 0 });
+            look.offset = .{ held[0], held[1], held[2] };
+        }
+        const scale: f32 = if (look.kind == .expression) 1 else 10;
+        look.horizontal_inner = try self.rangeOne(given.get("rangeMapHorizontalInner"), "horizontal inner", scale);
+        look.horizontal_outer = try self.rangeOne(given.get("rangeMapHorizontalOuter"), "horizontal outer", scale);
+        look.vertical_down = try self.rangeOne(given.get("rangeMapVerticalDown"), "vertical down", scale);
+        look.vertical_up = try self.rangeOne(given.get("rangeMapVerticalUp"), "vertical up", scale);
+    }
+
+    fn rangeOne(self: *Reading, given: json.Value, name: []const u8, scale: f32) Allocator.Error!RangeMap {
+        return self.range(.{
+            .input_max = given.get("inputMaxValue").asFloat(f32) orelse 90,
+            .output_scale = given.get("outputScale").asFloat(f32) orelse scale,
+        }, name, scale);
+    }
+
+    /// `map`, where it holds: one that ends at too few degrees, or at none,
+    /// ends at ninety, and one that goes nowhere a number says goes as far
+    /// as `scale`.
+    fn range(self: *Reading, map: RangeMap, name: []const u8, scale: f32) Allocator.Error!RangeMap {
+        var out = map;
+        if (!std.math.isFinite(out.input_max) or out.input_max < 0.001) {
+            try self.note("the look's {s} map ends at {d} degrees: it ends at 90", .{ name, out.input_max });
+            out.input_max = 90;
+        }
+        if (!std.math.isFinite(out.output_scale)) {
+            try self.note("the look's {s} map goes as far as {d}: it goes as far as {d}", .{ name, out.output_scale, scale });
+            out.output_scale = scale;
+        }
+        return out;
+    }
+
+    /// 1.0's first person: who sees each node's mesh.
+    fn firstPersonOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        var out: std.ArrayList(MeshAnnotation) = .empty;
+        for (given.get("meshAnnotations").items()) |annotation| {
+            const node = annotation.get("node").asInt(u32) orelse {
+                try self.note("a first person's mesh is {f}, which names no node: it is passed over", .{annotation});
+                continue;
+            };
+            if (node >= self.model.nodes.len) {
+                try self.note("a first person's mesh is the node {d}, and the model has {d}", .{ node, self.model.nodes.len });
+                continue;
+            }
+            const text = annotation.get("type").asString() orelse "";
+            const kind = spelled(FirstPersonKind, text) orelse kind: {
+                try self.note("the node {d} is seen as {s}, which VRM 1.0 has not: it is seen as auto", .{ node, text });
+                break :kind .auto;
+            };
+            try self.annotate(&out, node, kind);
+        }
+        self.avatar.first_person = out.items;
+    }
+
+    /// 0.x's first person, which has its look in it: its maps' curves as
+    /// straight lines - `xRange` degrees to `yRange` - its eyes' offset
+    /// from Unity's space into the model's, and who sees a mesh on each
+    /// node that draws it.
+    fn firstPersonZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        const look = &self.avatar.look_at;
+        if (given.get("lookAtTypeName").asString()) |text| {
+            if (std.mem.eql(u8, text, "BlendShape")) {
+                look.kind = .expression;
+            } else if (!std.mem.eql(u8, text, "Bone")) {
+                try self.note("the avatar looks by {s}, which VRM 0.x has not: it looks by its eye bones", .{text});
+            }
+        }
+        const offset = given.get("firstPersonBoneOffset");
+        if (offset != .null) {
+            // Unity's forward is the model's back.
+            const x = offset.get("x").asFloat(f32) orelse 0;
+            const y = offset.get("y").asFloat(f32) orelse 0;
+            const z = offset.get("z").asFloat(f32) orelse 0;
+            look.offset = .{ x, y, -z };
+        }
+        if (given.get("firstPersonBone").asInt(u32)) |bone| if (self.avatar.humanoid.node(.head)) |head| if (bone != head) {
+            try self.note("the first person's bone is the node {d}, not the head: the head is taken", .{bone});
+        };
+        const scale: f32 = if (look.kind == .expression) 1 else 10;
+        look.horizontal_inner = try self.curveZero(given.get("lookAtHorizontalInner"), "horizontal inner", scale);
+        look.horizontal_outer = try self.curveZero(given.get("lookAtHorizontalOuter"), "horizontal outer", scale);
+        look.vertical_down = try self.curveZero(given.get("lookAtVerticalDown"), "vertical down", scale);
+        look.vertical_up = try self.curveZero(given.get("lookAtVerticalUp"), "vertical up", scale);
+
+        var out: std.ArrayList(MeshAnnotation) = .empty;
+        for (given.get("meshAnnotations").items()) |annotation| {
+            const mesh = annotation.get("mesh").asInt(u32) orelse {
+                try self.note("a first person's mesh is {f}, which names none: it is passed over", .{annotation});
+                continue;
+            };
+            if (mesh >= self.model.meshes.len) {
+                try self.note("a first person's mesh is the mesh {d}, and the model has {d}", .{ mesh, self.model.meshes.len });
+                continue;
+            }
+            const text = annotation.get("firstPersonFlag").asString() orelse "Auto";
+            const kind = flagZero(text) orelse kind: {
+                try self.note("the mesh {d} is seen as {s}, which VRM 0.x has not: it is seen as auto", .{ mesh, text });
+                break :kind .auto;
+            };
+            for (self.model.nodes, 0..) |node, at| if (node.mesh == mesh) try self.annotate(&out, @intCast(at), kind);
+        }
+        self.avatar.first_person = out.items;
+    }
+
+    /// A 0.x map: a Unity curve from nought to one - drawn as the straight
+    /// line it nearly always is, and said where it is not - times its
+    /// ranges.
+    fn curveZero(self: *Reading, given: json.Value, name: []const u8, scale: f32) Allocator.Error!RangeMap {
+        const curve = given.get("curve");
+        if (curve != .null and !straight(curve)) try self.note("the look's {s} map is a curve: it is drawn as a straight line", .{name});
+        return self.range(.{
+            .input_max = given.get("xRange").asFloat(f32) orelse 90,
+            .output_scale = given.get("yRange").asFloat(f32) orelse scale,
+        }, name, scale);
+    }
+
+    /// Who sees node `node`'s mesh, unless the avatar said so already.
+    fn annotate(self: *Reading, out: *std.ArrayList(MeshAnnotation), node: u32, kind: FirstPersonKind) Allocator.Error!void {
+        for (out.items) |held| if (held.node == node) return self.note("who sees the mesh of the node {d} is given twice: the first is kept", .{node});
+        try out.append(self.a, .{ .node = node, .kind = kind });
+    }
+
     /// The node an expression's bind names, where it is one of the model's.
     fn nodeOf(self: *Reading, name: []const u8, given: json.Value) Allocator.Error!?u32 {
         const at = given.asInt(u32) orelse {
@@ -850,6 +1055,29 @@ fn presetZero(name: []const u8) ?Preset {
     return null;
 }
 
+/// Whether a 0.x map's curve - two keys of a time, a value and two slopes -
+/// is the straight line from nought to one.
+fn straight(curve: json.Value) bool {
+    const line = [_]f32{ 0, 0, 0, 1, 1, 1, 1, 0 };
+    const items = curve.items();
+    if (items.len != line.len) return false;
+    for (items, line) |item, want| {
+        const held = item.asFloat(f32) orelse return false;
+        if (@abs(held - want) > 1e-3) return false;
+    }
+    return true;
+}
+
+/// 0.x's name for who sees a mesh, as 1.0's.
+fn flagZero(name: []const u8) ?FirstPersonKind {
+    const table = [_]struct { []const u8, FirstPersonKind }{
+        .{ "Auto", .auto },                         .{ "Both", .both },
+        .{ "ThirdPersonOnly", .third_person_only }, .{ "FirstPersonOnly", .first_person_only },
+    };
+    for (table) |pair| if (std.mem.eql(u8, name, pair[0])) return pair[1];
+    return null;
+}
+
 /// 0.x's material property for a colour, as 1.0's.
 fn colorZero(property: []const u8) ?ColorKind {
     const table = [_]struct { []const u8, ColorKind }{
@@ -894,7 +1122,7 @@ fn parentsOf(gpa: Allocator, model: *const gltf.Model) Allocator.Error![]?u32 {
 }
 
 /// Whether the node `at` is somewhere under `above`.
-fn isUnder(parents: []const ?u32, at: u32, above: u32) bool {
+pub fn isUnder(parents: []const ?u32, at: u32, above: u32) bool {
     var up = parents[at];
     var steps: usize = 0;
     while (up) |held| : (steps += 1) {
@@ -1249,6 +1477,85 @@ test "a VRM 0.x's blend shapes are read as 1.0's expressions, each mesh's morph 
     try testing.expect(hasNote(avatar, "the expression Cheeks changes _Glossiness, which VRM 1.0 has not"));
     try testing.expect(hasNote(avatar, "the expression Cheeks changes the material Hair, which the model has not"));
     try testing.expect(hasNote(avatar, "the expression Cheeks is given twice"));
+}
+
+test "a VRM 1.0's look and first person are read, an expression's maps going as far as one where they say nothing" {
+    var avatar = (try avatarOf(
+        \\{ "asset": { "version": "2.0" }, "meshes": [{ "primitives": [] }, { "primitives": [] }],
+        \\  "nodes": [{ "name": "Body", "mesh": 0 }, { "name": "Face", "mesh": 1 }, { "name": "Hair", "mesh": 1 }],
+        \\  "extensions": { "VRMC_vrm": { "specVersion": "1.0",
+        \\    "lookAt": { "type": "expression", "offsetFromHeadBone": [0, 0.07, 0.02],
+        \\      "rangeMapHorizontalInner": { "inputMaxValue": 45, "outputScale": 0.5 },
+        \\      "rangeMapHorizontalOuter": { "inputMaxValue": 0 },
+        \\      "rangeMapVerticalUp": { "outputScale": 0.75 } },
+        \\    "firstPerson": { "meshAnnotations": [
+        \\      { "node": 0, "type": "both" }, { "node": 1, "type": "thirdPersonOnly" }, { "node": 9, "type": "both" },
+        \\      { "node": 0, "type": "firstPersonOnly" }, { "node": 2, "type": "sometimes" } ] } } } }
+    )).?;
+    defer avatar.deinit();
+    const look = avatar.look_at;
+    try testing.expectEqual(LookAtKind.expression, look.kind);
+    try testing.expectEqual([3]f32{ 0, 0.07, 0.02 }, look.offset);
+    try testing.expectEqual(RangeMap{ .input_max = 45, .output_scale = 0.5 }, look.horizontal_inner);
+    // One that ends at nought ends at ninety; one that says nothing goes
+    // as far as a weight of one.
+    try testing.expectEqual(RangeMap{ .input_max = 90, .output_scale = 1 }, look.horizontal_outer);
+    try testing.expectEqual(RangeMap{ .input_max = 90, .output_scale = 1 }, look.vertical_down);
+    try testing.expectEqual(RangeMap{ .input_max = 90, .output_scale = 0.75 }, look.vertical_up);
+    // Half as far off goes half as far, and further than the end no further.
+    try testing.expectApproxEqAbs(@as(f32, 0.25), look.horizontal_inner.map(22.5), 1e-6);
+    try testing.expectEqual(@as(f32, 0.5), look.horizontal_inner.map(80));
+    try testing.expectEqual([3]f32{ 0, 0, 1 }, avatar.front());
+
+    try testing.expectEqual(@as(usize, 3), avatar.first_person.len);
+    try testing.expectEqual(FirstPersonKind.both, avatar.firstPersonOf(0));
+    try testing.expectEqual(FirstPersonKind.third_person_only, avatar.firstPersonOf(1));
+    try testing.expectEqual(FirstPersonKind.auto, avatar.firstPersonOf(2));
+    try testing.expect(hasNote(avatar, "the look's horizontal outer map ends at 0 degrees"));
+    try testing.expect(hasNote(avatar, "a first person's mesh is the node 9, and the model has 3"));
+    try testing.expect(hasNote(avatar, "who sees the mesh of the node 0 is given twice"));
+    try testing.expect(hasNote(avatar, "the node 2 is seen as sometimes"));
+
+    // One that says nothing of either looks by its bones, ten degrees at
+    // most each way, from a little above its head.
+    var plain = (try avatarOf(
+        \\{ "asset": { "version": "2.0" }, "extensions": { "VRMC_vrm": { "specVersion": "1.0" } } }
+    )).?;
+    defer plain.deinit();
+    try testing.expectEqual(LookAt{}, plain.look_at);
+    try testing.expectEqual(@as(usize, 0), plain.first_person.len);
+}
+
+test "a VRM 0.x's first person is read as 1.0's look and meshes, its offset turned out of Unity's space" {
+    var avatar = (try avatarOf(
+        \\{ "asset": { "version": "2.0" }, "meshes": [{ "primitives": [] }, { "primitives": [] }],
+        \\  "nodes": [{ "name": "Body", "mesh": 0 }, { "name": "Face", "mesh": 1 }, { "name": "Face too", "mesh": 1 }, { "name": "Head" }],
+        \\  "extensions": { "VRM": { "specVersion": "0.0",
+        \\    "humanoid": { "humanBones": [{ "bone": "head", "node": 3 }] },
+        \\    "firstPerson": { "firstPersonBone": 3, "firstPersonBoneOffset": { "x": 0.01, "y": 0.08, "z": 0.02 },
+        \\      "lookAtTypeName": "Bone",
+        \\      "lookAtHorizontalInner": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 8 },
+        \\      "lookAtHorizontalOuter": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 12 },
+        \\      "lookAtVerticalDown": { "curve": [0, 0, 0, 2, 1, 1, 0, 0], "xRange": 60, "yRange": 10 },
+        \\      "lookAtVerticalUp": { "xRange": 90, "yRange": 10 },
+        \\      "meshAnnotations": [{ "mesh": 0, "firstPersonFlag": "Both" }, { "mesh": 1, "firstPersonFlag": "ThirdPersonOnly" }, { "mesh": 4, "firstPersonFlag": "Auto" }] } } } }
+    )).?;
+    defer avatar.deinit();
+    const look = avatar.look_at;
+    try testing.expectEqual(LookAtKind.bone, look.kind);
+    try testing.expectEqual([3]f32{ 0.01, 0.08, -0.02 }, look.offset);
+    try testing.expectEqual(RangeMap{ .input_max = 90, .output_scale = 8 }, look.horizontal_inner);
+    try testing.expectEqual(RangeMap{ .input_max = 90, .output_scale = 12 }, look.horizontal_outer);
+    try testing.expectEqual(RangeMap{ .input_max = 60, .output_scale = 10 }, look.vertical_down);
+    try testing.expectEqual([3]f32{ 0, 0, -1 }, avatar.front());
+    // A mesh's on each node that draws it.
+    try testing.expectEqual(FirstPersonKind.both, avatar.firstPersonOf(0));
+    try testing.expectEqual(FirstPersonKind.third_person_only, avatar.firstPersonOf(1));
+    try testing.expectEqual(FirstPersonKind.third_person_only, avatar.firstPersonOf(2));
+    try testing.expect(hasNote(avatar, "the look's vertical down map is a curve"));
+    try testing.expect(!hasNote(avatar, "horizontal inner map is a curve"));
+    try testing.expect(hasNote(avatar, "a first person's mesh is the mesh 4, and the model has 2"));
+    try testing.expect(!hasNote(avatar, "first person's bone"));
 }
 
 test "a VRM file named by FLUXION_TEST_VRM is an avatar with every bone VRM asks for, and nothing to say of it" {
