@@ -104,7 +104,7 @@ pub const TextureSettings = struct {
     /// The settings beside the picture at `source`, or none where it has
     /// none or they do not read.
     pub fn of(gpa: Allocator, files: Project.Files, source: []const u8) TextureSettings {
-        const path = std.mem.concat(gpa, u8, &.{ source, ".import" }) catch return .{};
+        const path = std.mem.concat(gpa, u8, &.{ source, Project.import_extension }) catch return .{};
         defer gpa.free(path);
         const bytes = files.read(gpa, path, .limited(16 * 1024)) catch return .{};
         defer gpa.free(bytes);

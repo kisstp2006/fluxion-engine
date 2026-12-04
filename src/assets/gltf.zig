@@ -23,9 +23,16 @@
 //! skins - the nodes that are a skeleton's bones, each one's inverse bind
 //! matrix, and each vertex's four bones and weights - and animations, each
 //! channel a node's place, turn or size, stepped, straight or along a cubic
-//! spline. What is left out - lines, points, morph targets and their
-//! weights, a sparse accessor, a picture of another format, a skin of more
-//! than `mesh.max_bones` bones - is said in `Model.notes`.
+//! spline. An accessor is read where it lies, or made whole first where it
+//! is sparse - some of its items given apart, over its buffer view's or
+//! noughts - or has no buffer view at all. What is left out - lines,
+//! points, morph targets and their weights, a picture of another format, a
+//! skin of more than `mesh.max_bones` bones - is said in `Model.notes`.
+//!
+//! What the file says of the model, its nodes, meshes and materials in their
+//! `extensions` and `extras` is kept as it is there, as JSON - what is read
+//! of it above and what is not: what a format built on glTF adds is read
+//! from there.
 
 const std = @import("std");
 const testing = std.testing;
@@ -87,6 +94,9 @@ pub const Material = struct {
     film_thickness: ?TextureRef = null,
     specular_weight: ?TextureRef = null,
     specular_color: ?TextureRef = null,
+    /// Its `extensions` and `extras` as the file has them: see `Model`.
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
 
     /// Every picture it names, for what goes through them all.
     pub fn pictures(self: Material) [16]?TextureRef {
@@ -164,6 +174,9 @@ pub const MeshData = struct {
     /// not. See `mesh.SkinVertex`.
     skin: []mesh.SkinVertex = &.{},
     built: bool = false,
+    /// Its `extensions` and `extras` as the file has them: see `Model`.
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
 
     /// The vertices, indices, surfaces, skin and levels, which are the
     /// caller's from here.
@@ -221,6 +234,9 @@ pub const Node = struct {
     camera: ?u32 = null,
     light: ?u32 = null,
     children: []const u32 = &.{},
+    /// Its `extensions` and `extras` as the file has them: see `Model`.
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
 };
 
 /// A skeleton: the nodes that are its bones, in the order a vertex of a
@@ -278,9 +294,19 @@ pub const Model = struct {
     animations: []Animation = &.{},
     /// What was left out, in words: one line each.
     notes: std.ArrayList([]const u8) = .empty,
+    /// What the file says of the whole model in its `extensions` - each by
+    /// its name, those read and those not - and in its `extras`, as JSON:
+    /// `.null` where it says nothing. Its nodes, meshes and materials keep
+    /// theirs the same way. In the arena, read by any thread.
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
     /// Kept for `buildMesh`: the document and its buffers.
     doc: Doc = .{},
     buffers: [][]const u8 = &.{},
+    /// Each accessor not read where it lies - one that is sparse, or has no
+    /// buffer view - made whole, its items one after another; null for the
+    /// rest. By the document's index, in the arena.
+    filled: []const ?[]const u8 = &.{},
     /// Whether `buildMesh` works out lightmap UVs for a mesh that brings
     /// none, with `lightmap_uv.unwrap`.
     unwrap_lightmap: bool = false,
@@ -362,9 +388,13 @@ const Doc = struct {
     cameras: []const CameraDoc = &.{},
     skins: []const SkinDoc = &.{},
     animations: []const AnimationDoc = &.{},
-    extensions: struct {
-        KHR_lights_punctual: ?struct { lights: []const LightDoc = &.{} } = null,
-    } = .{},
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
+};
+
+/// What is read of the model's own `extensions`.
+const RootExtensions = struct {
+    KHR_lights_punctual: ?struct { lights: []const LightDoc = &.{} } = null,
 };
 
 const SkinDoc = struct {
@@ -396,12 +426,20 @@ const NodeDoc = struct {
     translation: ?[3]f32 = null,
     rotation: ?[4]f32 = null,
     scale: ?[3]f32 = null,
-    extensions: struct { KHR_lights_punctual: ?struct { light: u32 } = null } = .{},
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
+};
+
+/// What is read of a node's `extensions`.
+const NodeExtensions = struct {
+    KHR_lights_punctual: ?struct { light: u32 } = null,
 };
 
 const MeshDoc = struct {
     name: []const u8 = "",
     primitives: []const PrimitiveDoc = &.{},
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
 };
 
 const PrimitiveDoc = struct {
@@ -428,7 +466,16 @@ const AccessorDoc = struct {
     normalized: bool = false,
     count: u32 = 0,
     type: []const u8 = "SCALAR",
-    sparse: ?json.Value = null,
+    sparse: ?SparseDoc = null,
+};
+
+/// Items of an accessor given apart, in place of its buffer view's - or of
+/// noughts, where it has none: which, and what they are, each packed in a
+/// buffer view of its own.
+const SparseDoc = struct {
+    count: u32,
+    indices: struct { bufferView: u32, byteOffset: u64 = 0, componentType: u32 },
+    values: struct { bufferView: u32, byteOffset: u64 = 0 },
 };
 
 const BufferViewDoc = struct {
@@ -462,48 +509,52 @@ const MaterialDoc = struct {
     alphaMode: []const u8 = "OPAQUE",
     alphaCutoff: f32 = 0.5,
     doubleSided: bool = false,
-    extensions: struct {
-        KHR_materials_emissive_strength: ?struct { emissiveStrength: f32 = 1 } = null,
-        KHR_materials_unlit: ?json.Value = null,
-        KHR_materials_ior: ?struct { ior: f32 = 1.5 } = null,
-        KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 }, specularTexture: ?json.Value = null, specularColorTexture: ?json.Value = null } = null,
-        KHR_materials_clearcoat: ?struct {
-            clearcoatFactor: f32 = 0,
-            clearcoatTexture: ?json.Value = null,
-            clearcoatRoughnessFactor: f32 = 0,
-            clearcoatRoughnessTexture: ?json.Value = null,
-            clearcoatNormalTexture: ?json.Value = null,
-        } = null,
-        KHR_materials_anisotropy: ?struct {
-            anisotropyStrength: f32 = 0,
-            anisotropyRotation: f32 = 0,
-            anisotropyTexture: ?json.Value = null,
-        } = null,
-        KHR_materials_sheen: ?struct {
-            sheenColorFactor: [3]f32 = .{ 0, 0, 0 },
-            sheenColorTexture: ?json.Value = null,
-            sheenRoughnessFactor: f32 = 0,
-            sheenRoughnessTexture: ?json.Value = null,
-        } = null,
-        KHR_materials_transmission: ?struct {
-            transmissionFactor: f32 = 0,
-            transmissionTexture: ?json.Value = null,
-        } = null,
-        KHR_materials_volume: ?struct {
-            thicknessFactor: f32 = 0,
-            thicknessTexture: ?json.Value = null,
-            attenuationDistance: ?f32 = null,
-            attenuationColor: [3]f32 = .{ 1, 1, 1 },
-        } = null,
-        KHR_materials_iridescence: ?struct {
-            iridescenceFactor: f32 = 0,
-            iridescenceTexture: ?json.Value = null,
-            iridescenceIor: f32 = 1.3,
-            iridescenceThicknessMaximum: f32 = 400,
-            iridescenceThicknessTexture: ?json.Value = null,
-        } = null,
-        KHR_materials_dispersion: ?struct { dispersion: f32 = 0 } = null,
-    } = .{},
+    extensions: json.Value = .null,
+    extras: json.Value = .null,
+};
+
+/// What is read of a material's `extensions`.
+const MaterialExtensions = struct {
+    KHR_materials_emissive_strength: ?struct { emissiveStrength: f32 = 1 } = null,
+    KHR_materials_unlit: ?json.Value = null,
+    KHR_materials_ior: ?struct { ior: f32 = 1.5 } = null,
+    KHR_materials_specular: ?struct { specularFactor: f32 = 1, specularColorFactor: [3]f32 = .{ 1, 1, 1 }, specularTexture: ?json.Value = null, specularColorTexture: ?json.Value = null } = null,
+    KHR_materials_clearcoat: ?struct {
+        clearcoatFactor: f32 = 0,
+        clearcoatTexture: ?json.Value = null,
+        clearcoatRoughnessFactor: f32 = 0,
+        clearcoatRoughnessTexture: ?json.Value = null,
+        clearcoatNormalTexture: ?json.Value = null,
+    } = null,
+    KHR_materials_anisotropy: ?struct {
+        anisotropyStrength: f32 = 0,
+        anisotropyRotation: f32 = 0,
+        anisotropyTexture: ?json.Value = null,
+    } = null,
+    KHR_materials_sheen: ?struct {
+        sheenColorFactor: [3]f32 = .{ 0, 0, 0 },
+        sheenColorTexture: ?json.Value = null,
+        sheenRoughnessFactor: f32 = 0,
+        sheenRoughnessTexture: ?json.Value = null,
+    } = null,
+    KHR_materials_transmission: ?struct {
+        transmissionFactor: f32 = 0,
+        transmissionTexture: ?json.Value = null,
+    } = null,
+    KHR_materials_volume: ?struct {
+        thicknessFactor: f32 = 0,
+        thicknessTexture: ?json.Value = null,
+        attenuationDistance: ?f32 = null,
+        attenuationColor: [3]f32 = .{ 1, 1, 1 },
+    } = null,
+    KHR_materials_iridescence: ?struct {
+        iridescenceFactor: f32 = 0,
+        iridescenceTexture: ?json.Value = null,
+        iridescenceIor: f32 = 1.3,
+        iridescenceThicknessMaximum: f32 = 400,
+        iridescenceThicknessTexture: ?json.Value = null,
+    } = null,
+    KHR_materials_dispersion: ?struct { dispersion: f32 = 0 } = null,
 };
 
 const CameraDoc = struct {
@@ -520,8 +571,10 @@ const LightDoc = struct {
     spot: ?struct { innerConeAngle: f32 = 0, outerConeAngle: f32 = std.math.pi / 4.0 } = null,
 };
 
-/// The extensions a file may need and still be read.
-const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_dispersion", "KHR_lights_punctual", "KHR_mesh_quantization" };
+/// The extensions a file may need and still be read. VRM's - an avatar's
+/// bones, faces, springs, constraints and toon materials, of its 0.x and
+/// its 1.0 - read as glTF with them kept as JSON, for what reads VRM.
+const understood = [_][]const u8{ "KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_clearcoat", "KHR_materials_anisotropy", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_iridescence", "KHR_materials_dispersion", "KHR_lights_punctual", "KHR_mesh_quantization", "VRM", "VRMC_vrm", "VRMC_springBone", "VRMC_node_constraint", "VRMC_materials_mtoon" };
 
 /// A `.glb`'s two parts: the document, and the binary buffer if it has one.
 fn split(bytes: []const u8) Error!struct { text: []const u8, bin: ?[]const u8 } {
@@ -601,6 +654,8 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
     };
     const doc = parsed.value;
     model.doc = doc;
+    model.extensions = doc.extensions;
+    model.extras = doc.extras;
     if (!std.mem.startsWith(u8, doc.asset.version, "2")) return error.UnsupportedModel;
     for (doc.extensionsRequired) |needed| {
         for (understood) |known| {
@@ -620,6 +675,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
         if (out.len < given.byteLength) return error.BadModel;
     }
     model.buffers = buffers;
+    try fillAccessors(&model);
 
     // The pictures, as stored.
     model.images = try a.alloc(Image, doc.images.len);
@@ -639,13 +695,18 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
     // The materials, their pictures by index.
     model.materials = try a.alloc(Material, doc.materials.len);
     for (doc.materials, model.materials, 0..) |given, *out, at| {
-        out.* = .{ .name = if (given.name.len > 0) given.name else try a.print("Material {d}", .{at}), .look = try materialOf(&model, given) };
+        const extended = try extensionsAs(MaterialExtensions, a, given.extensions);
+        out.* = .{
+            .name = if (given.name.len > 0) given.name else try a.print("Material {d}", .{at}),
+            .look = try materialOf(&model, given, extended),
+            .extensions = given.extensions,
+            .extras = given.extras,
+        };
         if (given.pbrMetallicRoughness.baseColorTexture) |info| out.albedo = textureRef(&model, info);
         if (given.emissiveTexture) |info| out.emission = textureRef(&model, info);
         if (given.pbrMetallicRoughness.metallicRoughnessTexture) |info| out.metallic_roughness = textureRef(&model, info);
         if (given.normalTexture) |info| out.normal = textureRef(&model, .{ .index = info.index, .texCoord = info.texCoord });
         if (given.occlusionTexture) |info| out.occlusion = textureRef(&model, .{ .index = info.index, .texCoord = info.texCoord });
-        const extended = given.extensions;
         if (extended.KHR_materials_clearcoat) |coat| {
             out.coat_weight = extensionRef(&model, coat.clearcoatTexture);
             out.coat_roughness = extensionRef(&model, coat.clearcoatRoughnessTexture);
@@ -669,7 +730,11 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
 
     model.meshes = try a.alloc(MeshData, doc.meshes.len);
     for (doc.meshes, model.meshes, 0..) |given, *out, at| {
-        out.* = .{ .name = if (given.name.len > 0) given.name else try a.print("Mesh {d}", .{at}) };
+        out.* = .{
+            .name = if (given.name.len > 0) given.name else try a.print("Mesh {d}", .{at}),
+            .extensions = given.extensions,
+            .extras = given.extras,
+        };
     }
 
     model.cameras = try a.alloc(Camera, doc.cameras.len);
@@ -683,7 +748,8 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
         }
     }
 
-    const light_docs: []const LightDoc = if (doc.extensions.KHR_lights_punctual) |held| held.lights else &.{};
+    const root_extended = try extensionsAs(RootExtensions, a, doc.extensions);
+    const light_docs: []const LightDoc = if (root_extended.KHR_lights_punctual) |held| held.lights else &.{};
     model.lights = try a.alloc(Light, light_docs.len);
     for (light_docs, model.lights) |given, *out| {
         const kind: Light.Kind = if (std.mem.eql(u8, given.type, "directional")) .directional else if (std.mem.eql(u8, given.type, "spot")) .spot else .point;
@@ -706,8 +772,11 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
             .skin = if (given.skin) |held| if (held < doc.skins.len) held else null else null,
             .camera = given.camera,
             .children = given.children,
+            .extensions = given.extensions,
+            .extras = given.extras,
         };
-        if (given.extensions.KHR_lights_punctual) |held| {
+        const extended = try extensionsAs(NodeExtensions, a, given.extensions);
+        if (extended.KHR_lights_punctual) |held| {
             if (held.light >= light_docs.len) return error.BadModel;
             out.light = held.light;
         }
@@ -847,7 +916,7 @@ fn textureRef(model: *Model, info: TextureInfo) ?TextureRef {
     return .{ .image = source, .nearest = nearest };
 }
 
-fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
+fn materialOf(model: *Model, given: MaterialDoc, extended: MaterialExtensions) Allocator.Error!Material3D {
     const pbr = given.pbrMetallicRoughness;
     const base = pbr.baseColorFactor;
     var look: Material3D = .{
@@ -859,52 +928,52 @@ fn materialOf(model: *Model, given: MaterialDoc) Allocator.Error!Material3D {
         .metallic = pbr.metallicFactor,
         .roughness = pbr.roughnessFactor,
         .cull = if (given.doubleSided) .disabled else .back,
-        .unshaded = given.extensions.KHR_materials_unlit != null,
+        .unshaded = extended.KHR_materials_unlit != null,
     };
     if (given.normalTexture) |info| look.normal_scale = info.scale;
     if (given.occlusionTexture) |info| look.occlusion_strength = info.strength;
-    if (given.extensions.KHR_materials_emissive_strength) |strength| look.emission_energy = strength.emissiveStrength;
-    if (given.extensions.KHR_materials_ior) |held| look.ior = held.ior;
+    if (extended.KHR_materials_emissive_strength) |strength| look.emission_energy = strength.emissiveStrength;
+    if (extended.KHR_materials_ior) |held| look.ior = held.ior;
     // How much it mirrors: glTF's factor of one is what its IOR gives, which
     // is a `specular` of 0.5. A colour is taken by how bright it is.
-    if (given.extensions.KHR_materials_specular) |held| {
+    if (extended.KHR_materials_specular) |held| {
         const c = held.specularColorFactor;
         look.specular = 0.5 * held.specularFactor * (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
     }
-    if (given.extensions.KHR_materials_clearcoat) |coat| {
+    if (extended.KHR_materials_clearcoat) |coat| {
         look.clearcoat = coat.clearcoatFactor;
         look.clearcoat_roughness = coat.clearcoatRoughnessFactor;
     }
-    if (given.extensions.KHR_materials_anisotropy) |grain| {
+    if (extended.KHR_materials_anisotropy) |grain| {
         look.anisotropy = grain.anisotropyStrength;
         look.anisotropy_rotation = grain.anisotropyRotation;
     }
     // What metal and roughness have no place for: kept for a shading that does,
     // and said by one that does not as it takes the material.
-    if (given.extensions.KHR_materials_sheen) |sheen| {
+    if (extended.KHR_materials_sheen) |sheen| {
         const c = sheen.sheenColorFactor;
         look.openpbr.fuzz_weight = if (c[0] + c[1] + c[2] > 0) 1 else 0;
         look.openpbr.fuzz_color = Color.fromLinear(c[0], c[1], c[2], 1);
         look.openpbr.fuzz_roughness = sheen.sheenRoughnessFactor;
     }
-    if (given.extensions.KHR_materials_transmission) |light| {
+    if (extended.KHR_materials_transmission) |light| {
         look.openpbr.transmission_weight = light.transmissionFactor;
         // With no volume over it, glTF's is a thin sheet.
         look.openpbr.geometry_thin_walled = true;
     }
-    if (given.extensions.KHR_materials_volume) |volume| {
+    if (extended.KHR_materials_volume) |volume| {
         if (volume.thicknessFactor > 0) look.openpbr.geometry_thin_walled = false;
         if (volume.attenuationDistance) |distance| look.openpbr.transmission_depth = distance;
         const c = volume.attenuationColor;
         look.openpbr.transmission_color = Color.fromLinear(c[0], c[1], c[2], 1);
     }
-    if (given.extensions.KHR_materials_iridescence) |film| {
+    if (extended.KHR_materials_iridescence) |film| {
         look.openpbr.thin_film_weight = film.iridescenceFactor;
         look.openpbr.thin_film_ior = film.iridescenceIor;
         // In nanometres there; its picture goes up from nought to it, not from its least.
         look.openpbr.thin_film_thickness = film.iridescenceThicknessMaximum / 1000;
     }
-    if (given.extensions.KHR_materials_dispersion) |colours| if (colours.dispersion > 0) {
+    if (extended.KHR_materials_dispersion) |colours| if (colours.dispersion > 0) {
         // glTF's is 20 over the Abbe number.
         look.openpbr.transmission_dispersion_scale = 1;
         look.openpbr.transmission_dispersion_abbe_number = 20 / colours.dispersion;
@@ -934,6 +1003,71 @@ fn viewBytes(model: *const Model, at: u32) Error![]const u8 {
     const buffer = model.buffers[view.buffer];
     if (view.byteOffset + view.byteLength > buffer.len) return error.BadModel;
     return buffer[@intCast(view.byteOffset)..][0..@intCast(view.byteLength)];
+}
+
+/// What an object's `extensions` say of those read here, as `T`: a field
+/// each, null where the file gives none. The rest stay in the JSON.
+fn extensionsAs(comptime T: type, a: Allocator, value: json.Value) Error!T {
+    if (value == .null) return .{};
+    const parsed = value.parseAs(T, a, .{}) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.BadModel,
+    };
+    return parsed.value;
+}
+
+/// The most bytes an accessor made whole may take: past it, a mistake
+/// rather than a model.
+const filled_limit = 256 * 1024 * 1024;
+
+/// Each accessor that is not read where it lies made whole, into
+/// `Model.filled`: its items from its buffer view, or noughts where it has
+/// none, with those its `sparse` gives put over them by their indices.
+/// Done once, here, so reading an accessor after takes nothing. One of a
+/// kind not read here is left as it is, to be refused only where it is read.
+fn fillAccessors(model: *Model) Error!void {
+    const a = model.arena.allocator();
+    const accessors = model.doc.accessors;
+    const filled = try a.alloc(?[]const u8, accessors.len);
+    @memset(filled, null);
+    for (accessors, filled) |accessor, *out| {
+        if (accessor.sparse == null and accessor.bufferView != null) continue;
+        const item = itemSize(accessor) catch continue;
+        const total = std.math.mul(usize, accessor.count, item) catch return error.BadModel;
+        if (total > filled_limit) return error.BadModel;
+        const bytes = try a.alloc(u8, total);
+        @memset(bytes, 0);
+        if (accessor.bufferView != null) {
+            const base = try laidOut(model, accessor);
+            for (0..accessor.count) |i| @memcpy(bytes[i * item ..][0..item], base.bytes[i * base.stride ..][0..item]);
+        }
+        if (accessor.sparse) |sparse| {
+            const index_kind = sparse.indices.componentType;
+            if (index_kind != 5121 and index_kind != 5123 and index_kind != 5125) return error.BadModel;
+            const index_size = View.componentSize(index_kind).?;
+            const index_bytes = try tightBytes(model, sparse.indices.bufferView, sparse.indices.byteOffset, sparse.count, index_size);
+            const values = try tightBytes(model, sparse.values.bufferView, sparse.values.byteOffset, sparse.count, item);
+            const indices: View = .{ .bytes = index_bytes, .count = sparse.count, .components = 1, .component = index_kind, .normalized = false, .stride = index_size };
+            for (0..sparse.count) |k| {
+                const at = indices.index(k);
+                if (at >= accessor.count) return error.BadModel;
+                @memcpy(bytes[at * item ..][0..item], values[k * item ..][0..item]);
+            }
+        }
+        out.* = bytes;
+    }
+    model.filled = filled;
+}
+
+/// `count` items of `size` bytes each, one after another from `offset` into
+/// the buffer view `at`: how a sparse accessor's indices and values lie.
+fn tightBytes(model: *const Model, at: u32, offset: u64, count: u32, size: usize) Error![]const u8 {
+    const bytes = try viewBytes(model, at);
+    if (offset > bytes.len) return error.BadModel;
+    const start: usize = @intCast(offset);
+    const length = std.math.mul(usize, count, size) catch return error.BadModel;
+    if (length > bytes.len - start) return error.BadModel;
+    return bytes[start..][0..length];
 }
 
 /// A data URI's bytes, or the file it names beside the model's.
@@ -1054,21 +1188,43 @@ const View = struct {
     }
 };
 
+/// The accessor at `at`: where it lies, or as `fillAccessors` made it whole.
+/// Takes nothing, so any thread reads one.
 fn viewOf(model: *const Model, at: u32, comptime what: []const u8) Error!View {
     const doc = model.doc;
     if (at >= doc.accessors.len) return error.BadModel;
     const accessor = doc.accessors[at];
-    if (accessor.sparse != null) return error.UnsupportedModel;
-    const components: u32 = if (std.mem.eql(u8, accessor.type, "SCALAR")) 1 else if (std.mem.eql(u8, accessor.type, "VEC2")) 2 else if (std.mem.eql(u8, accessor.type, "VEC3")) 3 else if (std.mem.eql(u8, accessor.type, "VEC4")) 4 else if (std.mem.eql(u8, accessor.type, "MAT4")) 16 else return error.BadModel;
+    _ = what;
+    if (at < model.filled.len) if (model.filled[at]) |bytes| {
+        return .{ .bytes = bytes, .count = accessor.count, .components = try componentsOf(accessor), .component = accessor.componentType, .normalized = accessor.normalized, .stride = try itemSize(accessor) };
+    };
+    return laidOut(model, accessor);
+}
+
+/// How many numbers an item of the accessor is.
+fn componentsOf(accessor: AccessorDoc) Error!u32 {
+    const kind = accessor.type;
+    return if (std.mem.eql(u8, kind, "SCALAR")) 1 else if (std.mem.eql(u8, kind, "VEC2")) 2 else if (std.mem.eql(u8, kind, "VEC3")) 3 else if (std.mem.eql(u8, kind, "VEC4")) 4 else if (std.mem.eql(u8, kind, "MAT4")) 16 else error.BadModel;
+}
+
+/// An item's bytes, its numbers one after another.
+fn itemSize(accessor: AccessorDoc) Error!usize {
+    const size = View.componentSize(accessor.componentType) orelse return error.BadModel;
+    return (try componentsOf(accessor)) * size;
+}
+
+/// An accessor as it lies in its buffer view, its sparse items aside.
+fn laidOut(model: *const Model, accessor: AccessorDoc) Error!View {
+    const components = try componentsOf(accessor);
     const size = View.componentSize(accessor.componentType) orelse return error.BadModel;
     const view_index = accessor.bufferView orelse return error.BadModel;
     const bytes = try viewBytes(model, view_index);
-    const stride: usize = doc.bufferViews[view_index].byteStride orelse components * size;
+    const stride: usize = model.doc.bufferViews[view_index].byteStride orelse components * size;
     if (accessor.count == 0) return .{ .bytes = &.{}, .count = 0, .components = components, .component = accessor.componentType, .normalized = accessor.normalized, .stride = stride };
+    if (accessor.byteOffset > bytes.len) return error.BadModel;
     const start: usize = @intCast(accessor.byteOffset);
     const needed = start + (accessor.count - 1) * stride + components * size;
     if (needed > bytes.len) return error.BadModel;
-    _ = what;
     return .{ .bytes = bytes[start..], .count = accessor.count, .components = components, .component = accessor.componentType, .normalized = accessor.normalized, .stride = stride };
 }
 
@@ -1601,6 +1757,133 @@ test "what is not glTF 2.0 is refused, and a number past what it names too" {
     try testing.expectError(error.UnsupportedModel, read(testing.allocator, "{\"asset\":{\"version\":\"1.0\"}}", null));
     try testing.expectError(error.UnsupportedModel, read(testing.allocator, "{\"asset\":{\"version\":\"2.0\"},\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]}", null));
     try testing.expectError(error.BadModel, read(testing.allocator, "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":4}]}", null));
+}
+
+/// A triangle's corners, then a sparse accessor's one index - `index` - and
+/// the place it gives, `(0, 5, 0)`, each in a buffer view of its own, with
+/// the accessors `accessors` over them; the first is a mesh's positions.
+fn sparseGltf(gpa: Allocator, index: u16, accessors: []const u8) ![]u8 {
+    const positions = [_]f32{ 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+    const indices = [_]u16{ index, 0 };
+    const values = [_]f32{ 0, 5, 0 };
+    var raw: [36 + 4 + 12]u8 = undefined;
+    @memcpy(raw[0..36], std.mem.asBytes(&positions));
+    @memcpy(raw[36..40], std.mem.asBytes(&indices));
+    @memcpy(raw[40..], std.mem.asBytes(&values));
+    var coded: [std.base64.standard.Encoder.calcSize(raw.len)]u8 = undefined;
+    _ = std.base64.standard.Encoder.encode(&coded, &raw);
+    return gpa.print(\\{{
+        \\  "asset": {{ "version": "2.0" }},
+        \\  "meshes": [{{ "primitives": [{{ "attributes": {{ "POSITION": 0 }} }}] }}],
+        \\  "accessors": [{s}],
+        \\  "bufferViews": [{{ "buffer": 0, "byteLength": 36 }}, {{ "buffer": 0, "byteOffset": 36, "byteLength": 2 }}, {{ "buffer": 0, "byteOffset": 40, "byteLength": 12 }}],
+        \\  "buffers": [{{ "byteLength": {d}, "uri": "data:application/octet-stream;base64,{s}" }}]
+        \\}}
+    , .{ accessors, raw.len, coded });
+}
+
+const one_sparse = "\"sparse\": { \"count\": 1, \"indices\": { \"bufferView\": 1, \"componentType\": 5123 }, \"values\": { \"bufferView\": 2 } }";
+
+const over_sparse = "{ \"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\", " ++ one_sparse ++ " }";
+
+test "a sparse accessor is read over its buffer view's items or over noughts, and one with neither is noughts" {
+    const text = try sparseGltf(testing.allocator, 2, over_sparse ++
+        ", { \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\", " ++ one_sparse ++ " }" ++
+        ", { \"componentType\": 5126, \"count\": 2, \"type\": \"VEC2\" }");
+    defer testing.allocator.free(text);
+    var model = try read(testing.allocator, text, null);
+    defer model.deinit();
+
+    // Over its buffer view: the third corner moved, the rest as they lie.
+    const moved = try viewOf(&model, 0, "positions");
+    try testing.expectEqual(@as(u32, 3), moved.count);
+    try testing.expectEqual(@as(f32, 1), moved.float(1, 0));
+    try testing.expectEqual(@as(f32, 5), moved.float(2, 1));
+    try testing.expectEqual(@as(f32, 0), moved.float(2, 0));
+    // The mesh built from it has the corner where the sparse items put it.
+    for (model.meshes[0].vertices) |v| {
+        if (v.position[1] == 5) break;
+    } else return error.TestUnexpectedResult;
+
+    // With no buffer view, noughts but for what it gives.
+    const bare = try viewOf(&model, 1, "positions");
+    try testing.expectEqual(@as(f32, 0), bare.float(1, 0));
+    try testing.expectEqual(@as(f32, 5), bare.float(2, 1));
+    const empty = try viewOf(&model, 2, "coordinates");
+    try testing.expectEqual(@as(u32, 2), empty.components);
+    try testing.expectEqual(@as(f32, 0), empty.float(1, 1));
+}
+
+test "a sparse accessor's index past its items, or indices of a kind it cannot have, or more than its views hold, are refused" {
+    const past = try sparseGltf(testing.allocator, 3, over_sparse);
+    defer testing.allocator.free(past);
+    try testing.expectError(error.BadModel, parse(testing.allocator, past, null));
+
+    const floats = try sparseGltf(testing.allocator, 0,
+        \\{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "sparse": { "count": 1, "indices": { "bufferView": 1, "componentType": 5126 }, "values": { "bufferView": 2 } } }
+    );
+    defer testing.allocator.free(floats);
+    try testing.expectError(error.BadModel, parse(testing.allocator, floats, null));
+
+    const many = try sparseGltf(testing.allocator, 0,
+        \\{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "sparse": { "count": 2, "indices": { "bufferView": 1, "componentType": 5121 }, "values": { "bufferView": 2 } } }
+    );
+    defer testing.allocator.free(many);
+    try testing.expectError(error.BadModel, parse(testing.allocator, many, null));
+}
+
+test "what a file says in its extensions and extras is kept as JSON, and VRM's are no reason to refuse it" {
+    var model = try parse(testing.allocator,
+        \\{ "asset": { "version": "2.0" }, "extensionsUsed": ["VRMC_vrm", "VRMC_node_constraint", "VRMC_materials_mtoon", "KHR_materials_unlit"],
+        \\  "extensionsRequired": ["VRMC_vrm", "VRMC_springBone", "VRMC_node_constraint", "VRMC_materials_mtoon"],
+        \\  "extensions": { "VRMC_vrm": { "specVersion": "1.0", "meta": { "name": "Doll", "licenseUrl": "https://vrm.dev/licenses/1.0/" } } },
+        \\  "extras": { "made": "by hand" },
+        \\  "nodes": [{ "name": "Head", "extensions": { "VRMC_node_constraint": { "specVersion": "1.0" } }, "extras": { "tag": 7 } }],
+        \\  "meshes": [{ "name": "Face", "primitives": [], "extras": { "targetNames": ["Blink", "Joy"] } }],
+        \\  "materials": [{ "name": "Skin", "extensions": { "KHR_materials_unlit": {}, "VRMC_materials_mtoon": { "specVersion": "1.0", "shadeColorFactor": [0.5, 0.25, 0.25] } }, "extras": { "queue": 2 } }] }
+    , null);
+    defer model.deinit();
+    try testing.expectEqualStrings("https://vrm.dev/licenses/1.0/", model.extensions.get("VRMC_vrm").get("meta").get("licenseUrl").asString().?);
+    try testing.expectEqualStrings("by hand", model.extras.get("made").asString().?);
+    try testing.expectEqualStrings("1.0", model.nodes[0].extensions.get("VRMC_node_constraint").get("specVersion").asString().?);
+    try testing.expectEqual(@as(?u32, 7), model.nodes[0].extras.get("tag").asInt(u32));
+    try testing.expectEqual(@as(usize, 2), model.meshes[0].extras.get("targetNames").len());
+    try testing.expectEqualStrings("Joy", model.meshes[0].extras.get("targetNames").get(1).asString().?);
+    // What is read of a material's extensions still is, beside what is kept.
+    const skin = model.materials[0];
+    try testing.expect(skin.look.unshaded);
+    try testing.expectEqual(@as(?f32, 0.25), skin.extensions.get("VRMC_materials_mtoon").get("shadeColorFactor").get(1).asFloat(f32));
+    try testing.expectEqual(@as(?u32, 2), skin.extras.get("queue").asInt(u32));
+
+    // VRM 0.x's one extension; and a file with none keeps none.
+    var old = try parse(testing.allocator,
+        \\{ "asset": { "version": "2.0" }, "extensionsRequired": ["VRM"], "extensions": { "VRM": { "exporterVersion": "UniVRM-0.99" } }, "nodes": [{ "name": "Hips" }] }
+    , null);
+    defer old.deinit();
+    try testing.expectEqualStrings("UniVRM-0.99", old.extensions.get("VRM").get("exporterVersion").asString().?);
+    try testing.expect(old.extras == .null);
+    try testing.expect(old.nodes[0].extensions == .null);
+}
+
+test "a VRM file named by FLUXION_TEST_VRM reads whole as glTF, with what VRM adds kept" {
+    // A real avatar is not the engine's to ship: the person running the
+    // tests names one of their own, or the test is passed over.
+    const path = testing.environ.getAlloc(testing.allocator, "FLUXION_TEST_VRM") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(filled_limit));
+    defer testing.allocator.free(bytes);
+    var model = try read(testing.allocator, bytes, null);
+    defer model.deinit();
+    try testing.expect(model.meshes.len > 0);
+    const vrm = model.extensions.get("VRMC_vrm");
+    if (vrm != .null) {
+        try testing.expect(vrm.get("meta").get("licenseUrl").asString() != null);
+    } else {
+        try testing.expect(model.extensions.get("VRM").get("meta") != .null);
+    }
 }
 
 test "a material's extensions' pictures go to the numbers they are of, in the channels glTF keeps them in" {

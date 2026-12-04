@@ -48,10 +48,11 @@ test "a file moved takes what was read from it along, and the scene saved next n
     try testing.expect(said.files[0].uid.?.eql(uid));
 }
 
-test "a file thrown away goes to the trash with its UUID, which names nothing after it" {
+test "a file thrown away goes to the trash with its UUID, which names nothing after it, and its import settings" {
     var files: Files = try .init();
     defer files.tmp.cleanup();
     try files.picture("art/hero.png");
+    try files.tmp.dir.writeFile(testing.io, .{ .sub_path = "art/hero.png.import", .data = "{ \"max_size\": 64 }" });
     const app = try files.app();
     defer app.destroy();
     if (comptime !@hasDecl(platform, "trash")) {
@@ -67,8 +68,10 @@ test "a file thrown away goes to the trash with its UUID, which names nothing af
     const dir = files.tmp.dir;
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/hero.png", .{}));
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/hero.png.uid", .{}));
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/hero.png.import", .{}));
     try dir.access(testing.io, "Trash/files/hero.png", .{});
     try dir.access(testing.io, "Trash/files/hero.png.uid", .{});
+    try dir.access(testing.io, "Trash/files/hero.png.import", .{});
     try dir.access(testing.io, "Trash/info/hero.png.trashinfo", .{});
     try testing.expect(app.project.knownUid("res://art/hero.png") == null);
     try testing.expect(app.project.by_uid.get(uid) == null);

@@ -87,7 +87,7 @@ const log = std.log.scoped(.fluxion_engine);
 pub const extensions = [_][]const u8{ ".glb", ".gltf", ".fbx", ".blend" };
 
 /// What a file of a model's import settings ends in, beside the model.
-pub const import_extension = ".import";
+pub const import_extension = Project.import_extension;
 
 /// Where an editor puts the glTF it made of an FBX or a Blender file: the
 /// model's own path under it, with `.glb` after.

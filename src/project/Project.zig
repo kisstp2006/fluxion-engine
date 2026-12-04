@@ -120,6 +120,14 @@ pub const program_scheme = "program://";
 /// What is added to a file's name for the file its UUID is kept in.
 pub const uid_extension = ".uid";
 
+/// What is added to a file's name for the file of how it is brought in: a
+/// model's or a picture's settings, beside it. It goes where the file goes.
+pub const import_extension = ".import";
+
+/// The files beside a file that are its own, by what is added to its name:
+/// what goes where it goes, and to the trash with it.
+pub const beside_files = [_][]const u8{ uid_extension, import_extension };
+
 /// The file in a pack that stands for the project's `.uid` files: a line for
 /// each, `uid://...` and the `res://` path, a space between.
 pub const uid_table = "project.uids";
@@ -904,8 +912,9 @@ fn learnFound(self: *Project, one: FoundUid) Allocator.Error!void {
 // -------------------------------------------------------------------------
 
 /// Move or rename a file or a folder, named as any path is, with its `.uid`
-/// file: its UUID goes where it goes, so every scene that names it finds it
-/// there. Never over something already at `to` - that is
+/// file - its UUID goes where it goes, so every scene that names it finds it
+/// there - and its `.import` file, so it is brought in as it was. Never over
+/// something already at `to` - that is
 /// `error.PathAlreadyExists` - and never into itself. The folder it goes into
 /// has to be there. `App.moveFile` moves what was loaded from it as well.
 pub fn moveFile(self: *Project, from: []const u8, to: []const u8) !void {
@@ -929,17 +938,19 @@ pub fn moveFile(self: *Project, from: []const u8, to: []const u8) !void {
     const respelt = try sameFile(io, old_file, new_file);
     if (respelt) try cwd.rename(old_file, cwd, new_file, io) else try renameNew(io, old_file, new_file);
 
-    // A file's UUID goes with it; a folder's files' `.uid` files are inside
-    // it already. The file has moved either way, so a `.uid` file left
-    // behind is said, not undone.
-    const old_uid = try std.mem.concat(gpa, u8, &.{ old_file, uid_extension });
-    defer gpa.free(old_uid);
-    const new_uid = try std.mem.concat(gpa, u8, &.{ new_file, uid_extension });
-    defer gpa.free(new_uid);
-    if (cwd.access(io, old_uid, .{})) |_| {
-        const moved = if (respelt) cwd.rename(old_uid, cwd, new_uid, io) else renameNew(io, old_uid, new_uid);
-        moved catch |err| log.warn("{s} moved to {s}, and its {s} file did not: {t}", .{ old, new, uid_extension, err });
-    } else |_| {}
+    // A file's UUID and import settings go with it; a folder's files' are
+    // inside it already. The file has moved either way, so one left behind
+    // is said, not undone.
+    for (beside_files) |ending| {
+        const old_beside = try std.mem.concat(gpa, u8, &.{ old_file, ending });
+        defer gpa.free(old_beside);
+        const new_beside = try std.mem.concat(gpa, u8, &.{ new_file, ending });
+        defer gpa.free(new_beside);
+        if (cwd.access(io, old_beside, .{})) |_| {
+            const moved = if (respelt) cwd.rename(old_beside, cwd, new_beside, io) else renameNew(io, old_beside, new_beside);
+            moved catch |err| log.warn("{s} moved to {s}, and its {s} file did not: {t}", .{ old, new, ending, err });
+        } else |_| {}
+    }
     try self.repoint(old, new);
 }
 
@@ -959,7 +970,8 @@ fn sameFile(io: std.Io, path: []const u8, other: []const u8) !bool {
 /// Copy a file, or a folder and everything in it, never over something
 /// already at `to`. A copy is a file of its own: where the original has a
 /// UUID, the copy is given a new one, so the two are never taken for each
-/// other.
+/// other. Its `.import` file is copied with it, so it is brought in as the
+/// original is.
 pub fn copyFile(self: *Project, from: []const u8, to: []const u8) !void {
     const io = self.io orelse return error.NoIo;
     const gpa = self.gpa;
@@ -985,6 +997,15 @@ pub fn copyFile(self: *Project, from: []const u8, to: []const u8) !void {
             const fresh = try std.mem.concat(gpa, u8, &.{ new_file, uid_extension });
             defer gpa.free(fresh);
             try self.giveNewUid(io, cwd, fresh, new);
+        } else |_| {}
+        // The copy is there either way, so settings left behind are said,
+        // not undone.
+        const settings = try std.mem.concat(gpa, u8, &.{ old_file, import_extension });
+        defer gpa.free(settings);
+        if (cwd.access(io, settings, .{})) |_| {
+            const copied = try std.mem.concat(gpa, u8, &.{ new_file, import_extension });
+            defer gpa.free(copied);
+            copyNew(io, cwd, settings, cwd, copied) catch |err| log.warn("{s} was copied to {s}, and its {s} file was not: {t}", .{ old, new, import_extension, err });
         } else |_| {}
         return;
     }
@@ -1323,10 +1344,14 @@ test "a file moved takes its UUID along, and never goes over another or into its
     defer project.deinit();
     const uid = try project.ensureUid("res://art/hero.png");
 
+    try scratch.put("art/hero.png.import");
+
     try project.moveFile("res://art/hero.png", "res://art/people/ada.png");
     try dir.access(testing.io, "art/people/ada.png", .{});
     try dir.access(testing.io, "art/people/ada.png.uid", .{});
+    try dir.access(testing.io, "art/people/ada.png.import", .{});
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/hero.png.uid", .{}));
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/hero.png.import", .{}));
     // Known where it went without another look through the project.
     try testing.expect(project.knownUid("res://art/people/ada.png").?.eql(uid));
     try testing.expect(project.knownUid("res://art/hero.png") == null);
@@ -1341,7 +1366,9 @@ test "a file moved takes its UUID along, and never goes over another or into its
     try project.moveFile("res://art/people/ada.png", "res://art/people/Ada.png");
     try testing.expect(try listed(dir, "art/people", "Ada.png"));
     try testing.expect(try listed(dir, "art/people", "Ada.png.uid"));
+    try testing.expect(try listed(dir, "art/people", "Ada.png.import"));
     try testing.expect(!try listed(dir, "art/people", "ada.png"));
+    try testing.expect(!try listed(dir, "art/people", "ada.png.import"));
     try testing.expectEqualStrings("res://art/people/Ada.png", (try project.pathOf(uid)).?);
 
     // To where it is already: nothing to do.
@@ -1377,10 +1404,11 @@ test "a folder moved takes the UUID of every file in it along, and none beside i
     try testing.expectEqualStrings("res://crowd/deep/bo.png", (try fresh.pathOf(bo)).?);
 }
 
-test "a copy is a file of its own, with a UUID of its own where the original has one" {
+test "a copy is a file of its own, with a UUID of its own where the original has one, and its import settings" {
     var scratch: Scratch = .init();
     defer scratch.tmp.cleanup();
     try scratch.put("art/hero.png");
+    try scratch.put("art/hero.png.import");
     try scratch.put("art/tree.png");
     try scratch.put("art/people/ada.png");
     try scratch.put("art/people/deep/bo.png");
@@ -1397,10 +1425,13 @@ test "a copy is a file of its own, with a UUID of its own where the original has
     const copied = project.knownUid("res://art/hero copy.png").?;
     try testing.expect(!copied.eql(hero));
     try testing.expectEqualStrings("res://art/hero.png", (try project.pathOf(hero)).?);
+    try testing.expectEqualStrings("bytes", try dir.readFile(testing.io, "art/hero copy.png.import", &bytes));
+    try testing.expectEqualStrings("bytes", try dir.readFile(testing.io, "art/hero.png.import", &bytes));
 
-    // One with no UUID is copied with none.
+    // One with no UUID is copied with none, and one with no settings with none.
     try project.copyFile("res://art/tree.png", "res://art/tree copy.png");
     try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/tree copy.png.uid", .{}));
+    try testing.expectError(error.FileNotFound, dir.access(testing.io, "art/tree copy.png.import", .{}));
 
     // A folder, and everything in it.
     try project.copyFile("res://art/people", "res://art/crowd");

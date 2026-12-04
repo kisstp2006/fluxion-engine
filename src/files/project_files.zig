@@ -50,7 +50,8 @@ pub fn moveFile(app: *App, from: []const u8, to: []const u8) !void {
 }
 
 /// Move a file or a folder to the system's trash, where a person can take it
-/// back from - with its `.uid` file, so what comes back has its UUID. What
+/// back from - with its `.uid` and `.import` files, so what comes back has
+/// its UUID and is brought in as it was. What
 /// the project knew of its UUIDs is forgotten; what was loaded from it stays
 /// loaded. `error.Unsupported` where there is no trash: see
 /// `trash_available`.
@@ -61,15 +62,18 @@ pub fn moveToTrash(app: *App, path: []const u8) !void {
         defer app.gpa.free(named);
         const file = try app.project.osPath(app.gpa, named);
         defer app.gpa.free(file);
-        const kept = try std.mem.concat(app.gpa, u8, &.{ file, Project.uid_extension });
-        defer app.gpa.free(kept);
 
         try throwAway(app, io, file);
-        // Its UUID after it, so a restore brings back both. The file has gone
-        // either way, so a `.uid` file left behind is said, not undone.
-        if (std.Io.Dir.cwd().access(io, kept, .{})) |_| {
-            throwAway(app, io, kept) catch |err| log.warn("{s} is in the trash and its {s} file is not: {t}", .{ named, Project.uid_extension, err });
-        } else |_| {}
+        // Its UUID and import settings after it, so a restore brings back
+        // all of them. The file has gone either way, so one left behind is
+        // said, not undone.
+        for (Project.beside_files) |ending| {
+            const kept = try std.mem.concat(app.gpa, u8, &.{ file, ending });
+            defer app.gpa.free(kept);
+            if (std.Io.Dir.cwd().access(io, kept, .{})) |_| {
+                throwAway(app, io, kept) catch |err| log.warn("{s} is in the trash and its {s} file is not: {t}", .{ named, ending, err });
+            } else |_| {}
+        }
         try app.project.forgetFile(named);
         return;
     }
