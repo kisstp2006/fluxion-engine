@@ -142,6 +142,7 @@ const navmesh_table = @import("navigation/navmeshes.zig");
 const Navigation = @import("navigation/Navigation.zig");
 const lightmap_bake = @import("render/lightmap_bake.zig");
 const skeleton_table = @import("render/skeleton.zig");
+const morph = @import("render/morph.zig");
 const models = @import("assets/models.zig");
 const components3d = @import("render/render3d_components.zig");
 const view3d = @import("render/view3d.zig");
@@ -701,6 +702,7 @@ pub const engine_components = .{
     particles_3d.Particles3D,
     skeleton_table.Skeleton3D,
     skeleton_table.BoneAttachment3D,
+    morph.MorphWeights3D,
     components.RigidBody2D,
     components.CharacterBody2D,
     components.Collider2D,
@@ -5996,6 +5998,43 @@ pub fn resetPose(self: *App, entity: ecs.Entity) void {
     const skeleton = self.skeletons.get(pose.skeleton) orelse return;
     for (skeleton.bones, pose.locals) |bone, *local| local.* = bone.rest;
     pose.moved();
+}
+
+// -------------------------------------------------------------------------
+// Morphs: see `render/morph.zig`. A morph is found by its name among those
+// of the mesh `entity`'s `MeshInstance3D` draws; its weight is kept in the
+// `MorphWeights3D` beside it.
+// -------------------------------------------------------------------------
+
+/// The place among its mesh's morphs of the one called `name`, or minus one
+/// where there is none.
+pub fn findMorph(self: *App, entity: ecs.Entity, name: []const u8) i32 {
+    if (!has_3d) return -1;
+    const instance = self.world.get(entity, components3d.MeshInstance3D) orelse return -1;
+    const held = self.meshes.get(instance.mesh) orelse return -1;
+    const at = held.morphIndex(name) orelse return -1;
+    return if (at < mesh_table.max_morphs) @intCast(at) else -1;
+}
+
+/// How far the morph called `name` is drawn: nought for one there is not.
+pub fn morphWeight(self: *App, entity: ecs.Entity, name: []const u8) f32 {
+    const at = self.findMorph(entity, name);
+    if (at < 0) return 0;
+    const weights = self.world.get(entity, morph.MorphWeights3D) orelse return 0;
+    return weights.weights[@intCast(at)];
+}
+
+/// Draw the morph called `name` `weight` of the way: a `MorphWeights3D` is
+/// given the entity where it has none. Says whether there is such a morph.
+pub fn setMorphWeight(self: *App, entity: ecs.Entity, name: []const u8, weight: f32) bool {
+    const at = self.findMorph(entity, name);
+    if (at < 0) return false;
+    if (self.world.get(entity, morph.MorphWeights3D) == null) {
+        self.world.add(entity, morph.MorphWeights3D{}) catch return false;
+    }
+    const weights = self.world.get(entity, morph.MorphWeights3D) orelse return false;
+    weights.weights[@intCast(at)] = weight;
+    return true;
 }
 
 /// Write a lightmap to a `.lightmap` file at `path`.

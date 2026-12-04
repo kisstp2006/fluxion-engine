@@ -854,6 +854,55 @@ test "a mesh a skeleton bends is drawn in the skeleton's space with its bones, a
     try testing.expectEqual(@as(u32, 1), app.renderer3d.culled);
 }
 
+test "a mesh's morphs at their weights are drawn from a buffer of the entity's own, moved again only when they change" {
+    const app = try headless();
+    defer app.destroy();
+    // A box whose one morph lifts its top two units.
+    var shaped = try mesh.box(app.gpa, .init(1, 1, 1));
+    var deltas: std.ArrayList(mesh.MorphDelta) = .empty;
+    for (shaped.vertices, 0..) |v, at| if (v.position[1] > 0) try deltas.append(app.gpa, .{ .vertex = @intCast(at), .position = .{ 0, 2, 0 } });
+    shaped.morphs = try app.gpa.alloc(mesh.Morph, 1);
+    shaped.morphs[0] = .{ .name = try app.gpa.dupe(u8, "Lift"), .deltas = try deltas.toOwnedSlice(app.gpa) };
+    shaped.growForMorphs();
+    const handle = try app.addMesh("lifted", shaped);
+    try testing.expectApproxEqAbs(@as(f32, 2.5), app.meshOf(handle).?.bounds.max.y, 1e-5);
+
+    _ = try looking(app);
+    const box = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), MeshInstance3D{ .mesh = handle } });
+    // With no weights, drawn as it was made.
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.drawn);
+    try testing.expectEqual(@as(u64, 0), app.renderer3d.items.items[0].morph);
+    try testing.expectEqual(@as(usize, 0), app.renderer3d.morphed.count());
+
+    // Half way: its top half a unit up, drawn from a buffer of its own.
+    try testing.expect(app.setMorphWeight(box, "Lift", 0.5));
+    try testing.expect(!app.setMorphWeight(box, "Frown", 1));
+    _ = try app.step();
+    const morphed = app.renderer3d.morphed.get(box).?;
+    try testing.expectEqual(@as(u64, 1), morphed.revision);
+    try testing.expect(std.meta.eql(app.renderer3d.items.items[0].gpu.vertices, morphed.buffer));
+    try testing.expectEqual(@as(u64, 1), app.renderer3d.items.items[0].morph);
+    for (app.meshOf(handle).?.vertices, morphed.vertices) |rest, moved| {
+        try testing.expectApproxEqAbs(rest.position[1] + @as(f32, if (rest.position[1] > 0) 1 else 0), moved.position[1], 1e-5);
+    }
+    // The same weights: not moved again; others, moved again.
+    _ = try app.step();
+    try testing.expectEqual(@as(u64, 1), app.renderer3d.morphed.get(box).?.revision);
+    try testing.expect(app.setMorphWeight(box, "Lift", 1));
+    _ = try app.step();
+    try testing.expectEqual(@as(u64, 2), app.renderer3d.morphed.get(box).?.revision);
+    try testing.expectEqual(@as(f32, 1), app.morphWeight(box, "Lift"));
+
+    // Back to nought: drawn as it was made, its buffer let go of a few
+    // frames on.
+    _ = app.setMorphWeight(box, "Lift", 0);
+    _ = try app.step();
+    try testing.expectEqual(@as(u64, 0), app.renderer3d.items.items[0].morph);
+    for (0..70) |_| _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.renderer3d.morphed.count());
+}
+
 test "a skeleton that shows its bones draws a line from each to its parent and a dot at each" {
     const app = try headless();
     defer app.destroy();

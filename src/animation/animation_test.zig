@@ -299,6 +299,42 @@ test "a bone's track moves that bone of the skeleton it names, and is written wi
     try testing.expect(copy.animations.items[0].trackOf("Rig", "rotation") == null);
 }
 
+const morphs_text =
+    \\{ "fluxion_animation": 1, "animations": [
+    \\  { "name": "smile", "length": 1, "tracks": [
+    \\    { "target": "Face", "morph": "Smile", "property": "weight", "keys": [ { "time": 0, "value": 0 }, { "time": 1, "value": 1 } ] },
+    \\    { "target": "Face", "morph": "Frown", "property": "weight", "keys": [ { "time": 0, "value": 1 } ] } ] } ] }
+;
+
+test "a morph's track moves the weight of that morph of its target's mesh, and is written with its morph" {
+    const app = try quarterSecondApp();
+    defer app.destroy();
+    const mesh = @import("../render/mesh.zig");
+    var shaped = try mesh.box(app.gpa, .init(1, 1, 1));
+    shaped.morphs = try app.gpa.alloc(mesh.Morph, 1);
+    shaped.morphs[0] = .{ .name = try app.gpa.dupe(u8, "Smile"), .deltas = try app.gpa.dupe(mesh.MorphDelta, &.{.{ .vertex = 0, .position = .{ 0, 1, 0 } }}) };
+    const handle = try app.addMesh("face", shaped);
+    const library = try app.addAnimations("face.anim", morphs_text);
+    const root = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), AnimationPlayer{ .library = library } });
+    const face = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), components.Parent.of(root), components.MeshInstance3D{ .mesh = handle }, components.MorphWeights3D{} });
+    try app.setName(face, "Face");
+    app.world.get(root, AnimationPlayer).?.play("smile", -1);
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 0.25), app.morphWeight(face, "Smile"), 1e-5);
+    // A morph the mesh has not is passed over.
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(face, "Frown"));
+    for (0..3) |_| _ = try app.step();
+    try testing.expectEqual(@as(f32, 1), app.world.get(face, components.MorphWeights3D).?.weights[0]);
+
+    const text = try app.animation_libraries.textOf(app, testing.allocator, library);
+    defer testing.allocator.free(text);
+    try testing.expect(std.mem.find(u8, text, "\"morph\": \"Smile\"") != null);
+    const copy = app.animation_libraries.edit(try app.addAnimations("copy.anim", text)).?;
+    const track = copy.animations.items[0].morphTrackOf("Face", "Smile").?;
+    try testing.expectEqual(@as(usize, 2), track.keys.items.len);
+    try testing.expect(copy.animations.items[0].trackOf("Face", "weight") == null);
+}
+
 test "a track's keys are found by halving, as one key after another would find them" {
     var track: animation.Track = .{ .target = &.{}, .property = &.{} };
     defer track.keys.deinit(testing.allocator);

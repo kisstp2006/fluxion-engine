@@ -31,7 +31,10 @@
 //! `{ "x", "y", "z", "w" }`, or true or false. **A bone's track** names a
 //! bone of the target's `Skeleton3D` - `"bone": "Hips"` - and its
 //! `"property"` is `position`, `rotation` or `scale`: see
-//! `render/skeleton.zig`. A model's animations are a library of their own,
+//! `render/skeleton.zig`. **A morph's track** names a morph of the mesh its
+//! target draws - `"morph": "Blink"`, `"property": "weight"` - and keys how
+//! far it is drawn, in the target's `MorphWeights3D`, which it must have:
+//! see `render/morph.zig`. A model's animations are a library of their own,
 //! `res://robot.glb#animations`, which the model's root plays.
 //!
 //! **The player** is data, as an `AudioPlayer` is: `play`, `stop`, `seek`
@@ -58,6 +61,7 @@ const Project = @import("../project/Project.zig");
 const attr = @import("../reflect/attr.zig");
 const file_table = @import("../assets/file_table.zig");
 const Property = @import("../reflect/property.zig").Property;
+const MorphWeights3D = @import("../render/morph.zig").MorphWeights3D;
 const Value = @import("../reflect/property.zig").Value;
 const Color = @import("../math/color.zig").Color;
 const fixed_text = @import("../reflect/fixed_text.zig");
@@ -104,6 +108,9 @@ pub const Track = struct {
     /// For a track of a skeleton's bone: the bone's name. Empty for a
     /// component's property.
     bone: []u8 = &.{},
+    /// For a track of a morph of the target's mesh: the morph's name, its
+    /// `property` `weight`. Empty for any other.
+    morph: []u8 = &.{},
     update: Update = .continuous,
     /// In the order of their times.
     keys: std.ArrayList(Key) = .empty,
@@ -202,6 +209,7 @@ pub const Track = struct {
         gpa.free(self.target);
         gpa.free(self.property);
         gpa.free(self.bone);
+        gpa.free(self.morph);
         self.keys.deinit(gpa);
     }
 };
@@ -223,7 +231,7 @@ pub const Animation = struct {
     /// loading thread is made of once it is the game's.
     fn copy(self: *const Animation, gpa: Allocator) Allocator.Error!Animation {
         // Every field copied: one added is copied too.
-        comptime std.debug.assert(@typeInfo(Animation).@"struct".field_names.len == 4 and @typeInfo(Track).@"struct".field_names.len == 5);
+        comptime std.debug.assert(@typeInfo(Animation).@"struct".field_names.len == 4 and @typeInfo(Track).@"struct".field_names.len == 6);
         var out: Animation = .{ .name = try gpa.dupe(u8, self.name), .length = self.length, .loop = self.loop };
         errdefer out.deinit(gpa);
         try out.tracks.ensureTotalCapacity(gpa, self.tracks.items.len);
@@ -232,6 +240,7 @@ pub const Animation = struct {
             errdefer made.deinit(gpa);
             made.property = try gpa.dupe(u8, track.property);
             made.bone = try gpa.dupe(u8, track.bone);
+            made.morph = try gpa.dupe(u8, track.morph);
             try made.keys.appendSlice(gpa, track.keys.items);
             out.tracks.appendAssumeCapacity(made);
         }
@@ -247,9 +256,30 @@ pub const Animation = struct {
     /// `rotation` or `scale` - if there is one; with no bone, `trackOf`.
     pub fn boneTrackOf(self: *Animation, target: []const u8, bone: []const u8, property: []const u8) ?*Track {
         for (self.tracks.items) |*track| {
-            if (std.mem.eql(u8, track.target, target) and std.mem.eql(u8, track.bone, bone) and std.mem.eql(u8, track.property, property)) return track;
+            if (track.morph.len == 0 and std.mem.eql(u8, track.target, target) and std.mem.eql(u8, track.bone, bone) and std.mem.eql(u8, track.property, property)) return track;
         }
         return null;
+    }
+
+    /// The track of the weight of the morph called `morph` of `target`'s
+    /// mesh, if there is one.
+    pub fn morphTrackOf(self: *Animation, target: []const u8, morph: []const u8) ?*Track {
+        for (self.tracks.items) |*track| {
+            if (std.mem.eql(u8, track.target, target) and std.mem.eql(u8, track.morph, morph)) return track;
+        }
+        return null;
+    }
+
+    /// The track of the weight of the morph called `morph` of `target`'s
+    /// mesh, made with no keys if there is none yet.
+    pub fn ensureMorphTrack(self: *Animation, gpa: Allocator, target: []const u8, morph: []const u8) Allocator.Error!*Track {
+        if (self.morphTrackOf(target, morph)) |found| return found;
+        var made: Track = .{ .target = try gpa.dupe(u8, target), .property = &.{} };
+        errdefer made.deinit(gpa);
+        made.property = try gpa.dupe(u8, "weight");
+        made.morph = try gpa.dupe(u8, morph);
+        try self.tracks.append(gpa, made);
+        return &self.tracks.items[self.tracks.items.len - 1];
     }
 
     /// The track of `bone` of `target`'s skeleton, made with no keys if
@@ -375,6 +405,7 @@ pub fn read(gpa: Allocator, into: *Library, text: []const u8) ReadError!void {
             errdefer track.deinit(gpa);
             track.property = try gpa.dupe(u8, prop);
             track.bone = try gpa.dupe(u8, track_json.get("bone").asString() orelse "");
+            track.morph = try gpa.dupe(u8, track_json.get("morph").asString() orelse "");
             if (track_json.get("update").asString()) |text_update| track.update = std.meta.stringToEnum(Update, text_update) orelse .continuous;
             for (track_json.get("keys").items()) |key_json| {
                 const value = valueOf(key_json.get("value")) orelse {
@@ -468,6 +499,7 @@ const Document = struct {
                 try w.beginObject();
                 try w.field("target", track.target);
                 if (track.bone.len > 0) try w.field("bone", track.bone);
+                if (track.morph.len > 0) try w.field("morph", track.morph);
                 try w.field("property", track.property);
                 if (track.update != .continuous) try w.field("update", @tagName(track.update));
                 try w.key("keys");
@@ -863,20 +895,26 @@ pub const AnimationPlayer = extern struct {
     }
 };
 
-/// A track bound to the entity and what it moves of it: a property, or a
-/// bone of its skeleton.
+/// A track bound to the entity and what it moves of it: a property, a
+/// bone of its skeleton, or a morph of its mesh, by its place among them.
 const Bound = struct {
     track: usize,
     entity: Entity,
     moves: union(enum) {
         property: Property,
         bone: struct { index: u16, channel: BoneChannel },
+        morph: u16,
     },
 
     /// `value` where the track puts it.
     fn put(self: Bound, app: *App, value: Value) void {
         switch (self.moves) {
             .property => |property| _ = property.write(app, self.entity, value),
+            .morph => |at| {
+                if (value != .number) return;
+                const weights = app.world.get(self.entity, MorphWeights3D) orelse return;
+                weights.weights[at] = @floatCast(value.number);
+            },
             .bone => |bone| {
                 const held_pose = app.poses.of(app, self.entity) orelse return;
                 if (bone.index >= held_pose.locals.len) return;
@@ -897,11 +935,12 @@ const Bound = struct {
         }
     }
 
-    /// What the bone is at rest, for a track of a bone; null for a
-    /// property's.
+    /// What the bone is at rest, for a track of a bone, and nought for a
+    /// morph's; null for a property's.
     fn rest(self: Bound, app: *App) ?Value {
         const bone = switch (self.moves) {
             .bone => |held| held,
+            .morph => return .{ .number = 0 },
             .property => return null,
         };
         const held_pose = app.poses.of(app, self.entity) orelse return null;
@@ -923,6 +962,8 @@ const Bound = struct {
         hash.update(track.property);
         hash.update("\x00");
         hash.update(track.bone);
+        hash.update("\x00");
+        hash.update(track.morph);
         return hash.final();
     }
 };
@@ -1175,6 +1216,13 @@ fn bindingOf(app: *App, map: *std.array_hash_map.Auto(Entity, Players.Binding), 
 fn bindTracks(app: *App, root: Entity, animation: *const Animation, into: *std.ArrayList(Bound)) !void {
     for (animation.tracks.items, 0..) |*track, at| {
         const target = targetOf(app, root, track.target) orelse continue;
+        if (track.morph.len > 0) {
+            // A morph of the target's mesh, by its name.
+            const index = app.findMorph(target, track.morph);
+            if (index < 0) continue;
+            try into.append(app.gpa, .{ .track = at, .entity = target, .moves = .{ .morph = @intCast(index) } });
+            continue;
+        }
         if (track.bone.len > 0) {
             // A bone of the target's skeleton, by its name.
             const channel = std.meta.stringToEnum(BoneChannel, track.property) orelse continue;

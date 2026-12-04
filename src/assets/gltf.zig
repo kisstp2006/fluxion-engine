@@ -25,9 +25,14 @@
 //! channel a node's place, turn or size, stepped, straight or along a cubic
 //! spline. An accessor is read where it lies, or made whole first where it
 //! is sparse - some of its items given apart, over its buffer view's or
-//! noughts - or has no buffer view at all. What is left out - lines,
-//! points, morph targets and their weights, a picture of another format, a
-//! skin of more than `mesh.max_bones` bones - is said in `Model.notes`.
+//! noughts - or has no buffer view at all. Morph targets: each a mesh's
+//! `mesh.Morph`, of the vertices it moves and how far their places and
+//! normals go, named as the mesh's `extras.targetNames` says, with the
+//! weights its `weights` gives it; and an animation's channel of their
+//! weights, a channel for each. What is left out - lines, points, a morph
+//! target's tangents, a picture of another format, a skin of more than
+//! `mesh.max_bones` bones, morphs past `mesh.max_morphs` - is said in
+//! `Model.notes`.
 //!
 //! What the file says of the model, its nodes, meshes and materials in their
 //! `extensions` and `extras` is kept as it is there, as JSON - what is read
@@ -173,22 +178,31 @@ pub const MeshData = struct {
     /// Each vertex's bones, for a mesh a skin bends; empty for one that is
     /// not. See `mesh.SkinVertex`.
     skin: []mesh.SkinVertex = &.{},
+    /// Its morphs, once built: the gpa's, given away with `take`. See
+    /// `mesh.Morph`.
+    morphs: []mesh.Morph = &.{},
+    /// Each morph's name - its `extras.targetNames`', or `Morph <n>` - and
+    /// the weight the file draws it at: in the arena, as many as its morphs
+    /// before it is built.
+    morph_names: []const []const u8 = &.{},
+    weights: []const f32 = &.{},
     built: bool = false,
     /// Its `extensions` and `extras` as the file has them: see `Model`.
     extensions: json.Value = .null,
     extras: json.Value = .null,
 
-    /// The vertices, indices, surfaces, skin and levels, which are the
-    /// caller's from here.
-    pub fn take(self: *MeshData) struct { []mesh.Vertex, []u32, []mesh.Surface, []mesh.SkinVertex, []mesh.Lod } {
+    /// The vertices, indices, surfaces, skin, levels and morphs, which are
+    /// the caller's from here.
+    pub fn take(self: *MeshData) struct { []mesh.Vertex, []u32, []mesh.Surface, []mesh.SkinVertex, []mesh.Lod, []mesh.Morph } {
         defer {
             self.vertices = &.{};
             self.indices = &.{};
             self.surfaces = &.{};
             self.skin = &.{};
             self.lods = &.{};
+            self.morphs = &.{};
         }
-        return .{ self.vertices, self.indices, self.surfaces, self.skin, self.lods };
+        return .{ self.vertices, self.indices, self.surfaces, self.skin, self.lods, self.morphs };
     }
 };
 
@@ -234,6 +248,9 @@ pub const Node = struct {
     camera: ?u32 = null,
     light: ?u32 = null,
     children: []const u32 = &.{},
+    /// The weights its mesh's morphs are drawn at, where it gives its own
+    /// in place of the mesh's: see `MeshData.weights`.
+    weights: []const f32 = &.{},
     /// Its `extensions` and `extras` as the file has them: see `Model`.
     extensions: json.Value = .null,
     extras: json.Value = .null,
@@ -256,16 +273,22 @@ pub const Channel = struct {
     /// Seconds, rising.
     times: []const f32,
     /// Each key's numbers: three for a place or a size, four for a turn -
-    /// x, y, z, w. On a cubic spline, three of those a key: the tangent in,
-    /// the value, the tangent out.
+    /// x, y, z, w - and one for a morph's weight. On a cubic spline, three
+    /// of those a key: the tangent in, the value, the tangent out.
     values: []const f32,
+    /// For a morph's weight: which of the node's mesh's morphs.
+    morph: u32 = 0,
 
-    pub const Path = enum { translation, rotation, scale };
+    pub const Path = enum { translation, rotation, scale, weights };
     pub const Interpolation = enum { linear, step, cubic };
 
     /// How many numbers one value is.
     pub fn width(self: Channel) usize {
-        return if (self.path == .rotation) 4 else 3;
+        return switch (self.path) {
+            .rotation => 4,
+            .weights => 1,
+            else => 3,
+        };
     }
 };
 
@@ -330,6 +353,8 @@ pub const Model = struct {
             self.gpa.free(held.skin);
             for (held.lods) |*level| level.deinit(self.gpa);
             self.gpa.free(held.lods);
+            for (held.morphs) |morph| morph.deinit(self.gpa);
+            self.gpa.free(held.morphs);
         }
         self.gpa.free(self.lod_file);
         for (self.images) |held| self.gpa.free(held.pixels);
@@ -426,6 +451,7 @@ const NodeDoc = struct {
     translation: ?[3]f32 = null,
     rotation: ?[4]f32 = null,
     scale: ?[3]f32 = null,
+    weights: []const f32 = &.{},
     extensions: json.Value = .null,
     extras: json.Value = .null,
 };
@@ -438,6 +464,7 @@ const NodeExtensions = struct {
 const MeshDoc = struct {
     name: []const u8 = "",
     primitives: []const PrimitiveDoc = &.{},
+    weights: []const f32 = &.{},
     extensions: json.Value = .null,
     extras: json.Value = .null,
 };
@@ -457,6 +484,7 @@ const PrimitiveDoc = struct {
     material: ?u32 = null,
     mode: u32 = 4,
     targets: []const json.Value = &.{},
+    extras: json.Value = .null,
 };
 
 const AccessorDoc = struct {
@@ -735,6 +763,22 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
             .extensions = given.extensions,
             .extras = given.extras,
         };
+        // Its morphs: as many as its first part has targets, which each of
+        // its parts must have as many of.
+        const all = if (given.primitives.len > 0) given.primitives[0].targets.len else 0;
+        const count = @min(all, mesh.max_morphs);
+        if (count == 0) continue;
+        if (all > count) try model.note("the mesh {s} has {d} morph targets, past the {d} a mesh may have", .{ out.name, all, mesh.max_morphs });
+        for (given.primitives) |part| if (part.targets.len != all) return error.BadModel;
+        const said = if (given.extras.get("targetNames") != .null) given.extras.get("targetNames") else given.primitives[0].extras.get("targetNames");
+        const names = try a.alloc([]const u8, count);
+        const weights = try a.alloc(f32, count);
+        for (names, weights, 0..) |*name, *weight, t| {
+            name.* = said.get(t).asString() orelse try a.print("Morph {d}", .{t});
+            weight.* = if (t < given.weights.len) given.weights[t] else 0;
+        }
+        out.morph_names = names;
+        out.weights = weights;
     }
 
     model.cameras = try a.alloc(Camera, doc.cameras.len);
@@ -772,6 +816,7 @@ pub fn parse(gpa: Allocator, bytes: []const u8, fetch: ?Fetch) Error!Model {
             .skin = if (given.skin) |held| if (held < doc.skins.len) held else null else null,
             .camera = given.camera,
             .children = given.children,
+            .weights = given.weights,
             .extensions = given.extensions,
             .extras = given.extras,
         };
@@ -835,8 +880,9 @@ fn readSkins(model: *Model) Error!void {
 }
 
 /// Each animation's channels: its nodes' places, turns and sizes, keyed.
-/// A morph target's weights, and a channel that names no node, are left
-/// out.
+/// Its meshes' morphs' weights too: a channel for each morph. A channel
+/// that names no node is left out, and the weights of a node whose mesh has
+/// no morphs are left out and said so.
 fn readAnimations(model: *Model) Error!void {
     const doc = model.doc;
     const a = model.arena.allocator();
@@ -854,11 +900,10 @@ fn readAnimations(model: *Model) Error!void {
                 .rotation
             else if (std.mem.eql(u8, channel.target.path, "scale"))
                 .scale
-            else {
-                if (!weights_noted) try model.note("a morph target's weights are not animated", .{});
-                weights_noted = true;
+            else if (std.mem.eql(u8, channel.target.path, "weights"))
+                .weights
+            else
                 continue;
-            };
             const sampler = given.samplers[channel.sampler];
             const interpolation: Channel.Interpolation = if (std.mem.eql(u8, sampler.interpolation, "STEP"))
                 .step
@@ -868,8 +913,31 @@ fn readAnimations(model: *Model) Error!void {
                 .linear;
             const input = try viewOf(model, sampler.input, "key times");
             const output = try viewOf(model, sampler.output, "key values");
-            const width: usize = if (path == .rotation) 4 else 3;
             const per_key: usize = if (interpolation == .cubic) 3 else 1;
+            if (path == .weights) {
+                // Each key's weights one after another, as many as the
+                // mesh's first part has targets: a channel for each morph.
+                const mesh_at = doc.nodes[node].mesh orelse continue;
+                if (mesh_at >= model.meshes.len) return error.BadModel;
+                const count = model.meshes[mesh_at].morph_names.len;
+                if (count == 0) {
+                    if (!weights_noted) try model.note("the weights of the morphs of a mesh with none are animated", .{});
+                    weights_noted = true;
+                    continue;
+                }
+                const all = doc.meshes[mesh_at].primitives[0].targets.len;
+                if (input.components != 1 or output.components != 1 or output.count < input.count * per_key * all) return error.BadModel;
+                const times = try a.alloc(f32, input.count);
+                for (times, 0..) |*time, i| time.* = input.float(i, 0);
+                if (times.len > 0) length = @max(length, times[times.len - 1]);
+                for (0..count) |morph| {
+                    const values = try a.alloc(f32, input.count * per_key);
+                    for (values, 0..) |*value, i| value.* = output.float(i * all + morph, 0);
+                    try channels.append(a, .{ .node = node, .path = .weights, .morph = @intCast(morph), .interpolation = interpolation, .times = times, .values = values });
+                }
+                continue;
+            }
+            const width: usize = if (path == .rotation) 4 else 3;
             if (input.components != 1 or output.components != width or output.count < input.count * per_key) return error.BadModel;
             const times = try a.alloc(f32, input.count);
             for (times, 0..) |*time, i| time.* = input.float(i, 0);
@@ -1268,6 +1336,16 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         if (primitive.attributes.JOINTS_0 != null and primitive.attributes.WEIGHTS_0 != null) break true;
     } else false;
     var far_bone = false;
+    // Each morph's moved vertices, as each part gives them.
+    const morphed = held.morph_names.len > 0;
+    const moves = try gpa.alloc(std.ArrayList(mesh.MorphDelta), held.morph_names.len);
+    for (moves) |*list| list.* = .empty;
+    defer {
+        for (moves) |*list| list.deinit(gpa);
+        gpa.free(moves);
+    }
+    var flat_morphs = false;
+    var morph_tangents = false;
 
     for (given.primitives) |primitive| {
         if (primitive.mode < 4 or primitive.mode > 6) continue;
@@ -1329,6 +1407,32 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
             }
         }
 
+        // How far each target moves the part's vertices: those it moves at
+        // all. A part with no normals has its corners made apart below, and
+        // its morphs left out.
+        if (morphed and normals == null) flat_morphs = true;
+        if (morphed and normals != null) for (moves, 0..) |*list, t| {
+            const target = primitive.targets[t];
+            if (target.get("TANGENT") != .null) morph_tangents = true;
+            const places: ?View = if (target.get("POSITION").asInt(u32)) |n| try viewOf(model, n, "morph places") else null;
+            const turns: ?View = if (target.get("NORMAL").asInt(u32)) |n| try viewOf(model, n, "morph normals") else null;
+            if (places) |n| if (n.components != 3) return error.BadModel;
+            if (turns) |n| if (n.components != 3) return error.BadModel;
+            for (0..positions.count) |i| {
+                var delta: mesh.MorphDelta = .{ .vertex = base + @as(u32, @intCast(i)), .position = .{ 0, 0, 0 } };
+                if (places) |n| if (i < n.count) {
+                    delta.position = .{ n.float(i, 0), n.float(i, 1), n.float(i, 2) };
+                };
+                if (turns) |n| if (i < n.count) {
+                    delta.normal = .{ n.float(i, 0), n.float(i, 1), n.float(i, 2) };
+                };
+                const moved = for (delta.position ++ delta.normal) |value| {
+                    if (@abs(value) > 1e-7) break true;
+                } else false;
+                if (moved) try list.append(gpa, delta);
+            }
+        };
+
         // The corners, as triangles.
         var corners: std.ArrayList(u32) = .empty;
         defer corners.deinit(gpa);
@@ -1385,20 +1489,25 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         gpa.free(built.indices);
     }
     if (far_bone) try model.note("the mesh {s} names a bone past the {d} a skin may have", .{ held.name, mesh.max_bones });
+    if (flat_morphs) try model.note("the mesh {s} has a part with morphs but no normals: its morphs are left out", .{held.name});
+    if (morph_tangents) try model.note("the mesh {s}'s morph targets move its tangents, which are left out", .{held.name});
     if (all_second and own_indices.len > 0) {
         built.uv2_texels = brought_uv2_texels;
-    } else if (model.unwrap_lightmap and !skinned) {
+    } else if (model.unwrap_lightmap and !skinned and !morphed) {
         // A mesh a skeleton bends is lit from the probes, never a lightmap:
-        // and unwrapping would part vertices from their bones.
+        // and unwrapping would part vertices from their bones, as it would
+        // from their morphs.
         try lightmap_uv.unwrap(gpa, &built);
     }
     // Its levels: kept in the model's file of them for this very mesh, or
     // made now. One a skeleton bends is made of pieces, each vertex its
     // heaviest bone's: no level joins two, though parts on their own bones lie
     // against each other at rest - what bones take apart stays apart.
-    const parts: []const u32 = if (skinned) try piecesOf(gpa, skin.items) else &.{};
+    // One with morphs has none: a level made at rest would join what a
+    // morph takes apart, the lips of a mouth it opens.
+    const parts: []const u32 = if (skinned and !morphed) try piecesOf(gpa, skin.items) else &.{};
     defer gpa.free(parts);
-    const levels = (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
+    const levels = if (morphed) try gpa.alloc(mesh.Lod, 0) else (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
         if (model.make_lods) made: {
             model.lods_made.store(true, .monotonic);
             break :made try lods.make(gpa, built.vertices, built.indices, surfaces.items, parts);
@@ -1407,6 +1516,18 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         for (levels) |*level| level.deinit(gpa);
         gpa.free(levels);
     }
+    const morphs = try gpa.alloc(mesh.Morph, if (flat_morphs) 0 else moves.len);
+    var made_morphs: usize = 0;
+    errdefer {
+        for (morphs[0..made_morphs]) |morph| morph.deinit(gpa);
+        gpa.free(morphs);
+    }
+    for (morphs, moves[0..morphs.len], held.morph_names[0..morphs.len]) |*morph, *list, name| {
+        const own_name = try gpa.dupe(u8, name);
+        errdefer gpa.free(own_name);
+        morph.* = .{ .name = own_name, .deltas = try list.toOwnedSlice(gpa) };
+        made_morphs += 1;
+    }
     held.skin = try skin.toOwnedSlice(gpa);
     held.surfaces = try surfaces.toOwnedSlice(gpa);
     held.materials = try materials.toOwnedSlice(gpa);
@@ -1414,6 +1535,7 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     held.indices = built.indices;
     held.uv2_texels = built.uv2_texels;
     held.lods = levels;
+    held.morphs = morphs;
     held.built = true;
 }
 
@@ -1751,7 +1873,8 @@ test "a skin's bones, its vertices' weights and an animation's channels are read
     // A vertex with no weight hangs from its first bone.
     try testing.expectEqual([4]f32{ 1, 0, 0, 0 }, square.skin[5].weights);
 
-    // Three channels; the morph target's weights are left out, and said so.
+    // Three channels; the weights of a mesh with no morphs are left out,
+    // and said so.
     const bend = model.animations[0];
     try testing.expectEqualStrings("Bend", bend.name);
     try testing.expectEqual(@as(f32, 1), bend.length);
@@ -1764,6 +1887,98 @@ test "a skin's bones, its vertices' weights and an animation's channels are read
     try testing.expectEqual(Channel.Interpolation.cubic, bend.channels[2].interpolation);
     try testing.expectEqual(@as(usize, 18), bend.channels[2].values.len);
     try testing.expectEqual(@as(usize, 1), model.notes.items.len);
+}
+
+/// A triangle called `Face` with two morphs: `Smile` lifts its second
+/// corner half a unit, and `Blink` pushes its third one forward and turns
+/// its normal along x - the mesh's `extras.targetNames` naming them, its
+/// `weights` a quarter and nought. An animation, `Talk`, takes their
+/// weights from nought and nought to one and a half over a second.
+pub fn morphedGltf(gpa: Allocator) ![]u8 {
+    var raw: std.ArrayList(u8) = .empty;
+    defer raw.deinit(gpa);
+    const positions = [_]f32{ 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+    const normals = [_]f32{ 0, 0, 1, 0, 0, 1, 0, 0, 1 };
+    const smile = [_]f32{ 0, 0, 0, 0, 0.5, 0, 0, 0, 0 };
+    const blink = [_]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    const blink_normals = [_]f32{ 0, 0, 0, 0, 0, 0, 1, 0, 0 };
+    const times = [_]f32{ 0, 1 };
+    const weights = [_]f32{ 0, 0, 1, 0.5 };
+    for ([_][]const f32{ &positions, &normals, &smile, &blink, &blink_normals, &times, &weights }) |part| try raw.appendSlice(gpa, std.mem.sliceAsBytes(part));
+    const coded = try gpa.alloc(u8, std.base64.standard.Encoder.calcSize(raw.items.len));
+    defer gpa.free(coded);
+    _ = std.base64.standard.Encoder.encode(coded, raw.items);
+    return gpa.print(\\{{
+        \\  "asset": {{ "version": "2.0" }},
+        \\  "scene": 0,
+        \\  "scenes": [{{ "nodes": [0] }}],
+        \\  "nodes": [{{ "name": "Face", "mesh": 0 }}],
+        \\  "meshes": [{{ "name": "Face", "weights": [0.25, 0], "extras": {{ "targetNames": ["Smile", "Blink"] }},
+        \\    "primitives": [{{ "attributes": {{ "POSITION": 0, "NORMAL": 1 }}, "targets": [{{ "POSITION": 2 }}, {{ "POSITION": 3, "NORMAL": 4 }}] }}] }}],
+        \\  "animations": [{{ "name": "Talk",
+        \\    "channels": [{{ "sampler": 0, "target": {{ "node": 0, "path": "weights" }} }}],
+        \\    "samplers": [{{ "input": 5, "output": 6 }}] }}],
+        \\  "accessors": [
+        \\    {{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" }},
+        \\    {{ "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" }},
+        \\    {{ "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC3" }},
+        \\    {{ "bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC3" }},
+        \\    {{ "bufferView": 4, "componentType": 5126, "count": 3, "type": "VEC3" }},
+        \\    {{ "bufferView": 5, "componentType": 5126, "count": 2, "type": "SCALAR" }},
+        \\    {{ "bufferView": 6, "componentType": 5126, "count": 4, "type": "SCALAR" }}
+        \\  ],
+        \\  "bufferViews": [
+        \\    {{ "buffer": 0, "byteOffset": 0, "byteLength": 36 }}, {{ "buffer": 0, "byteOffset": 36, "byteLength": 36 }},
+        \\    {{ "buffer": 0, "byteOffset": 72, "byteLength": 36 }}, {{ "buffer": 0, "byteOffset": 108, "byteLength": 36 }},
+        \\    {{ "buffer": 0, "byteOffset": 144, "byteLength": 36 }}, {{ "buffer": 0, "byteOffset": 180, "byteLength": 8 }},
+        \\    {{ "buffer": 0, "byteOffset": 188, "byteLength": 16 }}
+        \\  ],
+        \\  "buffers": [{{ "byteLength": {d}, "uri": "data:application/octet-stream;base64,{s}" }}]
+        \\}}
+    , .{ raw.items.len, coded });
+}
+
+test "a mesh's morph targets are its morphs, named and weighed as the file says, and an animation's weights a channel each" {
+    const text = try morphedGltf(testing.allocator);
+    defer testing.allocator.free(text);
+    var model = try read(testing.allocator, text, null);
+    defer model.deinit();
+    try testing.expectEqual(@as(usize, 0), model.notes.items.len);
+
+    const face = model.meshes[0];
+    try testing.expectEqual(@as(usize, 2), face.morph_names.len);
+    try testing.expectEqualStrings("Smile", face.morph_names[0]);
+    try testing.expectEqualStrings("Blink", face.morph_names[1]);
+    try testing.expectEqualSlices(f32, &.{ 0.25, 0 }, face.weights);
+    // Each morph keeps only the vertices it moves; with morphs, no levels.
+    try testing.expectEqual(@as(usize, 2), face.morphs.len);
+    try testing.expectEqualStrings("Smile", face.morphs[0].name);
+    try testing.expectEqual(@as(usize, 1), face.morphs[0].deltas.len);
+    try testing.expectEqual(mesh.MorphDelta{ .vertex = 1, .position = .{ 0, 0.5, 0 } }, face.morphs[0].deltas[0]);
+    try testing.expectEqual(mesh.MorphDelta{ .vertex = 2, .position = .{ 0, 0, 1 }, .normal = .{ 1, 0, 0 } }, face.morphs[1].deltas[0]);
+    try testing.expectEqual(@as(usize, 0), face.lods.len);
+
+    // A channel of weights is a channel for each morph, its keys' weights
+    // taken apart.
+    const talk = model.animations[0];
+    try testing.expectEqual(@as(usize, 2), talk.channels.len);
+    for (talk.channels, 0..) |channel, at| {
+        try testing.expectEqual(Channel.Path.weights, channel.path);
+        try testing.expectEqual(@as(u32, @intCast(at)), channel.morph);
+        try testing.expectEqual(@as(usize, 1), channel.width());
+    }
+    try testing.expectEqualSlices(f32, &.{ 0, 1 }, talk.channels[0].values);
+    try testing.expectEqualSlices(f32, &.{ 0, 0.5 }, talk.channels[1].values);
+
+    // A part with fewer targets than the first is refused.
+    const uneven = try std.mem.replaceOwned(u8, testing.allocator, text,
+        \\"targets": [{ "POSITION": 2 }, { "POSITION": 3, "NORMAL": 4 }] }]
+    ,
+        \\"targets": [{ "POSITION": 2 }, { "POSITION": 3, "NORMAL": 4 }] }, { "attributes": { "POSITION": 0 }, "targets": [{ "POSITION": 2 }] }]
+    );
+    defer testing.allocator.free(uneven);
+    try testing.expect(!std.mem.eql(u8, text, uneven));
+    try testing.expectError(error.BadModel, read(testing.allocator, uneven, null));
 }
 
 test "what is not glTF 2.0 is refused, and a number past what it names too" {

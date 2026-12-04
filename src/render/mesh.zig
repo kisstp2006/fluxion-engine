@@ -22,6 +22,12 @@
 //! four of the skin's, by their place in its list - and how much each moves
 //! it. Its bones' boxes, `bone_bounds`, are what the box of the mesh bent is
 //! made from. See `Skeleton3D`.
+//!
+//! **A mesh with morphs** - a face's smile, a blink - has each as a `Morph`:
+//! how far each vertex it moves is moved, and its normal turned, at a weight
+//! of one. What weights an instance is drawn at is its `MorphWeights3D`'s,
+//! the vertices blended on the processor by `blendMorphs`. Its box is grown
+//! by as far as they all reach together.
 
 const std = @import("std");
 const testing = std.testing;
@@ -89,6 +95,51 @@ pub const SkinVertex = extern struct {
 /// The most bones a skin may have: a vertex names its bones in a byte each,
 /// and the 3D shader's block of bones holds so many.
 pub const max_bones = 256;
+
+/// The most morphs a mesh may have: what a `MorphWeights3D` has a weight
+/// for each of.
+pub const max_morphs = 128;
+
+/// How far a morph moves one vertex at a weight of one: its place, and its
+/// normal - added, the sum made one long again.
+pub const MorphDelta = extern struct {
+    vertex: u32,
+    position: [3]f32,
+    normal: [3]f32 = .{ 0, 0, 0 },
+};
+
+/// One shape a mesh can take a share of - a smile, a blink - by name: the
+/// vertices it moves, each once, and how far. A vertex it does not name
+/// stays put.
+pub const Morph = struct {
+    name: []const u8,
+    deltas: []MorphDelta,
+
+    pub fn deinit(self: Morph, gpa: Allocator) void {
+        gpa.free(self.name);
+        gpa.free(self.deltas);
+    }
+};
+
+/// The box of how far `morphs` can move a vertex together, each at a weight
+/// of one: what a mesh's box is grown by.
+pub fn morphReach(morphs: []const Morph) Aabb {
+    var low: [3]f32 = .{ 0, 0, 0 };
+    var high: [3]f32 = .{ 0, 0, 0 };
+    for (morphs) |morph| {
+        var least: [3]f32 = .{ 0, 0, 0 };
+        var most: [3]f32 = .{ 0, 0, 0 };
+        for (morph.deltas) |delta| for (0..3) |c| {
+            least[c] = @min(least[c], delta.position[c]);
+            most[c] = @max(most[c], delta.position[c]);
+        };
+        for (0..3) |c| {
+            low[c] += least[c];
+            high[c] += most[c];
+        }
+    }
+    return .init(.fromArray(low), .fromArray(high));
+}
 
 /// What a vertex's tangent is until one is worked out.
 pub const no_tangent: [4]f32 = .{ 1, 0, 0, 1 };
@@ -214,6 +265,9 @@ pub const Mesh = struct {
     /// Its coarser levels, each with fewer triangles than the one before;
     /// none for most. See `lods.zig`.
     lods: []Lod = &.{},
+    /// The shapes it can take a share of, at most `max_morphs`; none for
+    /// most. Its levels, should it have any, are drawn as it is at rest.
+    morphs: []Morph = &.{},
 
     /// A mesh of one surface, of copies of `vertices` and `indices`, their
     /// tangents worked out where none was given. `error.BadMesh` for an
@@ -252,7 +306,58 @@ pub const Mesh = struct {
         gpa.free(self.bone_bounds);
         for (self.lods) |*level| level.deinit(gpa);
         gpa.free(self.lods);
+        for (self.morphs) |morph| morph.deinit(gpa);
+        gpa.free(self.morphs);
         self.* = undefined;
+    }
+
+    /// Its box, and each of its bones', grown by as far as its morphs reach
+    /// together: what it can be drawn within, whatever their weights up to
+    /// one. Once its morphs and bones' boxes are set.
+    pub fn growForMorphs(self: *Mesh) void {
+        if (self.morphs.len == 0) return;
+        const reach = morphReach(self.morphs);
+        self.bounds = .init(self.bounds.min.add(reach.min), self.bounds.max.add(reach.max));
+        // A bone's box is in its own space, turned from the mesh's: grown
+        // every way by the furthest.
+        const far = @max(@max(@abs(reach.min.x), @abs(reach.min.y), @abs(reach.min.z)), @max(@abs(reach.max.x), @abs(reach.max.y), @abs(reach.max.z)));
+        const all_ways: Vec3 = .init(far, far, far);
+        for (self.bone_bounds) |*held| {
+            if (held.isEmpty()) continue;
+            held.* = .init(held.min.sub(all_ways), held.max.add(all_ways));
+        }
+    }
+
+    /// Its index among its morphs of the one called `name`, or null.
+    pub fn morphIndex(self: Mesh, name: []const u8) ?usize {
+        for (self.morphs, 0..) |morph, at| if (std.mem.eql(u8, morph.name, name)) return at;
+        return null;
+    }
+
+    /// Its vertices as its morphs make them at `weights` - each by its place
+    /// among them, nought past them - into `out`, as many as its vertices:
+    /// each moved by every morph's delta for it times that morph's weight,
+    /// its normal made one long again. Its tangents stay as they are.
+    pub fn blendMorphs(self: Mesh, weights: []const f32, out: []Vertex) void {
+        @memcpy(out, self.vertices);
+        for (self.morphs, 0..) |morph, at| {
+            const weight = if (at < weights.len) weights[at] else 0;
+            if (weight == 0) continue;
+            for (morph.deltas) |delta| {
+                const v = &out[delta.vertex];
+                for (0..3) |c| {
+                    v.position[c] += delta.position[c] * weight;
+                    v.normal[c] += delta.normal[c] * weight;
+                }
+            }
+        }
+        for (self.morphs, 0..) |morph, at| {
+            if (at >= weights.len or weights[at] == 0) continue;
+            for (morph.deltas) |delta| {
+                const v = &out[delta.vertex];
+                if (Vec3.fromArray(v.normal).tryNorm()) |turned| v.normal = turned.array();
+            }
+        }
     }
 
     /// The box of the mesh as its bones are now, in the space the bones are
@@ -584,9 +689,10 @@ pub fn capsule(gpa: Allocator, radius: f32, height: f32, rings: u32, segments: u
 
 /// What a `.mesh` file starts with, its version in the last two letters.
 /// A file of an earlier version - eight numbers a vertex and one surface,
-/// no tangents, no lightmap UVs, no skin, no coarser levels or no
-/// materials - is still read, its tangents worked out and the rest none.
-pub const magic = "FXMESH07";
+/// no tangents, no lightmap UVs, no skin, no coarser levels, no materials or
+/// no morphs - is still read, its tangents worked out and the rest none.
+pub const magic = "FXMESH08";
+const magic_v7 = "FXMESH07";
 const magic_v6 = "FXMESH06";
 const magic_v5 = "FXMESH05";
 const magic_v1 = "FXMESH01";
@@ -603,6 +709,7 @@ const vertex_size_v3 = vertex_size_v2 + 4 * 4;
 const vertex_size = vertex_size_v3 + 2 * 4;
 const skin_vertex_size = 4 + 4 * 4;
 const bone_bounds_size = 6 * 4;
+const morph_delta_size = 4 + 6 * 4;
 
 /// A mesh as a `.mesh` file's bytes, owned by the caller: `magic`, the
 /// counts of vertices, of indices and of surfaces, its `uv2_texels` and
@@ -614,9 +721,12 @@ const bone_bounds_size = 6 * 4;
 /// two `u32`s, and with a skin each bone's box as six `f32`s; then how
 /// many coarser levels it has, and for each its distance as an `f32`, how
 /// many surfaces and each one's first index and count, how many indices
-/// and the indices; last, each surface's material's path, as its length
-/// in bytes and its bytes - none, nought long, for a surface with no
-/// material of a file. Little-endian throughout. See `writeNamed`.
+/// and the indices; each surface's material's path, as its length in bytes
+/// and its bytes - none, nought long, for a surface with no material of a
+/// file; last, how many morphs it has, and for each its name as its length
+/// and its bytes, how many vertices it moves, and for each the vertex's
+/// index and its place's and normal's deltas as six `f32`s. Little-endian
+/// throughout. See `writeNamed`.
 pub fn write(gpa: Allocator, mesh: Mesh) Allocator.Error![]u8 {
     return writeNamed(gpa, mesh, &.{});
 }
@@ -680,6 +790,18 @@ pub fn writeNamed(gpa: Allocator, mesh: Mesh, materials: []const []const u8) All
         appendInt(&out, @intCast(name.len));
         out.appendSliceAssumeCapacity(name);
     }
+    try out.ensureUnusedCapacity(gpa, 4);
+    appendInt(&out, @intCast(mesh.morphs.len));
+    for (mesh.morphs) |morph| {
+        try out.ensureUnusedCapacity(gpa, 8 + morph.name.len + morph.deltas.len * morph_delta_size);
+        appendInt(&out, @intCast(morph.name.len));
+        out.appendSliceAssumeCapacity(morph.name);
+        appendInt(&out, @intCast(morph.deltas.len));
+        for (morph.deltas) |delta| {
+            appendInt(&out, delta.vertex);
+            for (delta.position ++ delta.normal) |number| appendInt(&out, @bitCast(number));
+        }
+    }
     return out.toOwnedSlice(gpa);
 }
 
@@ -721,7 +843,8 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
     const fourth = std.mem.eql(u8, bytes[0..magic.len], magic_v4);
     const fifth = std.mem.eql(u8, bytes[0..magic.len], magic_v5);
     const sixth = std.mem.eql(u8, bytes[0..magic.len], magic_v6);
-    const seventh = std.mem.eql(u8, bytes[0..magic.len], magic);
+    const eighth = std.mem.eql(u8, bytes[0..magic.len], magic);
+    const seventh = eighth or std.mem.eql(u8, bytes[0..magic.len], magic_v7);
     if (!first and !second and !third and !fourth and !fifth and !sixth and !seventh) return error.BadMesh;
     const levelled = sixth or seventh;
     const header: u64 = if (first) header_size_v1 else if (second or third) header_size_v3 else if (fourth) header_size_v4 else header_size;
@@ -805,12 +928,19 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
         }
         named += 1;
     }
+    const morphs = if (eighth) try readMorphs(gpa, bytes, &at, vertex_count) else try gpa.alloc(Morph, 0);
+    errdefer {
+        for (morphs) |morph| morph.deinit(gpa);
+        gpa.free(morphs);
+    }
     if (at != bytes.len) return error.BadMesh;
     var out = try Mesh.adopt(vertices, indices, surfaces);
     out.uv2_texels = uv2_texels;
     out.skin = skin;
     out.bone_bounds = bone_bounds;
     out.lods = lods;
+    out.morphs = morphs;
+    out.growForMorphs();
     return .{ .mesh = out, .materials = materials };
 }
 
@@ -850,6 +980,43 @@ fn readLevels(gpa: Allocator, bytes: []const u8, at: *usize, vertex_count: u32, 
         made += 1;
     }
     return lods;
+}
+
+/// A `.mesh` file's morphs, from `at`: none past `max_morphs`, and every
+/// vertex one it has.
+fn readMorphs(gpa: Allocator, bytes: []const u8, at: *usize, vertex_count: u32) (Allocator.Error || error{BadMesh})![]Morph {
+    if (bytes.len - at.* < 4) return error.BadMesh;
+    const count = takeInt(bytes, at);
+    if (count > max_morphs) return error.BadMesh;
+    const morphs = try gpa.alloc(Morph, count);
+    var made: usize = 0;
+    errdefer {
+        for (morphs[0..made]) |morph| morph.deinit(gpa);
+        gpa.free(morphs);
+    }
+    for (morphs) |*morph| {
+        if (bytes.len - at.* < 4) return error.BadMesh;
+        const length = takeInt(bytes, at);
+        if (bytes.len - at.* < @as(u64, length) + 4) return error.BadMesh;
+        const name = try gpa.dupe(u8, bytes[at.*..][0..length]);
+        errdefer gpa.free(name);
+        at.* += length;
+        const moved = takeInt(bytes, at);
+        if (bytes.len - at.* < @as(u64, moved) * morph_delta_size) return error.BadMesh;
+        const deltas = try gpa.alloc(MorphDelta, moved);
+        errdefer gpa.free(deltas);
+        for (deltas) |*delta| {
+            delta.vertex = takeInt(bytes, at);
+            if (delta.vertex >= vertex_count) return error.BadMesh;
+            var numbers: [6]f32 = undefined;
+            for (&numbers) |*number| number.* = @bitCast(takeInt(bytes, at));
+            delta.position = numbers[0..3].*;
+            delta.normal = numbers[3..6].*;
+        }
+        morph.* = .{ .name = name, .deltas = deltas };
+        made += 1;
+    }
+    return morphs;
 }
 
 fn takeInt(bytes: []const u8, at: *usize) u32 {
@@ -954,9 +1121,10 @@ pub const Kept = struct {
     /// not to be held twice. Its box, surfaces, skin and levels' surfaces
     /// stay, which is all drawing reads; what reads its triangles - a ray,
     /// a mesh collider, a navigation bake, a lightmap - finds none. Nothing
-    /// before its buffers are made.
+    /// before its buffers are made, nor for a mesh with morphs, whose
+    /// vertices they are moved from each time their weights change.
     pub fn releaseGeometry(self: *Kept, gpa: Allocator) void {
-        if (self.gpu == null or self.released) return;
+        if (self.gpu == null or self.released or self.mesh.morphs.len > 0) return;
         gpa.free(self.mesh.vertices);
         self.mesh.vertices = &.{};
         gpa.free(self.mesh.indices);
@@ -1428,8 +1596,8 @@ test "a mesh's file of the fourth version still reads, with no skin" {
     defer old.deinit(testing.allocator);
     try old.appendSlice(testing.allocator, "FXMESH04");
     try old.appendSlice(testing.allocator, bytes[magic.len .. magic.len + 16]);
-    // And for the count of levels and the material at its end.
-    try old.appendSlice(testing.allocator, bytes[magic.len + 20 .. bytes.len - 8]);
+    // And for the count of levels, the material and the count of morphs at its end.
+    try old.appendSlice(testing.allocator, bytes[magic.len + 20 .. bytes.len - 12]);
     var back = try read(testing.allocator, old.items);
     defer back.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 0), back.skin.len);
@@ -1516,4 +1684,55 @@ test "every shape made from numbers has lightmap UVs, so a still one is baked in
         // Every corner somewhere on its square.
         for (made.vertices) |v| try testing.expect(v.uv2[0] >= 0 and v.uv2[0] <= 1 and v.uv2[1] >= 0 and v.uv2[1] <= 1);
     }
+}
+
+test "a mesh's morphs move its vertices by their weights, grow its box, and go to its file and back" {
+    var mesh = try box(testing.allocator, .init(1, 1, 1));
+    defer mesh.deinit(testing.allocator);
+    const top = for (mesh.vertices, 0..) |v, at| {
+        if (v.position[1] > 0) break at;
+    } else unreachable;
+    const lift = try testing.allocator.alloc(MorphDelta, 1);
+    lift[0] = .{ .vertex = @intCast(top), .position = .{ 0, 1, 0 }, .normal = .{ 1, 0, 0 } };
+    const push = try testing.allocator.alloc(MorphDelta, 1);
+    push[0] = .{ .vertex = @intCast(top), .position = .{ -0.5, 0, 0 } };
+    mesh.morphs = try testing.allocator.alloc(Morph, 2);
+    mesh.morphs[0] = .{ .name = try testing.allocator.dupe(u8, "Lift"), .deltas = lift };
+    mesh.morphs[1] = .{ .name = try testing.allocator.dupe(u8, "Push"), .deltas = push };
+    mesh.growForMorphs();
+    // Grown up by one and to the left by a half, as both together reach.
+    try testing.expectApproxEqAbs(@as(f32, 1.5), mesh.bounds.max.y, 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -1), mesh.bounds.min.x, 1e-6);
+    try testing.expectEqual(@as(?usize, 1), mesh.morphIndex("Push"));
+    try testing.expectEqual(@as(?usize, null), mesh.morphIndex("Smile"));
+
+    const out = try testing.allocator.alloc(Vertex, mesh.vertices.len);
+    defer testing.allocator.free(out);
+    mesh.blendMorphs(&.{ 0.5, 1 }, out);
+    const rest = mesh.vertices[top];
+    try testing.expectApproxEqAbs(rest.position[1] + 0.5, out[top].position[1], 1e-6);
+    try testing.expectApproxEqAbs(rest.position[0] - 0.5, out[top].position[0], 1e-6);
+    // Its normal turned half way to x, and one long.
+    try testing.expectApproxEqAbs(@as(f32, 1), Vec3.fromArray(out[top].normal).len(), 1e-5);
+    try testing.expect(out[top].normal[0] > 0);
+    // What no morph moves, and every vertex at no weight, stays.
+    try testing.expectEqual(mesh.vertices[(top + 1) % mesh.vertices.len].position, out[(top + 1) % mesh.vertices.len].position);
+    mesh.blendMorphs(&.{}, out);
+    try testing.expectEqual(rest.position, out[top].position);
+
+    const bytes = try write(testing.allocator, mesh);
+    defer testing.allocator.free(bytes);
+    var back = try read(testing.allocator, bytes);
+    defer back.deinit(testing.allocator);
+    try testing.expectEqual(@as(usize, 2), back.morphs.len);
+    try testing.expectEqualStrings("Push", back.morphs[1].name);
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(lift), std.mem.sliceAsBytes(back.morphs[0].deltas));
+    try testing.expect(back.bounds.approxEql(mesh.bounds));
+
+    // A morph that moves a vertex past the mesh's is refused.
+    const broken = try testing.allocator.dupe(u8, bytes);
+    defer testing.allocator.free(broken);
+    const first_delta = bytes.len - 2 * morph_delta_size - 4 - "Push".len - 4;
+    std.mem.writeInt(u32, broken[first_delta..][0..4], 999, .little);
+    try testing.expectError(error.BadMesh, read(testing.allocator, broken));
 }

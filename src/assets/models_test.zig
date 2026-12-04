@@ -978,7 +978,7 @@ test "a model's animations are a library its root plays: a bone's channel moves 
     try testing.expectEqualStrings("Bend", bend.name);
     try testing.expectEqual(@as(f32, 1), bend.length);
     try testing.expectEqual(animation.Loop.none, bend.loop);
-    // A morph target's weights are left out.
+    // The weights of a mesh with no morphs are left out.
     try testing.expectEqual(@as(usize, 3), bend.tracks.items.len);
     try testing.expectEqual(animation.Update.discrete, bend.boneTrackOf("Armature", "Lower", "position").?.update);
     // From one to two with no slope at either end, thirty keys a second:
@@ -999,6 +999,73 @@ test "a model's animations are a library its root plays: a bone's channel moves 
     app.world.get(root, AnimationPlayer).?.play("Bend", -1);
     for (0..3) |_| _ = try app.step();
     try testing.expectEqualStrings("Bend", app.world.get(root, AnimationPlayer).?.currentName());
+}
+
+test "a model's morphs are its mesh's, drawn at the weights the file gives, and its animation's weights are morph tracks" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try gltf.morphedGltf(testing.allocator);
+    defer testing.allocator.free(text);
+    try folder.put("models/face.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/face.gltf"), .none);
+    const face = app.find("Face").?;
+    const instance = app.world.get(face, MeshInstance3D).?;
+    // Its morphs move it: no lightmap holds it.
+    try testing.expect(instance.gi_mode == .dynamic);
+    const shape = app.meshOf(instance.mesh).?;
+    try testing.expectEqual(@as(usize, 2), shape.morphs.len);
+    // Its box as far as both morphs reach.
+    try testing.expectApproxEqAbs(@as(f32, 1), shape.bounds.max.z, 1e-5);
+    try testing.expectEqual(@as(i32, 1), app.findMorph(face, "Blink"));
+    try testing.expectEqual(@as(f32, 0.25), app.morphWeight(face, "Smile"));
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(face, "Blink"));
+
+    // The weights' channel: a track for each morph.
+    const library = app.findAnimations("res://models/face.gltf#animations").?;
+    const talk = &app.animation_libraries.edit(library).?.animations.items[0];
+    try testing.expectEqual(@as(usize, 2), talk.tracks.items.len);
+    try testing.expectEqual(@as(usize, 2), talk.morphTrackOf("Face", "Smile").?.keys.items.len);
+    try animation.pose(app, root, talk, 0.5);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), app.morphWeight(face, "Smile"), 1e-5);
+    try testing.expectApproxEqAbs(@as(f32, 0.25), app.morphWeight(face, "Blink"), 1e-5);
+}
+
+test "an avatar FLUXION_TEST_VRM names has its face's morphs, each by its name" {
+    // A real avatar is not the engine's to ship: the person running the
+    // tests names one of their own, or the test is passed over.
+    const path = testing.environ.getAlloc(testing.allocator, "FLUXION_TEST_VRM") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 30));
+    defer testing.allocator.free(bytes);
+    var model = try models.parse(testing.allocator, bytes, null);
+    defer model.deinit();
+    var meshes: usize = 0;
+    var morphs: usize = 0;
+    var deltas: usize = 0;
+    for (0..model.meshes.len) |at| {
+        try gltf.buildMesh(&model, at);
+        const held = &model.meshes[at];
+        if (held.morphs.len == 0) continue;
+        meshes += 1;
+        morphs += held.morphs.len;
+        for (held.morphs, held.morph_names) |morph, name| {
+            try testing.expectEqualStrings(name, morph.name);
+            try testing.expect(name.len > 0);
+            for (morph.deltas) |delta| try testing.expect(delta.vertex < held.vertices.len);
+            deltas += morph.deltas.len;
+        }
+        try testing.expectEqual(@as(usize, 0), held.lods.len);
+    }
+    std.debug.print("{d} meshes with morphs, {d} morphs, {d} vertices moved in all\n", .{ meshes, morphs, deltas });
+    for (model.notes.items) |note| std.debug.print("note: {s}\n", .{note});
+    try testing.expect(morphs > 0);
 }
 
 test "a bone hung from its parent through a node that is not a bone moves as that node does" {

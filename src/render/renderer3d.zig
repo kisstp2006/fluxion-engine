@@ -80,6 +80,7 @@ const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 const components3d = @import("render3d_components.zig");
 const lightmaps = @import("lightmaps.zig");
 const mesh = @import("mesh.zig");
+const MorphWeights3D = @import("morph.zig").MorphWeights3D;
 const post3d = @import("post3d.zig");
 const culling = @import("culling.zig");
 const merge3d = @import("merge3d.zig");
@@ -200,6 +201,27 @@ const Places = struct { now: math.Mat4, before: math.Mat4, frame: u64 };
 
 /// A skeleton's bones this frame and last, as `Places`.
 const BonesKept = struct { now: shader3d.Skin, before: shader3d.Skin, frame: u64 };
+
+/// A mesh as an entity's `MorphWeights3D` draws it: its vertices moved by
+/// its morphs, in a buffer of the entity's own - see `Renderer3D.morphedOf`.
+const Morphed = struct {
+    buffer: rhi.Buffer,
+    vertices: []mesh.Vertex,
+    /// The weights and the making of the mesh - `mesh.Kept.stamp` - they
+    /// were moved for, once they are.
+    weights: [mesh.max_morphs]f32 = @splat(0),
+    stamp: u64 = 0,
+    made: bool = false,
+    /// Counts up each time they are moved again: for what a shadow keeps.
+    revision: u64 = 0,
+    /// The frame it was last drawn in.
+    frame: u64,
+
+    fn deinit(self: *Morphed, gpa: Allocator, device: *rhi.Device) void {
+        device.destroyBuffer(self.buffer);
+        gpa.free(self.vertices);
+    }
+};
 
 /// The flat normal map: what a material with none is read with.
 const flat_normal = [4]u8{ 128, 128, 255, 255 };
@@ -429,6 +451,9 @@ const Item = struct {
     instance: u32,
     /// The bones it is bent by, among this draw's skins, or `no_skin`.
     skin: u32 = no_skin,
+    /// Which moving of its vertices by its morphs it draws - see
+    /// `Morphed.revision` - or nought for a mesh drawn as it was made.
+    morph: u64 = 0,
     /// Whether its depth is drawn by its shader's solid caster: the
     /// engine's own, its alpha cutting nothing, reading no picture.
     solid: bool = false,
@@ -724,6 +749,9 @@ pub const Renderer3D = struct {
     /// see `placeBefore`. Forgotten a few frames after last drawn.
     places: std.AutoHashMapUnmanaged(ecs.Entity, Places) = .empty,
     bones_kept: std.AutoHashMapUnmanaged(ecs.Entity, BonesKept) = .empty,
+    /// Each entity's mesh at its morphs' weights, while they are not all
+    /// nought: see `morphedOf`. Let go a few frames after it was last drawn.
+    morphed: std.AutoHashMapUnmanaged(ecs.Entity, Morphed) = .empty,
     /// Each gathered instance's place last frame, its first three rows, as
     /// `gathered` has them; this draw's skins as they were last frame, as
     /// `skins` has them, and where their numbers are.
@@ -1157,6 +1185,9 @@ pub const Renderer3D = struct {
         self.skin_offsets.deinit(gpa);
         self.places.deinit(gpa);
         self.bones_kept.deinit(gpa);
+        var morphed = self.morphed.valueIterator();
+        while (morphed.next()) |held| held.deinit(gpa, device);
+        self.morphed.deinit(gpa);
         self.gathered_before.deinit(gpa);
         self.previous_skins.deinit(gpa);
         self.previous_skin_offsets.deinit(gpa);
@@ -2341,7 +2372,7 @@ pub const Renderer3D = struct {
         self.gathered.clearRetainingCapacity();
         self.gathered_before.clearRetainingCapacity();
         self.previous_skins.clearRetainingCapacity();
-        self.forgetPlaces(app.smoothing.tracker.frame);
+        self.forgetPlaces(gpa, app.smoothing.tracker.frame);
         self.items.clearRetainingCapacity();
         self.casters.clearRetainingCapacity();
         self.looks.clearRetainingCapacity();
@@ -2546,7 +2577,7 @@ pub const Renderer3D = struct {
         const kept: *mesh.Kept = try app.meshDrawnBy(entry.entity, instance) orelse return null;
         const made = &kept.mesh;
         if (kept.released or made.vertices.len == 0 or made.vertices.len > merge3d.most_vertices) return null;
-        if (made.lods.len > 0 or made.skin.len > 0 or made.surfaces.len != 1) return null;
+        if (made.lods.len > 0 or made.skin.len > 0 or made.morphs.len > 0 or made.surfaces.len != 1) return null;
         const own: MaterialHandle = ownMaterial(app, entry.entity);
         const chosen = if (!own.isNone() and app.materials.get(own) != null) own else made.surfaces[0].material;
         const look = materialOf(app, chosen);
@@ -2791,7 +2822,16 @@ pub const Renderer3D = struct {
         // leaves it out.
         const still = casts and self.sun_baked and instance.gi_mode == .static and self.inBake(app, entity);
         kept.used = app.meshes.clock;
-        const gpu = try kept.uploaded(self.device);
+        var gpu = try kept.uploaded(self.device);
+        // Its morphs at their weights: its vertices moved, in a buffer of
+        // the entity's own. One of a batch is still, and has none.
+        var morph_revision: u64 = 0;
+        if (merged == null and kept.mesh.morphs.len > 0) if (app.world.get(entity, MorphWeights3D)) |weights| {
+            if (try self.morphedOf(app, entity, kept, weights)) |held| {
+                gpu.vertices = held.buffer;
+                morph_revision = held.revision;
+            }
+        };
         const depth = bounds.center().sub(view.position).dot(forward);
         const near = distanceTo(bounds, view.position);
         const own: MaterialHandle = if (merged) |batch| batch.key.material else ownMaterial(app, entity);
@@ -2845,6 +2885,7 @@ pub const Renderer3D = struct {
                 .near = near,
                 .instance = at,
                 .skin = skin,
+                .morph = morph_revision,
                 .solid = drawn.solid and compiled.solid != null,
             };
             const blend = drawn.blend;
@@ -2861,7 +2902,7 @@ pub const Renderer3D = struct {
                 .item = item,
                 .bounds = bounds,
                 .still = still,
-                .stands = (still_placed != null or merged != null) and bent == null and !compiled.reads_time,
+                .stands = (still_placed != null or merged != null) and bent == null and morph_revision == 0 and !compiled.reads_time,
                 // A bent mesh's levels keep each bone's piece apart, but are
                 // measured as it was made: it casts the coarsest a texel of
                 // the view's own hides, no coarser - its shadow as the whole
@@ -2995,12 +3036,72 @@ pub const Renderer3D = struct {
 
     /// The places and bones not drawn for a few frames let go of, now and
     /// then.
-    fn forgetPlaces(self: *Renderer3D, frame: u64) void {
+    fn forgetPlaces(self: *Renderer3D, gpa: Allocator, frame: u64) void {
         if (frame % 64 != 0) return;
         var places = self.places.iterator();
         while (places.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.places.removeByPtr(entry.key_ptr);
         var bones = self.bones_kept.iterator();
         while (bones.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.bones_kept.removeByPtr(entry.key_ptr);
+        self.forgetMorphed(gpa, frame);
+    }
+
+    /// The meshes moved by their morphs not drawn for a few frames let go
+    /// of: those of an entity gone, or hidden, or whose weights went back
+    /// to nought.
+    fn forgetMorphed(self: *Renderer3D, gpa: Allocator, frame: u64) void {
+        var morphed = self.morphed.iterator();
+        while (morphed.next()) |entry| if (entry.value_ptr.frame + 4 < frame) {
+            entry.value_ptr.deinit(gpa, self.device);
+            self.morphed.removeByPtr(entry.key_ptr);
+        };
+    }
+
+    /// The buffer `entity` draws `kept` from at `weights`, made the first
+    /// time and its vertices moved again only when the weights or the mesh
+    /// changed - each view of a frame draws the same. Null for weights all
+    /// nought, and for a mesh whose vertices were let go: drawn as it was
+    /// made.
+    fn morphedOf(self: *Renderer3D, app: *App, entity: ecs.Entity, kept: *const mesh.Kept, weights: *const MorphWeights3D) !?*const Morphed {
+        const held = &kept.mesh;
+        const count = @min(held.morphs.len, mesh.max_morphs);
+        if (held.vertices.len == 0 or weights.still(count)) return null;
+        const gpa = app.gpa;
+        const found = try self.morphed.getOrPut(gpa, entity);
+        const morphed = found.value_ptr;
+        // A mesh of other vertices: its buffer made again.
+        if (found.found_existing and morphed.vertices.len != held.vertices.len) {
+            morphed.deinit(gpa, self.device);
+            self.morphed.removeByPtr(found.key_ptr);
+            return self.morphedOf(app, entity, kept, weights);
+        }
+        if (!found.found_existing) {
+            const vertices = gpa.alloc(mesh.Vertex, held.vertices.len) catch |err| {
+                self.morphed.removeByPtr(found.key_ptr);
+                return err;
+            };
+            const buffer = self.device.createBuffer(.{
+                .kind = .vertex,
+                .size = @intCast(vertices.len * @sizeOf(mesh.Vertex)),
+                .dynamic = true,
+                .label = "morphed mesh",
+            }) catch |err| {
+                gpa.free(vertices);
+                self.morphed.removeByPtr(found.key_ptr);
+                return err;
+            };
+            morphed.* = .{ .buffer = buffer, .vertices = vertices, .frame = 0 };
+        }
+        morphed.frame = app.smoothing.tracker.frame;
+        if (morphed.made and morphed.stamp == kept.stamp and std.mem.eql(f32, morphed.weights[0..count], weights.weights[0..count])) return morphed;
+        held.blendMorphs(weights.weights[0..count], morphed.vertices);
+        try self.device.updateBuffer(morphed.buffer, 0, std.mem.sliceAsBytes(morphed.vertices));
+        morphed.weights = weights.weights;
+        morphed.stamp = kept.stamp;
+        morphed.made = true;
+        morphed.revision +%= 1;
+        // Nought is a mesh drawn as it was made.
+        if (morphed.revision == 0) morphed.revision = 1;
+        return morphed;
     }
 
     /// Whether the instance of `item` moved since last frame.
@@ -3282,6 +3383,7 @@ pub const Renderer3D = struct {
             hash.update(std.mem.asBytes(&item.textures[0]));
             hash.update(std.mem.asBytes(&self.looks.items[item.look]));
             if (item.skin != no_skin) hash.update(std.mem.asBytes(&self.skin_revisions.items[item.skin]));
+            hash.update(std.mem.asBytes(&item.morph));
             if (item.params != no_params) {
                 const set = self.param_sets.items[item.params];
                 hash.update(self.param_bytes.items[set.start..][0..set.len]);

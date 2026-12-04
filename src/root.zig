@@ -212,6 +212,8 @@ pub const render = struct {
     pub const view3d = @import("render/view3d.zig");
     /// Skeletons, their bones and poses.
     pub const skeleton = @import("render/skeleton.zig");
+    /// How far each of a mesh's morphs is drawn.
+    pub const morph = @import("render/morph.zig");
 };
 
 /// Every glyph the game has drawn, in one texture.
@@ -316,6 +318,9 @@ pub const LightmapGI = components.LightmapGI;
 /// Skeletons and the meshes they bend: see `render/skeleton.zig`.
 pub const Skeleton3D = components.Skeleton3D;
 pub const BoneAttachment3D = components.BoneAttachment3D;
+/// How far each of a mesh's morphs is drawn: see `render/morph.zig`.
+pub const MorphWeights3D = components.MorphWeights3D;
+pub const morph = render.morph;
 pub const skeleton = render.skeleton;
 pub const SkeletonHandle = render.skeleton.SkeletonHandle;
 /// What a 3D camera sees: what `App.drawWorld3D` draws the world through.
@@ -720,6 +725,7 @@ test {
     _ = @import("assets/vrm.zig");
     _ = @import("assets/vrm_meta.zig");
     _ = @import("assets/vrm_materials.zig");
+    _ = @import("render/morph.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

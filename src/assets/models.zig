@@ -131,6 +131,22 @@ fn copyLevels(gpa: Allocator, levels: []const mesh.Lod) Allocator.Error![]mesh.L
     return out;
 }
 
+fn copyMorphs(gpa: Allocator, morphs: []const mesh.Morph) Allocator.Error![]mesh.Morph {
+    const out = try gpa.alloc(mesh.Morph, morphs.len);
+    var made: usize = 0;
+    errdefer {
+        for (out[0..made]) |morph| morph.deinit(gpa);
+        gpa.free(out);
+    }
+    for (morphs, out) |morph, *copy| {
+        const name = try gpa.dupe(u8, morph.name);
+        errdefer gpa.free(name);
+        copy.* = .{ .name = name, .deltas = try gpa.dupe(mesh.MorphDelta, morph.deltas) };
+        made += 1;
+    }
+    return out;
+}
+
 /// Where an editor keeps the levels of detail it made of a model's meshes:
 /// `res://.fluxion/imported/<model>.lods`. See `render/lods.zig`. The
 /// caller's.
@@ -884,12 +900,13 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         const at = prepared.take_at;
         const held = &model.meshes[at];
         if (!held.built) try gltf.buildMesh(model, at);
-        const vertices, const indices, const surfaces, const skin, const levels = if (same) held.take() else .{
+        const vertices, const indices, const surfaces, const skin, const levels, const morphs = if (same) held.take() else .{
             try gpa.dupe(mesh.Vertex, held.vertices),
             try gpa.dupe(u32, held.indices),
             try gpa.dupe(mesh.Surface, held.surfaces),
             try gpa.dupe(mesh.SkinVertex, held.skin),
             try copyLevels(gpa, held.lods),
+            try copyMorphs(gpa, held.morphs),
         };
         for (surfaces, held.materials, 0..) |*surface, material, which| {
             surface.material = if (material) |m| materials[m] else .none;
@@ -902,9 +919,12 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
             gpa.free(skin);
             for (levels) |*level| level.deinit(gpa);
             gpa.free(levels);
+            for (morphs) |morph| morph.deinit(gpa);
+            gpa.free(morphs);
             return err;
         };
         made.lods = levels;
+        made.morphs = morphs;
         made.uv2_texels = held.uv2_texels;
         // Bent by the skin of the first node that draws it with one, its
         // bones' boxes in that skin's bones' spaces; drawn as it was made
@@ -916,6 +936,8 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
                 return err;
             };
         } else gpa.free(skin);
+        // Its box, and its bones', as far as its morphs reach.
+        made.growForMorphs();
         var name: [512]u8 = undefined;
         _ = try app.meshes.add(gpa, &app.device, try std.mem.print(&name, "{s}#mesh/{d}", .{ source, at }), made);
     }
@@ -1143,6 +1165,19 @@ fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
         const looped = settings.loop_animations or std.ascii.endsWithIgnoreCase(name, "loop");
         made.loop = if (looped) .repeat else .none;
         for (given.channels) |channel| {
+            if (channel.path == .weights) {
+                // A morph's weight, of the mesh the node's entity draws.
+                if (boneSkin(model, channel.node) != null) continue;
+                const mesh_at = model.nodes[channel.node].mesh orelse continue;
+                const names = model.meshes[mesh_at].morph_names;
+                if (channel.morph >= names.len) continue;
+                try entityPath(gpa, model, parents, channel.node, &path);
+                const track = try made.ensureMorphTrack(gpa, path.items, names[channel.morph]);
+                track.update = if (channel.interpolation == .step) .discrete else .continuous;
+                track.keys.clearRetainingCapacity();
+                try keysOf(gpa, channel, &track.keys);
+                continue;
+            }
             const track = if (boneSkin(model, channel.node)) |skin| bone: {
                 // A bone under nodes that are not bones is baked, below,
                 // with theirs.
@@ -1155,6 +1190,7 @@ fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
                     .translation => "Transform3D.position",
                     .rotation => "Transform3D.rotation",
                     .scale => "Transform3D.scale",
+                    .weights => unreachable,
                 });
             };
             track.update = if (channel.interpolation == .step) .discrete else .continuous;
@@ -1196,6 +1232,7 @@ fn betweenBones(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
 /// Whether `given` moves `joint` or one of `nodes`.
 fn movesAny(given: gltf.Animation, joint: u32, nodes: []const u32) bool {
     for (given.channels) |channel| {
+        if (channel.path == .weights) continue;
         if (channel.node == joint) return true;
         for (nodes) |node| if (channel.node == node) return true;
     }
@@ -1209,6 +1246,7 @@ fn bakeBone(gpa: Allocator, made: *animation.Animation, target: []const u8, mode
     var times: std.ArrayList(f32) = .empty;
     defer times.deinit(gpa);
     for (given.channels) |channel| {
+        if (channel.path == .weights) continue;
         const moved = channel.node == joint or for (nodes) |node| {
             if (channel.node == node) break true;
         } else false;
@@ -1253,6 +1291,7 @@ fn nodeAt(model: *const gltf.Model, given: gltf.Animation, node: u32, time: f32)
             .translation => out.translation = .init(value[0], value[1], value[2]),
             .rotation => out.rotation = (math.Quat{ .x = value[0], .y = value[1], .z = value[2], .w = value[3] }).norm(),
             .scale => out.scale = .init(value[0], value[1], value[2]),
+            .weights => {},
         }
     }
     return out;
@@ -1326,6 +1365,7 @@ fn boneChannel(path: gltf.Channel.Path) animation.BoneChannel {
         .translation => .position,
         .rotation => .rotation,
         .scale => .scale,
+        .weights => unreachable,
     };
 }
 
@@ -1361,6 +1401,7 @@ fn keysOf(gpa: Allocator, channel: gltf.Channel, into: *std.ArrayList(animation.
 }
 
 fn valueOf(path: gltf.Channel.Path, numbers: []const f32) Value {
+    if (path == .weights) return .{ .number = numbers[0] };
     if (path != .rotation) return .{ .vec3 = numbers[0..3].* };
     const turn = (math.Quat{ .x = numbers[0], .y = numbers[1], .z = numbers[2], .w = numbers[3] }).norm();
     return .{ .quat = .{ turn.x, turn.y, turn.z, turn.w } };
@@ -1592,9 +1633,27 @@ const ModelScene = struct {
                 moves = true;
             };
             // A mesh its bones bend, or one a bone carries, moves: lit by
-            // the probes, never baked into a lightmap in the pose it had.
+            // the probes, never baked into a lightmap in the pose it had -
+            // and so does one its morphs move.
+            if (model.meshes[m].morph_names.len > 0) moves = true;
             if (moves) try w.field("gi_mode", @as([]const u8, "dynamic"));
             try w.endObject();
+            // Its morphs, at the weights the node gives, or else its mesh.
+            if (model.meshes[m].morph_names.len > 0) {
+                const count = model.meshes[m].morph_names.len;
+                const weights = if (held.weights.len > 0) held.weights[0..@min(held.weights.len, count)] else model.meshes[m].weights;
+                var end = weights.len;
+                while (end > 0 and weights[end - 1] == 0) end -= 1;
+                try w.key("MorphWeights3D");
+                try w.beginObject();
+                if (end > 0) {
+                    try w.key("weights");
+                    try w.beginArray();
+                    for (weights[0..end]) |weight| try w.writeFloat(weight);
+                    try w.endArray();
+                }
+                try w.endObject();
+            }
         }
         if (self.skinOn(at, scene.parents)) |skin| {
             try w.key("Skeleton3D");
