@@ -271,6 +271,9 @@ pub const navmesh = @import("fluxion_navmesh");
 /// of an editor. See `assets/models.zig` and `assets/gltf.zig`.
 pub const models = @import("assets/models.zig");
 pub const gltf = @import("assets/gltf.zig");
+/// A VRM's avatar - who made it, what they allow, its bones as a
+/// person's - read from a model's glTF: see `assets/vrm.zig`.
+pub const vrm = @import("assets/vrm.zig");
 /// A model's pictures and materials written as files of the project's own,
 /// the model drawn from them: see `assets/model_extract.zig`.
 pub const model_extract = @import("assets/model_extract.zig");
@@ -708,6 +711,7 @@ test {
     _ = @import("render/post3d.zig");
     _ = @import("render/materials.zig");
     _ = @import("assets/gltf.zig");
+    _ = @import("assets/vrm.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

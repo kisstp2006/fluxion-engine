@@ -903,6 +903,14 @@ fn extensionRef(model: *Model, given: ?json.Value) ?TextureRef {
     return textureRef(model, .{ .index = index });
 }
 
+/// The picture the model's texture `at` shows, as an index into
+/// `Model.images`; null for a texture past them, or one that names none.
+pub fn imageOf(model: *const Model, at: u32) ?u32 {
+    if (at >= model.doc.textures.len) return null;
+    const source = model.doc.textures[at].source orelse return null;
+    return if (source < model.images.len) source else null;
+}
+
 fn textureRef(model: *Model, info: TextureInfo) ?TextureRef {
     const doc = model.doc;
     if (info.index >= doc.textures.len) return null;

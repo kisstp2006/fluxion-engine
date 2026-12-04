@@ -81,7 +81,7 @@ pub const AssetKind = enum {
         return switch (self) {
             .texture => "A PNG or a JPEG",
             .font => "A TrueType font",
-            .scene => "A scene, or a model: glTF, FBX or a Blender file",
+            .scene => "A scene, or a model: glTF, VRM, FBX or a Blender file",
             .script => "A script",
             .tileset => "A tile set",
             .theme => "A theme",

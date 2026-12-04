@@ -39,6 +39,8 @@
 //!
 //! - **glTF 2.0** - `.glb`, or `.gltf` with its files beside it - is read
 //!   as it is: see `assets/gltf.zig`.
+//! - **VRM** - `.vrm`, 0.x or 1.0 - is a `.glb`, read as one; what makes
+//!   it an avatar is read from it by `assets/vrm.zig`.
 //! - **FBX and Blender files** are turned into glTF by an editor, with the
 //!   Blender it finds on the machine, into the project's
 //!   `.fluxion/imported/` folder; a game reads that. One no editor has
@@ -84,7 +86,7 @@ const Value = @import("../reflect/property.zig").Value;
 const log = std.log.scoped(.fluxion_engine);
 
 /// The endings of the files a model is read from.
-pub const extensions = [_][]const u8{ ".glb", ".gltf", ".fbx", ".blend" };
+pub const extensions = [_][]const u8{ ".glb", ".gltf", ".vrm", ".fbx", ".blend" };
 
 /// What a file of a model's import settings ends in, beside the model.
 pub const import_extension = Project.import_extension;
@@ -1492,6 +1494,8 @@ test "a part's name is of its model, and a converted model is read from what was
     try testing.expect(baseOf("res://art/hero.png") == null);
     try testing.expect(baseOf("res://notes#1.txt") == null);
     try testing.expect(isModel("res://m/ROBOT.GLB"));
+    try testing.expect(isModel("res://people/doll.vrm"));
+    try testing.expect(!isConverted("res://people/doll.vrm"));
     try testing.expect(isConverted("res://m/house.blend"));
     const made = try readablePath(testing.allocator, "res://m/house.fbx");
     defer testing.allocator.free(made);

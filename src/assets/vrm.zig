@@ -1,0 +1,868 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//! VRM - a person's avatar in a `.vrm`, which is a `.glb` - read from what
+//! `gltf.zig` keeps of the file's extensions into one `Avatar`, the same
+//! for VRM 0.x and 1.0 and shaped as 1.0 says it: who made it and what
+//! they allow (`Meta`), and which of its nodes are its bones as a person
+//! has them (`Humanoid`). A 0.x's are turned into 1.0's here, so nothing
+//! after has to know which it was: its permissions into 1.0's, its
+//! licence's name into what the licence allows, its thumbs' bones one
+//! further in.
+//!
+//! What is read is copied into the avatar's own arena: it outlives the
+//! model it was read from. Plain data, read on any thread.
+//!
+//! What does not hold - a node two bones name, a node past the model's, a
+//! bone not under the one it hangs from, one VRM asks for and the file has
+//! not, a meta without what 1.0 asks it for - is said in `Avatar.notes`,
+//! and the avatar is read all the same: it is a model either way.
+
+const std = @import("std");
+const testing = std.testing;
+const Allocator = std.mem.Allocator;
+
+const json = @import("fluxion_json");
+
+const gltf = @import("gltf.zig");
+
+/// Which VRM a file is.
+pub const Version = enum {
+    /// `extensions.VRM`: the first, from Unity, with permissions of its own.
+    vrm0,
+    /// `extensions.VRMC_vrm`.
+    vrm1,
+
+    /// As VRM names it: "0.x" or "1.0".
+    pub fn name(self: Version) []const u8 {
+        return switch (self) {
+            .vrm0 => "0.x",
+            .vrm1 => "1.0",
+        };
+    }
+};
+
+/// What a file says of one of its permissions.
+pub fn Said(comptime T: type) type {
+    return union(enum) {
+        /// One of the spec's values - or, where the file says nothing, the
+        /// spec's own default.
+        is: T,
+        /// Something the spec does not have, as the file spells it: it
+        /// allows nothing.
+        unknown: []const u8,
+        /// Nothing at all: VRM 0.x has no such permission.
+        unsaid,
+
+        /// Whether it is `value`: never for one unknown or unsaid.
+        pub fn eql(self: @This(), value: T) bool {
+            return switch (self) {
+                .is => |held| held == value,
+                else => false,
+            };
+        }
+    };
+}
+
+/// Who may be the avatar.
+pub const AvatarPermission = enum { only_author, only_separately_licensed_person, everyone };
+
+/// Who may use it to make money.
+pub const CommercialUsage = enum { personal_non_profit, personal_profit, corporation };
+
+/// Whether its author has to be named where it is used.
+pub const CreditNotation = enum { required, unnecessary };
+
+/// Whether it may be changed, and what is changed handed on.
+pub const Modification = enum { prohibited, allow_modification, allow_modification_redistribution };
+
+/// Who made the avatar and what they allow, as VRM 1.0 says it. Each
+/// permission the file leaves out is the spec's default, which allows the
+/// least.
+pub const Meta = struct {
+    /// 0.x's `title`.
+    name: []const u8 = "",
+    version: []const u8 = "",
+    /// 0.x's one `author`, as the only one.
+    authors: []const []const u8 = &.{},
+    copyright: []const u8 = "",
+    contact: []const u8 = "",
+    /// 0.x's one `reference`, as the only one.
+    references: []const []const u8 = &.{},
+    third_party_licenses: []const u8 = "",
+    /// Its picture, as an index into `gltf.Model.images`: 0.x names a
+    /// texture, whose picture this is.
+    thumbnail: ?u32 = null,
+    /// Where its licence is: 1.0's, which it has to give. A 0.x's licence
+    /// is by its name, in `license_name`.
+    license_url: []const u8 = "",
+    /// 0.x's `licenseName` as the file spells it - `CC_BY_NC`, `Other` -
+    /// whose permissions are read into the ones below; "" for 1.0.
+    license_name: []const u8 = "",
+    other_license_url: []const u8 = "",
+    /// 0.x's `otherPermissionUrl`: more of what it allows, on a page of
+    /// its own.
+    other_permission_url: []const u8 = "",
+    avatar_permission: Said(AvatarPermission) = .{ .is = .only_author },
+    allow_excessively_violent_usage: Said(bool) = .{ .is = false },
+    allow_excessively_sexual_usage: Said(bool) = .{ .is = false },
+    commercial_usage: Said(CommercialUsage) = .{ .is = .personal_non_profit },
+    allow_political_or_religious_usage: Said(bool) = .{ .is = false },
+    allow_antisocial_or_hate_usage: Said(bool) = .{ .is = false },
+    credit_notation: Said(CreditNotation) = .{ .is = .required },
+    allow_redistribution: Said(bool) = .{ .is = false },
+    modification: Said(Modification) = .{ .is = .prohibited },
+};
+
+/// A person's bones, by VRM 1.0's names: `spelling` gives the spec's.
+pub const HumanBone = enum {
+    hips,
+    spine,
+    chest,
+    upper_chest,
+    neck,
+    head,
+    left_eye,
+    right_eye,
+    jaw,
+    left_upper_leg,
+    left_lower_leg,
+    left_foot,
+    left_toes,
+    right_upper_leg,
+    right_lower_leg,
+    right_foot,
+    right_toes,
+    left_shoulder,
+    left_upper_arm,
+    left_lower_arm,
+    left_hand,
+    right_shoulder,
+    right_upper_arm,
+    right_lower_arm,
+    right_hand,
+    left_thumb_metacarpal,
+    left_thumb_proximal,
+    left_thumb_distal,
+    left_index_proximal,
+    left_index_intermediate,
+    left_index_distal,
+    left_middle_proximal,
+    left_middle_intermediate,
+    left_middle_distal,
+    left_ring_proximal,
+    left_ring_intermediate,
+    left_ring_distal,
+    left_little_proximal,
+    left_little_intermediate,
+    left_little_distal,
+    right_thumb_metacarpal,
+    right_thumb_proximal,
+    right_thumb_distal,
+    right_index_proximal,
+    right_index_intermediate,
+    right_index_distal,
+    right_middle_proximal,
+    right_middle_intermediate,
+    right_middle_distal,
+    right_ring_proximal,
+    right_ring_intermediate,
+    right_ring_distal,
+    right_little_proximal,
+    right_little_intermediate,
+    right_little_distal,
+
+    /// The bone it hangs from as VRM lays a person out: null for the hips.
+    /// An avatar without that one hangs it from the next one up it has.
+    pub fn parent(self: HumanBone) ?HumanBone {
+        return switch (self) {
+            .hips => null,
+            .spine, .left_upper_leg, .right_upper_leg => .hips,
+            .chest => .spine,
+            .upper_chest => .chest,
+            .neck, .left_shoulder, .right_shoulder => .upper_chest,
+            .head => .neck,
+            .left_eye, .right_eye, .jaw => .head,
+            .left_lower_leg => .left_upper_leg,
+            .left_foot => .left_lower_leg,
+            .left_toes => .left_foot,
+            .right_lower_leg => .right_upper_leg,
+            .right_foot => .right_lower_leg,
+            .right_toes => .right_foot,
+            .left_upper_arm => .left_shoulder,
+            .left_lower_arm => .left_upper_arm,
+            .left_hand => .left_lower_arm,
+            .right_upper_arm => .right_shoulder,
+            .right_lower_arm => .right_upper_arm,
+            .right_hand => .right_lower_arm,
+            .left_thumb_metacarpal, .left_index_proximal, .left_middle_proximal, .left_ring_proximal, .left_little_proximal => .left_hand,
+            .right_thumb_metacarpal, .right_index_proximal, .right_middle_proximal, .right_ring_proximal, .right_little_proximal => .right_hand,
+            .left_thumb_proximal => .left_thumb_metacarpal,
+            .left_thumb_distal => .left_thumb_proximal,
+            .left_index_intermediate => .left_index_proximal,
+            .left_index_distal => .left_index_intermediate,
+            .left_middle_intermediate => .left_middle_proximal,
+            .left_middle_distal => .left_middle_intermediate,
+            .left_ring_intermediate => .left_ring_proximal,
+            .left_ring_distal => .left_ring_intermediate,
+            .left_little_intermediate => .left_little_proximal,
+            .left_little_distal => .left_little_intermediate,
+            .right_thumb_proximal => .right_thumb_metacarpal,
+            .right_thumb_distal => .right_thumb_proximal,
+            .right_index_intermediate => .right_index_proximal,
+            .right_index_distal => .right_index_intermediate,
+            .right_middle_intermediate => .right_middle_proximal,
+            .right_middle_distal => .right_middle_intermediate,
+            .right_ring_intermediate => .right_ring_proximal,
+            .right_ring_distal => .right_ring_intermediate,
+            .right_little_intermediate => .right_little_proximal,
+            .right_little_distal => .right_little_intermediate,
+        };
+    }
+
+    /// Whether an avatar of `version` has to have it: 0.x asks for the
+    /// chest and the neck as well.
+    pub fn required(self: HumanBone, version: Version) bool {
+        return switch (self) {
+            .hips, .spine, .head => true,
+            .left_upper_leg, .left_lower_leg, .left_foot, .right_upper_leg, .right_lower_leg, .right_foot => true,
+            .left_upper_arm, .left_lower_arm, .left_hand, .right_upper_arm, .right_lower_arm, .right_hand => true,
+            .chest, .neck => version == .vrm0,
+            else => false,
+        };
+    }
+};
+
+/// Which of the model's nodes is which of a person's bones.
+pub const Humanoid = struct {
+    nodes: std.EnumArray(HumanBone, ?u32) = .initFill(null),
+
+    /// The node that is `bone`, as an index into `gltf.Model.nodes`; null
+    /// for one the avatar does not have.
+    pub fn node(self: Humanoid, bone: HumanBone) ?u32 {
+        return self.nodes.get(bone);
+    }
+};
+
+/// A VRM's avatar, 0.x or 1.0, as 1.0 says it. `deinit` lets go of it all.
+pub const Avatar = struct {
+    arena: std.heap.ArenaAllocator,
+    version: Version,
+    /// The spec version the file says it follows: "1.0", or 0.x's "0.0".
+    spec_version: []const u8 = "",
+    /// What wrote it: 0.x's `exporterVersion`; "" for 1.0, which says none.
+    exporter: []const u8 = "",
+    meta: Meta = .{},
+    humanoid: Humanoid = .{},
+    /// What does not hold, in words: one line each.
+    notes: std.ArrayList([]const u8) = .empty,
+
+    pub fn deinit(self: *Avatar) void {
+        self.arena.deinit();
+    }
+};
+
+/// The name the spec spells `value` by: `leftUpperArm` for
+/// `.left_upper_arm`, `personalNonProfit` for `.personal_non_profit`.
+pub fn spelling(value: anytype) []const u8 {
+    switch (value) {
+        inline else => |tag| return comptime camel(@tagName(tag)),
+    }
+}
+
+/// `left_upper_arm` as `leftUpperArm`.
+fn camel(comptime snake: []const u8) []const u8 {
+    return comptime blk: {
+        @setEvalBranchQuota(10_000);
+        var out: []const u8 = "";
+        var upper = false;
+        for (snake) |c| {
+            if (c == '_') {
+                upper = true;
+            } else {
+                out = out ++ [_]u8{if (upper) std.ascii.toUpper(c) else c};
+                upper = false;
+            }
+        }
+        break :blk out;
+    };
+}
+
+/// The member of `E` the spec spells `text`, or null for none.
+fn spelled(comptime E: type, text: []const u8) ?E {
+    const names = comptime blk: {
+        @setEvalBranchQuota(100_000);
+        const fields = @typeInfo(E).@"enum".field_names;
+        var out: [fields.len][]const u8 = undefined;
+        for (fields, &out) |field, *spelt| spelt.* = camel(field);
+        const made = out;
+        break :blk made;
+    };
+    for (names, std.enums.values(E)) |known, value| {
+        if (std.mem.eql(u8, text, known)) return value;
+    }
+    return null;
+}
+
+/// The avatar `model` is, or null for a glTF that is not VRM - one whose
+/// `extensions` have neither `VRMC_vrm` nor `VRM`; one with both is 1.0.
+pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
+    const one = model.extensions.get("VRMC_vrm");
+    const zero = model.extensions.get("VRM");
+    if (one == .null and zero == .null) return null;
+    var avatar: Avatar = .{ .arena = .init(gpa), .version = if (one != .null) .vrm1 else .vrm0 };
+    errdefer avatar.deinit();
+    var reading: Reading = .{ .a = avatar.arena.allocator(), .gpa = gpa, .model = model, .avatar = &avatar };
+    switch (avatar.version) {
+        .vrm1 => {
+            avatar.spec_version = try reading.string(one.get("specVersion"));
+            try reading.metaOne(one.get("meta"));
+            try reading.bonesOne(one.get("humanoid").get("humanBones"));
+        },
+        .vrm0 => {
+            avatar.spec_version = try reading.string(zero.get("specVersion"));
+            avatar.exporter = try reading.string(zero.get("exporterVersion"));
+            try reading.metaZero(zero.get("meta"));
+            try reading.bonesZero(zero.get("humanoid").get("humanBones"));
+        },
+    }
+    try reading.checkBones();
+    return avatar;
+}
+
+/// The avatar of a `.vrm`'s bytes, read from its document alone - nothing
+/// of its meshes or pictures is made - or null for a glTF that is not VRM.
+pub fn fromBytes(gpa: Allocator, bytes: []const u8) gltf.Error!?Avatar {
+    var model = try gltf.parse(gpa, bytes, null);
+    defer model.deinit();
+    return read(gpa, &model);
+}
+
+/// A 0.x value's spelling, and what it is in 1.0.
+fn Pair(comptime T: type) type {
+    return struct { []const u8, T };
+}
+
+/// One `read`: where what is read goes.
+const Reading = struct {
+    /// The avatar's arena.
+    a: Allocator,
+    gpa: Allocator,
+    model: *const gltf.Model,
+    avatar: *Avatar,
+
+    fn note(self: *Reading, comptime format: []const u8, args: anytype) Allocator.Error!void {
+        try self.avatar.notes.append(self.a, try self.a.print(format, args));
+    }
+
+    /// A string, copied; "" for anything else.
+    fn string(self: *Reading, value: json.Value) Allocator.Error![]const u8 {
+        return self.a.dupe(u8, value.asString() orelse "");
+    }
+
+    /// An array's strings, copied; what is not one is passed over.
+    fn strings(self: *Reading, value: json.Value) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (value.items()) |item| if (item.asString()) |text| try out.append(self.a, try self.a.dupe(u8, text));
+        return out.items;
+    }
+
+    /// What the file says, as it says it: a string as it is, anything
+    /// else as JSON.
+    fn said(self: *Reading, value: json.Value) Allocator.Error![]const u8 {
+        return if (value.asString()) |text| self.a.dupe(u8, text) else self.a.print("{f}", .{value});
+    }
+
+    /// A 1.0 permission that is true or false.
+    fn flag(self: *Reading, value: json.Value, default: bool) Allocator.Error!Said(bool) {
+        return switch (value) {
+            .null => .{ .is = default },
+            .bool => |held| .{ .is = held },
+            else => .{ .unknown = try self.said(value) },
+        };
+    }
+
+    /// A 1.0 permission that is one of `E`'s, by the spec's spelling.
+    fn choice(self: *Reading, comptime E: type, value: json.Value, default: E) Allocator.Error!Said(E) {
+        if (value == .null) return .{ .is = default };
+        if (value.asString()) |text| if (spelled(E, text)) |held| return .{ .is = held };
+        return .{ .unknown = try self.said(value) };
+    }
+
+    /// A 0.x permission, by its own spellings: `table` pairs each with
+    /// what it is in 1.0.
+    fn picked(self: *Reading, comptime T: type, value: json.Value, default: T, table: []const Pair(T)) Allocator.Error!Said(T) {
+        if (value == .null) return .{ .is = default };
+        if (value.asString()) |text| for (table) |pair| {
+            if (std.mem.eql(u8, text, pair[0])) return .{ .is = pair[1] };
+        };
+        return .{ .unknown = try self.said(value) };
+    }
+
+    fn metaOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        const meta = &self.avatar.meta;
+        meta.* = .{
+            .name = try self.string(given.get("name")),
+            .version = try self.string(given.get("version")),
+            .authors = try self.strings(given.get("authors")),
+            .copyright = try self.string(given.get("copyrightInformation")),
+            .contact = try self.string(given.get("contactInformation")),
+            .references = try self.strings(given.get("references")),
+            .third_party_licenses = try self.string(given.get("thirdPartyLicenses")),
+            .license_url = try self.string(given.get("licenseUrl")),
+            .other_license_url = try self.string(given.get("otherLicenseUrl")),
+            .avatar_permission = try self.choice(AvatarPermission, given.get("avatarPermission"), .only_author),
+            .allow_excessively_violent_usage = try self.flag(given.get("allowExcessivelyViolentUsage"), false),
+            .allow_excessively_sexual_usage = try self.flag(given.get("allowExcessivelySexualUsage"), false),
+            .commercial_usage = try self.choice(CommercialUsage, given.get("commercialUsage"), .personal_non_profit),
+            .allow_political_or_religious_usage = try self.flag(given.get("allowPoliticalOrReligiousUsage"), false),
+            .allow_antisocial_or_hate_usage = try self.flag(given.get("allowAntisocialOrHateUsage"), false),
+            .credit_notation = try self.choice(CreditNotation, given.get("creditNotation"), .required),
+            .allow_redistribution = try self.flag(given.get("allowRedistribution"), false),
+            .modification = try self.choice(Modification, given.get("modification"), .prohibited),
+        };
+        const thumbnail = given.get("thumbnailImage");
+        if (thumbnail != .null) {
+            if (thumbnail.asInt(u32)) |at| if (at < self.model.images.len) {
+                meta.thumbnail = at;
+            };
+            if (meta.thumbnail == null) try self.note("the avatar's picture is {f}, which is no picture of the model's", .{thumbnail});
+        }
+        if (meta.name.len == 0) try self.note("the avatar's meta gives no name, which VRM 1.0 asks for", .{});
+        if (meta.authors.len == 0) try self.note("the avatar's meta names no author, which VRM 1.0 asks for", .{});
+        if (meta.license_url.len == 0) try self.note("the avatar's meta gives no licence, which VRM 1.0 asks for", .{});
+    }
+
+    fn metaZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        const meta = &self.avatar.meta;
+        const author = try self.string(given.get("author"));
+        const reference = try self.string(given.get("reference"));
+        const allow = [_]Pair(bool){ .{ "Disallow", false }, .{ "Allow", true } };
+        meta.* = .{
+            .name = try self.string(given.get("title")),
+            .version = try self.string(given.get("version")),
+            .authors = if (author.len > 0) try self.a.dupe([]const u8, &.{author}) else &.{},
+            .contact = try self.string(given.get("contactInformation")),
+            .references = if (reference.len > 0) try self.a.dupe([]const u8, &.{reference}) else &.{},
+            .other_license_url = try self.string(given.get("otherLicenseUrl")),
+            .other_permission_url = try self.string(given.get("otherPermissionUrl")),
+            .avatar_permission = try self.picked(AvatarPermission, given.get("allowedUserName"), .only_author, &.{
+                .{ "OnlyAuthor", .only_author },
+                .{ "ExplicitlyLicensedPerson", .only_separately_licensed_person },
+                .{ "Everyone", .everyone },
+            }),
+            .allow_excessively_violent_usage = try self.picked(bool, given.get("violentUssageName"), false, &allow),
+            .allow_excessively_sexual_usage = try self.picked(bool, given.get("sexualUssageName"), false, &allow),
+            // Making money with it, as 0.x allows it, is by a person: what
+            // a company may do it does not say.
+            .commercial_usage = try self.picked(CommercialUsage, given.get("commercialUssageName"), .personal_non_profit, &.{
+                .{ "Disallow", .personal_non_profit },
+                .{ "Allow", .personal_profit },
+            }),
+            .allow_political_or_religious_usage = .unsaid,
+            .allow_antisocial_or_hate_usage = .unsaid,
+        };
+        const texture = given.get("texture");
+        if (texture.asInt(i64)) |at| if (at >= 0) {
+            meta.thumbnail = gltf.imageOf(self.model, std.math.cast(u32, at) orelse std.math.maxInt(u32));
+            if (meta.thumbnail == null) try self.note("the avatar's picture is the texture {d}, which shows no picture of the model's", .{at});
+        };
+        try self.licenceZero(given.get("licenseName"));
+    }
+
+    /// What 0.x's licence, by its name, allows. A Creative Commons one may
+    /// be handed on - changed or not, as it says - and named for what may
+    /// not be done with it: its author, unless it is CC0; money, where it
+    /// is NC, whatever `commercialUssageName` says. Another's is at
+    /// `otherLicenseUrl`, so what it allows is not known here.
+    fn licenceZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        const meta = &self.avatar.meta;
+        if (given == .null) return;
+        const text = given.asString() orelse {
+            const what = try self.said(given);
+            meta.allow_redistribution = .{ .unknown = what };
+            meta.modification = .{ .unknown = what };
+            return;
+        };
+        meta.license_name = try self.a.dupe(u8, text);
+        if (std.mem.eql(u8, text, "Redistribution_Prohibited")) return;
+        const Licence = struct { []const u8, CreditNotation, bool, bool };
+        // Its name, its credit, whether it may be changed, whether it is
+        // not for money.
+        const creative_commons = [_]Licence{
+            .{ "CC0", .unnecessary, true, false },
+            .{ "CC_BY", .required, true, false },
+            .{ "CC_BY_NC", .required, true, true },
+            .{ "CC_BY_SA", .required, true, false },
+            .{ "CC_BY_NC_SA", .required, true, true },
+            .{ "CC_BY_ND", .required, false, false },
+            .{ "CC_BY_NC_ND", .required, false, true },
+        };
+        for (creative_commons) |licence| if (std.mem.eql(u8, text, licence[0])) {
+            meta.credit_notation = .{ .is = licence[1] };
+            meta.allow_redistribution = .{ .is = true };
+            meta.modification = .{ .is = if (licence[2]) .allow_modification_redistribution else .prohibited };
+            if (licence[3] and meta.commercial_usage.eql(.personal_profit)) meta.commercial_usage = .{ .is = .personal_non_profit };
+            return;
+        };
+        meta.allow_redistribution = .{ .unknown = meta.license_name };
+        meta.modification = .{ .unknown = meta.license_name };
+    }
+
+    fn bonesOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        for (given.keys(), given.values()) |name, value| {
+            const bone = spelled(HumanBone, name) orelse {
+                try self.note("{s} is not a bone VRM 1.0 has: it is passed over", .{name});
+                continue;
+            };
+            try self.place(bone, name, value.get("node"));
+        }
+    }
+
+    fn bonesZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        for (given.items()) |value| {
+            const name = value.get("bone").asString() orelse {
+                try self.note("a bone is {f}, which names none: it is passed over", .{value});
+                continue;
+            };
+            const bone = boneZero(name) orelse {
+                try self.note("{s} is not a bone VRM 0.x has: it is passed over", .{name});
+                continue;
+            };
+            try self.place(bone, name, value.get("node"));
+        }
+    }
+
+    /// `bone` is `given`, a node - where it is one of the model's, and no
+    /// other bone is it already.
+    fn place(self: *Reading, bone: HumanBone, name: []const u8, given: json.Value) Allocator.Error!void {
+        const humanoid = &self.avatar.humanoid;
+        const at = given.asInt(u32) orelse return self.note("the bone {s} is {f}, which is no node", .{ name, given });
+        if (at >= self.model.nodes.len) return self.note("the bone {s} is the node {d}, and the model has {d}", .{ name, at, self.model.nodes.len });
+        if (humanoid.node(bone) != null) return self.note("the bone {s} is given twice: the first is kept", .{name});
+        for (std.enums.values(HumanBone)) |other| if (humanoid.node(other) == at) {
+            return self.note("the node {d} is {s} and {s}: it is kept as {s}", .{ at, spelling(other), name, spelling(other) });
+        };
+        humanoid.nodes.set(bone, at);
+    }
+
+    /// Each bone VRM asks for there, and each under the one it hangs from.
+    fn checkBones(self: *Reading) Allocator.Error!void {
+        const humanoid = self.avatar.humanoid;
+        const version = self.avatar.version;
+        const parents = try parentsOf(self.gpa, self.model);
+        defer self.gpa.free(parents);
+        for (std.enums.values(HumanBone)) |bone| {
+            const at = humanoid.node(bone) orelse {
+                if (bone.required(version)) try self.note("the avatar has no {s}, which VRM {s} asks for", .{ spelling(bone), version.name() });
+                continue;
+            };
+            var up = bone.parent();
+            while (up) |held| : (up = held.parent()) {
+                const above = humanoid.node(held) orelse continue;
+                if (!isUnder(parents, at, above)) try self.note("the bone {s} is not under {s}, which it hangs from", .{ spelling(bone), spelling(held) });
+                break;
+            }
+        }
+    }
+};
+
+/// 0.x's name for a bone. Its thumb's three bones are one further out than
+/// 1.0's: its first is 1.0's metacarpal.
+fn boneZero(name: []const u8) ?HumanBone {
+    const moved = [_]struct { []const u8, HumanBone }{
+        .{ "leftThumbProximal", .left_thumb_metacarpal },
+        .{ "leftThumbIntermediate", .left_thumb_proximal },
+        .{ "rightThumbProximal", .right_thumb_metacarpal },
+        .{ "rightThumbIntermediate", .right_thumb_proximal },
+    };
+    for (moved) |pair| if (std.mem.eql(u8, name, pair[0])) return pair[1];
+    if (std.mem.endsWith(u8, name, "ThumbMetacarpal")) return null;
+    return spelled(HumanBone, name);
+}
+
+/// Each node's parent, the first that lists it, as `models.zig` takes it;
+/// null for a root. The caller's.
+fn parentsOf(gpa: Allocator, model: *const gltf.Model) Allocator.Error![]?u32 {
+    const parents = try gpa.alloc(?u32, model.nodes.len);
+    @memset(parents, null);
+    for (model.nodes, 0..) |node, at| {
+        for (node.children) |child| if (child < parents.len and parents[child] == null) {
+            parents[child] = @intCast(at);
+        };
+    }
+    return parents;
+}
+
+/// Whether the node `at` is somewhere under `above`.
+fn isUnder(parents: []const ?u32, at: u32, above: u32) bool {
+    var up = parents[at];
+    var steps: usize = 0;
+    while (up) |held| : (steps += 1) {
+        if (held == above) return true;
+        // A loop of nodes is under nothing.
+        if (steps > parents.len) return false;
+        up = parents[held];
+    }
+    return false;
+}
+
+// -------------------------------------------------------------------------
+// Tests
+// -------------------------------------------------------------------------
+
+/// A person of twenty nodes: the bones VRM asks for, a neck and a chest,
+/// and a left thumb of three.
+const person_nodes =
+    \\"nodes": [
+    \\  { "name": "Hips", "children": [1, 11, 14] }, { "name": "Spine", "children": [2] }, { "name": "Chest", "children": [3, 5, 8] },
+    \\  { "name": "Neck", "children": [4] }, { "name": "Head" },
+    \\  { "name": "LeftUpperArm", "children": [6] }, { "name": "LeftLowerArm", "children": [7] }, { "name": "LeftHand", "children": [17] },
+    \\  { "name": "RightUpperArm", "children": [9] }, { "name": "RightLowerArm", "children": [10] }, { "name": "RightHand" },
+    \\  { "name": "LeftUpperLeg", "children": [12] }, { "name": "LeftLowerLeg", "children": [13] }, { "name": "LeftFoot" },
+    \\  { "name": "RightUpperLeg", "children": [15] }, { "name": "RightLowerLeg", "children": [16] }, { "name": "RightFoot" },
+    \\  { "name": "LeftThumb1", "children": [18] }, { "name": "LeftThumb2", "children": [19] }, { "name": "LeftThumb3" }
+    \\]
+;
+
+/// The nodes of `person_nodes` as their bones, by 1.0's names but for the
+/// thumb's.
+const person_bones =
+    \\"hips": { "node": 0 }, "spine": { "node": 1 }, "chest": { "node": 2 }, "neck": { "node": 3 }, "head": { "node": 4 },
+    \\"leftUpperArm": { "node": 5 }, "leftLowerArm": { "node": 6 }, "leftHand": { "node": 7 },
+    \\"rightUpperArm": { "node": 8 }, "rightLowerArm": { "node": 9 }, "rightHand": { "node": 10 },
+    \\"leftUpperLeg": { "node": 11 }, "leftLowerLeg": { "node": 12 }, "leftFoot": { "node": 13 },
+    \\"rightUpperLeg": { "node": 14 }, "rightLowerLeg": { "node": 15 }, "rightFoot": { "node": 16 }
+;
+
+/// The avatar of a glTF document.
+fn avatarOf(text: []const u8) !?Avatar {
+    var model = try gltf.parse(testing.allocator, text, null);
+    defer model.deinit();
+    return read(testing.allocator, &model);
+}
+
+fn hasNote(avatar: Avatar, part: []const u8) bool {
+    for (avatar.notes.items) |line| if (std.mem.find(u8, line, part) != null) return true;
+    return false;
+}
+
+test "a glTF with no VRM in its extensions is no avatar" {
+    try testing.expect(try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, \"extensions\": { \"KHR_lights_punctual\": { \"lights\": [] } } }") == null);
+    try testing.expect(try avatarOf("{ \"asset\": { \"version\": \"2.0\" } }") == null);
+}
+
+test "a VRM 1.0's meta and bones are read as the file says them, each permission and picture" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, \"images\": [{ \"uri\": \"face.png\" }], " ++ person_nodes ++
+        \\, "extensions": { "VRMC_vrm": { "specVersion": "1.0",
+        \\  "meta": { "name": "Doll", "version": "2", "authors": ["Ada", "Bo"], "copyrightInformation": "(c) Ada", "contactInformation": "ada@example.com",
+        \\    "references": ["https://example.com/doll"], "thirdPartyLicenses": "fonts: OFL", "thumbnailImage": 0,
+        \\    "licenseUrl": "https://vrm.dev/licenses/1.0/", "otherLicenseUrl": "https://example.com/more",
+        \\    "avatarPermission": "onlySeparatelyLicensedPerson", "allowExcessivelyViolentUsage": true, "allowExcessivelySexualUsage": false,
+        \\    "commercialUsage": "corporation", "allowPoliticalOrReligiousUsage": true, "allowAntisocialOrHateUsage": false,
+        \\    "creditNotation": "unnecessary", "allowRedistribution": true, "modification": "allowModification" },
+        \\  "humanoid": { "humanBones": {
+    ++ person_bones ++
+        \\, "leftThumbMetacarpal": { "node": 17 }, "leftThumbProximal": { "node": 18 }, "leftThumbDistal": { "node": 19 } } } } } }
+    )).?;
+    defer avatar.deinit();
+    try testing.expectEqual(Version.vrm1, avatar.version);
+    try testing.expectEqualStrings("1.0", avatar.spec_version);
+    try testing.expectEqual(@as(usize, 0), avatar.notes.items.len);
+
+    const meta = avatar.meta;
+    try testing.expectEqualStrings("Doll", meta.name);
+    try testing.expectEqualStrings("2", meta.version);
+    try testing.expectEqual(@as(usize, 2), meta.authors.len);
+    try testing.expectEqualStrings("Bo", meta.authors[1]);
+    try testing.expectEqualStrings("(c) Ada", meta.copyright);
+    try testing.expectEqualStrings("ada@example.com", meta.contact);
+    try testing.expectEqualStrings("https://example.com/doll", meta.references[0]);
+    try testing.expectEqualStrings("fonts: OFL", meta.third_party_licenses);
+    try testing.expectEqual(@as(?u32, 0), meta.thumbnail);
+    try testing.expectEqualStrings("https://vrm.dev/licenses/1.0/", meta.license_url);
+    try testing.expectEqualStrings("https://example.com/more", meta.other_license_url);
+    try testing.expect(meta.avatar_permission.eql(.only_separately_licensed_person));
+    try testing.expect(meta.allow_excessively_violent_usage.eql(true));
+    try testing.expect(meta.allow_excessively_sexual_usage.eql(false));
+    try testing.expect(meta.commercial_usage.eql(.corporation));
+    try testing.expect(meta.allow_political_or_religious_usage.eql(true));
+    try testing.expect(meta.allow_antisocial_or_hate_usage.eql(false));
+    try testing.expect(meta.credit_notation.eql(.unnecessary));
+    try testing.expect(meta.allow_redistribution.eql(true));
+    try testing.expect(meta.modification.eql(.allow_modification));
+
+    const bones = avatar.humanoid;
+    try testing.expectEqual(@as(?u32, 0), bones.node(.hips));
+    try testing.expectEqual(@as(?u32, 5), bones.node(.left_upper_arm));
+    try testing.expectEqual(@as(?u32, 17), bones.node(.left_thumb_metacarpal));
+    try testing.expectEqual(@as(?u32, 19), bones.node(.left_thumb_distal));
+    try testing.expect(bones.node(.upper_chest) == null);
+    try testing.expect(bones.node(.jaw) == null);
+    try testing.expectEqualStrings("leftThumbMetacarpal", spelling(HumanBone.left_thumb_metacarpal));
+}
+
+test "a VRM 1.0's meta that leaves its permissions out allows the least, and one it spells wrong allows nothing" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, " ++ person_nodes ++
+        \\, "extensions": { "VRMC_vrm": { "specVersion": "1.0",
+        \\  "meta": { "commercialUsage": "anyone", "allowRedistribution": "yes", "modification": 2, "thumbnailImage": 4 },
+        \\  "humanoid": { "humanBones": {
+    ++ person_bones ++
+        \\ } } } } }
+    )).?;
+    defer avatar.deinit();
+    const meta = avatar.meta;
+    try testing.expect(meta.avatar_permission.eql(.only_author));
+    try testing.expect(meta.allow_excessively_violent_usage.eql(false));
+    try testing.expect(meta.allow_political_or_religious_usage.eql(false));
+    try testing.expect(meta.credit_notation.eql(.required));
+    try testing.expectEqualStrings("anyone", meta.commercial_usage.unknown);
+    try testing.expect(!meta.commercial_usage.eql(.personal_non_profit));
+    try testing.expectEqualStrings("yes", meta.allow_redistribution.unknown);
+    try testing.expectEqualStrings("2", meta.modification.unknown);
+    try testing.expect(meta.thumbnail == null);
+    // What 1.0 asks a meta for, and a picture that is not there.
+    try testing.expect(hasNote(avatar, "no name"));
+    try testing.expect(hasNote(avatar, "no author"));
+    try testing.expect(hasNote(avatar, "no licence"));
+    try testing.expect(hasNote(avatar, "picture is 4"));
+    try testing.expectEqual(@as(usize, 4), avatar.notes.items.len);
+}
+
+test "a VRM 0.x's meta is read as 1.0's, its licence's name as what the licence allows" {
+    const Case = struct {
+        licence: []const u8,
+        commercial: []const u8 = "Allow",
+        credit: CreditNotation,
+        redistribution: ?bool,
+        modification: ?Modification,
+        commercial_usage: CommercialUsage,
+    };
+    const cases = [_]Case{
+        .{ .licence = "Redistribution_Prohibited", .credit = .required, .redistribution = false, .modification = .prohibited, .commercial_usage = .personal_profit },
+        .{ .licence = "CC0", .credit = .unnecessary, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_profit },
+        .{ .licence = "CC_BY", .credit = .required, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_profit },
+        .{ .licence = "CC_BY_NC", .credit = .required, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_non_profit },
+        .{ .licence = "CC_BY_SA", .credit = .required, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_profit },
+        .{ .licence = "CC_BY_NC_SA", .credit = .required, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_non_profit },
+        .{ .licence = "CC_BY_ND", .credit = .required, .redistribution = true, .modification = .prohibited, .commercial_usage = .personal_profit },
+        .{ .licence = "CC_BY_NC_ND", .credit = .required, .redistribution = true, .modification = .prohibited, .commercial_usage = .personal_non_profit },
+        .{ .licence = "CC_BY", .commercial = "Disallow", .credit = .required, .redistribution = true, .modification = .allow_modification_redistribution, .commercial_usage = .personal_non_profit },
+        // Another's licence is on a page of its own: what it allows is not known here.
+        .{ .licence = "Other", .credit = .required, .redistribution = null, .modification = null, .commercial_usage = .personal_profit },
+        .{ .licence = "MIT", .credit = .required, .redistribution = null, .modification = null, .commercial_usage = .personal_profit },
+    };
+    for (cases) |case| {
+        const text = try std.fmt.allocPrint(testing.allocator, "{{ \"asset\": {{ \"version\": \"2.0\" }}, \"extensions\": {{ \"VRM\": {{ \"meta\": {{ \"licenseName\": \"{s}\", \"commercialUssageName\": \"{s}\" }} }} }} }}", .{ case.licence, case.commercial });
+        defer testing.allocator.free(text);
+        var avatar = (try avatarOf(text)).?;
+        defer avatar.deinit();
+        const meta = avatar.meta;
+        errdefer std.debug.print("licence {s}, commercial {s}\n", .{ case.licence, case.commercial });
+        try testing.expectEqualStrings(case.licence, meta.license_name);
+        try testing.expect(meta.credit_notation.eql(case.credit));
+        try testing.expect(meta.commercial_usage.eql(case.commercial_usage));
+        if (case.redistribution) |held| try testing.expect(meta.allow_redistribution.eql(held)) else try testing.expectEqualStrings(case.licence, meta.allow_redistribution.unknown);
+        if (case.modification) |held| try testing.expect(meta.modification.eql(held)) else try testing.expectEqualStrings(case.licence, meta.modification.unknown);
+        // 0.x says nothing of these.
+        try testing.expect(meta.allow_political_or_religious_usage == .unsaid);
+        try testing.expect(meta.allow_antisocial_or_hate_usage == .unsaid);
+    }
+}
+
+test "a VRM 0.x's names, people, picture and thumb are read as 1.0's" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, \"images\": [{ \"uri\": \"a.png\" }, { \"uri\": \"face.png\" }], \"textures\": [{ \"source\": 1 }], " ++ person_nodes ++
+        \\, "extensions": { "VRM": { "specVersion": "0.0", "exporterVersion": "UniVRM-0.99",
+        \\  "meta": { "title": "Doll", "version": "1", "author": "Ada", "contactInformation": "@ada", "reference": "Bo's", "texture": 0,
+        \\    "allowedUserName": "Everyone", "violentUssageName": "Allow", "sexualUssageName": "Maybe", "commercialUssageName": "Allow",
+        \\    "otherPermissionUrl": "https://example.com/terms", "licenseName": "CC_BY", "otherLicenseUrl": "" },
+        \\  "humanoid": { "humanBones": [
+        \\    { "bone": "hips", "node": 0 }, { "bone": "spine", "node": 1 }, { "bone": "chest", "node": 2 }, { "bone": "neck", "node": 3 }, { "bone": "head", "node": 4 },
+        \\    { "bone": "leftUpperArm", "node": 5 }, { "bone": "leftLowerArm", "node": 6 }, { "bone": "leftHand", "node": 7 },
+        \\    { "bone": "rightUpperArm", "node": 8 }, { "bone": "rightLowerArm", "node": 9 }, { "bone": "rightHand", "node": 10 },
+        \\    { "bone": "leftUpperLeg", "node": 11 }, { "bone": "leftLowerLeg", "node": 12 }, { "bone": "leftFoot", "node": 13 },
+        \\    { "bone": "rightUpperLeg", "node": 14 }, { "bone": "rightLowerLeg", "node": 15 }, { "bone": "rightFoot", "node": 16 },
+        \\    { "bone": "leftThumbProximal", "node": 17, "useDefaultValues": true }, { "bone": "leftThumbIntermediate", "node": 18 }, { "bone": "leftThumbDistal", "node": 19 } ] } } } }
+    )).?;
+    defer avatar.deinit();
+    try testing.expectEqual(Version.vrm0, avatar.version);
+    try testing.expectEqualStrings("0.0", avatar.spec_version);
+    try testing.expectEqualStrings("UniVRM-0.99", avatar.exporter);
+    try testing.expectEqual(@as(usize, 0), avatar.notes.items.len);
+
+    const meta = avatar.meta;
+    try testing.expectEqualStrings("Doll", meta.name);
+    try testing.expectEqualStrings("Ada", meta.authors[0]);
+    try testing.expectEqualStrings("Bo's", meta.references[0]);
+    try testing.expectEqualStrings("@ada", meta.contact);
+    // Its texture, as the picture the texture shows.
+    try testing.expectEqual(@as(?u32, 1), meta.thumbnail);
+    try testing.expectEqualStrings("https://example.com/terms", meta.other_permission_url);
+    try testing.expect(meta.avatar_permission.eql(.everyone));
+    try testing.expect(meta.allow_excessively_violent_usage.eql(true));
+    try testing.expectEqualStrings("Maybe", meta.allow_excessively_sexual_usage.unknown);
+    try testing.expect(meta.commercial_usage.eql(.personal_profit));
+
+    // The thumb's first bone is 1.0's metacarpal.
+    const bones = avatar.humanoid;
+    try testing.expectEqual(@as(?u32, 17), bones.node(.left_thumb_metacarpal));
+    try testing.expectEqual(@as(?u32, 18), bones.node(.left_thumb_proximal));
+    try testing.expectEqual(@as(?u32, 19), bones.node(.left_thumb_distal));
+
+    // A 0.x with nothing of its meta allows the least; one without a chest
+    // or a neck lacks what 0.x, unlike 1.0, asks for.
+    var bare = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, \"extensions\": { \"VRM\": { \"humanoid\": { \"humanBones\": [{ \"bone\": \"leftThumbMetacarpal\", \"node\": 0 }] } } } }")).?;
+    defer bare.deinit();
+    try testing.expect(bare.meta.avatar_permission.eql(.only_author));
+    try testing.expect(bare.meta.allow_redistribution.eql(false));
+    try testing.expect(bare.meta.modification.eql(.prohibited));
+    try testing.expect(bare.meta.commercial_usage.eql(.personal_non_profit));
+    try testing.expect(hasNote(bare, "leftThumbMetacarpal is not a bone VRM 0.x has"));
+    try testing.expect(hasNote(bare, "no chest, which VRM 0.x asks for"));
+    try testing.expect(hasNote(bare, "no neck, which VRM 0.x asks for"));
+    try testing.expect(hasNote(bare, "no hips, which VRM 0.x asks for"));
+}
+
+test "bones that do not hold are said, and the avatar is read all the same" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, " ++ person_nodes ++
+        \\, "extensions": { "VRMC_vrm": { "specVersion": "1.0",
+        \\  "meta": { "name": "Doll", "authors": ["Ada"], "licenseUrl": "https://vrm.dev/licenses/1.0/" },
+        \\  "humanoid": { "humanBones": { "hips": { "node": 0 }, "spine": { "node": 2 }, "chest": { "node": 1 },
+        \\    "head": { "node": 99 }, "neck": { "node": 0 }, "tail": { "node": 4 }, "jaw": { "node": "four" } } } } } }
+    )).?;
+    defer avatar.deinit();
+    const bones = avatar.humanoid;
+    try testing.expectEqual(@as(?u32, 0), bones.node(.hips));
+    try testing.expectEqual(@as(?u32, 1), bones.node(.chest));
+    try testing.expect(bones.node(.head) == null);
+    try testing.expect(bones.node(.neck) == null);
+    try testing.expect(hasNote(avatar, "the bone chest is not under spine"));
+    try testing.expect(hasNote(avatar, "the bone head is the node 99, and the model has 20"));
+    try testing.expect(hasNote(avatar, "the node 0 is hips and neck"));
+    try testing.expect(hasNote(avatar, "tail is not a bone VRM 1.0 has"));
+    try testing.expect(hasNote(avatar, "the bone jaw is \"four\", which is no node"));
+    try testing.expect(hasNote(avatar, "the avatar has no head, which VRM 1.0 asks for"));
+    try testing.expect(hasNote(avatar, "the avatar has no leftUpperLeg"));
+    // 1.0 asks for no chest or neck.
+    try testing.expect(!hasNote(avatar, "no neck"));
+}
+
+test "a VRM file named by FLUXION_TEST_VRM is an avatar with every bone VRM asks for, and nothing to say of it" {
+    // A real avatar is not the engine's to ship: the person running the
+    // tests names one of their own, which VRM's validator passes, or the
+    // test is passed over.
+    const path = testing.environ.getAlloc(testing.allocator, "FLUXION_TEST_VRM") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer testing.allocator.free(path);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 30));
+    defer testing.allocator.free(bytes);
+    var avatar = (try fromBytes(testing.allocator, bytes)) orelse return error.TestUnexpectedResult;
+    defer avatar.deinit();
+    for (avatar.notes.items) |line| std.debug.print("{s}\n", .{line});
+    try testing.expectEqual(@as(usize, 0), avatar.notes.items.len);
+    for (std.enums.values(HumanBone)) |bone| {
+        if (bone.required(avatar.version)) try testing.expect(avatar.humanoid.node(bone) != null);
+    }
+    try testing.expect(avatar.meta.name.len > 0);
+}
