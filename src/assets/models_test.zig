@@ -21,6 +21,7 @@ const vrm_meta = @import("vrm_meta.zig");
 const background_load = @import("background_load.zig");
 const animation = @import("../animation/animation.zig");
 const avatars = @import("../animation/avatars.zig");
+const script = @import("../script/script.zig");
 const math = @import("fluxion_math");
 const ecs = @import("fluxion_ecs");
 const rhi = @import("fluxion_rhi");
@@ -1093,6 +1094,68 @@ test "an avatar's expressions draw its face's morphs at the end of each frame, V
     try testing.expect(!app.setExpression(face, "happy", 1));
 }
 
+test "an avatar's binary expression snaps past a half, an override blends what it overrides down, and a VRM 0.x's blend shapes are made the same way" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const face_text = try gltf.morphedGltf(testing.allocator);
+    defer testing.allocator.free(face_text);
+    // Happy takes the mouth down by as much as it is made; a snap of its
+    // own smiles all the way or not at all.
+    const one = try std.mem.replaceOwned(u8, testing.allocator, face_text, "\"asset\": { \"version\": \"2.0\" },",
+        \\"asset": { "version": "2.0" },
+        \\  "extensions": { "VRMC_vrm": { "specVersion": "1.0", "expressions": {
+        \\    "preset": {
+        \\      "happy": { "overrideMouth": "blend", "morphTargetBinds": [{ "node": 0, "index": 0, "weight": 1 }] },
+        \\      "aa": { "morphTargetBinds": [{ "node": 0, "index": 1, "weight": 1 }] } },
+        \\    "custom": { "Snap": { "isBinary": true, "morphTargetBinds": [{ "node": 0, "index": 0, "weight": 1 }] } } } } },
+    );
+    defer testing.allocator.free(one);
+    try folder.put("models/face.gltf", one);
+    // 0.x's: joy is 1.0's happy, a bind's weight is out of a hundred, and
+    // its blink is binary.
+    const zero = try std.mem.replaceOwned(u8, testing.allocator, face_text, "\"asset\": { \"version\": \"2.0\" },",
+        \\"asset": { "version": "2.0" },
+        \\  "extensions": { "VRM": { "specVersion": "0.0", "blendShapeMaster": { "blendShapeGroups": [
+        \\    { "name": "Joy", "presetName": "joy", "binds": [{ "mesh": 0, "index": 0, "weight": 100 }] },
+        \\    { "name": "Blink", "presetName": "blink", "isBinary": true, "binds": [{ "mesh": 0, "index": 1, "weight": 50 }] } ] } } },
+    );
+    defer testing.allocator.free(zero);
+    try folder.put("models/face0.gltf", zero);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/face.gltf"), .none);
+    const face = app.findPath(root, "Face").?;
+    try testing.expect(app.setExpression(root, "aa", 1));
+    try testing.expect(app.setExpression(root, "happy", 0.25));
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 0.25), app.morphWeight(face, "Smile"), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.75), app.morphWeight(face, "Blink"), 1e-6);
+
+    try testing.expect(app.setExpression(root, "happy", 0));
+    try testing.expect(app.setExpression(root, "Snap", 0.6));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 1), app.morphWeight(face, "Smile"));
+    try testing.expect(app.setExpression(root, "Snap", 0.4));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(face, "Smile"));
+
+    const old = try app.instantiate(try app.loadScene("res://models/face0.gltf"), .none);
+    const old_face = app.findPath(old, "Face").?;
+    const names = try std.mem.join(testing.allocator, ",", app.expressionNames(old));
+    defer testing.allocator.free(names);
+    try testing.expectEqualStrings("happy,blink", names);
+    try testing.expect(app.setExpression(old, "happy", 0.5));
+    try testing.expect(app.setExpression(old, "blink", 0.6));
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 0.5), app.morphWeight(old_face, "Smile"), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), app.morphWeight(old_face, "Blink"), 1e-6);
+    try testing.expect(app.setExpression(old, "blink", 0.4));
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0), app.morphWeight(old_face, "Blink"));
+}
+
 test "an avatar FLUXION_TEST_VRM names makes each of its expressions with its face's morphs" {
     // A real avatar is not the engine's to ship: the person running the
     // tests names one of their own, or the test is passed over.
@@ -1221,6 +1284,7 @@ fn personGltf(gpa: std.mem.Allocator, kind: []const u8, outer: f32) ![]u8 {
         \\  ],
         \\  "buffers": [{{ "byteLength": {d}, "uri": "data:application/octet-stream;base64,{s}" }}],
         \\  "extensions": {{ "VRMC_vrm": {{ "specVersion": "1.0",
+        \\    "meta": {{ "name": "Person", "authors": ["Ada", "Bo"], "licenseUrl": "https://vrm.dev/licenses/1.0/", "commercialUsage": "personalProfit" }},
         \\    "humanoid": {{ "humanBones": {{ "hips": {{ "node": 1 }}, "head": {{ "node": 2 }}, "leftEye": {{ "node": 3 }}, "rightEye": {{ "node": 4 }} }} }},
         \\    "lookAt": {{ "type": "{s}", "offsetFromHeadBone": [0, 0.06, 0],
         \\      "rangeMapHorizontalOuter": {{ "inputMaxValue": 90, "outputScale": {d} }},
@@ -1308,15 +1372,80 @@ test "an avatar's bones are found by a person's names, and its eyes turn to what
     try expectNear(.unit_x, lookOf(app, person, left, left_rest));
 
     // Told where to look, it looks there - the right eye out all the way
-    // to its right; told nothing, its eyes are left as they are.
+    // to its right.
     app.resetPose(person);
     look.* = .{ .mode = .angles, .yaw = -90, .pitch = 0 };
     _ = try app.step();
     try expectNear(.init(-1, 0, 0), lookOf(app, person, right, right_rest));
+
+    // Its own range in place of its maps: one to one, no further.
+    look.eye_range = 10;
+    _ = try app.step();
+    const ten = std.math.pi / 18.0;
+    try expectNear(.init(-@sin(ten), 0, @cos(ten)), lookOf(app, person, right, right_rest));
+    look.yaw = -5;
+    _ = try app.step();
+    const five = std.math.pi / 36.0;
+    try expectNear(.init(-@sin(five), 0, @cos(five)), lookOf(app, person, right, right_rest));
+
+    // Told to look at nothing, its eyes go back to rest - and are then
+    // left as a script turns them.
     look.mode = .none;
-    app.resetPose(person);
     _ = try app.step();
     try expectNear(.unit_z, lookOf(app, person, right, right_rest));
+    try expectNear(.unit_z, lookOf(app, person, left, left_rest));
+    const own: math.Quat = .fromAxisAngle(.unit_x, 0.3);
+    app.setBoneRotation(person, right, own);
+    _ = try app.step();
+    try testing.expect(app.bonePose(person, right).?.rotation.sameRotation(own));
+}
+
+test "a VRM 0.x avatar faces -Z: what is to its left is -X, its eyes a little above its head by its offset turned out of Unity's space" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const one = try personGltf(testing.allocator, "bone", 90);
+    defer testing.allocator.free(one);
+    const start = std.mem.find(u8, one, "\"extensions\"").?;
+    const text = try std.mem.concat(testing.allocator, u8, &.{ one[0..start],
+        \\"extensions": { "VRM": { "specVersion": "0.0",
+        \\    "meta": { "title": "Person", "author": "Ada", "licenseName": "CC0" },
+        \\    "humanoid": { "humanBones": [{ "bone": "hips", "node": 1 }, { "bone": "head", "node": 2 }, { "bone": "leftEye", "node": 3 }, { "bone": "rightEye", "node": 4 }] },
+        \\    "firstPerson": { "firstPersonBone": 2, "firstPersonBoneOffset": { "x": 0, "y": 0.06, "z": 0.02 }, "lookAtTypeName": "Bone",
+        \\      "lookAtHorizontalOuter": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 90 },
+        \\      "lookAtHorizontalInner": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 45 },
+        \\      "lookAtVerticalUp": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 90 },
+        \\      "lookAtVerticalDown": { "curve": [0, 0, 0, 1, 1, 1, 1, 0], "xRange": 90, "yRange": 90 } } } }
+        \\}
+    });
+    defer testing.allocator.free(text);
+    try folder.put("models/person0.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/person0.gltf"), .none);
+    const person = app.find("Person").?;
+    const left = app.humanBone(root, .left_eye).?.bone.?;
+    const right = app.humanBone(root, .right_eye).?.bone.?;
+    try testing.expectEqualStrings("Ada", app.avatarMeta(root).?.authors[0]);
+    const head_rest: math.Quat = .fromAxisAngle(.unit_x, std.math.pi / 2.0);
+    const left_rest = head_rest.mul(.{ .x = 0, .y = 0, .z = 0.247404, .w = 0.968912 });
+    const right_rest = head_rest;
+
+    // Its eyes are 6 cm above its head bone and 2 cm in front of it, at
+    // -Z: a ball 45 degrees to its front left - at -X, -Z - level with them.
+    const ball = try app.world.spawnWith(.{Transform3D.at(-1, 1.56, -1.02)});
+    const look = app.world.get(root, components.LookAt3D).?;
+    look.* = .{ .mode = .entity, .target = ball };
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 45), look.yaw, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 0), look.pitch, 1e-3);
+    // Each eye looked ahead along -Z, and turns to its left: the left one
+    // out all the way, the right in half as far.
+    const ahead: math.Vec3 = .init(0, 0, -1);
+    const eighth = std.math.pi / 8.0;
+    try expectNear(.init(-std.math.sqrt1_2, 0, -std.math.sqrt1_2), app.boneGlobalPose(person, left).?.rotation.mul(left_rest.conj()).rotate(ahead));
+    try expectNear(.init(-@sin(eighth), 0, -@cos(eighth)), app.boneGlobalPose(person, right).?.rotation.mul(right_rest.conj()).rotate(ahead));
 }
 
 test "an avatar that looks by its expressions makes its look's, as far as its maps say" {
@@ -1341,6 +1470,75 @@ test "an avatar that looks by its expressions makes its look's, as far as its ma
     const person = app.find("Person").?;
     const left = app.humanBone(root, .left_eye).?.bone.?;
     try testing.expect(app.bonePose(person, left).?.rotation.sameRotation(.{ .x = 0, .y = 0, .z = 0.247404, .w = 0.968912 }));
+
+    // Its own range: all the way there, 45 degrees off.
+    const look = app.world.get(root, components.LookAt3D).?;
+    look.eye_range = 45;
+    _ = try app.step();
+    try testing.expectApproxEqAbs(@as(f32, 1), weights.look_left, 1e-4);
+    // Told to look at nothing, it makes none of its look.
+    look.mode = .none;
+    _ = try app.step();
+    try testing.expectEqual(@as(f32, 0), weights.look_left);
+    try testing.expectEqual(@as(f32, 0), weights.look_up);
+}
+
+test "a script finds an avatar's bones, makes its expressions and reads what its VRM says of it" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try personGltf(testing.allocator, "bone", 90);
+    defer testing.allocator.free(text);
+    try folder.put("models/person.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+    try app.useScripts(.{});
+
+    const root = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    const file = try app.addScript("face.flux",
+        \\var head = -1;
+        \\var names = "";
+        \\var made = false;
+        \\var weight = 0.0;
+        \\var unmade = true;
+        \\var morph = 0;
+        \\var title = "";
+        \\var author = "";
+        \\var usage = "";
+        \\struct Face {
+        \\    fn ready(self) {
+        \\        const bone = self.entity.humanBone(HumanBone.head) orelse return;
+        \\        head = bone.bone orelse -1;
+        \\        names = self.entity.expressionNames().join(",");
+        \\        made = self.entity.setExpression("lookUp", 0.25);
+        \\        weight = self.entity.expressionWeight("lookUp");
+        \\        unmade = self.entity.setExpression("frown", 1);
+        \\        morph = self.entity.findMorph("smile");
+        \\        const meta = self.entity.avatarMeta() orelse return;
+        \\        title = meta.name;
+        \\        author = self.entity.avatarAuthors()[1];
+        \\        usage = self.entity.avatarPermission("commercial_usage");
+        \\    }
+        \\}
+    );
+    try app.world.add(root, script.Script.of(file));
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+
+    const scripts = app.scripts.?;
+    const module = scripts.moduleOf(file).?;
+    const person = app.find("Person").?;
+    try testing.expectEqual(@as(i64, app.findBone(person, "Head")), scripts.vm.get(module, "head").?.asInt());
+    try testing.expectEqualStrings("lookUp,lookLeft", scripts.vm.get(module, "names").?.as(script.flux.object.String).bytes());
+    try testing.expect(scripts.vm.get(module, "made").?.asBool());
+    try testing.expectApproxEqAbs(@as(f64, 0.25), scripts.vm.get(module, "weight").?.asFloat(), 1e-6);
+    try testing.expect(!scripts.vm.get(module, "unmade").?.asBool());
+    try testing.expectEqual(@as(i64, -1), scripts.vm.get(module, "morph").?.asInt());
+    try testing.expectEqualStrings("Person", scripts.vm.get(module, "title").?.as(script.flux.object.String).bytes());
+    try testing.expectEqualStrings("Bo", scripts.vm.get(module, "author").?.as(script.flux.object.String).bytes());
+    try testing.expectEqualStrings("personal_profit", scripts.vm.get(module, "usage").?.as(script.flux.object.String).bytes());
+    try testing.expectEqual(@as(f32, 0.25), app.expressionWeight(root, "lookUp"));
+    try testing.expectEqualStrings("Ada", app.avatarMeta(root).?.authors[0]);
 }
 
 test "an avatar whose import sets its person's layers is seen whole from elsewhere and without its head from its own eyes" {

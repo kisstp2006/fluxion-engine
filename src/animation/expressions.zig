@@ -169,6 +169,8 @@ pub const Set = struct {
     expressions: []const Expression = &.{},
     /// How many of `expressions` are presets: the first.
     presets: usize = 0,
+    /// Each expression's name, in `expressions`' order.
+    names: []const []const u8 = &.{},
 
     pub fn init(gpa: Allocator) Set {
         return .{ .arena = .init(gpa) };

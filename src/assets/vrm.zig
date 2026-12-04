@@ -60,6 +60,17 @@ pub fn Said(comptime T: type) type {
         /// Nothing at all: VRM 0.x has no such permission.
         unsaid,
 
+        /// What it is, as a word: the spec's value by the engine's name
+        /// for it - `personal_profit`, `true` - what the file spelled for
+        /// one unknown, and "" for one unsaid.
+        pub fn text(self: *const @This()) []const u8 {
+            return switch (self.*) {
+                .is => |held| if (T == bool) (if (held) "true" else "false") else @tagName(held),
+                .unknown => |given| given,
+                .unsaid => "",
+            };
+        }
+
         /// Whether it is `value`: never for one unknown or unsaid.
         pub fn eql(self: @This(), value: T) bool {
             return switch (self) {
@@ -118,6 +129,39 @@ pub const Meta = struct {
     credit_notation: Said(CreditNotation) = .{ .is = .required },
     allow_redistribution: Said(bool) = .{ .is = false },
     modification: Said(Modification) = .{ .is = .prohibited },
+
+    /// Its permissions, by their fields.
+    const permissions = .{ "avatar_permission", "allow_excessively_violent_usage", "allow_excessively_sexual_usage", "commercial_usage", "allow_political_or_religious_usage", "allow_antisocial_or_hate_usage", "credit_notation", "allow_redistribution", "modification" };
+
+    /// The permission whose field is called `name` - `commercial_usage` -
+    /// as a word: see `Said.text`. Null for no permission of that name.
+    pub fn permission(self: *const Meta, name: []const u8) ?[]const u8 {
+        inline for (permissions) |field| {
+            if (std.mem.eql(u8, field, name)) return @field(self, field).text();
+        }
+        return null;
+    }
+
+    /// The same, its words copied with `a`: kept once what it was read
+    /// with is gone.
+    pub fn dupe(self: *const Meta, a: Allocator) Allocator.Error!Meta {
+        var out = self.*;
+        inline for (.{ "name", "version", "copyright", "contact", "third_party_licenses", "license_url", "license_name", "other_license_url", "other_permission_url" }) |field| {
+            @field(out, field) = try a.dupe(u8, @field(self, field));
+        }
+        inline for (.{ "authors", "references" }) |field| {
+            const all = try a.alloc([]const u8, @field(self, field).len);
+            for (all, @field(self, field)) |*to, from| to.* = try a.dupe(u8, from);
+            @field(out, field) = all;
+        }
+        inline for (permissions) |field| {
+            switch (@field(self, field)) {
+                .unknown => |text| @field(out, field) = .{ .unknown = try a.dupe(u8, text) },
+                .is, .unsaid => {},
+            }
+        }
+        return out;
+    }
 };
 
 /// A person's bones, by VRM 1.0's names: `spelling` gives the spec's.
@@ -1254,6 +1298,15 @@ test "a VRM 1.0's meta that leaves its permissions out allows the least, and one
     try testing.expect(hasNote(avatar, "no licence"));
     try testing.expect(hasNote(avatar, "picture is 4"));
     try testing.expectEqual(@as(usize, 4), avatar.notes.items.len);
+
+    // Copied, its words are its own: not the avatar's that is let go of.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const kept = try meta.dupe(arena.allocator());
+    try testing.expect(kept.commercial_usage.unknown.ptr != meta.commercial_usage.unknown.ptr);
+    try testing.expectEqualStrings("anyone", kept.commercial_usage.unknown);
+    try testing.expectEqualStrings("2", kept.modification.unknown);
+    try testing.expect(kept.credit_notation.eql(.required));
 }
 
 test "a VRM 0.x's meta is read as 1.0's, its licence's name as what the licence allows" {
@@ -1329,6 +1382,21 @@ test "a VRM 0.x's names, people, picture and thumb are read as 1.0's" {
     try testing.expect(meta.allow_excessively_violent_usage.eql(true));
     try testing.expectEqualStrings("Maybe", meta.allow_excessively_sexual_usage.unknown);
     try testing.expect(meta.commercial_usage.eql(.personal_profit));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const kept = try meta.dupe(arena.allocator());
+    try testing.expect(kept.authors.ptr != meta.authors.ptr and kept.authors[0].ptr != meta.authors[0].ptr);
+    try testing.expectEqualStrings("Ada", kept.authors[0]);
+    try testing.expectEqualStrings("Bo's", kept.references[0]);
+    try testing.expectEqualStrings("Doll", kept.name);
+    try testing.expectEqualStrings("Maybe", kept.allow_excessively_sexual_usage.unknown);
+    // As words: the value's name, what the file spelled, nothing unsaid.
+    try testing.expectEqualStrings("personal_profit", meta.commercial_usage.text());
+    try testing.expectEqualStrings("true", meta.allow_excessively_violent_usage.text());
+    try testing.expectEqualStrings("Maybe", meta.allow_excessively_sexual_usage.text());
+    try testing.expectEqualStrings("", meta.allow_political_or_religious_usage.text());
+    try testing.expectEqualStrings("everyone", meta.permission("avatar_permission").?);
+    try testing.expect(meta.permission("name") == null);
 
     // The thumb's first bone is 1.0's metacarpal.
     const bones = avatar.humanoid;

@@ -23,7 +23,14 @@
 //! turned as it is now - and has its eyes follow as far as its VRM's maps
 //! say: by turning its eye bones from where they are at rest, or by making
 //! its `look*` expressions. Its eyes are its look's then: a turn an
-//! animation gives them is drawn over.
+//! animation gives them is drawn over. Its `eye_range` follows what it
+//! looks at by its own angle instead, for a VRM whose maps hardly move its
+//! eyes. Set to look at nothing, its eyes go back to rest once, and are
+//! then left as an animation or a script turns them.
+//!
+//! **What it says of itself.** The rig keeps its VRM's meta - its name,
+//! its authors, its licence and what that allows - which `App.avatarMeta`
+//! gives a game to show or to keep to.
 
 const std = @import("std");
 const testing = std.testing;
@@ -42,6 +49,7 @@ const expressions = @import("expressions.zig");
 const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 
 pub const HumanBone = vrm.HumanBone;
+pub const Meta = vrm.Meta;
 
 /// How long the path of the model an `Avatar3D` names may be.
 pub const path_len = expressions.path_len;
@@ -72,7 +80,8 @@ pub const Avatar3D = extern struct {
 
 /// What an avatar looks at.
 pub const LookMode = enum(u8) {
-    /// Nothing: its eyes are left as an animation or a script turns them.
+    /// Nothing: its eyes go back to rest once, and are then left as an
+    /// animation or a script turns them.
     none,
     /// The way its `LookAt3D`'s `yaw` and `pitch` say.
     angles,
@@ -93,6 +102,13 @@ pub const LookAt3D = extern struct {
     yaw: f32 = 0,
     /// How far up, in degrees: down below nought.
     pitch: f32 = 0,
+    /// How far its eyes follow what it looks at, in degrees each way: one
+    /// to one up to this far - its look expressions all the way here - in
+    /// place of its VRM's maps; nought for the maps.
+    eye_range: f32 = 0,
+    /// Whether its look turned its eyes, to be put back at rest once it
+    /// looks at nothing: the engine's.
+    turned: bool = false,
 
     pub const reflect_name = "LookAt3D";
     pub const reflect_fields = .{
@@ -100,7 +116,21 @@ pub const LookAt3D = extern struct {
         .target = .{attr.Doc{ .text = "The entity it looks at, when it looks at one" }},
         .yaw = .{ attr.Range{ .min = -180, .max = 180 }, attr.Doc{ .text = "How far to its left it looks, in degrees: to its right below 0" } },
         .pitch = .{ attr.Range{ .min = -90, .max = 90 }, attr.Doc{ .text = "How far up it looks, in degrees: down below 0" } },
+        .eye_range = .{ attr.Range{ .min = 0, .max = 90 }, attr.Doc{ .text = "How far its eyes follow what it looks at, in degrees, one to one: 0 for as far as its VRM's maps say" } },
+        .turned = .{ attr.Hidden{}, attr.Unsaved{} },
     };
+
+    /// The maps its eyes follow by: `rig`'s, or its `eye_range`'s.
+    pub fn mapsOf(self: *const LookAt3D, rig: *const Rig) vrm.LookAt {
+        var out = rig.look_at;
+        if (!(self.eye_range > 0)) return out;
+        const range: vrm.RangeMap = .{ .input_max = self.eye_range, .output_scale = switch (out.kind) {
+            .bone => self.eye_range,
+            .expression => 1,
+        } };
+        inline for (.{ "horizontal_inner", "horizontal_outer", "vertical_down", "vertical_up" }) |map| @field(out, map) = range;
+        return out;
+    }
 };
 
 /// Where one of a person's bones is from the avatar's root: the entity at
@@ -131,6 +161,8 @@ pub const Rig = struct {
     head_rest: Quat = .identity,
     left_eye: ?Eye = null,
     right_eye: ?Eye = null,
+    /// What its VRM says of it, its words in `arena`.
+    meta: vrm.Meta = .{},
 
     pub fn init(gpa: Allocator) Rig {
         return .{ .arena = .init(gpa) };
@@ -220,6 +252,14 @@ fn find(app: *App, root: ecs.Entity, place: Place) ?BoneAt {
     return if (at >= 0) .{ .entity = entity, .bone = @intCast(at) } else null;
 }
 
+/// What the avatar whose root is `root` says of itself: see `vrm.Meta`.
+/// Null for an entity with no `Avatar3D`, or one whose model has no person
+/// kept.
+pub fn metaOf(app: *App, root: ecs.Entity) ?*const vrm.Meta {
+    const rig = rigOf(app, root) orelse return null;
+    return &rig.meta;
+}
+
 /// Where a bone found under `root` is now, in `root`'s space.
 pub fn placeIn(app: *App, root: ecs.Entity, at: BoneAt) ?math.Transform {
     const base = (app.worldTransform3D(root) orelse return null).pose();
@@ -235,14 +275,27 @@ pub fn update(app: *App) !void {
     var it = try ecs.Query(.{ Avatar3D, LookAt3D }).over(&app.world);
     while (it.next()) |chunk| {
         for (chunk.slice(Avatar3D), chunk.slice(LookAt3D), chunk.entities) |*avatar, *look, root| {
-            if (look.mode == .none) continue;
             const rig = app.avatar_rigs.get(avatar.avatarPath()) orelse continue;
-            if (!aim(app, root, rig, look)) continue;
-            switch (rig.look_at.kind) {
-                .bone => turnEyes(app, root, rig, look.yaw, look.pitch),
-                .expression => if (app.world.get(root, expressions.Expressions3D)) |weights| lookBy(rig.look_at, weights, look.yaw, look.pitch),
+            if (look.mode == .none) {
+                // Its eyes back at rest, once: its look's no more.
+                if (look.turned) lookWith(app, root, rig, rig.look_at, 0, 0);
+                look.turned = false;
+                continue;
             }
+            if (!aim(app, root, rig, look)) continue;
+            lookWith(app, root, rig, look.mapsOf(rig), look.yaw, look.pitch);
+            look.turned = true;
         }
+    }
+}
+
+/// `rig`'s avatar's eyes looking `yaw` to the left and `pitch` up, as far
+/// as `maps` say: by its eye bones or its look expressions, as its VRM
+/// looks.
+fn lookWith(app: *App, root: ecs.Entity, rig: *const Rig, maps: vrm.LookAt, yaw: f32, pitch: f32) void {
+    switch (maps.kind) {
+        .bone => turnEyes(app, root, rig, maps, yaw, pitch),
+        .expression => if (app.world.get(root, expressions.Expressions3D)) |weights| lookBy(maps, weights, yaw, pitch),
     }
 }
 
@@ -287,10 +340,9 @@ pub fn eyeTurn(yaw: f32, pitch: f32) Quat {
 }
 
 /// `rig`'s avatar's eye bones turned to look `yaw` to the left and `pitch`
-/// up, as far as its maps say: each eye outward - the left to the left -
+/// up, as far as `look`'s maps say: each eye outward - the left to the left -
 /// by its outer map, inward by its inner, down and up by those.
-fn turnEyes(app: *App, root: ecs.Entity, rig: *const Rig, yaw: f32, pitch: f32) void {
-    const look = rig.look_at;
+fn turnEyes(app: *App, root: ecs.Entity, rig: *const Rig, look: vrm.LookAt, yaw: f32, pitch: f32) void {
     const up = if (pitch >= 0) look.vertical_up.map(pitch) else -look.vertical_down.map(-pitch);
     if (rig.left_eye) |eye| {
         const round = if (yaw >= 0) look.horizontal_outer.map(yaw) else -look.horizontal_inner.map(-yaw);
@@ -395,6 +447,22 @@ test "an eye is turned from where it is at rest, in the model's space, whatever 
     const back: Quat = .fromAxisAngle(.unit_y, std.math.pi);
     const turned_back = parent.mul(restTurned(back, eye, eyeTurn(90, 0))).mul(eye.rest.conj());
     try expectWay(.init(-1, 0, 0), turned_back.rotate(.init(0, 0, -1)));
+}
+
+test "a look's eye range follows one to one so far, in place of its VRM's maps, and nought keeps the maps" {
+    var rig: Rig = .init(testing.allocator);
+    defer rig.deinit();
+    rig.look_at.horizontal_outer = .{ .input_max = 90, .output_scale = 2 };
+    var look: LookAt3D = .{};
+    try testing.expectEqual(@as(f32, 1), look.mapsOf(&rig).horizontal_outer.map(45));
+    look.eye_range = 20;
+    const maps = look.mapsOf(&rig);
+    try testing.expectEqual(@as(f32, 10), maps.horizontal_outer.map(10));
+    try testing.expectEqual(@as(f32, 10), maps.horizontal_inner.map(10));
+    try testing.expectEqual(@as(f32, 20), maps.vertical_down.map(45));
+    // A look made by expressions makes them all the way there.
+    rig.look_at.kind = .expression;
+    try testing.expectEqual(@as(f32, 0.5), look.mapsOf(&rig).vertical_up.map(10));
 }
 
 test "a look made by expressions moves one of each pair, as far as its maps say, no further than all the way" {

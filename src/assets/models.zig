@@ -1233,6 +1233,9 @@ fn expressionSetOf(gpa: Allocator, prepared: *const Prepared, parents: []const ?
         });
     }
     set.expressions = out.items;
+    const names = try a.alloc([]const u8, out.items.len);
+    for (names, out.items) |*name, held| name.* = held.name;
+    set.names = names;
     return set;
 }
 
@@ -1258,6 +1261,7 @@ fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source
         };
     }
     rig.look_at = avatar.look_at;
+    rig.meta = try avatar.meta.dupe(a);
     if (avatar.front()[2] < 0) rig.facing = .fromAxisAngle(.unit_y, std.math.pi);
     if (avatar.humanoid.node(.head)) |head| rig.head_rest = turns[head];
     const eyes = [_]struct { vrm.HumanBone, *?avatars.Eye }{ .{ .left_eye, &rig.left_eye }, .{ .right_eye, &rig.right_eye } };

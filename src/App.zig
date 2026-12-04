@@ -6064,6 +6064,14 @@ pub fn expressionsOf(self: *App, entity: ecs.Entity) ?*const expressions.Set {
     return self.expression_sets.get(weights.avatarPath());
 }
 
+/// The names of the expressions the avatar whose root is `entity` has: its
+/// presets by VRM 1.0's spelling - `blinkLeft` - then its own. None for an
+/// entity that is no avatar's root.
+pub fn expressionNames(self: *App, entity: ecs.Entity) []const []const u8 {
+    const set = self.expressionsOf(entity) orelse return &.{};
+    return set.names;
+}
+
 /// How far the avatar whose root is `entity` makes the expression called
 /// `name`: nought for one it has not.
 pub fn expressionWeight(self: *App, entity: ecs.Entity, name: []const u8) f32 {
@@ -6095,6 +6103,31 @@ pub fn setExpression(self: *App, entity: ecs.Entity, name: []const u8, weight: f
 /// no avatar's root.
 pub fn humanBone(self: *App, entity: ecs.Entity, bone: avatars.HumanBone) ?avatars.BoneAt {
     return avatars.humanBone(self, entity, bone);
+}
+
+/// What the avatar whose root is `entity` says of itself, as its VRM gives
+/// it: its name, its authors, its licence and what that allows. Null for
+/// an entity that is no avatar's root.
+pub fn avatarMeta(self: *App, entity: ecs.Entity) ?*const avatars.Meta {
+    return avatars.metaOf(self, entity);
+}
+
+/// Who made the avatar whose root is `entity`, as its VRM names them: none
+/// for an entity that is no avatar's root. Its meta's `authors`, as a list
+/// a script has.
+pub fn avatarAuthors(self: *App, entity: ecs.Entity) []const []const u8 {
+    const meta = self.avatarMeta(entity) orelse return &.{};
+    return meta.authors;
+}
+
+/// A permission of the avatar whose root is `entity`, by its field in
+/// `avatars.Meta` - `commercial_usage`, `allow_redistribution` - as a
+/// word: the value's name, `true` or `false`, what its file spelled for one
+/// VRM has not, and "" for one it does not say - or for an entity that is
+/// no avatar's root, or a name that is no permission.
+pub fn avatarPermission(self: *App, entity: ecs.Entity, name: []const u8) []const u8 {
+    const meta = self.avatarMeta(entity) orelse return "";
+    return meta.permission(name) orelse "";
 }
 
 /// Write a lightmap to a `.lightmap` file at `path`.
@@ -7499,6 +7532,17 @@ pub const reflect_methods = .{
     .setBoneScale = .{attr.Params{ .names = &.{ "entity", "bone", "scale" } }},
     .boneGlobalPosition = .{attr.Params{ .names = &.{ "entity", "bone" } }},
     .resetPose = .{attr.Params{ .names = &.{"entity"} }},
+    // Morphs, expressions and avatars
+    .findMorph = .{attr.Params{ .names = &.{ "entity", "name" } }},
+    .morphWeight = .{attr.Params{ .names = &.{ "entity", "name" } }},
+    .setMorphWeight = .{attr.Params{ .names = &.{ "entity", "name", "weight" } }},
+    .expressionNames = .{attr.Params{ .names = &.{"entity"} }},
+    .expressionWeight = .{attr.Params{ .names = &.{ "entity", "name" } }},
+    .setExpression = .{attr.Params{ .names = &.{ "entity", "name", "weight" } }},
+    .humanBone = .{attr.Params{ .names = &.{ "entity", "bone" } }},
+    .avatarMeta = .{attr.Params{ .names = &.{"entity"} }},
+    .avatarPermission = .{attr.Params{ .names = &.{ "entity", "name" } }},
+    .avatarAuthors = .{attr.Params{ .names = &.{"entity"} }},
     // Drawing
     .drawLine = .{ attr.Params{ .names = &.{ "entity", "from", "to", "color", "width" } }, attr.defaults(.{@as(f32, 1)}) },
     .drawRect = .{ attr.Params{ .names = &.{ "entity", "position", "size", "color", "filled", "width" } }, attr.defaults(.{ true, @as(f32, 1) }) },
