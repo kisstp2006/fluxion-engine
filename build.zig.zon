@@ -42,8 +42,8 @@
 
         // What a texture is read from. A sprite atlas is a PNG on a disc.
         .fluxion_image = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-image#7049758115e4ac2759e9a676027e89f4c7945141",
-            .hash = "fluxion_image-0.2.1-fyJkdYu3AgB-5FuhWNatctrsXatj4KWXzYtgd1lVjL-p",
+            .url = "git+https://github.com/kisstp2006/fluxion-image#192ad2830699b5542a51a3e764ba5d4dda1cbb69",
+            .hash = "fluxion_image-0.3.0-fyJkdW9LBwDKWCv_b74Dm4yoKJXC7MIu-5DYT1M6ZLHJ",
         },
 
         // The sprite shader, written once and emitted as GLSL and as HLSL.
