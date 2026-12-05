@@ -1346,6 +1346,10 @@ pub const Environment = extern struct {
         filmic,
         /// The film industry's curve: rich and contrasting.
         aces,
+        /// AgX, Blender's own: colours kept from clipping, a saturated light
+        /// paling toward white as it brightens - what a scene lit in Blender
+        /// was looked at through.
+        agx,
     };
 
     pub const reflect_name = "Environment";

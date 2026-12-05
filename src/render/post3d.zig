@@ -827,6 +827,31 @@ const tone_source = vertex_part ++
     \\    return clamp((x * (2.51 * x + vec3(0.03))) / (x * (2.43 * x + vec3(0.59)) + vec3(0.14)), 0.0, 1.0);
     \\}
     \\
+    \\// AgX, as Blender's view transform of that name: the light taken into a
+    \\// narrower set of colours, its logarithm through a soft curve - a fitted
+    \\// polynomial, Benjamin Wrensch's - and out again. A saturated light
+    \\// pales toward white as it brightens, and middle grey comes out half
+    \\// as bright as the screen goes.
+    \\vec3 agxCurve(vec3 x) {
+    \\    vec3 x2 = x * x;
+    \\    vec3 x4 = x2 * x2;
+    \\    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - vec3(0.00232);
+    \\}
+    \\
+    \\vec3 agx(vec3 c) {
+    \\    vec3 v = vec3(dot(c, vec3(0.842479062253094, 0.0784335999999992, 0.0792237451477643)),
+    \\        dot(c, vec3(0.0423282422610123, 0.878468636469772, 0.0791661274605434)),
+    \\        dot(c, vec3(0.0423756549057051, 0.0784336, 0.879142973793104)));
+    \\    v = clamp(log2(max(v, vec3(0.0000000001))), vec3(-12.47393), vec3(4.026069));
+    \\    v = agxCurve((v + vec3(12.47393)) / 16.5);
+    \\    vec3 o = vec3(dot(v, vec3(1.19687900512017, -0.0980208811401368, -0.0990297440797205)),
+    \\        dot(v, vec3(-0.0528968517574562, 1.15190312990417, -0.0989611768448433)),
+    \\        dot(v, vec3(-0.0529716355144438, -0.0980434501171241, 1.15107367264116)));
+    \\    // Out of the curve it is as a screen shows it: back to light, which is
+    \\    // what the grading below and `toSrgb` take.
+    \\    return pow(max(o, vec3(0.0)), vec3(2.2));
+    \\}
+    \\
     \\// John Hable's filmic curve.
     \\vec3 hable(vec3 x) {
     \\    return ((x * (0.15 * x + vec3(0.05)) + vec3(0.004)) / (x * (0.15 * x + vec3(0.5)) + vec3(0.06))) - vec3(0.02 / 0.3);
@@ -880,7 +905,9 @@ const tone_source = vertex_part ++
     \\        seen = vec3(16384.0);
     \\    }
     \\    vec3 toned = seen;
-    \\    if (KNOBS.z > 2.5) {
+    \\    if (KNOBS.z > 3.5) {
+    \\        toned = agx(seen);
+    \\    } else if (KNOBS.z > 2.5) {
     \\        toned = aces(seen);
     \\    } else if (KNOBS.z > 1.5) {
     \\        toned = hable(seen * 2.0) / hable(vec3(11.2 * KNOBS.y));
@@ -1493,6 +1520,7 @@ pub const Post3D = struct {
             .reinhard => 1,
             .filmic => 2,
             .aces => 3,
+            .agx => 4,
         };
         try self.queue(gpa, if (over and !smoothing) self.tone.over else self.tone.pipeline, tone_into, tone_width, tone_height, if (over and !smoothing) .load else .dont_care, &.{ source, glow.texture, shafts }, .{
             .texel = .{ 1 / @as(f32, @floatFromInt(width)), 1 / @as(f32, @floatFromInt(height)), flip, @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(source_size[0])) },
