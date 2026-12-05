@@ -22,6 +22,7 @@ const States = @import("../core/states.zig");
 const animation = @import("../animation/animation.zig");
 const expressions = @import("../animation/expressions.zig");
 const avatars = @import("../animation/avatars.zig");
+const springs = @import("../animation/springs.zig");
 const skeleton = @import("../render/skeleton.zig");
 const ragdolls3d = @import("../physics3d/ragdolls3d.zig");
 const cameras = @import("../render/cameras.zig");
@@ -151,9 +152,11 @@ pub const order = [_]Step{
     .{ .pass = sprite_frames.show },
     .{ .pass = cameras.follow },
     .{ .pass = debugViews },
-    // Every avatar's eyes on what it looks at, then its expressions - its
-    // look's among them - in its morphs, after all that could change them.
+    // Every avatar's eyes on what it looks at, what hangs from it swung,
+    // then its expressions - its look's among them - in its morphs, after
+    // all that could change them.
     .{ .pass = avatars.update },
+    .{ .pass = springBones },
     .{ .pass = expressions.update },
     .{ .pass = freshInherited },
     .{ .pass = layOut },
@@ -170,7 +173,7 @@ pub const order_names = [_][]const u8{
     "freshInherited",       "gameClocks",          "frameTimers",                "tween.update",   "animation.update", "ragdolls3d.update",       "skeleton.update",
     "sprite_frames.update", "scriptsUpdate",       "stage update",               "stage late",     "deferredSignals",  "current_scene.openAsked", "backgroundLoads",
     "streaming.update",     "tree.despawnOrphans", "tile_chunks.despawnOrphans", "switching.settle", "sound",          "emitters",         "scriptsEndOfFrame",       "session.endOfFrame",
-    "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "avatars.update",          "expressions.update",      "freshInherited",          "layOut",
+    "forgetTheDead",        "textureMips",         "sprite_frames.show",         "cameras.follow", "debugViews",       "avatars.update",          "springs.update",          "expressions.update",      "freshInherited",          "layOut",
     "skeleton.update",      "skeleton.drawBones",  "draw",
 };
 
@@ -274,6 +277,10 @@ fn ragdolls(app: *App) anyerror!void {
 
 fn skeletons(app: *App) anyerror!void {
     if (has_3d) try skeleton.update(app);
+}
+
+fn springBones(app: *App) anyerror!void {
+    if (has_3d) try springs.update(app, app.time.delta);
 }
 
 fn bones(app: *App) anyerror!void {

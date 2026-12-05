@@ -5,15 +5,18 @@
 //! for VRM 0.x and 1.0 and shaped as 1.0 says it: who made it and what
 //! they allow (`Meta`), which of its nodes are its bones as a person has
 //! them (`Humanoid`), the faces it makes (`Expression`), how its eyes
-//! follow what it looks at (`LookAt`), and which of its meshes are drawn
-//! from its own eyes (`MeshAnnotation`). A 0.x's are turned into 1.0's
-//! here, so nothing after has to know which it was: its permissions into
-//! 1.0's, its licence's name into what the licence allows, its thumbs'
-//! bones one further in, its blend shape groups into expressions - a
-//! mesh's morph bound on each node that draws the mesh, weights of a
-//! hundred made weights of one, a material named made the material at its
-//! index - its look's curves into straight lines, and its first person's
-//! meshes into the nodes that draw them.
+//! follow what it looks at (`LookAt`), which of its meshes are drawn from
+//! its own eyes (`MeshAnnotation`), and what of it swings as it moves
+//! (`Spring`, from `VRMC_springBone`). A 0.x's are turned into 1.0's here,
+//! so nothing after has to know which it was: its permissions into 1.0's,
+//! its licence's name into what the licence allows, its thumbs' bones one
+//! further in, its blend shape groups into expressions - a mesh's morph
+//! bound on each node that draws the mesh, weights of a hundred made
+//! weights of one, a material named made the material at its index - its
+//! look's curves into straight lines, its first person's meshes into the
+//! nodes that draw them, and its secondary animation's bone groups into
+//! springs - each bone a group names, and every bone under it, swinging to
+//! its first child or to a point past its end.
 //!
 //! What is read is copied into the avatar's own arena: it outlives the
 //! model it was read from. Plain data, read on any thread.
@@ -416,6 +419,64 @@ pub const MeshAnnotation = struct {
     kind: FirstPersonKind,
 };
 
+/// A node of a spring that swings, and how: it turns so that its tail
+/// trails behind as it moves, springs back to how it hangs at rest, and
+/// falls.
+pub const SpringJoint = struct {
+    node: u32,
+    /// The node its tail is at - the next joint of its chain, or a 0.x's
+    /// first child - or null for a point a little past it, along the way
+    /// from its parent to it: the end of a 0.x's chain.
+    tail: ?u32 = null,
+    /// How far from its tail a collider keeps, in metres.
+    hit_radius: f32 = 0,
+    /// How hard it springs back to how it hangs at rest.
+    stiffness: f32 = 1,
+    /// How hard it falls, along `gravity_dir`.
+    gravity_power: f32 = 0,
+    /// Which way it falls, in the world.
+    gravity_dir: [3]f32 = .{ 0, -1, 0 },
+    /// How much of its swing it loses each step: nought to one.
+    drag_force: f32 = 0.5,
+};
+
+/// A collider's shape in its node's space: a ball, or one drawn out from
+/// `offset` to `tail`.
+pub const ColliderShape = union(enum) {
+    sphere: struct { offset: [3]f32 = .{ 0, 0, 0 }, radius: f32 = 0 },
+    capsule: struct { offset: [3]f32 = .{ 0, 0, 0 }, radius: f32 = 0, tail: [3]f32 = .{ 0, 0, 0 } },
+};
+
+/// What a spring's tails are kept out of, on node `node`.
+pub const SpringCollider = struct {
+    node: u32,
+    shape: ColliderShape,
+};
+
+/// Colliders a spring names together, by their places in `Avatar.colliders`.
+pub const ColliderGroup = struct {
+    name: []const u8 = "",
+    colliders: []const u32 = &.{},
+};
+
+/// What swings together: a chain of joints - hair, a skirt's hem - that
+/// collider groups keep out of what they wrap, worked out in the space of
+/// its `center`, which carries it without swinging it.
+pub const Spring = struct {
+    name: []const u8 = "",
+    /// The joints that swing, each before those that hang from it. A 1.0
+    /// chain's last joint is its last tail, and swings not.
+    joints: []const SpringJoint = &.{},
+    /// By their places in `Avatar.collider_groups`.
+    collider_groups: []const u32 = &.{},
+    /// The node whose space it is worked out in: none for the world's.
+    center: ?u32 = null,
+};
+
+/// How far past a 0.x chain's last bone its tail is, in metres: as UniVRM
+/// has it.
+pub const end_tail_length: f32 = 0.07;
+
 /// A VRM's avatar, 0.x or 1.0, as 1.0 says it. `deinit` lets go of it all.
 pub const Avatar = struct {
     arena: std.heap.ArenaAllocator,
@@ -432,6 +493,10 @@ pub const Avatar = struct {
     /// What it says of who sees its meshes, by the nodes that draw them:
     /// each node once.
     first_person: []const MeshAnnotation = &.{},
+    /// What swings: no node in two.
+    springs: []const Spring = &.{},
+    colliders: []const SpringCollider = &.{},
+    collider_groups: []const ColliderGroup = &.{},
     /// What does not hold, in words: one line each.
     notes: std.ArrayList([]const u8) = .empty,
 
@@ -515,6 +580,7 @@ pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
             try reading.expressionsOne(one.get("expressions"));
             try reading.lookAtOne(one.get("lookAt"));
             try reading.firstPersonOne(one.get("firstPerson"));
+            try reading.springsOne(model.extensions.get("VRMC_springBone"));
         },
         .vrm0 => {
             avatar.spec_version = try reading.string(zero.get("specVersion"));
@@ -523,6 +589,7 @@ pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {
             try reading.bonesZero(zero.get("humanoid").get("humanBones"));
             try reading.expressionsZero(zero.get("blendShapeMaster").get("blendShapeGroups"));
             try reading.firstPersonZero(zero.get("firstPerson"));
+            try reading.springsZero(zero.get("secondaryAnimation"));
         },
     }
     try reading.checkBones();
@@ -1037,6 +1104,208 @@ const Reading = struct {
         return at;
     }
 
+    /// The node a spring's `what` names, where it is one of the model's.
+    fn springNode(self: *Reading, what: []const u8, given: json.Value) Allocator.Error!?u32 {
+        const at = given.asInt(u32) orelse {
+            try self.note("{s} is the node {f}, which is none", .{ what, given });
+            return null;
+        };
+        if (at >= self.model.nodes.len) {
+            try self.note("{s} is the node {d}, and the model has {d}", .{ what, at, self.model.nodes.len });
+            return null;
+        }
+        return at;
+    }
+
+    /// A number of a spring's, `default` where the file gives none, or one
+    /// that is no number.
+    fn number(given: json.Value, default: f32) f32 {
+        const held = given.asFloat(f32) orelse return default;
+        return if (std.math.isFinite(held)) held else default;
+    }
+
+    /// 1.0's spring bones: its colliders, the groups that name them, and
+    /// its springs, each joint swinging to the next.
+    fn springsOne(self: *Reading, given: json.Value) Allocator.Error!void {
+        if (given == .null) return;
+        // Where each of the file's colliders is among those kept.
+        const kept_at = try self.gpa.alloc(?u32, given.get("colliders").items().len);
+        defer self.gpa.free(kept_at);
+        var colliders: std.ArrayList(SpringCollider) = .empty;
+        for (given.get("colliders").items(), kept_at, 0..) |collider, *at, index| {
+            at.* = null;
+            var name: [32]u8 = undefined;
+            const what = std.mem.print(&name, "the collider {d}", .{index}) catch "a collider";
+            const node = try self.springNode(what, collider.get("node")) orelse continue;
+            const shape = collider.get("shape");
+            const made: ColliderShape = if (shape.get("sphere") != .null) .{ .sphere = .{
+                .offset = three(shape.get("sphere").get("offset"), .{ 0, 0, 0 }),
+                .radius = @max(0, number(shape.get("sphere").get("radius"), 0)),
+            } } else if (shape.get("capsule") != .null) .{ .capsule = .{
+                .offset = three(shape.get("capsule").get("offset"), .{ 0, 0, 0 }),
+                .radius = @max(0, number(shape.get("capsule").get("radius"), 0)),
+                .tail = three(shape.get("capsule").get("tail"), .{ 0, 0, 0 }),
+            } } else {
+                try self.note("{s} is neither a sphere nor a capsule: it is passed over", .{what});
+                continue;
+            };
+            at.* = @intCast(colliders.items.len);
+            try colliders.append(self.a, .{ .node = node, .shape = made });
+        }
+        self.avatar.colliders = colliders.items;
+
+        var groups: std.ArrayList(ColliderGroup) = .empty;
+        for (given.get("colliderGroups").items()) |group| {
+            var named: std.ArrayList(u32) = .empty;
+            const name = try self.string(group.get("name"));
+            for (group.get("colliders").items()) |item| {
+                const index = item.asInt(u32) orelse std.math.maxInt(u32);
+                const at = if (index < kept_at.len) kept_at[index] else null;
+                if (at) |held| try named.append(self.a, held) else try self.note("the collider group {s} names the collider {f}, which is none", .{ name, item });
+            }
+            try groups.append(self.a, .{ .name = name, .colliders = named.items });
+        }
+        self.avatar.collider_groups = groups.items;
+
+        const swung = try self.gpa.alloc(bool, self.model.nodes.len);
+        defer self.gpa.free(swung);
+        @memset(swung, false);
+        var springs: std.ArrayList(Spring) = .empty;
+        for (given.get("springs").items()) |spring| {
+            const name = try self.string(spring.get("name"));
+            var nodes: std.ArrayList(u32) = .empty;
+            defer nodes.deinit(self.gpa);
+            var settings: std.ArrayList(json.Value) = .empty;
+            defer settings.deinit(self.gpa);
+            for (spring.get("joints").items()) |joint| {
+                var buffer: [96]u8 = undefined;
+                const what = std.mem.print(&buffer, "a joint of the spring {s}", .{name}) catch "a joint";
+                const node = try self.springNode(what, joint.get("node")) orelse continue;
+                try nodes.append(self.gpa, node);
+                try settings.append(self.gpa, joint);
+            }
+            var joints: std.ArrayList(SpringJoint) = .empty;
+            // Each joint swings to the next: the last is the chain's tail.
+            if (nodes.items.len > 1) for (nodes.items[0 .. nodes.items.len - 1], settings.items[0 .. nodes.items.len - 1], nodes.items[1..]) |node, joint, tail| {
+                if (swung[node]) {
+                    try self.note("the node {d} swings in the spring {s} and in one before it: the first keeps it", .{ node, name });
+                    continue;
+                }
+                swung[node] = true;
+                try joints.append(self.a, jointOf(node, tail, joint));
+            };
+            if (joints.items.len == 0) try self.note("the spring {s} has no joint to swing: it is passed over", .{name});
+            try springs.append(self.a, .{
+                .name = name,
+                .joints = joints.items,
+                .collider_groups = try self.groupsOf(name, spring.get("colliderGroups")),
+                .center = if (spring.get("center") == .null) null else try self.springNode("the center of a spring", spring.get("center")),
+            });
+        }
+        self.avatar.springs = springs.items;
+    }
+
+    /// A 1.0 joint's settings, as the spec has them where it gives none.
+    fn jointOf(node: u32, tail: ?u32, given: json.Value) SpringJoint {
+        const dir = three(given.get("gravityDir"), .{ 0, -1, 0 });
+        return .{
+            .node = node,
+            .tail = tail,
+            .hit_radius = @max(0, number(given.get("hitRadius"), 0)),
+            .stiffness = @max(0, number(given.get("stiffness"), 1)),
+            .gravity_power = @max(0, number(given.get("gravityPower"), 0)),
+            .gravity_dir = dir,
+            .drag_force = std.math.clamp(number(given.get("dragForce"), 0.5), 0, 1),
+        };
+    }
+
+    /// The collider groups a spring names, where they are the avatar's.
+    fn groupsOf(self: *Reading, name: []const u8, given: json.Value) Allocator.Error![]const u32 {
+        var out: std.ArrayList(u32) = .empty;
+        for (given.items()) |item| {
+            const at = item.asInt(u32) orelse std.math.maxInt(u32);
+            if (at < self.avatar.collider_groups.len) try out.append(self.a, at) else try self.note("the spring {s} names the collider group {f}, which is none", .{ name, item });
+        }
+        return out.items;
+    }
+
+    /// 0.x's secondary animation: each collider group a node's balls, each
+    /// bone group's bones and every bone under them a spring's joints.
+    fn springsZero(self: *Reading, given: json.Value) Allocator.Error!void {
+        if (given == .null) return;
+        var colliders: std.ArrayList(SpringCollider) = .empty;
+        var groups: std.ArrayList(ColliderGroup) = .empty;
+        for (given.get("colliderGroups").items(), 0..) |group, index| {
+            var buffer: [48]u8 = undefined;
+            const what = std.mem.print(&buffer, "the collider group {d}", .{index}) catch "a collider group";
+            const node = try self.springNode(what, group.get("node"));
+            var named: std.ArrayList(u32) = .empty;
+            if (node) |held| for (group.get("colliders").items()) |ball| {
+                try named.append(self.a, @intCast(colliders.items.len));
+                try colliders.append(self.a, .{ .node = held, .shape = .{ .sphere = .{
+                    .offset = xyzZero(ball.get("offset"), .{ 0, 0, 0 }),
+                    .radius = @max(0, number(ball.get("radius"), 0)),
+                } } });
+            };
+            try groups.append(self.a, .{ .colliders = named.items });
+        }
+        self.avatar.colliders = colliders.items;
+        self.avatar.collider_groups = groups.items;
+
+        const swung = try self.gpa.alloc(bool, self.model.nodes.len);
+        defer self.gpa.free(swung);
+        @memset(swung, false);
+        var springs: std.ArrayList(Spring) = .empty;
+        for (given.get("boneGroups").items()) |group| {
+            const name = try self.string(group.get("comment"));
+            // The file spells it so.
+            const settings: SpringJoint = .{
+                .node = 0,
+                .hit_radius = @max(0, number(group.get("hitRadius"), 0.02)),
+                .stiffness = @max(0, number(group.get("stiffiness"), 1)),
+                .gravity_power = @max(0, number(group.get("gravityPower"), 0)),
+                .gravity_dir = xyzZero(group.get("gravityDir"), .{ 0, -1, 0 }),
+                .drag_force = std.math.clamp(number(group.get("dragForce"), 0.4), 0, 1),
+            };
+            const center_at = group.get("center").asInt(i64) orelse -1;
+            const center: ?u32 = if (center_at < 0) null else try self.springNode("the center of a bone group", group.get("center"));
+            const collider_groups = try self.groupsOf(name, group.get("colliderGroups"));
+            for (group.get("bones").items()) |bone| {
+                const root = try self.springNode("a bone of a bone group", bone) orelse continue;
+                var joints: std.ArrayList(SpringJoint) = .empty;
+                try self.chainZero(root, settings, swung, &joints, name);
+                try springs.append(self.a, .{ .name = name, .joints = joints.items, .collider_groups = collider_groups, .center = center });
+            }
+        }
+        self.avatar.springs = springs.items;
+    }
+
+    /// `node` and every node under it as joints, each before its children:
+    /// each swinging to its first child, or past its end for one with none.
+    fn chainZero(self: *Reading, node: u32, settings: SpringJoint, swung: []bool, out: *std.ArrayList(SpringJoint), name: []const u8) Allocator.Error!void {
+        var stack: std.ArrayList(u32) = .empty;
+        defer stack.deinit(self.gpa);
+        try stack.append(self.gpa, node);
+        while (stack.pop()) |at| {
+            if (swung[at]) {
+                try self.note("the node {d} swings in the bone group {s} and in one before it: the first keeps it", .{ at, name });
+                continue;
+            }
+            swung[at] = true;
+            const children = self.model.nodes[at].children;
+            var joint = settings;
+            joint.node = at;
+            joint.tail = if (children.len > 0 and children[0] < self.model.nodes.len) children[0] else null;
+            try out.append(self.a, joint);
+            // The first child next, the others after it.
+            var i = children.len;
+            while (i > 0) {
+                i -= 1;
+                if (children[i] < self.model.nodes.len) try stack.append(self.gpa, children[i]);
+            }
+        }
+    }
+
     /// Each bone VRM asks for there, and each under the one it hangs from.
     fn checkBones(self: *Reading) Allocator.Error!void {
         const humanoid = self.avatar.humanoid;
@@ -1074,6 +1343,23 @@ pub fn findExpression(expressions: []const Expression, name: []const u8) ?usize 
 fn overrideOf(given: json.Value) Override {
     const text = given.asString() orelse return .none;
     return std.meta.stringToEnum(Override, text) orelse .none;
+}
+
+/// Up to three numbers of an array, the rest `default`'s.
+fn three(given: json.Value, default: [3]f32) [3]f32 {
+    const held = four(given, .{ default[0], default[1], default[2], 0 });
+    return .{ held[0], held[1], held[2] };
+}
+
+/// A 0.x vector - `{ "x", "y", "z" }`, in Unity's space - in the model's:
+/// its z turned round, as the model's front is Unity's back.
+fn xyzZero(given: json.Value, default: [3]f32) [3]f32 {
+    if (given == .null) return default;
+    return .{
+        given.get("x").asFloat(f32) orelse default[0],
+        given.get("y").asFloat(f32) orelse default[1],
+        -(given.get("z").asFloat(f32) orelse -default[2]),
+    };
 }
 
 /// Up to four numbers of an array, the rest `default`'s.
@@ -1626,6 +1912,121 @@ test "a VRM 0.x's first person is read as 1.0's look and meshes, its offset turn
     try testing.expect(!hasNote(avatar, "first person's bone"));
 }
 
+test "a VRM 1.0's springs are read: each joint swinging to the next, its colliders and their groups, and what does not hold said" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, " ++ person_nodes ++
+        \\, "extensions": { "VRMC_vrm": { "specVersion": "1.0", "humanoid": { "humanBones": {
+    ++ person_bones ++
+        \\ } } },
+        \\  "VRMC_springBone": { "specVersion": "1.0",
+        \\    "colliders": [
+        \\      { "node": 4, "shape": { "sphere": { "offset": [0, 0.1, 0], "radius": 0.2 } } },
+        \\      { "node": 2, "shape": { "capsule": { "offset": [0, 0, 0], "radius": 0.1, "tail": [0, 0.3, 0] } } },
+        \\      { "node": 99, "shape": { "sphere": { "radius": 1 } } },
+        \\      { "node": 1, "shape": {} } ],
+        \\    "colliderGroups": [{ "name": "Head", "colliders": [0] }, { "name": "Body", "colliders": [1, 2, 7] }],
+        \\    "springs": [
+        \\      { "name": "Arm", "center": 0, "colliderGroups": [0, 1, 5], "joints": [
+        \\        { "node": 5, "hitRadius": 0.02, "stiffness": 0.5, "gravityPower": 1, "gravityDir": [1, 0, 0], "dragForce": 0.2 },
+        \\        { "node": 6 }, { "node": 7 } ] },
+        \\      { "name": "Hand", "joints": [{ "node": 7 }, { "node": 17 }, { "node": 18 }] },
+        \\      { "name": "Again", "joints": [{ "node": 6 }, { "node": 7 }] },
+        \\      { "name": "One", "joints": [{ "node": 10 }] } ] } } }
+    )).?;
+    defer avatar.deinit();
+
+    try testing.expectEqual(@as(usize, 2), avatar.colliders.len);
+    try testing.expectEqual(@as(u32, 4), avatar.colliders[0].node);
+    try testing.expectEqual(@as(f32, 0.2), avatar.colliders[0].shape.sphere.radius);
+    try testing.expectEqual([3]f32{ 0, 0.1, 0 }, avatar.colliders[0].shape.sphere.offset);
+    try testing.expectEqual([3]f32{ 0, 0.3, 0 }, avatar.colliders[1].shape.capsule.tail);
+    try testing.expectEqual(@as(usize, 2), avatar.collider_groups.len);
+    try testing.expectEqualSlices(u32, &.{1}, avatar.collider_groups[1].colliders);
+    try testing.expectEqualStrings("Body", avatar.collider_groups[1].name);
+
+    try testing.expectEqual(@as(usize, 4), avatar.springs.len);
+    const arm = avatar.springs[0];
+    try testing.expectEqualStrings("Arm", arm.name);
+    try testing.expectEqual(@as(?u32, 0), arm.center);
+    try testing.expectEqualSlices(u32, &.{ 0, 1 }, arm.collider_groups);
+    // Its last joint is its last tail.
+    try testing.expectEqual(@as(usize, 2), arm.joints.len);
+    try testing.expectEqual(SpringJoint{ .node = 5, .tail = 6, .hit_radius = 0.02, .stiffness = 0.5, .gravity_power = 1, .gravity_dir = .{ 1, 0, 0 }, .drag_force = 0.2 }, arm.joints[0]);
+    // One that says nothing, as the spec has it.
+    try testing.expectEqual(SpringJoint{ .node = 6, .tail = 7 }, arm.joints[1]);
+    try testing.expectEqual(@as(?u32, null), avatar.springs[1].center);
+    try testing.expectEqual(@as(usize, 2), avatar.springs[1].joints.len);
+    try testing.expectEqual(@as(?u32, 17), avatar.springs[1].joints[0].tail);
+    // A node swung twice is the first spring's.
+    try testing.expectEqual(@as(usize, 0), avatar.springs[2].joints.len);
+    try testing.expectEqual(@as(usize, 0), avatar.springs[3].joints.len);
+
+    try testing.expect(hasNote(avatar, "the collider 2 is the node 99"));
+    try testing.expect(hasNote(avatar, "the collider 3 is neither a sphere nor a capsule"));
+    try testing.expect(hasNote(avatar, "the collider group Body names the collider 2, which is none"));
+    try testing.expect(hasNote(avatar, "the collider group Body names the collider 7, which is none"));
+    try testing.expect(hasNote(avatar, "the spring Arm names the collider group 5"));
+    try testing.expect(hasNote(avatar, "the node 6 swings in the spring Again"));
+    try testing.expect(hasNote(avatar, "the spring Again has no joint to swing"));
+    try testing.expect(hasNote(avatar, "the spring One has no joint to swing"));
+    // And the three of a meta it does not give.
+    try testing.expectEqual(@as(usize, 11), avatar.notes.items.len);
+}
+
+test "a VRM 0.x's bone groups are springs: each bone it names and every one under it, swinging to its first child or past its end" {
+    var avatar = (try avatarOf("{ \"asset\": { \"version\": \"2.0\" }, " ++ person_nodes ++
+        \\, "extensions": { "VRM": { "specVersion": "0.0",
+        \\  "humanoid": { "humanBones": [{ "bone": "hips", "node": 0 }] },
+        \\  "secondaryAnimation": {
+        \\    "boneGroups": [
+        \\      { "comment": "Arms", "stiffiness": 0.7, "gravityPower": 0.5, "gravityDir": { "x": 0, "y": -1, "z": 1 }, "dragForce": 0.3,
+        \\        "center": 0, "hitRadius": 0.05, "bones": [5], "colliderGroups": [0] },
+        \\      { "comment": "Again", "center": -1, "bones": [6, 8] },
+        \\      { "comment": "Body", "bones": [2] } ],
+        \\    "colliderGroups": [{ "node": 4, "colliders": [
+        \\      { "offset": { "x": 0.1, "y": 0.2, "z": 0.3 }, "radius": 0.15 }, { "offset": { "x": 0, "y": 0, "z": 0 }, "radius": 0.05 } ] }] } } } }
+    )).?;
+    defer avatar.deinit();
+
+    // Two balls on the head, their offsets out of Unity's space.
+    try testing.expectEqual(@as(usize, 2), avatar.colliders.len);
+    try testing.expectEqual([3]f32{ 0.1, 0.2, -0.3 }, avatar.colliders[0].shape.sphere.offset);
+    try testing.expectEqual(@as(f32, 0.15), avatar.colliders[0].shape.sphere.radius);
+    try testing.expectEqualSlices(u32, &.{ 0, 1 }, avatar.collider_groups[0].colliders);
+
+    // The arm and every bone under it, each to its first child, the last
+    // thumb bone past its end.
+    const arms = avatar.springs[0];
+    try testing.expectEqualStrings("Arms", arms.name);
+    try testing.expectEqual(@as(?u32, 0), arms.center);
+    try testing.expectEqualSlices(u32, &.{0}, arms.collider_groups);
+    try testing.expectEqual(@as(usize, 6), arms.joints.len);
+    const nodes = [_]u32{ 5, 6, 7, 17, 18, 19 };
+    const tails = [_]?u32{ 6, 7, 17, 18, 19, null };
+    for (arms.joints, nodes, tails) |joint, node, tail| {
+        try testing.expectEqual(node, joint.node);
+        try testing.expectEqual(tail, joint.tail);
+    }
+    try testing.expectEqual(SpringJoint{ .node = 5, .tail = 6, .hit_radius = 0.05, .stiffness = 0.7, .gravity_power = 0.5, .gravity_dir = .{ 0, -1, -1 }, .drag_force = 0.3 }, arms.joints[0]);
+
+    // A bone swung already is passed over; one that says nothing has 0.x's
+    // defaults.
+    try testing.expectEqual(@as(usize, 0), avatar.springs[1].joints.len);
+    const right = avatar.springs[2];
+    try testing.expectEqual(@as(?u32, null), right.center);
+    try testing.expectEqual(SpringJoint{ .node = 8, .tail = 9, .hit_radius = 0.02, .drag_force = 0.4 }, right.joints[0]);
+    try testing.expectEqual(@as(usize, 3), right.joints.len);
+    // Under the chest, each child after the one before it: what swings
+    // already is left to the group that swings it.
+    const body = avatar.springs[3];
+    try testing.expectEqual(@as(usize, 3), body.joints.len);
+    try testing.expectEqual(@as(?u32, 3), body.joints[0].tail);
+    try testing.expectEqual(@as(u32, 4), body.joints[2].node);
+    try testing.expectEqual(@as(?u32, null), body.joints[2].tail);
+    try testing.expect(hasNote(avatar, "the node 6 swings in the bone group Again"));
+    try testing.expect(hasNote(avatar, "the node 5 swings in the bone group Body"));
+    try testing.expect(hasNote(avatar, "the node 8 swings in the bone group Body"));
+}
+
 test "a VRM file named by FLUXION_TEST_VRM is an avatar with every bone VRM asks for, and nothing to say of it" {
     // A real avatar is not the engine's to ship: the person running the
     // tests names one of their own, which VRM's validator passes, or the
@@ -1645,4 +2046,8 @@ test "a VRM file named by FLUXION_TEST_VRM is an avatar with every bone VRM asks
         if (bone.required(avatar.version)) try testing.expect(avatar.humanoid.node(bone) != null);
     }
     try testing.expect(avatar.meta.name.len > 0);
+    // What hangs from it swings, and its body keeps that out.
+    try testing.expect(avatar.springs.len > 0);
+    for (avatar.springs) |spring| try testing.expect(spring.joints.len > 0);
+    try testing.expect(avatar.colliders.len > 0);
 }

@@ -329,6 +329,10 @@ pub const expressions = @import("animation/expressions.zig");
 pub const Avatar3D = components.Avatar3D;
 pub const LookAt3D = components.LookAt3D;
 pub const avatars = @import("animation/avatars.zig");
+/// That an avatar's hair, skirt and tail swing as it moves: see
+/// `animation/springs.zig`.
+pub const SpringBones3D = components.SpringBones3D;
+pub const springs = @import("animation/springs.zig");
 pub const skeleton = render.skeleton;
 pub const SkeletonHandle = render.skeleton.SkeletonHandle;
 /// What a 3D camera sees: what `App.drawWorld3D` draws the world through.
@@ -736,6 +740,7 @@ test {
     _ = @import("render/morph.zig");
     _ = @import("animation/expressions.zig");
     _ = @import("animation/avatars.zig");
+    _ = @import("animation/springs.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");
     _ = @import("scene/hierarchy_test.zig");

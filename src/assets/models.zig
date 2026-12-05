@@ -89,6 +89,7 @@ const skeleton_table = @import("../render/skeleton.zig");
 const animation = @import("../animation/animation.zig");
 const expressions = @import("../animation/expressions.zig");
 const avatars = @import("../animation/avatars.zig");
+const springs = @import("../animation/springs.zig");
 const Value = @import("../reflect/property.zig").Value;
 
 const log = std.log.scoped(.fluxion_engine);
@@ -582,6 +583,9 @@ pub const Prepared = struct {
     /// Whether it is an avatar, its person kept as the app's: its scene's
     /// root has an `Avatar3D` and a `LookAt3D`.
     avatar: bool = false,
+    /// Whether that avatar has spring bones: its scene's root has a
+    /// `SpringBones3D` too.
+    springs: bool = false,
     /// For an avatar whose import sets the layers it is seen on from its own
     /// eyes and from elsewhere: who sees each node's mesh - empty for any
     /// other model - and, for each mesh, whether a copy of it without what
@@ -1159,6 +1163,7 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
     // - for the `Avatar3D` on its root.
     if (try rigOf(gpa, model, parents, source)) |made| {
         var rig = made;
+        prepared.springs = rig.springs.len > 0;
         app.avatar_rigs.put(gpa, source, rig) catch |err| {
             rig.deinit();
             return err;
@@ -1262,6 +1267,7 @@ fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source
     }
     rig.look_at = avatar.look_at;
     rig.meta = try avatar.meta.dupe(a);
+    try springsOf(gpa, a, model, parents, &avatar, &rig);
     if (avatar.front()[2] < 0) rig.facing = .fromAxisAngle(.unit_y, std.math.pi);
     if (avatar.humanoid.node(.head)) |head| rig.head_rest = turns[head];
     const eyes = [_]struct { vrm.HumanBone, *?avatars.Eye }{ .{ .left_eye, &rig.left_eye }, .{ .right_eye, &rig.right_eye } };
@@ -1274,6 +1280,86 @@ fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source
         };
     }
     return rig;
+}
+
+/// What swings on an avatar, by the entities of its scene, into `rig`: its
+/// colliders, and its springs - each before those it carries, by how deep
+/// its first joint is - each joint's tail in the joint's own space at rest.
+fn springsOf(gpa: Allocator, a: Allocator, model: *const gltf.Model, parents: []const ?u32, avatar: *const vrm.Avatar, rig: *avatars.Rig) !void {
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    const colliders = try a.alloc(springs.Collider, avatar.colliders.len);
+    for (colliders, avatar.colliders) |*out, given| {
+        const place = try placeOf(gpa, a, model, parents, given.node, &path);
+        out.* = switch (given.shape) {
+            .sphere => |ball| .{ .place = place, .offset = .fromArray(ball.offset), .radius = ball.radius },
+            .capsule => |capsule| .{ .place = place, .offset = .fromArray(capsule.offset), .radius = capsule.radius, .tail = .fromArray(capsule.tail) },
+        };
+    }
+    rig.colliders = colliders;
+
+    const depths = try gpa.alloc(usize, avatar.springs.len);
+    defer gpa.free(depths);
+    const order = try gpa.alloc(u32, avatar.springs.len);
+    defer gpa.free(order);
+    for (avatar.springs, depths, order, 0..) |spring, *depth, *at, index| {
+        depth.* = if (spring.joints.len > 0) depthOf(parents, spring.joints[0].node) else 0;
+        at.* = @intCast(index);
+    }
+    std.sort.insertion(u32, order, depths, struct {
+        fn less(by: []const usize, x: u32, y: u32) bool {
+            return by[x] < by[y];
+        }
+    }.less);
+
+    var out: std.ArrayList(springs.Spring) = .empty;
+    for (order) |at| {
+        const given = avatar.springs[at];
+        if (given.joints.len == 0) continue;
+        const joints = try a.alloc(springs.Joint, given.joints.len);
+        for (joints, given.joints) |*joint, held| joint.* = .{
+            .place = try placeOf(gpa, a, model, parents, held.node, &path),
+            .tail = tailOf(model, parents, held),
+            .rest = model.nodes[held.node].transform.rotation,
+            .hit_radius = held.hit_radius,
+            .stiffness = held.stiffness,
+            .gravity_power = held.gravity_power,
+            .gravity_dir = .fromArray(held.gravity_dir),
+            .drag = held.drag_force,
+        };
+        var names: std.ArrayList(u32) = .empty;
+        for (given.collider_groups) |group| try names.appendSlice(a, avatar.collider_groups[group].colliders);
+        try out.append(a, .{
+            .name = try a.dupe(u8, given.name),
+            .joints = joints,
+            .colliders = names.items,
+            .center = if (given.center) |center| try placeOf(gpa, a, model, parents, center, &path) else null,
+        });
+    }
+    rig.springs = out.items;
+}
+
+/// How many nodes `node` hangs under.
+fn depthOf(parents: []const ?u32, node: u32) usize {
+    var depth: usize = 0;
+    var up = parents[node];
+    // No deeper than the nodes are many, should a broken file go round.
+    while (up) |above| : (up = parents[above]) {
+        depth += 1;
+        if (depth > parents.len) break;
+    }
+    return depth;
+}
+
+/// Where `joint`'s tail is in its own space at rest: its tail node, or -
+/// for a 0.x bone with nothing under it - a little past its end, on from
+/// its parent the way it hangs.
+fn tailOf(model: *const gltf.Model, parents: []const ?u32, joint: vrm.SpringJoint) math.Vec3 {
+    const own = math.Transform.fromMat4(placeFrom(model, parents, null, joint.node));
+    if (joint.tail) |tail| return own.applyInverse(math.Transform.fromMat4(placeFrom(model, parents, null, tail)).translation);
+    const from = if (parents[joint.node]) |parent| math.Transform.fromMat4(placeFrom(model, parents, null, parent)).translation else math.Vec3.zero;
+    const way = own.translation.sub(from).tryNorm() orelse math.Vec3.unit_y;
+    return own.applyInverse(own.translation.add(way.scale(vrm.end_tail_length)));
 }
 
 /// How each node is turned at rest in its model's space: its parents' turns
@@ -1885,7 +1971,8 @@ const ModelScene = struct {
             try w.field("avatar", self.source);
             try w.endObject();
         }
-        // An avatar's person, by its model's path, and where it looks.
+        // An avatar's person, by its model's path, where it looks, and that
+        // what hangs from it swings.
         if (self.prepared.avatar) {
             try w.key("Avatar3D");
             try w.beginObject();
@@ -1894,6 +1981,11 @@ const ModelScene = struct {
             try w.key("LookAt3D");
             try w.beginObject();
             try w.endObject();
+            if (self.prepared.springs) {
+                try w.key("SpringBones3D");
+                try w.beginObject();
+                try w.endObject();
+            }
         }
         try w.endObject();
         // Each node once, under the node that has it - the first that does,

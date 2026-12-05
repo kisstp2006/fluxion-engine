@@ -118,6 +118,7 @@ const tweening = @import("animation/tween.zig");
 const animation = @import("animation/animation.zig");
 const expressions = @import("animation/expressions.zig");
 const avatars = @import("animation/avatars.zig");
+const springs = @import("animation/springs.zig");
 const sprite_animation = @import("animation/sprite_frames.zig");
 
 // render
@@ -485,6 +486,9 @@ expression_sets: expressions.Sets = .{},
 /// Each avatar's person - its bones and how it looks - by its model's
 /// path: see `animation/avatars.zig`.
 avatar_rigs: avatars.Rigs = .{},
+/// Each avatar's springs as they swing, by its root: see
+/// `animation/springs.zig`.
+spring_states: springs.States = .{},
 /// What draws the 3D world: see `render/renderer3d.zig`.
 renderer3d: rendering3d.Renderer3D,
 /// What is gathered over frames for smooth soft edges: each view's last
@@ -675,6 +679,7 @@ const entity_tables = .{
     .areas,            .picking,       .audio,              .control_tree,
     .poses,            .bodies3d,      .areas3d,            .slide_collisions3d,
     .picking3d,        .navigation,    .particles3d,        .csg,
+    .spring_states,
 };
 
 /// The engine's own components: what every scene can hold from the start.
@@ -714,6 +719,7 @@ pub const engine_components = .{
     expressions.Expressions3D,
     avatars.Avatar3D,
     avatars.LookAt3D,
+    springs.SpringBones3D,
     components.RigidBody2D,
     components.CharacterBody2D,
     components.Collider2D,
@@ -1165,6 +1171,7 @@ pub fn destroy(self: *App) void {
     self.skeletons.deinit(gpa);
     self.expression_sets.deinit(gpa);
     self.avatar_rigs.deinit(gpa);
+    self.spring_states.deinit(gpa);
     self.screen_texture.deinit();
     self.shaders.deinit(gpa, &self.device);
     self.views.deinit(gpa);
@@ -6130,6 +6137,13 @@ pub fn avatarPermission(self: *App, entity: ecs.Entity, name: []const u8) []cons
     return meta.permission(name) orelse "";
 }
 
+/// The spring bones of the avatar whose root is `entity` put back at rest
+/// the next time they swing, their tails where they hang: after putting it
+/// somewhere else, where they should not swing as if it had moved there.
+pub fn resetSpringBones(self: *App, entity: ecs.Entity) void {
+    self.spring_states.reset(entity);
+}
+
 /// Write a lightmap to a `.lightmap` file at `path`.
 pub fn saveLightmap(self: *App, handle: lightmap_table.LightmapHandle, path: []const u8) !void {
     const io = self.io orelse return error.NoIo;
@@ -7543,6 +7557,7 @@ pub const reflect_methods = .{
     .avatarMeta = .{attr.Params{ .names = &.{"entity"} }},
     .avatarPermission = .{attr.Params{ .names = &.{ "entity", "name" } }},
     .avatarAuthors = .{attr.Params{ .names = &.{"entity"} }},
+    .resetSpringBones = .{attr.Params{ .names = &.{"entity"} }},
     // Drawing
     .drawLine = .{ attr.Params{ .names = &.{ "entity", "from", "to", "color", "width" } }, attr.defaults(.{@as(f32, 1)}) },
     .drawRect = .{ attr.Params{ .names = &.{ "entity", "position", "size", "color", "filled", "width" } }, attr.defaults(.{ true, @as(f32, 1) }) },

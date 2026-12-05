@@ -31,6 +31,9 @@
 //! **What it says of itself.** The rig keeps its VRM's meta - its name,
 //! its authors, its licence and what that allows - which `App.avatarMeta`
 //! gives a game to show or to keep to.
+//!
+//! **What swings on it.** The rig keeps its spring bones too, which a
+//! `SpringBones3D` beside its `Avatar3D` swings: see `springs.zig`.
 
 const std = @import("std");
 const testing = std.testing;
@@ -46,6 +49,7 @@ const attr = @import("../reflect/attr.zig");
 const fixed_text = @import("../reflect/fixed_text.zig");
 const vrm = @import("../assets/vrm.zig");
 const expressions = @import("expressions.zig");
+const springs = @import("springs.zig");
 const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 
 pub const HumanBone = vrm.HumanBone;
@@ -163,6 +167,10 @@ pub const Rig = struct {
     right_eye: ?Eye = null,
     /// What its VRM says of it, its words in `arena`.
     meta: vrm.Meta = .{},
+    /// What swings on it, each spring before those it carries, and what
+    /// keeps them out: see `springs.zig`.
+    springs: []const springs.Spring = &.{},
+    colliders: []const springs.Collider = &.{},
 
     pub fn init(gpa: Allocator) Rig {
         return .{ .arena = .init(gpa) };

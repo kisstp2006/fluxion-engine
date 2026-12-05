@@ -1581,6 +1581,189 @@ test "an avatar whose import sets its person's layers is seen whole from elsewhe
     _ = try app.step();
 }
 
+/// A head with a lock of hair that swings - the hair a bone, its end a node
+/// that is none - and a ball on the head a little to the right of where
+/// the hair ends, which the hair is kept out of where `kept_out`.
+fn hairGltf(gpa: std.mem.Allocator, kept_out: bool) ![]u8 {
+    return std.fmt.allocPrint(gpa,
+        \\{{
+        \\  "asset": {{ "version": "2.0" }},
+        \\  "scene": 0,
+        \\  "scenes": [{{ "nodes": [0] }}],
+        \\  "nodes": [
+        \\    {{ "name": "Person", "children": [1] }},
+        \\    {{ "name": "Hips", "translation": [0, 1, 0], "children": [2] }},
+        \\    {{ "name": "Head", "translation": [0, 0.5, 0], "children": [3] }},
+        \\    {{ "name": "Hair", "translation": [0, 0, -0.1], "children": [4] }},
+        \\    {{ "name": "HairEnd", "translation": [0, -0.3, 0] }}
+        \\  ],
+        \\  "skins": [{{ "name": "Bones", "joints": [1, 2, 3] }}],
+        \\  "extensions": {{
+        \\    "VRMC_vrm": {{ "specVersion": "1.0",
+        \\      "meta": {{ "name": "Hair", "authors": ["Ada"], "licenseUrl": "https://vrm.dev/licenses/1.0/" }},
+        \\      "humanoid": {{ "humanBones": {{ "hips": {{ "node": 1 }}, "head": {{ "node": 2 }} }} }} }},
+        \\    "VRMC_springBone": {{ "specVersion": "1.0",
+        \\      "colliders": [{{ "node": 2, "shape": {{ "sphere": {{ "offset": [0.02, -0.3, -0.1], "radius": 0.05 }} }} }}],
+        \\      "colliderGroups": [{{ "name": "Head", "colliders": [0] }}],
+        \\      "springs": [{{ "name": "Hair", "colliderGroups": [{s}], "joints": [
+        \\        {{ "node": 3, "hitRadius": 0.02, "stiffness": 1, "dragForce": 0.4 }}, {{ "node": 4 }} ] }}] }} }}
+        \\}}
+    , .{if (kept_out) "0" else ""});
+}
+
+/// An app whose frames are each a sixtieth of a second, whatever the clock.
+fn steadyAppIn(folder: *Folder) !*App {
+    return App.create(testing.allocator, .{ .headless = true, .io = testing.io, .root = folder.root(), .width = 64, .height = 64, .frame_time = 1.0 / 60.0 });
+}
+
+/// Which way the hair hangs now, from its bone toward its end: down at
+/// rest.
+fn hairWay(app: *App, person: ecs.Entity, hair: u32) math.Vec3 {
+    return app.boneGlobalPose(person, hair).?.rotation.rotate(.init(0, -1, 0));
+}
+
+test "an avatar's spring bones swing as it moves, settle back where they hang, and are put back at rest when asked or put somewhere else" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try hairGltf(testing.allocator, false);
+    defer testing.allocator.free(text);
+    try folder.put("models/hair.gltf", text);
+    const app = try steadyAppIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/hair.gltf"), .none);
+    const bones = app.world.get(root, components.SpringBones3D).?;
+    const rig = avatars.rigOf(app, root).?;
+    // The hair swings, its end only where it points.
+    try testing.expectEqual(@as(usize, 1), rig.springs.len);
+    try testing.expectEqual(@as(usize, 1), rig.springs[0].joints.len);
+    try expectNear(.init(0, -0.3, 0), rig.springs[0].joints[0].tail);
+    try testing.expectEqual(@as(usize, 1), rig.colliders.len);
+    try testing.expectEqual(@as(usize, 0), rig.springs[0].colliders.len);
+
+    const person = app.find("Person").?;
+    const hair: u32 = @intCast(app.findBone(person, "Hair"));
+    for (0..3) |_| _ = try app.step();
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+
+    // Moved to its right, its hair is left behind - and settles back.
+    app.world.get(root, Transform3D).?.position = .init(0.3, 0, 0);
+    _ = try app.step();
+    _ = try app.step();
+    try testing.expect(hairWay(app, person, hair).x < -0.05);
+    for (0..240) |_| _ = try app.step();
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+
+    // A wind to its right blows it so.
+    bones.wind = .init(5, 0, 0);
+    for (0..60) |_| _ = try app.step();
+    try testing.expect(hairWay(app, person, hair).x > 0.1);
+
+    // Put somewhere else, further than its reset distance: it hangs at
+    // rest there at once.
+    bones.wind = .zero;
+    app.world.get(root, Transform3D).?.position = .init(10, 0, 0);
+    _ = try app.step();
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+
+    // Blown again, and put back at rest when asked.
+    bones.wind = .init(5, 0, 0);
+    for (0..30) |_| _ = try app.step();
+    try testing.expect(hairWay(app, person, hair).x > 0.1);
+    bones.wind = .zero;
+    app.resetSpringBones(root);
+    _ = try app.step();
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+
+    // Its time held, it stays where it was blown.
+    bones.wind = .init(5, 0, 0);
+    for (0..30) |_| _ = try app.step();
+    const blown = hairWay(app, person, hair);
+    bones.time_scale = 0;
+    bones.wind = .zero;
+    for (0..30) |_| _ = try app.step();
+    try expectNear(blown, hairWay(app, person, hair));
+    // Moved while it stands still, it is carried as it is - however far.
+    app.world.get(root, Transform3D).?.position = .init(12, 0, 0);
+    _ = try app.step();
+    try expectNear(blown, hairWay(app, person, hair));
+    bones.time_scale = 1;
+    // Its time going on, it swings back from there.
+    _ = try app.step();
+    try testing.expect(hairWay(app, person, hair).x > 0.1);
+    for (0..240) |_| _ = try app.step();
+
+    // Switched off, it is left as a script turns it.
+    try app.setComponentEnabled(root, "SpringBones3D", false);
+    const own: math.Quat = .fromAxisAngle(.unit_z, 0.5);
+    app.setBoneRotation(person, hair, own);
+    _ = try app.step();
+    try testing.expect(app.bonePose(person, hair).?.rotation.sameRotation(own));
+    try testing.expect(app.spring_states.of_entity.get(root) == null);
+    // Switched on again, it swings from rest.
+    try app.setComponentEnabled(root, "SpringBones3D", true);
+    _ = try app.step();
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+
+    // Drawn: each joint to its tail, and the colliders.
+    app.debug_views.springs = true;
+    _ = try app.step();
+}
+
+test "a script puts an avatar's spring bones back at rest" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try hairGltf(testing.allocator, false);
+    defer testing.allocator.free(text);
+    try folder.put("models/hair.gltf", text);
+    const app = try steadyAppIn(&folder);
+    defer app.destroy();
+    try app.useScripts(.{});
+
+    const root = try app.instantiate(try app.loadScene("res://models/hair.gltf"), .none);
+    const person = app.find("Person").?;
+    const hair: u32 = @intCast(app.findBone(person, "Hair"));
+    const bones = app.world.get(root, components.SpringBones3D).?;
+    bones.wind = .init(5, 0, 0);
+    for (0..30) |_| _ = try app.step();
+    try testing.expect(hairWay(app, person, hair).x > 0.1);
+    bones.wind = .zero;
+    const file = try app.addScript("hair.flux",
+        \\struct Hair {
+        \\    fn ready(self) {
+        \\        self.entity.resetSpringBones();
+        \\    }
+        \\}
+    );
+    try app.world.add(root, script.Script.of(file));
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 0), app.scripts.?.failures);
+    try expectNear(.init(0, -1, 0), hairWay(app, person, hair));
+}
+
+test "a spring bone's tail is kept out of the colliders its spring names, grown by its own size" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try hairGltf(testing.allocator, true);
+    defer testing.allocator.free(text);
+    try folder.put("models/hair.gltf", text);
+    const app = try steadyAppIn(&folder);
+    defer app.destroy();
+
+    const root = try app.instantiate(try app.loadScene("res://models/hair.gltf"), .none);
+    try testing.expectEqualSlices(u32, &.{0}, avatars.rigOf(app, root).?.springs[0].colliders);
+    const person = app.find("Person").?;
+    const hair: u32 = @intCast(app.findBone(person, "Hair"));
+    for (0..30) |_| _ = try app.step();
+    // The ball a little to the right of its end pushes it to its left.
+    const way = hairWay(app, person, hair);
+    try testing.expect(way.x < -0.1);
+    try testing.expect(way.y < -0.9);
+}
+
 test "an avatar FLUXION_TEST_VRM names has its bones where its scene has them, looks with its eyes, and is seen without its head from them" {
     // A real avatar is not the engine's to ship: the person running the
     // tests names one of their own, or the test is passed over.
@@ -1655,6 +1838,44 @@ test "an avatar FLUXION_TEST_VRM names has its bones where its scene has them, l
         }
     };
     try testing.expect(copies > 0);
+
+    // What hangs from it swings: each of its joints found, and most of them
+    // turned once its hips move under its springs' center - not as all of
+    // it moves, which its center moves with.
+    try testing.expect(app.world.get(root, components.SpringBones3D) != null);
+    app.time.source = .{ .fixed = 1.0 / 60.0 };
+    for (0..120) |_| _ = try app.step();
+    const state = app.spring_states.of_entity.getPtr(root).?;
+    for (state.joints) |found| try testing.expect(!found.entity.isNone());
+    const turns = try testing.allocator.alloc(math.Quat, state.joints.len);
+    defer testing.allocator.free(turns);
+    for (state.joints, turns) |found, *turn| turn.* = jointTurn(app, found.entity, found.bone);
+    app.world.get(root, Transform3D).?.position = .init(0.5, 0, 0);
+    for (0..3) |_| _ = try app.step();
+    var still: usize = 0;
+    for (state.joints, turns) |found, turn| {
+        if (jointTurn(app, found.entity, found.bone).mul(turn.conj()).angle() < std.math.pi / 180.0) still += 1;
+    }
+    std.debug.print("{d} of its joints still as all of it moves\n", .{still});
+    try testing.expect(still * 2 > state.joints.len);
+    for (state.joints, turns) |found, *turn| turn.* = jointTurn(app, found.entity, found.bone);
+    const hips = app.humanBone(root, .hips).?;
+    app.setBonePosition(hips.entity, hips.bone.?, app.bonePosition(hips.entity, hips.bone.?).add(.init(0.3, 0, 0)));
+    for (0..3) |_| _ = try app.step();
+    var swung: usize = 0;
+    for (state.joints, turns) |found, turn| {
+        if (jointTurn(app, found.entity, found.bone).mul(turn.conj()).angle() > std.math.pi / 180.0) swung += 1;
+    }
+    const rig = avatars.rigOf(app, root).?;
+    std.debug.print("{d} springs, {d} joints, {d} colliders: {d} joints swung\n", .{ rig.springs.len, state.joints.len, rig.colliders.len, swung });
+    try testing.expect(swung * 2 > state.joints.len);
+}
+
+/// How a spring's joint is turned from its parent now: a bone of `entity`'s,
+/// or `entity` itself.
+fn jointTurn(app: *App, entity: ecs.Entity, bone: ?u16) math.Quat {
+    if (bone) |held| return app.bonePose(entity, held).?.rotation;
+    return app.world.get(entity, Transform3D).?.rotation.quat();
 }
 
 test "a bone hung from its parent through a node that is not a bone moves as that node does" {

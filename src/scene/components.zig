@@ -67,6 +67,7 @@ pub const MorphWeights3D = @import("../render/morph.zig").MorphWeights3D;
 pub const Expressions3D = @import("../animation/expressions.zig").Expressions3D;
 pub const Avatar3D = @import("../animation/avatars.zig").Avatar3D;
 pub const LookAt3D = @import("../animation/avatars.zig").LookAt3D;
+pub const SpringBones3D = @import("../animation/springs.zig").SpringBones3D;
 pub const ViewTexture = @import("../render/render_components.zig").ViewTexture;
 pub const RigidBody2D = @import("../physics/physics_components.zig").RigidBody2D;
 pub const CharacterBody2D = @import("../physics/physics_components.zig").CharacterBody2D;

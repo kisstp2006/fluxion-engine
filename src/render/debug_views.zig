@@ -31,6 +31,7 @@ const debugdraw = @import("fluxion_debugdraw");
 const App = @import("../App.zig");
 const components = @import("../scene/components.zig");
 const hierarchy = @import("../scene/hierarchy.zig");
+const spring_bones = @import("../animation/springs.zig");
 
 const Vec2 = math.Vec2;
 const Color = debugdraw.Color;
@@ -55,6 +56,9 @@ sprites: bool = false,
 cameras: bool = false,
 /// Each navigation region's mesh, and each agent's way.
 navigation: bool = false,
+/// Each swinging avatar's spring bones - a line from each joint to its
+/// tail, and its tail's size - and the colliders that keep them out.
+springs: bool = false,
 /// The frame's rate and length and what is in the world, in pixels at the
 /// top left.
 stats: bool = false,
@@ -84,6 +88,7 @@ pub fn draw(self: DebugViews, app: *App) !void {
     }
     if (self.bodies) drawBodies(app);
     if (self.navigation) app.navigation.draw(app, app.debug_3d);
+    if (self.springs) spring_bones.draw(app, app.debug_3d);
     if (self.transforms) try drawTransforms(app);
     if (self.sprites) try drawSprites(app);
     if (self.cameras) try drawCameras(app);
