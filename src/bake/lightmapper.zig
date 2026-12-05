@@ -114,6 +114,92 @@ pub fn coneFade(light: Light, cosine: f32) f32 {
     return std.math.pow(f32, t, light.cone_attenuation);
 }
 
+/// How much of a whole sky of a rectangle a surface facing `n` sees, `to` its
+/// middle from the surface and half of it `across` and `along`: as the
+/// shader's `rectLamp` works out what a surface scatters of it. Near it, its
+/// edges summed, cut at the surface's horizon; far off, what a disc of its
+/// area gives; between, the two mixed, so no ring shows where one ends.
+fn rectScattered(to: Vec3, across: Vec3, along: Vec3, n: Vec3) f32 {
+    const far = dot(to, to) / (dot(across, across) + dot(along, along));
+    var seen: f32 = 0;
+    if (far > 16) seen = @max(dot(n, rectFlow(to, across, along)), 0);
+    if (far < 36) {
+        const b = basisOf(n);
+        const corners = [4]Vec3{ to - across - along, to + across - along, to + across + along, to - across + along };
+        const t = std.math.clamp((far - 16) / 20, 0, 1);
+        const by = t * t * (3 - 2 * t);
+        seen = rectSeen(corners, b[0], b[1], n) * (1 - by) + seen * by;
+    }
+    return seen;
+}
+
+/// What an edge of a polygon, from `a` to `b` round the sphere, adds to what
+/// the polygon gives a surface: the shader's `edgeFlow`, Hill and Heitz's fit.
+fn edgeFlow(a: Vec3, b: Vec3) Vec3 {
+    const x = dot(a, b);
+    const y = @abs(x);
+    const top = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    const under = 3.4175940 + (4.1616724 + y) * y;
+    const v = top / under;
+    const part = if (x > 0) v else 0.5 / @sqrt(@max(1 - x * x, 0.0000001)) - v;
+    return cross(a, b) * splat(part);
+}
+
+/// The shader's `rectFlow`: a way pointing at the light a rectangle gives,
+/// whose length is the share of a whole sky of it a surface facing that way
+/// gets. Far from it, what a disc of its area gives.
+fn rectFlow(to: Vec3, across: Vec3, along: Vec3) Vec3 {
+    const far = dot(to, to);
+    if (far > 16 * (dot(across, across) + dot(along, along))) {
+        const facing = cross(across, along) * splat(1.27323954);
+        return to * splat(@abs(dot(to, facing)) / (far * (far + length(facing))));
+    }
+    const a = normalize(to - across - along);
+    const b = normalize(to + across - along);
+    const c = normalize(to + across + along);
+    const d = normalize(to - across + along);
+    return edgeFlow(a, b) + edgeFlow(b, c) + edgeFlow(c, d) + edgeFlow(d, a);
+}
+
+/// Where the arc from `a` to `b` crosses the horizon, in a space whose `z` is
+/// up: the shader's `rectCut`.
+fn rectCut(a: Vec3, b: Vec3) Vec3 {
+    return normalize(a * splat(-b[2]) + b * splat(a[2]));
+}
+
+/// What an edge gives of it over the horizon, `z` up: the shader's
+/// `rectEdgeOver`.
+fn rectEdgeOver(a: Vec3, b: Vec3) f32 {
+    if (a[2] <= 0 and b[2] <= 0) return 0;
+    if (a[2] <= 0) return edgeFlow(rectCut(b, a), b)[2];
+    if (b[2] <= 0) return edgeFlow(a, rectCut(a, b))[2];
+    return edgeFlow(a, b)[2];
+}
+
+/// How a surface whose up is `z` sees the rectangle with the `corners`, from
+/// here, as a share of a whole sky of it: the shader's `rectSeen`, the edges
+/// over its horizon and the arc of the horizon between where they go under
+/// and where they come back.
+fn rectSeen(corners: [4]Vec3, x: Vec3, y: Vec3, z: Vec3) f32 {
+    var c: [4]Vec3 = undefined;
+    for (corners, 0..) |corner, i| c[i] = normalize(Vec3{ dot(corner, x), dot(corner, y), dot(corner, z) });
+    var sum = rectEdgeOver(c[0], c[1]) + rectEdgeOver(c[1], c[2]) + rectEdgeOver(c[2], c[3]) + rectEdgeOver(c[3], c[0]);
+    const highest = @max(@max(c[0][2], c[1][2]), @max(c[2][2], c[3][2]));
+    const lowest = @min(@min(c[0][2], c[1][2]), @min(c[2][2], c[3][2]));
+    if (highest > 0 and lowest <= 0) {
+        var gone: Vec3 = .{ 1, 0, 0 };
+        var back: Vec3 = .{ 1, 0, 0 };
+        for (0..4) |i| {
+            const a = c[i];
+            const b = c[(i + 1) % 4];
+            if (a[2] > 0 and b[2] <= 0) gone = rectCut(a, b);
+            if (b[2] > 0 and a[2] <= 0) back = rectCut(b, a);
+        }
+        sum += edgeFlow(gone, back)[2];
+    }
+    return @max(sum, 0);
+}
+
 pub const Light = struct {
     kind: Kind,
     /// Where a lamp is.
@@ -534,39 +620,68 @@ const World = struct {
                 return color * splat(facing * fade * seen / @as(f32, @floatFromInt(count)));
             },
             .area => {
-                const place = vec(light.position);
-                const d = length(place - p);
+                const to = vec(light.position) - p;
+                const d = length(to);
                 if (d >= light.range) return splat(0);
                 const aim = normalize(vec(light.direction));
+                // It gives light only in front of it.
+                if (dot(to, aim) >= 0) return splat(0);
                 const up = normalize(vec(light.up));
                 const right = cross(aim, up);
+                // No thinner than the engine's `AreaLight3D` makes one.
+                const halves = [2]f32{ @max(light.halves[0], 0.005), @max(light.halves[1], 0.005) };
+                // How much of it the surface sees, in closed form as the
+                // shader's `rectLamp` has it, each point of it giving pi over
+                // its area: from afar, the whole of it what a point of its
+                // energy gives.
+                const seen = rectScattered(to, right * splat(halves[0]), up * splat(halves[1]), n);
+                if (seen <= 0) return splat(0);
                 var near = d / light.range;
                 near = near * near;
                 near = @max(1 - near * near, 0);
+                const whole = vec(light.color) * splat(seen * std.math.pi / (4 * halves[0] * halves[1]) * near * near);
+                // How much of that is not in shadow, and its cookie's colour:
+                // looked at from points of it, as many as the rays over the
+                // surface's horizon, each counted by what it gives the surface.
+                // Unshadowed and with no cookie, it is all of it, whatever the
+                // rays: from points picked at random, the light a surface near
+                // a large one gets would be a few near it, or none.
                 const count = @max(rays, 1);
-                var sum = splat(0);
-                // Its light, from points of it as many as the rays: each as a
-                // point of its share of the energy, as far off and as aslant
-                // of it as it is. See the shader's `rectLamp`.
-                for (0..count) |_| {
-                    const across = (random.float(f32) * 2 - 1) * light.halves[0];
-                    const along = (random.float(f32) * 2 - 1) * light.halves[1];
-                    const target = place + right * splat(across) + up * splat(along);
-                    const toward = target - p;
+                var weights: f32 = 0;
+                var through = splat(0);
+                var counted: u32 = 0;
+                var tries: u32 = 0;
+                while (counted < count and tries < count * 4) : (tries += 1) {
+                    const across = (random.float(f32) * 2 - 1) * halves[0];
+                    const along = (random.float(f32) * 2 - 1) * halves[1];
+                    const toward = to + right * splat(across) + up * splat(along);
                     const far = @max(length(toward), least_lamp_distance);
                     const l = toward / splat(far);
                     const facing = dot(n, l);
-                    const leaving = -dot(l, aim);
-                    if (facing <= 0 or leaving <= 0) continue;
+                    if (facing <= 0) continue;
+                    counted += 1;
+                    const weight = facing * @max(-dot(l, aim), 0) / (far * far);
+                    weights += weight;
                     if (self.tree.blocked(p, l, far * 0.999, holes_filter)) continue;
-                    var from = vec(light.color);
+                    var from = splat(weight);
                     if (light.cookie) |image| {
-                        const c = self.texel(image, .{ std.math.clamp(0.5 + 0.5 * across / light.halves[0], 0.002, 0.998), std.math.clamp(0.5 - 0.5 * along / light.halves[1], 0.002, 0.998) });
+                        const c = self.texel(image, .{ std.math.clamp(0.5 + 0.5 * across / halves[0], 0.002, 0.998), std.math.clamp(0.5 - 0.5 * along / halves[1], 0.002, 0.998) });
                         from *= Vec3{ c[0], c[1], c[2] };
                     }
-                    sum += from * splat(facing * leaving / (far * far));
+                    through += from;
                 }
-                return sum * splat(near * near / @as(f32, @floatFromInt(count)));
+                if (weights > 0) return whole * through / splat(weights);
+                // None of it found over the horizon, so little of it is: what
+                // stands before its point nearest the surface says, or before
+                // its middle.
+                const nearest = to + right * splat(std.math.clamp(-dot(to, right), -halves[0], halves[0])) +
+                    up * splat(std.math.clamp(-dot(to, up), -halves[1], halves[1]));
+                for ([_]Vec3{ nearest, to }) |toward| {
+                    const far = length(toward);
+                    if (far <= 0 or dot(n, toward) <= 0) continue;
+                    return if (self.tree.blocked(p, toward / splat(far), far * 0.999, holes_filter)) splat(0) else whole;
+                }
+                return whole;
             },
         }
     }
@@ -1632,6 +1747,34 @@ test "an area light from afar lights as a point of its energy, up close as much 
     big.halves = .{ 50, 50 };
     const near = world.lightOn(big, .{ 0, 9.9, 0 }, up, 4000, random);
     try testing.expectApproxEqRel(8 * std.math.pi / (100.0 * 100.0), near[0], 0.15);
+    // With nothing in its way, its light is the same whatever the rays.
+    try testing.expectEqual(near, world.lightOn(big, .{ 0, 9.9, 0 }, up, 1, random));
+}
+
+test "an area light half behind a wall lights half as much, each point of it counted by what it gives" {
+    var triangles: std.ArrayList(Triangle) = .empty;
+    defer triangles.deinit(testing.allocator);
+    // Between the light and the floor, under the half of the light on -x;
+    // off to one side, nothing in the way.
+    try quad(&triangles, .{ .{ -50, 5, 50 }, .{ 0, 5, 50 }, .{ 0, 5, -50 }, .{ -50, 5, -50 } }, .{ 0, 1, 0 }, 0, 0);
+    var materials = [_]Material{.{}};
+    var world = try World.init(testing.allocator, .{
+        .triangles = triangles.items,
+        .instances = &.{.{ .lit = true, .least_texels = 8 }},
+        .materials = &materials,
+        .images = &.{},
+        .lights = &.{},
+    }, .{});
+    defer world.deinit(testing.allocator);
+    var prng: std.Random.DefaultPrng = .init(5);
+    const random = prng.random();
+    const up: Vec3 = .{ 0, 1, 0 };
+    var light: Light = .{ .kind = .area, .position = .{ 0, 10, 0 }, .direction = .{ 0, -1, 0 }, .up = .{ 0, 0, 1 }, .color = .{ 8, 8, 8 }, .range = 1000, .halves = .{ 4, 4 }, .direct = true };
+    const half = world.lightOn(light, .{ 0, 0, 0 }, up, 4000, random);
+    light.position = .{ 0, 10, 200 };
+    const whole = world.lightOn(light, .{ 0, 0, 200 }, up, 4000, random);
+    try testing.expect(whole[0] > 0);
+    try testing.expectApproxEqRel(whole[0] * 0.5, half[0], 0.05);
 }
 
 test "emission pictures multiply the colour or add their own light, including black texels and no picture" {
