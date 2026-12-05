@@ -146,7 +146,8 @@ pub const Material = struct {
 
 pub const Image = struct {
     name: []const u8,
-    /// As stored: a PNG or a JPEG.
+    /// As stored: a PNG or a JPEG in a glTF; in an FBX or a Blender file, a TGA
+    /// or a BMP as often.
     bytes: []const u8 = &.{},
     /// Once `decodeImage` has: four bytes a pixel, top row first.
     width: u32 = 0,
@@ -1191,8 +1192,8 @@ fn percentDecoded(a: Allocator, uri: []const u8) Allocator.Error![]const u8 {
 // The pieces
 // -------------------------------------------------------------------------
 
-/// The picture at `at` decoded into four bytes a pixel. One that is not a
-/// PNG or a JPEG is left out, and said in `notes` - on the thread that reads
+/// The picture at `at` decoded into four bytes a pixel. One of no kind
+/// `fluxion_image` reads is left out, and said in `notes` - on the thread that reads
 /// the notes once every piece is done.
 pub fn decodeImage(model: *Model, at: usize) Error!void {
     const held = &model.images[at];

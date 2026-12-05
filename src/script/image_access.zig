@@ -50,7 +50,7 @@ pub const ImagesAccess = struct {
         return imageValue(vm, self.app, made);
     }
 
-    /// A picture's file, a PNG or a JPEG: the game's (`res://`) or the
+    /// A picture's file, a PNG, JPEG, TGA, BMP, QOI or HDR: the game's (`res://`) or the
     /// player's (`user://`).
     pub fn read(self: *ImagesAccess, vm: *flux.Vm, path: []const u8) anyerror!flux.Value {
         try mayRead(self.app, path);

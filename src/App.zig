@@ -6302,7 +6302,7 @@ pub fn unloadData(self: *App, handle: data_file.DataHandle) void {
 //
 // See `assets/images.zig`.
 
-/// A picture's file - a PNG or a JPEG, `res://`, `user://` or the system's -
+/// A picture's file - a PNG, JPEG, TGA, BMP, QOI or HDR, `res://`, `user://` or the system's -
 /// as an image to read and change, in `gpa`'s memory. See `images`.
 pub fn readImage(self: *App, gpa: Allocator, path: []const u8) !Image {
     return images.read(self, gpa, path);

@@ -1009,7 +1009,7 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         };
         try gltf.decodeImage(model, at);
         if (!picture.decoded) {
-            if (picture.bytes.len > 0) log.warn("{s}: the picture {s} is not a PNG or a JPEG, and is left out", .{ source, picture.name });
+            if (picture.bytes.len > 0) log.warn("{s}: the picture {s} is of no kind the engine reads, and is left out", .{ source, picture.name });
             continue;
         }
         if (app.assets.findTexture(named)) |held| {

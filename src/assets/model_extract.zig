@@ -20,6 +20,7 @@ const App = @import("../App.zig");
 const Project = @import("../project/Project.zig");
 const file_table = @import("file_table.zig");
 const gltf = @import("gltf.zig");
+const fluxion_image = @import("fluxion_image");
 const models = @import("models.zig");
 const material_files = @import("../render/materials.zig");
 
@@ -30,9 +31,9 @@ pub const Extracted = struct {
 };
 
 /// The model's pictures written into `folder` - a `res://` one, made where
-/// it is not there - each named after itself, as the PNG or JPEG it is; a
+/// it is not there - each named after itself, as the kind of picture it is; a
 /// file of that name there already written over. The model's import draws
-/// from them from now on. A picture that is neither is passed over.
+/// from them from now on. A picture of no kind the engine reads is passed over.
 pub fn textures(app: *App, model: []const u8, folder: []const u8) !Extracted {
     const gpa = app.gpa;
     var read = try readModel(app, model);
@@ -212,14 +213,10 @@ fn readModel(app: *App, model: []const u8) !Read {
 }
 
 /// Write picture `at` into `folder` by its name, into `out`: null for one
-/// that is neither a PNG nor a JPEG, or has nothing in it.
+/// of no kind the engine reads, or with nothing in it.
 fn writeImage(app: *App, names: *Names, folder: []const u8, image: gltf.Image, at: usize, out: []u8) !?[]const u8 {
-    const ending: []const u8 = if (std.mem.startsWith(u8, image.bytes, "\x89PNG"))
-        ".png"
-    else if (std.mem.startsWith(u8, image.bytes, "\xFF\xD8"))
-        ".jpg"
-    else
-        return null;
+    const kind = fluxion_image.kindOf(image.bytes) orelse return null;
+    const ending = fluxion_image.extensions(kind)[0];
     var stem_buffer: [160]u8 = undefined;
     const stem = try names.unique(app.gpa, fileStem(&stem_buffer, image.name, "image", at));
     const path = std.mem.print(out, "{s}/{s}{s}", .{ std.mem.trimEnd(u8, folder, "/"), stem, ending }) catch return error.NameTooLong;
@@ -232,7 +229,7 @@ fn writeImage(app: *App, names: *Names, folder: []const u8, image: gltf.Image, a
 /// ending - `wood.png` - has it taken off.
 fn fileStem(buffer: []u8, name: []const u8, kind: []const u8, at: usize) []const u8 {
     var given = name;
-    for ([_][]const u8{ ".png", ".jpg", ".jpeg" }) |ending| {
+    for ([_][]const u8{ ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi", ".hdr" }) |ending| {
         if (std.ascii.endsWithIgnoreCase(given, ending)) given = given[0 .. given.len - ending.len];
     }
     if (given.len == 0) return std.mem.print(buffer, "{s}_{d}", .{ kind, at }) catch kind;

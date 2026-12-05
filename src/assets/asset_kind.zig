@@ -79,7 +79,7 @@ pub const AssetKind = enum {
     /// What one is, for a field that asks for one.
     pub fn about(self: AssetKind) []const u8 {
         return switch (self) {
-            .texture => "A PNG or a JPEG",
+            .texture => "A picture: PNG, JPEG, TGA, BMP, QOI or Radiance HDR",
             .font => "A TrueType font",
             .scene => "A scene, or a model: glTF, VRM, FBX or a Blender file",
             .script => "A script",
@@ -123,7 +123,7 @@ pub const AssetKind = enum {
     /// The endings of its files, the usual one first.
     pub fn extensions(self: AssetKind) []const []const u8 {
         return switch (self) {
-            .texture => &.{ ".png", ".jpg", ".jpeg" },
+            .texture => &.{ ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".qoi", ".hdr" },
             .font => &.{ ".ttf", ".otf", ".ttc" },
             .scene => &(.{ ".json", ".scene", ".cbor" } ++ models.extensions),
             // Every language's: see `script.languages`.

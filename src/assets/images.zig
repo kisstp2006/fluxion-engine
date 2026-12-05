@@ -279,7 +279,7 @@ pub const Image = struct {
     }
 };
 
-/// A picture's file - a PNG or a JPEG, `res://`, `user://` or the system's -
+/// A picture's file - a PNG, JPEG, TGA, BMP, QOI or HDR, `res://`, `user://` or the system's -
 /// as an image to read and change, in `gpa`'s memory. See `images`.
 pub fn read(app: *App, gpa: Allocator, path: []const u8) !Image {
     const bytes = try app.project.readFileAlloc(app.gpa, path, .limited(game_files.text_limit));

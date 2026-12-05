@@ -1210,7 +1210,7 @@ pub fn resizeRenderTexture(self: *Assets, handle: TextureHandle, width: u32, hei
     texture.height = @max(height, 1);
 }
 
-/// A texture from a PNG or a JPEG - which, its first bytes say, not its
+/// A texture from a PNG, JPEG, TGA, BMP, QOI or HDR - which, its first bytes say, not its
 /// name: `res://art/hero.png`, `uid://...`, or the operating system's path.
 /// Loading twice makes independent handles; identical pixels and mip layouts
 /// share device storage until a write. Use `findTexture` to share a handle.
