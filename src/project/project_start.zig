@@ -27,9 +27,14 @@ pub fn open(app: *App) !void {
     const application = settings.application;
     if (application.boot_splash.show) showBootSplash(app, application.boot_splash);
     try openAutoloads(app);
-    if (application.main_scene.len > 0) {
-        readModelsOf(app, application.main_scene);
-        try app.openScene(try app.loadScene(application.main_scene));
+    // `--scene res://levels/two.json` opens that scene instead: for trying one.
+    var main_scene = application.main_scene;
+    if (app.commandArgument("scene")) |named| if (named.len > 0) {
+        main_scene = named;
+    };
+    if (main_scene.len > 0) {
+        readModelsOf(app, main_scene);
+        try app.openScene(try app.loadScene(main_scene));
     }
 }
 
