@@ -13,45 +13,45 @@
         // The world, and everything in it. An entity is a thing in the scene,
         // with no inheritance and no virtual call.
         .fluxion_ecs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-ecs#332598bd687cb3902478a7db72a081c17eb04085",
-            .hash = "fluxion_ecs-0.3.0-YgvFeMB-AgDgg8GA7EZ1b8At0WT229wNbIMpVQmjF0Bq",
+            .url = "git+https://github.com/kisstp2006/fluxion-ecs#cc26ef036632d4e46fe965c3cd11eb1390f51fd7",
+            .hash = "fluxion_ecs-0.3.0-YgvFeEGCAgAXWLBAL8k1qPhQiPPzWI3sqHd4RHZsI18W",
         },
 
         // One way to draw, on whichever API the machine has. Every layer -
         // the 3D one, the 2D one, the interface -
         // goes through this and through nothing else.
         .fluxion_rhi = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-rhi#3a4ad4db103f0b6095bc9bd942cccf059716e129",
-            .hash = "fluxion_rhi-0.2.3--pvwD5FTEwD4OPGUM-c_JFVPhkKuXwiyiHg4N_HpzSqn",
+            .url = "git+https://github.com/kisstp2006/fluxion-rhi#670f0eddebf1434802eac518c4a2f8ec21054192",
+            .hash = "fluxion_rhi-0.2.3--pvwDx9cEwAeUJn-FVfzUoG-8emf6U5gUkzIJgXoz7s9",
         },
 
         // Windows, input and the event loop. A library may not depend on
         // this; an engine is exactly the thing that may, because opening the
         // window is its job.
         .fluxion_platform = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-platform#e613ce4be18596b4a15f6f4572976fefad89a5e9",
-            .hash = "fluxion_platform-0.2.0-WsOjUeL0GQDWacINFcwO7vuOHXNWJEZvnv9kfAX-cEYv",
+            .url = "git+https://github.com/kisstp2006/fluxion-platform#3477d52387c6dce9379c70561ceb64893ab5e7a3",
+            .hash = "fluxion_platform-0.2.0-WsOjUVL6GQDNSGiKFS_qJ-FvhA66Jima0xnRhPzb8nZj",
         },
 
         // The interface layer: the layout `.ui` systems declare into, and the
         // renderer that draws it over the 2D layer.
         .fluxion_ui = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-ui#8f9dbca5f7a3cb11ac44e84f5304156b4129a204",
-            .hash = "fluxion_ui-0.2.3-lw4Ws8KpEAA9TuxwH-loBYZD-5e5p4HTOxpxAGJ-r5nQ",
+            .url = "git+https://github.com/kisstp2006/fluxion-ui#59becf16f250f24f5565f0edc608179b4d43759b",
+            .hash = "fluxion_ui-0.2.3-lw4Ws_6xEABVmR1qsHXMmQsLXAPLq7QdZrdLcNlyx26v",
         },
 
         // What a texture is read from. A sprite atlas is a PNG on a disc.
         .fluxion_image = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-image#192ad2830699b5542a51a3e764ba5d4dda1cbb69",
-            .hash = "fluxion_image-0.3.0-fyJkdW9LBwDKWCv_b74Dm4yoKJXC7MIu-5DYT1M6ZLHJ",
+            .url = "git+https://github.com/kisstp2006/fluxion-image#2653aa1c7b64b7fce9f62daaf3ac4d4142f9517c",
+            .hash = "fluxion_image-0.3.0-fyJkdczeBwDww0FHzubBcRqc1pndEdfXkC6QP52l0b3H",
         },
 
         // The sprite shader, written once and emitted as GLSL and as HLSL.
         // Without this the same shader would be in this repository twice, in
         // two languages, drifting apart.
         .fluxion_shader = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-shader#0621e1bbc1f29b9ff86d84ad51a8cb9fe883e42d",
-            .hash = "fluxion_shader-0.2.1-FqFMEm0fCQC4v4NzBzyQ9tcZOI8KxAA34ZKV9oAzlcGi",
+            .url = "git+https://github.com/kisstp2006/fluxion-shader#358f5df025dc103069a2775fba2d77a718de5e00",
+            .hash = "fluxion_shader-0.2.1-FqFMEjUmCQD2SIF40cxcfNAobWcdJxfrlPQ478cJMxnG",
         },
 
         // Projections and matrices, and the one type that knows OpenGL's
@@ -65,15 +65,15 @@
         // "expected type 'proj.Clip', found 'proj.Clip'", which is the most
         // confusing message in Zig and always means this.
         .fluxion_math = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-math#f66b501c26afc66cbfd3a039222d21d8a0aedfa8",
-            .hash = "fluxion_math-0.3.0-dfpZBebsBwChI84wBiqg5vGYW6RMxVCFWu1pBL0xHex4",
+            .url = "git+https://github.com/kisstp2006/fluxion-math#3e12667ebdf0a99269350b19272c6b97c0b5e963",
+            .hash = "fluxion_math-0.3.0-dfpZBTnCCAA0ZMzOjotFT1kwTIpSdK7Xgm9XZV0gf9of",
         },
 
         // TrueType, rasterised into the glyph atlas the 2D pass draws text
         // from.
         .fluxion_font = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-font#374618d534f2a15fd90b8b60f869220fb360ccdd",
-            .hash = "fluxion_font-0.2.1-f3pT4t5JBgAGyNhOyY8rGR6i7Xv_p0NPGpJ2zfbYl0T8",
+            .url = "git+https://github.com/kisstp2006/fluxion-font#c078f3f30a6b042c6b8d543a7a09b2e4bcd1a918",
+            .hash = "fluxion_font-0.2.1-f3pT4itOBgD0zw131xj8_f6FztlwhJgR0EzdDGYRaRDr",
         },
 
         // Lines, shapes and text over the world, for looking at what a game
@@ -83,62 +83,62 @@
         // last frame, and the shader parts for reprojection, history
         // clipping and edge-aware filtering. Its GPU side is built below.
         .fluxion_smooth = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-smooth#7907d9a9e64e800aff0128968214345648746c68",
-            .hash = "fluxion_smooth-0.1.0-9ZwYDvkCAQCbTclFPKsjbBr5ryE0q5TkyAZOunuoG_U8",
+            .url = "git+https://github.com/kisstp2006/fluxion-smooth#4624d5b429b15a4c06a547198f1a8b2208d42bd4",
+            .hash = "fluxion_smooth-0.1.0-9ZwYDpMIAQAnCvZiZsvHHDZShy5_11Pnmkgc_IPu2b4X",
         },
         .fluxion_debugdraw = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-debugdraw#10c508ae514b3228ab69634c48a419f27e968894",
-            .hash = "fluxion_debugdraw-0.2.2--_MjkhzxAQAhgIde3cHtkI_KXRd4JEyJxNvBHsBeaW42",
+            .url = "git+https://github.com/kisstp2006/fluxion-debugdraw#491dfb6e73a4ac5f0458ff4da0891909b3a55621",
+            .hash = "fluxion_debugdraw-0.2.2--_MjkmX2AQAyVkvrZxu08r4RHOk4HW6bJqZmFlkNPW-p",
         },
 
         // What a scene is written in: JSON to read and diff, or CBOR, the
         // same values in fewer bytes.
         .fluxion_json = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-json#536986073e603ed950daec1c1039b18a3d2fc997",
-            .hash = "fluxion_json-0.2.3-sFlLPfelBQCe7T4IG1Vwa5dkRu-9H9UhoNdxd01SPKjQ",
+            .url = "git+https://github.com/kisstp2006/fluxion-json#8f533bb663791755d651cad2d0369c19d0ef9fbb",
+            .hash = "fluxion_json-0.2.3-sFlLPbDWBQBMkOdjrlpXSepSmXWY62wTEcs3-LdK0qHR",
         },
 
         // Rigid bodies, stepped in `.fixed` on the same scheduler as the
         // queries: `fluxion-physics` pins `fluxion-jobs` where `fluxion-ecs`
         // does, so the two share one `Jobs`.
         .fluxion_physics = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-physics#a847d2ea890e3ea8b084f3db68d177357da9271f",
-            .hash = "fluxion_physics-0.2.1-dovcrhk-CACmoS7bsXcs7qfyJxGlZh1IjEK90ewogKrr",
+            .url = "git+https://github.com/kisstp2006/fluxion-physics#c1aa4387f67fa7397306cf2c9b01299d436d510b",
+            .hash = "fluxion_physics-0.2.1-dovcrulBCACV89W3sfyX4Ucg_09sptAXsOXUrBD_XFu3",
         },
 
         // Rigid bodies in space, for the 3D world: stepped beside the 2D
         // ones after each `.fixed` stage.
         .fluxion_physics3d = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-physics3d#16301c52a8f249677fe92d4ae23746a5c827368d",
-            .hash = "fluxion_physics3d-0.2.2-44tGdq_kAwBERiySbzQleJ3xNKKFX2awN-SXcDnGu2ef",
+            .url = "git+https://github.com/kisstp2006/fluxion-physics3d#0d87a910feedb401e8f1228e2072abad2187c988",
+            .hash = "fluxion_physics3d-0.2.2-44tGdinoAwDoc11RqaGOKBA2kmO-nI5INX_e2Czl3KSv",
         },
 
         // The components and the engine's calls, described at run time: what
         // an editor's inspector reads and writes, and what a console calls by
         // name. Its fluxion-json is the one above, so its JSON is the scenes'.
         .fluxion_reflect = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-reflect#8e3e8c51cded0ba49d322703fe7f4f08c5270e6d",
-            .hash = "fluxion_reflect-0.2.2-Aw2l__AfBgBts_lfv0j3-HICI0RdLsgOM9ROWU78Xrho",
+            .url = "git+https://github.com/kisstp2006/fluxion-reflect#cf6fd875e8afc42140f4d1f9c98dc8af58082f16",
+            .hash = "fluxion_reflect-0.2.2-Aw2l_8EjBgA-kKcYY5355ntFdDO9VEcAfsB7bIURVyyM",
         },
         // Flux, the scripting language: one VM on the App for a game that
         // calls `useScripts`, and a `Script` component per entity. Its own
         // fluxion-reflect and fluxion-json are pinned where these are, so a
         // `reflect.Value` is one type across the two.
         .fluxion_script = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-script#5c686fd6662006c2710320419d62da0092d1a4a8",
-            .hash = "fluxion_script-0.2.1-rt2DKivoFQDOJ66IdndAmih2QayiV6vRaoO7jnilS8pU",
+            .url = "git+https://github.com/kisstp2006/fluxion-script#6fa732fd93b27b1095618e37a1e8fea7bbbfbb38",
+            .hash = "fluxion_script-0.2.1-rt2DKhfsFQBK2EoKPZWxTdeSYgeaXSyLw6GP8a8BIN7-",
         },
         // Web requests: a script's `web` global, each request on a thread of
         // its own and its answer handed over once a frame.
         .fluxion_net = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-net#b7a3ca223d87a356736a940ad64165bcd57b444f",
-            .hash = "fluxion_net-0.2.0-VdxHa5q7AABsta0gE8Ti8fahHQZJPnIsjJZY-GX1VZxD",
+            .url = "git+https://github.com/kisstp2006/fluxion-net#0f91db461cc4767aee9e5ca0525c369801b4c3ab",
+            .hash = "fluxion_net-0.2.0-VdxHa9m_AAAJFgUhvH4OXxOmIoOfn72Dybst3KS_GEKj",
         },
         // Networked play: a script's `net` global - a server players join
         // over UDP, sealed, and the servers of a LAN found.
         .fluxion_session = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-session#8bd5fdf05f6170b096b80539cedd6f6199e03210",
-            .hash = "fluxion_session-0.2.1-jOHNl3R6AgBq_-RCbULmejDP0Wx5s_ETYgZ-Vz1XfpBM",
+            .url = "git+https://github.com/kisstp2006/fluxion-session#bb4082b632dd25ce6ae18bd5c286c231488958a2",
+            .hash = "fluxion_session-0.2.1-jOHNl29-AgCLjyQahaui772fx8AZIHJE9AVR7D52bxE2",
         },
 
         // Generational handles: what the asset tables hand out, and what a
@@ -146,30 +146,30 @@
         // names, for the same reason as the maths above - `fluxion-rhi`'s
         // resource handles are this package's.
         .fluxion_id = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-id#5a45bef918dbc0149e2f4e7759eb2a5cdf335264",
-            .hash = "fluxion_id-0.2.1--9Hv-rMUBQBd1AAinOPMg9zvCuy4edjE0JzrzEthmJMG",
+            .url = "git+https://github.com/kisstp2006/fluxion-id#fae20ddf8bf1c4333b69966f88c1b9c5ed4afb52",
+            .hash = "fluxion_id-0.2.1--9Hv-lpKBQC0jdhMA4gUcf1w1IJXWtMwlj_d25CRVVlB",
         },
 
         // Sound: the mixer graph, its decoders and the sound devices, C++
         // compiled by Zig. Its fluxion-id is pinned where this one is, so a
         // clip's handle is one type.
         .fluxion_audio = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-audio#fef02c032f6f4d8b7c8ed5a931fdeec6fceb63c3",
-            .hash = "fluxion_audio-0.2.1-uP5dN19OBwDCb4FXVT-Xg_RRnj6e2r_fEBurFvP7CAHh",
+            .url = "git+https://github.com/kisstp2006/fluxion-audio#8b58de7d9fdaffcca44468d0e25a3f17ef731b2f",
+            .hash = "fluxion_audio-0.2.1-uP5dN4IHCAAIfhEAjknGH63qTZLbaN5QCNd-0BRu0jUh",
         },
 
         // Packs: a shipped game's files in one, sealed and signed if it
         // asks, which `res://` is read out of.
         .fluxion_vfs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-vfs#496c480961375f44f4e98be28e5124b3063776d5",
-            .hash = "fluxion_vfs-0.2.0-L2GtlSC-AwCnD3C8mzUw1IVmJqQs36T7Y1n_xrh4Q_ZQ",
+            .url = "git+https://github.com/kisstp2006/fluxion-vfs#237c9dc87800d854ac38765bb6fae9ba106bb497",
+            .hash = "fluxion_vfs-0.2.0-L2GtlRzFAwBsh5H35D_9hbrP4HwturUrKHHPARqD7K9v",
         },
         // Scripts drawn as graphs, made Flux as they are read and run on its
         // VM: a language of `script/languages.zig`. Built over this
         // package's fluxion-json, as fluxion-ui is over its own.
         .fluxion_graph = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-graph#7a8b941188c934ba57ddc3733f0c17c6a18ff466",
-            .hash = "fluxion_graph-0.1.0-FZ-0myC7AwBmPJ-DSqODgLi4TzGos2Rup8T9nKMzHQj3",
+            .url = "git+https://github.com/kisstp2006/fluxion-graph#f2fdbdaf8e0aad57236c8585b138a4da7e499d2c",
+            .hash = "fluxion_graph-0.1.0-FZ-0m1zBAwAFp7Y2orqFqqcBl0Qyrf5IxwLgOv2zhvyf",
         },
     },
     .paths = .{
