@@ -13,8 +13,8 @@
         // The world, and everything in it. An entity is a thing in the scene,
         // with no inheritance and no virtual call.
         .fluxion_ecs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-ecs#cc26ef036632d4e46fe965c3cd11eb1390f51fd7",
-            .hash = "fluxion_ecs-0.3.0-YgvFeEGCAgAXWLBAL8k1qPhQiPPzWI3sqHd4RHZsI18W",
+            .url = "git+https://github.com/kisstp2006/fluxion-ecs#c922e3f8ff7a52ded234915f6726d4d66009f6e5",
+            .hash = "fluxion_ecs-0.3.0-YgvFeEGCAgByKi32Qw7qHHhsAEQPoHYUAwU5eAhdVrrb",
         },
 
         // One way to draw, on whichever API the machine has. Every layer -
@@ -161,8 +161,8 @@
         // Packs: a shipped game's files in one, sealed and signed if it
         // asks, which `res://` is read out of.
         .fluxion_vfs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-vfs#237c9dc87800d854ac38765bb6fae9ba106bb497",
-            .hash = "fluxion_vfs-0.2.0-L2GtlRzFAwBsh5H35D_9hbrP4HwturUrKHHPARqD7K9v",
+            .url = "git+https://github.com/kisstp2006/fluxion-vfs#8f62f5de38b8b421e4e5c3682082c02a9cb8f548",
+            .hash = "fluxion_vfs-0.2.0-L2GtlRzFAwD_6OLMbhclwyjilleRu45SicUXfKz2N4P8",
         },
         // Scripts drawn as graphs, made Flux as they are read and run on its
         // VM: a language of `script/languages.zig`. Built over this
