@@ -161,8 +161,8 @@
         // Packs: a shipped game's files in one, sealed and signed if it
         // asks, which `res://` is read out of.
         .fluxion_vfs = .{
-            .url = "git+https://github.com/kisstp2006/fluxion-vfs#d511d7bb3415f932f396cc37f92152f9f73f5d99",
-            .hash = "fluxion_vfs-0.2.0-L2GtlRzFAwCZ6btAimECTGtjc-ga81hwSrWYKFm3mTIc",
+            .url = "git+https://github.com/kisstp2006/fluxion-vfs#8d9147720ca9a6f1cb3d8560176dde7631a9e957",
+            .hash = "fluxion_vfs-0.3.0-L2Gtlc2PBAAwfUTxwv8v0UGqELo2AFrA_cNAMbCtPt3D",
         },
         // Scripts drawn as graphs, made Flux as they are read and run on its
         // VM: a language of `script/languages.zig`. Built over this
