@@ -2,7 +2,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 /// <summary>One finger on a touch screen, as this frame has it.</summary>
 public struct TouchPoint
@@ -104,7 +104,7 @@ internal sealed class Gestures
             SampleCount = Math.Min(SampleCount + 1, SampleCapacity);
         }
 
-        /// <summary>How fast it went over at least the last <see cref="Input.VelocityWindow"/> it has.</summary>
+        /// <summary>How fast it went over at least the last <see cref="Mouse.VelocityWindow"/> it has.</summary>
         public readonly Vector2 Velocity()
         {
             if (SampleCount < 2) return Vector2.Zero;
@@ -113,7 +113,7 @@ internal sealed class Gestures
             for (var back = 1; back < SampleCount; back++)
             {
                 oldest = Samples[(NextSample + SampleCapacity - 1 - back) % SampleCapacity];
-                if (newest.Time - oldest.Time >= Input.VelocityWindow) break;
+                if (newest.Time - oldest.Time >= Mouse.VelocityWindow) break;
             }
             var took = newest.Time - oldest.Time;
             return took <= 0 ? Vector2.Zero : (newest.At - oldest.At) / (float)took;
@@ -127,7 +127,7 @@ internal sealed class Gestures
         public float Distance, Angle, StartDistance, Turned;
     }
 
-    private readonly Track[] _tracks = new Track[Input.MaxFingers];
+    private readonly Track[] _tracks = new Track[Touch.MaxFingers];
     private int _trackCount;
     private Pair _pair;
     private bool _hasPair;
@@ -142,17 +142,17 @@ internal sealed class Gestures
     public TwoFingers TwoFingers { get; private set; } = TwoFingers.None;
 
     /// <summary>What the fingers made this frame, put with the pointer's events.</summary>
-    public void Follow(Input input, float unscaledDelta)
+    public void Follow(InputManager input, float unscaledDelta)
     {
         Time += unscaledDelta;
         // No finger on the screen and none followed: nothing to make, the common case on a desktop.
-        if (input.Touches.IsEmpty && _trackCount == 0)
+        if (input.Touch.Points.IsEmpty && _trackCount == 0)
         {
             if (_hasPair || TwoFingers.Active) ForgetPair();
             return;
         }
-        var dp = input.DensityPixel;
-        foreach (ref readonly var finger in input.Touches)
+        var dp = input.Touch.DensityPixel;
+        foreach (ref readonly var finger in input.Touch.Points)
         {
             if (finger.Pressed) StartTrack(finger);
             var index = TrackOf(finger.Finger);
@@ -176,7 +176,7 @@ internal sealed class Gestures
     }
 
     /// <summary>A wheel turned with Ctrl, as a pinch at the pointer. One pinch goes on until the wheel rests.</summary>
-    public void WheelPinch(Input input, float notches)
+    public void WheelPinch(InputManager input, float notches)
     {
         var factor = MathF.Pow(WheelPinchPerNotch, notches);
         if (Time - _wheelPinchTime > WheelPinchPauseSeconds) _wheelPinchScale = 1;
@@ -184,7 +184,7 @@ internal sealed class Gestures
         _wheelPinchTime = Time;
         input.PushPointer(new PointerEvent
         {
-            Kind = PointerEventKind.Pinch, Position = input.PointerPosition, Factor = factor, Scale = _wheelPinchScale,
+            Kind = PointerEventKind.Pinch, Position = input.Mouse.Position, Factor = factor, Scale = _wheelPinchScale,
         });
     }
 
@@ -207,10 +207,10 @@ internal sealed class Gestures
     private void DropTrack(int index) => _tracks[index] = _tracks[--_trackCount];
 
     /// <summary>A finger alone lifted: a tap where it touched, or a swipe far from it.</summary>
-    private void Lifted(Input input, in Track track, in TouchPoint finger)
+    private void Lifted(InputManager input, in Track track, in TouchPoint finger)
     {
         if (track.LongPressed) return;
-        var dp = input.DensityPixel;
+        var dp = input.Touch.DensityPixel;
         if (!track.Wandered)
         {
             var count = 1;
@@ -236,11 +236,11 @@ internal sealed class Gestures
 
     /// <summary>The first two fingers down: how much they spread, moved and turned since last frame. A new pair starts
     /// from where it is and says nothing on its first frame.</summary>
-    private void FollowPair(Input input)
+    private void FollowPair(InputManager input)
     {
         TwoFingers = TwoFingers.None;
         int firstIndex = -1, secondIndex = -1;
-        var touches = input.Touches;
+        var touches = input.Touch.Points;
         for (var index = 0; index < touches.Length && secondIndex < 0; index++)
         {
             if (!touches[index].IsDown) continue;

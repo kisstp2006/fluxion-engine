@@ -2,7 +2,7 @@
 using System.Text;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 public enum InputBindingKind : byte { Key, MouseButton, PadButton, PadAxis }
 

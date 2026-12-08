@@ -3,9 +3,6 @@
 // the input with its actions, and the application's frame on the headless platform.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
-using Fluxion.Core;
-using Fluxion.Ecs;
-using Fluxion.Platform;
 
 const int SystemCount = 50, MessagesPerFrame = 1000, WarmUpFrames = 1000, MeasuredFrames = 20000, Runs = 5;
 const int ActionCount = 32, EventsPerFrame = 4;
@@ -29,10 +26,10 @@ using (var empty = new GameWorld(new FrameTime(FrameSeconds)))
 
 using (var systems = new GameWorld(new FrameTime(FrameSeconds)))
 {
-    var calls = 0L;
-    for (var index = 0; index < SystemCount; index++) systems.AddSystem(Phase.Update, "system " + index, _ => calls++);
+    var counters = new Counter[SystemCount];
+    for (var index = 0; index < SystemCount; index++) counters[index] = systems.AddSystem<Counter>();
     var frame = BestNanosecondsPerFrame(systems);
-    Console.WriteLine($"{SystemCount} empty systems, each:                {frame / SystemCount,8:F1} ns  ({calls} calls)");
+    Console.WriteLine($"{SystemCount} empty systems, each:                {frame / SystemCount,8:F1} ns  ({counters.Sum(counter => counter.Calls)} calls)");
 }
 
 using (var messaging = new GameWorld(new FrameTime(FrameSeconds)))
@@ -40,17 +37,14 @@ using (var messaging = new GameWorld(new FrameTime(FrameSeconds)))
     var total = 0L;
     var target = messaging.Entities.Spawn();
     messaging.Messages.Handle((GameWorld _, Entity _, in Hit hit) => total += hit.Damage);
-    messaging.AddSystem(Phase.Update, "sender", world =>
-    {
-        for (var index = 0; index < MessagesPerFrame; index++) world.Send(target, new Hit(1));
-    });
+    messaging.AddSystem(new Sender(target, MessagesPerFrame));
     var frame = BestNanosecondsPerFrame(messaging);
     Console.WriteLine($"a message sent and heard:                 {frame / MessagesPerFrame,8:F1} ns  ({total} heard)");
 }
 
 // The input alone: a frame's edges forgotten, a few key and mouse events folded
 // in, and every action worked out again.
-var input = new Input();
+var input = new InputManager();
 input.Actions.Reset(BenchState.Actions());
 var keyDown = new Event { Kind = EventKind.Key, Key = new KeyData { Key = Key.A, VirtualKey = Key.A, Action = KeyAction.Press } };
 var keyUp = keyDown with { Key = keyDown.Key with { Action = KeyAction.Release } };
@@ -90,6 +84,22 @@ using (var application = new GameApplication(new GameApplicationOptions { Backen
 }
 
 internal readonly record struct Hit(int Damage);
+
+/// <summary>A system that only counts its calls.</summary>
+internal sealed class Counter : GameSystem
+{
+    public long Calls;
+
+    protected override void Update() => Calls++;
+}
+
+internal sealed class Sender(Entity target, int messages) : GameSystem
+{
+    protected override void Update()
+    {
+        for (var index = 0; index < messages; index++) World.Send(target, new Hit(1));
+    }
+}
 
 internal sealed class BenchState : GameState
 {

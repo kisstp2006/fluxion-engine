@@ -2,7 +2,7 @@
 using System.Numerics;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 /// <summary>Which mouse buttons are held, a bit each in <see cref="MouseButton"/>'s order.</summary>
 [Flags]
@@ -47,7 +47,7 @@ public enum PointerEventKind : byte
 
 public enum SwipeDirection : byte { Left, Right, Up, Down }
 
-/// <summary>One thing the pointer or the fingers did this frame, oldest first in <see cref="Input.PointerEvents"/>:
+/// <summary>One thing the pointer or the fingers did this frame, oldest first in <see cref="InputManager.PointerEvents"/>:
 /// what picking hands to whatever is under it. <see cref="Kind"/> says which of the rest is filled; positions are in
 /// the game area's pixels, and for two fingers' gestures <see cref="Position"/> is halfway between them.</summary>
 public readonly record struct PointerEvent

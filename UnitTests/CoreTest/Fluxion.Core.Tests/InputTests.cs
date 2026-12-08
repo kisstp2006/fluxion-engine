@@ -4,8 +4,6 @@
 // input map file as the Zig engine wrote it, and the application with a game
 // state on the headless platform.
 using System.Numerics;
-using Fluxion.Core;
-using Fluxion.Platform;
 
 internal static partial class Program
 {
@@ -25,45 +23,45 @@ internal static partial class Program
 
     private static void KeysAndButtons()
     {
-        var input = new Input();
+        var input = new InputManager();
         input.BeginFrame();
         input.Apply(KeyEvent(Key.W, KeyAction.Press));
         input.Apply(KeyEvent(Key.A, KeyAction.Press, Key.Q));
-        Check(input.IsDown(Key.W) && input.JustPressed(Key.W) && !input.JustReleased(Key.W), "a key down with its edge");
-        Check(input.KeyAxis(Key.A, Key.D) == -1 && input.AnyKeyDown, "an axis from two keys");
-        Check(!input.IsDown(Key.Unknown) && !input.JustPressed((Key)999), "keys out of range are never down");
+        Check(input.Keyboard.IsDown(Key.W) && input.Keyboard.JustPressed(Key.W) && !input.Keyboard.JustReleased(Key.W), "a key down with its edge");
+        Check(input.Keyboard.Axis(Key.A, Key.D) == -1 && input.Keyboard.AnyDown, "an axis from two keys");
+        Check(!input.Keyboard.IsDown(Key.Unknown) && !input.Keyboard.JustPressed((Key)999), "keys out of range are never down");
 
         input.BeginFrame();
         input.Apply(KeyEvent(Key.W, KeyAction.Repeat));
-        Check(input.IsDown(Key.W) && !input.JustPressed(Key.W), "held, no new edge; a repeat is none");
-        Check(input.Typed.Length == 1 && !input.Typed[0].IsCharacter && input.KeyEvents.Length == 1, "a repeat is typed, for text");
+        Check(input.Keyboard.IsDown(Key.W) && !input.Keyboard.JustPressed(Key.W), "held, no new edge; a repeat is none");
+        Check(input.Keyboard.Typed.Length == 1 && !input.Keyboard.Typed[0].IsCharacter && input.Keyboard.Events.Length == 1, "a repeat is typed, for text");
         input.Apply(new Event { Kind = EventKind.Char, Character = new CharData { Codepoint = 'é' } });
-        Check(input.Typed.Length == 2 && input.Typed[1].Character == 'é', "characters typed in order");
+        Check(input.Keyboard.Typed.Length == 2 && input.Keyboard.Typed[1].Character == 'é', "characters typed in order");
 
         input.BeginFrame();
         input.Apply(KeyEvent(Key.W, KeyAction.Release));
-        Check(!input.IsDown(Key.W) && input.JustReleased(Key.W) && input.Typed.Length == 0, "released with its edge; a release types nothing");
+        Check(!input.Keyboard.IsDown(Key.W) && input.Keyboard.JustReleased(Key.W) && input.Keyboard.Typed.Length == 0, "released with its edge; a release types nothing");
 
         input.AreaOrigin = new Vector2(100, 50);
         input.AreaRatio = 0.5f;
         input.Apply(ButtonEvent(MouseButton.Right, KeyAction.Press, 300, 250, doubleClick: true));
-        Check(input.IsDown(MouseButton.Right) && input.JustPressed(MouseButton.Right) && input.DoubleClicked(MouseButton.Right),
+        Check(input.Mouse.IsDown(MouseButton.Right) && input.Mouse.JustPressed(MouseButton.Right) && input.Mouse.DoubleClicked(MouseButton.Right),
               "a mouse button, a double click");
-        Check(input.PointerPosition == new Vector2(100, 100), "the pointer in the game area's pixels: " + input.PointerPosition);
+        Check(input.Mouse.Position == new Vector2(100, 100), "the pointer in the game area's pixels: " + input.Mouse.Position);
         input.Apply(CursorEvent(320, 270, 20, 20));
         input.Apply(CursorEvent(340, 290, 20, 20));
-        Check(input.PointerDelta == new Vector2(20, 20), "movement adds up over the frame, scaled to the area");
-        input.PointerLocked = true;
+        Check(input.Mouse.Delta == new Vector2(20, 20), "movement adds up over the frame, scaled to the area");
+        input.Mouse.Locked = true;
         input.Apply(CursorEvent(0, 0, 4, 0));
-        Check(input.PointerPosition == new Vector2(120, 120) && input.PointerDelta == new Vector2(22, 20), "a locked pointer only moves");
+        Check(input.Mouse.Position == new Vector2(120, 120) && input.Mouse.Delta == new Vector2(22, 20), "a locked pointer only moves");
         input.Apply(new Event { Kind = EventKind.Scroll, Scroll = new ScrollData { Y = -1 } });
-        Check(input.Wheel == new Vector2(0, -1), "the wheel");
+        Check(input.Mouse.Wheel == new Vector2(0, -1), "the wheel");
 
         input.BeginFrame();
         input.Apply(new Event { Kind = EventKind.Focus, State = new StateData { Value = false } });
-        Check(!input.Focused && !input.IsDown(Key.A) && input.JustReleased(Key.A) && input.JustReleased(MouseButton.Right),
+        Check(!input.Focused && !input.Keyboard.IsDown(Key.A) && input.Keyboard.JustReleased(Key.A) && input.Mouse.JustReleased(MouseButton.Right),
               "losing the focus lets go of everything, with the edges");
-        Check(input.PointerDelta == Vector2.Zero && input.Wheel == Vector2.Zero, "a new frame starts still");
+        Check(input.Mouse.Delta == Vector2.Zero && input.Mouse.Wheel == Vector2.Zero, "a new frame starts still");
         Check(InputBinding.OfKey(Key.Kp7).ToString() == "Keypad 7" && InputBinding.OfKey(Key.LeftShift).ToString() == "Left Shift" &&
               InputBinding.OfMouseButton(MouseButton.Button4).ToString() == "Mouse 4" &&
               InputBinding.OfPadButton(GamepadButton.Start, 1).ToString() == "Pad Start (pad 2)" &&
@@ -71,35 +69,35 @@ internal static partial class Program
               "an input reads as a player would say it");
     }
 
-    private static void Pads()
+    private static void Controllers()
     {
-        var input = new Input();
+        var input = new InputManager();
         input.BeginFrame();
         var axes = (float[])RestingAxes.Clone();
         axes[(int)GamepadAxis.LeftX] = 0.6f;
         axes[(int)GamepadAxis.LeftY] = 0.8f;
         axes[(int)GamepadAxis.RightTrigger] = 0.55f;
-        input.ReadPad(1, connected: true, Input.PadButtonBit(GamepadButton.A), axes);
-        Check(input.Pad(1).Connected && !input.Pad(0).Connected && input.AnyPad.Connected, "slots");
-        Check(input.Pad(1).IsDown(GamepadButton.A) && input.AnyPad.JustPressed(GamepadButton.A) && input.LastDevice == InputDevice.Pad,
+        input.Pads.ReadSlot(1, connected: true, Pads.ButtonBit(GamepadButton.A), axes);
+        Check(input.Pads[1].Connected && !input.Pads[0].Connected && input.Pads.Any.Connected, "slots");
+        Check(input.Pads[1].IsDown(GamepadButton.A) && input.Pads.Any.JustPressed(GamepadButton.A) && input.LastDevice == InputDevice.Pad,
               "a button with its edge, any pad, and the player is on the controller");
-        var stick = input.AnyPad.Stick(StickSide.Left);
+        var stick = input.Pads.Any.Stick(StickSide.Left);
         Check(Near(stick.Length(), 1) && Near(stick.X / stick.Y, 0.75f), "a full stick is length one, its direction kept: " + stick);
-        Check(Near(input.Pad(1).Axis(GamepadAxis.RightTrigger), 0.5f), "a trigger past its dead zone is rescaled");
+        Check(Near(input.Pads[1].Axis(GamepadAxis.RightTrigger), 0.5f), "a trigger past its dead zone is rescaled");
 
         axes[(int)GamepadAxis.LeftX] = 0.1f;
         axes[(int)GamepadAxis.LeftY] = 0.1f;
         input.BeginFrame();
-        input.ReadPad(1, connected: true, NoButtons, axes);
-        Check(input.AnyPad.Stick(StickSide.Left) == Vector2.Zero && input.Pad(1).JustReleased(GamepadButton.A), "a resting stick is still");
+        input.Pads.ReadSlot(1, connected: true, NoButtons, axes);
+        Check(input.Pads.Any.Stick(StickSide.Left) == Vector2.Zero && input.Pads[1].JustReleased(GamepadButton.A), "a resting stick is still");
         input.BeginFrame();
-        input.ReadPad(1, connected: false, NoButtons, RestingAxes);
-        Check(!input.AnyPad.Connected && !input.AnythingHeld, "unplugged");
+        input.Pads.ReadSlot(1, connected: false, NoButtons, RestingAxes);
+        Check(!input.Pads.Any.Connected && !input.AnythingHeld, "unplugged");
     }
 
     private static void Actions()
     {
-        var input = new Input();
+        var input = new InputManager();
         Check(input.Actions.Count == InputActions.Builtin.Count && input.Actions.Find("ui_accept") != null, "the built-in actions are there");
         input.Actions.Reset([
             new InputActionDefinition("ui_accept", [InputBinding.OfKey(Key.J)]),
@@ -119,7 +117,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.Space, KeyAction.Press));
         var axes = (float[])RestingAxes.Clone();
         axes[(int)GamepadAxis.LeftX] = -0.75f;
-        input.ReadPad(0, connected: true, Input.PadButtonBit(GamepadButton.A), axes);
+        input.Pads.ReadSlot(0, connected: true, Pads.ButtonBit(GamepadButton.A), axes);
         input.UpdateActions();
         var left = input.Actions["left"];
         Check(jump.IsDown && jump.JustPressed && jump.Strength == 1, "down by a key, with its edge");
@@ -143,7 +141,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.D, KeyAction.Press));
         input.Apply(KeyEvent(Key.S, KeyAction.Press));
         input.UpdateActions();
-        var walk = Input.ActionVector(left, right, input.Actions["up"], input.Actions["down"]);
+        var walk = InputAction.Vector(left, right, input.Actions["up"], input.Actions["down"]);
         Check(Near(walk.Length(), 1) && walk.X > 0 && walk.Y > 0, "a direction no longer than one: " + walk);
 
         var use = input.Actions["use"];
@@ -158,26 +156,40 @@ internal static partial class Program
         Check(input.Actions.Find("leap") == jump && input.Actions.Find("jump") == null, "renamed");
     }
 
+    [RunIn(Phase.Fixed)]
+    internal sealed class StepListener(InputAction jump) : GameSystem
+    {
+        public readonly List<bool> KeySteps = [], ActionSteps = [];
+
+        protected override void Update()
+        {
+            KeySteps.Add(Input.Keyboard.JustPressed(Key.Space));
+            ActionSteps.Add(jump.JustPressed);
+        }
+    }
+
+    internal sealed class FrameListener(InputAction jump) : GameSystem
+    {
+        public bool Pressed;
+
+        protected override void Update() => Pressed = Input.Keyboard.JustPressed(Key.Space) && jump.JustPressed;
+    }
+
     private static void FixedClock()
     {
         using var world = TestWorld();
         var input = world.Input;
         var jump = input.Actions.Add(new InputActionDefinition("jump", [InputBinding.OfKey(Key.Space)]));
-        var keySteps = new List<bool>();
-        var actionSteps = new List<bool>();
-        var framePressed = false;
-        world.AddSystem(Phase.Fixed, "step", seen =>
-        {
-            keySteps.Add(seen.Input.JustPressed(Key.Space));
-            actionSteps.Add(jump.JustPressed);
-        });
-        world.AddSystem(Phase.Update, "frame", seen => framePressed = seen.Input.JustPressed(Key.Space) && jump.JustPressed);
+        var steps = world.AddSystem(new StepListener(jump));
+        var frame = world.AddSystem(new FrameListener(jump));
+        var keySteps = steps.KeySteps;
+        var actionSteps = steps.ActionSteps;
 
         input.BeginFrame();
         input.Apply(KeyEvent(Key.Space, KeyAction.Press));
         world.Step();
         Check(keySteps.SequenceEqual([true, false]) && actionSteps.SequenceEqual([true, false]), "the first fixed step hears the press, the next does not");
-        Check(framePressed && input.Clock == InputClock.Frame, "the frame hears it after the steps");
+        Check(frame.Pressed && input.Clock == InputClock.Frame, "the frame hears it after the steps");
 
         input.BeginFrame();
         input.Apply(KeyEvent(Key.Space, KeyAction.Release));
@@ -217,7 +229,7 @@ internal static partial class Program
 
     private static void InputMapFile()
     {
-        var input = new Input();
+        var input = new InputManager();
         input.Actions.Reset([new("jump", []), new("move_left", []), new("use", [])]);
         Check(input.Actions.Read(ZigInputMap) == 3, "the actions this game has are taken; one it has not is passed over");
         var moveLeft = input.Actions["move_left"];
@@ -231,12 +243,17 @@ internal static partial class Program
         var written = input.Actions.Write();
         Check(written.Contains("\"kp_7\"") && written.Contains("\"physical\": false") && !written.Contains("\"physical\": true") &&
               !written.Contains("positive"), "written as Zig writes it, defaults left out");
-        var again = new Input();
+        var again = new InputManager();
         again.Actions.Reset([new("jump", []), new("move_left", []), new("use", [])]);
         Check(again.Actions.Read(written) == input.Actions.Count && again.Actions.Write() == written, "read back the same");
         Check(Throws<FormatException>(() => again.Actions.Read("""{ "fluxion_input_map": 2, "actions": [] }""")), "another version is refused");
         Check(Throws<FormatException>(() => again.Actions.Read("""{ "actions": [ { "name": "jump", "bindings": [ { "type": "key", "key": "nope" } ] } ] }""")),
               "an unknown key is refused");
+    }
+
+    internal sealed class LogUpdate(List<string> log) : GameSystem
+    {
+        protected override void Update() => log.Add("update");
     }
 
     private sealed class MenuState(List<string> log) : GameState
@@ -248,7 +265,7 @@ internal static partial class Program
         protected override void OnActivated()
         {
             log.Add("menu on, pause there: " + (Application.Input.Actions.Find("pause") != null));
-            World.AddSystem(Phase.Update, "count", _ => log.Add("update"));
+            World.AddSystem(new LogUpdate(log));
             Camera.Position = new Vector3(0, 0, 10);
             Camera.LookAt(Vector3.Zero, Vector3.UnitY);
         }
@@ -289,13 +306,20 @@ internal static partial class Program
               "states start, run around their world, and go: " + string.Join(", ", log));
     }
 
+    [RunIn(Phase.Fixed)]
+    internal sealed class Jumper(InputAction jump) : GameSystem
+    {
+        public int Presses;
+
+        protected override void Update() => Presses += jump.JustPressed ? 1 : 0;
+    }
+
     private static void InputAllocatesNothing()
     {
         using var world = TestWorld();
         var input = world.Input;
         var jump = input.Actions.Add(new InputActionDefinition("jump", [InputBinding.OfKey(Key.Space), InputBinding.OfPadButton(GamepadButton.A)]));
-        var presses = 0;
-        world.AddSystem(Phase.Fixed, "jumper", _ => presses += jump.JustPressed ? 1 : 0);
+        var jumper = world.AddSystem(new Jumper(jump));
         var press = KeyEvent(Key.Space, KeyAction.Press);
         var release = KeyEvent(Key.Space, KeyAction.Release);
         var moved = CursorEvent(10, 10, 1, 1);
@@ -304,7 +328,7 @@ internal static partial class Program
             input.BeginFrame();
             input.Apply(frame % 2 == 0 ? press : release);
             input.Apply(moved);
-            input.ReadPad(0, connected: true, NoButtons, RestingAxes);
+            input.Pads.ReadSlot(0, connected: true, NoButtons, RestingAxes);
             world.Step();
         }
         const int WarmUpFrames = 4, MeasuredFrames = 1000;
@@ -312,6 +336,7 @@ internal static partial class Program
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var frame = 0; frame < MeasuredFrames; frame++) Frame(frame);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check(allocated == 0 && presses == (WarmUpFrames + MeasuredFrames) / 2, $"input in a frame allocates nothing ({allocated} bytes, {presses} presses)");
+        Check(allocated == 0 && jumper.Presses == (WarmUpFrames + MeasuredFrames) / 2,
+              $"input in a frame allocates nothing ({allocated} bytes, {jumper.Presses} presses)");
     }
 }

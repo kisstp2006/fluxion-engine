@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Commands;
+using Fluxion.Core.Input;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Application;
 
 public sealed class GameApplicationOptions
 {
@@ -49,7 +51,7 @@ public class GameApplication : IDisposable
     public Context Context { get; }
     /// <summary>Null without a window system.</summary>
     public Window? Window { get; }
-    public Input Input { get; } = new();
+    public InputManager Input { get; } = new();
     /// <summary>The commands the game is driven by while it runs, and every setting.</summary>
     public CommandConsole Console { get; } = new();
     public float? FixedFrameSeconds { get; }
@@ -84,7 +86,7 @@ public class GameApplication : IDisposable
         Input.BeginFrame();
         Context.Pump();
         while (Context.Poll(out var happened)) HandleEvent(happened);
-        Input.ReadPads(Context.Gamepads);
+        Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         State?.Update();
         return !QuitRequested;

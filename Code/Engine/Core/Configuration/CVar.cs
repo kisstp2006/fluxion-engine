@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Globalization;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Configuration;
 
 [Flags]
 public enum CVarFlags : byte

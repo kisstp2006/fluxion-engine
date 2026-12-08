@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Input;
+using Fluxion.Core.Messages;
+using Fluxion.Core.Time;
 using Fluxion.Ecs;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.World;
 
 /// <summary>A world: its entities, the modules that work on them, the systems that run each frame, its messages and
 /// its time. <see cref="Step"/> runs one frame: <see cref="Phase.Startup"/> before the first, then input, the fixed
@@ -10,30 +13,47 @@ namespace Fluxion.Core;
 public sealed class GameWorld : IDisposable
 {
     private readonly List<WorldModule> _modules = [];
+    private int _systemsAdded;
     private bool _started, _disposed;
 
     /// <param name="input">What the world's systems read the player by; an application with more worlds than one
     /// gives them its own.</param>
-    public GameWorld(FrameTime? time = null, Input? input = null)
+    public GameWorld(FrameTime? time = null, InputManager? input = null)
     {
         Time = time ?? new FrameTime();
-        Input = input ?? new Input();
+        Input = input ?? new InputManager();
     }
 
     /// <summary>The entities and their components.</summary>
-    public World Entities { get; } = new();
+    public Ecs.World Entities { get; } = new();
     public Schedule Schedule { get; } = new();
-    public Messages Messages { get; } = new();
+    public MessageBus Messages { get; } = new();
     public FrameTime Time { get; }
-    public Input Input { get; }
+    public InputManager Input { get; }
     /// <summary>Paused, only the systems that ask to run paused do; time still passes for them.</summary>
     public bool Paused { get; set; }
 
     /// <summary>Whether <see cref="Step"/> is inside the fixed steps.</summary>
     public bool InFixedStep { get; private set; }
 
-    public void AddSystem(Phase phase, string name, SystemFunction run, SystemOptions options = default) =>
-        Schedule.Add(phase, name, run, options);
+    /// <summary>Adds a system to run in its phase each frame, as its attributes say. A system is in one world at a
+    /// time; two of the same type both run.</summary>
+    public TSystem AddSystem<TSystem>(TSystem system) where TSystem : GameSystem
+    {
+        system.Join(this, _systemsAdded++);
+        Schedule.Add(system);
+        return system;
+    }
+
+    public TSystem AddSystem<TSystem>() where TSystem : GameSystem, new() => AddSystem(new TSystem());
+
+    /// <summary>Takes a system out of the world; false when it was not in it.</summary>
+    public bool RemoveSystem(GameSystem system)
+    {
+        if (system.World != this || !Schedule.Remove(system)) return false;
+        system.Leave();
+        return true;
+    }
 
     /// <summary>Adds a module, which adds its systems; at most one of each type.</summary>
     public TModule AddModule<TModule>(TModule module) where TModule : WorldModule
@@ -59,7 +79,7 @@ public sealed class GameWorld : IDisposable
     public TModule Module<TModule>() where TModule : WorldModule =>
         TryGetModule<TModule>(out var module) ? module : throw new KeyNotFoundException($"the world has no {typeof(TModule).Name}");
 
-    /// <summary>Sends <paramref name="message"/> to <paramref name="target"/>: see <see cref="Core.Messages"/>.</summary>
+    /// <summary>Sends <paramref name="message"/> to <paramref name="target"/>: see <see cref="MessageBus"/>.</summary>
     public void Send<TMessage>(Entity target, in TMessage message) where TMessage : struct => Messages.Send(target, message);
 
     /// <summary>One frame.</summary>

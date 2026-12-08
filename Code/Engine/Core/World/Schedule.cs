@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Diagnostics;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.World;
 
 /// <summary>The parts of a frame, in order. A system runs in one.</summary>
 public enum Phase
@@ -22,8 +22,8 @@ public enum Phase
     Shutdown,
 }
 
-/// <summary>Where in its phase a system runs, before the order its <see cref="SystemOptions.After"/> and
-/// <see cref="SystemOptions.Before"/> ask for: the engine's own work comes before and after the game's.</summary>
+/// <summary>Where in its phase a system runs, before the order its <see cref="RunAfterAttribute"/> and
+/// <see cref="RunBeforeAttribute"/> ask for: the engine's own work comes before and after the game's.</summary>
 public enum SystemBand { EngineFirst = -1, Game = 0, EngineLast = 1 }
 
 /// <summary>Whether a system runs while the world is paused. Asked of the frame's phases, not of
@@ -38,49 +38,24 @@ public enum PauseBehavior
     Always,
 }
 
-/// <summary>A system: a plain function of the world; its state lives in the world.</summary>
-public delegate void SystemFunction(GameWorld world);
-
-public readonly record struct SystemOptions
-{
-    public SystemBand Band { get; init; }
-    public PauseBehavior Pause { get; init; }
-    /// <summary>The systems of the same phase this one runs after, by name.</summary>
-    public string[]? After { get; init; }
-    /// <summary>The systems of the same phase this one runs before, by name.</summary>
-    public string[]? Before { get; init; }
-    /// <summary>Asked each time the system would run.</summary>
-    public Func<GameWorld, bool>? RunIf { get; init; }
-}
-
 /// <summary>A system that threw, and where.</summary>
-public sealed class SystemFailedException(Phase phase, string system, Exception inner)
-    : Exception($"the '{system}' system in phase {phase} failed: {inner.Message}", inner)
+public sealed class SystemFailedException(Phase phase, GameSystem system, Exception inner)
+    : Exception($"the {system.GetType().Name} system in phase {phase} failed: {inner.Message}", inner)
 {
     public Phase Phase { get; } = phase;
-    public string System { get; } = system;
+    public GameSystem System { get; } = system;
 }
 
 /// <summary>Which systems run in each phase, in order. Within a phase the order is the band, then what
-/// <see cref="SystemOptions.After"/> and <see cref="SystemOptions.Before"/> ask, then the order they were added in.
+/// <see cref="RunAfterAttribute"/> and <see cref="RunBeforeAttribute"/> ask, then the order they were added in.
 /// After each system the world's messages are delivered, so what one system sets off is heard before the next.</summary>
 public sealed class Schedule
 {
     private static readonly int PhaseCount = Enum.GetValues<Phase>().Length;
 
-    private sealed class Entry(string name, SystemFunction run, SystemOptions options, int added)
-    {
-        public readonly string Name = name;
-        public readonly SystemFunction Run = run;
-        public readonly SystemOptions Options = options;
-        public readonly int Added = added;
-        public long TicksThisFrame, TicksLastFrame;
-    }
-
-    private readonly List<Entry>[] _added = new List<Entry>[PhaseCount];
-    private readonly Entry[][] _ordered = new Entry[PhaseCount][];
+    private readonly List<GameSystem>[] _added = new List<GameSystem>[PhaseCount];
+    private readonly GameSystem[][] _ordered = new GameSystem[PhaseCount][];
     private readonly bool[] _stale = new bool[PhaseCount];
-    private int _addedCount;
 
     public Schedule()
     {
@@ -91,60 +66,55 @@ public sealed class Schedule
         }
     }
 
-    /// <summary>Whether each system's time is measured: see <see cref="TimeOf"/>.</summary>
+    /// <summary>Whether each system's time is measured: see <see cref="GameSystem.TimeLastFrame"/>.</summary>
     public bool MeasureSystems { get; set; }
 
-    public void Add(Phase phase, string name, SystemFunction run, SystemOptions options = default)
+    /// <summary>The systems of a phase, in the order they run.</summary>
+    public IReadOnlyList<GameSystem> SystemsIn(Phase phase) => Array.AsReadOnly(Ordered(phase));
+
+    internal void Add(GameSystem system)
     {
-        if (_added[(int)phase].Exists(entry => entry.Name == name))
-            throw new ArgumentException($"a system named '{name}' is in phase {phase} already", nameof(name));
-        _added[(int)phase].Add(new Entry(name, run, options, _addedCount++));
-        _stale[(int)phase] = true;
+        var phase = (int)system.Description.Phase;
+        _added[phase].Add(system);
+        _stale[phase] = true;
     }
 
-    public bool Remove(Phase phase, string name)
+    internal bool Remove(GameSystem system)
     {
-        var removed = _added[(int)phase].RemoveAll(entry => entry.Name == name) > 0;
-        _stale[(int)phase] |= removed;
+        var phase = (int)system.Description.Phase;
+        var removed = _added[phase].Remove(system);
+        _stale[phase] |= removed;
         return removed;
     }
 
-    /// <summary>The systems of a phase by name, in the order they run.</summary>
-    public IEnumerable<string> SystemsIn(Phase phase) => Ordered(phase).Select(entry => entry.Name);
-
-    /// <summary>What a system took last frame, if <see cref="MeasureSystems"/> is on.</summary>
-    public TimeSpan TimeOf(Phase phase, string name) =>
-        Ordered(phase).FirstOrDefault(entry => entry.Name == name) is { } found ? Stopwatch.GetElapsedTime(0, found.TicksLastFrame) : TimeSpan.Zero;
-
     internal void BeginFrame()
     {
-        foreach (var entries in _ordered)
-            foreach (var entry in entries)
+        foreach (var systems in _ordered)
+            foreach (var system in systems)
             {
-                entry.TicksLastFrame = entry.TicksThisFrame;
-                entry.TicksThisFrame = 0;
+                system.TicksLastFrame = system.TicksThisFrame;
+                system.TicksThisFrame = 0;
             }
     }
 
     internal void Run(Phase phase, GameWorld world)
     {
         var lifetimePhase = phase is Phase.Startup or Phase.Shutdown;
-        foreach (var entry in Ordered(phase))
+        foreach (var system in Ordered(phase))
         {
-            if (!lifetimePhase && !MayRunPaused(entry.Options.Pause, world.Paused)) continue;
-            if (entry.Options.RunIf is { } runIf && !runIf(world)) continue;
+            if (!system.Enabled || (!lifetimePhase && !MayRunPaused(system.Pause, world.Paused))) continue;
             var started = MeasureSystems ? Stopwatch.GetTimestamp() : 0;
             try
             {
-                entry.Run(world);
+                system.Run();
                 world.Messages.Deliver(world);
             }
             catch (Exception failure) when (failure is not SystemFailedException)
             {
                 world.Messages.Clear();
-                throw new SystemFailedException(phase, entry.Name, failure);
+                throw new SystemFailedException(phase, system, failure);
             }
-            if (MeasureSystems) entry.TicksThisFrame += Stopwatch.GetTimestamp() - started;
+            if (MeasureSystems) system.TicksThisFrame += Stopwatch.GetTimestamp() - started;
         }
     }
 
@@ -155,7 +125,7 @@ public sealed class Schedule
         _ => true,
     };
 
-    private Entry[] Ordered(Phase phase)
+    private GameSystem[] Ordered(Phase phase)
     {
         if (_stale[(int)phase])
         {
@@ -167,36 +137,40 @@ public sealed class Schedule
 
     /// <summary>The phase's systems with every one after what it must follow, and otherwise as they were added, the
     /// band first: a schedule with no constraints runs as it was written.</summary>
-    private static Entry[] Sort(Phase phase, List<Entry> entries)
+    private static GameSystem[] Sort(Phase phase, List<GameSystem> systems)
     {
-        var written = entries.OrderBy(entry => entry.Options.Band).ThenBy(entry => entry.Added).ToList();
-        var byName = entries.ToDictionary(entry => entry.Name);
-        var mustFollow = entries.ToDictionary(entry => entry, _ => new List<Entry>());
-        foreach (var entry in entries)
-        {
-            foreach (var name in entry.Options.After ?? [])
-                if (byName.TryGetValue(name, out var earlier)) mustFollow[entry].Add(earlier);
-            foreach (var name in entry.Options.Before ?? [])
-                if (byName.TryGetValue(name, out var later)) mustFollow[later].Add(entry);
-        }
-        foreach (var later in entries)
-            foreach (var earlier in entries)
-                if (earlier.Options.Band < later.Options.Band) mustFollow[later].Add(earlier);
+        var written = systems.OrderBy(system => system.Description.Band).ThenBy(system => system.Added).ToList();
+        var mustFollow = systems.ToDictionary(system => system, _ => new List<GameSystem>());
+        foreach (var system in systems)
+            foreach (var other in systems)
+            {
+                if (other == system) continue;
+                if (IsOneOf(other, system.Description.After)) mustFollow[system].Add(other);
+                if (IsOneOf(other, system.Description.Before)) mustFollow[other].Add(system);
+                if (other.Description.Band < system.Description.Band) mustFollow[system].Add(other);
+            }
 
-        var order = new List<Entry>(entries.Count);
-        var visiting = new HashSet<Entry>();
-        var placed = new HashSet<Entry>();
-        void Place(Entry entry)
+        var order = new List<GameSystem>(systems.Count);
+        var visiting = new HashSet<GameSystem>();
+        var placed = new HashSet<GameSystem>();
+        void Place(GameSystem system)
         {
-            if (placed.Contains(entry)) return;
-            if (!visiting.Add(entry))
-                throw new InvalidOperationException($"the systems of phase {phase} wait on each other in a circle: {string.Join(", ", visiting.Select(waiting => waiting.Name))}");
-            foreach (var earlier in mustFollow[entry].OrderBy(written.IndexOf)) Place(earlier);
-            visiting.Remove(entry);
-            placed.Add(entry);
-            order.Add(entry);
+            if (placed.Contains(system)) return;
+            if (!visiting.Add(system))
+                throw new InvalidOperationException($"the systems of phase {phase} wait on each other in a circle: {string.Join(", ", visiting.Select(waiting => waiting.GetType().Name))}");
+            foreach (var earlier in mustFollow[system].OrderBy(written.IndexOf)) Place(earlier);
+            visiting.Remove(system);
+            placed.Add(system);
+            order.Add(system);
         }
-        foreach (var entry in written) Place(entry);
+        foreach (var system in written) Place(system);
         return [.. order];
+    }
+
+    private static bool IsOneOf(GameSystem system, Type[] types)
+    {
+        foreach (var type in types)
+            if (type.IsInstanceOfType(system)) return true;
+        return false;
     }
 }

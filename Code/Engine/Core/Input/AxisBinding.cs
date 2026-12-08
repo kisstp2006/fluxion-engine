@@ -2,11 +2,11 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 /// <summary>Everything that moves one axis (two keys, a second two, a controller's stick and two of its buttons) as
 /// plain numbers, so it can live in a component and in a save, laid out as the Zig engine's. Read with
-/// <see cref="Input.AxisOf"/>.
+/// <see cref="InputManager.AxisOf"/>.
 /// <code>
 /// Move = AxisBinding.Keys(Key.W, Key.S).WithPadY(0);   // spawn
 /// speed.Y = input.AxisOf(paddle.Move) * paddle.Speed;   // drive

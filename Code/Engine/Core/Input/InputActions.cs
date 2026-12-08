@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Buffers;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 /// <summary>An action as a project file holds it: a name, the inputs that set it off, and how far a stick or a
 /// trigger has to go before it counts.</summary>
@@ -25,9 +26,9 @@ internal readonly struct CompiledBinding
         Source = binding.Kind switch
         {
             InputBindingKind.Key => KeyBits.TryIndex(binding.Key, out var index) ? index : NoSource,
-            InputBindingKind.MouseButton => (uint)binding.MouseButton < Input.MouseButtonCount ? 1 << (int)binding.MouseButton : NoSource,
-            InputBindingKind.PadButton => (uint)binding.PadButton < Input.PadButtonCount ? 1 << (int)binding.PadButton : NoSource,
-            _ => (uint)binding.PadAxis < Input.PadAxisCount ? (int)binding.PadAxis : NoSource,
+            InputBindingKind.MouseButton => (uint)binding.MouseButton < Mouse.ButtonCount ? 1 << (int)binding.MouseButton : NoSource,
+            InputBindingKind.PadButton => (uint)binding.PadButton < Pads.ButtonCount ? 1 << (int)binding.PadButton : NoSource,
+            _ => (uint)binding.PadAxis < Pads.AxisCount ? (int)binding.PadAxis : NoSource,
         };
     }
 
@@ -40,7 +41,7 @@ internal readonly struct CompiledBinding
     public readonly int Pad;
 }
 
-/// <summary>Where an action is this frame; worked out by <see cref="Input"/>.</summary>
+/// <summary>Where an action is this frame; worked out by <see cref="InputManager"/>.</summary>
 internal struct ActionState
 {
     public bool Down, Pressed, Released, FixedPressed, FixedReleased;
@@ -63,11 +64,11 @@ public sealed class InputAction
     internal ActionState State;
     /// <summary>Where its bindings are in <see cref="InputActions.Compiled"/>.</summary>
     internal int FirstBinding, BindingCount;
-    private Input? _input;
+    private InputManager? _input;
     private InputActions? _set;
     private float _deadzone = DefaultDeadzone;
 
-    internal InputAction(Input input, InputActions set, string name)
+    internal InputAction(InputManager input, InputActions set, string name)
     {
         _input = input;
         _set = set;
@@ -105,6 +106,18 @@ public sealed class InputAction
     public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
 
     public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
+
+    /// <summary>Two actions as one axis, from -1 to 1.</summary>
+    public static float Axis(InputAction negative, InputAction positive) => positive.Strength - negative.Strength;
+
+    /// <summary>Four actions as a direction no longer than one, up negative as the world's y is: what a character
+    /// walks by.</summary>
+    public static Vector2 Vector(InputAction left, InputAction right, InputAction up, InputAction down)
+    {
+        var toward = new Vector2(Axis(left, right), Axis(up, down));
+        var length = toward.Length();
+        return length > 1 ? toward / length : toward;
+    }
 
     /// <summary>One more input; one it has already is not added twice. Says whether it was added.</summary>
     public bool Bind(InputBinding binding)
@@ -195,11 +208,11 @@ public sealed class InputActions
         new("ui_down", [InputBinding.OfKey(Key.Down), InputBinding.OfPadButton(GamepadButton.DpadDown), InputBinding.OfPadAxis(GamepadAxis.LeftY)]),
     ];
 
-    private readonly Input _input;
+    private readonly InputManager _input;
     private readonly List<InputAction> _actions = [];
     private readonly Dictionary<string, InputAction> _byName = new(StringComparer.Ordinal);
 
-    internal InputActions(Input input)
+    internal InputActions(InputManager input)
     {
         _input = input;
         Reset([]);
@@ -216,6 +229,26 @@ public sealed class InputActions
 
     private CompiledBinding[] _compiled = [];
     private bool _compiledStale = true;
+
+    /// <summary>Every action's edges of this frame forgotten.</summary>
+    internal void ForgetFrameEdges()
+    {
+        foreach (var action in All)
+        {
+            action.State.Pressed = false;
+            action.State.Released = false;
+        }
+    }
+
+    /// <summary>Every action's edges since the last fixed step forgotten.</summary>
+    internal void ForgetFixedEdges()
+    {
+        foreach (var action in All)
+        {
+            action.State.FixedPressed = false;
+            action.State.FixedReleased = false;
+        }
+    }
 
     internal void BindingsChanged()
     {
