@@ -7,12 +7,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Core</RootNamespace>
-    <Description>The engine's core: the world and its modules, the frame's phases and the systems in them, messages, time, input, and the application that runs a game state in a window.</Description>
+    <Description>The engine's core: the world and its modules, the frame's phases and the system classes in them, the message bus, time, the input manager with its keyboard, mouse, touch, controllers and actions, settings and commands, and the application that runs a game state in a window.</Description>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs/Fluxion.Ecs.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-platform/Code/Foundation/Platform/Managed/Fluxion.Platform/Fluxion.Platform.csproj" />
+    <!-- Describes the engine's own systems, as it does a game's. -->
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
   </ItemGroup>
 </Project>

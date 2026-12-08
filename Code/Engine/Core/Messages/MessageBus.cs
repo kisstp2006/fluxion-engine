@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.World;
 using Fluxion.Ecs;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Messages;
 
 /// <summary>Called with each message of its type, in the order they were sent.</summary>
 public delegate void MessageHandler<TMessage>(GameWorld world, Entity target, in TMessage message) where TMessage : struct;
@@ -11,7 +12,7 @@ public delegate void MessageHandler<TMessage>(GameWorld world, Entity target, in
 /// sent it, then handed to every handler of its type; what a handler sends is delivered in the same round, so
 /// everything a system set off is heard before the next one runs. Nothing is allocated once a type's queue has
 /// grown to what a frame sends.</summary>
-public sealed class Messages
+public sealed class MessageBus
 {
     /// <summary>Rounds of handlers sending messages that send messages, before it is taken for a loop.</summary>
     public const int MaxDeliveryRounds = 64;
@@ -28,12 +29,12 @@ public sealed class Messages
         public static readonly int Index = Interlocked.Increment(ref _nextIndex) - 1;
 
         public readonly List<MessageHandler<TMessage>> Handlers = [];
-        private readonly Messages _owner;
+        private readonly MessageBus _owner;
         private (Entity Target, TMessage Message)[] _queued = new (Entity, TMessage)[InitialCapacity];
         private (Entity Target, TMessage Message)[] _delivering = new (Entity, TMessage)[InitialCapacity];
         private int _queuedCount;
 
-        public Channel(Messages owner) => _owner = owner;
+        public Channel(MessageBus owner) => _owner = owner;
 
         public void Queue(Entity target, in TMessage message)
         {

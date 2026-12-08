@@ -3,7 +3,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Configuration;
 
 /// <summary>Every setting there is, by name, whatever case it is asked in; and the settings file that keeps those
 /// marked <see cref="CVarFlags.Save"/>. A value the file has for a setting not made yet (one of a module loaded

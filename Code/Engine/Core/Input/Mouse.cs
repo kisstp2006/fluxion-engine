@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Fluxion.Platform;
+
+namespace Fluxion.Core.Input;
+
+/// <summary>The mouse this frame: where the pointer is in the game area and how it moves, the wheel, and the buttons
+/// with their edges by the input's <see cref="InputManager.Clock"/>.
+/// <code>
+/// if (Input.Mouse.JustPressed(MouseButton.Left)) Shoot(Input.Mouse.Position);
+/// </code></summary>
+public sealed class Mouse
+{
+    /// <summary>The pointer's velocity is worked out over at least this many seconds.</summary>
+    public const float VelocityWindow = 0.1f;
+    /// <summary>Still for this many seconds, the pointer's velocity is nought.</summary>
+    private const float VelocityForgetSeconds = 3f;
+    internal const int ButtonCount = (int)MouseButton.Button8 + 1;
+
+    private readonly InputManager _input;
+    private uint _down, _pressed, _released, _double, _fixedPressed, _fixedReleased;
+    private Vector2 _moved;
+    private float _elapsed, _still;
+
+    internal Mouse(InputManager input) => _input = input;
+
+    /// <summary>In the game area's pixels from its top left.</summary>
+    public Vector2 Position { get; private set; }
+    /// <summary>How far the pointer moved this frame.</summary>
+    public Vector2 Delta { get; private set; }
+    /// <summary>In pixels a second, over at least <see cref="VelocityWindow"/>.</summary>
+    public Vector2 Velocity { get; private set; }
+    public bool Inside { get; internal set; } = true;
+    /// <summary>While the cursor is locked the position stays where it was and only the delta moves. Set by the
+    /// application with the cursor.</summary>
+    public bool Locked { get; set; }
+    /// <summary>How far the wheel turned this frame, in notches; positive y is away from the player.</summary>
+    public Vector2 Wheel { get; private set; }
+    /// <summary>Whether a finger's mouse is heard: the pointer it moves and the left button it holds.</summary>
+    public bool FromTouch { get; set; } = true;
+
+    public MouseButtons Held => (MouseButtons)_down;
+
+    public bool IsDown(MouseButton button) => (_down & ButtonBit(button)) != 0;
+    public bool JustPressed(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedPressed : _pressed) & ButtonBit(button)) != 0;
+    public bool JustReleased(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedReleased : _released) & ButtonBit(button)) != 0;
+    /// <summary>Whether its press this frame was the second of a double click, by the system's rule.</summary>
+    public bool DoubleClicked(MouseButton button) => (_double & ButtonBit(button)) != 0;
+
+    /// <summary>How far down a button binding is, nought or one; <paramref name="tapped"/> is set when it went down
+    /// this frame.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal float Read(in CompiledBinding binding, ref bool tapped)
+    {
+        tapped |= (_pressed & (uint)binding.Source) != 0;
+        return (_down & (uint)binding.Source) != 0 ? 1 : 0;
+    }
+
+    internal void ApplyButton(in ButtonData button)
+    {
+        if (button.FromTouch && !FromTouch) return;
+        _input.Keyboard.Mods = button.Mods;
+        // A locked pointer has no position to report.
+        if (!Locked) Position = _input.ToArea(button.X, button.Y);
+        var bit = ButtonBit(button.Button);
+        if (bit == 0) return;
+        if (button.Action != KeyAction.Repeat)
+        {
+            _input.ActionsChanged();
+            _input.EdgesAdded();
+        }
+        if (button.Action == KeyAction.Press)
+        {
+            _down |= bit;
+            _pressed |= bit;
+            _fixedPressed |= bit;
+            if (button.DoubleClick) _double |= bit;
+            _input.LastDevice = InputDevice.Keyboard;
+        }
+        else if (button.Action == KeyAction.Release)
+        {
+            _down &= ~bit;
+            _released |= bit;
+            _fixedReleased |= bit;
+        }
+        if (button.Action == KeyAction.Repeat) return;
+        _input.PushPointer(new PointerEvent
+        {
+            Kind = PointerEventKind.MouseButton, Button = button.Button, Pressed = button.Action == KeyAction.Press,
+            DoubleClick = button.DoubleClick, Position = Position, Buttons = Held, Mods = button.Mods,
+        });
+        if (_input.Touch.FromMouse && !button.FromTouch && button.Button == MouseButton.Left && !Locked)
+            _input.Touch.Touched(Touch.MouseAsFinger, Position, button.Action == KeyAction.Press ? TouchPhase.Down : TouchPhase.Up, 1);
+    }
+
+    internal void ApplyScroll(in ScrollData scroll)
+    {
+        _input.Keyboard.Mods = scroll.Mods;
+        var notches = new Vector2((float)scroll.X, (float)scroll.Y);
+        if (notches == Vector2.Zero) return;
+        Wheel += notches;
+        _input.PushPointer(new PointerEvent
+        {
+            Kind = PointerEventKind.Wheel, Relative = notches, Position = Position, Buttons = Held, Mods = scroll.Mods,
+        });
+        if ((scroll.Mods & Mods.Control) != 0 && notches.Y != 0 && _input.Touch.PinchFromCtrlWheel) _input.Touch.WheelPinch(notches.Y);
+    }
+
+    internal void ApplyCursor(in CursorData cursor)
+    {
+        if (cursor.FromTouch && !FromTouch) return;
+        var moved = new Vector2((float)cursor.Dx, (float)cursor.Dy) * _input.AreaRatio;
+        if (Locked)
+        {
+            // Movement only, and only while the window has the keyboard: in the background the mouse is another
+            // program's.
+            if (_input.Focused)
+            {
+                Delta += moved;
+                _input.PushMouseMotion(moved);
+            }
+            return;
+        }
+        Position = _input.ToArea(cursor.X, cursor.Y);
+        Delta += moved;
+        _input.PushMouseMotion(moved);
+        if (_input.Touch.FromMouse && !cursor.FromTouch && IsDown(MouseButton.Left)) _input.Touch.Touched(Touch.MouseAsFinger, Position, TouchPhase.Move, 1);
+    }
+
+    internal void BeginFrame()
+    {
+        Delta = Vector2.Zero;
+        Wheel = Vector2.Zero;
+    }
+
+    internal void ForgetFrameEdges() => _pressed = _released = _double = 0;
+
+    internal void ForgetFixedEdges() => _fixedPressed = _fixedReleased = 0;
+
+    /// <summary>Every button held lets go, with its edge.</summary>
+    internal void ReleaseAll()
+    {
+        _released |= _down;
+        _fixedReleased |= _down;
+        _down = 0;
+    }
+
+    /// <summary>Works out the pointer's velocity, with the unscaled delta: the pointer is the player's hand, not the
+    /// game's clock.</summary>
+    internal void Track(float unscaledDelta)
+    {
+        _moved += Delta;
+        _elapsed += unscaledDelta;
+        _still = Delta == Vector2.Zero ? _still + unscaledDelta : 0;
+        if (_elapsed >= VelocityWindow)
+        {
+            Velocity = _moved / _elapsed;
+            _moved = Vector2.Zero;
+            _elapsed = 0;
+        }
+        if (_still >= VelocityForgetSeconds) Velocity = Vector2.Zero;
+    }
+
+    private static uint ButtonBit(MouseButton button) => (uint)button < ButtonCount ? 1u << (int)button : 0;
+}

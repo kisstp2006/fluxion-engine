@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
-namespace Fluxion.Core;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Input;
+using Fluxion.Core.Time;
+using Fluxion.Core.World;
+
+namespace Fluxion.Core.Application;
 
 /// <summary>What a game is doing in its window: the world it runs, the camera it looks through and the actions its
 /// player has. A game has one state at a time (a menu, a level) and <see cref="GameApplication.SetState"/> moves
@@ -33,16 +38,24 @@ public abstract class GameState : IDisposable
     protected virtual void BeforeWorldUpdate() { }
     protected virtual void AfterWorldUpdate() { }
 
-    /// <summary>The name of the system that calls <see cref="ProcessInput"/>, for others to order themselves by.</summary>
-    public const string ProcessInputSystem = "game state input";
+    /// <summary>Calls <see cref="ProcessInput"/> first in the input phase, paused or not: what others order
+    /// themselves by when they read the player after the state has.</summary>
+    [RunIn(Phase.Input, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
+    public sealed class ProcessInputSystem : GameSystem
+    {
+        private readonly GameState _state;
+
+        internal ProcessInputSystem(GameState state) => _state = state;
+
+        protected override void Update() => _state.ProcessInput();
+    }
 
     internal void Activate(GameApplication application)
     {
         _application = application;
         application.Input.Actions.Reset(InputActions);
         _world = CreateWorld();
-        _world.AddSystem(Phase.Input, ProcessInputSystem, _ => ProcessInput(),
-                         new SystemOptions { Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always });
+        _world.AddSystem(new ProcessInputSystem(this));
         OnActivated();
     }
 

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Settings by name and the file that keeps them, and the console that runs
 // commands and sets settings while a game runs.
-using Fluxion.Core;
-using Fluxion.Platform;
 
 internal static partial class Program
 {

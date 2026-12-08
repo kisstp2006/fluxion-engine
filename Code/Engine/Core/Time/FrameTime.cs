@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Diagnostics;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Time;
 
 /// <summary>How long frames are: the frame's delta, the fixed steps it makes room for, the time scale. Read the
 /// clock once a frame with <see cref="Tick"/>.</summary>

@@ -3,9 +3,6 @@
 // the fixed steps and their backlog, messages heard after each system, the
 // modules, a frame that allocates nothing, the input and its actions, and the
 // application running a game state on the headless platform. Run with `zig build test-managed`.
-using Fluxion.Core;
-using Fluxion.Ecs;
-
 [Component] internal struct Position { public float X, Y; }
 [Component] internal struct Velocity { public float X, Y; }
 internal readonly record struct Hit(int Damage);
@@ -25,30 +22,48 @@ internal static partial class Program
 
     private static GameWorld TestWorld(float frameSeconds = FrameSeconds) => new(new FrameTime(frameSeconds));
 
+    // Each says its name when it runs; where is its attributes'.
+    internal abstract class Note(List<string> seen) : GameSystem
+    {
+        protected override void Update() => seen.Add(GetType().Name);
+    }
+
+    internal sealed class One(List<string> seen) : Note(seen);
+    internal sealed class Two(List<string> seen) : Note(seen);
+    [RunBefore(typeof(One))] internal sealed class BeforeOne(List<string> seen) : Note(seen);
+    [RunAfter(typeof(Two))] internal sealed class AfterTwo(List<string> seen) : Note(seen);
+    [RunIn(Phase.Update, Band = SystemBand.EngineLast)] internal sealed class EngineLast(List<string> seen) : Note(seen);
+    [RunIn(Phase.Update, Band = SystemBand.EngineFirst)] internal sealed class EngineFirst(List<string> seen) : Note(seen);
+    [RunIn(Phase.Late)] internal sealed class Late(List<string> seen) : Note(seen);
+    [RunIn(Phase.Input)] internal sealed class Reading(List<string> seen) : Note(seen);
+    [RunIn(Phase.Startup)] internal sealed class Startup(List<string> seen) : Note(seen);
+
+    [RunAfter(typeof(Egg))] internal sealed class Chicken : GameSystem { protected override void Update() { } }
+    [RunAfter(typeof(Chicken))] internal sealed class Egg : GameSystem { protected override void Update() { } }
+
     private static void Order()
     {
         using var world = TestWorld();
         var seen = new List<string>();
-        SystemFunction Note(string name) => _ => seen.Add(name);
-        world.AddSystem(Phase.Update, "first", Note("first"));
-        world.AddSystem(Phase.Update, "second", Note("second"));
-        world.AddSystem(Phase.Update, "before first", Note("before first"), new SystemOptions { Before = ["first"] });
-        world.AddSystem(Phase.Update, "after second", Note("after second"), new SystemOptions { After = ["second"] });
-        world.AddSystem(Phase.Update, "engine last", Note("engine last"), new SystemOptions { Band = SystemBand.EngineLast });
-        world.AddSystem(Phase.Update, "engine first", Note("engine first"), new SystemOptions { Band = SystemBand.EngineFirst });
-        world.AddSystem(Phase.Late, "late", Note("late"));
-        world.AddSystem(Phase.Input, "input", Note("input"));
-        world.AddSystem(Phase.Startup, "startup", Note("startup"));
+        var one = world.AddSystem(new One(seen));
+        world.AddSystem(new Two(seen));
+        world.AddSystem(new BeforeOne(seen));
+        world.AddSystem(new AfterTwo(seen));
+        world.AddSystem(new EngineLast(seen));
+        world.AddSystem(new EngineFirst(seen));
+        world.AddSystem(new Late(seen));
+        world.AddSystem(new Reading(seen));
+        world.AddSystem(new Startup(seen));
         world.Step();
-        Check(seen.SequenceEqual(["startup", "input", "engine first", "before first", "first", "second", "after second", "engine last", "late"]),
+        Check(seen.SequenceEqual(["Startup", "Reading", "EngineFirst", "BeforeOne", "One", "Two", "AfterTwo", "EngineLast", "Late"]),
               "phases in order; within one the band, then before and after, then as added: " + string.Join(", ", seen));
         seen.Clear();
         world.Step();
-        Check(!seen.Contains("startup"), "startup runs once");
+        Check(!seen.Contains("Startup"), "startup runs once");
 
         using var circle = TestWorld();
-        circle.AddSystem(Phase.Update, "a chicken", _ => { }, new SystemOptions { After = ["an egg"] });
-        circle.AddSystem(Phase.Update, "an egg", _ => { }, new SystemOptions { After = ["a chicken"] });
+        circle.AddSystem<Chicken>();
+        circle.AddSystem<Egg>();
         try
         {
             circle.Step();
@@ -56,67 +71,124 @@ internal static partial class Program
         }
         catch (InvalidOperationException circleFound)
         {
-            Check(circleFound.Message.Contains("a chicken") && circleFound.Message.Contains("an egg"), "the circle is named");
+            Check(circleFound.Message.Contains("Chicken") && circleFound.Message.Contains("Egg"), "the circle is named");
         }
-        Check(Throws<ArgumentException>(() => world.AddSystem(Phase.Update, "first", _ => { })), "a name twice in a phase");
+        Check(Throws<InvalidOperationException>(() => circle.AddSystem(one)), "a system in two worlds");
+        seen.Clear();
+        world.AddSystem(new One(seen));
+        world.Step();
+        Check(seen.Count(name => name == "One") == 2, "two of a type both run");
+        Check(world.RemoveSystem(one) && !circle.RemoveSystem(one) && one.World == null, "taken out of its world");
     }
+
+    internal abstract class Counting : GameSystem
+    {
+        public int Runs;
+
+        protected override void Update() => Runs++;
+    }
+
+    internal sealed class Pausable : Counting;
+    [RunIn(Phase.Update, Pause = PauseBehavior.WhenPaused)] internal sealed class PauseMenu : Counting;
+    [RunIn(Phase.Update, Pause = PauseBehavior.Always)] internal sealed class PauseKey : Counting;
+    [RunIn(Phase.Fixed)] internal sealed class FixedCounting : Counting;
 
     private static void Pausing()
     {
         using var world = TestWorld();
-        int pausable = 0, whenPaused = 0, always = 0, gated = 0;
-        var open = false;
-        world.AddSystem(Phase.Update, "pausable", _ => pausable++);
-        world.AddSystem(Phase.Update, "menu", _ => whenPaused++, new SystemOptions { Pause = PauseBehavior.WhenPaused });
-        world.AddSystem(Phase.Update, "pause key", _ => always++, new SystemOptions { Pause = PauseBehavior.Always });
-        world.AddSystem(Phase.Update, "gated", _ => gated++, new SystemOptions { RunIf = _ => open });
+        var pausable = world.AddSystem<Pausable>();
+        var menu = world.AddSystem<PauseMenu>();
+        var key = world.AddSystem<PauseKey>();
+        var switchedOff = world.AddSystem(new Pausable { Enabled = false });
         world.Step();
         world.Paused = true;
         world.Step();
-        open = true;
+        switchedOff.Enabled = true;
         world.Paused = false;
         world.Step();
-        Check(pausable == 2 && whenPaused == 1 && always == 3 && gated == 1, "pause and conditions");
+        Check(pausable.Runs == 2 && menu.Runs == 1 && key.Runs == 3 && switchedOff.Runs == 1, "pause, and a system switched off");
+    }
+
+    [RunIn(Phase.Fixed)]
+    internal sealed class StepWatch : GameSystem
+    {
+        public int Steps;
+        public bool DeltasRight = true;
+
+        protected override void Update()
+        {
+            Steps++;
+            DeltasRight &= World.InFixedStep && Time.Delta == Time.FixedDelta;
+        }
+    }
+
+    internal sealed class FrameWatch : GameSystem
+    {
+        public int Frames;
+        public bool DeltasRight = true;
+
+        protected override void Update()
+        {
+            Frames++;
+            DeltasRight &= !World.InFixedStep && MathF.Abs(Time.Delta - FrameSeconds) < Tolerance;
+        }
     }
 
     private static void FixedSteps()
     {
         using var world = TestWorld();
-        int steps = 0, framesSeen = 0;
-        var deltasRight = true;
-        world.AddSystem(Phase.Fixed, "step", seen =>
-        {
-            steps++;
-            deltasRight &= seen.InFixedStep && seen.Time.Delta == seen.Time.FixedDelta;
-        });
-        world.AddSystem(Phase.Update, "frame", seen =>
-        {
-            framesSeen++;
-            deltasRight &= !seen.InFixedStep && MathF.Abs(seen.Time.Delta - FrameSeconds) < Tolerance;
-        });
+        var steps = world.AddSystem<StepWatch>();
+        var frames = world.AddSystem<FrameWatch>();
         const int Frames = 10;
         for (var frame = 0; frame < Frames; frame++) world.Step();
-        Check(steps == Frames * 2 && framesSeen == Frames, "a thirtieth of a second is two sixtieths: " + steps);
-        Check(deltasRight, "the step's delta inside, the frame's outside");
+        Check(steps.Steps == Frames * 2 && frames.Frames == Frames, "a thirtieth of a second is two sixtieths: " + steps.Steps);
+        Check(steps.DeltasRight && frames.DeltasRight, "the step's delta inside, the frame's outside");
         Check(Math.Abs(world.Time.Elapsed - Frames * FrameSeconds) < Tolerance, "elapsed");
 
         const float Stall = 1f;
         using var stalled = TestWorld(Stall);
-        var stalledSteps = 0;
-        stalled.AddSystem(Phase.Fixed, "step", _ => stalledSteps++);
+        var stalledSteps = stalled.AddSystem<FixedCounting>();
         stalled.Step();
         var clamped = (int)(FrameTime.DefaultMaxDelta / FrameTime.DefaultFixedDelta);
-        Check(stalledSteps == Math.Min(clamped, FrameTime.DefaultMaxFixedSteps), "a stall clamped, the backlog dropped: " + stalledSteps);
+        Check(stalledSteps.Runs == Math.Min(clamped, FrameTime.DefaultMaxFixedSteps), "a stall clamped, the backlog dropped: " + stalledSteps.Runs);
 
         using var stopped = TestWorld();
-        var stoppedSteps = 0;
-        stopped.AddSystem(Phase.Fixed, "step", _ => stoppedSteps++);
+        var stoppedSteps = stopped.AddSystem<FixedCounting>();
         stopped.Time.Scale = 0;
         stopped.Step();
-        Check(stoppedSteps == 0, "scale 0: no steps");
+        Check(stoppedSteps.Runs == 0, "scale 0: no steps");
         stopped.Time.StepOnce();
         stopped.Step();
-        Check(stoppedSteps == 1, "step once moves a stopped world one step");
+        Check(stoppedSteps.Runs == 1, "step once moves a stopped world one step");
+    }
+
+    /// <summary>Sends a hit of each damage to its target every frame.</summary>
+    internal sealed class Hitter(Entity target, params int[] damages) : GameSystem
+    {
+        protected override void Update()
+        {
+            foreach (var damage in damages) World.Send(target, new Hit(damage));
+        }
+    }
+
+    internal sealed class NextSystem(List<string> heard) : GameSystem
+    {
+        protected override void Update() => heard.Add("next system");
+    }
+
+    [RunIn(Phase.Late)]
+    internal sealed class Echoes(Entity target, int times) : GameSystem
+    {
+        protected override void Update() => World.Send(target, new Echo(times));
+    }
+
+    internal sealed class HalfDone : GameSystem
+    {
+        protected override void Update()
+        {
+            World.Send(default, new Hit(1));
+            throw new InvalidOperationException("broken");
+        }
     }
 
     private static void MessagesHeard()
@@ -130,30 +202,22 @@ internal static partial class Program
             heard.Add($"echo {echo.Remaining}");
             if (echo.Remaining > 0) from.Send(to, new Echo(echo.Remaining - 1));
         });
-        world.AddSystem(Phase.Update, "hitter", from =>
-        {
-            from.Send(target, new Hit(3));
-            from.Send(target, new Hit(5));
-        });
-        world.AddSystem(Phase.Update, "after", _ => heard.Add("next system"));
-        world.AddSystem(Phase.Late, "echoes", from => from.Send(target, new Echo(2)));
+        world.AddSystem(new Hitter(target, 3, 5));
+        world.AddSystem(new NextSystem(heard));
+        world.AddSystem(new Echoes(target, 2));
         world.Step();
         Check(heard.SequenceEqual([$"hit 3 on {target.Index}", $"hit 5 on {target.Index}", "next system", "echo 2", "echo 1", "echo 0"]),
               "heard after the system that sent them, in order, and what handlers send in the same delivery: " + string.Join(", ", heard));
 
         using var looping = TestWorld();
         looping.Messages.Handle((GameWorld from, Entity to, in Echo _) => from.Send(to, new Echo(0)));
-        looping.AddSystem(Phase.Update, "start", from => from.Send(default, new Echo(0)));
+        looping.AddSystem(new Echoes(default, 0));
         Check(Throws<SystemFailedException>(looping.Step), "a handler answering itself is stopped");
 
         using var failing = TestWorld();
         var failedHits = 0;
         failing.Messages.Handle((GameWorld _, Entity _, in Hit _) => failedHits++);
-        failing.AddSystem(Phase.Update, "half done", from =>
-        {
-            from.Send(default, new Hit(1));
-            throw new InvalidOperationException("broken");
-        });
+        var halfDone = failing.AddSystem<HalfDone>();
         try
         {
             failing.Step();
@@ -161,25 +225,21 @@ internal static partial class Program
         }
         catch (SystemFailedException failure)
         {
-            Check(failure.System == "half done" && failure.Phase == Phase.Update && failure.InnerException is InvalidOperationException, "the failure names its system");
+            Check(failure.System == halfDone && failure.Phase == Phase.Update && failure.InnerException is InvalidOperationException
+                  && failure.Message.Contains(nameof(HalfDone)), "the failure names its system");
         }
-        failing.Schedule.Remove(Phase.Update, "half done");
+        failing.RemoveSystem(halfDone);
         failing.Step();
         Check(failedHits == 0, "what a failed system sent is not heard");
     }
 
-    private sealed class Mover(List<string> log) : WorldModule
+    [RunIn(Phase.Fixed, Band = SystemBand.EngineLast)]
+    internal sealed class Move : GameSystem
     {
-        protected override void Initialize()
+        protected override void Update()
         {
-            log.Add("mover joins");
-            World.AddSystem(Phase.Fixed, "move", Move, new SystemOptions { Band = SystemBand.EngineLast });
-        }
-
-        private static void Move(GameWorld world)
-        {
-            var step = world.Time.Delta;
-            foreach (var chunk in world.Entities.Query<Position, Velocity>())
+            var step = Time.Delta;
+            foreach (var chunk in World.Entities.Query<Position, Velocity>())
             {
                 var positions = chunk.Column<Position>(0);
                 var velocities = chunk.Column<Velocity>(1);
@@ -189,6 +249,15 @@ internal static partial class Program
                     positions[row].Y += velocities[row].Y * step;
                 }
             }
+        }
+    }
+
+    private sealed class Mover(List<string> log) : WorldModule
+    {
+        protected override void Initialize()
+        {
+            log.Add("mover joins");
+            World.AddSystem<Move>();
         }
 
         public override void Dispose()
@@ -222,9 +291,18 @@ internal static partial class Program
             world.Step();
             ref var at = ref world.Entities.Get<Position>(mover);
             Check(MathF.Abs(at.X - 2) < Tolerance && MathF.Abs(at.Y + 1) < Tolerance, "the module's system moved the entity two steps");
-            Check(world.Module<Mover>() != null && world.Schedule.SystemsIn(Phase.Fixed).Single() == "move", "the module and its system");
+            Check(world.Module<Mover>() != null && world.Schedule.SystemsIn(Phase.Fixed).Single() is Move, "the module and its system");
         }
         Check(log.SequenceEqual(["mover joins", "watcher joins, mover is there: True", "watcher goes", "mover goes"]), "modules leave in reverse: " + string.Join(", ", log));
+    }
+
+    internal sealed class HitCounter : GameSystem
+    {
+        public int Hits;
+
+        protected override void OnAdded() => World.Messages.Handle((GameWorld _, Entity _, in Hit hit) => Hits += hit.Damage);
+
+        protected override void Update() { }
     }
 
     private static void NothingAllocated()
@@ -232,15 +310,14 @@ internal static partial class Program
         using var world = TestWorld();
         world.AddModule(new Mover([]));
         var target = world.Entities.Spawn(new Position(), new Velocity { X = 1 });
-        var hits = 0;
-        world.Messages.Handle((GameWorld _, Entity _, in Hit hit) => hits += hit.Damage);
-        world.AddSystem(Phase.Update, "hitter", from => from.Send(target, new Hit(1)));
+        var counter = world.AddSystem<HitCounter>();
+        world.AddSystem(new Hitter(target, 1));
         const int WarmUpFrames = 4, MeasuredFrames = 1000;
         for (var frame = 0; frame < WarmUpFrames; frame++) world.Step();
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var frame = 0; frame < MeasuredFrames; frame++) world.Step();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check(allocated == 0 && hits == WarmUpFrames + MeasuredFrames, $"a frame allocates nothing ({allocated} bytes in {MeasuredFrames} frames)");
+        Check(allocated == 0 && counter.Hits == WarmUpFrames + MeasuredFrames, $"a frame allocates nothing ({allocated} bytes in {MeasuredFrames} frames)");
     }
 
     private static bool Throws<TException>(Action action) where TException : Exception
@@ -259,7 +336,7 @@ internal static partial class Program
         Modules();
         NothingAllocated();
         KeysAndButtons();
-        Pads();
+        Controllers();
         Actions();
         FixedClock();
         InputMapFile();

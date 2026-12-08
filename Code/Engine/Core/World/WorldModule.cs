@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-namespace Fluxion.Core;
+namespace Fluxion.Core.World;
 
 /// <summary>A part of a world that works on it each frame: physics, the render world, sound, navigation. A module
 /// adds its systems to the schedule when it joins a world and keeps its own state beside the entities, not in their

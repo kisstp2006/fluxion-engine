@@ -2,7 +2,7 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Platform;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Input;
 
 /// <summary>One bit for each key the platform names, from nought to <see cref="Key.Menu"/>: held in place, so a
 /// frame's key edges allocate nothing.</summary>

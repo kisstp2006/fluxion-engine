@@ -3,9 +3,6 @@
 // drops and dialog answers, an axis binding kept in a component, and an
 // action said in words.
 using System.Numerics;
-using Fluxion.Core;
-using Fluxion.Ecs;
-using Fluxion.Platform;
 
 internal static partial class Program
 {
@@ -15,14 +12,14 @@ internal static partial class Program
         new() { Kind = EventKind.Touch, Touch = new TouchData { Finger = finger, Phase = phase, X = x, Y = y, Pressure = 1 } };
 
     /// <summary>One frame of fingers: the frame begins, the events come, and the gestures are followed.</summary>
-    private static void TouchFrame(Input input, float seconds = TouchFrameSeconds, params Event[] happenings)
+    private static void TouchFrame(InputManager input, float seconds = TouchFrameSeconds, params Event[] happenings)
     {
         input.BeginFrame();
         foreach (var happened in happenings) input.Apply(happened);
         input.Track(seconds);
     }
 
-    private static int Count(Input input, PointerEventKind kind)
+    private static int Count(InputManager input, PointerEventKind kind)
     {
         var count = 0;
         foreach (ref readonly var pointerEvent in input.PointerEvents)
@@ -30,7 +27,7 @@ internal static partial class Program
         return count;
     }
 
-    private static PointerEvent First(Input input, PointerEventKind kind)
+    private static PointerEvent First(InputManager input, PointerEventKind kind)
     {
         foreach (ref readonly var pointerEvent in input.PointerEvents)
             if (pointerEvent.Kind == kind) return pointerEvent;
@@ -39,18 +36,18 @@ internal static partial class Program
 
     private static void Fingers()
     {
-        var input = new Input();
+        var input = new InputManager();
         TouchFrame(input, happenings: [TouchEvent(7, TouchPhase.Down, 100, 100)]);
-        Check(input.Touchscreen && input.FingersDown == 1 && input.TryGetTouch(7, out var touch) && touch.Pressed && touch.IsMouse,
+        Check(input.Touch.HasTouchscreen && input.Touch.FingersDown == 1 && input.Touch.TryGet(7, out var touch) && touch.Pressed && touch.IsMouse,
               "a finger touches, the first is the mouse");
         TouchFrame(input, happenings: [TouchEvent(7, TouchPhase.Move, 102, 100), TouchEvent(7, TouchPhase.Move, 104, 101)]);
-        Check(input.TryGetTouch(7, out touch) && !touch.Pressed && touch.Relative == new Vector2(4, 1) && Count(input, PointerEventKind.TouchMotion) == 1,
+        Check(input.Touch.TryGet(7, out touch) && !touch.Pressed && touch.Relative == new Vector2(4, 1) && Count(input, PointerEventKind.TouchMotion) == 1,
               "a frame's moving is one motion event a finger");
         TouchFrame(input, happenings: [TouchEvent(7, TouchPhase.Up, 104, 101)]);
-        Check(input.TryGetTouch(7, out touch) && touch.Released && input.FingersDown == 0 && Count(input, PointerEventKind.Tap) == 1,
+        Check(input.Touch.TryGet(7, out touch) && touch.Released && input.Touch.FingersDown == 0 && Count(input, PointerEventKind.Tap) == 1,
               "lifted near where it touched: a tap, the finger kept for its last frame");
         TouchFrame(input, happenings: [TouchEvent(8, TouchPhase.Down, 106, 100), TouchEvent(8, TouchPhase.Up, 106, 100)]);
-        Check(!input.TryGetTouch(7, out _) && First(input, PointerEventKind.Tap).TapCount == 2, "soon and near: a double tap");
+        Check(!input.Touch.TryGet(7, out _) && First(input, PointerEventKind.Tap).TapCount == 2, "soon and near: a double tap");
 
         TouchFrame(input, happenings: [TouchEvent(1, TouchPhase.Down, 0, 0)]);
         var longPresses = 0;
@@ -73,22 +70,22 @@ internal static partial class Program
               "flicked far and fast: a swipe, " + swipe.Velocity);
 
         TouchFrame(input, happenings: [TouchEvent(3, TouchPhase.Down, 100, 100), TouchEvent(4, TouchPhase.Down, 200, 100)]);
-        Check(input.TwoFingers.Active && input.TwoFingers.Factor == 1 && Count(input, PointerEventKind.Pinch) == 0, "a new pair says nothing yet");
+        Check(input.Touch.TwoFingers.Active && input.Touch.TwoFingers.Factor == 1 && Count(input, PointerEventKind.Pinch) == 0, "a new pair says nothing yet");
         TouchFrame(input, happenings: [TouchEvent(3, TouchPhase.Move, 50, 100), TouchEvent(4, TouchPhase.Move, 250, 100)]);
-        Check(Near(input.TwoFingers.Factor, 2) && Near(First(input, PointerEventKind.Pinch).Scale, 2) && Count(input, PointerEventKind.Pan) == 0,
+        Check(Near(input.Touch.TwoFingers.Factor, 2) && Near(First(input, PointerEventKind.Pinch).Scale, 2) && Count(input, PointerEventKind.Pan) == 0,
               "spread to twice as far apart, the middle still: a pinch");
         TouchFrame(input, happenings: [TouchEvent(4, TouchPhase.Move, 150, 200)]);
-        Check(input.TwoFingers.Rotation > 0 && Count(input, PointerEventKind.Rotate) == 1 && Count(input, PointerEventKind.Pan) == 1,
+        Check(input.Touch.TwoFingers.Rotation > 0 && Count(input, PointerEventKind.Rotate) == 1 && Count(input, PointerEventKind.Pan) == 1,
               "one finger moved round: they turned and their middle moved");
         TouchFrame(input, happenings: [TouchEvent(3, TouchPhase.Cancel, 50, 100)]);
         Check(Count(input, PointerEventKind.Tap) == 0 && First(input, PointerEventKind.Touch).Canceled, "canceled: nothing happens");
         TouchFrame(input, happenings: [TouchEvent(4, TouchPhase.Up, 150, 200)]);
-        Check(Count(input, PointerEventKind.Tap) == 0 && !input.TwoFingers.Active, "a pair's finger is no tap");
+        Check(Count(input, PointerEventKind.Tap) == 0 && !input.Touch.TwoFingers.Active, "a pair's finger is no tap");
     }
 
     private static void PointerEventsHeard()
     {
-        var input = new Input();
+        var input = new InputManager();
         input.BeginFrame();
         input.Apply(ButtonEvent(MouseButton.Left, KeyAction.Press, 10, 20));
         input.Apply(CursorEvent(12, 20, 2, 0));
@@ -102,7 +99,7 @@ internal static partial class Program
               "the frame's moving is one motion");
         Check(First(input, PointerEventKind.Wheel).Relative.Y == 2 && Near(First(input, PointerEventKind.Pinch).Factor, 1.21f),
               "the wheel, and with Ctrl a pinch");
-        Check(!input.TryGetTouch(Input.MouseAsFinger, out _), "the mouse is no finger unless asked");
+        Check(!input.Touch.TryGet(Touch.MouseAsFinger, out _), "the mouse is no finger unless asked");
         input.PointerHandled = true;
         input.BeginFrame();
         Check(input.PointerEvents.IsEmpty && !input.PointerHandled, "a new frame forgets the pointer's events and who took it");
@@ -118,11 +115,11 @@ internal static partial class Program
         input.BeginFrame();
         Check(input.Drops.IsEmpty && input.DialogAnswers.IsEmpty, "a frame's only");
 
-        var mouseTouch = new Input { TouchFromMouse = true };
+        var mouseTouch = new InputManager { Touch = { FromMouse = true } };
         mouseTouch.BeginFrame();
         mouseTouch.Apply(ButtonEvent(MouseButton.Left, KeyAction.Press, 10, 20));
         mouseTouch.Apply(CursorEvent(15, 24, 5, 4));
-        Check(mouseTouch.TryGetTouch(Input.MouseAsFinger, out var mouseFinger) && mouseFinger.Position == new Vector2(15, 24) &&
+        Check(mouseTouch.Touch.TryGet(Touch.MouseAsFinger, out var mouseFinger) && mouseFinger.Position == new Vector2(15, 24) &&
               !mouseFinger.IsMouse, "the left button is a finger as well, when asked");
     }
 
@@ -130,7 +127,7 @@ internal static partial class Program
 
     private static void AxesAndWords()
     {
-        var input = new Input();
+        var input = new InputManager();
         var move = AxisBinding.Keys(Key.W, Key.S).OrKeys(Key.Up, Key.Down).WithPadY(0);
         input.BeginFrame();
         input.Apply(KeyEvent(Key.S, KeyAction.Press));
@@ -140,7 +137,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.Down, KeyAction.Press));
         var axes = (float[])RestingAxes.Clone();
         axes[(int)GamepadAxis.LeftY] = 1;
-        input.ReadPad(0, connected: true, Input.PadButtonBit(GamepadButton.DpadDown), axes);
+        input.Pads.ReadSlot(0, connected: true, Pads.ButtonBit(GamepadButton.DpadDown), axes);
         Check(input.AxisOf(move) == 1 && input.AxisOf(AxisBinding.None) == 0, "held to the range; nothing bound reads nought");
 
         using var world = TestWorld();
@@ -151,7 +148,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.E, KeyAction.Press));
         Check(jump.Describe() == "Space", "said as the keyboard's, the player on the keyboard");
         input.BeginFrame();
-        input.ReadPad(1, connected: true, Input.PadButtonBit(GamepadButton.B), RestingAxes);
+        input.Pads.ReadSlot(1, connected: true, Pads.ButtonBit(GamepadButton.B), RestingAxes);
         Check(jump.Describe() == "Pad A" && input.Actions.Add(new InputActionDefinition("none", [])).Describe() == "",
               "said as the controller's once the player picks one up");
     }

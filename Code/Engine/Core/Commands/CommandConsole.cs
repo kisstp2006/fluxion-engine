@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Text;
+using Fluxion.Core.Configuration;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Commands;
 
 public enum ConsoleLineKind : byte
 {

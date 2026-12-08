@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Numerics;
 
-namespace Fluxion.Core;
+namespace Fluxion.Core.Graphics;
 
 public enum CameraProjection : byte { Perspective, Orthographic }
 
