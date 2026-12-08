@@ -51,6 +51,7 @@ const Color = @import("../math/color.zig").Color;
 const mesh = @import("../render/mesh.zig");
 const lightmap_uv = @import("../render/lightmap_uv.zig");
 const lods = @import("../render/lods.zig");
+const bone_sets = @import("../render/bone_sets.zig");
 const Material3D = @import("../render/render3d_components.zig").Material3DData;
 const TextureHandle = @import("assets.zig").TextureHandle;
 
@@ -179,6 +180,10 @@ pub const MeshData = struct {
     /// Each vertex's bones, for a mesh a skin bends; empty for one that is
     /// not. See `mesh.SkinVertex`.
     skin: []mesh.SkinVertex = &.{},
+    /// The sets of bones its surfaces are drawn with, for one whose
+    /// vertices name more than a draw is bent by; empty for any other. See
+    /// `render/bone_sets.zig`.
+    bone_sets: []mesh.BoneSet = &.{},
     /// Its morphs, once built: the gpa's, given away with `take`. See
     /// `mesh.Morph`.
     morphs: []mesh.Morph = &.{},
@@ -192,9 +197,9 @@ pub const MeshData = struct {
     extensions: json.Value = .null,
     extras: json.Value = .null,
 
-    /// The vertices, indices, surfaces, skin, levels and morphs, which are
-    /// the caller's from here.
-    pub fn take(self: *MeshData) struct { []mesh.Vertex, []u32, []mesh.Surface, []mesh.SkinVertex, []mesh.Lod, []mesh.Morph } {
+    /// The vertices, indices, surfaces, skin, levels, morphs and bone sets,
+    /// which are the caller's from here.
+    pub fn take(self: *MeshData) struct { []mesh.Vertex, []u32, []mesh.Surface, []mesh.SkinVertex, []mesh.Lod, []mesh.Morph, []mesh.BoneSet } {
         defer {
             self.vertices = &.{};
             self.indices = &.{};
@@ -202,8 +207,9 @@ pub const MeshData = struct {
             self.skin = &.{};
             self.lods = &.{};
             self.morphs = &.{};
+            self.bone_sets = &.{};
         }
-        return .{ self.vertices, self.indices, self.surfaces, self.skin, self.lods, self.morphs };
+        return .{ self.vertices, self.indices, self.surfaces, self.skin, self.lods, self.morphs, self.bone_sets };
     }
 };
 
@@ -352,6 +358,8 @@ pub const Model = struct {
             self.gpa.free(held.surfaces);
             self.gpa.free(held.materials);
             self.gpa.free(held.skin);
+            for (held.bone_sets) |set| set.deinit(self.gpa);
+            self.gpa.free(held.bone_sets);
             for (held.lods) |*level| level.deinit(self.gpa);
             self.gpa.free(held.lods);
             for (held.morphs) |morph| morph.deinit(self.gpa);
@@ -1475,6 +1483,28 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     }
     if (surfaces.items.len == 0) try surfaces.append(gpa, .{ .first_index = 0, .index_count = 0 });
     if (surfaces.items.len == 1 and materials.items.len == 0) try materials.append(gpa, null);
+    // Bent by more bones than one draw is: its surfaces split into pieces,
+    // each drawn with a set of them, and a vertex two sets share copied
+    // with its morphs. See `render/bone_sets.zig`.
+    var sets: []mesh.BoneSet = &.{};
+    errdefer {
+        for (sets) |set| set.deinit(gpa);
+        gpa.free(sets);
+    }
+    if (skinned and bone_sets.needed(skin.items)) {
+        const given_vertices: u32 = @intCast(vertices.items.len);
+        var pieces = try bone_sets.split(gpa, &vertices, &skin, indices.items, surfaces.items);
+        defer pieces.deinit(gpa);
+        for (moves) |*list| try bone_sets.copyDeltas(gpa, list, pieces.copies, given_vertices);
+        const split_materials = try gpa.alloc(?u32, pieces.origins.len);
+        defer gpa.free(split_materials);
+        for (pieces.origins, split_materials) |origin, *material| material.* = materials.items[origin];
+        materials.clearRetainingCapacity();
+        try materials.appendSlice(gpa, split_materials);
+        surfaces.clearRetainingCapacity();
+        try surfaces.appendSlice(gpa, pieces.surfaces);
+        sets = pieces.takeSets();
+    }
     const own_vertices = try vertices.toOwnedSlice(gpa);
     const own_indices = indices.toOwnedSlice(gpa) catch |err| {
         gpa.free(own_vertices);
@@ -1506,7 +1536,7 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
     // against each other at rest - what bones take apart stays apart.
     // One with morphs has none: a level made at rest would join what a
     // morph takes apart, the lips of a mouth it opens.
-    const parts: []const u32 = if (skinned and !morphed) try piecesOf(gpa, skin.items) else &.{};
+    const parts: []const u32 = if (skinned and !morphed) try piecesOf(gpa, skin.items, built.indices, surfaces.items, sets.len > 0) else &.{};
     defer gpa.free(parts);
     const levels = if (morphed) try gpa.alloc(mesh.Lod, 0) else (try lods.read(gpa, model.lod_file, at, lods.hashOf(built.vertices, built.indices), surfaces.items, built.vertices.len)) orelse
         if (model.make_lods) made: {
@@ -1530,6 +1560,8 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
         made_morphs += 1;
     }
     held.skin = try skin.toOwnedSlice(gpa);
+    held.bone_sets = sets;
+    sets = &.{};
     held.surfaces = try surfaces.toOwnedSlice(gpa);
     held.materials = try materials.toOwnedSlice(gpa);
     held.vertices = built.vertices;
@@ -1541,15 +1573,18 @@ pub fn buildMesh(model: *Model, at: usize) Error!void {
 }
 
 /// Each vertex's piece, for the levels of a mesh a skeleton bends: the bone
-/// that moves it most.
-fn piecesOf(gpa: Allocator, skin: []const mesh.SkinVertex) Allocator.Error![]u32 {
+/// that moves it most, and for a mesh split into sets of bones, its set -
+/// no level joins two sets either.
+fn piecesOf(gpa: Allocator, skin: []const mesh.SkinVertex, indices: []const u32, surfaces: []const mesh.Surface, in_sets: bool) Allocator.Error![]u32 {
+    const set_of: []const u32 = if (in_sets) try bone_sets.setsOfVertices(gpa, skin.len, indices, surfaces) else &.{};
+    defer gpa.free(set_of);
     const out = try gpa.alloc(u32, skin.len);
-    for (skin, out) |held, *piece| {
+    for (skin, out, 0..) |held, *piece, v| {
         var most: usize = 0;
         for (held.weights, 0..) |weight, at| {
             if (weight > held.weights[most]) most = at;
         }
-        piece.* = held.joints[most];
+        piece.* = bone_sets.pieceOf(if (in_sets) set_of[v] else mesh.no_bone_set, held.joints[most]);
     }
     return out;
 }
@@ -1866,7 +1901,7 @@ test "a skin's bones, its vertices' weights and an animation's channels are read
     // each triangle's corners made apart, and their bones with them.
     const square = model.meshes[0];
     try testing.expectEqual(@as(usize, 6), square.skin.len);
-    try testing.expectEqual([4]u8{ 0, 1, 0, 0 }, square.skin[0].joints);
+    try testing.expectEqual([4]u16{ 0, 1, 0, 0 }, square.skin[0].joints);
     try testing.expectEqual(@as(f32, 1), square.skin[0].weights[0]);
     try testing.expectApproxEqAbs(@as(f32, 0.5), square.skin[2].weights[0], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1), square.skin[2].weights[0] + square.skin[2].weights[1], 0.0001);

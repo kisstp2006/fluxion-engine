@@ -563,6 +563,17 @@ fn spelled(comptime E: type, text: []const u8) ?E {
     return null;
 }
 
+/// The person's bone called `name`: as the spec spells it, `leftUpperArm`,
+/// or as `HumanBone` does, `left_upper_arm`. Null for none.
+pub fn humanBoneNamed(name: []const u8) ?HumanBone {
+    return spelled(HumanBone, name) orelse std.meta.stringToEnum(HumanBone, name);
+}
+
+/// The preset called `name`, as the spec spells it or as `Preset` does.
+pub fn presetNamed(name: []const u8) ?Preset {
+    return spelled(Preset, name) orelse std.meta.stringToEnum(Preset, name);
+}
+
 /// The avatar `model` is, or null for a glTF that is not VRM - one whose
 /// `extensions` have neither `VRMC_vrm` nor `VRM`; one with both is 1.0.
 pub fn read(gpa: Allocator, model: *const gltf.Model) Allocator.Error!?Avatar {

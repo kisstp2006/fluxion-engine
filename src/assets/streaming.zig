@@ -308,7 +308,7 @@ pub const Streams = struct {
                         // toward several prefetched packages cannot upload them
                         // all together in the renderer later.
                         if (app.meshes.keptOf(entry.mesh_handle)) |kept| {
-                            _ = kept.uploaded(&app.device) catch |err| {
+                            _ = kept.uploaded(app.gpa, &app.device) catch |err| {
                                 log.warn("stream GPU {s}: {t}", .{ entry.source, err });
                                 entry.failed = true;
                                 self.evict(app, entry);

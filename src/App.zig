@@ -3848,15 +3848,19 @@ pub fn animationNames(self: *App, player: ecs.Entity) Allocator.Error![]const []
     return self.animation_libraries.namesOf(self.gpa, &self.world, player);
 }
 
-/// Whether an `AnimationPlayer`'s library has an animation of that name.
+/// Whether an `AnimationPlayer`'s library has an animation - or a blend
+/// space - of that name.
 pub fn hasAnimation(self: *App, player: ecs.Entity, name: []const u8) bool {
-    return self.animation_libraries.ofPlayer(&self.world, player, name) != null;
+    return self.animation_libraries.playableOf(&self.world, player, name) != null;
 }
 
-/// How many seconds an animation of an `AnimationPlayer` lasts; nought for
-/// one it has not.
+/// How many seconds an animation of an `AnimationPlayer` lasts - a blend
+/// space, where the player's blend is now; nought for one it has not.
 pub fn animationLength(self: *App, player: ecs.Entity, name: []const u8) f32 {
-    return if (self.animation_libraries.ofPlayer(&self.world, player, name)) |found| found.length else 0;
+    const playable = self.animation_libraries.playableOf(&self.world, player, name) orelse return 0;
+    const held = self.world.get(player, animation.AnimationPlayer).?;
+    const library = self.animation_libraries.get(held.library).?;
+    return playable.seconds(library, .{ held.blend_x, held.blend_y });
 }
 
 // -------------------------------------------------------------------------

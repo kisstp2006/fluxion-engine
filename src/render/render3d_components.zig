@@ -383,6 +383,12 @@ pub const Camera3D = extern struct {
     current: bool = false,
     /// The render layers it sees.
     cull_mask: u32 = 0xFFFF_FFFF,
+    /// Render layers it does not see whose meshes still throw their
+    /// shadows into its picture: a first-person camera's own body, on a
+    /// layer its `cull_mask` leaves out so the camera inside the head does
+    /// not see it, still casts its whole shadow. Only what `cull_mask` sees
+    /// casts one where this is nought.
+    shadow_layers: u32 = 0,
     /// The render layers it draws over everything else, after the rest and
     /// with a depth of their own: a first-person weapon, which then never
     /// sinks into a wall it is held against. What is on them - a mesh's own
@@ -418,6 +424,7 @@ pub const Camera3D = extern struct {
         .far = .{ attr.Range{ .min = 0.01, .max = 1_000_000 }, attr.Doc{ .text = "Nothing further is drawn" } },
         .current = .{attr.Doc{ .text = "The one the screen is seen through" }},
         .cull_mask = .{ attr.Layers{ .names = .render_3d }, attr.Doc{ .text = "The render layers it sees" } },
+        .shadow_layers = .{ attr.Layers{ .names = .render_3d }, attr.Doc{ .text = "Render layers it does not see whose shadows it still shows: a first-person body left out of the cull mask" } },
         .front_layers = .{ attr.Layers{ .names = .render_3d }, attr.Doc{ .text = "The render layers it draws over everything else, with a depth of their own: a first-person weapon" } },
         .front_shadow_reach = .{ attr.Unit{ .text = "m" }, attr.Range{ .min = 0, .max = 10 }, attr.Doc{ .text = "How far toward a light what is on the front layers looks for its shadow: nothing nearer it - the body holding a first-person weapon - shadows it" } },
         .front_fov = .{ attr.Angle{}, attr.Range{ .min = 0, .max = std.math.degreesToRadians(179.0) }, attr.Doc{ .text = "The field of view what is on the front layers is drawn with; nought for the camera's own" } },

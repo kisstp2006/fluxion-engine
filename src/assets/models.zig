@@ -37,10 +37,22 @@
 //! ends in `loop` goes round and round, and with `"loop_animations": true`
 //! in the `.import` file every one does.
 //!
+//! **A person.** A VRM is an avatar, and so is a model whose import names
+//! which of its nodes is which of a person's bones - `"humanoid": "mixamo"`
+//! for a Mixamo rig's, by their names, or `"listed"` with `humanoid_bones`:
+//! its root gets an `Avatar3D`, and an animation of a person plays on it.
+//! With `"humanoid_animations": true`, its own animations are read as a
+//! person's: each of its person's bones keyed in a person's space, to play
+//! on any avatar; what moves anything else is kept as it is. A `.vrma`'s
+//! always are, and are nothing else.
+//!
 //! - **glTF 2.0** - `.glb`, or `.gltf` with its files beside it - is read
 //!   as it is: see `assets/gltf.zig`.
 //! - **VRM** - `.vrm`, 0.x or 1.0 - is a `.glb`, read as one; what makes
 //!   it an avatar is read from it by `assets/vrm.zig`.
+//! - **VRM animation** - `.vrma` - is a `.glb` too, whose animations are a
+//!   person's, to play on any avatar: see `assets/vrma.zig` and
+//!   `animation/humanoid.zig`.
 //! - **FBX and Blender files** are turned into glTF by an editor, with the
 //!   Blender it finds on the machine, into the project's
 //!   `.fluxion/imported/` folder; a game reads that. One no editor has
@@ -73,6 +85,7 @@ const attr = @import("../reflect/attr.zig");
 const file_table = @import("file_table.zig");
 const gltf = @import("gltf.zig");
 const vrm = @import("vrm.zig");
+const vrma = @import("vrma.zig");
 const vrm_meta = @import("vrm_meta.zig");
 const vrm_materials = @import("vrm_materials.zig");
 const mesh = @import("../render/mesh.zig");
@@ -90,12 +103,13 @@ const animation = @import("../animation/animation.zig");
 const expressions = @import("../animation/expressions.zig");
 const avatars = @import("../animation/avatars.zig");
 const springs = @import("../animation/springs.zig");
+const humanoid = @import("../animation/humanoid.zig");
 const Value = @import("../reflect/property.zig").Value;
 
 const log = std.log.scoped(.fluxion_engine);
 
 /// The endings of the files a model is read from.
-pub const extensions = [_][]const u8{ ".glb", ".gltf", ".vrm", ".fbx", ".blend" };
+pub const extensions = [_][]const u8{ ".glb", ".gltf", ".vrm", ".vrma", ".fbx", ".blend" };
 
 /// What a file of a model's import settings ends in, beside the model.
 pub const import_extension = Project.import_extension;
@@ -253,12 +267,29 @@ pub const ImportSettings = struct {
     /// VRM says who sees each: `first_person_layer` for one seen only from
     /// its own eyes, `third_person_layer` for one seen only from elsewhere -
     /// a first person camera's `cull_mask` leaves out the second, and any
-    /// other camera's the first. One it calls `auto`, or says nothing of, is
+    /// other camera's the first. The first person camera keeps the second
+    /// in its `shadow_layers`, so the whole body's shadow falls, head and
+    /// all, though the camera does not see it. One it calls `auto`, or says nothing of, is
     /// seen whole from elsewhere and, from its own eyes, as a copy of it
     /// without what hangs from its head. Nought for either draws every mesh
     /// whole, on its own layers, for every camera.
     first_person_layer: u32 = 0,
     third_person_layer: u32 = 0,
+    /// Which of its nodes is which of a person's bones, for a model that is
+    /// no VRM - a VRM says so itself: none; those of a Mixamo rig, by their
+    /// names; or those `humanoid_bones` lists. One that has them is an
+    /// avatar, as a VRM is, and an animation of a person plays on it: see
+    /// `animation/humanoid.zig`. Its rest is taken to be a T-pose, facing +Z.
+    humanoid: Humanoid = .none,
+    /// For `humanoid` `listed`: each bone, by VRM's name, and its node's,
+    /// `[{ "bone": "leftUpperArm", "node": "Arm.L" }]`. A bone or a node not
+    /// found is said, and passed over.
+    humanoid_bones: []const HumanoidBone = &.{},
+    /// Whether its animations are a person's: each of its person's bones -
+    /// a VRM's, or those `humanoid` names - keyed in a person's space, to
+    /// play on any avatar, as a `.vrma`'s always are. What moves anything
+    /// else is kept as it is.
+    humanoid_animations: bool = false,
 
     // The files put in place are named in the file, not changed in an
     // inspector; what was accepted is an editor's to write.
@@ -267,7 +298,49 @@ pub const ImportSettings = struct {
         .textures = .{attr.Hidden{}},
         .animations = .{attr.Hidden{}},
         .vrm = .{attr.Hidden{}},
+        .humanoid = .{attr.Doc{ .text = "Which of its nodes is which of a person's bones, for a model that is no VRM: none, a Mixamo rig's by their names, or as humanoid_bones lists" }},
+        .humanoid_bones = .{attr.Hidden{}},
+        .humanoid_animations = .{attr.Doc{ .text = "Its animations are a person's: each of its person's bones kept so, to play on any avatar" }},
     };
+
+    pub const Humanoid = enum { none, mixamo, listed };
+
+    pub const HumanoidBone = struct {
+        /// The bone, by VRM's name: `leftUpperArm`.
+        bone: []const u8,
+        /// The node that is it, by its name.
+        node: []const u8,
+    };
+
+    /// The bones `humanoid_bones` lists put in place of what it listed: the
+    /// settings' own copies, freed with `gpa` as the rest are.
+    pub fn setHumanoidBones(self: *ImportSettings, gpa: Allocator, bones: []const HumanoidBone) Allocator.Error!void {
+        const out = try gpa.alloc(HumanoidBone, bones.len);
+        var made: usize = 0;
+        errdefer {
+            for (out[0..made]) |entry| {
+                gpa.free(entry.bone);
+                gpa.free(entry.node);
+            }
+            gpa.free(out);
+        }
+        for (bones, out) |given, *copy| {
+            const bone = try gpa.dupe(u8, given.bone);
+            errdefer gpa.free(bone);
+            copy.* = .{ .bone = bone, .node = try gpa.dupe(u8, given.node) };
+            made += 1;
+        }
+        freeHumanoidBones(gpa, self.humanoid_bones);
+        self.humanoid_bones = out;
+    }
+
+    fn freeHumanoidBones(gpa: Allocator, bones: []const HumanoidBone) void {
+        for (bones) |entry| {
+            gpa.free(entry.bone);
+            gpa.free(entry.node);
+        }
+        gpa.free(bones);
+    }
 
     /// What was accepted of a VRM's licence, and what an export credits the
     /// avatar with: see `assets/vrm_meta.zig`.
@@ -468,6 +541,7 @@ pub const ImportSettings = struct {
             gpa.free(entry.texture);
         }
         gpa.free(self.textures);
+        freeHumanoidBones(gpa, self.humanoid_bones);
     }
 };
 
@@ -514,7 +588,9 @@ pub fn settingsOf(gpa: Allocator, files: Project.Files, file: []const u8) Alloca
     out.textures = &.{};
     out.animations = "";
     out.vrm = null;
+    out.humanoid_bones = &.{};
     errdefer out.deinit(gpa);
+    try out.setHumanoidBones(gpa, parsed.value.humanoid_bones);
     if (parsed.value.vrm) |held| out.vrm = try held.dupe(gpa);
     if (parsed.value.animations.len > 0) {
         if (files.read(gpa, parsed.value.animations, .limited(file_table.file_limit))) |found| {
@@ -746,8 +822,9 @@ fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh
     const head = avatar.humanoid.node(.head) orelse return null;
     const parents = try parentsOf(gpa, model);
     defer gpa.free(parents);
-    var of_head: [mesh.max_bones]bool = @splat(false);
-    for (skin.joints[0..@min(skin.joints.len, mesh.max_bones)], of_head[0..@min(skin.joints.len, mesh.max_bones)]) |joint, *held| {
+    const of_head = try gpa.alloc(bool, skin.joints.len);
+    defer gpa.free(of_head);
+    for (skin.joints, of_head) |joint, *held| {
         held.* = joint == head or vrm.isUnder(parents, joint, head);
     }
     var indices: std.ArrayList(u32) = .empty;
@@ -759,11 +836,11 @@ fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh
         var corner = surface.first_index;
         while (corner + 3 <= surface.first_index + surface.index_count) : (corner += 3) {
             const triangle = whole.indices[corner..][0..3];
-            if (hangsFrom(whole.skin, &of_head, triangle)) continue;
+            if (hangsFrom(whole.skin, of_head, triangle)) continue;
             try indices.appendSlice(gpa, triangle);
         }
         const count: u32 = @as(u32, @intCast(indices.items.len)) - first;
-        if (count > 0) try surfaces.append(gpa, .{ .first_index = first, .index_count = count, .material = surface.material });
+        if (count > 0) try surfaces.append(gpa, .{ .first_index = first, .index_count = count, .material = surface.material, .bone_set = surface.bone_set });
     }
     if (surfaces.items.len == 0) return null;
     const vertices = try gpa.dupe(mesh.Vertex, whole.vertices);
@@ -772,6 +849,11 @@ fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh
     errdefer gpa.free(own_skin);
     const bone_bounds = try gpa.dupe(math.Aabb, whole.bone_bounds);
     errdefer gpa.free(bone_bounds);
+    const sets = try mesh.copyBoneSets(gpa, whole.bone_sets);
+    errdefer {
+        for (sets) |set| set.deinit(gpa);
+        gpa.free(sets);
+    }
     const morphs = try copyMorphs(gpa, whole.morphs);
     errdefer {
         for (morphs) |morph| morph.deinit(gpa);
@@ -784,6 +866,7 @@ fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh
     var made = try mesh.Mesh.adopt(vertices, own_indices, own_surfaces);
     made.skin = own_skin;
     made.bone_bounds = bone_bounds;
+    made.bone_sets = sets;
     made.morphs = morphs;
     made.uv2_texels = whole.uv2_texels;
     // As far as the whole's reaches: it is never bigger.
@@ -796,7 +879,7 @@ fn withoutHead(gpa: Allocator, model: *const gltf.Model, whole: *const mesh.Mesh
 fn hangsFrom(skin: []const mesh.SkinVertex, of_head: []const bool, triangle: *const [3]u32) bool {
     for (triangle) |corner| {
         const held = skin[corner];
-        for (held.joints, held.weights) |joint, weight| if (weight > 0 and of_head[joint]) return true;
+        for (held.joints, held.weights) |joint, weight| if (weight > 0 and joint < of_head.len and of_head[joint]) return true;
     }
     return false;
 }
@@ -1079,13 +1162,14 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         const at = prepared.take_at;
         const held = &model.meshes[at];
         if (!held.built) try gltf.buildMesh(model, at);
-        const vertices, const indices, const surfaces, const skin, const levels, const morphs = if (same) held.take() else .{
+        const vertices, const indices, const surfaces, const skin, const levels, const morphs, const sets = if (same) held.take() else .{
             try gpa.dupe(mesh.Vertex, held.vertices),
             try gpa.dupe(u32, held.indices),
             try gpa.dupe(mesh.Surface, held.surfaces),
             try gpa.dupe(mesh.SkinVertex, held.skin),
             try copyLevels(gpa, held.lods),
             try copyMorphs(gpa, held.morphs),
+            try mesh.copyBoneSets(gpa, held.bone_sets),
         };
         for (surfaces, held.materials, 0..) |*surface, material, which| {
             surface.material = if (material) |m| materials[m] else .none;
@@ -1100,6 +1184,8 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
             gpa.free(levels);
             for (morphs) |morph| morph.deinit(gpa);
             gpa.free(morphs);
+            for (sets) |set| set.deinit(gpa);
+            gpa.free(sets);
             return err;
         };
         made.lods = levels;
@@ -1110,11 +1196,17 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         // where no node does.
         if (skinOf(model, at)) |bending| {
             made.skin = skin;
+            made.bone_sets = sets;
             made.bone_bounds = mesh.boneBounds(gpa, vertices, skin, bending.inverse_binds) catch |err| {
                 made.deinit(gpa);
                 return err;
             };
-        } else gpa.free(skin);
+        } else {
+            gpa.free(skin);
+            for (sets) |set| set.deinit(gpa);
+            gpa.free(sets);
+            for (made.surfaces) |*surface| surface.bone_set = mesh.no_bone_set;
+        }
         // Its box, and its bones', as far as its morphs reach.
         made.growForMorphs();
         // An avatar's own eyes see it without what hangs from its head,
@@ -1161,8 +1253,11 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
 
     // An avatar's person - its bones by a person's names, and how it looks
     // - for the `Avatar3D` on its root.
-    if (try rigOf(gpa, model, parents, source)) |made| {
-        var rig = made;
+    var avatar = try vrm.read(gpa, model);
+    defer if (avatar) |*held| held.deinit();
+    const person = personOf(model, prepared.settings, if (avatar) |*held| held else null, source);
+    if (person) |found| {
+        var rig = try rigOf(gpa, model, parents, found, if (avatar) |*held| held else null, source);
         prepared.springs = rig.springs.len > 0;
         app.avatar_rigs.put(gpa, source, rig) catch |err| {
             rig.deinit();
@@ -1171,11 +1266,21 @@ pub fn takeStep(app: *App, source: []const u8, prepared: *Prepared, budget: ?Bud
         prepared.avatar = true;
     } else app.avatar_rigs.remove(gpa, source);
 
-    // Its animations, one library: what its root's player plays.
+    // Its animations, one library: what its root's player plays - a
+    // person's, for a `.vrma` or where its import says so.
     if (model.animations.len > 0) {
         var made: animation.Library = .{ .source = &.{}, .on_disc = false };
         defer made.deinitContent(gpa);
-        try animationsOf(gpa, model, parents, prepared.settings, &made);
+        var mapping = try vrma.read(gpa, model);
+        defer if (mapping) |*held| held.deinit();
+        if (mapping) |held| for (held.notes.items) |note| log.warn("{s}: {s}", .{ source, note });
+        const as_person: ?AsPerson = if (mapping) |*held|
+            .{ .person = .{ .nodes = held.humanoid.nodes }, .vrma = held }
+        else if (prepared.settings.humanoid_animations) if (person) |found| .{ .person = found } else none: {
+            log.warn("{s}: its import says its animations are a person's, and it is no person: they are read as they are", .{source});
+            break :none null;
+        } else null;
+        try animationsOf(gpa, model, parents, prepared.settings, as_person, &made);
         var name: [512]u8 = undefined;
         _ = try app.animation_libraries.adopt(gpa, try std.mem.print(&name, "{s}#animations", .{source}), &made.animations);
     }
@@ -1244,13 +1349,92 @@ fn expressionSetOf(gpa: Allocator, prepared: *const Prepared, parents: []const ?
     return set;
 }
 
+/// Which of a model's nodes is which of a person's bones, and the turn from
+/// facing +Z to the way it faces: what its rig is made by, and its
+/// animations are read as a person's by.
+const Person = struct {
+    nodes: std.EnumArray(vrm.HumanBone, ?u32) = .initFill(null),
+    facing: math.Quat = .identity,
+};
+
+/// The person `model` is: its VRM's - `avatar` - or, for a model that is
+/// none, the bones its import names. Null for one that is no person, or
+/// whose import names no hips: what is not found is said.
+fn personOf(model: *const gltf.Model, settings: ImportSettings, avatar: ?*const vrm.Avatar, source: []const u8) ?Person {
+    if (avatar) |held| return .{
+        .nodes = held.humanoid.nodes,
+        .facing = if (held.front()[2] < 0) .fromAxisAngle(.unit_y, std.math.pi) else .identity,
+    };
+    var person: Person = .{};
+    switch (settings.humanoid) {
+        .none => return null,
+        .mixamo => for (model.nodes, 0..) |node, at| {
+            const bone = mixamoBone(node.name) orelse continue;
+            if (person.nodes.get(bone) == null) person.nodes.set(bone, @intCast(at));
+        },
+        .listed => for (settings.humanoid_bones) |entry| {
+            const bone = vrm.humanBoneNamed(entry.bone) orelse {
+                log.warn("{s}: its import names the bone {s}, which is none of a person's: it is passed over", .{ source, entry.bone });
+                continue;
+            };
+            const node = nodeNamed(model, entry.node) orelse {
+                log.warn("{s}: its import names the node {s} as its {s}, and it has none of that name", .{ source, entry.node, entry.bone });
+                continue;
+            };
+            person.nodes.set(bone, node);
+        },
+    }
+    if (person.nodes.get(.hips) == null) {
+        log.warn("{s}: its import names its person's bones, and none of them its hips: it is no avatar", .{source});
+        return null;
+    }
+    return person;
+}
+
+/// The first of `model`'s nodes called `name`.
+fn nodeNamed(model: *const gltf.Model, name: []const u8) ?u32 {
+    for (model.nodes, 0..) |node, at| if (std.mem.eql(u8, node.name, name)) return @intCast(at);
+    return null;
+}
+
+/// The person's bone a Mixamo rig's node called `name` is - `mixamorig:LeftArm`,
+/// as Blender may write it too, `mixamorig_LeftArm` - if it is one.
+fn mixamoBone(name: []const u8) ?vrm.HumanBone {
+    const own = if (std.mem.findScalarLast(u8, name, ':')) |at|
+        name[at + 1 ..]
+    else if (std.mem.startsWith(u8, name, "mixamorig")) if (std.mem.findScalar(u8, name, '_')) |at| name[at + 1 ..] else name else name;
+    for (mixamo_bones) |pair| if (std.mem.eql(u8, pair[0], own)) return pair[1];
+    return null;
+}
+
+const mixamo_bones = [_]struct { []const u8, vrm.HumanBone }{
+    .{ "Hips", .hips },                         .{ "Spine", .spine },                          .{ "Spine1", .chest },
+    .{ "Spine2", .upper_chest },                .{ "Neck", .neck },                            .{ "Head", .head },
+    .{ "LeftShoulder", .left_shoulder },        .{ "LeftArm", .left_upper_arm },               .{ "LeftForeArm", .left_lower_arm },
+    .{ "LeftHand", .left_hand },                .{ "RightShoulder", .right_shoulder },         .{ "RightArm", .right_upper_arm },
+    .{ "RightForeArm", .right_lower_arm },      .{ "RightHand", .right_hand },                 .{ "LeftUpLeg", .left_upper_leg },
+    .{ "LeftLeg", .left_lower_leg },            .{ "LeftFoot", .left_foot },                   .{ "LeftToeBase", .left_toes },
+    .{ "RightUpLeg", .right_upper_leg },        .{ "RightLeg", .right_lower_leg },             .{ "RightFoot", .right_foot },
+    .{ "RightToeBase", .right_toes },           .{ "LeftHandThumb1", .left_thumb_metacarpal }, .{ "LeftHandThumb2", .left_thumb_proximal },
+    .{ "LeftHandThumb3", .left_thumb_distal },  .{ "LeftHandIndex1", .left_index_proximal },   .{ "LeftHandIndex2", .left_index_intermediate },
+    .{ "LeftHandIndex3", .left_index_distal },  .{ "LeftHandMiddle1", .left_middle_proximal }, .{ "LeftHandMiddle2", .left_middle_intermediate },
+    .{ "LeftHandMiddle3", .left_middle_distal }, .{ "LeftHandRing1", .left_ring_proximal },    .{ "LeftHandRing2", .left_ring_intermediate },
+    .{ "LeftHandRing3", .left_ring_distal },    .{ "LeftHandPinky1", .left_little_proximal },  .{ "LeftHandPinky2", .left_little_intermediate },
+    .{ "LeftHandPinky3", .left_little_distal }, .{ "RightHandThumb1", .right_thumb_metacarpal }, .{ "RightHandThumb2", .right_thumb_proximal },
+    .{ "RightHandThumb3", .right_thumb_distal }, .{ "RightHandIndex1", .right_index_proximal }, .{ "RightHandIndex2", .right_index_intermediate },
+    .{ "RightHandIndex3", .right_index_distal }, .{ "RightHandMiddle1", .right_middle_proximal }, .{ "RightHandMiddle2", .right_middle_intermediate },
+    .{ "RightHandMiddle3", .right_middle_distal }, .{ "RightHandRing1", .right_ring_proximal }, .{ "RightHandRing2", .right_ring_intermediate },
+    .{ "RightHandRing3", .right_ring_distal },  .{ "RightHandPinky1", .right_little_proximal }, .{ "RightHandPinky2", .right_little_intermediate },
+    .{ "RightHandPinky3", .right_little_distal },
+};
+
 /// What an avatar is as a person - each of its bones by the entities of its
-/// scene, and how it looks - for the `Avatar3D` on its root: null for a
-/// model that is no avatar. A bone that is a node folded into the place of
-/// a bone below it is said: turning it turns nothing.
-fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source: []const u8) !?avatars.Rig {
-    var avatar = (try vrm.read(gpa, model)) orelse return null;
-    defer avatar.deinit();
+/// scene, how each is turned at rest, and how it looks - for the `Avatar3D`
+/// on its root: null for a model that is no person. `avatar` is its VRM, if
+/// it is one: what it says of how it looks, of itself and of what swings on
+/// it. A bone that is a node folded into the place of a bone below it is
+/// said: turning it turns nothing.
+fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, person: Person, avatar: ?*const vrm.Avatar, source: []const u8) !avatars.Rig {
     var rig: avatars.Rig = .init(gpa);
     errdefer rig.deinit();
     const a = rig.arena.allocator();
@@ -1259,25 +1443,32 @@ fn rigOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, source
     const turns = try restTurns(gpa, model, parents);
     defer gpa.free(turns);
     for (std.enums.values(vrm.HumanBone)) |bone| {
-        const node = avatar.humanoid.node(bone) orelse continue;
+        const node = person.nodes.get(bone) orelse continue;
         rig.bones.set(bone, try placeOf(gpa, a, model, parents, node, &path));
+        rig.rests.set(bone, .{
+            .turn = turns[node],
+            .parent_turn = if (poseParent(model, parents, node)) |above| turns[above] else .identity,
+        });
         if (boneSkin(model, node) == null) if (foldedInto(model, parents, node)) |below| {
             log.warn("{s}: the bone {s} is the node {s}, which is folded into the place of the bone {s} below it: turning it turns nothing", .{ source, vrm.spelling(bone), model.nodes[node].name, model.nodes[below].name });
         };
     }
-    rig.look_at = avatar.look_at;
-    rig.meta = try avatar.meta.dupe(a);
-    try springsOf(gpa, a, model, parents, &avatar, &rig);
-    if (avatar.front()[2] < 0) rig.facing = .fromAxisAngle(.unit_y, std.math.pi);
-    if (avatar.humanoid.node(.head)) |head| rig.head_rest = turns[head];
+    rig.facing = person.facing;
+    if (person.nodes.get(.hips)) |hips| {
+        rig.hips_rest = math.Transform.fromMat4(placeFrom(model, parents, null, hips)).translation;
+        if (poseParent(model, parents, hips)) |above| rig.hips_parent = .fromMat4(placeFrom(model, parents, null, above));
+    }
+    if (avatar) |held| {
+        rig.look_at = held.look_at;
+        rig.meta = try held.meta.dupe(a);
+        try springsOf(gpa, a, model, parents, held, &rig);
+    }
+    if (person.nodes.get(.head)) |head| rig.head_rest = turns[head];
     const eyes = [_]struct { vrm.HumanBone, *?avatars.Eye }{ .{ .left_eye, &rig.left_eye }, .{ .right_eye, &rig.right_eye } };
     for (eyes) |pair| {
-        const node = avatar.humanoid.node(pair[0]) orelse continue;
-        pair[1].* = .{
-            .place = rig.bones.get(pair[0]).?,
-            .rest = turns[node],
-            .parent_rest = if (poseParent(model, parents, node)) |above| turns[above] else .identity,
-        };
+        if (person.nodes.get(pair[0]) == null) continue;
+        const rest = rig.rests.get(pair[0]);
+        pair[1].* = .{ .place = rig.bones.get(pair[0]).?, .rest = rest.turn, .parent_rest = rest.parent_turn };
     }
     return rig;
 }
@@ -1605,13 +1796,25 @@ fn skeletonOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, s
     return skeleton_table.Skeleton.init(gpa, bones);
 }
 
+/// How a file's animations are read as a person's: see
+/// `animation/humanoid.zig`.
+const AsPerson = struct {
+    person: Person,
+    /// A `.vrma`'s: which of its nodes stand for its expressions and where
+    /// it looks. Nothing else of it is read.
+    vrma: ?*const vrma.Mapping = null,
+};
+
 /// The model's animations into `into`, each channel a track: of a bone on
-/// its skeleton's entity, or of a node's entity's `Transform3D`.
-fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, settings: ImportSettings, into: *animation.Library) !void {
+/// its skeleton's entity, or of a node's entity's `Transform3D` - or, read
+/// as a person's, of a person's bone, an expression or where it looks.
+fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, settings: ImportSettings, as_person: ?AsPerson, into: *animation.Library) !void {
     var path: std.ArrayList(u8) = .empty;
     defer path.deinit(gpa);
     var between: std.ArrayList(u32) = .empty;
     defer between.deinit(gpa);
+    const turns: []math.Quat = if (as_person != null) try restTurns(gpa, model, parents) else &.{};
+    defer gpa.free(turns);
     for (model.animations, 0..) |given, at| {
         // Cut to what a player holds, and made unlike the others.
         var name_buffer: [animation.name_len]u8 = undefined;
@@ -1622,6 +1825,11 @@ fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
         const looped = settings.loop_animations or std.ascii.endsWithIgnoreCase(name, "loop");
         made.loop = if (looped) .repeat else .none;
         for (given.channels) |channel| {
+            if (as_person) |reading| {
+                if (try personTrack(gpa, model, parents, reading, turns, made, channel)) continue;
+                // A `.vrma` moves nothing else.
+                if (reading.vrma != null) continue;
+            }
             if (channel.path == .weights) {
                 // A morph's weight, of the mesh the node's entity draws.
                 if (boneSkin(model, channel.node) != null) continue;
@@ -1657,14 +1865,100 @@ fn animationsOf(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32,
         // Each bone hung from its parent bone through nodes that are not
         // bones, that it or they move: its place from its parent each time
         // they and it are, through them.
+        if (as_person) |reading| if (reading.vrma != null) continue;
         for (model.skins, 0..) |skin, skin_at| for (skin.joints) |joint| {
             if (boneSkin(model, joint).? != skin_at) continue;
+            if (as_person) |reading| if (boneOfPerson(reading.person, joint) != null) continue;
             if (try betweenBones(gpa, model, parents, @intCast(skin_at), joint, &between) == 0) continue;
             if (!movesAny(given, joint, between.items)) continue;
             try entityPath(gpa, model, parents, skeletonNode(skin, parents), &path);
             try bakeBone(gpa, made, path.items, model, given, joint, between.items);
         };
     }
+}
+
+/// `channel` as a person's track, where it moves one of `reading`'s person's
+/// bones - its turn, or the hips' place - or a `.vrma`'s expression or look,
+/// into `made`: whether it moves one. Anything else it moves of them - a
+/// bone's size, or another's place - is passed over.
+fn personTrack(gpa: Allocator, model: *const gltf.Model, parents: []const ?u32, reading: AsPerson, turns: []const math.Quat, made: *animation.Animation, channel: gltf.Channel) !bool {
+    const node = channel.node;
+    if (boneOfPerson(reading.person, node)) |bone| {
+        const property = switch (channel.path) {
+            .rotation => "rotation",
+            .translation => if (bone == .hips) "position" else return true,
+            .scale, .weights => return true,
+        };
+        const track = try made.ensureHumanoidTrack(gpa, "", vrm.spelling(bone), property);
+        try fillKeys(gpa, channel, track);
+        const facing = reading.person.facing;
+        if (channel.path == .rotation) {
+            const parent_rest = if (parents[node]) |above| turns[above] else math.Quat.identity;
+            for (track.keys.items) |*key| {
+                const local = turnOf(key.value);
+                key.value = turnValue(humanoid.turnFromFile(parent_rest, turns[node], facing, local));
+            }
+        } else {
+            const parent: math.Transform = if (parents[node]) |above| .fromMat4(placeFrom(model, parents, null, above)) else .identity;
+            const at_rest = math.Transform.fromMat4(placeFrom(model, parents, null, node)).translation;
+            for (track.keys.items) |*key| {
+                const local: math.Vec3 = .fromArray(key.value.vec3);
+                key.value = .{ .vec3 = humanoid.placeFromFile(parent, at_rest, facing, local).array() };
+            }
+        }
+        return true;
+    }
+    const mapping = reading.vrma orelse return false;
+    if (mapping.expressionOf(node)) |name| {
+        // Its weight is how far its node is moved along x.
+        if (channel.path != .translation) return true;
+        const track = try made.ensureExpressionTrack(gpa, "", name);
+        try fillKeys(gpa, channel, track);
+        for (track.keys.items) |*key| {
+            const moved = key.value.vec3[0];
+            key.value = .{ .number = std.math.clamp(moved, 0, 1) };
+        }
+        return true;
+    }
+    if (mapping.look_at == node) {
+        // Where it looks is the way its node's own turn turns +Z.
+        if (channel.path != .rotation) return true;
+        _ = try made.ensureTrack(gpa, "", "LookAt3D.yaw");
+        _ = try made.ensureTrack(gpa, "", "LookAt3D.pitch");
+        const yaw = made.trackOf("", "LookAt3D.yaw").?;
+        const pitch = made.trackOf("", "LookAt3D.pitch").?;
+        try fillKeys(gpa, channel, yaw);
+        try fillKeys(gpa, channel, pitch);
+        for (yaw.keys.items, pitch.keys.items) |*left, *up| {
+            const way = turnOf(left.value).rotate(.unit_z);
+            const degrees = 180.0 / std.math.pi;
+            left.value = .{ .number = std.math.atan2(way.x, way.z) * degrees };
+            up.value = .{ .number = std.math.atan2(way.y, @sqrt(way.x * way.x + way.z * way.z)) * degrees };
+        }
+        return true;
+    }
+    return false;
+}
+
+/// The person's bone node `node` is, if it is one.
+fn boneOfPerson(person: Person, node: u32) ?vrm.HumanBone {
+    for (std.enums.values(vrm.HumanBone)) |bone| if (person.nodes.get(bone) == node) return bone;
+    return null;
+}
+
+/// `track` keyed as `channel` is, in place of what it held.
+fn fillKeys(gpa: Allocator, channel: gltf.Channel, track: *animation.Track) !void {
+    track.update = if (channel.interpolation == .step) .discrete else .continuous;
+    track.keys.clearRetainingCapacity();
+    try keysOf(gpa, channel, &track.keys);
+}
+
+fn turnOf(value: Value) math.Quat {
+    return .{ .x = value.quat[0], .y = value.quat[1], .z = value.quat[2], .w = value.quat[3] };
+}
+
+fn turnValue(turn: math.Quat) Value {
+    return .{ .quat = .{ turn.x, turn.y, turn.z, turn.w } };
 }
 
 /// The nodes between `joint` and the bone - or the skeleton's node - its
@@ -1718,11 +2012,13 @@ fn bakeBone(gpa: Allocator, made: *animation.Animation, target: []const u8, mode
     std.sort.heap(f32, times.items, {}, std.sort.asc(f32));
 
     const name = model.nodes[joint].name;
-    const position = try made.ensureBoneTrack(gpa, target, name, "position");
+    // All three made before any is held: making one may move the others.
+    for ([_][]const u8{ "position", "rotation", "scale" }) |channel| _ = try made.ensureBoneTrack(gpa, target, name, channel);
+    const position = made.boneTrackOf(target, name, "position").?;
     position.keys.clearRetainingCapacity();
-    const rotation = try made.ensureBoneTrack(gpa, target, name, "rotation");
+    const rotation = made.boneTrackOf(target, name, "rotation").?;
     rotation.keys.clearRetainingCapacity();
-    const scale = try made.ensureBoneTrack(gpa, target, name, "scale");
+    const scale = made.boneTrackOf(target, name, "scale").?;
     scale.keys.clearRetainingCapacity();
     var previous: ?f32 = null;
     for (times.items) |time| {

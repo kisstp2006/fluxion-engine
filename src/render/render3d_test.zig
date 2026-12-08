@@ -854,6 +854,53 @@ test "a mesh a skeleton bends is drawn in the skeleton's space with its bones, a
     try testing.expectEqual(@as(u32, 1), app.renderer3d.culled);
 }
 
+test "a mesh bent by more bones than a draw takes is drawn in pieces, each with its set of them" {
+    const app = try headless();
+    defer app.destroy();
+    const skeleton_table = @import("skeleton.zig");
+    const bone_sets = @import("bone_sets.zig");
+    const math = @import("fluxion_math");
+    // 300 bones in a row, each the one before's child, nothing moved at rest.
+    const count = 300;
+    var bones: [count]skeleton_table.Bone = undefined;
+    var names: [count][8]u8 = undefined;
+    for (&bones, &names, 0..) |*bone, *name, at| {
+        bone.* = .{ .name = try std.fmt.bufPrint(name, "B{d}", .{at}), .parent = if (at == 0) null else @intCast(at - 1) };
+    }
+    const skeleton = try app.addSkeleton("long", try skeleton_table.Skeleton.init(app.gpa, &bones));
+    // A box: its bottom on bone 0, its top on bone 299.
+    var cube = try mesh.box(app.gpa, .init(1, 1, 1));
+    defer cube.deinit(app.gpa);
+    var vertices: std.ArrayList(mesh.Vertex) = .empty;
+    try vertices.appendSlice(app.gpa, cube.vertices);
+    var skin: std.ArrayList(mesh.SkinVertex) = .empty;
+    for (cube.vertices) |v| try skin.append(app.gpa, .{ .joints = .{ if (v.position[1] > 0) count - 1 else 0, 0, 0, 0 } });
+    const indices = try app.gpa.dupe(u32, cube.indices);
+    var pieces = try bone_sets.split(app.gpa, &vertices, &skin, indices, cube.surfaces);
+    defer pieces.deinit(app.gpa);
+    var bent = try mesh.Mesh.adopt(try vertices.toOwnedSlice(app.gpa), indices, pieces.takeSurfaces());
+    bent.skin = try skin.toOwnedSlice(app.gpa);
+    bent.bone_sets = pieces.takeSets();
+    const binds: [count]math.Mat4 = @splat(.identity);
+    bent.bone_bounds = try mesh.boneBounds(app.gpa, bent.vertices, bent.skin, &binds);
+    // Bones 0 and 299 fit one set: no piece is needed past it.
+    try testing.expectEqual(@as(usize, 1), bent.bone_sets.len);
+    try testing.expectEqualSlices(u16, &.{ 0, count - 1 }, bent.bone_sets[0].bones);
+    const handle = try app.addMesh("long bent", bent);
+
+    _ = try looking(app);
+    const body = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), components.Skeleton3D{ .skeleton = skeleton } });
+    _ = try app.world.spawnWith(.{ Transform3D.at(0, 0, 0), MeshInstance3D{ .mesh = handle, .skeleton = body } });
+    // The last bone lifted two: the set's second bone is it.
+    app.setBonePosition(body, count - 1, .init(0, 2, 0));
+    _ = try app.step();
+    try testing.expectEqual(@as(u32, 1), app.renderer3d.drawn);
+    try testing.expectEqual(@as(usize, 1), app.renderer3d.skins.items.len);
+    try testing.expect(app.renderer3d.items.items[0].compiled.skin);
+    try testing.expectEqual([4]f32{ 0, 1, 0, 2 }, app.renderer3d.skins.items[0].bones[3 * 1 + 1]);
+    try testing.expectEqual([4]f32{ 0, 1, 0, 0 }, app.renderer3d.skins.items[0].bones[3 * 0 + 1]);
+}
+
 test "a mesh's morphs at their weights are drawn from a buffer of the entity's own, moved again only when they change" {
     const app = try headless();
     defer app.destroy();
@@ -1156,6 +1203,32 @@ test "what is a shadow only casts one and is not seen, and what has none is seen
     // the body.
     try testing.expectEqual(@as(usize, 2), app.renderer3d.items.items.len);
     try testing.expectEqual(@as(usize, 2), app.renderer3d.casters.items.len);
+}
+
+test "a layer a camera does not see still throws its shadow into it where its shadow layers say" {
+    const app = try headless();
+    defer app.destroy();
+    const eye = try looking(app);
+    // A first-person camera: it sees layer 1, the world, and not layer 2,
+    // the body it is inside of.
+    app.world.get(eye, Camera3D).?.cull_mask = 0b01;
+    _ = try boxAt(app, 0, 0, 0);
+    const body = try boxAt(app, 1, 0, 0);
+    app.world.get(body, MeshInstance3D).?.layers = 0b10;
+    _ = try app.world.spawnWith(.{ Transform3D{}, components.DirectionalLight3D{ .shadow = true } });
+    _ = try app.step();
+    // The body neither seen nor casting.
+    try testing.expectEqual(@as(usize, 1), app.renderer3d.items.items.len);
+    try testing.expectEqual(@as(usize, 1), app.renderer3d.casters.items.len);
+    // Its shadow kept: still not seen, but casting.
+    app.world.get(eye, Camera3D).?.shadow_layers = 0b10;
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 1), app.renderer3d.items.items.len);
+    try testing.expectEqual(@as(usize, 2), app.renderer3d.casters.items.len);
+    // A mesh whose own shadow is off still casts none.
+    app.world.get(body, MeshInstance3D).?.cast_shadow = false;
+    _ = try app.step();
+    try testing.expectEqual(@as(usize, 1), app.renderer3d.casters.items.len);
 }
 
 test "the decals a camera sees are kept, nearest first, and one whose time is up is despawned" {

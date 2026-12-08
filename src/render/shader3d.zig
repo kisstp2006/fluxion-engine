@@ -125,11 +125,12 @@ pub const skin_slot = 6;
 /// variant: as `skin_slot`'s.
 pub const previous_skin_slot = 11;
 
-/// What a skinned mesh is bent by, as the shader's `Skin` block says: each
-/// bone's place now times its inverse bind matrix, as the first three rows
-/// of that matrix - three `vec4`s a bone, `mesh.max_bones` of them.
+/// What a draw of a skinned mesh is bent by, as the shader's `Skin` block
+/// says: each bone's place now times its inverse bind matrix, as the first
+/// three rows of that matrix - three `vec4`s a bone, `mesh.max_draw_bones`
+/// of them: the skin's first, or a surface's set of them.
 pub const Skin = extern struct {
-    bones: [mesh.max_bones * 3][4]f32,
+    bones: [mesh.max_draw_bones * 3][4]f32,
 };
 
 /// The most probe samples a frame holds: one each for the meshes that move
@@ -2268,7 +2269,7 @@ fn makePipeline(device: *rhi.Device, module: *shader.Module, gpu: rhi.Shader, sk
     }
     std.debug.assert(strides[0] == @sizeOf(mesh.Vertex));
     std.debug.assert(strides[1] == @sizeOf(Instance));
-    std.debug.assert(strides[2] == if (skinned) @as(u32, @sizeOf(mesh.SkinVertex)) else 0);
+    std.debug.assert(strides[2] == if (skinned) @as(u32, @sizeOf(mesh.GpuSkinVertex)) else 0);
     const buffers = [_]rhi.VertexBufferLayout{
         .{ .stride = strides[0] },
         .{ .stride = strides[1], .step = .instance },
@@ -2565,7 +2566,8 @@ test "the blocks and an instance are laid out as the shader reads them" {
     try testing.expect(@sizeOf(Probes) <= 16384);
     // As many bones as a vertex names, and under the sixteen kilobytes too.
     try testing.expectEqual(@as(usize, 12288), @sizeOf(Skin));
-    try testing.expectEqual(@as(usize, 20), @sizeOf(mesh.SkinVertex));
+    try testing.expectEqual(@as(usize, 20), @sizeOf(mesh.GpuSkinVertex));
+    try testing.expectEqual(@as(usize, 24), @sizeOf(mesh.SkinVertex));
     for (0..Way.count) |at| try testing.expectEqual(at, Way.of(at).index());
 }
 

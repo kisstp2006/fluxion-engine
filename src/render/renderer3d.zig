@@ -199,8 +199,32 @@ const taa_blend = 0.1;
 /// counts: what the motion pass takes a vertex back through.
 const Places = struct { now: math.Mat4, before: math.Mat4, frame: u64 };
 
-/// A skeleton's bones this frame and last, as `Places`.
-const BonesKept = struct { now: shader3d.Skin, before: shader3d.Skin, frame: u64 };
+/// What bends by each of a skeleton's bones - the first three rows of its
+/// place times its inverse bind matrix - this frame and last, as `Places`.
+const BonesKept = struct {
+    now: std.ArrayList(Bend) = .empty,
+    before: std.ArrayList(Bend) = .empty,
+    frame: u64,
+
+    fn deinit(self: *BonesKept, gpa: Allocator) void {
+        self.now.deinit(gpa);
+        self.before.deinit(gpa);
+    }
+};
+
+/// The first three rows of what bends by a bone: its place times its
+/// inverse bind matrix, as the 3D shader's `Skin` block has it.
+const Bend = [3][4]f32;
+
+/// A skeleton this draw bends meshes by: where its bones' bends are in
+/// `bends` this frame and in `bends_before` last frame, and its pose's
+/// revision, for what a shadow keeps.
+const Bending = struct { first: u32, count: u32, revision: u64 };
+
+/// Which `Skin` block a draw binds: a skeleton's bones, all of a mesh's
+/// with no sets of them - `set` nought - or those of one of its sets, by
+/// where the set's bones are.
+const SkinKey = struct { skeleton: ecs.Entity, set: usize };
 
 /// A mesh as an entity's `MorphWeights3D` draws it: its vertices moved by
 /// its morphs, in a buffer of the entity's own - see `Renderer3D.morphedOf`.
@@ -737,12 +761,18 @@ pub const Renderer3D = struct {
     /// shader's.
     look_offsets: std.ArrayList(u32) = .empty,
     param_offsets: std.ArrayList(u32) = .empty,
-    /// This draw's skeletons' bones, each skeleton once - the `Skin` block of
-    /// every mesh it bends - with its pose's revision, for what a shadow
-    /// keeps; by the skeleton's entity; and where each is in `blocks`.
+    /// This draw's skeletons, each once, by the skeleton's entity; their
+    /// bones' bends this frame and last, one skeleton's after another's.
+    bendings: std.AutoHashMapUnmanaged(ecs.Entity, Bending) = .empty,
+    bends: std.ArrayList(Bend) = .empty,
+    bends_before: std.ArrayList(Bend) = .empty,
+    /// This draw's `Skin` blocks - a skeleton's bones as a mesh's surface is
+    /// bent by them, each skeleton and set of bones once - with the pose's
+    /// revision, for what a shadow keeps; by skeleton and set; and where
+    /// each is in `blocks`.
     skins: std.ArrayList(shader3d.Skin) = .empty,
     skin_revisions: std.ArrayList(u64) = .empty,
-    skin_found: std.AutoHashMapUnmanaged(ecs.Entity, u32) = .empty,
+    skin_found: std.AutoHashMapUnmanaged(SkinKey, u32) = .empty,
     skin_offsets: std.ArrayList(u32) = .empty,
 
     /// Each entity's place this frame and last, and each skeleton's bones:
@@ -1179,11 +1209,16 @@ pub const Renderer3D = struct {
         if (self.post) |*held| held.deinit(gpa);
         for (&self.plains) |*kept| if (kept.*) |*held| held.deinit(device);
         self.blocks.deinit(gpa, device);
+        self.bendings.deinit(gpa);
+        self.bends.deinit(gpa);
+        self.bends_before.deinit(gpa);
         self.skins.deinit(gpa);
         self.skin_revisions.deinit(gpa);
         self.skin_found.deinit(gpa);
         self.skin_offsets.deinit(gpa);
         self.places.deinit(gpa);
+        var kept_bones = self.bones_kept.valueIterator();
+        while (kept_bones.next()) |held| held.deinit(gpa);
         self.bones_kept.deinit(gpa);
         var morphed = self.morphed.valueIterator();
         while (morphed.next()) |held| held.deinit(gpa, device);
@@ -2382,6 +2417,9 @@ pub const Renderer3D = struct {
         self.param_bytes.clearRetainingCapacity();
         self.param_sets.clearRetainingCapacity();
         self.param_found.clearRetainingCapacity();
+        self.bendings.clearRetainingCapacity();
+        self.bends.clearRetainingCapacity();
+        self.bends_before.clearRetainingCapacity();
         self.skins.clearRetainingCapacity();
         self.skin_revisions.clearRetainingCapacity();
         self.skin_found.clearRetainingCapacity();
@@ -2777,7 +2815,10 @@ pub const Renderer3D = struct {
         const lod_threshold = gathering.lod_threshold;
         const alpha = gathering.alpha;
         const forward = view.forward();
-        if (instance.layers & view.cull_mask == 0) return;
+        // On a layer the view does not see, it may still throw its shadow
+        // into it - `Camera3D.shadow_layers` - but is never drawn.
+        const shown = instance.layers & view.cull_mask != 0;
+        if (!shown and instance.layers & view.shadow_layers == 0) return;
         if (!self.worlds.admits(app, entity)) return;
         const looks = app.inherited.of(gpa, &app.world, entity);
         if (!looks.visible) return;
@@ -2808,7 +2849,7 @@ pub const Renderer3D = struct {
         }
         // A shadow alone is never seen; none, never cast. Behind what was
         // drawn of the near walls, not seen - but its shadow is still cast.
-        var seen = looks.shadows != .only and frustum.testAabb(bounds) != .outside;
+        var seen = shown and looks.shadows != .only and frustum.testAabb(bounds) != .outside;
         if (seen and self.occlusion_ready and !front and self.occlusion.hides(bounds)) {
             seen = false;
             self.left_hidden += 1;
@@ -2822,7 +2863,7 @@ pub const Renderer3D = struct {
         // leaves it out.
         const still = casts and self.sun_baked and instance.gi_mode == .static and self.inBake(app, entity);
         kept.used = app.meshes.clock;
-        var gpu = try kept.uploaded(self.device);
+        var gpu = try kept.uploaded(gpa, self.device);
         // Its morphs at their weights: its vertices moved, in a buffer of
         // the entity's own. One of a batch is still, and has none.
         var morph_revision: u64 = 0;
@@ -2864,7 +2905,7 @@ pub const Renderer3D = struct {
             var skin: u32 = no_skin;
             if (bent) |held| if (compiled.skinnedOf(self.device)) |skinned| {
                 compiled = skinned;
-                skin = held.skin;
+                skin = try self.skinOf(gpa, held, &kept.mesh, surface_at);
             };
             const item: Item = .{
                 .way = drawn.way,
@@ -3017,21 +3058,28 @@ pub const Renderer3D = struct {
         return kept.before;
     }
 
-    /// The bones of `skeleton` last frame, `skin` this frame, as
-    /// `placeBefore` says a place.
-    fn bonesBefore(self: *Renderer3D, app: *App, skeleton: ecs.Entity, skin: *const shader3d.Skin) !shader3d.Skin {
+    /// The bends of `skeleton`'s bones last frame, `now` this frame, as
+    /// `placeBefore` says a place: the renderer's until the next frame.
+    fn bonesBefore(self: *Renderer3D, app: *App, skeleton: ecs.Entity, now: []const Bend) ![]const Bend {
+        const gpa = app.gpa;
         const frame = app.smoothing.tracker.frame;
-        const found = try self.bones_kept.getOrPut(app.gpa, skeleton);
-        if (!found.found_existing) {
-            found.value_ptr.* = .{ .now = skin.*, .before = skin.*, .frame = frame };
-            return skin.*;
-        }
+        const found = try self.bones_kept.getOrPut(gpa, skeleton);
+        if (!found.found_existing) found.value_ptr.* = .{ .frame = frame +% 2 };
         const kept = found.value_ptr;
-        if (kept.frame == frame) return kept.before;
-        kept.before = if (kept.frame + 1 == frame) kept.now else skin.*;
-        kept.now = skin.*;
+        if (kept.frame == frame and kept.now.items.len == now.len) return kept.before.items;
+        // Last frame's where it was drawn then and has as many bones; else
+        // as it is now.
+        const followed = kept.frame +% 1 == frame and kept.now.items.len == now.len;
+        if (followed) {
+            std.mem.swap(std.ArrayList(Bend), &kept.before, &kept.now);
+        } else {
+            kept.before.clearRetainingCapacity();
+            try kept.before.appendSlice(gpa, now);
+        }
+        kept.now.clearRetainingCapacity();
+        try kept.now.appendSlice(gpa, now);
         kept.frame = frame;
-        return kept.before;
+        return kept.before.items;
     }
 
     /// The places and bones not drawn for a few frames let go of, now and
@@ -3041,7 +3089,10 @@ pub const Renderer3D = struct {
         var places = self.places.iterator();
         while (places.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.places.removeByPtr(entry.key_ptr);
         var bones = self.bones_kept.iterator();
-        while (bones.next()) |entry| if (entry.value_ptr.frame + 4 < frame) self.bones_kept.removeByPtr(entry.key_ptr);
+        while (bones.next()) |entry| if (entry.value_ptr.frame +% 4 < frame) {
+            entry.value_ptr.deinit(gpa);
+            self.bones_kept.removeByPtr(entry.key_ptr);
+        };
         self.forgetMorphed(gpa, frame);
     }
 
@@ -3113,35 +3164,71 @@ pub const Renderer3D = struct {
     }
 
     /// Where a mesh a skeleton bends is drawn: in the skeleton's entity's
-    /// space, with its bones there now - and which of this draw's skins they
-    /// are, made the first time the skeleton bends a mesh in it.
-    const Bent = struct { model: math.Mat4, bones: []const math.Mat4, skin: u32 };
+    /// space, with its bones there now - and the skeleton, whose bones'
+    /// bends are worked out the first time it bends a mesh this draw.
+    const Bent = struct { model: math.Mat4, bones: []const math.Mat4, skeleton: ecs.Entity, bending: Bending };
 
     /// Where the skeleton of `skeleton`'s `Skeleton3D` bends `bent`, or null
     /// where it has none, or fewer bones than the mesh names.
     fn bentBy(self: *Renderer3D, app: *App, skeleton: ecs.Entity, bent: *const mesh.Mesh, alpha: f32) !?Bent {
+        const gpa = app.gpa;
         const bones = app.poses.globalsOf(app, skeleton) orelse return null;
         if (bones.len < bent.bone_bounds.len) return null;
         const placed = hierarchy.resolveEntity3D(&app.world, &app.snapshots3d, skeleton, alpha) orelse return null;
-        const found = try self.skin_found.getOrPut(app.gpa, skeleton);
+        const found = try self.bendings.getOrPut(gpa, skeleton);
         if (!found.found_existing) {
+            errdefer _ = self.bendings.remove(skeleton);
             const pose = app.poses.of(app, skeleton).?;
             const held = app.skeletons.get(pose.skeleton).?;
-            found.value_ptr.* = @intCast(self.skins.items.len);
-            const skin = try self.skins.addOne(app.gpa);
-            skin.* = .{ .bones = @splat(@splat(0)) };
-            for (bones, held.bones, 0..) |place, bone, at| {
-                if (at >= mesh.max_bones) break;
-                // The first three rows of the bone's place times its
-                // inverse bind matrix.
+            const count = @min(bones.len, held.bones.len);
+            const first: u32 = @intCast(self.bends.items.len);
+            const now = try self.bends.addManyAsSlice(gpa, count);
+            for (bones[0..count], held.bones[0..count], now) |place, bone, *rows| {
                 const bend = place.mul(bone.inverse_bind);
-                for (0..3) |row| skin.bones[at * 3 + row] = .{ bend.cols[0].array()[row], bend.cols[1].array()[row], bend.cols[2].array()[row], bend.cols[3].array()[row] };
+                for (0..3) |row| rows[row] = .{ bend.cols[0].array()[row], bend.cols[1].array()[row], bend.cols[2].array()[row], bend.cols[3].array()[row] };
             }
-            try self.skin_revisions.append(app.gpa, @as(u64, pose.revision) << 32 | skeleton.index);
-            const previous = try self.previous_skins.addOne(app.gpa);
-            previous.* = try self.bonesBefore(app, skeleton, skin);
+            const before = try self.bonesBefore(app, skeleton, self.bends.items[first..][0..count]);
+            try self.bends_before.appendSlice(gpa, before);
+            found.value_ptr.* = .{ .first = first, .count = @intCast(count), .revision = @as(u64, pose.revision) << 32 | skeleton.index };
         }
-        return .{ .model = placed.matrix(), .bones = bones, .skin = found.value_ptr.* };
+        return .{ .model = placed.matrix(), .bones = bones, .skeleton = skeleton, .bending = found.value_ptr.* };
+    }
+
+    /// Which of this draw's `Skin` blocks a surface of `bent_mesh` is bent
+    /// by: its skeleton's first `mesh.max_draw_bones` bones, or those of
+    /// the surface's set - the surface at `surface` of the whole mesh, for a
+    /// coarser level's too. Made the first time one is wanted.
+    fn skinOf(self: *Renderer3D, gpa: Allocator, bent: Bent, bent_mesh: *const mesh.Mesh, surface: usize) !u32 {
+        const set: ?*const mesh.BoneSet = set: {
+            if (bent_mesh.bone_sets.len == 0 or surface >= bent_mesh.surfaces.len) break :set null;
+            const at = bent_mesh.surfaces[surface].bone_set;
+            break :set if (at < bent_mesh.bone_sets.len) &bent_mesh.bone_sets[at] else null;
+        };
+        const key: SkinKey = .{ .skeleton = bent.skeleton, .set = if (set) |held| @intFromPtr(held.bones.ptr) else 0 };
+        const found = try self.skin_found.getOrPut(gpa, key);
+        if (found.found_existing) return found.value_ptr.*;
+        errdefer _ = self.skin_found.remove(key);
+        const bending = bent.bending;
+        const now = self.bends.items[bending.first..][0..bending.count];
+        const before = self.bends_before.items[bending.first..][0..bending.count];
+        const skin = try self.skins.addOne(gpa);
+        errdefer _ = self.skins.pop();
+        const previous = try self.previous_skins.addOne(gpa);
+        errdefer _ = self.previous_skins.pop();
+        try self.skin_revisions.append(gpa, bending.revision);
+        skin.* = .{ .bones = @splat(@splat(0)) };
+        previous.* = .{ .bones = @splat(@splat(0)) };
+        if (set) |held| {
+            for (held.bones, 0..) |bone, at| if (bone < now.len) {
+                skin.bones[at * 3 ..][0..3].* = now[bone];
+                previous.bones[at * 3 ..][0..3].* = before[bone];
+            };
+        } else for (now[0..@min(now.len, mesh.max_draw_bones)], before[0..@min(now.len, mesh.max_draw_bones)], 0..) |rows, rows_before, at| {
+            skin.bones[at * 3 ..][0..3].* = rows;
+            previous.bones[at * 3 ..][0..3].* = rows_before;
+        }
+        found.value_ptr.* = @intCast(self.skins.items.len - 1);
+        return found.value_ptr.*;
     }
 
     /// Each visible `DirectionalLight3D`, up to `shader3d.most_suns`, and

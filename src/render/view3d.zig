@@ -50,6 +50,9 @@ pub const View3D = struct {
     height: f32 = 1,
     /// The render layers it sees.
     cull_mask: u32 = 0xFFFF_FFFF,
+    /// Render layers it does not see that throw their shadows into it: see
+    /// `Camera3D.shadow_layers`.
+    shadow_layers: u32 = 0,
     /// The render layers it draws over everything else: see
     /// `Camera3D.front_layers`.
     front_layers: u32 = 0,
@@ -82,6 +85,7 @@ pub const View3D = struct {
             .width = width,
             .height = height,
             .cull_mask = camera.cull_mask,
+            .shadow_layers = camera.shadow_layers,
             .front_layers = camera.front_layers,
             .front_shadow_reach = camera.front_shadow_reach,
             .front_fov = camera.front_fov,
