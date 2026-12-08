@@ -246,6 +246,8 @@ pub const Camera2D = components.Camera2D;
 pub const mesh = @import("render/mesh.zig");
 /// A dense mesh's coarser levels: see `render/lods.zig`.
 pub const lods = @import("render/lods.zig");
+/// A skin of more bones than one draw is bent by: see `render/bone_sets.zig`.
+pub const bone_sets = @import("render/bone_sets.zig");
 pub const Mesh = mesh.Mesh;
 pub const MeshHandle = mesh.MeshHandle;
 /// `.mat3d` files: a `Material3DData` kept as a file with its shader's
@@ -276,6 +278,8 @@ pub const gltf = @import("assets/gltf.zig");
 /// A VRM's avatar - who made it, what they allow, its bones as a
 /// person's - read from a model's glTF: see `assets/vrm.zig`.
 pub const vrm = @import("assets/vrm.zig");
+/// What a VRM animation's nodes stand for: see `assets/vrma.zig`.
+pub const vrma = @import("assets/vrma.zig");
 /// What a VRM's licence keeps from being done and asks, in words: see
 /// `assets/vrm_meta.zig`.
 pub const vrm_meta = @import("assets/vrm_meta.zig");
@@ -329,6 +333,9 @@ pub const expressions = @import("animation/expressions.zig");
 pub const Avatar3D = components.Avatar3D;
 pub const LookAt3D = components.LookAt3D;
 pub const avatars = @import("animation/avatars.zig");
+/// A person's animation, played on any avatar: see
+/// `animation/humanoid.zig`.
+pub const humanoid = @import("animation/humanoid.zig");
 /// That an avatar's hair, skirt and tail swing as it moves: see
 /// `animation/springs.zig`.
 pub const SpringBones3D = components.SpringBones3D;
@@ -713,6 +720,7 @@ test {
     _ = @import("render/debug3d.zig");
     _ = @import("render/mesh.zig");
     _ = @import("render/lods.zig");
+    _ = @import("render/bone_sets.zig");
     _ = @import("render/lightmap_uv.zig");
     _ = @import("render/lightmaps.zig");
     _ = @import("render/reflection_probes.zig");
@@ -735,11 +743,13 @@ test {
     _ = @import("render/materials.zig");
     _ = @import("assets/gltf.zig");
     _ = @import("assets/vrm.zig");
+    _ = @import("assets/vrma.zig");
     _ = @import("assets/vrm_meta.zig");
     _ = @import("assets/vrm_materials.zig");
     _ = @import("render/morph.zig");
     _ = @import("animation/expressions.zig");
     _ = @import("animation/avatars.zig");
+    _ = @import("animation/humanoid.zig");
     _ = @import("animation/springs.zig");
     _ = @import("assets/models.zig");
     _ = @import("assets/models_test.zig");

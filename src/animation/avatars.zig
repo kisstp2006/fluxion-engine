@@ -50,6 +50,7 @@ const fixed_text = @import("../reflect/fixed_text.zig");
 const vrm = @import("../assets/vrm.zig");
 const expressions = @import("expressions.zig");
 const springs = @import("springs.zig");
+const humanoid = @import("humanoid.zig");
 const Transform3D = @import("../scene/transform3d.zig").Transform3D;
 
 pub const HumanBone = vrm.HumanBone;
@@ -154,10 +155,28 @@ pub const Eye = struct {
     parent_rest: Quat,
 };
 
+/// How one of a person's bones is turned at rest, and how what it turns
+/// from is - its parent bone, or its entity's parent - in its model's
+/// space: what a person's animation turns it from. See `humanoid.zig`.
+pub const Rest = struct {
+    turn: Quat = .identity,
+    parent_turn: Quat = .identity,
+};
+
 /// A model's person: its bones, and how it looks. All in its arena.
 pub const Rig = struct {
     arena: std.heap.ArenaAllocator,
     bones: std.EnumArray(HumanBone, ?Place) = .initFill(null),
+    /// How each of its bones is turned at rest: see `Rest`. Nothing turned
+    /// for one it has not.
+    rests: std.EnumArray(HumanBone, Rest) = .initFill(.{}),
+    /// Where its hips are at rest, in its model's space: how high a
+    /// person's animation's hips are put, as far up as these are.
+    hips_rest: Vec3 = .init(0, 1, 0),
+    /// Where what its hips hang from is at rest, in its model's space -
+    /// their parent bone, their skeleton's entity, or their entity's parent:
+    /// where a person's animation's place for them is brought into.
+    hips_parent: math.Transform = .identity,
     look_at: vrm.LookAt = .{},
     /// The turn from facing +Z to the way it faces, in its model's space.
     facing: Quat = .identity,
@@ -375,8 +394,7 @@ fn turnEye(app: *App, root: ecs.Entity, rig: *const Rig, eye: Eye, turn: Quat) v
 /// in the model's space, from the way the avatar faces - on top of how it
 /// is turned at rest.
 pub fn restTurned(facing: Quat, eye: Eye, turn: Quat) Quat {
-    const in_model = facing.mul(turn).mul(facing.conj());
-    return eye.parent_rest.conj().mul(in_model).mul(eye.rest).norm();
+    return (humanoid.Turn{ .rest = eye.rest, .parent_rest = eye.parent_rest, .facing = facing }).onto(turn);
 }
 
 /// A look `yaw` to the left and `pitch` up made by `weights`' look

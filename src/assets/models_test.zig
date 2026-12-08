@@ -2138,3 +2138,209 @@ test "an avatar's MToon material is a toon one unless the import names another s
     try testing.expect(as_pbr.lost.toon_shading and as_pbr.lost.outline);
     try testing.expectEqual(.pbr, as_pbr.shading);
 }
+
+/// A person's motion of a second: its head, under hips turned at rest, nods
+/// 0.4 forward from rest; its hips move half as far to its left as they
+/// stand high; and - for a `.vrma` - it smiles past all the way and looks
+/// 30 degrees to its left and 20 up. Its bones are called `names` - hips,
+/// spine, head - and with `vrma` its extension says what its nodes are.
+fn motionGltf(gpa: std.mem.Allocator, names: [3][]const u8, vrma: bool) ![]u8 {
+    const degrees = std.math.pi / 180.0;
+    const hips_rest: math.Quat = .fromAxisAngle(.unit_z, 0.3);
+    const head_rest: math.Quat = .fromAxisAngle(.unit_y, 0.5);
+    // How the head is turned from the spine, nodded: in the file's space it
+    // is turned 0.4 about x from its rest.
+    const nodded = hips_rest.conj().mul(math.Quat.fromAxisAngle(.unit_x, 0.4)).mul(hips_rest).mul(head_rest);
+    const look = math.Quat.fromAxisAngle(.unit_y, 30 * degrees).mul(.fromAxisAngle(.unit_x, -20 * degrees));
+    const numbers = [_]f32{
+        0,            1, // times: 0, 8
+        head_rest.x,  head_rest.y, head_rest.z, head_rest.w, nodded.x, nodded.y, nodded.z, nodded.w, // 8, 32
+        0,            0.8, 0, 0.4, 0.8, 0, // hips: 40, 24
+        0,            0, 0, 1.5, 0, 0, // smile: 64, 24
+        0,            0, 0, 1, look.x, look.y, look.z, look.w, // look: 88, 32
+    };
+    const bytes = std.mem.sliceAsBytes(&numbers);
+    const coded = try gpa.alloc(u8, std.base64.standard.Encoder.calcSize(bytes.len));
+    defer gpa.free(coded);
+    _ = std.base64.standard.Encoder.encode(coded, bytes);
+    const extension = if (vrma)
+        \\, "extensions": { "VRMC_vrm_animation": { "specVersion": "1.0",
+        \\    "humanoid": { "humanBones": { "hips": { "node": 1 }, "spine": { "node": 2 }, "head": { "node": 3 } } },
+        \\    "expressions": { "preset": { "happy": { "node": 4 } } },
+        \\    "lookAt": { "node": 5, "offsetFromHeadBone": [0, 0.06, 0] } } }
+    else
+        "";
+    return std.fmt.allocPrint(gpa,
+        \\{{
+        \\  "asset": {{ "version": "2.0" }},
+        \\  "scene": 0,
+        \\  "scenes": [{{ "nodes": [0] }}],
+        \\  "nodes": [
+        \\    {{ "name": "Root", "children": [1, 4, 5] }},
+        \\    {{ "name": "{s}", "translation": [0, 0.8, 0], "rotation": [{d}, {d}, {d}, {d}], "children": [2] }},
+        \\    {{ "name": "{s}", "translation": [0, 0.2, 0], "children": [3] }},
+        \\    {{ "name": "{s}", "translation": [0, 0.4, 0], "rotation": [{d}, {d}, {d}, {d}] }},
+        \\    {{ "name": "Happy" }}, {{ "name": "Look" }}
+        \\  ],
+        \\  "animations": [{{ "name": "Nod",
+        \\    "channels": [ {{ "sampler": 0, "target": {{ "node": 3, "path": "rotation" }} }}, {{ "sampler": 1, "target": {{ "node": 1, "path": "translation" }} }},
+        \\      {{ "sampler": 2, "target": {{ "node": 4, "path": "translation" }} }}, {{ "sampler": 3, "target": {{ "node": 5, "path": "rotation" }} }} ],
+        \\    "samplers": [ {{ "input": 0, "output": 1 }}, {{ "input": 0, "output": 2 }}, {{ "input": 0, "output": 3 }}, {{ "input": 0, "output": 4 }} ] }}],
+        \\  "accessors": [
+        \\    {{ "bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1] }},
+        \\    {{ "bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC4" }},
+        \\    {{ "bufferView": 2, "componentType": 5126, "count": 2, "type": "VEC3" }},
+        \\    {{ "bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3" }},
+        \\    {{ "bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC4" }}
+        \\  ],
+        \\  "bufferViews": [
+        \\    {{ "buffer": 0, "byteOffset": 0, "byteLength": 8 }}, {{ "buffer": 0, "byteOffset": 8, "byteLength": 32 }},
+        \\    {{ "buffer": 0, "byteOffset": 40, "byteLength": 24 }}, {{ "buffer": 0, "byteOffset": 64, "byteLength": 24 }},
+        \\    {{ "buffer": 0, "byteOffset": 88, "byteLength": 32 }}
+        \\  ],
+        \\  "buffers": [{{ "byteLength": {d}, "uri": "data:application/octet-stream;base64,{s}" }}]
+        \\  {s}
+        \\}}
+    , .{ names[0], hips_rest.x, hips_rest.y, hips_rest.z, hips_rest.w, names[1], names[2], head_rest.x, head_rest.y, head_rest.z, head_rest.w, bytes.len, coded, extension });
+}
+
+/// The person of `personGltf`, who can smile, a second into `library`'s
+/// `Nod`: its head's turn from its rest and its hips' place, in its root's
+/// space.
+fn noddedPerson(app: *App, folder: *Folder, library: []const u8) !struct { root: ecs.Entity, head: math.Quat, hips: math.Vec3 } {
+    const text = try personGltf(testing.allocator, "bone", 90);
+    defer testing.allocator.free(text);
+    const smiling = try std.mem.replaceOwned(u8, testing.allocator, text, "\"lookLeft\": {}", "\"happy\": {}, \"lookLeft\": {}");
+    defer testing.allocator.free(smiling);
+    try testing.expect(!std.mem.eql(u8, text, smiling));
+    try folder.put("models/person.gltf", smiling);
+    const root = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    const handle = try app.loadAnimations(library);
+    const nod = app.animation_libraries.get(handle).?.find("Nod").?;
+    try animation.pose(app, root, nod, 1);
+    const head = app.humanBone(root, .head).?;
+    const hips = app.humanBone(root, .hips).?;
+    const head_rest: math.Quat = .fromAxisAngle(.unit_x, std.math.pi / 2.0);
+    return .{
+        .root = root,
+        .head = avatars.placeIn(app, root, head).?.rotation.mul(head_rest.conj()),
+        .hips = avatars.placeIn(app, root, hips).?.translation,
+    };
+}
+
+test "a VRM animation's bones turn an avatar's from their rest as far as the file's turn from theirs, and it smiles and looks as it says" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const motion = try motionGltf(testing.allocator, .{ "Hips", "Spine", "Head" }, true);
+    defer testing.allocator.free(motion);
+    try folder.put("models/nod.vrma", motion);
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    // Its tracks are a person's, for any avatar: nothing of its own nodes.
+    const handle = try app.loadAnimations("res://models/nod.vrma#animations");
+    const nod = app.animation_libraries.get(handle).?.find("Nod").?;
+    try testing.expectEqual(@as(usize, 5), nod.tracks.items.len);
+    for (nod.tracks.items) |track| try testing.expectEqualStrings("", track.target);
+    try testing.expectEqualStrings("head", nod.tracks.items[0].humanoid);
+    try testing.expectEqualStrings("hips", nod.tracks.items[1].humanoid);
+    try testing.expectEqualStrings("position", nod.tracks.items[1].property);
+    try testing.expectEqualStrings("happy", nod.tracks.items[2].expression);
+    // The hips stand at nought point eight: half as far to the left as that.
+    try testing.expectApproxEqAbs(@as(f32, 0.5), nod.tracks.items[1].keys.items[1].value.vec3[0], 1e-5);
+
+    // On an avatar whose head is turned a quarter at rest, whose hips stand
+    // a unit high.
+    const nodded = try noddedPerson(app, &folder, "res://models/nod.vrma#animations");
+    try testing.expect(nodded.head.sameRotation(.fromAxisAngle(.unit_x, 0.4)));
+    try expectNear(.init(0.5, 1, 0), nodded.hips);
+    // Smiling all the way, no further.
+    try testing.expectEqual(@as(f32, 1), app.world.get(nodded.root, components.Expressions3D).?.happy);
+    // Its look keyed to its left and up, for it to look by its angles.
+    const look = app.world.get(nodded.root, components.LookAt3D).?;
+    try testing.expectApproxEqAbs(@as(f32, 30), look.yaw, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, 20), look.pitch, 1e-3);
+
+    // Its player plays it.
+    const playing = app.world.get(nodded.root, AnimationPlayer) orelse blk: {
+        try app.world.add(nodded.root, AnimationPlayer{});
+        break :blk app.world.get(nodded.root, AnimationPlayer).?;
+    };
+    playing.library = handle;
+    playing.play("Nod", -1);
+    _ = try app.step();
+    try testing.expect(app.world.get(nodded.root, AnimationPlayer).?.isPlaying());
+}
+
+test "a Mixamo rig's animations, read as a person's, play on an avatar as a VRM animation's do, and the rig is an avatar" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const motion = try motionGltf(testing.allocator, .{ "mixamorig:Hips", "mixamorig:Spine", "mixamorig:Head" }, false);
+    defer testing.allocator.free(motion);
+    try folder.put("models/nod.gltf", motion);
+    try folder.put("models/nod.gltf.import", "{ \"humanoid\": \"mixamo\", \"humanoid_animations\": true }");
+    const app = try appIn(&folder);
+    defer app.destroy();
+
+    const nodded = try noddedPerson(app, &folder, "res://models/nod.gltf#animations");
+    try testing.expect(nodded.head.sameRotation(.fromAxisAngle(.unit_x, 0.4)));
+    try expectNear(.init(0.5, 1, 0), nodded.hips);
+    // What moves anything else is kept as it was: the smile's node moves.
+    const nod = app.animation_libraries.get(try app.loadAnimations("res://models/nod.gltf#animations")).?.find("Nod").?;
+    const kept = for (nod.tracks.items) |track| {
+        if (std.mem.eql(u8, track.target, "Root/Happy") and std.mem.eql(u8, track.property, "Transform3D.position")) break true;
+    } else false;
+    try testing.expect(kept);
+
+    // Its own root is an avatar's, its bones found by a person's names.
+    const rig = try app.instantiate(try app.loadScene("res://models/nod.gltf"), .none);
+    try testing.expect(app.world.get(rig, components.Avatar3D) != null);
+    const head = app.humanBone(rig, .head).?;
+    try testing.expect(head.entity.eql(app.findPath(rig, "Root/mixamorig:Hips/mixamorig:Spine/mixamorig:Head").?));
+    try testing.expect(app.humanBone(rig, .chest) == null);
+}
+
+test "a layer whose mask names a person's head turns that and what hangs from it alone, on any avatar" {
+    var folder: Folder = undefined;
+    try folder.init();
+    defer folder.deinit();
+    const text = try personGltf(testing.allocator, "bone", 90);
+    defer testing.allocator.free(text);
+    try folder.put("models/person.gltf", text);
+    const app = try appIn(&folder);
+    defer app.destroy();
+    app.time.source = .{ .fixed = 0.25 };
+    const root = try app.instantiate(try app.loadScene("res://models/person.gltf"), .none);
+    const library = try app.addAnimations("person.anim",
+        \\{ "fluxion_animation": 1, "animations": [
+        \\  { "name": "Stand", "length": 1, "loop": "repeat", "tracks": [
+        \\    { "target": "", "humanoid": "hips", "property": "rotation", "keys": [ { "time": 0, "value": { "x": 0, "y": 0, "z": 0, "w": 1 } } ] } ] },
+        \\  { "name": "Look", "length": 1, "loop": "repeat", "tracks": [
+        \\    { "target": "", "humanoid": "head", "property": "rotation", "keys": [ { "time": 0, "value": { "x": 0.19866933, "y": 0, "z": 0, "w": 0.98006658 } } ] },
+        \\    { "target": "", "humanoid": "hips", "property": "rotation", "keys": [ { "time": 0, "value": { "x": 0, "y": 0.29552021, "z": 0, "w": 0.95533649 } } ] } ] } ],
+        \\  "masks": [ { "name": "head", "humanoid": ["head"] } ] }
+    );
+    const head = app.humanBone(root, .head).?;
+    const hips = app.humanBone(root, .hips).?;
+    const hips_rest = avatars.placeIn(app, root, hips).?.rotation;
+    if (app.world.get(root, AnimationPlayer) == null) try app.world.add(root, AnimationPlayer{});
+    const player = app.world.get(root, AnimationPlayer).?;
+    player.library = library;
+    player.play("Stand", -1);
+    const layer = try app.world.spawnWith(.{AnimationPlayer{ .library = library, .over = root }});
+    app.world.get(layer, AnimationPlayer).?.setMask("head");
+    app.world.get(layer, AnimationPlayer).?.play("Look", -1);
+    _ = try app.step();
+
+    // The head nods as the layer says; the hips stand as the player's do.
+    const head_rest: math.Quat = .fromAxisAngle(.unit_x, std.math.pi / 2.0);
+    const nodded = avatars.placeIn(app, root, head).?.rotation.mul(head_rest.conj());
+    try testing.expect(nodded.sameRotation(.fromAxisAngle(.unit_x, 0.4)));
+    try testing.expect(avatars.placeIn(app, root, hips).?.rotation.sameRotation(hips_rest));
+    // With no mask, the hips turn too.
+    app.world.get(layer, AnimationPlayer).?.setMask("");
+    _ = try app.step();
+    try testing.expect(!avatars.placeIn(app, root, hips).?.rotation.sameRotation(hips_rest));
+}

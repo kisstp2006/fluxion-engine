@@ -32,6 +32,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
+const bone_sets = @import("bone_sets.zig");
 
 const id = @import("fluxion_id");
 const math = @import("fluxion_math");
@@ -72,10 +73,9 @@ pub const Vertex = extern struct {
 
 /// Where a vertex of a mesh a skeleton bends hangs from: up to four bones,
 /// by their place in the skin's list of bones, and how much each moves it -
-/// the four summing to one. What `SKIN_JOINTS` and `SKIN_WEIGHTS` are in
-/// the 3D shader, in a buffer of their own beside the vertices.
+/// the four summing to one. On the device each is a `GpuSkinVertex`.
 pub const SkinVertex = extern struct {
-    joints: [4]u8 = .{ 0, 0, 0, 0 },
+    joints: [4]u16 = .{ 0, 0, 0, 0 },
     weights: [4]f32 = .{ 1, 0, 0, 0 },
 
     /// The weights made to sum to one: all on the first bone where they sum
@@ -92,9 +92,54 @@ pub const SkinVertex = extern struct {
     }
 };
 
-/// The most bones a skin may have: a vertex names its bones in a byte each,
-/// and the 3D shader's block of bones holds so many.
-pub const max_bones = 256;
+/// What `SKIN_JOINTS` and `SKIN_WEIGHTS` are in the 3D shader, in a buffer
+/// of their own beside the vertices: a vertex's bones by their place among
+/// the bones its draw is bent by - its surface's `BoneSet`, or the skin's
+/// first `max_draw_bones` for a mesh without sets - in a byte each. See
+/// `bone_sets.localJoints`.
+pub const GpuSkinVertex = extern struct {
+    joints: [4]u8 = .{ 0, 0, 0, 0 },
+    weights: [4]f32 = .{ 1, 0, 0, 0 },
+};
+
+/// The most bones a skin may have: a vertex names its bones in two bytes
+/// each.
+pub const max_bones = 1 << 16;
+
+/// The most bones one draw is bent by: the 3D shader's block of bones holds
+/// so many, and the device names each in a byte. A mesh whose vertices name
+/// more is drawn in pieces, each with a `BoneSet`: see `bone_sets.zig`.
+pub const max_draw_bones = 256;
+
+/// A surface's `bone_set` where the mesh has none: its vertices name the
+/// skin's bones as they are, all of them before `max_draw_bones`.
+pub const no_bone_set = std.math.maxInt(u32);
+
+/// Some of a skin's bones, at most `max_draw_bones`, that the surfaces of a
+/// mesh that has it are drawn with: by their place in the skin's list of
+/// bones, in the order a vertex of the set names them on the device.
+pub const BoneSet = struct {
+    bones: []u16,
+
+    pub fn deinit(self: BoneSet, gpa: Allocator) void {
+        gpa.free(self.bones);
+    }
+};
+
+/// Copies of `sets`, the caller's.
+pub fn copyBoneSets(gpa: Allocator, sets: []const BoneSet) Allocator.Error![]BoneSet {
+    const out = try gpa.alloc(BoneSet, sets.len);
+    var made: usize = 0;
+    errdefer {
+        for (out[0..made]) |set| set.deinit(gpa);
+        gpa.free(out);
+    }
+    for (sets, out) |set, *copy| {
+        copy.* = .{ .bones = try gpa.dupe(u16, set.bones) };
+        made += 1;
+    }
+    return out;
+}
 
 /// The most morphs a mesh may have: what a `MorphWeights3D` has a weight
 /// for each of.
@@ -218,6 +263,10 @@ pub const Surface = struct {
     index_count: u32,
     /// None draws it plain, unless what draws the mesh says otherwise.
     material: MaterialHandle = .none,
+    /// Which of the mesh's `bone_sets` its vertices are bent by, or
+    /// `no_bone_set`. A coarser level's surface is drawn with the set of
+    /// the mesh's surface at the same place.
+    bone_set: u32 = no_bone_set,
 };
 
 /// The most coarser levels a mesh has: see `lods.zig`.
@@ -256,6 +305,10 @@ pub const Mesh = struct {
     /// For a mesh a skeleton bends: each vertex's bones, one for each of
     /// `vertices`. Empty for one that stays as it is.
     skin: []SkinVertex = &.{},
+    /// For one whose vertices name more bones than a draw is bent by: the
+    /// sets of them its surfaces are drawn with, each surface's its
+    /// `bone_set`. Empty for any other. See `bone_sets.zig`.
+    bone_sets: []BoneSet = &.{},
     /// Each of the skin's bones' boxes: the vertices it moves, in that
     /// bone's own space at rest - its inverse bind matrix times the vertex.
     /// Each moved as its bone is, together they are the box of the mesh bent.
@@ -303,6 +356,8 @@ pub const Mesh = struct {
         gpa.free(self.indices);
         gpa.free(self.surfaces);
         gpa.free(self.skin);
+        for (self.bone_sets) |set| set.deinit(gpa);
+        gpa.free(self.bone_sets);
         gpa.free(self.bone_bounds);
         for (self.lods) |*level| level.deinit(gpa);
         gpa.free(self.lods);
@@ -689,9 +744,11 @@ pub fn capsule(gpa: Allocator, radius: f32, height: f32, rings: u32, segments: u
 
 /// What a `.mesh` file starts with, its version in the last two letters.
 /// A file of an earlier version - eight numbers a vertex and one surface,
-/// no tangents, no lightmap UVs, no skin, no coarser levels, no materials or
-/// no morphs - is still read, its tangents worked out and the rest none.
-pub const magic = "FXMESH08";
+/// no tangents, no lightmap UVs, no skin, no coarser levels, no materials,
+/// no morphs, or a skin of bones in a byte each and no sets of them - is
+/// still read, its tangents worked out and the rest none.
+pub const magic = "FXMESH09";
+const magic_v8 = "FXMESH08";
 const magic_v7 = "FXMESH07";
 const magic_v6 = "FXMESH06";
 const magic_v5 = "FXMESH05";
@@ -707,7 +764,8 @@ const header_size_v1 = magic.len + 8 + 24;
 const vertex_size_v2 = 8 * 4 + 4;
 const vertex_size_v3 = vertex_size_v2 + 4 * 4;
 const vertex_size = vertex_size_v3 + 2 * 4;
-const skin_vertex_size = 4 + 4 * 4;
+const skin_vertex_size_v8 = 4 + 4 * 4;
+const skin_vertex_size = 4 * 2 + 4 * 4;
 const bone_bounds_size = 6 * 4;
 const morph_delta_size = 4 + 6 * 4;
 
@@ -716,17 +774,19 @@ const morph_delta_size = 4 + 6 * 4;
 /// how many bones its skin has - nought for none - as `u32`s, the bounds'
 /// least and most corners as six `f32`s, then each vertex's eight `f32`s,
 /// four bytes of colour, its tangent's four `f32`s and its lightmap UV's
-/// two; with a skin, each vertex's four bones as bytes and four weights as
-/// `f32`s; each index as a `u32`, each surface's first index and count as
-/// two `u32`s, and with a skin each bone's box as six `f32`s; then how
+/// two; with a skin, each vertex's four bones as `u16`s and four weights as
+/// `f32`s; each index as a `u32`, each surface's first index, count and
+/// bone set - `no_bone_set` for none - as three `u32`s, and with a skin
+/// each bone's box as six `f32`s; then how
 /// many coarser levels it has, and for each its distance as an `f32`, how
 /// many surfaces and each one's first index and count, how many indices
 /// and the indices; each surface's material's path, as its length in bytes
 /// and its bytes - none, nought long, for a surface with no material of a
 /// file; last, how many morphs it has, and for each its name as its length
 /// and its bytes, how many vertices it moves, and for each the vertex's
-/// index and its place's and normal's deltas as six `f32`s. Little-endian
-/// throughout. See `writeNamed`.
+/// index and its place's and normal's deltas as six `f32`s; and how many
+/// bone sets it has, and for each how many bones and each bone as a `u32`.
+/// Little-endian throughout. See `writeNamed`.
 pub fn write(gpa: Allocator, mesh: Mesh) Allocator.Error![]u8 {
     return writeNamed(gpa, mesh, &.{});
 }
@@ -737,7 +797,7 @@ pub fn write(gpa: Allocator, mesh: Mesh) Allocator.Error![]u8 {
 pub fn writeNamed(gpa: Allocator, mesh: Mesh, materials: []const []const u8) Allocator.Error![]u8 {
     const bones: u32 = if (mesh.skin.len > 0) @intCast(mesh.bone_bounds.len) else 0;
     const skinned = mesh.skin.len > 0;
-    const size = header_size + mesh.vertices.len * vertex_size + (if (skinned) mesh.vertices.len * skin_vertex_size else 0) + mesh.indices.len * 4 + mesh.surfaces.len * 8 + @as(usize, bones) * bone_bounds_size;
+    const size = header_size + mesh.vertices.len * vertex_size + (if (skinned) mesh.vertices.len * skin_vertex_size else 0) + mesh.indices.len * 4 + mesh.surfaces.len * 12 + @as(usize, bones) * bone_bounds_size;
     var out: std.ArrayList(u8) = try .initCapacity(gpa, size);
     errdefer out.deinit(gpa);
     out.appendSliceAssumeCapacity(magic);
@@ -755,13 +815,18 @@ pub fn writeNamed(gpa: Allocator, mesh: Mesh, materials: []const []const u8) All
         for (v.tangent ++ v.uv2) |number| appendInt(&out, @bitCast(number));
     }
     if (skinned) for (mesh.skin) |bones_of| {
-        out.appendSliceAssumeCapacity(&bones_of.joints);
+        for (bones_of.joints) |joint| {
+            var two: [2]u8 = undefined;
+            std.mem.writeInt(u16, &two, joint, .little);
+            out.appendSliceAssumeCapacity(&two);
+        }
         for (bones_of.weights) |number| appendInt(&out, @bitCast(number));
     };
     for (mesh.indices) |index| appendInt(&out, index);
     for (mesh.surfaces) |surface| {
         appendInt(&out, surface.first_index);
         appendInt(&out, surface.index_count);
+        appendInt(&out, surface.bone_set);
     }
     if (skinned) {
         if (bones == 0) {
@@ -801,6 +866,13 @@ pub fn writeNamed(gpa: Allocator, mesh: Mesh, materials: []const []const u8) All
             appendInt(&out, delta.vertex);
             for (delta.position ++ delta.normal) |number| appendInt(&out, @bitCast(number));
         }
+    }
+    try out.ensureUnusedCapacity(gpa, 4);
+    appendInt(&out, @intCast(mesh.bone_sets.len));
+    for (mesh.bone_sets) |set| {
+        try out.ensureUnusedCapacity(gpa, 4 + set.bones.len * 4);
+        appendInt(&out, @intCast(set.bones.len));
+        for (set.bones) |bone| appendInt(&out, bone);
     }
     return out.toOwnedSlice(gpa);
 }
@@ -843,7 +915,8 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
     const fourth = std.mem.eql(u8, bytes[0..magic.len], magic_v4);
     const fifth = std.mem.eql(u8, bytes[0..magic.len], magic_v5);
     const sixth = std.mem.eql(u8, bytes[0..magic.len], magic_v6);
-    const eighth = std.mem.eql(u8, bytes[0..magic.len], magic);
+    const ninth = std.mem.eql(u8, bytes[0..magic.len], magic);
+    const eighth = ninth or std.mem.eql(u8, bytes[0..magic.len], magic_v8);
     const seventh = eighth or std.mem.eql(u8, bytes[0..magic.len], magic_v7);
     if (!first and !second and !third and !fourth and !fifth and !sixth and !seventh) return error.BadMesh;
     const levelled = sixth or seventh;
@@ -857,8 +930,9 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
     const bone_count: u32 = if (first or second or third or fourth) 0 else takeInt(bytes, &at);
     if (bone_count > max_bones) return error.BadMesh;
     const each: u64 = if (first) 8 * 4 else if (second) vertex_size_v2 else if (third) vertex_size_v3 else vertex_size;
-    const surfaces_size: u64 = if (first) 0 else @as(u64, surface_count) * 8;
-    const skin_size: u64 = if (bone_count > 0) @as(u64, vertex_count) * skin_vertex_size + @as(u64, bone_count) * bone_bounds_size else 0;
+    const surfaces_size: u64 = if (first) 0 else @as(u64, surface_count) * @as(u64, if (ninth) 12 else 8);
+    const each_skin: u64 = if (ninth) skin_vertex_size else skin_vertex_size_v8;
+    const skin_size: u64 = if (bone_count > 0) @as(u64, vertex_count) * each_skin + @as(u64, bone_count) * bone_bounds_size else 0;
     const before_levels = header + @as(u64, vertex_count) * each + @as(u64, index_count) * 4 + surfaces_size + skin_size;
     if (if (levelled) bytes.len < before_levels + 4 else bytes.len != before_levels) return error.BadMesh;
     at += 24;
@@ -882,8 +956,15 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
     const skin = try gpa.alloc(SkinVertex, if (bone_count > 0) vertex_count else 0);
     errdefer gpa.free(skin);
     for (skin) |*bones| {
-        bones.joints = bytes[at..][0..4].*;
-        at += 4;
+        for (&bones.joints) |*joint| {
+            if (ninth) {
+                joint.* = std.mem.readInt(u16, bytes[at..][0..2], .little);
+                at += 2;
+            } else {
+                joint.* = bytes[at];
+                at += 1;
+            }
+        }
         for (&bones.weights) |*number| number.* = @bitCast(takeInt(bytes, &at));
         for (bones.joints) |joint| if (joint >= bone_count) return error.BadMesh;
     }
@@ -894,6 +975,7 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
     errdefer gpa.free(surfaces);
     if (!first) for (surfaces) |*surface| {
         surface.* = .{ .first_index = takeInt(bytes, &at), .index_count = takeInt(bytes, &at) };
+        if (ninth) surface.bone_set = takeInt(bytes, &at);
     };
     const bone_bounds = try gpa.alloc(Aabb, bone_count);
     errdefer gpa.free(bone_bounds);
@@ -933,10 +1015,22 @@ pub fn readNamed(gpa: Allocator, bytes: []const u8) (Allocator.Error || error{Ba
         for (morphs) |morph| morph.deinit(gpa);
         gpa.free(morphs);
     }
+    const sets = if (ninth) try readBoneSets(gpa, bytes, &at, bone_count) else try gpa.alloc(BoneSet, 0);
+    errdefer {
+        for (sets) |set| set.deinit(gpa);
+        gpa.free(sets);
+    }
     if (at != bytes.len) return error.BadMesh;
+    // Every surface of a mesh with sets has one of them; none of one
+    // without, whose bones are all a draw's.
+    for (surfaces) |surface| {
+        if (sets.len == 0 and surface.bone_set != no_bone_set) return error.BadMesh;
+        if (sets.len > 0 and surface.bone_set >= sets.len) return error.BadMesh;
+    }
     var out = try Mesh.adopt(vertices, indices, surfaces);
     out.uv2_texels = uv2_texels;
     out.skin = skin;
+    out.bone_sets = sets;
     out.bone_bounds = bone_bounds;
     out.lods = lods;
     out.morphs = morphs;
@@ -1019,6 +1113,36 @@ fn readMorphs(gpa: Allocator, bytes: []const u8, at: *usize, vertex_count: u32) 
     return morphs;
 }
 
+/// A `.mesh` file's bone sets, from `at`: each of at most `max_draw_bones`
+/// bones, each a bone the skin has.
+fn readBoneSets(gpa: Allocator, bytes: []const u8, at: *usize, bone_count: u32) (Allocator.Error || error{BadMesh})![]BoneSet {
+    if (bytes.len - at.* < 4) return error.BadMesh;
+    const count = takeInt(bytes, at);
+    if (count > 0 and bone_count == 0) return error.BadMesh;
+    if (bytes.len - at.* < @as(u64, count) * 4) return error.BadMesh;
+    const sets = try gpa.alloc(BoneSet, count);
+    var made: usize = 0;
+    errdefer {
+        for (sets[0..made]) |set| set.deinit(gpa);
+        gpa.free(sets);
+    }
+    for (sets) |*set| {
+        if (bytes.len - at.* < 4) return error.BadMesh;
+        const bones = takeInt(bytes, at);
+        if (bones > max_draw_bones or bytes.len - at.* < @as(u64, bones) * 4) return error.BadMesh;
+        const own = try gpa.alloc(u16, bones);
+        errdefer gpa.free(own);
+        for (own) |*bone| {
+            const read_bone = takeInt(bytes, at);
+            if (read_bone >= bone_count) return error.BadMesh;
+            bone.* = @intCast(read_bone);
+        }
+        set.* = .{ .bones = own };
+        made += 1;
+    }
+    return sets;
+}
+
 fn takeInt(bytes: []const u8, at: *usize) u32 {
     defer at.* += 4;
     return std.mem.readInt(u32, bytes[at.*..][0..4], .little);
@@ -1033,13 +1157,14 @@ pub const Gpu = struct {
     vertices: rhi.Buffer,
     indices: rhi.Buffer,
     index_count: u32,
-    /// Each vertex's bones, for a mesh a skeleton bends: the 3D shader's
-    /// third buffer. None for one that is not bent.
+    /// Each vertex's bones, for a mesh a skeleton bends, as
+    /// `GpuSkinVertex`es: the 3D shader's third buffer. None for one that
+    /// is not bent.
     skin: rhi.Buffer = .none,
     /// Each coarser level's indices; none past its last.
     lods: [max_lods]rhi.Buffer = @splat(.none),
 
-    fn of(device: *rhi.Device, mesh: Mesh, label: []const u8) rhi.Error!Gpu {
+    fn of(gpa: Allocator, device: *rhi.Device, mesh: Mesh, label: []const u8) (Allocator.Error || rhi.Error)!Gpu {
         // An empty mesh still has buffers, of one vertex and one triangle
         // that names it, so nothing that draws it needs to ask.
         const no_vertex = [1]Vertex{.{ .position = .{ 0, 0, 0 }, .normal = .{ 0, 1, 0 } }};
@@ -1060,12 +1185,17 @@ pub const Gpu = struct {
             .label = label,
         });
         errdefer device.destroyBuffer(index_buffer);
-        const skin_buffer: rhi.Buffer = if (mesh.skin.len > 0 and mesh.vertices.len > 0) try device.createBuffer(.{
-            .kind = .vertex,
-            .size = @intCast(mesh.skin.len * @sizeOf(SkinVertex)),
-            .data = std.mem.sliceAsBytes(mesh.skin),
-            .label = label,
-        }) else .none;
+        const skin_buffer: rhi.Buffer = if (mesh.skin.len > 0 and mesh.vertices.len > 0) skin: {
+            const bones = try gpa.alloc(GpuSkinVertex, mesh.skin.len);
+            defer gpa.free(bones);
+            try bone_sets.localJoints(gpa, mesh.skin, mesh.indices, mesh.surfaces, mesh.bone_sets, bones);
+            break :skin try device.createBuffer(.{
+                .kind = .vertex,
+                .size = @intCast(bones.len * @sizeOf(GpuSkinVertex)),
+                .data = std.mem.sliceAsBytes(bones),
+                .label = label,
+            });
+        } else .none;
         errdefer if (!skin_buffer.isNone()) device.destroyBuffer(skin_buffer);
         var out: Gpu = .{ .vertices = vertex_buffer, .indices = index_buffer, .index_count = @intCast(mesh.indices.len), .skin = skin_buffer };
         errdefer for (out.lods) |held| if (!held.isNone()) device.destroyBuffer(held);
@@ -1110,9 +1240,9 @@ pub const Kept = struct {
     }
 
     /// Its buffers, made the first time they are asked for.
-    pub fn uploaded(self: *Kept, device: *rhi.Device) rhi.Error!Gpu {
+    pub fn uploaded(self: *Kept, gpa: Allocator, device: *rhi.Device) (Allocator.Error || rhi.Error)!Gpu {
         if (self.gpu) |gpu| return gpu;
-        self.gpu = try .of(device, self.mesh, "mesh");
+        self.gpu = try .of(gpa, device, self.mesh, "mesh");
         return self.gpu.?;
     }
 
@@ -1211,7 +1341,7 @@ pub const Meshes = struct {
         const handle = fromId(try self.table.add(gpa, .{ .source = source, .on_disc = on_disc, .kept = .{ .mesh = mesh, .stamp = self.stamp() } }));
         // A mesh that does not reach its buffers now is tried again by the draw.
         if (self.eager_upload) if (self.table.get(toId(handle))) |held| {
-            _ = held.kept.uploaded(device) catch {};
+            _ = held.kept.uploaded(gpa, device) catch {};
         };
         return handle;
     }
@@ -1586,18 +1716,94 @@ test "a skinned mesh's bones go to its file and back, and its box follows them" 
     try testing.expectError(error.BadMesh, read(testing.allocator, broken));
 }
 
+test "a skin of more bones than a draw takes goes to its file and back with its sets" {
+    const gpa = testing.allocator;
+    var cube = try box(gpa, .init(1, 1, 1));
+    defer cube.deinit(gpa);
+    // Each corner on a bone of its own, far past a draw's.
+    var vertices: std.ArrayList(Vertex) = .empty;
+    defer vertices.deinit(gpa);
+    try vertices.appendSlice(gpa, cube.vertices);
+    var skin: std.ArrayList(SkinVertex) = .empty;
+    defer skin.deinit(gpa);
+    for (0..vertices.items.len) |v| try skin.append(gpa, .{ .joints = .{ @intCast(300 + v * 40), 0, 0, 0 } });
+    const indices = try gpa.dupe(u32, cube.indices);
+    try testing.expect(bone_sets.needed(skin.items));
+    var pieces = try bone_sets.split(gpa, &vertices, &skin, indices, cube.surfaces);
+    defer pieces.deinit(gpa);
+    var mesh = Mesh.adopt(try vertices.toOwnedSlice(gpa), indices, pieces.takeSurfaces()) catch unreachable;
+    defer mesh.deinit(gpa);
+    mesh.skin = try skin.toOwnedSlice(gpa);
+    mesh.bone_sets = pieces.takeSets();
+    const binds = try gpa.alloc(math.Mat4, 300 + mesh.vertices.len * 40);
+    defer gpa.free(binds);
+    @memset(binds, .identity);
+    mesh.bone_bounds = try boneBounds(gpa, mesh.vertices, mesh.skin, binds);
+
+    const bytes = try write(gpa, mesh);
+    defer gpa.free(bytes);
+    var back = try read(gpa, bytes);
+    defer back.deinit(gpa);
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(mesh.skin), std.mem.sliceAsBytes(back.skin));
+    try testing.expectEqual(mesh.bone_sets.len, back.bone_sets.len);
+    for (mesh.bone_sets, back.bone_sets) |set, read_set| try testing.expectEqualSlices(u16, set.bones, read_set.bones);
+    for (mesh.surfaces, back.surfaces) |surface, read_surface| try testing.expectEqual(surface.bone_set, read_surface.bone_set);
+
+    // A surface of a set the file does not have is refused.
+    const broken = try gpa.dupe(u8, bytes);
+    defer gpa.free(broken);
+    const first_set = header_size + mesh.vertices.len * vertex_size + mesh.vertices.len * skin_vertex_size + mesh.indices.len * 4 + 8;
+    std.mem.writeInt(u32, broken[first_set..][0..4], 99, .little);
+    try testing.expectError(error.BadMesh, read(gpa, broken));
+}
+
+test "a skin of the eighth version, its bones in a byte each, still reads" {
+    var mesh = try box(testing.allocator, .init(1, 1, 1));
+    defer mesh.deinit(testing.allocator);
+    mesh.skin = try testing.allocator.alloc(SkinVertex, mesh.vertices.len);
+    for (mesh.skin, 0..) |*bones, v| bones.* = .{ .joints = .{ @intCast(v % 2), 0, 0, 0 } };
+    const binds = [_]math.Mat4{ .identity, .identity };
+    mesh.bone_bounds = try boneBounds(testing.allocator, mesh.vertices, mesh.skin, &binds);
+    const bytes = try write(testing.allocator, mesh);
+    defer testing.allocator.free(bytes);
+    // The same as the eighth version wrote it: a byte a bone, two numbers
+    // a surface, and no count of sets at the end.
+    var old: std.ArrayList(u8) = .empty;
+    defer old.deinit(testing.allocator);
+    const skin_at = header_size + mesh.vertices.len * vertex_size;
+    try old.appendSlice(testing.allocator, "FXMESH08");
+    try old.appendSlice(testing.allocator, bytes[magic.len..skin_at]);
+    for (0..mesh.vertices.len) |v| {
+        const at = skin_at + v * skin_vertex_size;
+        for (0..4) |c| try old.append(testing.allocator, bytes[at + c * 2]);
+        try old.appendSlice(testing.allocator, bytes[at + 8 ..][0..16]);
+    }
+    const indices_at = skin_at + mesh.vertices.len * skin_vertex_size;
+    const surfaces_at = indices_at + mesh.indices.len * 4;
+    try old.appendSlice(testing.allocator, bytes[indices_at..surfaces_at]);
+    for (0..mesh.surfaces.len) |i| try old.appendSlice(testing.allocator, bytes[surfaces_at + i * 12 ..][0..8]);
+    try old.appendSlice(testing.allocator, bytes[surfaces_at + mesh.surfaces.len * 12 .. bytes.len - 4]);
+    var back = try read(testing.allocator, old.items);
+    defer back.deinit(testing.allocator);
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(mesh.skin), std.mem.sliceAsBytes(back.skin));
+    try testing.expectEqual(@as(usize, 0), back.bone_sets.len);
+    try testing.expectEqual(no_bone_set, back.surfaces[0].bone_set);
+}
+
 test "a mesh's file of the fourth version still reads, with no skin" {
     var mesh = try box(testing.allocator, .init(1, 1, 1));
     defer mesh.deinit(testing.allocator);
     const bytes = try write(testing.allocator, mesh);
     defer testing.allocator.free(bytes);
-    // The same, but for the count of bones.
+    // The same, but for the count of bones, each surface's bone set, and
+    // what comes after its surfaces.
     var old: std.ArrayList(u8) = .empty;
     defer old.deinit(testing.allocator);
     try old.appendSlice(testing.allocator, "FXMESH04");
     try old.appendSlice(testing.allocator, bytes[magic.len .. magic.len + 16]);
-    // And for the count of levels, the material and the count of morphs at its end.
-    try old.appendSlice(testing.allocator, bytes[magic.len + 20 .. bytes.len - 12]);
+    const surfaces_at = header_size + mesh.vertices.len * vertex_size + mesh.indices.len * 4;
+    try old.appendSlice(testing.allocator, bytes[magic.len + 20 .. surfaces_at]);
+    for (0..mesh.surfaces.len) |i| try old.appendSlice(testing.allocator, bytes[surfaces_at + i * 12 ..][0..8]);
     var back = try read(testing.allocator, old.items);
     defer back.deinit(testing.allocator);
     try testing.expectEqual(@as(usize, 0), back.skin.len);
@@ -1732,7 +1938,9 @@ test "a mesh's morphs move its vertices by their weights, grow its box, and go t
     // A morph that moves a vertex past the mesh's is refused.
     const broken = try testing.allocator.dupe(u8, bytes);
     defer testing.allocator.free(broken);
-    const first_delta = bytes.len - 2 * morph_delta_size - 4 - "Push".len - 4;
+    // Before its last two deltas, "Push" and its length, and the count
+    // of bone sets at the end.
+    const first_delta = bytes.len - 4 - 2 * morph_delta_size - 4 - "Push".len - 4;
     std.mem.writeInt(u32, broken[first_delta..][0..4], 999, .little);
     try testing.expectError(error.BadMesh, read(testing.allocator, broken));
 }
