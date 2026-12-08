@@ -8,6 +8,7 @@ pub fn build(b: *std.Build) void {
     const target = androidVersioned(b, b.standardTargetOptions(.{}));
     const optimize = b.standardOptimizeOption(.{});
     const rhi_source = b.option([]const u8, "rhi-source", "Build the engine's RHI from this checkout instead of its pin");
+    const llvm = b.option(bool, "llvm", "Compile the Zig code with LLVM (default: for an optimised build, or one for another processor than x86-64; a debug build for x86-64 is made by Zig's own, much faster, code generator)");
     const e = engine(b, target, optimize, true, rhi_source);
     const mod = e.mod;
     const ecs = e.ecs;
@@ -36,6 +37,7 @@ pub fn build(b: *std.Build) void {
         .root_module = mod,
         .filters = if (b.option([]const u8, "test-filter", "Run only the engine tests whose names contain this text")) |filter| &.{filter} else &.{},
     });
+    compileWith(tests, llvm);
     const run_tests = b.addRunArtifact(tests);
     b.step("test-core", "Run the engine's own tests, without the examples and the other modules'").dependOn(&run_tests.step);
     const test_step = b.step("test", "Run the engine test suite");
@@ -44,25 +46,30 @@ pub fn build(b: *std.Build) void {
         .name = "fluxion-lightmapper-tests",
         .root_module = e.lightmapper,
     });
+    compileWith(lightmapper_tests, llvm);
     test_step.dependOn(&b.addRunArtifact(lightmapper_tests).step);
     const navmesh_tests = b.addTest(.{
         .name = "fluxion-navmesh-tests",
         .root_module = e.navmesh,
     });
+    compileWith(navmesh_tests, llvm);
     test_step.dependOn(&b.addRunArtifact(navmesh_tests).step);
     const csg_tests = b.addTest(.{
         .name = "fluxion-csg-tests",
         .root_module = e.csg,
     });
+    compileWith(csg_tests, llvm);
     test_step.dependOn(&b.addRunArtifact(csg_tests).step);
     const simplify_tests = b.addTest(.{
         .name = "fluxion-simplify-tests",
         .root_module = e.simplify,
     });
+    compileWith(simplify_tests, llvm);
     test_step.dependOn(&b.addRunArtifact(simplify_tests).step);
 
     const ndk = b.option([]const u8, "android-ndk", "The Android NDK, for a build for Android (default: ANDROID_NDK_HOME, then the newest in the Android SDK's ndk folder)");
     const program = runtime(b, e, target, optimize, ndk, false);
+    compileWith(program, llvm);
     const android = target.result.abi.isAndroid();
     const web = target.result.cpu.arch.isWasm();
     b.installArtifact(program);
@@ -71,6 +78,7 @@ pub fn build(b: *std.Build) void {
     // A dedicated server's build of it, for a desktop: see runtime/main.zig.
     if (!android and !web) {
         const server = runtime(b, e, target, optimize, null, true);
+        compileWith(server, llvm);
         b.installArtifact(server);
         b.step("server-only", "Build and install only the dedicated server").dependOn(&b.addInstallArtifact(server, .{}).step);
     }
@@ -189,6 +197,7 @@ pub fn build(b: *std.Build) void {
             .name = example.name,
             .root_module = exe_mod,
         });
+        compileWith(exe, llvm);
         b.installArtifact(exe);
         if (std.mem.eql(u8, example.name, "shadows")) shadows_example = exe;
         const install = b.addInstallArtifact(exe, .{});
@@ -244,6 +253,21 @@ pub fn build(b: *std.Build) void {
             visual_step.dependOn(&check.step);
         };
     }
+}
+
+/// Have `compile`'s Zig code made by LLVM as `-Dllvm` asks, or by default
+/// only where LLVM pays or must: an optimised build, whose code it makes
+/// faster, and one for another processor than x86-64, which Zig's own code
+/// generator makes nothing - or not well enough - for. A debug build for
+/// x86-64 is made by Zig's own, and its linker: much sooner.
+/// One for Android keeps the LLVM and LLD `useAndroidNdk` asks for; C and
+/// C++ are compiled by Clang whichever it is.
+fn compileWith(compile: *std.Build.Step.Compile, asked: ?bool) void {
+    const target = compile.rootModuleTarget();
+    if (target.abi.isAndroid()) return;
+    const llvm = asked orelse ((compile.root_module.optimize orelse .debug) != .debug or target.cpu.arch != .x86_64);
+    compile.use_llvm = llvm;
+    compile.use_lld = llvm;
 }
 
 /// The engine's module for `target`, and the packages it is made of. The
