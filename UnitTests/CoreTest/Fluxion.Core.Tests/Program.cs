@@ -167,7 +167,7 @@ internal static partial class Program
     {
         protected override void Update()
         {
-            foreach (var damage in damages) World.Send(target, new Hit(damage));
+            foreach (var damage in damages) target.Send(new Hit(damage));
         }
     }
 
@@ -179,14 +179,14 @@ internal static partial class Program
     [RunIn(Phase.Late)]
     internal sealed class Echoes(Entity target, int times) : GameSystem
     {
-        protected override void Update() => World.Send(target, new Echo(times));
+        protected override void Update() => target.Send(new Echo(times));
     }
 
     internal sealed class HalfDone : GameSystem
     {
         protected override void Update()
         {
-            World.Send(default, new Hit(1));
+            World.Messages.Send(default, new Hit(1));
             throw new InvalidOperationException("broken");
         }
     }
@@ -195,28 +195,28 @@ internal static partial class Program
     {
         using var world = TestWorld();
         var heard = new List<string>();
-        var target = world.Entities.Spawn();
-        world.Messages.Handle((GameWorld _, Entity to, in Hit hit) => heard.Add($"hit {hit.Damage} on {to.Index}"));
-        world.Messages.Handle((GameWorld from, Entity to, in Echo echo) =>
+        var target = world.Spawn();
+        world.Messages.Handle((Entity to, in Hit hit) => heard.Add($"hit {hit.Damage} on {to.Id.Index}"));
+        world.Messages.Handle((Entity to, in Echo echo) =>
         {
             heard.Add($"echo {echo.Remaining}");
-            if (echo.Remaining > 0) from.Send(to, new Echo(echo.Remaining - 1));
+            if (echo.Remaining > 0) to.Send(new Echo(echo.Remaining - 1));
         });
         world.AddSystem(new Hitter(target, 3, 5));
         world.AddSystem(new NextSystem(heard));
         world.AddSystem(new Echoes(target, 2));
         world.Step();
-        Check(heard.SequenceEqual([$"hit 3 on {target.Index}", $"hit 5 on {target.Index}", "next system", "echo 2", "echo 1", "echo 0"]),
+        Check(heard.SequenceEqual([$"hit 3 on {target.Id.Index}", $"hit 5 on {target.Id.Index}", "next system", "echo 2", "echo 1", "echo 0"]),
               "heard after the system that sent them, in order, and what handlers send in the same delivery: " + string.Join(", ", heard));
 
         using var looping = TestWorld();
-        looping.Messages.Handle((GameWorld from, Entity to, in Echo _) => from.Send(to, new Echo(0)));
-        looping.AddSystem(new Echoes(default, 0));
+        looping.Messages.Handle((Entity to, in Echo _) => to.Send(new Echo(0)));
+        looping.AddSystem(new Echoes(looping.Spawn(), 0));
         Check(Throws<SystemFailedException>(looping.Step), "a handler answering itself is stopped");
 
         using var failing = TestWorld();
         var failedHits = 0;
-        failing.Messages.Handle((GameWorld _, Entity _, in Hit _) => failedHits++);
+        failing.Messages.Handle((Entity _, in Hit _) => failedHits++);
         var halfDone = failing.AddSystem<HalfDone>();
         try
         {
@@ -236,10 +236,14 @@ internal static partial class Program
     [RunIn(Phase.Fixed, Band = SystemBand.EngineLast)]
     internal sealed class Move : GameSystem
     {
+        private PreparedQuery _moving = null!;
+
+        protected override void OnAdded() => _moving = World.Entities.Prepare<Position, Velocity>();
+
         protected override void Update()
         {
             var step = Time.Delta;
-            foreach (var chunk in World.Entities.Query<Position, Velocity>())
+            foreach (var chunk in _moving)
             {
                 var positions = chunk.Column<Position>(0);
                 var velocities = chunk.Column<Velocity>(1);
@@ -281,7 +285,7 @@ internal static partial class Program
     private static void Modules()
     {
         var log = new List<string>();
-        Entity mover;
+        EntityId mover;
         using (var world = TestWorld())
         {
             world.AddModule(new Mover(log));
@@ -300,7 +304,7 @@ internal static partial class Program
     {
         public int Hits;
 
-        protected override void OnAdded() => World.Messages.Handle((GameWorld _, Entity _, in Hit hit) => Hits += hit.Damage);
+        protected override void OnAdded() => World.Messages.Handle((Entity _, in Hit hit) => Hits += hit.Damage);
 
         protected override void Update() { }
     }
@@ -309,7 +313,7 @@ internal static partial class Program
     {
         using var world = TestWorld();
         world.AddModule(new Mover([]));
-        var target = world.Entities.Spawn(new Position(), new Velocity { X = 1 });
+        var target = world.Spawn(new Position(), new Velocity { X = 1 });
         var counter = world.AddSystem<HitCounter>();
         world.AddSystem(new Hitter(target, 1));
         const int WarmUpFrames = 4, MeasuredFrames = 1000;
@@ -335,6 +339,15 @@ internal static partial class Program
         MessagesHeard();
         Modules();
         NothingAllocated();
+        EntityHandles();
+        Tree();
+        NamesAndPaths();
+        GroupsAndUuids();
+        SwitchedOff();
+        Death();
+        Connections();
+        WalksWhileTheTreeChanges();
+        HandlesAllocateNothing();
         KeysAndButtons();
         Controllers();
         Actions();

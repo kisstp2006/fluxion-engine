@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+//! What the C# core's bench (tools/Bench/Fluxion.Core.Bench) measures of the
+//! tree, done by this engine: a tree of entities built, named and walked,
+//! paths and names looked up, a component read by entity, entities hung
+//! elsewhere, branches despawned, and a headless frame. Each case is the best
+//! of several runs.
+//!
+//! zig build bench-core -Doptimize=ReleaseFast
+
+const std = @import("std");
+const fx = @import("fluxion_engine");
+
+const App = fx.App;
+const Entity = fx.Entity;
+const Transform2D = fx.Transform2D;
+const Parent = fx.Parent;
+
+const parent_count = 100;
+const children_each = 99;
+const entity_count = parent_count * (children_each + 1);
+const runs = 5;
+const lookups = 100_000;
+const walks = 1_000;
+const moves = 100;
+const warm_up_frames = 1_000;
+const measured_frames = 20_000;
+
+const Tree = struct {
+    roots: [parent_count]Entity,
+    children: [parent_count * children_each]Entity,
+};
+
+fn since(io: std.Io, began: std.Io.Timestamp) f64 {
+    return @floatFromInt(began.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
+}
+
+fn headlessApp(gpa: std.mem.Allocator, io: std.Io) !*App {
+    return App.create(gpa, .{ .headless = true, .io = io });
+}
+
+/// A hundred named roots, each with ninety-nine named children, made as this
+/// engine makes them: the parent a component given at the spawn.
+fn build(app: *App, tree: *Tree) !void {
+    var name: [32]u8 = undefined;
+    for (0..parent_count) |p| {
+        const root = try app.world.spawnWith(.{Transform2D{}});
+        try app.setName(root, try std.fmt.bufPrint(&name, "group {d}", .{p}));
+        tree.roots[p] = root;
+        for (0..children_each) |c| {
+            const child = try app.world.spawnWith(.{ Transform2D{ .x = 1 }, Parent.of(root) });
+            try app.setName(child, try std.fmt.bufPrint(&name, "child {d}", .{c}));
+            tree.children[p * children_each + c] = child;
+        }
+    }
+}
+
+/// Every child of every root touched: its index added up, so none is skipped.
+fn walkAll(app: *App, tree: *const Tree) usize {
+    var seen: usize = 0;
+    for (tree.roots) |root| {
+        for (app.children(root)) |child| seen +%= child.index;
+    }
+    return seen;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const gpa = std.heap.smp_allocator;
+    const io = init.io;
+    var buffer: [4096]u8 = undefined;
+    var stdout: std.Io.File.Writer = .init(.stdout(), io, &buffer);
+    const out = &stdout.interface;
+    defer out.flush() catch {};
+
+    var best_build: f64 = std.math.floatMax(f64);
+    var best_destroy: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const app = try headlessApp(gpa, io);
+        defer app.destroy();
+        const tree = try gpa.create(Tree);
+        defer gpa.destroy(tree);
+        const began = std.Io.Timestamp.now(io, .awake);
+        try build(app, tree);
+        best_build = @min(best_build, since(io, began) / entity_count);
+        const ended = std.Io.Timestamp.now(io, .awake);
+        for (tree.roots) |root| try app.despawnTree(root);
+        best_destroy = @min(best_destroy, since(io, ended) / entity_count);
+        if (app.world.count() != 0) return error.NotEverythingDespawned;
+    }
+    try out.print("a tree built, named and hung, each:        {d:8.1} ns\n", .{best_build});
+    try out.print("its branches despawned, each:              {d:8.1} ns\n", .{best_destroy});
+
+    const app = try headlessApp(gpa, io);
+    defer app.destroy();
+    const tree = try gpa.create(Tree);
+    defer gpa.destroy(tree);
+    try build(app, tree);
+
+    var best_walk: f64 = std.math.floatMax(f64);
+    var best_changed: f64 = std.math.floatMax(f64);
+    var seen: usize = 0;
+    for (0..runs) |_| {
+        var began = std.Io.Timestamp.now(io, .awake);
+        for (0..walks) |_| seen +%= walkAll(app, tree);
+        best_walk = @min(best_walk, since(io, began) / (walks * parent_count * children_each));
+        began = std.Io.Timestamp.now(io, .awake);
+        for (0..walks / 10) |_| {
+            // The world changes shape, as a spawn somewhere does.
+            app.world.despawn(try app.world.spawn());
+            seen +%= walkAll(app, tree);
+        }
+        best_changed = @min(best_changed, since(io, began) / (walks / 10));
+    }
+    try out.print("children walked, each:                     {d:8.2} ns\n", .{best_walk});
+    try out.print("every family walked after a spawn:         {d:8.1} ns  ({d} seen)\n", .{ best_changed, seen });
+
+    var best_path: f64 = std.math.floatMax(f64);
+    var best_name: f64 = std.math.floatMax(f64);
+    var found: usize = 0;
+    for (0..runs) |_| {
+        var began = std.Io.Timestamp.now(io, .awake);
+        for (0..lookups) |_| {
+            if (app.findPath(.none, "group 50/child 42") != null) found += 1;
+        }
+        best_path = @min(best_path, since(io, began) / lookups);
+        began = std.Io.Timestamp.now(io, .awake);
+        for (0..lookups) |_| {
+            if (app.find("group 77") != null) found += 1;
+        }
+        best_name = @min(best_name, since(io, began) / lookups);
+    }
+    try out.print("a path of two names found:                 {d:8.1} ns\n", .{best_path});
+    try out.print("an entity found by name:                   {d:8.1} ns  ({d} found)\n", .{ best_name, found });
+
+    var best_read: f64 = std.math.floatMax(f64);
+    var sum: f32 = 0;
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..walks / 10) |_| {
+            for (tree.children) |child| sum += app.world.get(child, Transform2D).?.x;
+        }
+        best_read = @min(best_read, since(io, began) / (walks / 10 * tree.children.len));
+    }
+    try out.print("a component read by entity:                {d:8.2} ns  ({d})\n", .{ best_read, sum });
+
+    var best_move: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..moves) |at| try app.setParent(tree.children[at], tree.roots[parent_count - 1], false);
+        for (0..moves) |at| try app.setParent(tree.children[at], tree.roots[at / children_each], false);
+        best_move = @min(best_move, since(io, began) / (2 * moves));
+    }
+    try out.print("an entity hung from another parent:        {d:8.1} ns\n", .{best_move});
+
+    const frames_app = try headlessApp(gpa, io);
+    defer frames_app.destroy();
+    for (0..warm_up_frames) |_| _ = try frames_app.step();
+    var best_frame: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..measured_frames) |_| _ = try frames_app.step();
+        best_frame = @min(best_frame, since(io, began) / measured_frames);
+    }
+    try out.print("an empty headless frame:                   {d:8.1} ns\n", .{best_frame});
+}

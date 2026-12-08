@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // What the core costs a frame: systems called, messages heard, fixed steps,
-// the input with its actions, and the application's frame on the headless platform.
+// the input with its actions, and the application's frame on the headless platform;
+// then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
 
@@ -35,8 +36,8 @@ using (var systems = new GameWorld(new FrameTime(FrameSeconds)))
 using (var messaging = new GameWorld(new FrameTime(FrameSeconds)))
 {
     var total = 0L;
-    var target = messaging.Entities.Spawn();
-    messaging.Messages.Handle((GameWorld _, Entity _, in Hit hit) => total += hit.Damage);
+    var target = messaging.Spawn();
+    messaging.Messages.Handle((Entity _, in Hit hit) => total += hit.Damage);
     messaging.AddSystem(new Sender(target, MessagesPerFrame));
     var frame = BestNanosecondsPerFrame(messaging);
     Console.WriteLine($"a message sent and heard:                 {frame / MessagesPerFrame,8:F1} ns  ({total} heard)");
@@ -83,6 +84,8 @@ using (var application = new GameApplication(new GameApplicationOptions { Backen
     Console.WriteLine($"an application frame, headless:           {best,8:F1} ns");
 }
 
+TreeBench.Run();
+
 internal readonly record struct Hit(int Damage);
 
 /// <summary>A system that only counts its calls.</summary>
@@ -97,7 +100,7 @@ internal sealed class Sender(Entity target, int messages) : GameSystem
 {
     protected override void Update()
     {
-        for (var index = 0; index < messages; index++) World.Send(target, new Hit(1));
+        for (var index = 0; index < messages; index++) target.Send(new Hit(1));
     }
 }
 

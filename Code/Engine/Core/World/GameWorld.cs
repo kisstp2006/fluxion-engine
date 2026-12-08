@@ -3,6 +3,7 @@ using Fluxion.Core.Input;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Time;
 using Fluxion.Ecs;
+using Fluxion.Id;
 
 namespace Fluxion.Core.World;
 
@@ -22,10 +23,15 @@ public sealed class GameWorld : IDisposable
     {
         Time = time ?? new FrameTime();
         Input = input ?? new InputManager();
+        Tree = new EntityTree(this);
+        Entities.Owner = this;
     }
 
-    /// <summary>The entities and their components.</summary>
+    /// <summary>The entities and their components, as the systems' queries see them.</summary>
     public Ecs.World Entities { get; } = new();
+
+    /// <summary>What the entities hang from, what they are called, their groups and their UUIDs.</summary>
+    public EntityTree Tree { get; }
     public Schedule Schedule { get; } = new();
     public MessageBus Messages { get; } = new();
     public FrameTime Time { get; }
@@ -79,8 +85,45 @@ public sealed class GameWorld : IDisposable
     public TModule Module<TModule>() where TModule : WorldModule =>
         TryGetModule<TModule>(out var module) ? module : throw new KeyNotFoundException($"the world has no {typeof(TModule).Name}");
 
-    /// <summary>Sends <paramref name="message"/> to <paramref name="target"/>: see <see cref="MessageBus"/>.</summary>
-    public void Send<TMessage>(Entity target, in TMessage message) where TMessage : struct => Messages.Send(target, message);
+    // ---- Entities ---------------------------------------------------------------------------------
+
+    /// <summary>A new entity with no components, last among the roots nobody placed.</summary>
+    public Entity Spawn() => new(this, Entities.Spawn());
+
+    /// <summary>A new entity with one component.</summary>
+    public Entity Spawn<T1>(T1 first) where T1 : unmanaged => new(this, Entities.Spawn(first));
+
+    /// <summary>A new entity with two components.</summary>
+    public Entity Spawn<T1, T2>(T1 first, T2 second) where T1 : unmanaged where T2 : unmanaged => new(this, Entities.Spawn(first, second));
+
+    /// <summary>A new entity with three components.</summary>
+    public Entity Spawn<T1, T2, T3>(T1 first, T2 second, T3 third) where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged =>
+        new(this, Entities.Spawn(first, second, third));
+
+    /// <summary>A new entity with four components.</summary>
+    public Entity Spawn<T1, T2, T3, T4>(T1 first, T2 second, T3 third, T4 fourth)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
+        new(this, Entities.Spawn(first, second, third, fourth));
+
+    /// <summary>The entity <paramref name="id"/> names here: what a component's <see cref="EntityId"/> field or a
+    /// query's row points at.</summary>
+    public Entity EntityOf(EntityId id) => new(this, id);
+
+    /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
+    /// nothing is.</summary>
+    public Entity Find(string name) => new(this, Tree.Find(name));
+
+    /// <summary>Where a path of names leads from the roots: "Level/Door".</summary>
+    public Entity FindPath(ReadOnlySpan<char> path) => new(this, Tree.FindPath(default, path));
+
+    /// <summary>The living entity with <paramref name="uuid"/>, or none.</summary>
+    public Entity FindUuid(Uuid uuid) => new(this, Tree.FindUuid(uuid));
+
+    /// <summary>The entities with no parent, in their order.</summary>
+    public EntityChildren Roots => Tree.ChildrenOf(default);
+
+    /// <summary>Every group: <c>world.Groups["enemies"]</c>.</summary>
+    public EntityGroups Groups => new(this);
 
     /// <summary>One frame.</summary>
     public void Step()
@@ -100,6 +143,9 @@ public sealed class GameWorld : IDisposable
         Schedule.Run(Phase.Update, this);
         Schedule.Run(Phase.Late, this);
         Schedule.Run(Phase.Ui, this);
+        // What was despawned straight in the entities takes what hung from it, and its name, with it; the families
+        // close up the holes the frame left.
+        Tree.Sweep();
     }
 
     /// <summary>As many fixed steps as the time makes room for, each with the step as its delta and the input's
