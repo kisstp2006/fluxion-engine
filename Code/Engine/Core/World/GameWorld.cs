@@ -73,7 +73,7 @@ public sealed class GameWorld : IDisposable
         }
         Schedule.BeginFrame();
         Time.Tick();
-        Input.TrackPointer(Time.UnscaledDelta);
+        Input.Track(Time.UnscaledDelta);
         Input.UpdateActions();
         Schedule.Run(Phase.Input, this);
         FixedSteps();

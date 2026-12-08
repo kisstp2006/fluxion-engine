@@ -42,6 +42,15 @@ public sealed class Input
     public const int MaxPads = Context.MaxGamepads;
     /// <summary>Typed characters and key events kept a frame; more are dropped rather than grown.</summary>
     public const int TypedCapacity = 32;
+    /// <summary>Pointer events kept a frame; more are dropped rather than grown.</summary>
+    public const int PointerEventCapacity = 32;
+    /// <summary>The most fingers followed at once.</summary>
+    public const int MaxFingers = 16;
+    /// <summary>The finger the left mouse button is, when <see cref="TouchFromMouse"/> says it is one.</summary>
+    public const uint MouseAsFinger = uint.MaxValue;
+    /// <summary>Drops and dialog answers kept a frame.</summary>
+    public const int DropCapacity = 4;
+    public const int AnswerCapacity = 8;
     public const float DefaultStickDeadzone = 0.2f;
     public const float DefaultTriggerDeadzone = 0.1f;
     /// <summary>The pointer's velocity is worked out over at least this many seconds.</summary>
@@ -81,6 +90,12 @@ public sealed class Input
     private readonly TypedInput[] _typed = new TypedInput[TypedCapacity];
     private readonly KeyData[] _keyEvents = new KeyData[TypedCapacity];
     private int _typedCount, _keyEventCount;
+    private readonly TouchPoint[] _fingers = new TouchPoint[MaxFingers];
+    private readonly PointerEvent[] _pointerEvents = new PointerEvent[PointerEventCapacity];
+    private readonly FileDrop[] _drops = new FileDrop[DropCapacity];
+    private readonly DialogAnswer[] _answers = new DialogAnswer[AnswerCapacity];
+    private int _fingerCount, _pointerEventCount, _dropCount, _answerCount;
+    private readonly Gestures _gestures = new();
     private Happening _happened;
     private Vector2 _pointerMoved;
     private float _pointerElapsed, _pointerStill;
@@ -132,6 +147,89 @@ public sealed class Input
     public float StickDeadzone { get; set; } = DefaultStickDeadzone;
     public float TriggerDeadzone { get; set; } = DefaultTriggerDeadzone;
 
+    /// <summary>Whether the left mouse button is a finger as well (<see cref="MouseAsFinger"/>): to try a game made for
+    /// a touch screen with a mouse.</summary>
+    public bool TouchFromMouse { get; set; }
+    /// <summary>Whether a wheel turned with Ctrl is a pinch as well: what a precision touchpad's pinch is.</summary>
+    public bool PinchFromCtrlWheel { get; set; } = true;
+    /// <summary>A screen a finger has touched.</summary>
+    public bool Touchscreen { get; private set; }
+    /// <summary>How many of the game area's pixels a density-independent pixel (a 160th of an inch) is, so a gesture is
+    /// the same size under a finger on any screen. Set by the application.</summary>
+    public float DensityPixel { get; set; } = 1;
+
+    /// <summary>This frame's fingers in the order they touched: those down, and those lifted this frame.</summary>
+    public ReadOnlySpan<TouchPoint> Touches => _fingers.AsSpan(0, _fingerCount);
+
+    public bool TryGetTouch(uint finger, out TouchPoint touch)
+    {
+        foreach (ref readonly var held in Touches)
+            if (held.Finger == finger)
+            {
+                touch = held;
+                return true;
+            }
+        touch = default;
+        return false;
+    }
+
+    public int FingersDown
+    {
+        get
+        {
+            var count = 0;
+            foreach (ref readonly var held in Touches)
+                if (held.IsDown) count++;
+            return count;
+        }
+    }
+
+    /// <summary>What two fingers did this frame.</summary>
+    public TwoFingers TwoFingers => _gestures.TwoFingers;
+
+    /// <summary>What the pointer and the fingers did this frame, oldest first: presses, releases, the wheel, one
+    /// motion for the frame's moving, touches and the gestures they made.</summary>
+    public ReadOnlySpan<PointerEvent> PointerEvents => _pointerEvents.AsSpan(0, _pointerEventCount);
+
+    /// <summary>Whether something has taken this frame's pointer: picking stops there, and a system that asks leaves
+    /// it alone. What keeps a click on an interface from the world behind it.</summary>
+    public bool PointerHandled { get; set; }
+
+    public MouseButtons ButtonsHeld => (MouseButtons)_buttonDown;
+
+    /// <summary>Files let go over the window this frame, in order.</summary>
+    public ReadOnlySpan<FileDrop> Drops => _drops.AsSpan(0, _dropCount);
+
+    /// <summary>The file and folder dialogs answered this frame.</summary>
+    public ReadOnlySpan<DialogAnswer> DialogAnswers => _answers.AsSpan(0, _answerCount);
+
+    /// <summary>The paths one dialog came back with this frame (none when cancelled), or false when it has not come
+    /// back this frame.</summary>
+    public bool TryGetDialogAnswer(uint dialog, out string[] paths)
+    {
+        foreach (ref readonly var answer in DialogAnswers)
+            if (answer.Dialog == dialog)
+            {
+                paths = answer.Paths;
+                return true;
+            }
+        paths = [];
+        return false;
+    }
+
+    /// <summary>Files let go over the window, for this frame's systems: what a drop event does, and what a test
+    /// calls. Past <see cref="DropCapacity"/> in a frame, it is dropped.</summary>
+    public void DropFiles(FileDrop drop)
+    {
+        if (_dropCount < DropCapacity) _drops[_dropCount++] = drop;
+    }
+
+    /// <summary>A dialog's answer for this frame's systems: what a dialog event does, and what a test calls.</summary>
+    public void AnswerDialog(DialogAnswer answer)
+    {
+        if (_answerCount < AnswerCapacity) _answers[_answerCount++] = answer;
+    }
+
     /// <summary>Everything typed this frame, in order.</summary>
     public ReadOnlySpan<TypedInput> Typed => _typed.AsSpan(0, _typedCount);
     /// <summary>Every key that went down, came up or repeated this frame, in order.</summary>
@@ -147,6 +245,29 @@ public sealed class Input
 
     public bool JustReleased(Key key) =>
         KeyBits.TryIndex(key, out var index) && (Clock == InputClock.Fixed ? _fixedReleased : _released).Contains(index);
+
+    /// <summary>How far a binding says its axis is pushed, from -1 to 1. Its sources are added up and held to that
+    /// range, so all of them at once is no faster; both ends held is a standstill; a stick is read with its dead zone
+    /// taken out.</summary>
+    public float AxisOf(in AxisBinding binding)
+    {
+        var sum = AnyKeyOf(binding.Positive) - AnyKeyOf(binding.Negative);
+        var controller = binding.Pad == AxisBinding.AnyPad ? AnyPad : Pad(binding.Pad);
+        // A number out of range (no input, or a save from a build with more) is no input rather than an enum that
+        // does not exist.
+        if (binding.PadAxis < PadAxisCount) sum += controller.Axis((GamepadAxis)binding.PadAxis);
+        if (binding.PadPositive < PadButtonCount && controller.IsDown((GamepadButton)binding.PadPositive)) sum += 1;
+        if (binding.PadNegative < PadButtonCount && controller.IsDown((GamepadButton)binding.PadNegative)) sum -= 1;
+        return Math.Clamp(sum, -1, 1);
+    }
+
+    /// <summary>One if any of these keys is down: two keys for the same end count once.</summary>
+    private float AnyKeyOf(in AxisBinding.KeyPair keys)
+    {
+        foreach (var key in keys)
+            if (IsDown((Key)key)) return 1;
+        return 0;
+    }
 
     /// <summary>-1, 0 or 1 from two keys held.</summary>
     public float KeyAxis(Key negative, Key positive) => (IsDown(positive) ? 1 : 0) - (IsDown(negative) ? 1 : 0);
@@ -365,6 +486,11 @@ public sealed class Input
         _typedCount = 0;
         _keyEventCount = 0;
         _happened = Happening.None;
+        _pointerEventCount = 0;
+        _dropCount = 0;
+        _answerCount = 0;
+        PointerHandled = false;
+        ForgetLiftedFingers();
         if (!_frameEdgesHeld) return;
         _frameEdgesHeld = false;
         _pressed = default;
@@ -477,12 +603,21 @@ public sealed class Input
             case EventKind.Cursor:
                 ApplyCursor(happened.Cursor);
                 break;
+            case EventKind.Touch:
+                Touchscreen = true;
+                Touched(happened.Touch.Finger, ToArea(happened.Touch.X, happened.Touch.Y), happened.Touch.Phase, happened.Touch.Pressure);
+                break;
+            case EventKind.Drop:
+                DropFiles(new FileDrop(happened.Paths.ToArray(), ToArea(happened.Paths.X, happened.Paths.Y)));
+                break;
+            case EventKind.FileDialog:
+                AnswerDialog(new DialogAnswer(happened.Paths.Dialog, happened.Paths.ToArray()));
+                break;
             case EventKind.CursorEnter:
                 PointerInside = happened.State.Value;
                 break;
             case EventKind.Scroll:
-                Mods = happened.Scroll.Mods;
-                Wheel += new Vector2((float)happened.Scroll.X, (float)happened.Scroll.Y);
+                ApplyScroll(happened.Scroll);
                 break;
             case EventKind.Focus:
                 Focused = happened.State.Value;
@@ -577,6 +712,27 @@ public sealed class Input
             _buttonReleased |= bit;
             _fixedButtonReleased |= bit;
         }
+        if (button.Action == KeyAction.Repeat) return;
+        PushPointer(new PointerEvent
+        {
+            Kind = PointerEventKind.MouseButton, Button = button.Button, Pressed = button.Action == KeyAction.Press,
+            DoubleClick = button.DoubleClick, Position = PointerPosition, Buttons = ButtonsHeld, Mods = button.Mods,
+        });
+        if (TouchFromMouse && !button.FromTouch && button.Button == MouseButton.Left && !PointerLocked)
+            Touched(MouseAsFinger, PointerPosition, button.Action == KeyAction.Press ? TouchPhase.Down : TouchPhase.Up, 1);
+    }
+
+    private void ApplyScroll(in ScrollData scroll)
+    {
+        Mods = scroll.Mods;
+        var notches = new Vector2((float)scroll.X, (float)scroll.Y);
+        if (notches == Vector2.Zero) return;
+        Wheel += notches;
+        PushPointer(new PointerEvent
+        {
+            Kind = PointerEventKind.Wheel, Relative = notches, Position = PointerPosition, Buttons = ButtonsHeld, Mods = scroll.Mods,
+        });
+        if ((scroll.Mods & Mods.Control) != 0 && notches.Y != 0 && PinchFromCtrlWheel) _gestures.WheelPinch(this, notches.Y);
     }
 
     private void ApplyCursor(in CursorData cursor)
@@ -587,11 +743,122 @@ public sealed class Input
         {
             // Movement only, and only while the window has the keyboard: in the background the mouse is another
             // program's.
-            if (Focused) PointerDelta += moved;
+            if (Focused)
+            {
+                PointerDelta += moved;
+                PushMotion(moved);
+            }
             return;
         }
         PointerPosition = ToArea(cursor.X, cursor.Y);
         PointerDelta += moved;
+        PushMotion(moved);
+        if (TouchFromMouse && !cursor.FromTouch && IsDown(MouseButton.Left)) Touched(MouseAsFinger, PointerPosition, TouchPhase.Move, 1);
+    }
+
+    // --- Fingers ------------------------------------------------------------------------------------------------
+
+    /// <summary>A finger touched, moved or was lifted, at <paramref name="at"/> in the game area's pixels.</summary>
+    private void Touched(uint finger, Vector2 at, TouchPhase phase, float pressure)
+    {
+        switch (phase)
+        {
+            case TouchPhase.Down:
+            {
+                if (LiveFinger(finger) >= 0 || _fingerCount == MaxFingers) return;
+                // The platform's rule for the finger that is the mouse: the one that touches when no other is down.
+                var isMouse = finger != MouseAsFinger && FingersDown == 0;
+                _fingers[_fingerCount++] = new TouchPoint
+                {
+                    Finger = finger, Position = at, Start = at, Pressure = pressure, Pressed = true, IsMouse = isMouse,
+                };
+                PushPointer(new PointerEvent { Kind = PointerEventKind.Touch, Finger = finger, Pressed = true, Position = at, Pressure = pressure });
+                break;
+            }
+            case TouchPhase.Move:
+            {
+                var index = LiveFinger(finger);
+                if (index < 0) return;
+                ref var held = ref _fingers[index];
+                var moved = at - held.Position;
+                held.Position = at;
+                held.Relative += moved;
+                held.Pressure = pressure;
+                PushTouchMotion(finger, at, moved, pressure);
+                break;
+            }
+            default:
+            {
+                var index = LiveFinger(finger);
+                if (index < 0) return;
+                ref var held = ref _fingers[index];
+                held.Position = at;
+                held.Released = true;
+                held.Canceled = phase == TouchPhase.Cancel;
+                PushPointer(new PointerEvent { Kind = PointerEventKind.Touch, Finger = finger, Canceled = held.Canceled, Position = at, Pressure = pressure });
+                break;
+            }
+        }
+    }
+
+    /// <summary>A finger down now, by its number, or -1.</summary>
+    private int LiveFinger(uint finger)
+    {
+        for (var index = 0; index < _fingerCount; index++)
+            if (_fingers[index].Finger == finger && _fingers[index].IsDown) return index;
+        return -1;
+    }
+
+    /// <summary>The fingers lifted last frame go, and the rest start the frame still.</summary>
+    private void ForgetLiftedFingers()
+    {
+        var stillDown = 0;
+        for (var index = 0; index < _fingerCount; index++)
+        {
+            if (_fingers[index].Released) continue;
+            ref var kept = ref _fingers[stillDown++];
+            kept = _fingers[index];
+            kept.Pressed = false;
+            kept.Relative = Vector2.Zero;
+        }
+        _fingerCount = stillDown;
+    }
+
+    // --- Pointer events -----------------------------------------------------------------------------------------
+
+    /// <summary>One pointer event; dropped rather than grown past <see cref="PointerEventCapacity"/>.</summary>
+    internal void PushPointer(in PointerEvent pointerEvent)
+    {
+        if (_pointerEventCount < PointerEventCapacity) _pointerEvents[_pointerEventCount++] = pointerEvent;
+    }
+
+    /// <summary>Motion, added to the last event when that is motion too: a frame's moving is one event.</summary>
+    private void PushMotion(Vector2 moved)
+    {
+        if (_pointerEventCount != 0)
+        {
+            ref var last = ref _pointerEvents[_pointerEventCount - 1];
+            if (last.Kind == PointerEventKind.MouseMotion)
+            {
+                last = last with { Position = PointerPosition, Relative = last.Relative + moved, Buttons = ButtonsHeld, Mods = Mods };
+                return;
+            }
+        }
+        PushPointer(new PointerEvent { Kind = PointerEventKind.MouseMotion, Position = PointerPosition, Relative = moved, Buttons = ButtonsHeld, Mods = Mods });
+    }
+
+    /// <summary>A finger's motion, added to its last motion this frame when nothing else of that finger came since.</summary>
+    private void PushTouchMotion(uint finger, Vector2 at, Vector2 moved, float pressure)
+    {
+        for (var index = _pointerEventCount - 1; index >= 0; index--)
+        {
+            ref var earlier = ref _pointerEvents[index];
+            if (!earlier.HasFinger || earlier.Finger != finger) continue;
+            if (earlier.Kind != PointerEventKind.TouchMotion) break;
+            earlier = earlier with { Position = at, Relative = earlier.Relative + moved, Pressure = pressure };
+            return;
+        }
+        PushPointer(new PointerEvent { Kind = PointerEventKind.TouchMotion, Finger = finger, Position = at, Relative = moved, Pressure = pressure });
     }
 
     /// <summary>Lets go of every key and button, with their edges: what losing the focus does.</summary>
@@ -606,11 +873,23 @@ public sealed class Input
         _down = default;
         _virtualDown = default;
         _buttonDown = 0;
+        for (var index = 0; index < _fingerCount; index++)
+        {
+            if (_fingers[index].Released) continue;
+            _fingers[index].Released = true;
+            _fingers[index].Canceled = true;
+        }
     }
 
-    /// <summary>Works out the pointer's velocity. Called by the world once a frame with the unscaled delta: the
-    /// pointer is the player's hand, not the game's clock.</summary>
-    internal void TrackPointer(float unscaledDelta)
+    /// <summary>Works out the pointer's velocity and what the fingers made. Called by the world once a frame with the
+    /// unscaled delta: the pointer is the player's hand, not the game's clock.</summary>
+    internal void Track(float unscaledDelta)
+    {
+        TrackPointer(unscaledDelta);
+        _gestures.Follow(this, unscaledDelta);
+    }
+
+    private void TrackPointer(float unscaledDelta)
     {
         _pointerMoved += PointerDelta;
         _pointerElapsed += unscaledDelta;

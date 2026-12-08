@@ -161,6 +161,17 @@ public sealed class InputAction
         State = default;
     }
 
+    /// <summary>What the player presses for it, in words: "Space", "Pad A". Its first input on what the player last
+    /// used, the keyboard or a controller, or else its first; empty for one with none. For "Press E to open".</summary>
+    public string Describe()
+    {
+        if (BindingList.Count == 0) return "";
+        var device = _input?.LastDevice ?? InputDevice.Keyboard;
+        foreach (var binding in BindingList)
+            if (binding.Device == device) return binding.ToString();
+        return BindingList[0].ToString();
+    }
+
     public override string ToString() => Name;
 }
 
