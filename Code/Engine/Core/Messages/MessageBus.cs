@@ -4,14 +4,15 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Core.Messages;
 
-/// <summary>Called with each message of its type, in the order they were sent.</summary>
-public delegate void MessageHandler<TMessage>(GameWorld world, Entity target, in TMessage message) where TMessage : struct;
+/// <summary>Called with each message of its type, in the order they were sent, and the entity it is about.</summary>
+public delegate void MessageHandler<TMessage>(Entity entity, in TMessage message) where TMessage : struct;
 
-/// <summary>Typed messages to entities: a hit, a trigger entered, an animation's event. Components tell each other
-/// what happened instead of calling each other. A message is held until the end of the system or engine pass that
-/// sent it, then handed to every handler of its type; what a handler sends is delivered in the same round, so
-/// everything a system set off is heard before the next one runs. Nothing is allocated once a type's queue has
-/// grown to what a frame sends.</summary>
+/// <summary>Typed messages about entities: a hit taken, a trigger entered, a timer run out. Components tell each
+/// other what happened instead of calling each other, and a component's signals are such messages, declared inside it:
+/// <c>Timer.Timeout</c>, <c>Area2D.BodyEntered</c>. A message is held until the end of the system or engine pass that
+/// sent it, then handed to every handler of its type and then to the connections of the entity it is about; what a
+/// handler sends is delivered in the same round, so everything a system set off is heard before the next one runs.
+/// Nothing is allocated once a type's queue has grown to what a frame sends.</summary>
 public sealed class MessageBus
 {
     /// <summary>Rounds of handlers sending messages that send messages, before it is taken for a loop.</summary>
@@ -21,6 +22,7 @@ public sealed class MessageBus
     {
         public abstract void Deliver(GameWorld world);
         public abstract void Clear();
+        public abstract void Forget(EntityId entity);
     }
 
     private sealed class Channel<TMessage> : Channel where TMessage : struct
@@ -28,15 +30,18 @@ public sealed class MessageBus
         /// <summary>Each message type's index into a world's channels, the same in every world.</summary>
         public static readonly int Index = Interlocked.Increment(ref _nextIndex) - 1;
 
-        public readonly List<MessageHandler<TMessage>> Handlers = [];
+        /// <summary>Replaced, never changed, so a handler may add or remove one while they are called.</summary>
+        public MessageHandler<TMessage>[] Handlers = [];
+        /// <summary>Each connected entity's own handlers, replaced the same way.</summary>
+        public readonly Dictionary<EntityId, MessageHandler<TMessage>[]> Connections = [];
         private readonly MessageBus _owner;
-        private (Entity Target, TMessage Message)[] _queued = new (Entity, TMessage)[InitialCapacity];
-        private (Entity Target, TMessage Message)[] _delivering = new (Entity, TMessage)[InitialCapacity];
+        private (EntityId Target, TMessage Message)[] _queued = new (EntityId, TMessage)[InitialCapacity];
+        private (EntityId Target, TMessage Message)[] _delivering = new (EntityId, TMessage)[InitialCapacity];
         private int _queuedCount;
 
         public Channel(MessageBus owner) => _owner = owner;
 
-        public void Queue(Entity target, in TMessage message)
+        public void Queue(EntityId target, in TMessage message)
         {
             _owner._waiting = true;
             if (_queuedCount == _queued.Length) Array.Resize(ref _queued, _queued.Length * 2);
@@ -52,11 +57,20 @@ public sealed class MessageBus
             _queuedCount = 0;
             foreach (var handler in Handlers)
                 for (var position = 0; position < count; position++)
-                    handler(world, _delivering[position].Target, in _delivering[position].Message);
+                    handler(new Entity(world, _delivering[position].Target), in _delivering[position].Message);
+            if (Connections.Count != 0)
+                for (var position = 0; position < count; position++)
+                {
+                    ref readonly var queued = ref _delivering[position];
+                    if (!Connections.TryGetValue(queued.Target, out var connected)) continue;
+                    foreach (var handler in connected) handler(new Entity(world, queued.Target), in queued.Message);
+                }
             Array.Clear(_delivering, 0, count);
         }
 
         public override void Clear() => _queuedCount = 0;
+
+        public override void Forget(EntityId entity) => Connections.Remove(entity);
     }
 
     private const int InitialCapacity = 16;
@@ -64,16 +78,57 @@ public sealed class MessageBus
 
     private Channel?[] _channels = new Channel?[InitialCapacity];
     private readonly List<Channel> _inUse = [];
+    private readonly List<Channel> _connected = [];
     /// <summary>Whether anything was sent since the last delivery: most systems send nothing.</summary>
     private bool _waiting;
 
-    /// <summary>Sends <paramref name="message"/> to <paramref name="target"/>, delivered after the running system.</summary>
-    public void Send<TMessage>(Entity target, in TMessage message) where TMessage : struct => ChannelOf<TMessage>().Queue(target, message);
+    /// <summary>Sends <paramref name="message"/> about <paramref name="entity"/>, delivered after the running
+    /// system.</summary>
+    public void Send<TMessage>(EntityId entity, in TMessage message) where TMessage : struct => ChannelOf<TMessage>().Queue(entity, message);
 
     /// <summary>Calls <paramref name="handler"/> with every message of its type from now on.</summary>
-    public void Handle<TMessage>(MessageHandler<TMessage> handler) where TMessage : struct => ChannelOf<TMessage>().Handlers.Add(handler);
+    public void Handle<TMessage>(MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        var channel = ChannelOf<TMessage>();
+        channel.Handlers = [.. channel.Handlers, handler];
+    }
 
-    public bool StopHandling<TMessage>(MessageHandler<TMessage> handler) where TMessage : struct => ChannelOf<TMessage>().Handlers.Remove(handler);
+    public bool StopHandling<TMessage>(MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        var channel = ChannelOf<TMessage>();
+        var at = Array.IndexOf(channel.Handlers, handler);
+        if (at < 0) return false;
+        channel.Handlers = [.. channel.Handlers.AsSpan(0, at), .. channel.Handlers.AsSpan(at + 1)];
+        return true;
+    }
+
+    /// <summary>Calls <paramref name="handler"/> with every message of its type about <paramref name="entity"/>, after
+    /// the handlers of every message: until it is disconnected, or the entity dies through the world's tree.</summary>
+    public void Connect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        var channel = ChannelOf<TMessage>();
+        if (channel.Connections.Count == 0 && !_connected.Contains(channel)) _connected.Add(channel);
+        channel.Connections[entity] = channel.Connections.TryGetValue(entity, out var connected) ? [.. connected, handler] : [handler];
+    }
+
+    public bool Disconnect<TMessage>(EntityId entity, MessageHandler<TMessage> handler) where TMessage : struct
+    {
+        var channel = ChannelOf<TMessage>();
+        if (!channel.Connections.TryGetValue(entity, out var connected)) return false;
+        var at = Array.IndexOf(connected, handler);
+        if (at < 0) return false;
+        if (connected.Length == 1) channel.Connections.Remove(entity);
+        else channel.Connections[entity] = [.. connected.AsSpan(0, at), .. connected.AsSpan(at + 1)];
+        return true;
+    }
+
+    /// <summary>Drops every connection of a dead entity.</summary>
+    internal void Forget(EntityId entity)
+    {
+        foreach (var channel in _connected) channel.Forget(entity);
+    }
 
     /// <summary>Delivers until nothing is waiting. Run by the schedule after every system.</summary>
     public void Deliver(GameWorld world)

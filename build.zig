@@ -214,6 +214,22 @@ pub fn build(b: *std.Build) void {
         b.step(example.step, example.about).dependOn(&run.step);
     };
 
+    // zig build bench-core: what the C# core's bench measures of the tree and
+    // a headless frame, done by this engine, to hold the two side by side.
+    if (!android and !web) {
+        const bench_core = b.addExecutable(.{
+            .name = "core-bench",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/Bench/core_bench.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "fluxion_engine", .module = mod }},
+            }),
+        });
+        compileWith(bench_core, llvm);
+        b.step("bench-core", "Measure the tree, names, paths and a headless frame, as the C# core's bench does").dependOn(&b.addRunArtifact(bench_core).step);
+    }
+
     // zig build visual-test: the shadows example drawn under each kind of
     // light on each backend this machine has, each picture held against its
     // reference in tests/visual - a shadow gone, moved or turned over fails
