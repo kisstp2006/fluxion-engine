@@ -28,6 +28,7 @@ public class GameApplication : IDisposable
     {
         options ??= new GameApplicationOptions();
         FixedFrameSeconds = options.FixedFrameSeconds;
+        Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Context = Context.Create(options.Backend);
         if (Context.Backend == Backend.None) return;
         try
@@ -49,6 +50,8 @@ public class GameApplication : IDisposable
     /// <summary>Null without a window system.</summary>
     public Window? Window { get; }
     public Input Input { get; } = new();
+    /// <summary>The commands the game is driven by while it runs, and every setting.</summary>
+    public CommandConsole Console { get; } = new();
     public float? FixedFrameSeconds { get; }
     public GameState? State { get; private set; }
     public bool QuitRequested { get; private set; }

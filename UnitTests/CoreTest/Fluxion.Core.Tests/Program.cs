@@ -266,6 +266,8 @@ internal static partial class Program
         Fingers();
         PointerEventsHeard();
         AxesAndWords();
+        Settings();
+        ConsoleCommands();
         Application();
         InputAllocatesNothing();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
