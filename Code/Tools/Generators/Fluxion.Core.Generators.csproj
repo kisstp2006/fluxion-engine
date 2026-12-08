@@ -13,7 +13,7 @@
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <!-- No releases to track. -->
     <NoWarn>$(NoWarn);RS2008</NoWarn>
-    <Description>Writes every GameSystem's phase and order at compile time, so a world adds systems without reflection and runs compiled ahead of time.</Description>
+    <Description>Writes every GameSystem's phase and order, and every asset of the project as a GameAssets constant by its UUID, at compile time, so a world adds systems without reflection, runs compiled ahead of time, and code names assets as scenes do.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" PrivateAssets="all" />

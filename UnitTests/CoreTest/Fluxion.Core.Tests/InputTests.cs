@@ -291,7 +291,7 @@ internal static partial class Program
     {
         var log = new List<string>();
         var menu = new MenuState(log);
-        using (var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, FixedFrameSeconds = FrameSeconds }))
+        using (var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, FixedFrameSeconds = FrameSeconds, UserRoot = TestUserFolder }))
         {
             Check(application.Context.Backend == Backend.None && application.Window == null, "headless: no window");
             application.SetState(menu);

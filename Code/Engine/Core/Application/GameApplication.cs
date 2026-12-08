@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Commands;
+using Fluxion.Core.Configuration;
+using Fluxion.Core.Files;
 using Fluxion.Core.Input;
 using Fluxion.Platform;
 
@@ -17,6 +19,13 @@ public sealed class GameApplicationOptions
     public Backend Backend { get; set; } = Backend.Auto;
     /// <summary>Every frame counts as exactly this many seconds, whatever the clock says; null reads the clock.</summary>
     public float? FixedFrameSeconds { get; set; }
+    /// <summary>The project's folder, which <c>res://</c> paths are from; null is the working directory.</summary>
+    public string? ProjectRoot { get; set; }
+    /// <summary>Where <c>user://</c> is; null is a folder named after <see cref="Title"/> in the system's folder for
+    /// programs' data. A test gives its own; so may a game kept on a stick, with its saves beside it.</summary>
+    public string? UserRoot { get; set; }
+    /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
+    public string? ProgramRoot { get; set; }
 }
 
 /// <summary>A game in a window: the platform and its window, the input fed from its events, and the
@@ -31,7 +40,19 @@ public class GameApplication : IDisposable
         options ??= new GameApplicationOptions();
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
-        Context = Context.Create(options.Backend);
+        Files = new GameFiles(options.ProjectRoot ?? Environment.CurrentDirectory,
+            options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
+        try
+        {
+            SettingsProblems = CVars.LoadFrom(Files);
+            _settingsAsLoaded = CVars.Save();
+            Context = Context.Create(options.Backend);
+        }
+        catch
+        {
+            Files.Dispose();
+            throw;
+        }
         if (Context.Backend == Backend.None) return;
         try
         {
@@ -43,9 +64,19 @@ public class GameApplication : IDisposable
         catch
         {
             Context.Dispose();
+            Files.Dispose();
             throw;
         }
     }
+
+    /// <summary>The settings file as it was read, or as no file would have it: written back at the end only when a
+    /// setting changed, so a run that changed none leaves the player's folder alone.</summary>
+    private readonly string _settingsAsLoaded;
+
+    /// <summary>The game's files: <c>res://</c>, <c>user://</c>, <c>program://</c> and <c>uid://</c>.</summary>
+    public GameFiles Files { get; }
+    /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
+    public IReadOnlyList<string> SettingsProblems { get; }
 
     /// <summary>The connection to the window system.</summary>
     public Context Context { get; }
@@ -118,6 +149,14 @@ public class GameApplication : IDisposable
             _disposed = true;
             Window?.Destroy();
             Context.Dispose();
+            try
+            {
+                if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+            }
+            finally
+            {
+                Files.Dispose();
+            }
             GC.SuppressFinalize(this);
         }
     }

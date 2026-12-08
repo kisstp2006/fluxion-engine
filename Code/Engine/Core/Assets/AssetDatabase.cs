@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Id;
+
+namespace Fluxion.Core.Assets;
+
+/// <summary>Where each asset of the project is, by its <see cref="AssetId"/>, learnt from the <c>.uid</c> files under
+/// the project's root. Hidden folders and what a build makes (<c>bin</c>, <c>obj</c>) are passed over. The project is
+/// gone through the first time an id or a path is not known, and again after <see cref="Rescan"/>.
+/// <code>
+/// var path = assets.PathOf(GameAssets.Art.Hero);             // res://art/hero.png
+/// var relative = assets.RelativePathOf(GameAssets.Art.Hero); // art/hero.png
+/// if (assets.TryFindId("res://art/hero.png", out var id)) …
+/// </code></summary>
+public sealed class AssetDatabase
+{
+    public const string UidExtension = ".uid";
+    private const string ProjectScheme = "res://";
+    private const char Separator = '/';
+    private static readonly string[] BuiltFolders = ["bin", "obj", "zig-out", "zig-pkg"];
+
+    private readonly Dictionary<AssetId, string> _pathById = [];
+    private readonly Dictionary<string, AssetId> _idByPath = new(StringComparer.Ordinal);
+    private bool _scanned;
+
+    public AssetDatabase(string projectRoot) => ProjectRoot = Path.GetFullPath(projectRoot);
+
+    public string ProjectRoot { get; }
+
+    /// <summary>How many assets it knows, going through the project first if it has not yet.</summary>
+    public int Count
+    {
+        get
+        {
+            ScanOnce();
+            return _pathById.Count;
+        }
+    }
+
+    /// <summary>Forgets what it knew and reads every <c>.uid</c> file again: after files were moved outside the
+    /// engine.</summary>
+    public void Rescan()
+    {
+        _pathById.Clear();
+        _idByPath.Clear();
+        _scanned = true;
+        Scan(ProjectRoot);
+    }
+
+    private void ScanOnce()
+    {
+        if (!_scanned) Rescan();
+    }
+
+    private void Scan(string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(folder, "*" + UidExtension))
+        {
+            var asset = file[..^UidExtension.Length];
+            if (File.Exists(asset) && AssetId.TryParse(File.ReadAllText(file), out var id)) Remember(id, RelativeToRoot(asset));
+        }
+        foreach (var inner in Directory.EnumerateDirectories(folder))
+        {
+            var name = Path.GetFileName(inner);
+            if (!name.StartsWith('.') && !BuiltFolders.Contains(name)) Scan(inner);
+        }
+    }
+
+    /// <summary>The first file to claim a UUID keeps it: a file copied with its <c>.uid</c> file is two files and one
+    /// UUID, and the copy is the one to be given a new one.</summary>
+    private void Remember(AssetId id, string relative)
+    {
+        if (_pathById.TryAdd(id, relative)) _idByPath.TryAdd(relative, id);
+    }
+
+    private string RelativeToRoot(string file) => Path.GetRelativePath(ProjectRoot, file).Replace(Path.DirectorySeparatorChar, Separator);
+
+    private static string WithoutScheme(string path) =>
+        path.StartsWith(ProjectScheme, StringComparison.Ordinal) ? path[ProjectScheme.Length..] : path;
+
+    /// <summary>The asset's path from the project's root, <c>art/hero.png</c>; null for an id no file has.</summary>
+    public string? RelativePathOf(AssetId id)
+    {
+        if (_pathById.TryGetValue(id, out var relative)) return relative;
+        if (_scanned) return null;
+        Rescan();
+        return _pathById.GetValueOrDefault(id);
+    }
+
+    /// <summary><c>res://</c> and the asset's path from the root.</summary>
+    public string? PathOf(AssetId id) => RelativePathOf(id) is { } relative ? ProjectScheme + relative : null;
+
+    /// <summary>The asset's path from a folder of the project (<c>res://levels</c>) or from another asset's folder:
+    /// <c>../art/hero.png</c>.</summary>
+    public string? RelativePath(AssetId id, string fromFolder)
+    {
+        if (RelativePathOf(id) is not { } relative) return null;
+        var from = Path.Combine(ProjectRoot, WithoutScheme(fromFolder));
+        return Path.GetRelativePath(from, Path.Combine(ProjectRoot, relative)).Replace(Path.DirectorySeparatorChar, Separator);
+    }
+
+    /// <summary>Where the asset is on the disc, while the project is a folder; a shipped pack has no such place.</summary>
+    public string? FileSystemPathOf(AssetId id) =>
+        RelativePathOf(id) is { } relative ? Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar)) : null;
+
+    /// <summary>The id of the asset at a <c>res://</c> path or a path from the root, for code and the console.</summary>
+    public bool TryFindId(string path, out AssetId id)
+    {
+        var relative = WithoutScheme(path);
+        if (_idByPath.TryGetValue(relative, out id)) return true;
+        if (_scanned) return false;
+        Rescan();
+        return _idByPath.TryGetValue(relative, out id);
+    }
+
+    /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none: an author's
+    /// act, done by saving, not by a game loading.</summary>
+    public AssetId EnsureId(string path)
+    {
+        if (TryFindId(path, out var known)) return known;
+        var relative = WithoutScheme(path);
+        var file = Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar));
+        if (!File.Exists(file)) throw new FileNotFoundException($"no asset at {ProjectScheme}{relative} to give an id", file);
+        var id = new AssetId(Uuid.Random());
+        // One line, as the Zig engine writes it.
+        File.WriteAllText(file + UidExtension, id + "\n");
+        Remember(id, relative);
+        return id;
+    }
+}

@@ -2,7 +2,8 @@
 // The core without a window: the schedule's order and its phases, pausing,
 // the fixed steps and their backlog, messages heard after each system, the
 // modules, a frame that allocates nothing, the input and its actions, and the
-// application running a game state on the headless platform. Run with `zig build test-managed`.
+// application running a game state on the headless platform, and the game's
+// files and assets by id. Run with `zig build test-managed`.
 [Component] internal struct Position { public float X, Y; }
 [Component] internal struct Velocity { public float X, Y; }
 internal readonly record struct Hit(int Damage);
@@ -360,6 +361,10 @@ internal static partial class Program
         ConsoleCommands();
         Application();
         InputAllocatesNothing();
+        FilesBySchemes();
+        AssetIds();
+        GeneratedAssets();
+        PlayerSettingsFile();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

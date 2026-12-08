@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Text;
+using Fluxion.Core.Assets;
+using Fluxion.Vfs;
+
+namespace Fluxion.Core.Files;
+
+/// <summary>A game's files, by the names it gives them, over one virtual file system:
+/// <list type="bullet">
+/// <item><c>res://</c>, the project's: its folder while it is worked on, its pack once it ships;</item>
+/// <item><c>user://</c>, the player's own folder, where saves and settings go, made when first written to;</item>
+/// <item><c>program://</c>, beside the running program: what a launcher put there, only read;</item>
+/// <item><c>uid://</c>, an asset by its id, wherever its file is now.</item>
+/// </list>
+/// Any other path is the system's own. Which source answers a name is the mount table's business, so a shipped game,
+/// a patched one and one being worked on read with the same calls.
+/// <code>
+/// var text = files.ReadText("res://dialogue/intro.txt");
+/// files.WriteText("user://saves/one.json", save);
+/// </code></summary>
+public sealed class GameFiles : IDisposable
+{
+    public const string ProjectScheme = "res://";
+    public const string UserScheme = "user://";
+    public const string ProgramScheme = "program://";
+
+    // The mounts behind the schemes: a virtual path takes no colon, so "res://a" is "res/a" inside.
+    private const string ProjectMount = "res";
+    private const string UserMount = "user";
+    private const string ProgramMount = "program";
+
+    private readonly VirtualFileSystem _files = new();
+    private bool _userMounted;
+
+    /// <summary>The project at <paramref name="projectRoot"/>, the player's files under <paramref name="userRoot"/>,
+    /// and the program's folder, the running program's own when none is given. The project is written to only when
+    /// <paramref name="projectWritable"/>: by an editor, never by a shipped game.</summary>
+    public GameFiles(string projectRoot, string userRoot, string? programRoot = null, bool projectWritable = false)
+    {
+        ProjectRoot = Path.GetFullPath(projectRoot);
+        UserRoot = Path.GetFullPath(userRoot);
+        ProgramRoot = Path.GetFullPath(programRoot ?? AppContext.BaseDirectory);
+        Assets = new AssetDatabase(ProjectRoot);
+        try
+        {
+            _files.MountDirectory(ProjectMount, ProjectRoot, projectWritable);
+            _files.MountDirectory(ProgramMount, ProgramRoot);
+            if (Directory.Exists(UserRoot)) MountUser();
+        }
+        catch
+        {
+            _files.Dispose();
+            throw;
+        }
+    }
+
+    public string ProjectRoot { get; }
+    public string UserRoot { get; }
+    public string ProgramRoot { get; }
+    /// <summary>The project's assets by id, which <c>uid://</c> paths are found through.</summary>
+    public AssetDatabase Assets { get; }
+
+    /// <summary>Where a game called <paramref name="gameName"/> keeps the player's files when nothing says otherwise:
+    /// a folder of that name in the one the system keeps for programs' data, as the Zig engine had it.</summary>
+    public static string DefaultUserRoot(string gameName)
+    {
+        var name = string.Concat(gameName.Split(Path.GetInvalidFileNameChars())).Trim();
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name.Length > 0 ? name : "fluxion");
+    }
+
+    private void MountUser()
+    {
+        _files.MountDirectory(UserMount, UserRoot, writable: true);
+        _userMounted = true;
+    }
+
+    /// <summary>The player's folder ready for a <c>user://</c> path: made and mounted when it is to be written to,
+    /// mounted when another program made it meanwhile.</summary>
+    private bool UserReady(bool writing)
+    {
+        if (_userMounted) return true;
+        if (writing) Directory.CreateDirectory(UserRoot);
+        else if (!Directory.Exists(UserRoot)) return false;
+        MountUser();
+        return true;
+    }
+
+    /// <summary>The name inside the mount table for a scheme path; null for the system's own path, and for a
+    /// <c>user://</c> path before the player's folder exists, when only reading.</summary>
+    private string? Inside(string path, bool writing, out bool system)
+    {
+        system = false;
+        if (path.StartsWith(ProjectScheme, StringComparison.Ordinal)) return Under(ProjectMount, path, ProjectScheme);
+        if (path.StartsWith(UserScheme, StringComparison.Ordinal))
+            return UserReady(writing) ? Under(UserMount, path, UserScheme) : null;
+        if (path.StartsWith(ProgramScheme, StringComparison.Ordinal)) return Under(ProgramMount, path, ProgramScheme);
+        if (path.StartsWith(AssetId.Scheme, StringComparison.Ordinal))
+            return AssetId.TryParse(path, out var id) && Assets.PathOf(id) is { } found ? Inside(found, writing, out system) : null;
+        system = true;
+        return null;
+    }
+
+    private static string Under(string mount, string path, string scheme) =>
+        path.Length == scheme.Length ? mount : string.Concat(mount, "/", path.AsSpan(scheme.Length));
+
+    /// <summary>Whether there is a file or a folder at the path. A folder in the mount table is one with something
+    /// in it, as a pack has no empty folders.</summary>
+    public bool Exists(string path)
+    {
+        var inside = Inside(path, writing: false, out var system);
+        if (system) return File.Exists(path) || Directory.Exists(path);
+        return inside is not null && (_files.Exists(inside) || _files.List(inside + "/*").Length > 0);
+    }
+
+    /// <summary>The whole file; <see cref="FileNotFoundException"/> when there is none.</summary>
+    public byte[] ReadBytes(string path)
+    {
+        if (TryReadBytes(path, out var bytes)) return bytes;
+        throw new FileNotFoundException($"no file at {path}", path);
+    }
+
+    /// <summary>The whole file; false when there is none.</summary>
+    public bool TryReadBytes(string path, out byte[] bytes)
+    {
+        var inside = Inside(path, writing: false, out var system);
+        if (system)
+        {
+            var found = File.Exists(path);
+            bytes = found ? File.ReadAllBytes(path) : [];
+            return found;
+        }
+        try
+        {
+            bytes = inside is not null ? _files.Read(inside) : [];
+            return inside is not null;
+        }
+        catch (VfsException missing) when (missing.Status == VfsStatus.NotFound)
+        {
+            bytes = [];
+            return false;
+        }
+    }
+
+    public string ReadText(string path) => Encoding.UTF8.GetString(ReadBytes(path));
+
+    public bool TryReadText(string path, out string text)
+    {
+        var found = TryReadBytes(path, out var bytes);
+        text = found ? Encoding.UTF8.GetString(bytes) : "";
+        return found;
+    }
+
+    /// <summary>Over what the file held, its folders made. Only <c>user://</c>, a writable project, and the system's
+    /// own paths take it.</summary>
+    public void WriteBytes(string path, ReadOnlySpan<byte> bytes)
+    {
+        var inside = Inside(path, writing: true, out var system);
+        if (system)
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
+            using var file = File.Create(path);
+            file.Write(bytes);
+            return;
+        }
+        if (inside is null) throw new FileNotFoundException($"{path} names no asset to write to", path);
+        _files.Write(inside, bytes);
+    }
+
+    public void WriteText(string path, string text) => WriteBytes(path, Encoding.UTF8.GetBytes(text));
+
+    public void Dispose() => _files.Dispose();
+}

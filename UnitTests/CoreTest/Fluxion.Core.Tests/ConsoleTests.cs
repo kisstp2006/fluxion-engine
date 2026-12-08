@@ -74,7 +74,7 @@ internal static partial class Program
               console.Complete("echo te", candidates) == "echo te" && candidates.Count == 0, "after toggle a setting; after echo, nothing");
         Check(CommandConsole.Split("a b;; c \"d e\"").Select(words => string.Join("|", words)).SequenceEqual(["a|b", "", "c|d e"]), "lines split");
 
-        using var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None });
+        using var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, UserRoot = TestUserFolder });
         application.SetState(new LevelState([]));
         application.Console.Execute("quit");
         Check(!application.RunFrame(), "quit ends the game");
