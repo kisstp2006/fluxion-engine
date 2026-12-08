@@ -12,9 +12,12 @@ public sealed class GameWorld : IDisposable
     private readonly List<WorldModule> _modules = [];
     private bool _started, _disposed;
 
-    public GameWorld(FrameTime? time = null)
+    /// <param name="input">What the world's systems read the player by; an application with more worlds than one
+    /// gives them its own.</param>
+    public GameWorld(FrameTime? time = null, Input? input = null)
     {
         Time = time ?? new FrameTime();
+        Input = input ?? new Input();
     }
 
     /// <summary>The entities and their components.</summary>
@@ -22,6 +25,7 @@ public sealed class GameWorld : IDisposable
     public Schedule Schedule { get; } = new();
     public Messages Messages { get; } = new();
     public FrameTime Time { get; }
+    public Input Input { get; }
     /// <summary>Paused, only the systems that ask to run paused do; time still passes for them.</summary>
     public bool Paused { get; set; }
 
@@ -69,6 +73,8 @@ public sealed class GameWorld : IDisposable
         }
         Schedule.BeginFrame();
         Time.Tick();
+        Input.TrackPointer(Time.UnscaledDelta);
+        Input.UpdateActions();
         Schedule.Run(Phase.Input, this);
         FixedSteps();
         Schedule.Run(Phase.Update, this);
@@ -76,22 +82,32 @@ public sealed class GameWorld : IDisposable
         Schedule.Run(Phase.Ui, this);
     }
 
-    /// <summary>As many fixed steps as the time makes room for, each with the step as its delta.</summary>
+    /// <summary>As many fixed steps as the time makes room for, each with the step as its delta and the input's
+    /// edges counted since the step before.</summary>
     private void FixedSteps()
     {
         Time.DropBacklog();
         var frameDelta = Time.Delta;
         Time.Delta = Time.FixedDelta;
         InFixedStep = true;
+        Input.Clock = InputClock.Fixed;
         try
         {
-            while (Time.TakeFixedStep()) Schedule.Run(Phase.Fixed, this);
+            while (Time.TakeFixedStep())
+            {
+                Schedule.Run(Phase.Fixed, this);
+                Input.EndFixedStep();
+            }
         }
         finally
         {
             InFixedStep = false;
+            Input.Clock = InputClock.Frame;
             Time.Delta = frameDelta;
         }
+        // A stopped or paused frame gives the fixed steps no time, and so no edges: a key pressed on a pause menu
+        // must not reach the first step after it.
+        if (frameDelta == 0 || Paused) Input.EndFixedStep();
     }
 
     public void Dispose()

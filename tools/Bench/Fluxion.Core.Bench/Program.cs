@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// What the core costs a frame: systems called, messages heard, fixed steps.
+// What the core costs a frame: systems called, messages heard, fixed steps,
+// the input with its actions, and the application's frame on the headless platform.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
 using Fluxion.Core;
 using Fluxion.Ecs;
+using Fluxion.Platform;
 
 const int SystemCount = 50, MessagesPerFrame = 1000, WarmUpFrames = 1000, MeasuredFrames = 20000, Runs = 5;
+const int ActionCount = 32, EventsPerFrame = 4;
 const float FrameSeconds = 1f / 60f;
 
 double BestNanosecondsPerFrame(GameWorld world)
@@ -45,4 +48,56 @@ using (var messaging = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"a message sent and heard:                 {frame / MessagesPerFrame,8:F1} ns  ({total} heard)");
 }
 
+// The input alone: a frame's edges forgotten, a few key and mouse events folded
+// in, and every action worked out again.
+var input = new Input();
+input.Actions.Reset(BenchState.Actions());
+var keyDown = new Event { Kind = EventKind.Key, Key = new KeyData { Key = Key.A, VirtualKey = Key.A, Action = KeyAction.Press } };
+var keyUp = keyDown with { Key = keyDown.Key with { Action = KeyAction.Release } };
+var cursor = new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = 10, Y = 10, Dx = 1, Dy = 1 } };
+var inputFrames = 0;
+void InputFrame()
+{
+    input.BeginFrame();
+    input.Apply((inputFrames++ & 1) == 0 ? keyDown : keyUp);
+    for (var index = 1; index < EventsPerFrame; index++) input.Apply(cursor);
+    input.UpdateActions();
+}
+for (var frame = 0; frame < WarmUpFrames; frame++) InputFrame();
+var bestInput = double.MaxValue;
+for (var run = 0; run < Runs; run++)
+{
+    var started = Stopwatch.GetTimestamp();
+    for (var frame = 0; frame < MeasuredFrames; frame++) InputFrame();
+    bestInput = Math.Min(bestInput, Stopwatch.GetElapsedTime(started).TotalNanoseconds / MeasuredFrames);
+}
+Console.WriteLine($"input, {EventsPerFrame} events, {ActionCount} actions:          {bestInput,8:F1} ns a frame");
+
+// The whole application frame without a window: pump, poll, controllers,
+// actions, and the state's world.
+using (var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, FixedFrameSeconds = FrameSeconds }))
+{
+    application.SetState(new BenchState());
+    for (var frame = 0; frame < WarmUpFrames; frame++) application.RunFrame();
+    var best = double.MaxValue;
+    for (var run = 0; run < Runs; run++)
+    {
+        var started = Stopwatch.GetTimestamp();
+        for (var frame = 0; frame < MeasuredFrames; frame++) application.RunFrame();
+        best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalNanoseconds / MeasuredFrames);
+    }
+    Console.WriteLine($"an application frame, headless:           {best,8:F1} ns");
+}
+
 internal readonly record struct Hit(int Damage);
+
+internal sealed class BenchState : GameState
+{
+    private const int ActionCount = 32;
+
+    public static IEnumerable<InputActionDefinition> Actions() =>
+        Enumerable.Range(0, ActionCount).Select(index => new InputActionDefinition(
+            "action " + index, [InputBinding.OfKey(Key.A + index % 26), InputBinding.OfPadButton((GamepadButton)(index % 15))]));
+
+    protected override IEnumerable<InputActionDefinition> InputActions => Actions();
+}

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The core without a window: the schedule's order and its phases, pausing,
 // the fixed steps and their backlog, messages heard after each system, the
-// modules, and a frame that allocates nothing. Run with `zig build test-managed`.
+// modules, a frame that allocates nothing, the input and its actions, and the
+// application running a game state on the headless platform. Run with `zig build test-managed`.
 using Fluxion.Core;
 using Fluxion.Ecs;
 
@@ -10,7 +11,7 @@ using Fluxion.Ecs;
 internal readonly record struct Hit(int Damage);
 internal readonly record struct Echo(int Remaining);
 
-internal static class Program
+internal static partial class Program
 {
     private const float FrameSeconds = 1f / 30f;
     private const float Tolerance = 1e-5f;
@@ -257,6 +258,13 @@ internal static class Program
         MessagesHeard();
         Modules();
         NothingAllocated();
+        KeysAndButtons();
+        Pads();
+        Actions();
+        FixedClock();
+        InputMapFile();
+        Application();
+        InputAllocatesNothing();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

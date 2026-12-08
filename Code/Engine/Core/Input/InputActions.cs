@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Buffers;
+using System.Text;
+using System.Text.Json;
+using Fluxion.Platform;
+
+namespace Fluxion.Core;
+
+/// <summary>An action as a project file holds it: a name, the inputs that set it off, and how far a stick or a
+/// trigger has to go before it counts.</summary>
+public sealed record InputActionDefinition(string Name, InputBinding[] Bindings, float Deadzone = InputAction.DefaultDeadzone);
+
+/// <summary>A binding as the frame's loop reads it: what it reads already turned into a bit or an index.</summary>
+internal readonly struct CompiledBinding
+{
+    /// <summary>No key, button or axis there is: a binding that reads nothing.</summary>
+    public const int NoSource = -1;
+
+    public CompiledBinding(in InputBinding binding)
+    {
+        Kind = binding.Kind;
+        Physical = binding.Physical;
+        Direction = binding.Direction;
+        Pad = binding.Pad;
+        Source = binding.Kind switch
+        {
+            InputBindingKind.Key => KeyBits.TryIndex(binding.Key, out var index) ? index : NoSource,
+            InputBindingKind.MouseButton => (uint)binding.MouseButton < Input.MouseButtonCount ? 1 << (int)binding.MouseButton : NoSource,
+            InputBindingKind.PadButton => (uint)binding.PadButton < Input.PadButtonCount ? 1 << (int)binding.PadButton : NoSource,
+            _ => (uint)binding.PadAxis < Input.PadAxisCount ? (int)binding.PadAxis : NoSource,
+        };
+    }
+
+    public readonly InputBindingKind Kind;
+    public readonly bool Physical;
+    public readonly AxisDirection Direction;
+    /// <summary>A key's bit index, a mouse or pad button's bit, or an axis's index; <see cref="NoSource"/> for
+    /// none.</summary>
+    public readonly int Source;
+    public readonly int Pad;
+}
+
+/// <summary>Where an action is this frame; worked out by <see cref="Input"/>.</summary>
+internal struct ActionState
+{
+    public bool Down, Pressed, Released, FixedPressed, FixedReleased;
+    public float Strength, StrengthOffKeys;
+    /// <summary>What <see cref="InputAction.Press"/> holds it at, or nought.</summary>
+    public float Forced;
+}
+
+/// <summary>One of the game's actions: <c>jump</c>, <c>move_left</c>, <c>pause</c>. It is down while any of its
+/// inputs is: letting go of one of two keys held does not let go of it, and pressing the second is no new press.
+/// Keep the object rather than asking by name each frame.</summary>
+public sealed class InputAction
+{
+    public const float DefaultDeadzone = 0.5f;
+    private const float MaxDeadzone = 0.99f;
+    /// <summary>The least a press from code holds an action at, so that it is down.</summary>
+    private const float MinForcedStrength = 0.001f;
+
+    internal readonly List<InputBinding> BindingList = [];
+    internal ActionState State;
+    /// <summary>Where its bindings are in <see cref="InputActions.Compiled"/>.</summary>
+    internal int FirstBinding, BindingCount;
+    private Input? _input;
+    private InputActions? _set;
+    private float _deadzone = DefaultDeadzone;
+
+    internal InputAction(Input input, InputActions set, string name)
+    {
+        _input = input;
+        _set = set;
+        Name = name;
+    }
+
+    public string Name { get; internal set; }
+
+    /// <summary>From nought to just under one; keys and buttons are down or not.</summary>
+    public float Deadzone
+    {
+        get => _deadzone;
+        set
+        {
+            _deadzone = float.IsNaN(value) ? DefaultDeadzone : Math.Clamp(value, 0, MaxDeadzone);
+            _input?.ActionsChanged();
+        }
+    }
+
+    public IReadOnlyList<InputBinding> Bindings => BindingList;
+
+    /// <summary>False once the action is taken out of its set.</summary>
+    public bool Alive => _input != null;
+
+    public bool IsDown => State.Down;
+
+    /// <summary>From nought to one: one for a key, and for a stick or a trigger how far past the dead zone.</summary>
+    public float Strength => State.Strength;
+
+    /// <summary>The same without what the keyboard gives: what an interface moves by while its keys are for
+    /// typing.</summary>
+    public float StrengthOffKeys => State.StrengthOffKeys;
+
+    /// <summary>Whether it went down this frame, or since the last fixed step in a fixed system.</summary>
+    public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
+
+    public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
+
+    /// <summary>One more input; one it has already is not added twice. Says whether it was added.</summary>
+    public bool Bind(InputBinding binding)
+    {
+        if (BindingList.Contains(binding)) return false;
+        BindingList.Add(binding);
+        BindingsChanged();
+        return true;
+    }
+
+    public bool Unbind(InputBinding binding)
+    {
+        if (!BindingList.Remove(binding)) return false;
+        BindingsChanged();
+        return true;
+    }
+
+    public void UnbindAll()
+    {
+        BindingList.Clear();
+        BindingsChanged();
+    }
+
+    private void BindingsChanged() => _set?.BindingsChanged();
+
+    /// <summary>Holds the action down from code at <paramref name="strength"/>, what a button on a touch screen does,
+    /// until <see cref="Release"/>. It goes down at once, with its edge, if nothing held it.</summary>
+    public void Press(float strength = 1)
+    {
+        State.Forced = float.IsNaN(strength) ? 1 : Math.Clamp(strength, MinForcedStrength, 1);
+        _input?.Evaluate(this);
+    }
+
+    /// <summary>Lets go of what <see cref="Press"/> held. It comes up at once unless an input still holds it.</summary>
+    public void Release()
+    {
+        State.Forced = 0;
+        _input?.Evaluate(this);
+    }
+
+    internal void Define(InputActionDefinition definition)
+    {
+        Deadzone = definition.Deadzone;
+        BindingList.Clear();
+        foreach (var binding in definition.Bindings)
+            if (!BindingList.Contains(binding)) BindingList.Add(binding);
+        BindingsChanged();
+    }
+
+    internal void Detach()
+    {
+        _input = null;
+        _set = null;
+        State = default;
+    }
+
+    public override string ToString() => Name;
+}
+
+/// <summary>The actions a running game has: the built-in ones for moving round an interface (see
+/// <see cref="Builtin"/>), the project's over them, and what the game changed since. A project's action of a
+/// built-in name takes its place. <see cref="Write"/> and <see cref="Read"/> keep the player's changes in a file of
+/// their own, as the Zig engine wrote it.</summary>
+public sealed class InputActions
+{
+    /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
+    public const int FileVersion = 1;
+    private const string VersionField = "fluxion_input_map";
+
+    public static readonly IReadOnlyList<InputActionDefinition> Builtin =
+    [
+        new("ui_accept", [InputBinding.OfKey(Key.Enter), InputBinding.OfKey(Key.KpEnter), InputBinding.OfKey(Key.Space), InputBinding.OfPadButton(GamepadButton.A)]),
+        new("ui_cancel", [InputBinding.OfKey(Key.Escape), InputBinding.OfPadButton(GamepadButton.B)]),
+        new("ui_left", [InputBinding.OfKey(Key.Left), InputBinding.OfPadButton(GamepadButton.DpadLeft), InputBinding.OfPadAxis(GamepadAxis.LeftX, AxisDirection.Negative)]),
+        new("ui_right", [InputBinding.OfKey(Key.Right), InputBinding.OfPadButton(GamepadButton.DpadRight), InputBinding.OfPadAxis(GamepadAxis.LeftX)]),
+        new("ui_up", [InputBinding.OfKey(Key.Up), InputBinding.OfPadButton(GamepadButton.DpadUp), InputBinding.OfPadAxis(GamepadAxis.LeftY, AxisDirection.Negative)]),
+        new("ui_down", [InputBinding.OfKey(Key.Down), InputBinding.OfPadButton(GamepadButton.DpadDown), InputBinding.OfPadAxis(GamepadAxis.LeftY)]),
+    ];
+
+    private readonly Input _input;
+    private readonly List<InputAction> _actions = [];
+    private readonly Dictionary<string, InputAction> _byName = new(StringComparer.Ordinal);
+
+    internal InputActions(Input input)
+    {
+        _input = input;
+        Reset([]);
+    }
+
+    public int Count => _actions.Count;
+
+    /// <summary>In order: the built-in ones, then the project's own.</summary>
+    public List<InputAction>.Enumerator GetEnumerator() => _actions.GetEnumerator();
+
+    /// <summary>The actions in place, for the input's loops: a span walks them without the list's shared generic
+    /// enumerator.</summary>
+    internal ReadOnlySpan<InputAction> All => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_actions);
+
+    private CompiledBinding[] _compiled = [];
+    private bool _compiledStale = true;
+
+    internal void BindingsChanged()
+    {
+        _compiledStale = true;
+        _input.ActionsChanged();
+    }
+
+    /// <summary>Every action's bindings in one flat table, action after action, in the form the input reads them
+    /// by: built again only when a binding or an action changes, so the frame's loop walks plain memory.</summary>
+    internal ReadOnlySpan<CompiledBinding> Compiled
+    {
+        get
+        {
+            if (_compiledStale) Compile();
+            return _compiled;
+        }
+    }
+
+    private void Compile()
+    {
+        var total = 0;
+        foreach (var action in _actions) total += action.BindingList.Count;
+        if (_compiled.Length != total) _compiled = new CompiledBinding[total];
+        var next = 0;
+        foreach (var action in _actions)
+        {
+            action.FirstBinding = next;
+            action.BindingCount = action.BindingList.Count;
+            foreach (var binding in action.BindingList) _compiled[next++] = new CompiledBinding(binding);
+        }
+        _compiledStale = false;
+    }
+
+    public InputAction? Find(string name) => _byName.GetValueOrDefault(name);
+
+    public InputAction this[string name] => Find(name) ?? throw new KeyNotFoundException($"no input action is called \"{name}\"");
+
+    /// <summary>The built-in actions and a project's over them: what a game starts with. Every action held before
+    /// is taken out.</summary>
+    public void Reset(IEnumerable<InputActionDefinition> project)
+    {
+        foreach (var action in _actions) action.Detach();
+        _actions.Clear();
+        _byName.Clear();
+        BindingsChanged();
+        foreach (var definition in Builtin) Set(definition);
+        foreach (var definition in project)
+            if (definition.Name.Length != 0) Set(definition);
+    }
+
+    /// <summary>A new action; throws for a name there already.</summary>
+    public InputAction Add(InputActionDefinition definition)
+    {
+        if (_byName.ContainsKey(definition.Name)) throw new ArgumentException($"an input action is called \"{definition.Name}\" already");
+        return Set(definition);
+    }
+
+    /// <summary>An action, new or in the place of the one of that name: its dead zone and its inputs, its state as
+    /// it was.</summary>
+    public InputAction Set(InputActionDefinition definition)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(definition.Name);
+        if (!_byName.TryGetValue(definition.Name, out var action))
+        {
+            action = new InputAction(_input, this, definition.Name);
+            _actions.Add(action);
+            _byName.Add(definition.Name, action);
+        }
+        action.Define(definition);
+        return action;
+    }
+
+    /// <summary>Takes an action out; says whether it was there.</summary>
+    public bool Remove(string name)
+    {
+        if (!_byName.Remove(name, out var action)) return false;
+        _actions.Remove(action);
+        action.Detach();
+        BindingsChanged();
+        return true;
+    }
+
+    public void Rename(InputAction action, string newName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(newName);
+        if (!action.Alive || Find(action.Name) != action) throw new ArgumentException($"\"{action.Name}\" is not one of these actions");
+        if (action.Name == newName) return;
+        if (_byName.ContainsKey(newName)) throw new ArgumentException($"an input action is called \"{newName}\" already");
+        _byName.Remove(action.Name);
+        action.Name = newName;
+        _byName.Add(newName, action);
+    }
+
+    /// <summary>Every action as a file of its own, <c>{ "fluxion_input_map": 1, "actions": [...] }</c>, with what is
+    /// as it would be left out.</summary>
+    public string Write()
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber(VersionField, FileVersion);
+            writer.WriteStartArray("actions");
+            foreach (var action in _actions)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("name", action.Name);
+                if (action.Deadzone != InputAction.DefaultDeadzone) writer.WriteNumber("deadzone", action.Deadzone);
+                writer.WriteStartArray("bindings");
+                foreach (var binding in action.BindingList) WriteBinding(writer, binding);
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteBinding(Utf8JsonWriter writer, in InputBinding binding)
+    {
+        writer.WriteStartObject();
+        switch (binding.Kind)
+        {
+            case InputBindingKind.Key:
+                writer.WriteString("type", "key");
+                writer.WriteString("key", EnumNames<Key>.Name(binding.Key));
+                if (!binding.Physical) writer.WriteBoolean("physical", false);
+                break;
+            case InputBindingKind.MouseButton:
+                writer.WriteString("type", "mouse_button");
+                writer.WriteString("button", EnumNames<MouseButton>.Name(binding.MouseButton));
+                break;
+            case InputBindingKind.PadButton:
+                writer.WriteString("type", "pad_button");
+                writer.WriteString("button", EnumNames<GamepadButton>.Name(binding.PadButton));
+                break;
+            case InputBindingKind.PadAxis:
+                writer.WriteString("type", "pad_axis");
+                writer.WriteString("axis", EnumNames<GamepadAxis>.Name(binding.PadAxis));
+                if (binding.Direction == AxisDirection.Negative) writer.WriteString("direction", "negative");
+                break;
+        }
+        if (binding.Pad != InputBinding.AnyPad) writer.WriteNumber("pad", binding.Pad);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Takes what a file <see cref="Write"/> wrote says of each action this game has. An action the game no
+    /// longer has is passed over, so a save from before an update still reads. Says how many were taken.</summary>
+    public int Read(string text)
+    {
+        var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+        using var document = JsonDocument.Parse(text, options);
+        var root = document.RootElement;
+        var version = root.TryGetProperty(VersionField, out var versionElement) ? versionElement.GetInt32() : FileVersion;
+        if (version != FileVersion) throw new FormatException($"this input map is version {version}, and this build reads version {FileVersion}");
+        if (!root.TryGetProperty("actions", out var actions)) return 0;
+        var taken = 0;
+        foreach (var element in actions.EnumerateArray())
+        {
+            var name = element.GetProperty("name").GetString() ?? "";
+            if (!_byName.ContainsKey(name)) continue;
+            var deadzone = element.TryGetProperty("deadzone", out var deadzoneElement) ? deadzoneElement.GetSingle() : InputAction.DefaultDeadzone;
+            var bindings = new List<InputBinding>();
+            if (element.TryGetProperty("bindings", out var bindingElements))
+                foreach (var bindingElement in bindingElements.EnumerateArray()) bindings.Add(ReadBinding(bindingElement));
+            Set(new InputActionDefinition(name, [.. bindings], deadzone));
+            taken++;
+        }
+        return taken;
+    }
+
+    private static InputBinding ReadBinding(JsonElement element)
+    {
+        var pad = element.TryGetProperty("pad", out var padElement) ? padElement.GetInt32() : InputBinding.AnyPad;
+        var type = element.GetProperty("type").GetString();
+        return type switch
+        {
+            "key" => InputBinding.OfKey(EnumNames<Key>.Parse(Text(element, "key")),
+                                        !element.TryGetProperty("physical", out var physical) || physical.GetBoolean()),
+            "mouse_button" => InputBinding.OfMouseButton(EnumNames<MouseButton>.Parse(Text(element, "button"))),
+            "pad_button" => InputBinding.OfPadButton(EnumNames<GamepadButton>.Parse(Text(element, "button")), pad),
+            "pad_axis" => InputBinding.OfPadAxis(EnumNames<GamepadAxis>.Parse(Text(element, "axis")),
+                                                 element.TryGetProperty("direction", out var direction) && direction.GetString() == "negative"
+                                                     ? AxisDirection.Negative : AxisDirection.Positive, pad),
+            _ => throw new FormatException($"no input binding is of type \"{type}\""),
+        };
+    }
+
+    private static string Text(JsonElement element, string field) => element.GetProperty(field).GetString() ?? "";
+}
