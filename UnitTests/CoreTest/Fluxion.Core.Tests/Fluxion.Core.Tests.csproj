@@ -7,7 +7,15 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+    <!-- A small project of assets, which GameAssets is written from, as Fluxion.props has a game's. -->
+    <FluxionProjectRoot>$(MSBuildThisFileDirectory)Project/</FluxionProjectRoot>
   </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="FluxionProjectRoot" />
+    <CompilerVisibleProperty Include="RootNamespace" />
+    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid" />
+    <None Include="$(FluxionProjectRoot)**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Project/" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj"
@@ -18,6 +26,7 @@
   <!-- The engine's namespaces, as a game's project brings them in. -->
   <ItemGroup>
     <Using Include="Fluxion.Core.Application" />
+    <Using Include="Fluxion.Core.Assets" />
     <Using Include="Fluxion.Core.Commands" />
     <Using Include="Fluxion.Core.Configuration" />
     <Using Include="Fluxion.Core.Input" />

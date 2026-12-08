@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Core.Configuration;
 
@@ -12,6 +13,8 @@ public static class CVars
 {
     /// <summary>The version <see cref="Save"/> writes and <see cref="Load"/> takes.</summary>
     public const int FileVersion = 1;
+    /// <summary>Where a game keeps its player's settings: in the player's folder, as the Zig engine kept them.</summary>
+    public const string SettingsFile = "user://settings.json";
     private const string VersionField = "fluxion_cvars";
     private const string ValuesField = "values";
 
@@ -105,4 +108,11 @@ public static class CVars
         }
         return problems;
     }
+
+    /// <summary><see cref="Save"/> into <paramref name="path"/>, the player's settings file unless another is given.</summary>
+    public static void SaveTo(GameFiles files, string path = SettingsFile) => files.WriteText(path, Save());
+
+    /// <summary><see cref="Load"/> from <paramref name="path"/>: nothing to do when there is no such file yet.</summary>
+    public static IReadOnlyList<string> LoadFrom(GameFiles files, string path = SettingsFile) =>
+        files.TryReadText(path, out var text) ? Load(text) : [];
 }
