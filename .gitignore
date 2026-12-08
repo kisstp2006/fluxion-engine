@@ -1,3 +1,7 @@
 zig-out/
 .zig-cache/
 zig-pkg/
+
+# What `dotnet build` leaves beside the C# engine, its tests and its benchmarks.
+**/bin/
+**/obj/
