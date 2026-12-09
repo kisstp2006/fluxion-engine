@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
 namespace Fluxion.Core.Scenes;
@@ -13,12 +14,19 @@ public delegate void SceneFieldsReader<T>(SceneReader reader, JsonElement fields
 /// <summary>Writes a component's fields that do not hold their defaults.</summary>
 public delegate void SceneFieldsWriter<T>(SceneWriter writer, in T value, in T defaults) where T : unmanaged;
 
+/// <summary>A field of a component, for an inspector: what a scene keys it by, its name in code, its type, its doc and
+/// hints.</summary>
+public sealed record SceneField(string Name, string Member, Type Type, FieldHints Hints);
+
 /// <summary>A component a scene can hold, under the name a scene keys it by: every <c>[Component]</c> struct, written
 /// down by the generator.</summary>
 public abstract class SceneComponent(string name, Type type)
 {
     public string Name { get; } = name;
     public Type Type { get; } = type;
+
+    /// <summary>Its fields a scene holds, a struct's as one; what an inspector lists.</summary>
+    public IReadOnlyList<SceneField> Fields { get; init; } = [];
 
     internal abstract ushort IdIn(Ecs.World world);
     internal abstract void Read(SceneReader reader, EntityId entity, JsonElement fields, bool overriding);
@@ -83,11 +91,11 @@ public static class SceneComponents
     private static readonly List<SceneComponent> Added = [];
     private static SceneComponent[] _all = [];
 
-    public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write) where T : unmanaged
+    public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write, params SceneField[] fields) where T : unmanaged
     {
         lock (Guard)
         {
-            var component = new SceneComponent<T>(name, defaults, read, write);
+            var component = new SceneComponent<T>(name, defaults, read, write) { Fields = fields };
             ByName[name] = component;
             Added.Add(component);
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];

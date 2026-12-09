@@ -3,7 +3,9 @@
 // read and written with no reflection; a script saved with its entity by its
 // type's name and the fields a new one would not hold, read back before its
 // OnStart; one of an unknown type kept, a wrong value said where, and an
-// instance root's scripts given over rather than doubled.
+// instance root's scripts given over rather than doubled. A field's doc and
+// hints, for an inspector, on a script and on a component.
+using System.ComponentModel;
 using System.Numerics;
 using System.Text;
 using Fluxion.Core.Assets;
@@ -30,16 +32,18 @@ namespace Fluxion.Core.Tests.Scripted
 
     public sealed class Guard : Script
     {
+        /// <summary>What it takes to stop it.</summary>
+        [Category("Combat"), Range(0, 100, Step = 5)]
         public int Health = 10;
         public float Speed = 1.5f;
-        public string? Motto = "halt";
+        [Multiline] public string? Motto = "halt";
         public Mood Mood;
         public Vector2 Post;
         public List<Vector2> Path = [];
         public int[]? Codes;
         public Entity Target;
         public EntityId Partner;
-        public AssetId Look;
+        [AssetFilter("png", "jpg")] public AssetId Look;
         public Stats Stats = new();
         public int Level { get; set; } = 1;
         [SavedAs("courage")] public float Bravery = 0.5f;
@@ -56,6 +60,15 @@ namespace Fluxion.Core.Tests.Scripted
     public sealed class Gate : Script
     {
         public bool Open;
+    }
+
+    /// <summary>A component whose fields an inspector is told of.</summary>
+    [Component]
+    public struct Lamp
+    {
+        /// <summary>How bright, from dark to full.</summary>
+        [Range(0, 1)] public float Brightness;
+        [Description("Whether it is lit.")] public bool On;
     }
 
     /// <summary>Made with an argument: put on by code, and no scene holds it.</summary>
@@ -97,6 +110,15 @@ internal static partial class Program
               "asked for by its type, and by its saved name or its own");
         type.Field("Motto")!.SetValue(guard, "go");
         Check((string?)type.Field("Motto")!.GetValue(guard) == "go" && type.Field("Path")!.ValueType == typeof(List<Vector2>), "or boxed, for an inspector");
+        var health = type.Field("Health")!.Hints;
+        Check(health.Doc == "What it takes to stop it." && health.Get<CategoryAttribute>()!.Category == "Combat"
+              && health.Get<RangeAttribute>() is { Minimum: 0, Maximum: 100, Step: 5 }, "a field's doc and hints, made as written, for an inspector");
+        Check(type.Field("Motto")!.Hints.Get<MultilineAttribute>() is not null && type.Field("Look")!.Hints.Get<AssetFilterAttribute>()!.Endings.SequenceEqual(["png", "jpg"])
+              && type.Field("Speed")!.Hints == FieldHints.None, "text over several lines, the files an asset may be; none on a plain field");
+        var lamp = SceneComponents.Find("Fluxion.Core.Tests.Scripted.Lamp")!.Fields;
+        Check(lamp.Count == 2 && lamp[0] is { Name: "Brightness", Member: "Brightness" } && lamp[0].Type == typeof(float)
+              && lamp[0].Hints.Doc == "How bright, from dark to full." && lamp[0].Hints.Get<RangeAttribute>()!.Maximum == 1
+              && lamp[1].Hints.Get<DescriptionAttribute>()!.Description == "Whether it is lit.", "a component's fields, with theirs");
         Check(!ScriptTypes.Of<Made>().CanCreate && Throws<InvalidOperationException>(() => ScriptTypes.Of<Made>().Create()),
               "a script made with arguments is not made by its type");
 

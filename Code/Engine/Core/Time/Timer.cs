@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -21,6 +23,7 @@ public enum TimerClock : byte
 /// ball.Connect((Entity entity, in TimerTimeout _) => Serve(entity));
 /// </code></summary>
 [Component(Name = "Timer", SnakeCaseFields = true)]
+[ScriptApi]
 public struct Timer
 {
     public float WaitTime = 1;
@@ -51,6 +54,7 @@ public struct Timer
 }
 
 /// <summary>A <see cref="Timer"/> ran out.</summary>
+[Message]
 public readonly record struct TimerTimeout;
 
 /// <summary>What counts the timers of one clock: the world's own, first in its phase.</summary>

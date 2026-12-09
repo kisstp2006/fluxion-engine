@@ -95,26 +95,32 @@ public abstract class Script
     }
 
     /// <summary>Before anything else of it: in the first fixed step or frame after it was added.</summary>
+    [ScriptHook]
     protected virtual void OnStart() { }
 
     /// <summary>Every fixed step, at <see cref="FrameTime.FixedDelta"/>, while its entity is active.</summary>
+    [ScriptHook]
     protected virtual void OnFixedUpdate(float delta) { }
 
     /// <summary>Every frame, while its entity is active.</summary>
+    [ScriptHook]
     protected virtual void OnUpdate(float delta) { }
 
     /// <summary>Last, if it started: at the end of the frame its entity died in or it was taken off, or when the world
     /// ends.</summary>
+    [ScriptHook]
     protected virtual void OnStop() { }
 
     /// <summary>Each thing the player did this frame, in order, before the frame's fixed steps; asked which by a
     /// pattern, <c>input is KeyEvent { Key: Key.Space, Pressed: true }</c>. Setting
     /// <see cref="InputEvent.Handled"/> keeps it from the scripts after and from every
     /// <see cref="OnUnhandledInput"/>.</summary>
+    [ScriptHook]
     protected virtual void OnInput(InputEvent input) { }
 
     /// <summary>What no script's <see cref="OnInput"/> took and the interface did not have: a click on the world rather
     /// than on a button over it, a key while no field has the keys.</summary>
+    [ScriptHook]
     protected virtual void OnUnhandledInput(InputEvent input) { }
 
     /// <summary>Waits <paramref name="seconds"/> of the world's time while the script runs:

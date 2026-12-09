@@ -149,6 +149,12 @@ public sealed class CSharpRuntime : IScriptRuntime
             using var imageStream = new MemoryStream(image, writable: false);
             using var symbolsStream = symbols is null ? null : new MemoryStream(symbols, writable: false);
             var assembly = context.LoadFromStream(imageStream, symbolsStream);
+            if (StaleAgainst(assembly) is { } stale)
+            {
+                context.Unload();
+                host.Report(module, Severity.Error, stale, path);
+                return null;
+            }
             // Hands its scripts, components and systems to the engine's tables before anything of it runs.
             RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
             var code = new ProjectCode(path, module, host, context, assembly, outputFolder ?? previous?.OutputFolder);
@@ -161,6 +167,16 @@ public sealed class CSharpRuntime : IScriptRuntime
             host.Report(module, Severity.Error, $"the built code does not load: {failure.InnerException?.Message ?? failure.Message}", path);
             return null;
         }
+    }
+
+    /// <summary>Why code built against another scripting API of the engine than the one running is refused, or null.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LoadsAtRunTime)]
+    private static string? StaleAgainst(Assembly assembly)
+    {
+        foreach (var against in assembly.GetCustomAttributes<BuiltAgainstAttribute>())
+            if (ScriptApiParts.Of(against.Assembly) is { } running && running.Stamp != against.Stamp)
+                return $"it was built against another {against.Assembly} than the one running, whose scripting API differs: build it again";
+        return null;
     }
 
     /// <summary>Another loaded project whose code uses <paramref name="code"/>'s, or null.</summary>

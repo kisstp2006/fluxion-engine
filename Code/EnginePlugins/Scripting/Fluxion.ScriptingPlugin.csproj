@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fluxion.Plugins.Scripting</RootNamespace>
     <Description>The game's scripts on the scripting core's host: the C# runtime registered with it, the project's Game and Plugins projects as its modules while developing, built with MSBuild and loaded in collectible contexts, and hot reload that keeps every script's fields, the old code running on when a build fails, its errors with file, line and column.</Description>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>

@@ -158,7 +158,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                     LeaveOut(code, member.Name, $"\"{key}\" is what a scene keys a script's own {key} by; [SavedAs] gives it another name");
                     continue;
                 }
-                AddMember(code, typeName, member.Name, key, valueType);
+                AddMember(code, typeName, member, key, valueType);
             }
         return new(typeName, FullName(type), hooks, string.Join(",", hears), Generic: false, canCreate, code.Fields.ToString(),
                    code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
@@ -180,8 +180,9 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         code.Problems.Append(LeftOutKind).Append('\t').Append(member).Append('\t').AppendLine(why);
 
     /// <summary>One field of the script: read from a scene, written when it differs from a new one's, and listed typed.</summary>
-    private static void AddMember(Code code, string typeName, string member, string key, ITypeSymbol type)
+    private static void AddMember(Code code, string typeName, ISymbol symbol, string key, ITypeSymbol type)
     {
+        var member = symbol.Name;
         code.Problem = null;
         var given = "given" + code.Locals++;
         var keyText = Literal(key);
@@ -199,7 +200,8 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             .Append(keyText).Append("u8); ").Append(write).AppendLine(" }");
         code.Fields.Append("                new ").Append(Scripting).Append("ScriptField<").Append(typeName).Append(", ").Append(valueType).Append(">(")
             .Append(keyText).Append(", ").Append(Literal(member)).Append(", static script => script.").Append(member)
-            .Append(", static (script, value) => script.").Append(member).AppendLine(" = value),");
+            .Append(", static (script, value) => script.").Append(member).Append(" = value)")
+            .Append(ApiGenerator.HintsOf(symbol) is { } hints ? $" {{ Hints = {hints} }}" : "").AppendLine(",");
     }
 
     private static string? Vector(ITypeSymbol type)

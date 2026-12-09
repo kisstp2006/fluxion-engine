@@ -27,7 +27,9 @@ public sealed class ScriptingHost : IDisposable
 
     public ScriptingHost()
     {
+        _types.AddClrTypes();
         Api = new ScriptApi(_types);
+        Engine = new EngineApi(Api);
         Events = new ScriptEvents(Api);
         Host = new ScriptHost(Api, Events);
         CSharp = new CSharpRuntime();
@@ -41,6 +43,9 @@ public sealed class ScriptingHost : IDisposable
     /// <summary>What the engine gives the scripts of every language.</summary>
     public ScriptApi Api { get; }
 
+    /// <summary>The engine's own part of <see cref="Api"/>, as its assemblies describe it.</summary>
+    public EngineApi Engine { get; }
+
     public ScriptEvents Events { get; }
 
     /// <summary>The runtimes, their modules, hot reload and diagnostics.</summary>
@@ -53,6 +58,7 @@ public sealed class ScriptingHost : IDisposable
         if (Development == this) Development = null;
         Host.Dispose();
         Events.Dispose();
+        Engine.Dispose();
         Api.Dispose();
         _types.Dispose();
     }

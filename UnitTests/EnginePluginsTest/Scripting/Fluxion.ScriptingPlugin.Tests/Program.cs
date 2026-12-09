@@ -4,7 +4,9 @@
 // runtime and reloaded while its world runs. The scripts, a system and a
 // component go on with the newer code, their fields kept; a build that fails
 // leaves the older code running, with its errors said where they are; the
-// older code's context is collected.
+// older code's context is collected. The engine's scripting API, as its
+// assemblies and the game's describe it, read by the graph and called through
+// the scripting core.
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -13,11 +15,14 @@ using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Ecs.Generators;
+using Fluxion.Graph.Compiler;
+using Fluxion.Reflect;
 using Fluxion.Plugins.Scripting;
 using Fluxion.Scripting;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Diagnostic = Fluxion.Scripting.Diagnostic;
+using Timer = Fluxion.Core.Time.Timer;
 
 const float FrameSeconds = 1f / 60;
 var checks = 0;
@@ -30,11 +35,15 @@ void Check(bool condition, string what)
 if (args is ["bench"])
 {
     ReloadBench();
+    ApiBench();
     return;
 }
 Reloads();
 BuildsRead();
 UsedCodeStays();
+ApiDescribed();
+ApiCalled();
+GameApiReloads();
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
 
@@ -135,6 +144,93 @@ void UsedCodeStays()
     Check(scripting.Host.Version(user) == 1, "and the one using it is as it was");
 }
 
+// The engine's part of the API, as the graph compiler reads the core's description of it.
+void ApiDescribed()
+{
+    using var scripting = new ScriptingHost();
+    var described = ApiDescription.Parse(scripting.Api.Describe());
+    var entity = described.Classes["Entity"];
+    Check(described.Function("Entity.SetParent") is { Pure: false } setParent && setParent.Params[^1] == new ParamInfo("parent", described.Handle)
+          && setParent.Doc.StartsWith("Hangs it from parent"), "an entity's method, which takes an entity by its handle, with its doc");
+    Check(described.Function("Entity.IsAlive") is { Pure: true, Result: "bool" } && entity.Methods.All(method => method.Name != "Entity.Get"),
+          "a property's getter is pure; a generic method is left out");
+    Check(described.Function("GameWorld.Find") is { Params: [{ Name: "name", Type: "ReflectStr" }] } find && find.Result == described.Handle,
+          "a member of the world in use is a function, text given as the core's string");
+    var timer = described.Types["Timer"];
+    var sample = new Timer();
+    Check(described.Classes["Timer"].Type == "Timer" && timer.Fields.Count == 7 && timer.Size == Unsafe.SizeOf<Timer>()
+          && timer.Fields.Single(field => field.Name == "TimeLeft").Offset == (int)Unsafe.ByteOffset(ref Unsafe.As<Timer, byte>(ref sample), ref Unsafe.As<float, byte>(ref sample.TimeLeft)),
+          "a component is a record of its fields where they are, and a class of its methods");
+    Check(described.Types["TimerClock"].Kind == Fluxion.Graph.Compiler.TypeKind.Enum && timer.Fields.Single(field => field.Name == "Clock").Type == "TimerClock",
+          "an enum a field holds");
+    Check(described.Function("Timer.IsStopped") is { Pure: true } && described.Events.ContainsKey("TimerTimeout"), "a component's method, and a message");
+    Check(described.Hooks["OnUpdate"].Params is [{ Name: "delta", Type: "float" }] && !described.Hooks.ContainsKey("OnInput"),
+          "the hooks, without one taking what a script holds none of");
+    Check(scripting.Api.Fingerprint != 0 && scripting.Api.Fingerprint == new ScriptingHost().Api.Fingerprint, "a fingerprint, the same for the same API");
+}
+
+// The engine's calls through the scripting core, while a world steps.
+unsafe void ApiCalled()
+{
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    var api = scripting.Api;
+    var door = world.Spawn(new Timer());
+    door.Name = "Door";
+    var plain = world.Spawn();
+    var ran = false;
+    world.AddSystem(new Probe(() =>
+    {
+        var name = "Door"u8.ToArray();
+        fixed (byte* text = name)
+        {
+            var given = new ReflectStr(text, (nuint)name.Length);
+            ulong found = 0;
+            void** findArgs = stackalloc void*[] { &given };
+            Check(api.Call(api.Function("GameWorld.Find"), findArgs, &found) == ScriptingStatus.Ok && found == door.Id.Value, "a function finds an entity by its name");
+        }
+        var handle = door.Id.Value;
+        var seconds = 2.5f;
+        void** startArgs = stackalloc void*[] { &handle, &seconds };
+        Check(api.Call(api.Function("Timer.Start"), startArgs, null) == ScriptingStatus.Ok && door.Get<Timer>().Value.WaitTime == 2.5f,
+              "a component's method changes it in place");
+        Check(api.GetComponent(api.Component("Timer"), handle) == Unsafe.AsPointer(ref door.Get<Timer>().Value)
+              && api.GetComponent(api.Component("Timer"), plain.Id.Value) == null, "a component reached on an entity's handle, in its storage");
+        var none = plain.Id.Value;
+        void** stopArgs = stackalloc void*[] { &none };
+        Check(api.Call(api.Function("Timer.Stop"), stopArgs, null) == ScriptingStatus.Raised && FluxionScripting.TakeError()!.Value.Message.Contains("has no Timer"),
+              "what a call throws is raised to its caller");
+        ran = true;
+    }));
+    world.Step();
+    Check(ran, "the calls ran while the world stepped");
+}
+
+// A game's own part of the API: registered when its code loads, its calls the newer code's after a reload that keeps
+// the API, refused after one that changes it; and code built against another engine refused.
+unsafe void GameApiReloads()
+{
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    var api = scripting.Api;
+    var project = Path.GetFullPath("Doors/Doors.csproj");
+    Check(scripting.Host.Load(project, Game.CompileDoors(2), out var module) == ScriptingStatus.Ok, "a game with an API loads");
+    var twice = api.Function("Doors.Twice");
+    float Called(uint function)
+    {
+        float speed = 3, result = 0;
+        void** args = stackalloc void*[] { &speed };
+        return api.Call(function, args, &result) == ScriptingStatus.Ok ? result : -1;
+    }
+    Check(twice != FluxionScripting.None && Called(twice) == 6 && api.Component("Door") != FluxionScripting.None
+          && ApiDescription.Parse(api.Describe()).Types["Door"].Fields.Count == 2, "its function and component are in the API");
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3)) == ScriptingStatus.Ok && Called(twice) == 9, "a reload keeping the API calls the newer code");
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == -1
+          && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"), "one changing it is refused until the game runs again");
+    Check(scripting.Host.Load(Path.GetFullPath("Stale/Stale.csproj"), Game.CompileStale(), out var stale) == ScriptingStatus.LoadFailed
+          && scripting.Host.Diagnostics(stale).Single().Message.Contains("built against another Fluxion.Core"), "code built against another engine is refused");
+}
+
 // The bench beside the Zig engine's core bench: the script 10,000 entities hold, of five fields a scene gives, reloaded
 // with the newer code built; Zig's compiles the newer text of a Flux script.
 void ReloadBench()
@@ -161,6 +257,48 @@ void ReloadBench()
         if (run > 0) best = Math.Min(best, took);
     }
     Console.WriteLine($"a script reloaded, of {Count}:          {best,8:F0} ns each");
+}
+
+// What a call of the engine's API through the scripting core costs: a method on an entity's handle, and a component
+// reached on it, each through the core's id, the plugin's slot and the generated call.
+unsafe void ApiBench()
+{
+    const int Calls = 1_000_000;
+    const int Runs = 12;
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    var api = scripting.Api;
+    var door = world.Spawn(new Timer());
+    world.AddSystem(new Probe(() =>
+    {
+        var handle = door.Id.Value;
+        var alive = false;
+        void** args = stackalloc void*[] { &handle };
+        var isAlive = api.Function("Entity.IsAlive");
+        var timer = api.Component("Timer");
+        var generated = ScriptApiParts.Of("Fluxion.Core")!.Classes.Single(owner => owner.Name == "Entity").Methods.Single(method => method.Name == "IsAlive").Invoke;
+        double bestCall = double.MaxValue, bestComponent = double.MaxValue, bestGenerated = double.MaxValue;
+        for (var run = 0; run <= Runs; run++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var call = 0; call < Calls; call++) generated(new ApiArgs(args), new ApiResult(&alive));
+            var alone = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Calls;
+            began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var call = 0; call < Calls; call++) api.Call(isAlive, args, &alive);
+            var called = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Calls;
+            began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var call = 0; call < Calls; call++) api.GetComponent(timer, handle);
+            var reached = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Calls;
+            if (run == 0) continue;
+            bestCall = Math.Min(bestCall, called);
+            bestGenerated = Math.Min(bestGenerated, alone);
+            bestComponent = Math.Min(bestComponent, reached);
+        }
+        Console.WriteLine($"an entity's method, its generated call alone: {bestGenerated,8:F1} ns");
+        Console.WriteLine($"an entity's method called through the core: {bestCall,8:F1} ns");
+        Console.WriteLine($"a component reached through the core:      {bestComponent,8:F1} ns");
+    }));
+    world.Step();
 }
 
 /// <summary>The game the tests reload, in two versions.</summary>
@@ -300,6 +438,37 @@ internal static class Game
         }
         """, MetadataReference.CreateFromImage(library));
 
+    /// <summary>A game with a component and a function of the scripting API, which multiplies by
+    /// <paramref name="times"/>; <paramref name="more"/> gives it another function.</summary>
+    public static byte[] CompileDoors(int times, bool more = false) => Build("Doors", $$"""
+        using Fluxion.Core.Scripting;
+        using Fluxion.Ecs;
+
+        namespace Doors;
+        /// <summary>How a door opens.</summary>
+        [Component]
+        public struct Door
+        {
+            public float Speed;
+            public bool Open;
+        }
+
+        [ScriptApi]
+        public static class Doors
+        {
+            /// <summary>The speed, faster.</summary>
+            public static float Twice(float speed) => speed * {{times}};
+            {{(more ? "public static float Thrice(float speed) => speed * 3;" : "")}}
+        }
+        """);
+
+    /// <summary>A game built against another engine's scripting API than this one's.</summary>
+    public static byte[] CompileStale() => Build("Stale", """
+        [assembly: Fluxion.Core.Scripting.BuiltAgainst("Fluxion.Core", 1UL)]
+        namespace Stale;
+        public sealed class Nothing;
+        """);
+
     private static byte[] Build(string name, string source, params MetadataReference[] more)
     {
         var parsing = new CSharpParseOptions(LanguageVersion.Preview);
@@ -307,7 +476,7 @@ internal static class Game
             .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, parsing, path: name + ".cs")], [.. references, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
-        var generators = new IIncrementalGenerator[] { new ScriptGenerator(), new SceneGenerator(), new SystemGenerator(), new ComponentGenerator() };
+        var generators = new IIncrementalGenerator[] { new ScriptGenerator(), new SceneGenerator(), new SystemGenerator(), new ComponentGenerator(), new ApiGenerator() };
         CSharpGeneratorDriver.Create(generators.Select(GeneratorExtensions.AsSourceGenerator), parseOptions: parsing)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
         using var image = new MemoryStream();
@@ -362,4 +531,13 @@ internal static class Game
                 return (T?)found.GetValue(owner);
         throw new MissingFieldException(owner.GetType().Name, field);
     }
+}
+
+/// <summary>What a test runs while a world steps: described here, as the tests are not built with the engine's
+/// generators.</summary>
+internal sealed class Probe(Action during) : GameSystem
+{
+    static Probe() => SystemDescriptions.Add(typeof(Probe), new(Phase.Update, default, default, [], []));
+
+    protected override void Update() => during();
 }

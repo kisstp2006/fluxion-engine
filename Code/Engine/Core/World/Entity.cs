@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 using Fluxion.Id;
 
@@ -20,7 +21,8 @@ namespace Fluxion.Core.World;
 /// var hand = player.Find("Arm/Hand");
 /// </code></summary>
 [DebuggerDisplay("{ToString(),nq}")]
-public readonly struct Entity : IEquatable<Entity>
+[ScriptApi]
+public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
 {
     private readonly GameWorld? _world;
 
@@ -45,6 +47,11 @@ public readonly struct Entity : IEquatable<Entity>
 
     /// <summary>No entity.</summary>
     public static Entity None => default;
+
+    /// <summary>The entity of the world being stepped that a script holds by its id's bits.</summary>
+    static Entity IScriptHandle<Entity>.FromHandle(ulong handle) => handle == 0 ? default : ApiCall.Current<GameWorld>().EntityOf(new EntityId(handle));
+
+    ulong IScriptHandle<Entity>.Handle => Id.Value;
 
     /// <summary>The id its components and the world's queries know it by.</summary>
     public EntityId Id { get; }

@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An assembly's part of the scripting API, written at compile time and handed to ScriptApiParts by a module
+// initializer: the members of [ScriptApi] types and the [ScriptApi] members of others, every [Component] and [Message]
+// struct, and every [ScriptHook]; each with the summary of its doc comment. What a script calls is a method written
+// here that unpacks the arguments, so nothing is asked by reflection. Nothing of the engine is named here: a type says
+// how a script holds it (IScriptHandle, IScriptCurrent), and a struct is a record of its fields. A member of a type no
+// script holds is left out, and FXCORE006, an info, says why. The part's stamp, a hash of all of it, is the assembly's
+// ScriptApiStamp; an assembly built against others carries theirs as BuiltAgainst, which a module is checked by when
+// it loads.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Xml;
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Fluxion.Core.Generators.SceneGenerator;
+
+namespace Fluxion.Core.Generators;
+
+[Generator(LanguageNames.CSharp)]
+public sealed class ApiGenerator : IIncrementalGenerator
+{
+    private const string ScriptApiName = "Fluxion.Core.Scripting.ScriptApiAttribute";
+    private const string HookName = "Fluxion.Core.Scripting.ScriptHookAttribute";
+    private const string ComponentName = "Fluxion.Ecs.ComponentAttribute";
+    private const string MessageName = "Fluxion.Core.Messages.MessageAttribute";
+    private const string StampName = "Fluxion.Core.Scripting.ScriptApiStampAttribute";
+    private const string HandleName = "Fluxion.Core.Scripting.IScriptHandle<TSelf>";
+    private const string CurrentName = "Fluxion.Core.Scripting.IScriptCurrent<TSelf>";
+    private const string PureName = "System.Diagnostics.Contracts.PureAttribute";
+    private const string FieldHintName = "Fluxion.Core.Scripting.FieldHintAttribute";
+    private const string DesignerNamespace = "System.ComponentModel";
+    private const string Scripting = "global::Fluxion.Core.Scripting.";
+    private const string Call = Scripting + "ApiCall.";
+    private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
+    private const string Placeholder = "@ID@";
+    private const char Separator = '\u001f', EntryEnd = '\u001e';
+    private const char TypeEntry = 'T', FunctionEntry = 'F', ClassEntry = 'K', ComponentEntry = 'C', EventEntry = 'E', HookEntry = 'H';
+    private const int MostDepth = 8;
+
+    private static readonly DiagnosticDescriptor LeftOut = new(
+        "FXCORE006", "A member the scripting API leaves out", "{0} is left out of the scripting API: {1}",
+        "Fluxion.Core", DiagnosticSeverity.Info, isEnabledByDefault: true);
+
+    /// <summary>What one attributed type or member gives the part: its entries (a kind, the class it is of, its name,
+    /// its code, the code it needs beside it and the text the stamp hashes), and what is left out and why.</summary>
+    private sealed record Given(string Entries, string Problems, Location? Where);
+
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var components = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentName, static (_, _) => true,
+            static (attributed, _) => DescribeStruct(attributed, isComponent: true));
+        var messages = context.SyntaxProvider.ForAttributeWithMetadataName(MessageName, static (_, _) => true,
+            static (attributed, _) => DescribeStruct(attributed, isComponent: false));
+        var apis = context.SyntaxProvider.ForAttributeWithMetadataName(ScriptApiName, static (_, _) => true, static (attributed, _) => DescribeApi(attributed));
+        var hooks = context.SyntaxProvider.ForAttributeWithMetadataName(HookName, static (_, _) => true, static (attributed, _) => DescribeHook(attributed));
+        var compiled = context.CompilationProvider.Select(static (compilation, token) => (compilation.AssemblyName ?? "", BuiltAgainst(compilation, token)));
+        context.RegisterSourceOutput(components.Collect().Combine(messages.Collect()).Combine(apis.Collect()).Combine(hooks.Collect()).Combine(compiled),
+            static (output, all) => Emit(output, [.. all.Left.Left.Left.Left, .. all.Left.Left.Left.Right, .. all.Left.Left.Right, .. all.Left.Right],
+                                         all.Right.Item1, all.Right.Item2));
+    }
+
+    /// <summary>What writes one given: its entries, the types it has described, and what it leaves out.</summary>
+    private sealed class Describer
+    {
+        private readonly StringBuilder _entries = new(), _problems = new();
+        private readonly Dictionary<string, int> _fieldCounts = [];
+
+        public void Add(char kind, string owner, string name, string code, string extra, string stamp) =>
+            _entries.Append(kind).Append(Separator).Append(owner).Append(Separator).Append(name).Append(Separator).Append(code).Append(Separator)
+                    .Append(extra).Append(Separator).Append(stamp).Append(EntryEnd);
+
+        public void LeaveOut(string member, string why) => _problems.Append(member).Append(Separator).Append(why).Append(EntryEnd);
+
+        public Given Given(Location? where) => new(_entries.ToString(), _problems.ToString(), where);
+
+        /// <summary>How many fields a record it described has.</summary>
+        public int FieldsOf(string record) => _fieldCounts.TryGetValue(record, out var count) ? count : 0;
+
+        /// <summary>The name the API gives a type: a C# number's own, text, a handle, or an enum's or a record's,
+        /// described first; null, and why, for one no script holds.</summary>
+        public string? NameOf(ITypeSymbol type, bool returned, out string why, int depth = 0)
+        {
+            why = "";
+            if (type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_Double and not SpecialType.System_Decimal)
+                return type.ToDisplayString();
+            if (type.SpecialType == SpecialType.System_String) return "text";
+            if (IsCharSpan(type))
+            {
+                if (!returned) return "text";
+                why = "text is returned as a string";
+                return null;
+            }
+            if (Implements(type, HandleName)) return "handle";
+            if (type is not INamedTypeSymbol named || !Visible(named) || named.IsGenericType || !named.IsUnmanagedType
+                || named.TypeKind is not (TypeKind.Enum or TypeKind.Struct))
+            {
+                why = $"a script holds no {type.ToDisplayString()}";
+                return null;
+            }
+            if (depth > MostDepth)
+            {
+                why = $"{type.Name} nests too deep";
+                return null;
+            }
+            if (_fieldCounts.ContainsKey(named.Name)) return named.Name;
+            return named.TypeKind == TypeKind.Enum ? DescribeEnum(named) : DescribeRecord(named, depth, out why);
+        }
+
+        private string DescribeEnum(INamedTypeSymbol type)
+        {
+            var target = TypeOf(type);
+            var underlying = type.EnumUnderlyingType!;
+            var members = new StringBuilder();
+            var stamp = new StringBuilder("enum ").Append(type.Name).Append(':');
+            foreach (var member in type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue))
+            {
+                var value = underlying.SpecialType == SpecialType.System_UInt64 ? unchecked((long)Convert.ToUInt64(member.ConstantValue))
+                    : Convert.ToInt64(member.ConstantValue);
+                members.Append(members.Length == 0 ? "" : ", ").Append("new(").Append(Literal(member.Name)).Append(", ").Append(value).Append("L)");
+                stamp.Append(member.Name).Append('=').Append(value).Append(',');
+            }
+            var isFlags = type.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.FlagsAttribute");
+            _fieldCounts[type.Name] = 0;
+            Add(TypeEntry, "", type.Name,
+                $"new({Literal(type.Name)}, {Scripting}ApiTypeKind.Enum, {Unsafe}.SizeOf<{target}>(), {Unsafe}.SizeOf<{target}>()) "
+                + $"{{ Underlying = {Literal(underlying.ToDisplayString())}, Members = [{members}], IsFlags = {(isFlags ? "true" : "false")} }}",
+                "", stamp.ToString());
+            return type.Name;
+        }
+
+        /// <summary>A struct as a record of its fields. One the API marks (a component, a message, a [ScriptApi] struct)
+        /// leaves out a field no script holds; any other is a record only when it is plain data: all its fields public
+        /// and held, as System.Numerics' vectors.</summary>
+        private string? DescribeRecord(INamedTypeSymbol type, int depth, out string why)
+        {
+            why = "";
+            var marked = AttributeOf(type, ComponentName) != null || AttributeOf(type, MessageName) != null || AttributeOf(type, ScriptApiName) != null;
+            var target = TypeOf(type);
+            var fields = new StringBuilder();
+            var accessors = new StringBuilder();
+            var stamp = new StringBuilder("record ").Append(type.Name).Append(':');
+            var count = 0;
+            foreach (var field in Fields(type))
+            {
+                var name = SceneGenerator.NameOf(field);
+                // An auto-property's field, which a type read from metadata does not link to its property.
+                var isPublic = field.DeclaredAccessibility == Accessibility.Public
+                    || type.GetMembers(name).Any(property => property is IPropertySymbol { DeclaredAccessibility: Accessibility.Public, IsStatic: false }
+                                                             && field.Name != name);
+                var fieldType = isPublic ? NameOf(field.Type, false, out why, depth + 1) : null;
+                if (!isPublic) why = $"{type.Name} keeps {name} its own";
+                if (fieldType == null)
+                {
+                    if (!marked) return null;
+                    if (isPublic) LeaveOut($"{type.Name}.{name}", why);
+                    continue;
+                }
+                var accessor = $"{Placeholder}_{count}";
+                fields.Append(count == 0 ? "" : ", ").Append("new(").Append(Literal(name)).Append(", ").Append(Literal(fieldType))
+                      .Append($", {Call}OffsetOf(ref value, ref {accessor}(ref value)))");
+                accessors.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = ")
+                         .Append(Literal(field.Name)).Append(")] private static extern ref ").Append(TypeOf(field.Type)).Append(' ').Append(accessor)
+                         .Append("(ref ").Append(target).AppendLine(" value);");
+                stamp.Append(name).Append(':').Append(fieldType).Append(',');
+                count++;
+            }
+            why = "";
+            _fieldCounts[type.Name] = count;
+            Add(TypeEntry, "", type.Name, $"{Placeholder}()",
+                $"    private static {Scripting}ApiType {Placeholder}()\n    {{\n{(count == 0 ? "" : $"        var value = default({target});\n")}"
+                + $"        return new({Literal(type.Name)}, {Scripting}ApiTypeKind.Record, {Unsafe}.SizeOf<{target}>(), {Call}AlignmentOf<{target}>()) {{ Fields = [{fields}] }};\n    }}\n"
+                + accessors, stamp.ToString());
+            return type.Name;
+        }
+
+        /// <summary>A member of <paramref name="type"/>: a function, or a method of <paramref name="owner"/>'s class
+        /// called on <paramref name="self"/>, what the handle names, or the one in use.</summary>
+        public void Member(INamedTypeSymbol type, ISymbol member, string? owner, string? self)
+        {
+            var where = $"{type.Name}.{member.Name}";
+            if (member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared || member is IFieldSymbol || member.IsOverride
+                || ImplementsInterface(type, member)) return;
+            string name, target, of;
+            var first = 0;
+            var why = "";
+            if (member.IsStatic)
+            {
+                (of, name, target) = ("", where, TypeOf(type));
+            }
+            else if (self == null)
+            {
+                if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol)
+                    LeaveOut(where, $"an instance member of {type.Name}, which a script holds no handle of nor has one in use of");
+                return;
+            }
+            else
+            {
+                first = owner == null ? 0 : 1;
+                (of, name, target) = owner == null ? ("", where, self) : (owner, member.Name, self);
+            }
+
+            switch (member)
+            {
+                case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
+                {
+                    if (method.IsGenericMethod)
+                    {
+                        LeaveOut(where, "it is generic");
+                        return;
+                    }
+                    var parameters = new List<(string Name, string Type)>();
+                    var arguments = new List<string>();
+                    foreach (var parameter in method.Parameters)
+                    {
+                        var byReference = parameter.RefKind is RefKind.Ref or RefKind.Out;
+                        var parameterType = byReference ? null : NameOf(parameter.Type, false, out why);
+                        if (parameterType == null)
+                        {
+                            LeaveOut(where, byReference ? $"it takes {parameter.Name} by reference" : $"{parameter.Name}: {why}");
+                            return;
+                        }
+                        arguments.Add(Argument(parameter.Type, first + parameters.Count));
+                        parameters.Add((parameter.Name, parameterType));
+                    }
+                    string? result = null;
+                    if (!method.ReturnsVoid)
+                    {
+                        var byReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
+                        result = byReference ? null : NameOf(method.ReturnType, true, out why);
+                        if (result == null)
+                        {
+                            LeaveOut(where, byReference ? "it returns a reference" : $"its result: {why}");
+                            return;
+                        }
+                    }
+                    var call = $"{target}.{method.Name}({string.Join(", ", arguments)})";
+                    Function(of, name, method, parameters, result, Stored(method.ReturnsVoid ? null : method.ReturnType, call), AttributeOf(method, PureName) != null);
+                    break;
+                }
+                case IPropertySymbol { IsIndexer: true }:
+                    LeaveOut(where, "an indexer");
+                    break;
+                case IPropertySymbol property:
+                {
+                    var valueType = NameOf(property.Type, property.GetMethod != null, out why);
+                    if (valueType == null)
+                    {
+                        LeaveOut(where, why);
+                        return;
+                    }
+                    if (property.GetMethod is { DeclaredAccessibility: Accessibility.Public })
+                        Function(of, name, property, [], valueType, Stored(property.Type, $"{target}.{property.Name}"), pure: true);
+                    if (property.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
+                    {
+                        var dot = name.LastIndexOf('.') + 1;
+                        Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), property, [("value", valueType)], null,
+                                 $"{target}.{property.Name} = {Argument(property.Type, first)};", pure: false);
+                    }
+                    break;
+                }
+            }
+        }
+
+        /// <summary>A method the engine calls in a script, which takes what a script is given.</summary>
+        public void Hook(IMethodSymbol hook)
+        {
+            var parameters = new List<string>();
+            var stamp = new StringBuilder("hook ").Append(hook.Name).Append('(');
+            foreach (var parameter in hook.Parameters)
+            {
+                var type = NameOf(parameter.Type, false, out var why);
+                if (type == null)
+                {
+                    LeaveOut($"{hook.ContainingType.Name}.{hook.Name}", $"{parameter.Name}: {why}");
+                    return;
+                }
+                parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)})");
+                stamp.Append(type).Append(',');
+            }
+            Add(HookEntry, "", hook.Name, $"new({Literal(hook.Name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}])", "", stamp.Append(')').ToString());
+        }
+
+        private void Function(string owner, string name, ISymbol member, List<(string Name, string Type)> parameters, string? result, string body, bool pure)
+        {
+            var listed = string.Join(", ", parameters.Select(parameter => $"new({Literal(parameter.Name)}, {Literal(parameter.Type)})"));
+            Add(FunctionEntry, owner, name,
+                $"new({Literal(name)}, {DocLiteral(member)}, [{listed}], {(result == null ? "null" : Literal(result))}, {Placeholder}, {(pure ? "true" : "false")})",
+                $"    private static void {Placeholder}({Scripting}ApiArgs args, {Scripting}ApiResult result) {{ {body} }}\n",
+                $"{owner}.{name}({string.Join(",", parameters.Select(parameter => parameter.Type))}){result}{(pure ? " pure" : "")}");
+        }
+    }
+
+    /// <summary>The argument at <paramref name="index"/> of <c>args</c>.</summary>
+    private static string Argument(ITypeSymbol type, int index) =>
+        type.SpecialType == SpecialType.System_String || IsCharSpan(type) ? $"args.Text({index})"
+        : Implements(type, HandleName) ? $"{Call}FromHandle<{TypeOf(type)}>(args.At<ulong>({index}))"
+        : $"args.At<{TypeOf(type)}>({index})";
+
+    /// <summary>A call's statement, its result stored in <c>result</c>.</summary>
+    private static string Stored(ITypeSymbol? type, string call) =>
+        type == null ? call + ";"
+        : type.SpecialType == SpecialType.System_String ? $"result.SetText({call});"
+        : Implements(type, HandleName) ? $"result.Set({Call}HandleOf({call}));"
+        : $"result.Set<{TypeOf(type)}>({call});";
+
+    private static bool IsCharSpan(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeArguments.Length: 1 } span && span.TypeArguments[0].SpecialType == SpecialType.System_Char
+        && span.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>";
+
+    /// <summary>Whether a type implements the generic interface <paramref name="name"/>.</summary>
+    private static bool Implements(ITypeSymbol type, string name) =>
+        type.AllInterfaces.Any(contract => contract.OriginalDefinition.ToDisplayString() == name);
+
+    /// <summary>Whether a member is the implementation of an interface's: Equals of IEquatable, a handle's own.</summary>
+    private static bool ImplementsInterface(INamedTypeSymbol type, ISymbol member) =>
+        type.AllInterfaces.SelectMany(contract => contract.GetMembers())
+            .Any(required => SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(required), member));
+
+    /// <summary>Whether code outside the assembly can name it.</summary>
+    private static bool Visible(INamedTypeSymbol type)
+    {
+        for (var outer = type; outer != null; outer = outer.ContainingType)
+            if (outer.DeclaredAccessibility != Accessibility.Public) return false;
+        return true;
+    }
+
+    private static string? ComponentNameOf(INamedTypeSymbol type) =>
+        AttributeOf(type, ComponentName) is { } component
+            ? component.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string ?? type.Name
+            : null;
+
+    private static Given? DescribeApi(GeneratorAttributeSyntaxContext attributed)
+    {
+        var symbol = attributed.TargetSymbol;
+        if ((symbol as INamedTypeSymbol ?? symbol.ContainingType) is not { } type) return null;
+        var describer = new Describer();
+        var where = symbol.Locations.FirstOrDefault();
+        if (!Visible(type) || type.IsGenericType)
+        {
+            describer.LeaveOut(type.Name, "a generic or hidden type");
+            return describer.Given(where);
+        }
+        // What an instance member is called on: what the handle names, the one in use, or a component on the handle's
+        // entity.
+        string? owner = null, self = null;
+        var target = TypeOf(type);
+        if (Implements(type, HandleName))
+        {
+            (owner, self) = (type.Name, $"{Call}FromHandle<{target}>(args.At<ulong>(0))");
+            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, null", "", $"class {owner}");
+        }
+        else if (Implements(type, CurrentName)) self = $"{Call}Current<{target}>()";
+        else if (ComponentNameOf(type) is { } component)
+        {
+            var record = describer.NameOf(type, false, out _);
+            (owner, self) = (component, $"{Call}ComponentOf<{target}>(args.At<ulong>(0))");
+            describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, {Literal(record!)}", "", $"class {owner}:{record}");
+        }
+        foreach (var member in symbol is INamedTypeSymbol ? type.GetMembers() : [symbol]) describer.Member(type, member, owner, self);
+        return describer.Given(where);
+    }
+
+    private static Given? DescribeStruct(GeneratorAttributeSyntaxContext attributed, bool isComponent)
+    {
+        if (attributed.TargetSymbol is not INamedTypeSymbol type) return null;
+        var describer = new Describer();
+        var where = type.Locations.FirstOrDefault();
+        var record = describer.NameOf(type, false, out var why);
+        if (record == null)
+        {
+            describer.LeaveOut(type.Name, why);
+            return describer.Given(where);
+        }
+        if (isComponent)
+        {
+            var name = ComponentNameOf(type)!;
+            var target = TypeOf(type);
+            describer.Add(ComponentEntry, "", name, $"new {Scripting}ApiComponent<{target}>({Literal(name)}, {DocLiteral(type)}, {Literal(record)})", "",
+                $"component {name}:{record}");
+        }
+        else
+        {
+            var payload = describer.FieldsOf(record) == 0 ? null : record;
+            describer.Add(EventEntry, "", type.Name, $"new({Literal(type.Name)}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
+                          $"event {type.Name}:{payload}");
+        }
+        return describer.Given(where);
+    }
+
+    private static Given? DescribeHook(GeneratorAttributeSyntaxContext attributed)
+    {
+        if (attributed.TargetSymbol is not IMethodSymbol hook) return null;
+        var describer = new Describer();
+        describer.Hook(hook);
+        return describer.Given(hook.Locations.FirstOrDefault());
+    }
+
+    /// <summary>The stamps of the assemblies it is built against, each its name and stamp.</summary>
+    private static string BuiltAgainst(Compilation compilation, CancellationToken token)
+    {
+        var against = new StringBuilder();
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var attribute in assembly.GetAttributes())
+                if (attribute.AttributeClass?.ToDisplayString() == StampName && attribute.ConstructorArguments.Length == 1)
+                    against.Append(assembly.Identity.Name).Append(Separator).Append(attribute.ConstructorArguments[0].Value).Append(EntryEnd);
+        }
+        return against.ToString();
+    }
+
+    private static void Emit(SourceProductionContext output, Given?[] all, string assemblyName, string builtAgainst)
+    {
+        var lists = new Dictionary<char, StringBuilder> { [TypeEntry] = new(), [FunctionEntry] = new(), [ComponentEntry] = new(), [EventEntry] = new(), [HookEntry] = new() };
+        var classes = new List<(string Name, string Header, StringBuilder Methods)>();
+        var taken = new Dictionary<string, string>();
+        var extra = new StringBuilder();
+        var stamped = new StringBuilder();
+        var number = 0;
+        foreach (var given in all)
+        {
+            if (given == null) continue;
+            foreach (var problem in given.Problems.Split([EntryEnd], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = problem.Split(Separator);
+                output.ReportDiagnostic(Diagnostic.Create(LeftOut, given.Where, parts[0], parts[1]));
+            }
+            foreach (var entry in given.Entries.Split([EntryEnd], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = entry.Split(Separator);
+                var (kind, owner, name, code) = (parts[0][0], parts[1], parts[2], parts[3]);
+                // The same thing given twice is one; another thing of a name taken is left out.
+                var key = $"{kind}{owner}.{name}";
+                if (taken.TryGetValue(key, out var before))
+                {
+                    if (before != code + parts[5]) output.ReportDiagnostic(Diagnostic.Create(LeftOut, given.Where, name, "another of its name is in the API already"));
+                    continue;
+                }
+                taken[key] = code + parts[5];
+                var id = $"Api{number++}";
+                code = code.Replace(Placeholder, id);
+                extra.Append(parts[4].Replace(Placeholder, id));
+                stamped.Append(parts[5]).Append('\n');
+                if (kind == ClassEntry) classes.Add((name, code, new StringBuilder()));
+                else if (kind == FunctionEntry && owner.Length > 0)
+                {
+                    var index = classes.FindIndex(known => known.Name == owner);
+                    if (index < 0)
+                    {
+                        classes.Add((owner, "null, null", new StringBuilder()));
+                        index = classes.Count - 1;
+                    }
+                    classes[index].Methods.Append(classes[index].Methods.Length == 0 ? "" : ",\n                ").Append(code);
+                }
+                else lists[kind].Append("            ").Append(code).AppendLine(",");
+            }
+        }
+
+        var source = new StringBuilder();
+        source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: this assembly's part of the scripting API.");
+        var against = builtAgainst.Split([EntryEnd], StringSplitOptions.RemoveEmptyEntries);
+        foreach (var assembly in against)
+        {
+            var parts = assembly.Split(Separator);
+            source.Append("[assembly: ").Append(Scripting).Append("BuiltAgainst(").Append(Literal(parts[0])).Append(", ").Append(parts[1]).AppendLine("UL)]");
+        }
+        if (number == 0)
+        {
+            if (against.Length > 0) output.AddSource("ScriptApi.g.cs", source.ToString());
+            return;
+        }
+        var stamp = 14695981039346656037UL;
+        foreach (var letter in stamped.ToString()) stamp = unchecked((stamp ^ letter) * 1099511628211UL);
+        source.Append("[assembly: ").Append(Scripting).Append("ScriptApiStamp(").Append(stamp).AppendLine("UL)]");
+        source.AppendLine("namespace Fluxion.Core.Generated;");
+        source.AppendLine("file static class ScriptApiRegistration");
+        source.AppendLine("{");
+        source.AppendLine("    [global::System.Runtime.CompilerServices.ModuleInitializer]");
+        source.Append("    internal static void Register() => ").Append(Scripting).Append("ScriptApiParts.Add(new(").Append(Literal(assemblyName)).Append(", ")
+              .Append(stamp).AppendLine("UL)");
+        source.AppendLine("    {");
+        void List(string title, StringBuilder items) => source.Append("        ").Append(title).Append(" =\n        [\n").Append(items).AppendLine("        ],");
+        List("Types", lists[TypeEntry]);
+        List("Functions", lists[FunctionEntry]);
+        var classList = new StringBuilder();
+        foreach (var (name, header, methods) in classes)
+            classList.Append("            new(").Append(Literal(name)).Append(", ").Append(header).Append(",\n            [\n                ").Append(methods)
+                     .AppendLine("\n            ]),");
+        List("Classes", classList);
+        List("Components", lists[ComponentEntry]);
+        List("Events", lists[EventEntry]);
+        List("Hooks", lists[HookEntry]);
+        source.AppendLine("    });");
+        source.Append(extra);
+        source.AppendLine("}");
+        output.AddSource("ScriptApi.g.cs", source.ToString());
+    }
+
+    /// <summary>The code of a field's <c>FieldHints</c>: the summary of its doc, and every hint on it made as written (an
+    /// attribute derived from FieldHintAttribute, or one of .NET's designer attributes); null for neither.</summary>
+    internal static string? HintsOf(ISymbol member)
+    {
+        var hints = new StringBuilder();
+        foreach (var attribute in member.GetAttributes())
+            if (attribute.AttributeClass is { } type && IsHint(type) && Made(attribute) is { } made) hints.Append(", ").Append(made);
+        var doc = DocOf(member);
+        return doc == null && hints.Length == 0 ? null : $"new {Scripting}FieldHints({(doc == null ? "null" : Literal(doc))}{hints})";
+    }
+
+    private static bool IsHint(INamedTypeSymbol type)
+    {
+        if (type.ContainingNamespace?.ToDisplayString() == DesignerNamespace) return true;
+        for (var level = type.BaseType; level != null; level = level.BaseType)
+            if (level.ToDisplayString() == FieldHintName) return true;
+        return false;
+    }
+
+    /// <summary>An attribute made as it is written: its constructor's arguments, then its named ones.</summary>
+    private static string? Made(AttributeData attribute)
+    {
+        var arguments = attribute.ConstructorArguments.Select(Constant).ToList();
+        var named = attribute.NamedArguments.Select(argument => Constant(argument.Value) is { } value ? $"{argument.Key} = {value}" : null).ToList();
+        if (arguments.Contains(null) || named.Contains(null)) return null;
+        return $"new {TypeOf(attribute.AttributeClass!)}({string.Join(", ", arguments)}){(named.Count == 0 ? "" : $" {{ {string.Join(", ", named)} }}")}";
+    }
+
+    /// <summary>An attribute's argument as C#: a number, text, an enum's value, a type or an array of them.</summary>
+    private static string? Constant(TypedConstant constant)
+    {
+        if (constant.IsNull) return "null";
+        switch (constant.Kind)
+        {
+            case TypedConstantKind.Array:
+                var items = constant.Values.Select(Constant).ToList();
+                return items.Contains(null) ? null : $"new {TypeOf(constant.Type!)} {{ {string.Join(", ", items)} }}";
+            case TypedConstantKind.Type:
+                return $"typeof({TypeOf((ITypeSymbol)constant.Value!)})";
+            case TypedConstantKind.Enum:
+                return $"({TypeOf(constant.Type!)})({Convert.ToString(constant.Value, CultureInfo.InvariantCulture)})";
+            case TypedConstantKind.Primitive:
+                return constant.Value switch
+                {
+                    string text => Literal(text),
+                    bool truth => truth ? "true" : "false",
+                    char letter => $"(char){(int)letter}",
+                    double number => double.IsNaN(number) || double.IsInfinity(number) ? $"double.{(double.IsNaN(number) ? "NaN" : number > 0 ? "PositiveInfinity" : "NegativeInfinity")}"
+                        : number.ToString("R", CultureInfo.InvariantCulture) + "d",
+                    float number => float.IsNaN(number) || float.IsInfinity(number) ? $"float.{(float.IsNaN(number) ? "NaN" : number > 0 ? "PositiveInfinity" : "NegativeInfinity")}"
+                        : number.ToString("R", CultureInfo.InvariantCulture) + "f",
+                    { } number => $"({TypeOf(constant.Type!)})({Convert.ToString(number, CultureInfo.InvariantCulture)})",
+                    null => "null",
+                };
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The summary of a member's doc comment as one line of text, a literal, or null.</summary>
+    private static string DocLiteral(ISymbol symbol) => DocOf(symbol) is { Length: > 0 } doc ? Literal(doc) : "null";
+
+    /// <summary>The summary of a member's doc comment as one line of plain text: a reference as its name, code left
+    /// out. Read from the comment itself when the compiler was not asked for the documentation.</summary>
+    internal static string? DocOf(ISymbol symbol)
+    {
+        var xml = symbol.GetDocumentationCommentXml();
+        if (string.IsNullOrEmpty(xml))
+        {
+            var lines = new StringBuilder();
+            foreach (var reference in symbol.DeclaringSyntaxReferences)
+            {
+                var declared = reference.GetSyntax();
+                if (declared is VariableDeclaratorSyntax { Parent.Parent: { } field }) declared = field;
+                foreach (var trivia in declared.GetLeadingTrivia())
+                {
+                    if (!trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+                        && !(trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) && trivia.ToString().StartsWith("///"))) continue;
+                    foreach (var line in trivia.ToFullString().Split('\n'))
+                    {
+                        var text = line.Trim();
+                        lines.Append(text.StartsWith("///") ? text.Substring(3) : text).Append(' ');
+                    }
+                }
+            }
+            if (lines.Length == 0) return null;
+            xml = "<doc>" + lines + "</doc>";
+        }
+        try
+        {
+            var summary = XDocument.Parse(xml).Descendants("summary").FirstOrDefault();
+            if (summary == null) return null;
+            var text = new StringBuilder();
+            TextOf(summary, text);
+            return string.Join(" ", text.ToString().Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+    }
+
+    private static void TextOf(XElement element, StringBuilder text)
+    {
+        foreach (var node in element.Nodes())
+        {
+            if (node is XText plain) text.Append(plain.Value);
+            else if (node is XElement { Name.LocalName: "code" }) continue;
+            else if (node is XElement inner && !inner.Nodes().Any()
+                     && ((string?)inner.Attribute("cref") ?? (string?)inner.Attribute("langword") ?? (string?)inner.Attribute("name")) is { } named)
+            {
+                // "T:Fluxion.Core.Time.Timer", "Get{T}", "Unsafe.IsNullRef{T}(ref readonly T)": its last name.
+                var cut = named.IndexOfAny(['(', '{', '`']);
+                if (cut >= 0) named = named.Substring(0, cut);
+                text.Append(named.Substring(Math.Max(named.LastIndexOf('.'), named.IndexOf(':')) + 1));
+            }
+            else if (node is XElement nested) TextOf(nested, text);
+        }
+    }
+}

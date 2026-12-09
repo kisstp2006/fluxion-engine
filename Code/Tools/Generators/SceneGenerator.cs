@@ -34,7 +34,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
         "FXCORE003", "A component no scene can hold", "{0} is left out of scenes: {1}",
         "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    private sealed record Described(string TypeName, string Name, string? Read, string? Write, string Extra, string? Problem, Location? Where);
+    private sealed record Described(string TypeName, string Name, string? Read, string? Write, string Extra, string Fields, string? Problem, Location? Where);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -72,8 +72,25 @@ public sealed class SceneGenerator : IIncrementalGenerator
         var writing = new Writing(StableNumber(typeName));
         WriteFields(writing, type, "value", "defaults", snakeCase, compare: true, depth: 0);
         return writing.Problem != null
-            ? new Described(typeName, name, null, null, "", writing.Problem, where)
-            : new Described(typeName, name, writing.Read.ToString(), writing.Write.ToString(), writing.Extra.ToString(), null, where);
+            ? new Described(typeName, name, null, null, "", "", writing.Problem, where)
+            : new Described(typeName, name, writing.Read.ToString(), writing.Write.ToString(), writing.Extra.ToString(), ListFields(type, snakeCase), null, where);
+    }
+
+    /// <summary>The component's fields for an inspector, each as a scene keys it (a struct saved as several keys by all
+    /// of them), with its doc and hints.</summary>
+    private static string ListFields(INamedTypeSymbol type, bool snakeCase)
+    {
+        var fields = new StringBuilder();
+        foreach (var field in Fields(type))
+        {
+            var name = NameOf(field);
+            var savedAs = SavedAs(field);
+            var key = savedAs is { Count: > 0 } ? string.Join(", ", savedAs) : snakeCase ? SnakeCase(name) : name;
+            var hints = ApiGenerator.HintsOf(field.AssociatedSymbol ?? field) ?? "global::Fluxion.Core.Scripting.FieldHints.None";
+            fields.Append(", new ").Append(Scenes).Append("SceneField(").Append(Literal(key)).Append(", ").Append(Literal(name)).Append(", typeof(")
+                  .Append(TypeOf(field.Type)).Append("), ").Append(hints).Append(')');
+        }
+        return fields.ToString();
     }
 
     /// <summary>A number of the type's name, the same in every build: what its methods are told apart by.</summary>
@@ -335,7 +352,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
                 continue;
             }
             source.Append("        ").Append(Scenes).Append("SceneComponents.Add<").Append(component.TypeName).Append(">(").Append(Literal(component.Name))
-                  .Append(", new ").Append(component.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number).AppendLine(");");
+                  .Append(", new ").Append(component.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number).Append(component.Fields).AppendLine(");");
             number++;
         }
         source.AppendLine("    }");
