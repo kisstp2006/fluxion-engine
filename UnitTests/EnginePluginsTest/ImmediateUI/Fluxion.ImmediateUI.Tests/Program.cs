@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The tool interface with no window: drawn over the frame on the CPU, its
 // windows opened, a command run from its console, the developer console with
-// the log in it, and a frame with every window shut taking no memory.
+// the log in it, a frame with every window shut taking no memory, and a
+// script's windows drawn through the scripting API's Gui.
 using Fluxion.Core.Application;
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
 using Fluxion.Plugins.ImmediateUI;
 
 const int Width = 960;
@@ -41,6 +43,24 @@ try
     var closedBytes = GC.GetAllocatedBytesForCurrentThread() - closed;
     Check(closedBytes == 0, $"a frame with every tool window shut takes no memory, and this took {closedBytes} bytes");
 
+    // A script's window, as a graph draws it: in the frame open while the world updates, left open for the tool
+    // interface to end.
+    var slider = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.ImmediateUI").Functions.Single(function => function.Name == "Gui.Slider");
+    Check(slider.Parameters.Select(parameter => parameter.Default).SequenceEqual([null, null, 0f, 1f]), "the scripts' Gui is in the scripting API, with its defaults");
+    var scripted = new Scripted();
+    application.SetState(scripted);
+    application.RunFrame();
+    Check(scripted.Shown == 0, "nothing is drawn before the frame a script asked for");
+    for (var warm = 0; warm < 30; warm++) application.RunFrame();
+    Check(scripted.Shown == 30 && scripted.Value == 0.5f, $"then each frame: {scripted.Shown} of 30");
+    var drawing = GC.GetAllocatedBytesForCurrentThread();
+    application.RunFrame();
+    var drawingBytes = GC.GetAllocatedBytesForCurrentThread() - drawing;
+    Check(drawingBytes == 0, $"a frame a script draws in takes no memory, and this took {drawingBytes} bytes");
+    application.SetState(new Empty());
+    for (var settle = 0; settle < 3; settle++) application.RunFrame();
+    Check(!tools.Showing, "and no frame is made once it stops");
+
     tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
     CommandWindow.Run(application.Console, "test_said 7");
     Check(said.Value == 7, "a command run from the console");
@@ -69,3 +89,22 @@ Console.WriteLine($"Fluxion.ImmediateUI: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>Draws a window through the scripts' Gui after each world update, leaving it open.</summary>
+internal sealed class Scripted : GameState
+{
+    public int Shown;
+    public float Value = 0.5f;
+    private bool _ticked;
+
+    protected override void AfterWorldUpdate()
+    {
+        if (Fluxion.Plugins.ImmediateUI.Scripting.Gui.Begin("Scripted")) Shown++;
+        Fluxion.Plugins.ImmediateUI.Scripting.Gui.Text("drawn by a script");
+        Fluxion.Plugins.ImmediateUI.Scripting.Gui.Button("Press");
+        Fluxion.Plugins.ImmediateUI.Scripting.Gui.SameLine();
+        _ticked = Fluxion.Plugins.ImmediateUI.Scripting.Gui.Checkbox("Tick", _ticked);
+        Fluxion.Plugins.ImmediateUI.Scripting.Gui.Separator();
+        Value = Fluxion.Plugins.ImmediateUI.Scripting.Gui.Slider("Value", Value);
+    }
+}
