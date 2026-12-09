@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Scripts in scenes: each type's generated table, typed, made and its fields
+// read and written with no reflection; a script saved with its entity by its
+// type's name and the fields a new one would not hold, read back before its
+// OnStart; one of an unknown type kept, a wrong value said where, and an
+// instance root's scripts given over rather than doubled.
+using System.Numerics;
+using System.Text;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.Tests.Scripted;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Core.Tests.Scripted
+{
+    public enum Mood { Calm, Angry, VeryAngry }
+
+    public struct Stats
+    {
+        public int Strength;
+        public float Reach = 1;
+        public string? Title;
+
+        public Stats() { }
+    }
+
+    public sealed class Guard : Script
+    {
+        public int Health = 10;
+        public float Speed = 1.5f;
+        public string? Motto = "halt";
+        public Mood Mood;
+        public Vector2 Post;
+        public List<Vector2> Path = [];
+        public int[]? Codes;
+        public Entity Target;
+        public EntityId Partner;
+        public AssetId Look;
+        public Stats Stats = new();
+        public int Level { get; set; } = 1;
+        [SavedAs("courage")] public float Bravery = 0.5f;
+        [NonSerialized] public int Hidden = 3;
+
+        /// <summary>No setter, so not held: what OnStart saw.</summary>
+        public int SeenHealth { get; private set; } = -1;
+
+        public int Twice => Health * 2;
+
+        protected override void OnStart() => SeenHealth = Health;
+    }
+
+    public sealed class Gate : Script
+    {
+        public bool Open;
+    }
+
+    /// <summary>Made with an argument: put on by code, and no scene holds it.</summary>
+    public sealed class Made(int number) : Script
+    {
+        public int Number = number;
+    }
+}
+
+internal static partial class Program
+{
+    private const string GuardType = "Fluxion.Core.Tests.Scripted.Guard";
+    private const string GateType = "Fluxion.Core.Tests.Scripted.Gate";
+
+    private sealed class Warnings : LogWriter
+    {
+        public readonly List<string> Said = [];
+
+        public override void Write(in LogEntry entry)
+        {
+            if (entry.Level == LogLevel.Warning) Said.Add(entry.Text);
+        }
+    }
+
+    private static void ScriptTypesTyped()
+    {
+        var type = ScriptTypes.Of<Guard>();
+        Check(type.Name == GuardType && type.CanCreate && ScriptTypes.Find(GuardType) == type && ScriptTypes.All.Contains(type),
+              "a script type's table, named by its full name");
+        Check(type.Hooks == ScriptHooks.Start, "with its hooks");
+        Check(type.Fields.Select(field => field.Name).SequenceEqual(
+                  ["Health", "Speed", "Motto", "Mood", "Post", "Path", "Codes", "Target", "Partner", "Look", "Stats", "Level", "courage"]),
+              "its fields, in the order it declares them: " + string.Join(", ", type.Fields));
+        var guard = type.Create();
+        Check(guard.Health == 10 && guard.Motto == "halt", "made at its defaults");
+        type.Field<int>("Health")!.Set(guard, 20);
+        Check(guard.Health == 20 && type.Field<int>("Health")!.Get(guard) == 20, "a field read and written typed");
+        Check(type.Field<float>("Health") is null && type.Field("courage")!.Member == "Bravery" && type.Field("Hidden") is null,
+              "asked for by its type, and by its saved name or its own");
+        type.Field("Motto")!.SetValue(guard, "go");
+        Check((string?)type.Field("Motto")!.GetValue(guard) == "go" && type.Field("Path")!.ValueType == typeof(List<Vector2>), "or boxed, for an inspector");
+        Check(!ScriptTypes.Of<Made>().CanCreate && Throws<InvalidOperationException>(() => ScriptTypes.Of<Made>().Create()),
+              "a script made with arguments is not made by its type");
+
+        using var world = TestWorld();
+        var door = world.Spawn().AddScript<Gate>();
+        Check(door.ScriptType == ScriptTypes.Of<Gate>() && door.Entity.Scripts.Count == 1, "AddScript<T>() makes one");
+        Check(world.Spawn().AddScript(ScriptTypes.Find(GateType)!) is Gate, "and a tool puts one on by its type");
+    }
+
+    private static void ScriptsSavedAndLoaded()
+    {
+        var hero = AssetId.Parse(HeroUid);
+        byte[] saved;
+        using (var world = TestWorld())
+        {
+            var post = world.Spawn();
+            post.Name = "post";
+            var guarding = world.Spawn();
+            guarding.Name = "guard";
+            guarding.AddScript(new Guard
+            {
+                Health = 42, Motto = null, Mood = Mood.VeryAngry, Post = new(3, 4), Path = [new(0, 0), new(16, 0)], Codes = [7, 9],
+                Target = post, Partner = post.Id, Look = hero, Stats = new() { Strength = 5, Title = "sir" }, Level = 3, Bravery = 0.75f,
+            });
+            guarding.AddScript<Gate>().Enabled = false;
+            guarding.AddScript(new Made(5));
+            world.Spawn().AddScript(new Gate { Open = true }).Pause = PauseBehavior.Always;
+            saved = Scene.Save(world);
+        }
+        var text = Encoding.UTF8.GetString(saved);
+        Check(text.Contains($"\"type\": \"{GuardType}\"") && text.Contains("\"Health\": 42") && text.Contains("\"Motto\": null"),
+              "a script is written by its type's name with its fields: " + text);
+        Check(!text.Contains("Speed") && !text.Contains("Hidden") && !text.Contains("SeenHealth") && !text.Contains("Twice") && !text.Contains("Made"),
+              "but not a field at a new one's value, one left out, one with no setter, nor a script made with arguments");
+        Check(text.Contains("\"Mood\": \"very_angry\"") && text.Contains("\"courage\": 0.75") && text.Contains("\"Post\": [")
+              && text.Contains("\"Strength\": 5") && text.Contains(HeroUid), "an enum by name, a renamed field, a vector, a struct, an asset");
+        Check(text.Contains("\"enabled\": false") && text.Contains("\"pause\": \"always\""), "a switched-off script, and one that runs paused");
+
+        using (var world = TestWorld())
+        {
+            Scene.Load(world, saved);
+            var guarding = world.Find("guard");
+            var post = world.Find("post");
+            var guard = guarding.GetScript<Guard>()!;
+            Check(guard.Health == 42 && guard.Speed == 1.5f && guard.Motto == null && guard.Mood == Mood.VeryAngry && guard.Post == new Vector2(3, 4)
+                  && guard.Path.SequenceEqual([new Vector2(0, 0), new Vector2(16, 0)]) && guard.Codes!.SequenceEqual([7, 9]) && guard.Look == hero
+                  && guard.Stats is { Strength: 5, Reach: 1, Title: "sir" } && guard.Level == 3 && guard.Bravery == 0.75f && guard.Hidden == 3,
+                  "read back, each field what it was");
+            Check(guard.Target == post && guard.Partner == post.Id, "an entity, by its UUID, the one the scene made");
+            Check(guard.SeenHealth == -1, "made with its fields given, it waits for the next frame to start");
+            world.Step();
+            Check(guard.SeenHealth == 42, "and its OnStart sees what the scene gave it");
+            Check(guarding.Scripts.Count == 2 && guarding.Scripts[1] is Gate { Enabled: false }, "the entity's scripts, in order");
+            Check(Encoding.UTF8.GetString(Scene.Save(world)) == text, "and writing it again changes nothing");
+        }
+    }
+
+    private static void ScriptScenesKeptAndRefused()
+    {
+        var log = new Warnings();
+        Log.AddWriter(log);
+        try
+        {
+            using var world = TestWorld();
+            var kept = $$"""
+                { "fluxion_scene": 3, "entities": [
+                  { "uuid": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f", "name": "keeper", "scripts": [
+                    { "type": "Game.FromANewerBuild", "Power": 9 },
+                    { "type": "{{GateType}}", "Open": true, "Gone": 1 } ] }
+                ] }
+                """;
+            Scene.Load(world, Encoding.UTF8.GetBytes(kept), source: "kept.json");
+            Check(world.Find("keeper").GetScript<Gate>() is { Open: true }, "a known script is read beside an unknown one");
+            Check(log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/1/Gone") && said.Contains("has no field")),
+                  "a field the type no longer has is said, where: " + string.Join(" | ", log.Said));
+            var written = Encoding.UTF8.GetString(Scene.Save(world));
+            Check(written.Contains("Game.FromANewerBuild") && written.Contains("\"Power\": 9"), "and one of a type no assembly here has is kept and written back");
+
+            var count = world.Entities.Count;
+            var scripts = world.Module<Scripts>().Count;
+            var wrong = $$"""{ "fluxion_scene": 3, "entities": [ { "name": "w" }, { "scripts": [ { "type": "{{GuardType}}", "Health": "lots" } ] } ] }""";
+            var failure = Catch<SceneException>(() => Scene.Load(world, Encoding.UTF8.GetBytes(wrong), source: "wrong.json"));
+            Check(failure?.Message.Contains("wrong.json: /entities/1/scripts/0/Health: expected a 32-bit whole number") == true,
+                  "a wrong value is said, where: " + failure?.Message);
+            Check(world.Entities.Count == count && world.Module<Scripts>().Count == scripts, "and the world is as it was");
+            Check(Throws<SceneException>(() => Scene.Load(world, """{ "fluxion_scene": 3, "entities": [ { "scripts": [ { "Health": 1 } ] } ] }"""u8)),
+                  "a script that says no type");
+        }
+        finally
+        {
+            Log.RemoveWriter(log);
+        }
+    }
+
+    private static void ScriptsOnInstances()
+    {
+        var project = NewFolder("scripted-scenes");
+        Directory.CreateDirectory(Path.Combine(project, "parts"));
+        File.WriteAllText(Path.Combine(project, "parts", "guard.json"), $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "12121212-1212-4121-8121-121212121212", "name": "guard",
+                "scripts": [ { "type": "{{GuardType}}", "Health": 30 }, { "type": "{{GateType}}" } ] }
+            ] }
+            """);
+        var level = $$"""
+            { "fluxion_scene": 3, "entities": [
+              { "uuid": "34343434-3434-4343-8343-343434343434", "name": "first", "instance": "res://parts/guard.json",
+                "scripts": [ { "type": "{{GuardType}}", "Speed": 4 } ] }
+            ] }
+            """;
+        using var files = new GameFiles(project, TestUserFolder);
+        using var world = TestWorld();
+        Scene.Load(world, Encoding.UTF8.GetBytes(level), new SceneLoadOptions { Files = files }, "level.json");
+        var first = world.Find("first");
+        var guard = first.GetScript<Guard>();
+        Check(first.Scripts.Count == 2 && guard is { Health: 30, Speed: 4 }, "an instance's root is given what the scene says over its own scripts, not a second");
+    }
+
+    private static TException? Catch<TException>(Action action) where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException caught)
+        {
+            return caught;
+        }
+        return null;
+    }
+}

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Text.Json;
 using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Id;
+using GameEntity = Fluxion.Core.World.Entity;
 
 namespace Fluxion.Core.Scenes;
 
@@ -31,7 +35,11 @@ public sealed class SceneReader
     private readonly HashSet<string> _within;
     private readonly Dictionary<string, AssetId> _assetsByPath = new(StringComparer.Ordinal);
     private readonly Dictionary<Uuid, EntityId> _byFileUuid = [];
+    /// <summary>The script types this scene named, last first: a scene names few, many times each.</summary>
+    private readonly List<ScriptType> _scriptTypes = [];
+    private Scripts? _scripts;
     private int _entityIndex = -1;
+    private int _item = -1;
     private string _component = "";
 
     private SceneReader(GameWorld world, SceneLoadOptions options, string source, List<EntityId> spawned, HashSet<string> within)
@@ -206,6 +214,9 @@ public sealed class SceneReader
                     if (member.Value.ValueKind != JsonValueKind.Array) throw Wrong(Scene.GroupsKey, "the groups an entity is in, which is a list of names");
                     foreach (var group in member.Value.EnumerateArray()) tree.AddToGroup(entity, Text(group, Scene.GroupsKey));
                     continue;
+                case Scene.ScriptsKey:
+                    ReadScripts(entity, member.Value, instance);
+                    continue;
                 case Scene.RemovedKey when instance:
                     if (member.Value.ValueKind != JsonValueKind.Array) throw Wrong(Scene.RemovedKey, "the components its scene gives it that it has not, which is a list of names");
                     foreach (var removed in member.Value.EnumerateArray())
@@ -229,6 +240,86 @@ public sealed class SceneReader
         if (!on) tree.SetEnabled(entity, false);
     }
 
+    /// <summary>The entity's scripts, each made, given its fields and put on it; on an instance's root, given over
+    /// the ones of their type its own scene put there, in order.</summary>
+    private void ReadScripts(EntityId entity, JsonElement list, bool instance)
+    {
+        _component = Scene.ScriptsKey;
+        if (list.ValueKind != JsonValueKind.Array) throw Wrong("", "the scripts on an entity, which are a list");
+        var scripts = _scripts ??= World.ModuleOrAdd<Scripts>();
+        var on = new GameEntity(World, entity);
+        _item = 0;
+        foreach (var item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("type"u8, out var named) || named.ValueKind != JsonValueKind.String)
+                throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
+            var type = ScriptTypeNamed(named);
+            if (type is not { CanCreate: true })
+            {
+                World.ModuleOrAdd<SceneKept>().KeepScript(entity, item.GetRawText());
+                _item++;
+                continue;
+            }
+            var script = instance ? Given(scripts.ListOn(entity), type, list, _item) : null;
+            var made = script is null;
+            script ??= type.Create();
+            var found = 1;
+            if (item.TryGetProperty("enabled"u8, out var enabled))
+            {
+                script.Enabled = Boolean(enabled, Scene.EnabledKey);
+                found++;
+            }
+            if (item.TryGetProperty("pause"u8, out var pause))
+            {
+                script.Pause = (PauseBehavior)Member(pause, Scene.PauseKey, SceneWriter.PauseNames);
+                found++;
+            }
+            found += type.Read(this, item, script);
+            if (found < item.GetPropertyCount()) SayUnknown(item, type);
+            if (made) on.AddScript(script);
+            _item++;
+        }
+        _item = -1;
+        _component = "";
+    }
+
+    private ScriptType? ScriptTypeNamed(JsonElement named)
+    {
+        foreach (var known in _scriptTypes)
+            if (named.ValueEquals(known.Name)) return known;
+        var type = ScriptTypes.Find(named.GetString()!);
+        if (type is not null) _scriptTypes.Insert(0, type);
+        return type;
+    }
+
+    /// <summary>The script of <paramref name="type"/> an instance's own scene put on its root that the item at
+    /// <paramref name="index"/> of <paramref name="list"/> is: the n-th of that type for its n-th.</summary>
+    private Script? Given(List<Script>? onEntity, ScriptType type, JsonElement list, int index)
+    {
+        if (onEntity is null) return null;
+        var before = 0;
+        var at = 0;
+        foreach (var item in list.EnumerateArray())
+        {
+            if (at++ == index) break;
+            if (item.TryGetProperty("type"u8, out var named) && named.ValueKind == JsonValueKind.String && named.ValueEquals(type.Name)) before++;
+        }
+        foreach (var script in onEntity)
+            if (!script.Stopped && script.ScriptType == type && before-- == 0) return script;
+        return null;
+    }
+
+    /// <summary>Says the fields a scene gives a script that its type no longer has, which are passed over.</summary>
+    private void SayUnknown(JsonElement item, ScriptType type)
+    {
+        foreach (var property in item.EnumerateObject())
+        {
+            var name = property.Name;
+            if (name is Scene.ScriptTypeKey or Scene.EnabledKey or Scene.PauseKey || type.Field(name) is not null) continue;
+            Log.Warning($"{Where(name)}: {type.Name} has no field \"{name}\", and the value given it is passed over");
+        }
+    }
+
     private Uuid UuidOf(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.String && Uuid.TryParse(value.GetString(), out var uuid) ? uuid : throw Wrong(key, "a UUID");
 
@@ -238,12 +329,16 @@ public sealed class SceneReader
     [DoesNotReturn]
     public void Fail(string key, string expected) => throw Wrong(key, expected);
 
-    private SceneException Wrong(string key, string expected)
+    private SceneException Wrong(string key, string expected) => new($"{Where(key)}: expected {expected}");
+
+    /// <summary>The file, and the place in it being read: <c>level.json: /entities/3/scripts/0/Health</c>.</summary>
+    private string Where(string key)
     {
         var where = _entityIndex < 0 ? "" : $"/{EntitiesKey}/{_entityIndex}";
         if (_component.Length > 0) where += "/" + _component;
+        if (_item >= 0) where += "/" + _item;
         if (key.Length > 0 && key != _component) where += "/" + key;
-        return new SceneException($"{_source}: {(where.Length == 0 ? "/" : where)}: expected {expected}");
+        return $"{_source}: {(where.Length == 0 ? "/" : where)}";
     }
 
     public bool Boolean(JsonElement value, string key) => value.ValueKind switch
@@ -286,6 +381,50 @@ public sealed class SceneReader
     public ulong UInt64(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out var number) ? number : throw Wrong(key, "an unsigned 64-bit whole number");
 
+    /// <summary>A text, or null for <c>null</c>.</summary>
+    public string? TextOrNull(JsonElement value, string key) => value.ValueKind == JsonValueKind.Null ? null : Text(value, key);
+
+    /// <summary>How many items a list has.</summary>
+    public int ItemCount(JsonElement value, string key) =>
+        value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : throw Wrong(key, "a list");
+
+    /// <summary>A vector, the list of its numbers: <c>[x, y]</c>.</summary>
+    public Vector2 Vector2(JsonElement value, string key)
+    {
+        Span<float> numbers = stackalloc float[2];
+        Numbers(value, key, numbers);
+        return new(numbers[0], numbers[1]);
+    }
+
+    public Vector3 Vector3(JsonElement value, string key)
+    {
+        Span<float> numbers = stackalloc float[3];
+        Numbers(value, key, numbers);
+        return new(numbers[0], numbers[1], numbers[2]);
+    }
+
+    public Vector4 Vector4(JsonElement value, string key)
+    {
+        Span<float> numbers = stackalloc float[4];
+        Numbers(value, key, numbers);
+        return new(numbers[0], numbers[1], numbers[2], numbers[3]);
+    }
+
+    /// <summary>A rotation, the list of its four numbers: <c>[x, y, z, w]</c>.</summary>
+    public Quaternion Quaternion(JsonElement value, string key)
+    {
+        Span<float> numbers = stackalloc float[4];
+        Numbers(value, key, numbers);
+        return new(numbers[0], numbers[1], numbers[2], numbers[3]);
+    }
+
+    private void Numbers(JsonElement value, string key, Span<float> numbers)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != numbers.Length) throw Wrong(key, $"a list of {numbers.Length} numbers");
+        var index = 0;
+        foreach (var number in value.EnumerateArray()) numbers[index++] = Single(number, key);
+    }
+
     /// <summary>A name kept in bytes, as many as fit, the rest zero.</summary>
     public void Text(JsonElement value, string key, Span<byte> bytes)
     {
@@ -312,6 +451,13 @@ public sealed class SceneReader
             if (string.Equals(names[at], text, StringComparison.Ordinal) || string.Equals(names[at].Replace("_", ""), text, StringComparison.OrdinalIgnoreCase))
                 return at;
         throw Wrong(key, "one of " + string.Join(", ", names.ToArray()));
+    }
+
+    /// <summary>The entity a UUID names, of this world, as a script holds one; none for <c>null</c>.</summary>
+    public GameEntity WorldEntity(JsonElement value, string key)
+    {
+        var entity = Entity(value, key);
+        return entity.IsNone ? default : new GameEntity(World, entity);
     }
 
     /// <summary>The entity a UUID names: in this scene first, then in the world; none for <c>null</c>.</summary>

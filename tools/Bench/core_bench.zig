@@ -4,7 +4,9 @@
 //! tree, done by this engine: a tree of entities built, named and walked,
 //! paths and names looked up, a component read by entity, entities hung
 //! elsewhere, branches despawned, a headless frame, and a Flux script's
-//! update and await of the next frame. Each case is the best of several runs.
+//! update and await of the next frame, and a scene of scripted entities read
+//! with the frame that starts them, and written. Each case is the best of
+//! several runs.
 //!
 //! zig build bench-core -Doptimize=ReleaseFast
 
@@ -38,6 +40,22 @@ const mover_script =
     \\    }
     \\}
 ;
+/// What the C# bench's `Guard` script holds: five fields a scene gives, one
+/// seen as it starts.
+const guard_script =
+    \\var started = 0;
+    \\struct Guard {
+    \\    @export var hp: int = 10;
+    \\    @export var speed: float = 1.5;
+    \\    @export var motto: string = "halt";
+    \\    @export var path: [vec2];
+    \\    @export @entity var target: any = null;
+    \\
+    \\    fn ready(self) {
+    \\        if (self.hp == 42) { started += 1; }
+    \\    }
+    \\}
+;
 /// What the C# bench's `Waiter` script does: a loop that moves a field and awaits the next frame.
 const waiter_script =
     \\struct Waiter {
@@ -63,6 +81,22 @@ const Tree = struct {
 
 fn since(io: std.Io, began: std.Io.Timestamp) f64 {
     return @floatFromInt(began.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
+}
+
+/// The C# bench's scene, as this engine writes a script: its file, and its
+/// fields as `exports`.
+fn sceneOfGuards(gpa: std.mem.Allocator, count: usize) ![]u8 {
+    var text: std.Io.Writer.Allocating = .init(gpa);
+    errdefer text.deinit();
+    const w = &text.writer;
+    try w.writeAll("{ \"fluxion_scene\": 3, \"entities\": [\n");
+    for (0..count) |index| {
+        try w.print("  {{ \"uuid\": \"00000000-0000-4000-8000-{d:0>12}\", \"Script\": {{ \"source\": \"res://guard.flux\" }}, " ++
+            "\"exports\": {{ \"hp\": 42, \"speed\": 2.5, \"motto\": \"go\", \"path\": [[0, 0], [16, 0]], " ++
+            "\"target\": \"00000000-0000-4000-8000-000000000000\" }} }}{s}\n", .{ index, if (index + 1 < count) "," else "" });
+    }
+    try w.writeAll("] }\n");
+    return text.toOwnedSlice();
 }
 
 fn headlessApp(gpa: std.mem.Allocator, io: std.Io) !*App {
@@ -220,4 +254,32 @@ pub fn main(init: std.process.Init) !void {
         best_waiting = @min(best_waiting, since(io, began) / script_frames);
     }
     try out.print("an await of the next frame, of {d}:   {d:8.2} ns\n", .{ script_count, (best_waiting - best_frame) / script_count });
+
+    const scene_text = try sceneOfGuards(gpa, script_count);
+    defer gpa.free(scene_text);
+    var best_scene_read: f64 = std.math.floatMax(f64);
+    var best_scene_write: f64 = std.math.floatMax(f64);
+    var written: usize = 0;
+    for (0..runs + 1) |run| {
+        const guarded = try headlessApp(gpa, io);
+        defer guarded.destroy();
+        try guarded.useScripts(.{});
+        _ = try guarded.addScript("res://guard.flux", guard_script);
+        const began = std.Io.Timestamp.now(io, .awake);
+        _ = try fx.scene.read(guarded, scene_text, .{});
+        _ = try guarded.step();
+        const read = since(io, began) / script_count;
+        const writing = std.Io.Timestamp.now(io, .awake);
+        const bytes = try fx.scene.write(guarded, gpa, .{});
+        const write = since(io, writing) / script_count;
+        written = bytes.len;
+        gpa.free(bytes);
+        if (guarded.scripts.?.failures != 0 or guarded.scripts.?.instances.count() != script_count) return error.ScriptsFailed;
+        // The first run warms up.
+        if (run == 0) continue;
+        best_scene_read = @min(best_scene_read, read);
+        best_scene_write = @min(best_scene_write, write);
+    }
+    try out.print("a scripted entity read and started, of {d}: {d:8.0} ns\n", .{ script_count, best_scene_read });
+    try out.print("a scripted entity written, of {d}:   {d:8.0} ns  ({d} bytes)\n", .{ script_count, best_scene_write, written / script_count });
 }

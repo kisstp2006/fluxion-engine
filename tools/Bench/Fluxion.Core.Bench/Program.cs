@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // What the core costs a frame: systems called, scripts' hooks, messages heard, fixed steps,
 // the input with its actions, and the application's frame on the headless platform;
-// then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine.
+// then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine, and a scene
+// of scripted entities read with the frame that starts them, and written.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
+using System.Numerics;
+using System.Text;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 
 const int SystemCount = 50, MessagesPerFrame = 1000, WarmUpFrames = 1000, MeasuredFrames = 20000, Runs = 5;
@@ -47,6 +51,37 @@ using (var waiting = new GameWorld(new FrameTime(FrameSeconds)))
     for (var index = 0; index < ScriptCount; index++) waiters[index] = waiting.Spawn().AddScript(new Waiter());
     var frame = BestNanosecondsPerFrame(waiting, ScriptWarmUpFrames, ScriptFrames);
     Console.WriteLine($"an await of the next frame, of {ScriptCount}:   {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({waiters[^1].X:F0} frames)");
+}
+
+// And what it measures of a scene of Flux scripts with their exports: each entity's script made, given five fields
+// and started by the first frame; and the world written back.
+{
+    var scene = new StringBuilder("{ \"fluxion_scene\": 3, \"entities\": [\n");
+    for (var index = 0; index < ScriptCount; index++)
+        scene.Append($"  {{ \"uuid\": \"00000000-0000-4000-8000-{index:D12}\", \"scripts\": [ {{ \"type\": \"Guard\", \"Health\": 42, \"Speed\": 2.5, ")
+             .Append("\"Motto\": \"go\", \"Path\": [[0, 0], [16, 0]], \"Target\": \"00000000-0000-4000-8000-000000000000\" } ] }")
+             .Append(index + 1 < ScriptCount ? ",\n" : "\n");
+    var bytes = Encoding.UTF8.GetBytes(scene.Append("] }\n").ToString());
+    double bestRead = double.MaxValue, bestWrite = double.MaxValue;
+    var written = 0;
+    for (var run = 0; run <= Runs; run++)
+    {
+        using var world = new GameWorld(new FrameTime(FrameSeconds));
+        var started = Stopwatch.GetTimestamp();
+        Scene.Load(world, bytes);
+        world.Step();
+        var read = Stopwatch.GetElapsedTime(started).TotalNanoseconds / ScriptCount;
+        started = Stopwatch.GetTimestamp();
+        written = Scene.Save(world).Length;
+        var write = Stopwatch.GetElapsedTime(started).TotalNanoseconds / ScriptCount;
+        if (world.Module<Scripts>().Count != ScriptCount || Guard.Started != ScriptCount * (run + 1)) throw new InvalidOperationException("the scene's scripts did not all start");
+        // The first run warms up.
+        if (run == 0) continue;
+        bestRead = Math.Min(bestRead, read);
+        bestWrite = Math.Min(bestWrite, write);
+    }
+    Console.WriteLine($"a scripted entity read and started, of {ScriptCount}: {bestRead,8:F0} ns");
+    Console.WriteLine($"a scripted entity written, of {ScriptCount}:   {bestWrite,8:F0} ns  ({written / ScriptCount} bytes)");
 }
 
 using (var systems = new GameWorld(new FrameTime(FrameSeconds)))
@@ -131,6 +166,23 @@ internal sealed class Waiter : Script
             X += 1;
             await NextFrame();
         }
+    }
+}
+
+/// <summary>What the Zig bench's Flux `Guard` holds: five fields a scene gives, one seen as it starts.</summary>
+internal sealed class Guard : Script
+{
+    public static int Started;
+
+    public int Health = 10;
+    public float Speed = 1.5f;
+    public string? Motto = "halt";
+    public List<Vector2> Path = [];
+    public Entity Target;
+
+    protected override void OnStart()
+    {
+        if (Health == 42) Started++;
     }
 }
 

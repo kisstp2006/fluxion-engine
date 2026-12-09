@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Buffers;
+using System.Numerics;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using GameEntity = Fluxion.Core.World.Entity;
 
 namespace Fluxion.Core.Scenes;
 
@@ -13,11 +16,18 @@ namespace Fluxion.Core.Scenes;
 /// first, each family in its order; every entity written, and every one a component points at, is given a UUID.</summary>
 public sealed class SceneWriter
 {
+    /// <summary>How <see cref="PauseBehavior"/>'s members are written.</summary>
+    internal static readonly string[] PauseNames = ["pausable", "when_paused", "always"];
+    private static readonly JsonEncodedText ScriptsKey = JsonEncodedText.Encode(Scene.ScriptsKey);
+    private static readonly JsonEncodedText ScriptTypeKey = JsonEncodedText.Encode(Scene.ScriptTypeKey);
+    private static readonly JsonEncodedText EnabledKey = JsonEncodedText.Encode(Scene.EnabledKey);
+
     private readonly SceneSaveOptions _options;
     private readonly Dictionary<ushort, (SceneComponent? Component, bool Disabled)> _byId = [];
     private readonly Dictionary<EntityId, int> _archetypeOf = [];
     private readonly List<(SceneComponent Component, bool Disabled)> _written = [];
     private SceneKept? _kept;
+    private Scripts? _scripts;
 
     internal SceneWriter(GameWorld world, IBufferWriter<byte> output, SceneSaveOptions options)
     {
@@ -39,6 +49,7 @@ public sealed class SceneWriter
             _kept = kept;
             kept.Prune();
         }
+        _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
         World.Tree.PlaceTheRest();
 
         Json.WriteStartObject();
@@ -85,12 +96,49 @@ public sealed class SceneWriter
         _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
         foreach (var (component, disabled) in _written) component.Write(this, entity, disabled);
         foreach (var beside in SceneBeside.All) beside.Write(this, entity);
+        WriteScripts(entity);
         if (_kept is not null)
             foreach (var (key, json) in _kept.UnknownOf(entity))
             {
                 Json.WritePropertyName(key);
                 Json.WriteRawValue(json, skipInputValidation: true);
             }
+        Json.WriteEndObject();
+    }
+
+    /// <summary>The entity's scripts a scene can make again, in the order they were added, then the ones kept of types
+    /// no assembly here has.</summary>
+    private void WriteScripts(EntityId entity)
+    {
+        var scripts = _scripts?.ListOn(entity);
+        var unknown = _kept?.UnknownScriptsOf(entity) ?? [];
+        var any = unknown.Count > 0;
+        if (!any && scripts is not null)
+            foreach (var script in scripts)
+                if (Writable(script))
+                {
+                    any = true;
+                    break;
+                }
+        if (!any) return;
+        Json.WriteStartArray(ScriptsKey);
+        if (scripts is not null)
+            foreach (var script in scripts)
+                if (Writable(script)) WriteScript(script);
+        foreach (var json in unknown) Json.WriteRawValue(json, skipInputValidation: true);
+        Json.WriteEndArray();
+    }
+
+    private static bool Writable(Script script) => !script.Stopped && script.ScriptType.CanCreate;
+
+    private void WriteScript(Script script)
+    {
+        var type = script.ScriptType;
+        Json.WriteStartObject();
+        Json.WriteString(ScriptTypeKey, type.EncodedName);
+        if (!script.Enabled) Json.WriteBoolean(EnabledKey, false);
+        if (script.Pause != PauseBehavior.Pausable) Member(Scene.PauseKey, (long)script.Pause, PauseNames);
+        type.Write(this, script);
         Json.WriteEndObject();
     }
 
@@ -136,11 +184,67 @@ public sealed class SceneWriter
     /// <summary>A resource by the id of the asset it was loaded from; <c>null</c> for none, or one made in memory.</summary>
     public void Resource<T>(string key, Handle<T> handle) where T : class
     {
-        if (handle.IsNone) Json.WriteNull(key);
-        else
+        Json.WritePropertyName(key);
+        ResourceValue(handle);
+    }
+
+    // A script's values, with no key: what follows a key the generated code wrote, or an item of a list.
+
+    /// <summary>A text, or <c>null</c>.</summary>
+    public void TextValue(string? text)
+    {
+        if (text is null) Json.WriteNullValue();
+        else Json.WriteStringValue(text);
+    }
+
+    /// <summary>An entity by its UUID, given one when it has none; <c>null</c> for none.</summary>
+    public void EntityValue(EntityId entity)
+    {
+        if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNullValue();
+        else Json.WriteStringValue(World.Tree.UuidOrNew(entity).ToString());
+    }
+
+    /// <summary>An entity of this world by its UUID; <c>null</c> for none, or one of another world.</summary>
+    public void EntityValue(GameEntity entity) =>
+        EntityValue(entity.IsNone || !ReferenceEquals(entity.World, World) ? default : entity.Id);
+
+    public void AssetValue(AssetId id)
+    {
+        if (id.IsNone) Json.WriteNullValue();
+        else Json.WriteStringValue(id.ToString());
+    }
+
+    public void MemberValue(long value, ReadOnlySpan<string> names)
+    {
+        if ((ulong)value < (ulong)names.Length) Json.WriteStringValue(names[(int)value]);
+        else Json.WriteNumberValue(value);
+    }
+
+    public void ResourceValue<T>(Handle<T> handle) where T : class
+    {
+        if (handle.IsNone)
         {
-            var resources = _options.Resources ?? throw new InvalidOperationException("a scene that holds resources is written with the resource manager that loaded them");
-            Asset(key, resources.IdOf(handle));
+            Json.WriteNullValue();
+            return;
         }
+        var resources = _options.Resources ?? throw new InvalidOperationException("a scene that holds resources is written with the resource manager that loaded them");
+        AssetValue(resources.IdOf(handle));
+    }
+
+    /// <summary>A vector as the list of its numbers, <c>[x, y]</c>.</summary>
+    public void VectorValue(Vector2 vector) => Numbers([vector.X, vector.Y]);
+
+    public void VectorValue(Vector3 vector) => Numbers([vector.X, vector.Y, vector.Z]);
+
+    public void VectorValue(Vector4 vector) => Numbers([vector.X, vector.Y, vector.Z, vector.W]);
+
+    /// <summary>A rotation as the list of its four numbers, <c>[x, y, z, w]</c>.</summary>
+    public void VectorValue(Quaternion rotation) => Numbers([rotation.X, rotation.Y, rotation.Z, rotation.W]);
+
+    private void Numbers(ReadOnlySpan<float> numbers)
+    {
+        Json.WriteStartArray();
+        foreach (var number in numbers) Json.WriteNumberValue(number);
+        Json.WriteEndArray();
     }
 }

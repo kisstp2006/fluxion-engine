@@ -77,14 +77,14 @@ public sealed class SceneGenerator : IIncrementalGenerator
     }
 
     /// <summary>A number of the type's name, the same in every build: what its methods are told apart by.</summary>
-    private static int StableNumber(string text)
+    internal static int StableNumber(string text)
     {
         var hash = 2166136261u;
         foreach (var letter in text) hash = (hash ^ letter) * 16777619u;
         return (int)(hash & 0x7FFFFFFF);
     }
 
-    private static string FullName(INamedTypeSymbol type)
+    internal static string FullName(INamedTypeSymbol type)
     {
         var parts = new List<string>();
         for (ISymbol? symbol = type; symbol is INamedTypeSymbol named; symbol = named.ContainingType) parts.Insert(0, named.MetadataName);
@@ -92,21 +92,21 @@ public sealed class SceneGenerator : IIncrementalGenerator
         return space == null || space.IsGlobalNamespace ? string.Join(".", parts) : space.ToDisplayString() + "." + string.Join(".", parts);
     }
 
-    private static IEnumerable<IFieldSymbol> Fields(INamedTypeSymbol type) =>
+    internal static IEnumerable<IFieldSymbol> Fields(INamedTypeSymbol type) =>
         type.GetMembers().OfType<IFieldSymbol>().Where(field => !field.IsStatic && !field.IsConst);
 
-    private static AttributeData? AttributeOf(ISymbol symbol, string name) =>
+    internal static AttributeData? AttributeOf(ISymbol symbol, string name) =>
         symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() == name);
 
     /// <summary>A field's name in code: an auto-property's, also a record struct's, for its hidden field.</summary>
-    private static string NameOf(IFieldSymbol field)
+    internal static string NameOf(IFieldSymbol field)
     {
         if (field.AssociatedSymbol is { } property) return property.Name;
         const string Hidden = ">k__BackingField";
         return field.Name.StartsWith("<") && field.Name.EndsWith(Hidden) ? field.Name.Substring(1, field.Name.Length - 1 - Hidden.Length) : field.Name;
     }
 
-    private static IReadOnlyList<string>? SavedAs(IFieldSymbol field)
+    internal static IReadOnlyList<string>? SavedAs(IFieldSymbol field)
     {
         var attribute = AttributeOf(field, SavedAsName) ?? (field.AssociatedSymbol is { } property ? AttributeOf(property, SavedAsName) : null);
         if (attribute == null) return null;
@@ -128,7 +128,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
         return $"{accessor}(ref {(readOnlyOwner ? $"{Unsafe}.AsRef(in {owner})" : owner)})";
     }
 
-    private static string TypeOf(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+    internal static string TypeOf(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     private static void WriteFields(Writing writing, INamedTypeSymbol type, string value, string defaults, bool snakeCase, bool compare, int depth)
     {
@@ -171,7 +171,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
         }
     }
 
-    private static string? Scalar(ITypeSymbol type) => type.SpecialType switch
+    internal static string? Scalar(ITypeSymbol type) => type.SpecialType switch
     {
         SpecialType.System_Boolean => "Boolean",
         SpecialType.System_Byte => "Byte",
@@ -293,7 +293,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
     }
 
     /// <summary><c>AngularVelocity</c> as <c>angular_velocity</c>, as Fluxion.Ecs names saved fields.</summary>
-    private static string SnakeCase(string name)
+    internal static string SnakeCase(string name)
     {
         var text = new StringBuilder(name.Length + 4);
         for (var index = 0; index < name.Length; index++)
@@ -311,7 +311,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
         return text.ToString();
     }
 
-    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    internal static string Literal(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     private static void Emit(SourceProductionContext output, ImmutableArray<Described?> all)
     {
