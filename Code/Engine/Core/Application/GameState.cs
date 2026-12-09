@@ -20,12 +20,18 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     /// <summary>The state updating on this thread, if one is: where the scripting API's scene calls go.</summary>
     public static GameState? Running => _running;
 
-    static GameState IScriptCurrent<GameState>.Current =>
-        _running ?? throw new InvalidOperationException("the scripting API reaches the state only while it updates");
+    static GameState IScriptCurrent<GameState>.Current => _running ?? NotUpdating();
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static GameState NotUpdating() => throw new InvalidOperationException("the scripting API reaches the state only while it updates");
 
     internal GameWorld? WorldIfActive => _world;
-    public GameApplication Application => _application ?? throw new InvalidOperationException("the state is not active");
-    public GameWorld World => _world ?? throw new InvalidOperationException("the state is not active");
+    public GameApplication Application => _application ?? Inactive<GameApplication>();
+    public GameWorld World => _world ?? Inactive<GameWorld>();
+
+    // The throw in a method of its own, so the getters are inlined.
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static T Inactive<T>() => throw new InvalidOperationException("the state is not active");
     public Camera Camera { get; } = new();
 
     /// <summary>The actions the state's player has, over the built-in ones. Set into the input when the state
