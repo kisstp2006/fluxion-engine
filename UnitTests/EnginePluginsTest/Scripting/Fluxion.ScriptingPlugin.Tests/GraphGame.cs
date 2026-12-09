@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The graphs the tests run on entities, built as an editor would save them.
+using System.Text.Json.Nodes;
+using Fluxion.Graph.Compiler;
+
+namespace Fluxion.ScriptingPlugin.Tests;
+
+internal static class GraphGame
+{
+    /// <summary>Starts its entity's timer and counts what follows: frames and their time, the timeouts its entity
+    /// hears, and a second's wait. The second version counts two a frame and has a variable more.</summary>
+    public static string Blinker(int version)
+    {
+        var graph = new GraphFile { Name = "blinker" };
+        if (version == 2) graph.Variables.Add(new Variable { Name = "extra", Type = "int", Default = 7 });
+        graph.Variables.Add(new Variable { Name = "ticks", Type = "int", Exported = true });
+        graph.Variables.Add(new Variable { Name = "elapsed", Type = "float" });
+        graph.Variables.Add(new Variable { Name = "heard", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "waited", Type = "bool" });
+
+        // OnStart: the timer started at half a second, then a second's wait, then waited = true.
+        var start = Hook(graph, "OnStart", out var began);
+        var timer = Node(start, "call", "Timer.Start").Set("seconds", 0.5);
+        start.Link(Node(start, "self"), "value", timer, "self");
+        start.Link(began, "then", timer, "in");
+        var wait = Node(start, "flow.wait").Set("seconds", 1.0);
+        start.Link(timer, "then", wait, "in");
+        var waited = Node(start, "var.set", "waited").Set("value", true);
+        start.Link(wait, "then", waited, "in");
+
+        // OnUpdate(delta): elapsed += delta, then ticks += 1 (2 in the second version).
+        var update = Hook(graph, "OnUpdate", out var frame);
+        var elapsed = Add(update, "elapsed", frame, "delta", null);
+        update.Link(frame, "then", elapsed, "in");
+        var ticks = Add(update, "ticks", null, null, version == 2 ? 2 : 1);
+        update.Link(elapsed, "then", ticks, "in");
+
+        // On each TimerTimeout its entity hears: heard += 1.
+        var handler = new Function { Name = "OnTimeout", Kind = FunctionKind.Handler, Event = "TimerTimeout" };
+        graph.Functions.Add(handler);
+        var heard = Add(handler, "heard", null, null, 1);
+        handler.Link(handler.Add("entry"), "then", heard, "in");
+        return graph.Write();
+    }
+
+    /// <summary>Moves a variable of its own by each frame's delta: what the benches' mover script does.</summary>
+    public static string Mover()
+    {
+        var graph = new GraphFile { Name = "mover" };
+        graph.Variables.Add(new Variable { Name = "x", Type = "float" });
+        var update = Hook(graph, "OnUpdate", out var frame);
+        var moved = Add(update, "x", frame, "delta", null);
+        update.Link(frame, "then", moved, "in");
+        return graph.Write();
+    }
+
+    /// <summary>Divides by a variable that is nought, each frame: what raises at a node.</summary>
+    public static string Divider(out uint divide)
+    {
+        var graph = new GraphFile { Name = "divider" };
+        graph.Variables.Add(new Variable { Name = "zero", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "result", Type = "int" });
+        var update = Hook(graph, "OnUpdate", out var frame);
+        var division = Node(update, "math.div").Set("a", 1);
+        update.Link(Node(update, "var.get", "zero"), "value", division, "b");
+        var set = Node(update, "var.set", "result");
+        update.Link(division, "value", set, "value");
+        update.Link(frame, "then", set, "in");
+        divide = division.Id;
+        return graph.Write();
+    }
+
+    /// <summary>Each frame presses the input action whose handle it is given, then keeps whether the action is down
+    /// and the frame's number: the engine's objects a graph holds by handle, and those in use. A handle's type is
+    /// <paramref name="handle"/>, as the engine's API names it.</summary>
+    public static string Presser(string handle)
+    {
+        var graph = new GraphFile { Name = "presser" };
+        graph.Variables.Add(new Variable { Name = "action", Type = handle });
+        graph.Variables.Add(new Variable { Name = "down", Type = "bool" });
+        graph.Variables.Add(new Variable { Name = "frame", Type = "ulong" });
+        var update = Hook(graph, "OnUpdate", out var entry);
+        var press = Node(update, "call", "InputAction.Press").Set("strength", 1.0);
+        update.Link(Node(update, "var.get", "action"), "value", press, "self");
+        update.Link(entry, "then", press, "in");
+        var isDown = Node(update, "call", "InputAction.IsDown");
+        update.Link(Node(update, "var.get", "action"), "value", isDown, "self");
+        var down = Node(update, "var.set", "down");
+        update.Link(isDown, "value", down, "value");
+        update.Link(press, "then", down, "in");
+        var frame = Node(update, "var.set", "frame");
+        update.Link(Node(update, "call", "FrameTime.Frame"), "value", frame, "value");
+        update.Link(down, "then", frame, "in");
+        return graph.Write();
+    }
+
+    private static Function Hook(GraphFile graph, string name, out Node entry)
+    {
+        var function = new Function { Name = name, Kind = FunctionKind.Hook };
+        graph.Functions.Add(function);
+        entry = function.Add("entry");
+        return function;
+    }
+
+    private static Node Node(Function function, string kind, string member = "")
+    {
+        var node = function.Add(kind);
+        node.Member = member;
+        return node;
+    }
+
+    /// <summary>variable = variable + (a pin's value, or <paramref name="constant"/>): its setting node.</summary>
+    private static Node Add(Function function, string variable, Node? from, string? pin, JsonNode? constant)
+    {
+        var sum = Node(function, "math.add");
+        function.Link(Node(function, "var.get", variable), "value", sum, "a");
+        if (from is not null) function.Link(from, pin!, sum, "b");
+        else sum.Set("b", constant);
+        var set = Node(function, "var.set", variable);
+        function.Link(sum, "value", set, "value");
+        return set;
+    }
+}

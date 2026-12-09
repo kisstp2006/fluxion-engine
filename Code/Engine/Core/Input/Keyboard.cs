@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -25,8 +27,11 @@ public readonly struct TypedInput
 /// <code>
 /// if (Input.Keyboard.JustPressed(Key.Space)) Jump();
 /// </code></summary>
-public sealed class Keyboard
+[ScriptApi]
+public sealed class Keyboard : IScriptCurrent<Keyboard>
 {
+    static Keyboard IScriptCurrent<Keyboard>.Current => ApiCall.Current<GameWorld>().Input.Keyboard;
+
     /// <summary>Typed characters and key events kept a frame; more are dropped rather than grown.</summary>
     public const int TypedCapacity = 32;
 

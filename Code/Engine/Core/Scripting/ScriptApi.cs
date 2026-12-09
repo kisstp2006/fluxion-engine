@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using Fluxion.Core.Messages;
 using Fluxion.Core.World;
 
 namespace Fluxion.Core.Scripting;
@@ -26,7 +27,7 @@ namespace Fluxion.Core.Scripting;
 /// }
 /// </code>
 /// </summary>
-[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field)]
 public sealed class ScriptApiAttribute : Attribute;
 
 /// <summary>A method the engine calls in a script, if the script has it: a hook of the scripting API, under the
@@ -181,13 +182,37 @@ public sealed unsafe class ApiComponent<T>(string name, string? doc, string type
     public override bool Remove(ulong entity) => ApiCall.FromHandle<Entity>(entity).Remove<T>();
 }
 
+/// <summary>What hears a message for a script of another language: a pointer to the message, as its record lays it
+/// out.</summary>
+public unsafe delegate void ApiHeard(void* message);
+
 /// <summary>A message, which a script hears and sends: an event of the scripting core.</summary>
 /// <param name="payload">Its record's type name.</param>
-public sealed class ApiEvent(string name, string? doc, string? payload)
+public class ApiEvent(string name, string? doc, string? payload)
 {
     public string Name { get; } = name;
     public string? Doc { get; } = doc;
     public string? Payload { get; } = payload;
+
+    /// <summary>Calls <paramref name="heard"/> with each one sent to <paramref name="entity"/>, as
+    /// <see cref="Entity.Connect{TMessage}"/> does, until <see cref="Disconnect"/> is given what this returns; null
+    /// when it is no message an entity hears.</summary>
+    public virtual object? Connect(Entity entity, ApiHeard heard) => null;
+
+    public virtual void Disconnect(Entity entity, object connection) { }
+}
+
+/// <summary>The message <typeparamref name="T"/>, heard on entities.</summary>
+public sealed unsafe class ApiEvent<T>(string name, string? doc, string? payload) : ApiEvent(name, doc, payload) where T : unmanaged
+{
+    public override object Connect(Entity entity, ApiHeard heard)
+    {
+        MessageHandler<T> handler = (Entity _, in T message) => heard(Unsafe.AsPointer(ref Unsafe.AsRef(in message)));
+        entity.Connect(handler);
+        return handler;
+    }
+
+    public override void Disconnect(Entity entity, object connection) => entity.Disconnect((MessageHandler<T>)connection);
 }
 
 /// <summary>Something the engine calls in a script, if the script has it.</summary>
@@ -286,8 +311,8 @@ public static unsafe class ApiCall
     /// <summary>What <paramref name="handle"/> names.</summary>
     public static T FromHandle<T>(ulong handle) where T : IScriptHandle<T> => T.FromHandle(handle);
 
-    /// <summary>The handle <paramref name="value"/> is held by.</summary>
-    public static ulong HandleOf<T>(T value) where T : IScriptHandle<T> => value.Handle;
+    /// <summary>The handle <paramref name="value"/> is held by; 0 for none.</summary>
+    public static ulong HandleOf<T>(T? value) where T : IScriptHandle<T> => value is null ? 0 : value.Handle;
 
     /// <summary>The <typeparamref name="T"/> in use.</summary>
     public static T Current<T>() where T : class, IScriptCurrent<T> => T.Current;

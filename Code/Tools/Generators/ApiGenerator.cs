@@ -180,12 +180,13 @@ public sealed class ApiGenerator : IIncrementalGenerator
         }
 
         /// <summary>A member of <paramref name="type"/>: a function, or a method of <paramref name="owner"/>'s class
-        /// called on <paramref name="self"/>, what the handle names, or the one in use.</summary>
-        public void Member(INamedTypeSymbol type, ISymbol member, string? owner, string? self)
+        /// called on <paramref name="self"/>, what the handle names, or the one in use. A field is read as a property
+        /// is, as <paramref name="fields"/> lets it.</summary>
+        public void Member(INamedTypeSymbol type, ISymbol member, string? owner, string? self, FieldAccess fields)
         {
             var where = $"{type.Name}.{member.Name}";
-            if (member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared || member is IFieldSymbol || member.IsOverride
-                || ImplementsInterface(type, member)) return;
+            if (member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared || member.IsOverride
+                || member is IFieldSymbol described && (described.IsConst || fields == FieldAccess.None) || ImplementsInterface(type, member)) return;
             string name, target, of;
             var first = 0;
             var why = "";
@@ -195,7 +196,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
             }
             else if (self == null)
             {
-                if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol)
+                if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IFieldSymbol)
                     LeaveOut(where, $"an instance member of {type.Name}, which a script holds no handle of nor has one in use of");
                 return;
             }
@@ -246,6 +247,18 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 case IPropertySymbol { IsIndexer: true }:
                     LeaveOut(where, "an indexer");
                     break;
+                case IFieldSymbol field:
+                {
+                    var valueType = NameOf(field.Type, true, out why);
+                    if (valueType == null)
+                    {
+                        LeaveOut(where, why);
+                        return;
+                    }
+                    Function(of, name, field, [], valueType, Stored(field.Type, $"{target}.{field.Name}"), pure: true);
+                    if (!field.IsReadOnly && (field.IsStatic || fields == FieldAccess.ReadWrite)) Setter(of, name, field, valueType, $"{target}.{field.Name}", field.Type, first);
+                    break;
+                }
                 case IPropertySymbol property:
                 {
                     var valueType = NameOf(property.Type, property.GetMethod != null, out why);
@@ -257,14 +270,18 @@ public sealed class ApiGenerator : IIncrementalGenerator
                     if (property.GetMethod is { DeclaredAccessibility: Accessibility.Public })
                         Function(of, name, property, [], valueType, Stored(property.Type, $"{target}.{property.Name}"), pure: true);
                     if (property.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
-                    {
-                        var dot = name.LastIndexOf('.') + 1;
-                        Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), property, [("value", valueType)], null,
-                                 $"{target}.{property.Name} = {Argument(property.Type, first)};", pure: false);
-                    }
+                        Setter(of, name, property, valueType, $"{target}.{property.Name}", property.Type, first);
                     break;
                 }
             }
+        }
+
+        /// <summary>What sets a property or a field: <c>SetName</c>, taking its value.</summary>
+        private void Setter(string of, string name, ISymbol member, string valueType, string place, ITypeSymbol type, int first)
+        {
+            var dot = name.LastIndexOf('.') + 1;
+            Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), member, [("value", valueType)], null,
+                     $"{place} = {Argument(type, first)};", pure: false);
         }
 
         /// <summary>A method the engine calls in a script, which takes what a script is given.</summary>
@@ -362,7 +379,10 @@ public sealed class ApiGenerator : IIncrementalGenerator
             (owner, self) = (component, $"{Call}ComponentOf<{target}>(args.At<ulong>(0))");
             describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, {Literal(record!)}", "", $"class {owner}:{record}");
         }
-        foreach (var member in symbol is INamedTypeSymbol ? type.GetMembers() : [symbol]) describer.Member(type, member, owner, self);
+        // A component's fields are its record's; a handle that is a value is a copy, which a script reads only.
+        var fields = ComponentNameOf(type) != null ? FieldAccess.None
+            : type.IsValueType && Implements(type, HandleName) ? FieldAccess.Read : FieldAccess.ReadWrite;
+        foreach (var member in symbol is INamedTypeSymbol ? type.GetMembers() : [symbol]) describer.Member(type, member, owner, self, fields);
         return describer.Given(where);
     }
 
@@ -387,7 +407,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
         else
         {
             var payload = describer.FieldsOf(record) == 0 ? null : record;
-            describer.Add(EventEntry, "", type.Name, $"new({Literal(type.Name)}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
+            var heard = type.IsUnmanagedType ? $"<{TypeOf(type)}>" : "";
+            describer.Add(EventEntry, "", type.Name, $"new {Scripting}ApiEvent{heard}({Literal(type.Name)}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
                           $"event {type.Name}:{payload}");
         }
         return describer.Given(where);
@@ -622,3 +643,6 @@ public sealed class ApiGenerator : IIncrementalGenerator
         }
     }
 }
+
+/// <summary>What a type of the API lets a script do with its public fields.</summary>
+internal enum FieldAccess { None, Read, ReadWrite }

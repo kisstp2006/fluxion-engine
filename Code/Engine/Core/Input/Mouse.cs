@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -10,8 +12,11 @@ namespace Fluxion.Core.Input;
 /// <code>
 /// if (Input.Mouse.JustPressed(MouseButton.Left)) Shoot(Input.Mouse.Position);
 /// </code></summary>
-public sealed class Mouse
+[ScriptApi]
+public sealed class Mouse : IScriptCurrent<Mouse>
 {
+    static Mouse IScriptCurrent<Mouse>.Current => ApiCall.Current<GameWorld>().Input.Mouse;
+
     /// <summary>The pointer's velocity is worked out over at least this many seconds.</summary>
     public const float VelocityWindow = 0.1f;
     /// <summary>Still for this many seconds, the pointer's velocity is nought.</summary>

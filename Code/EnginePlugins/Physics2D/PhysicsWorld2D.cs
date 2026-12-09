@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Physics;
@@ -13,8 +14,10 @@ namespace Fluxion.Plugins.Physics2D;
 /// <summary>A world's 2D physics: a body for every <see cref="RigidBody2D"/>, and for every <see cref="Collider2D"/>
 /// with no body above it, kept in step with the entities before each fixed step and written back after it. What
 /// touched comes back as entities; rays stop at whatever crosses them first.</summary>
-public sealed partial class PhysicsWorld2D : WorldModule
+public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<PhysicsWorld2D>
 {
+    static PhysicsWorld2D IScriptCurrent<PhysicsWorld2D>.Current => ApiCall.Current<GameWorld>().Module<PhysicsWorld2D>();
+
     /// <summary>Earth's, where a hundred units are a metre, is 981.</summary>
     public const float DefaultGravity = 98;
     public const float DefaultLinearDampValue = 0.1f;
@@ -90,6 +93,7 @@ public sealed partial class PhysicsWorld2D : WorldModule
     public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
 
     /// <summary>Which way and how hard things fall, in units a second each second.</summary>
+    [ScriptApi]
     public Vector2 Gravity
     {
         get => Physics.Gravity;
@@ -155,6 +159,16 @@ public sealed partial class PhysicsWorld2D : WorldModule
 
     /// <summary>The collider under <paramref name="point"/>, or none.</summary>
     public EntityId OverlapPoint(Vector2 point) => EntityOf(Physics.OverlapPoint(point));
+
+    /// <summary>The entity of the collider under <paramref name="point"/>, or none.</summary>
+    [ScriptApi]
+    public Entity ColliderAt(Vector2 point) => World.EntityOf(OverlapPoint(point));
+
+    /// <summary>The entity of the first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
+    /// <paramref name="mask"/>, sensors left out; none for nothing.</summary>
+    [ScriptApi]
+    public Entity FirstCollider(Vector2 from, Vector2 to, uint mask) =>
+        World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Collider : EntityId.None);
 
     /// <summary>The entity whose collider a shape is, or was until this step removed it.</summary>
     public EntityId EntityOf(Shape shape)

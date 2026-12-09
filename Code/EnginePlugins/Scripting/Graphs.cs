@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
+using Fluxion.Graph;
+using Fluxion.Graph.Compiler;
+using Fluxion.Scripting;
+
+namespace Fluxion.Plugins.Scripting;
+
+/// <summary>
+/// The graph VM as a runtime of the scripting host: each graph (an <c>.fxgraph</c> file) compiled when first used,
+/// against the description of the API running, and loaded as a module named by its path. What a graph runs on is a
+/// <see cref="GraphScript"/> on an entity.
+/// <code>
+/// var guard = scripting.Graphs.Load(guardAsset);
+/// world.Spawn().AddGraph(guard);
+/// </code>
+/// What goes wrong in a graph, as it compiles or as it runs, is said in the log at its node and kept with its module
+/// (<see cref="ScriptHost.Diagnostics"/>).
+/// </summary>
+public sealed class Graphs : IDisposable
+{
+    /// <summary>The runtime's name in the host.</summary>
+    public const string RuntimeName = "graph";
+
+    // The hooks of Script's a graph has, as the API names them: a graph's function of that name is the hook.
+    public const string StartHook = "OnStart", FixedUpdateHook = "OnFixedUpdate", UpdateHook = "OnUpdate", StopHook = "OnStop";
+
+    private readonly ScriptingHost _scripting;
+    private readonly Dictionary<string, Graph> _byPath = [];
+    private readonly Dictionary<ulong, Graph> _byModule = [];
+    private readonly Dictionary<AssetId, Graph> _byAsset = [];
+    private ApiDescription? _api;
+    private GameFiles? _files;
+
+    internal Graphs(ScriptingHost scripting)
+    {
+        _scripting = scripting;
+        Runtime = new GraphRuntime(scripting.Host, RuntimeName, [GraphFile.Extension]);
+        Start = scripting.Api.Hook(StartHook);
+        FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
+        Update = scripting.Api.Hook(UpdateHook);
+        Stop = scripting.Api.Hook(StopHook);
+        scripting.Host.Reloaded += Reloaded;
+        scripting.Host.Reported += Reported;
+        ScriptApiParts.Added += ApiAdded;
+    }
+
+    public GraphRuntime Runtime { get; }
+
+    public ScriptHost Host => _scripting.Host;
+
+    /// <summary>What the graphs are compiled against: the core's API as it is now, described again when an assembly
+    /// adds its part.</summary>
+    public ApiDescription Api => _api ??= ApiDescription.Parse(_scripting.Api.Describe());
+
+    // The hooks a graph's script calls, by their ids in the core.
+    internal uint Start { get; }
+    internal uint FixedUpdate { get; }
+    internal uint Update { get; }
+    internal uint Stop { get; }
+
+    /// <summary>Where graphs given by their asset are read from: the game's files.</summary>
+    public void Attach(GameFiles files) => _files = files;
+
+    /// <summary>Lets graphs run in <paramref name="world"/>: their waits counted with its time, and the graphs a scene
+    /// names read from the files attached.</summary>
+    public void Attach(GameWorld world)
+    {
+        if (!world.TryGetModule<GraphWorld>(out _)) world.AddModule(new GraphWorld(this));
+    }
+
+    /// <summary>The graph of <paramref name="asset"/>, read from the files attached and compiled when first asked
+    /// for.</summary>
+    public Graph Load(AssetId asset)
+    {
+        if (_byAsset.TryGetValue(asset, out var known)) return known;
+        var files = _files ?? throw new InvalidOperationException("graphs are read from a game's files, and none are attached");
+        var path = files.Assets.PathOf(asset) ?? throw new InvalidOperationException($"no asset has the id {asset}");
+        return _byPath.TryGetValue(path, out var held) ? _byAsset[asset] = held : Load(path, files.ReadText(path), asset);
+    }
+
+    /// <summary>The graph whose file at <paramref name="path"/> holds <paramref name="text"/>; one loaded from that
+    /// path before is given again. A graph that does not compile is loaded with no code, saying why, so that a
+    /// reload can mend it.</summary>
+    public Graph Load(string path, string text, AssetId asset = default)
+    {
+        if (_byPath.TryGetValue(path, out var held)) return held;
+        var image = Compile(path, text, out var model, out var problems);
+        Host.Load(path, image ?? [], out var module);
+        var graph = new Graph(this, path, asset, module);
+        _byPath[path] = graph;
+        _byModule[module] = graph;
+        if (asset != AssetId.None) _byAsset[asset] = graph;
+        Report(module, path, problems);
+        if (image is not null) graph.Found(model!, image);
+        return graph;
+    }
+
+    /// <summary>The graph's file holds <paramref name="text"/> now: compiled and loaded in place of its code, the
+    /// variables of its instances kept by name. Whether it loaded; if not, the older code runs on.</summary>
+    public bool Reload(Graph graph, string text)
+    {
+        var image = Compile(graph.Path, text, out var model, out var problems);
+        if (image is null)
+        {
+            Report(graph.Module, graph.Path, problems);
+            return false;
+        }
+        graph.Pending = (model!, image);
+        return Host.Reload(graph.Module, image) == ScriptingStatus.Ok;
+    }
+
+    /// <summary>The graph loaded from <paramref name="path"/>, or null.</summary>
+    public Graph? Find(string path) => _byPath.GetValueOrDefault(path);
+
+    private byte[]? Compile(string path, string text, out GraphFile? model, out IReadOnlyList<Problem> problems)
+    {
+        try
+        {
+            model = GraphFile.Parse(text);
+        }
+        catch (Exception unreadable) when (unreadable is System.Text.Json.JsonException or FormatException or InvalidOperationException)
+        {
+            model = null;
+            problems = [new Problem("", 0, $"not a graph's file: {unreadable.Message}")];
+            return null;
+        }
+        var compiled = GraphCompiler.Compile(model, Api);
+        problems = compiled.Problems;
+        return compiled.Image;
+    }
+
+    private void Report(ulong module, string path, IReadOnlyList<Problem> problems)
+    {
+        foreach (var problem in problems)
+            Host.Report(module, Severity.Error, problem.Function.Length == 0 ? problem.Message : $"{problem.Function}: {problem.Message}", path, problem.Node);
+    }
+
+    private void Reloaded(ulong module, bool loaded)
+    {
+        if (!_byModule.TryGetValue(module, out var graph)) return;
+        if (loaded && graph.Pending is { } pending) graph.Found(pending.Model, pending.Image);
+        graph.Pending = null;
+    }
+
+    private void Reported(ulong module, Diagnostic said)
+    {
+        if (!_byModule.TryGetValue(module, out var graph)) return;
+        var where = said.Line == 0 ? graph.Path : $"{graph.Path}, node {said.Line}";
+        if (said.Severity == Severity.Error) Log.Error($"{where}: {said.Message}");
+        else Log.Warning($"{where}: {said.Message}");
+    }
+
+    private void ApiAdded(ScriptApiPart part) => _api = null;
+
+    public void Dispose()
+    {
+        ScriptApiParts.Added -= ApiAdded;
+        Host.Reloaded -= Reloaded;
+        Host.Reported -= Reported;
+    }
+}
+
+/// <summary>A graph loaded into the host: its module, the hooks it has and the messages it hears, found again each
+/// time it reloads.</summary>
+public sealed class Graph
+{
+    private static readonly Handler[] NoHandlers = [];
+
+    internal Graph(Graphs graphs, string path, AssetId asset, ulong module)
+    {
+        Graphs = graphs;
+        Path = path;
+        Asset = asset;
+        Module = module;
+    }
+
+    public Graphs Graphs { get; }
+
+    /// <summary>The file it was read from, and the module's name in the host.</summary>
+    public string Path { get; }
+
+    /// <summary>The asset it is, or none for a graph given as text.</summary>
+    public AssetId Asset { get; }
+
+    public ulong Module { get; }
+
+    /// <summary>One more each time its code changes: what a script on it connects its handlers again by.</summary>
+    public int Version { get; private set; }
+
+    /// <summary>Whether it has code: false while it has never compiled.</summary>
+    public bool HasCode => Version > 0;
+
+    /// <summary>Its variables as its code lays them out, with what a new instance holds.</summary>
+    public IReadOnlyList<GraphVariable> Variables { get; private set; } = [];
+
+    /// <summary>What a reload is loading: its model and image, found when the host says it loaded.</summary>
+    internal (GraphFile Model, byte[] Image)? Pending { get; set; }
+    internal bool Starts, FixedUpdates, Updates, Stops;
+    internal Handler[] Handlers = NoHandlers;
+
+    /// <summary>A handler of a message an entity hears: the message, and the graph's function that hears it.</summary>
+    internal readonly record struct Handler(ApiEvent Message, ScriptEntry Entry);
+
+    internal void Found(GraphFile model, byte[] image)
+    {
+        Pending = null;
+        Variables = GraphVariable.Read(image);
+        var host = Graphs.Host;
+        Starts = host.HasHook(Module, Graphs.Start);
+        FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
+        Updates = host.HasHook(Module, Graphs.Update);
+        Stops = host.HasHook(Module, Graphs.Stop);
+        var handlers = new List<Handler>();
+        foreach (var function in model.Functions)
+        {
+            if (function.Kind != FunctionKind.Handler || MessageNamed(function.Event) is not { } message) continue;
+            if (host.Entry(Module, function.Name) is { IsNull: false } entry) handlers.Add(new Handler(message, entry));
+        }
+        Handlers = handlers.Count == 0 ? NoHandlers : [.. handlers];
+        Version++;
+    }
+
+    private static ApiEvent? MessageNamed(string name)
+    {
+        foreach (var part in ScriptApiParts.All)
+            foreach (var message in part.Events)
+                if (message.Name == name) return message;
+        return null;
+    }
+
+    public override string ToString() => Path;
+}
+
+/// <summary>A variable of a graph's: its name and type as the reflection registry names it, its bytes in an instance,
+/// what a new instance holds there, and whether the graph shows it (what an inspector lists and a scene keeps).</summary>
+public sealed class GraphVariable(string name, string type, int offset, byte[] initial, bool exported)
+{
+    public string Name { get; } = name;
+    public string Type { get; } = type;
+    public int Offset { get; } = offset;
+    public int Size => Initial.Length;
+    public byte[] Initial { get; } = initial;
+    public bool Exported { get; } = exported;
+
+    /// <summary>The variables of a compiled image, from its header.</summary>
+    internal static unsafe GraphVariable[] Read(byte[] image)
+    {
+        fixed (byte* at = image)
+        {
+            var header = (ImageHeader*)at;
+            var variables = (ImageVariable*)(at + header->Variables.Offset);
+            var read = new GraphVariable[header->Variables.Count];
+            for (var index = 0; index < read.Length; index++)
+            {
+                var variable = variables[index];
+                var initial = new byte[variable.Size];
+                if (variable.Initial != ImageFormat.None)
+                    new ReadOnlySpan<byte>(at + header->Constants.Offset + variable.Initial, initial.Length).CopyTo(initial);
+                read[index] = new GraphVariable(Text(at, header, variable.Name), Text(at, header, variable.Type), (int)variable.Offset, initial,
+                                                (variable.Flags & ImageFormat.VariableExported) != 0);
+            }
+            return read;
+        }
+    }
+
+    private static unsafe string Text(byte* image, ImageHeader* header, ImageName name) =>
+        System.Text.Encoding.UTF8.GetString(image + header->Strings.Offset + name.Offset, (int)name.Length);
+
+    public override string ToString() => $"{Name}: {Type}";
+}
+
+/// <summary>What lets graphs run in a world: the graphs it reads, and their waits counted with its time.</summary>
+public sealed class GraphWorld(Graphs graphs) : WorldModule
+{
+    public Graphs Graphs { get; } = graphs;
+
+    protected override void Initialize() => World.AddSystem(new GraphWaits(Graphs.Runtime));
+
+    public override string ToString() => nameof(GraphWorld);
+}
+
+/// <summary>The graphs' waits, counted with the world's time once a frame, standing still while it is paused.</summary>
+[RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+public sealed class GraphWaits(GraphRuntime runtime) : GameSystem
+{
+    protected override void Update() => runtime.Tick(World.Time.Delta);
+}

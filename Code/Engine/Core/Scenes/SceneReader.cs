@@ -275,7 +275,8 @@ public sealed class SceneReader
                 found++;
             }
             found += type.Read(this, item, script);
-            if (found < item.GetPropertyCount()) SayUnknown(item, type);
+            if (script is IScriptVariables own) ReadVariables(item, type, own);
+            else if (found < item.GetPropertyCount()) SayUnknown(item, type);
             if (made) on.AddScript(script);
             _item++;
         }
@@ -315,10 +316,24 @@ public sealed class SceneReader
         foreach (var property in item.EnumerateObject())
         {
             var name = property.Name;
-            if (name is Scene.ScriptTypeKey or Scene.EnabledKey or Scene.PauseKey || type.Field(name) is not null) continue;
+            if (IsKnown(name, type)) continue;
             Log.Warning($"{Where(name)}: {type.Name} has no field \"{name}\", and the value given it is passed over");
         }
     }
+
+    /// <summary>Gives a script that keeps variables of its own the keys no field of its type has.</summary>
+    private void ReadVariables(JsonElement item, ScriptType type, IScriptVariables own)
+    {
+        foreach (var property in item.EnumerateObject())
+        {
+            var name = property.Name;
+            if (IsKnown(name, type) || own.ReadVariable(name, property.Value)) continue;
+            Log.Warning($"{Where(name)}: {type.Name} has no field or variable \"{name}\", and the value given it is passed over");
+        }
+    }
+
+    private static bool IsKnown(string name, ScriptType type) =>
+        name is Scene.ScriptTypeKey or Scene.EnabledKey or Scene.PauseKey || type.Field(name) is not null;
 
     private Uuid UuidOf(JsonElement value, string key) =>
         value.ValueKind == JsonValueKind.String && Uuid.TryParse(value.GetString(), out var uuid) ? uuid : throw Wrong(key, "a UUID");

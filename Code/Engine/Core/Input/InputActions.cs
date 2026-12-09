@@ -3,6 +3,8 @@ using System.Buffers;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -52,8 +54,8 @@ internal struct ActionState
 
 /// <summary>One of the game's actions: <c>jump</c>, <c>move_left</c>, <c>pause</c>. It is down while any of its
 /// inputs is: letting go of one of two keys held does not let go of it, and pressing the second is no new press.
-/// Keep the object rather than asking by name each frame.</summary>
-public sealed class InputAction
+/// Keep the object rather than asking by name each frame: a script keeps its handle.</summary>
+public sealed class InputAction : IScriptHandle<InputAction>
 {
     public const float DefaultDeadzone = 0.5f;
     private const float MaxDeadzone = 0.99f;
@@ -75,7 +77,12 @@ public sealed class InputAction
         Name = name;
     }
 
-    public string Name { get; internal set; }
+    [ScriptApi] public string Name { get; internal set; }
+
+    /// <summary>What a script holds it by: its place among every action its set has made, which no other takes.</summary>
+    public ulong Handle { get; internal set; }
+
+    static InputAction IScriptHandle<InputAction>.FromHandle(ulong handle) => ApiCall.Current<GameWorld>().Input.Actions.Held(handle);
 
     /// <summary>From nought to just under one; keys and buttons are down or not.</summary>
     public float Deadzone
@@ -91,28 +98,28 @@ public sealed class InputAction
     public IReadOnlyList<InputBinding> Bindings => BindingList;
 
     /// <summary>False once the action is taken out of its set.</summary>
-    public bool Alive => _input != null;
+    [ScriptApi] public bool Alive => _input != null;
 
-    public bool IsDown => State.Down;
+    [ScriptApi] public bool IsDown => State.Down;
 
     /// <summary>From nought to one: one for a key, and for a stick or a trigger how far past the dead zone.</summary>
-    public float Strength => State.Strength;
+    [ScriptApi] public float Strength => State.Strength;
 
     /// <summary>The same without what the keyboard gives: what an interface moves by while its keys are for
     /// typing.</summary>
     public float StrengthOffKeys => State.StrengthOffKeys;
 
     /// <summary>Whether it went down this frame, or since the last fixed step in a fixed system.</summary>
-    public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
+    [ScriptApi] public bool JustPressed => _input?.Clock == InputClock.Fixed ? State.FixedPressed : State.Pressed;
 
-    public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
+    [ScriptApi] public bool JustReleased => _input?.Clock == InputClock.Fixed ? State.FixedReleased : State.Released;
 
     /// <summary>Two actions as one axis, from -1 to 1.</summary>
-    public static float Axis(InputAction negative, InputAction positive) => positive.Strength - negative.Strength;
+    [ScriptApi] public static float Axis(InputAction negative, InputAction positive) => positive.Strength - negative.Strength;
 
     /// <summary>Four actions as a direction no longer than one, up negative as the world's y is: what a character
     /// walks by.</summary>
-    public static Vector2 Vector(InputAction left, InputAction right, InputAction up, InputAction down)
+    [ScriptApi] public static Vector2 Vector(InputAction left, InputAction right, InputAction up, InputAction down)
     {
         var toward = new Vector2(Axis(left, right), Axis(up, down));
         var length = toward.Length();
@@ -145,14 +152,14 @@ public sealed class InputAction
 
     /// <summary>Holds the action down from code at <paramref name="strength"/>, what a button on a touch screen does,
     /// until <see cref="Release"/>. It goes down at once, with its edge, if nothing held it.</summary>
-    public void Press(float strength = 1)
+    [ScriptApi] public void Press(float strength = 1)
     {
         State.Forced = float.IsNaN(strength) ? 1 : Math.Clamp(strength, MinForcedStrength, 1);
         _input?.Evaluate(this);
     }
 
     /// <summary>Lets go of what <see cref="Press"/> held. It comes up at once unless an input still holds it.</summary>
-    public void Release()
+    [ScriptApi] public void Release()
     {
         State.Forced = 0;
         _input?.Evaluate(this);
@@ -192,7 +199,7 @@ public sealed class InputAction
 /// <see cref="Builtin"/>), the project's over them, and what the game changed since. A project's action of a
 /// built-in name takes its place. <see cref="Write"/> and <see cref="Read"/> keep the player's changes in a file of
 /// their own, as the Zig engine wrote it.</summary>
-public sealed class InputActions
+public sealed class InputActions : IScriptCurrent<InputActions>
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
     public const int FileVersion = 1;
@@ -211,6 +218,10 @@ public sealed class InputActions
     private readonly InputManager _input;
     private readonly List<InputAction> _actions = [];
     private readonly Dictionary<string, InputAction> _byName = new(StringComparer.Ordinal);
+    /// <summary>Every action made here, by handle less one; null for one taken out.</summary>
+    private readonly List<InputAction?> _held = [];
+
+    static InputActions IScriptCurrent<InputActions>.Current => ApiCall.Current<GameWorld>().Input.Actions;
 
     internal InputActions(InputManager input)
     {
@@ -282,7 +293,12 @@ public sealed class InputActions
         _compiledStale = false;
     }
 
-    public InputAction? Find(string name) => _byName.GetValueOrDefault(name);
+    [ScriptApi] public InputAction? Find(string name) => _byName.GetValueOrDefault(name);
+
+    /// <summary>The action <paramref name="handle"/> names; throws for one taken out, or none.</summary>
+    public InputAction Held(ulong handle) =>
+        handle - 1 < (ulong)_held.Count && _held[(int)(handle - 1)] is { } action ? action
+        : throw new InvalidOperationException(handle == 0 ? "no input action is given" : "the input action was taken out");
 
     public InputAction this[string name] => Find(name) ?? throw new KeyNotFoundException($"no input action is called \"{name}\"");
 
@@ -290,7 +306,7 @@ public sealed class InputActions
     /// is taken out.</summary>
     public void Reset(IEnumerable<InputActionDefinition> project)
     {
-        foreach (var action in _actions) action.Detach();
+        foreach (var action in _actions) Forget(action);
         _actions.Clear();
         _byName.Clear();
         BindingsChanged();
@@ -314,6 +330,8 @@ public sealed class InputActions
         if (!_byName.TryGetValue(definition.Name, out var action))
         {
             action = new InputAction(_input, this, definition.Name);
+            _held.Add(action);
+            action.Handle = (ulong)_held.Count;
             _actions.Add(action);
             _byName.Add(definition.Name, action);
         }
@@ -326,9 +344,16 @@ public sealed class InputActions
     {
         if (!_byName.Remove(name, out var action)) return false;
         _actions.Remove(action);
-        action.Detach();
+        Forget(action);
         BindingsChanged();
         return true;
+    }
+
+    /// <summary>An action out of its set: its handle names nothing from now on.</summary>
+    private void Forget(InputAction action)
+    {
+        _held[(int)action.Handle - 1] = null;
+        action.Detach();
     }
 
     public void Rename(InputAction action, string newName)
