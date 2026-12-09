@@ -109,6 +109,9 @@ public sealed class Pads : IScriptCurrent<Pads>
         for (var slot = 0; slot < MaxCount; slot++)
         {
             var connected = slot < devices.Length && devices[slot].Connected;
+            // An empty slot that stays empty, most of the sixteen: skipped before anything is cleared or called.
+            ref readonly var state = ref _pads[slot];
+            if (!connected && !state.Connected && state.Down == 0) continue;
             ushort down = 0;
             axes.Clear();
             if (connected)
