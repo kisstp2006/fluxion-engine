@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What tile maps cost: cells painted and read, a chunk's solid tiles made into its body again, and a headless frame
+// with a screen of tiles beside one without; as tools/Bench/tiles_bench.zig measures them in the Zig engine. Each
+// case is the best of several runs. dotnet publish -c Release, then run the exe pinned to one core.
+using System.Diagnostics;
+using Fluxion.Core.Application;
+using Fluxion.Core.World;
+using Fluxion.Plugins.Physics2D;
+using Fluxion.Renderer2D;
+
+const int PaintedSide = 256, PaintedCells = PaintedSide * PaintedSide;
+const int SolidSide = 128, SolidChunks = SolidSide / TileChunk.Side * (SolidSide / TileChunk.Side), Rebuilds = 50;
+const int ScreenWidth = 960, ScreenHeight = 540, TilePixels = 16;
+const int ScreenColumns = ScreenWidth / TilePixels, ScreenRows = (ScreenHeight + TilePixels - 1) / TilePixels, ScreenTiles = ScreenColumns * ScreenRows;
+const int Runs = 5, WarmUpFrames = 200, MeasuredFrames = 2000;
+// Two whole tiles and a ramp, and a picture that is no more than that.
+const string TileSetText = """
+    {
+      "fluxion_tileset": 1,
+      "tile_size": [16, 16],
+      "sources": [{ "id": 0, "tiles": [
+        { "at": [0, 0], "collision": "full" },
+        { "at": [1, 0], "collision": "full" },
+        { "at": [2, 0], "collision": "polygon", "polygon": [[0, 16], [16, 0], [16, 16]] }
+      ] }]
+    }
+    """;
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-tiles-bench");
+Directory.CreateDirectory(folder);
+
+GameApplication Headless() => new(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, GraphicsBackend = Fluxion.Rhi.Backend.None, Width = ScreenWidth, Height = ScreenHeight,
+    ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Physics2D"], ShowConsole = false,
+});
+
+Entity MakeMap(GameApplication application)
+{
+    application.SetState(new Empty());
+    var set = application.Plugins.Service<Graphics2D>().AddTileSet("bench.tileset", TileSetText);
+    return application.State!.World.Spawn(new Transform2D(), TileMap.Of(set));
+}
+
+// Every fourth row a floor, and a ramp here and there across the rest.
+static TileCell Level(int x, int y) => y % 4 == 3 ? TileCell.At(0, 0, 0) : (x + y) % 17 == 0 ? TileCell.At(0, 2, 0) : TileCell.Empty;
+
+var bestPaint = double.MaxValue;
+var bestRead = double.MaxValue;
+var seen = 0L;
+for (var run = 0; run < Runs; run++)
+{
+    using var application = Headless();
+    var map = MakeMap(application);
+    var started = Stopwatch.GetTimestamp();
+    for (var y = 0; y < PaintedSide; y++)
+        for (var x = 0; x < PaintedSide; x++) map.SetTile(x, y, TileCell.At(0, (byte)(x & 1), 0));
+    bestPaint = Math.Min(bestPaint, Stopwatch.GetElapsedTime(started).TotalNanoseconds / PaintedCells);
+    started = Stopwatch.GetTimestamp();
+    for (var y = 0; y < PaintedSide; y++)
+        for (var x = 0; x < PaintedSide; x++) seen += map.TileAt(x, y).X;
+    bestRead = Math.Min(bestRead, Stopwatch.GetElapsedTime(started).TotalNanoseconds / PaintedCells);
+}
+Console.WriteLine($"a cell painted:                            {bestPaint,8:F1} ns");
+Console.WriteLine($"a cell read:                               {bestRead,8:F1} ns  ({seen} seen)");
+
+using (var application = Headless())
+{
+    var map = MakeMap(application);
+    var physics = application.State!.World.ModuleOrAdd<PhysicsWorld2D>();
+    for (var y = 0; y < SolidSide; y++)
+        for (var x = 0; x < SolidSide; x++) map.SetTile(x, y, Level(x, y));
+    physics.Sync();
+    var bestRebuild = double.MaxValue;
+    for (var run = 0; run < Runs; run++)
+    {
+        var took = 0.0;
+        for (var round = 0; round < Rebuilds; round++)
+        {
+            // A cell of every chunk changed, so every chunk's body is made again.
+            for (var chunkY = 0; chunkY < SolidSide; chunkY += TileChunk.Side)
+                for (var chunkX = 0; chunkX < SolidSide; chunkX += TileChunk.Side) map.SetTile(chunkX, chunkY, TileCell.At(0, (byte)(round & 1), 0));
+            var started = Stopwatch.GetTimestamp();
+            physics.Sync();
+            took += Stopwatch.GetElapsedTime(started).TotalNanoseconds;
+        }
+        bestRebuild = Math.Min(bestRebuild, took / (Rebuilds * SolidChunks));
+    }
+    Console.WriteLine($"a chunk's body made again:                 {bestRebuild,8:F1} ns  ({physics.BodyCount} bodies)");
+}
+
+double BestFrame(bool tiled)
+{
+    using var application = Headless();
+    var map = MakeMap(application);
+    if (tiled)
+        for (var y = 0; y < ScreenRows; y++)
+            // Pictures only, so the frame is the drawing and no bodies.
+            for (var x = 0; x < ScreenColumns; x++) map.SetTile(x, y, TileCell.At(0, 3, (byte)(y & 1)));
+    for (var frame = 0; frame < WarmUpFrames; frame++) application.RunFrame();
+    var best = double.MaxValue;
+    for (var run = 0; run < Runs; run++)
+    {
+        var started = Stopwatch.GetTimestamp();
+        for (var frame = 0; frame < MeasuredFrames; frame++) application.RunFrame();
+        best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalNanoseconds / MeasuredFrames);
+    }
+    var drawn = application.Plugins.Service<Graphics2D>().Renderer?.Stats.Drawn ?? -1;
+    if (tiled && drawn != ScreenTiles) throw new InvalidOperationException($"the frame drew {drawn} tiles, not {ScreenTiles}");
+    return best;
+}
+
+var emptyFrame = BestFrame(tiled: false);
+var tiledFrame = BestFrame(tiled: true);
+Console.WriteLine($"a headless frame, no tiles:                {emptyFrame,8:F1} ns");
+Console.WriteLine($"a headless frame, {ScreenTiles} tiles on screen:   {tiledFrame,8:F1} ns  ({(tiledFrame - emptyFrame) / ScreenTiles:F1} ns a tile)");
+return 0;
+
+internal sealed class Empty : GameState;

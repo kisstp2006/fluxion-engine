@@ -35,7 +35,8 @@ public sealed class GameApplicationOptions
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
     public int? FrameLimit { get; set; }
-    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL; Auto picks.</summary>
+    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL; Auto picks. None, with no window, draws
+    /// nothing and still runs every layer: for benches.</summary>
     public Fluxion.Rhi.Backend GraphicsBackend { get; set; } = Fluxion.Rhi.Backend.Auto;
     /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather
     /// than the window, and with no window on the CPU, so a capture is the same picture on any machine.</summary>
@@ -174,6 +175,8 @@ public class GameApplication : IDisposable
                 using (Log.Group("Graphics device"))
                     Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
             }
+            // With no window, the null interface runs every layer and draws nothing, as a headless Zig app does.
+            else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
             else if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
             if (Graphics is not null)
             {

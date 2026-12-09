@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Tile maps through a whole application with no window: chunks made, emptied, culled and drawn; solid tiles as one
+// body a ray stops at; used cells and tile data; a tile's own shape turned with its cell; a crate standing on a tile
+// floor; tile sets read and written back; a map's tiles in a scene; and a frame of tiles taking no memory.
+using System.Numerics;
+using System.Text;
+using Fluxion.Core.Application;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.World;
+using Fluxion.Plugins.Physics2D;
+using Fluxion.Renderer2D;
+
+const string SolidTiles = """{ "fluxion_tileset": 1, "tile_size": [16, 16], "sources": [{ "id": 0, "tiles": [{ "at": [0, 0], "collision": "full" }] }] }""";
+const string Ramp = """
+    {
+      "fluxion_tileset": 1,
+      "tile_size": [16, 16],
+      "sources": [{ "id": 0, "tiles": [{ "at": [0, 0], "collision": "polygon", "polygon": [[0, 16], [16, 16], [16, 0]] }] }]
+    }
+    """;
+const float FixedStep = 1f / 60;
+var checks = 0;
+void Check(bool condition, string what)
+{
+    if (!condition) throw new Exception("check failed: " + what);
+    checks++;
+}
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-renderer2d-tests");
+if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+Directory.CreateDirectory(folder);
+
+GameApplication Make(bool capture = false) => new(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, CapturePath = capture ? Path.Combine(folder, "tiles.png") : null, Width = 320, Height = 240,
+    ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Physics2D"], FixedFrameSeconds = FixedStep,
+});
+
+// ---- Cells and how they turn ------------------------------------------------------------------
+
+{
+    var cell = TileCell.At(2, 3, 4);
+    var flipped = cell.With(TileFlags.FlipH, true);
+    Check(flipped.Has(TileFlags.FlipH) && flipped.X == 3 && !flipped.With(TileFlags.FlipH, false).Has(TileFlags.FlipH), "a flag is set and taken off without touching the tile");
+    Check(!TileCell.Empty.Has(TileFlags.Present) && flipped.Mirrored(true, false) == cell, "an empty cell holds nothing, and mirrored twice a cell is as it was");
+
+    // What the vertex shader does with what DrawnFrom gives it must land each corner where Place says, or a slope's
+    // shape and its picture point different ways.
+    TileFlags[] flags = [TileFlags.None, TileFlags.FlipH, TileFlags.FlipV, TileFlags.Transpose];
+    foreach (var first in flags)
+        foreach (var second in flags)
+        {
+            var turned = new TileCell(0, 0, 0, TileFlags.Present | first | second);
+            var (region, quarter) = turned.DrawnFrom(new Region(0, 0, 1, 1));
+            foreach (var corner in (Vector2[])[new(0, 0), new(1, 0), new(0, 1), new(1, 1)])
+            {
+                var u = region.U0 + (region.U1 - region.U0) * corner.X;
+                var v = region.V0 + (region.V1 - region.V0) * corner.Y;
+                var at = quarter ? new Vector2(corner.Y, 1 - corner.X) : corner;
+                Check(Vector2.Distance(at, turned.Place(u, v)) < 1e-6f, $"the corner the renderer draws for {turned.Flags} is the one Place names");
+            }
+        }
+    Check(new TileCell(0, 0, 0, TileFlags.Present | TileFlags.Transpose | TileFlags.FlipH).Place(0, 0) == new Vector2(1, 0), "a quarter turn to the right takes the top left to the top right");
+    Check(new TileCell(0, 0, 0, TileFlags.Present | TileFlags.Transpose | TileFlags.FlipV).Place(0, 0) == new Vector2(0, 1), "and to the left, to the bottom left");
+}
+
+// ---- Tile sets --------------------------------------------------------------------------------
+
+{
+    var slope = TileSet.Parse("slope.tileset", Encoding.UTF8.GetBytes("""
+        { "fluxion_tileset": 1, "tile_size": [16, 16], "sources": [{ "id": 0, "tiles": [
+          { "at": [0, 0], "collision": "full" },
+          { "at": [1, 0], "collision": "polygon", "polygon": [[0, 16], [16, 0], [16, 16]] },
+        ] }] }
+        """));
+    Check(slope.TileWidth == 16 && slope.TileOf(TileCell.At(0, 0, 0)).Collision == TileCollision.Full, "a tile set says each tile's shape");
+    Check(slope.TileOf(TileCell.At(0, 1, 0)) is { Collision: TileCollision.Polygon, Polygon.Length: 3 }, "a slope has its three corners");
+    Check(slope.TileOf(TileCell.At(0, 5, 5)).Collision == TileCollision.None && slope.TileOf(TileCell.At(9, 0, 0)).Collision == TileCollision.None
+          && slope.TileOf(TileCell.Empty).Collision == TileCollision.None, "and nothing of the rest");
+
+    var unread = false;
+    try
+    {
+        TileSet.Parse("broken.tileset", Encoding.UTF8.GetBytes("""{ "fluxion_tileset": 1, "tile_sise": [8, 8] }"""));
+    }
+    catch (TileSetException)
+    {
+        unread = true;
+    }
+    Check(unread, "a tile set with a key a tile set has not does not read");
+
+    var problems = new List<string>();
+    var data = TileSet.Parse("data.tileset", Encoding.UTF8.GetBytes("""
+        { "fluxion_tileset": 1, "tile_size": [8, 12],
+          "data_layers": [{ "name": "damage", "type": "int" }, { "name": "slippery", "type": "bool" }, { "name": "speed", "type": "float" }],
+          "sources": [{ "id": 3, "texture": "res://art/terrain.png", "margin": [1, 2], "separation": [3, 4], "tiles": [
+            { "at": [1, 0], "probability": 0.5, "data": { "damage": 2, "slippery": true, "speed": 1 } },
+            { "at": [2, 0], "data": { "damage": "lots", "colour": 3 } },
+            { "at": [3, 0], "collision": "polygon", "polygon": [[0, 0], [8, 0]] }
+          ] }] }
+        """), problems.Add);
+    var tile = data.TileOf(TileCell.At(3, 1, 0));
+    Check(tile.Probability == 0.5f && tile.ValueIn(0, TileDataKind.Int) == TileValue.Of(2) && tile.ValueIn(1, TileDataKind.Bool).Truth
+          && tile.ValueIn(2, TileDataKind.Float).Number == 1, "a tile's probability and data read, a whole number a float as well");
+    Check(problems.Count == 3 && data.TileOf(TileCell.At(3, 2, 0)).IsPlain && data.TileOf(TileCell.At(3, 3, 0)).IsPlain,
+          $"a value of the wrong kind, a layer the set has not and a shape of two corners are said and passed over: {string.Join("; ", problems)}");
+    var again = TileSet.Parse("again.tileset", data.ToJson());
+    Check(Encoding.UTF8.GetString(again.ToJson()) == Encoding.UTF8.GetString(data.ToJson()) && again.SourceById(3) is { MarginY: 2, SeparationX: 3, TexturePath: "res://art/terrain.png" },
+          "a set written back reads as the set it was");
+
+    data.RemoveDataLayer(0);
+    Check(data.DataLayers.Count == 2 && data.TileOf(TileCell.At(3, 1, 0)).ValueIn(0, TileDataKind.Bool).Truth, "a layer taken out moves the ones after it up");
+    data.SetDataLayerKind(0, TileDataKind.Int);
+    Check(data.TileOf(TileCell.At(3, 1, 0)).ValueIn(0, TileDataKind.Int).IsZero, "a layer given another kind forgets its values");
+    Check(data.DataOf(TileCell.At(3, 1, 0), "speed") == TileValue.Of(1.0) && data.DataOf(TileCell.At(3, 1, 0), "colour") is null && data.DataOf(TileCell.Empty, "speed") is null,
+          "a tile's data asked for by the layer's name");
+}
+
+// ---- A chunk's solid tiles --------------------------------------------------------------------
+
+{
+    var set = TileSet.Parse("solid.tileset", Encoding.UTF8.GetBytes("""
+        { "fluxion_tileset": 1, "tile_size": [16, 16], "sources": [{ "id": 0, "tiles": [
+          { "at": [0, 0], "collision": "full" }, { "at": [1, 0], "collision": "polygon", "polygon": [[0, 16], [16, 0], [16, 16]] }
+        ] }] }
+        """));
+    using var application = Make();
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var map = world.Spawn(Transform2D.At(0, 0), new TileMap());
+    // A 3 by 2 block, a lone full tile and a slope; the picture-only tile makes nothing.
+    for (var x = 0; x < 3; x++)
+        for (var y = 0; y < 2; y++) map.PaintTile(x, y, 0, 0);
+    map.PaintTile(5, 0, 0, 0);
+    map.PaintTile(7, 7, 1, 0);
+    map.PaintTile(9, 9, 2, 0);
+    Span<TileSolid> solids = stackalloc TileSolid[TileChunk.CellCount];
+    var count = TileSolids.Of(world.Module<TileMaps>().ChunkAt(map.Id, 0, 0)!, set, solids);
+    Check(count == 3 && solids[0] is { IsBox: true, Width: 3, Height: 2 } && solids[1] is { IsBox: true, X: 5, Width: 1, Height: 1 }
+          && solids[2] is { IsBox: false, X: 7, Y: 7 }, "a chunk's solid tiles are as few boxes as they make, and the shaped ones one each");
+}
+
+// ---- Maps in a world --------------------------------------------------------------------------
+
+{
+    using var application = Make(capture: true);
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var graphics = application.Plugins.Service<Graphics2D>();
+    var physics = world.ModuleOrAdd<PhysicsWorld2D>();
+    var maps = world.Module<TileMaps>();
+    var solid = graphics.AddTileSet("tiles.tileset", SolidTiles);
+    var map = world.Spawn(Transform2D.At(0, 0), TileMap.Of(solid));
+    map.SetTile(-1, -1, TileCell.At(0, 0, 0));
+    map.SetTile(0, 0, TileCell.At(0, 0, 0));
+    map.SetTile(1024, 1024, TileCell.At(0, 0, 0));
+    application.RunFrame();
+    Check(maps.ChunkAt(map.Id, -1, -1) is { X: -1, Y: -1 } && maps.ChunkAt(map.Id, 64, 64) is not null, "chunks are made to the left of, above and far from the origin");
+    var drawn = graphics.Renderer!.Stats;
+    Check(drawn is { TileChunksDrawn: 2, TileChunksCulled: 1, Drawn: 2 }, $"chunks out of sight are culled before their tiles: {drawn}");
+    Check(map.TileAt(-1, -1).Has(TileFlags.Present) && map.EraseTile(-1, -1) && maps.ChunkAt(map.Id, -1, -1) is null && map.TileAt(-1, -1).IsEmpty,
+          "an emptied chunk goes");
+    Check(!map.EraseTile(-1, -1) && maps.ChunksOf(map.Id).Length == 2, "and emptying nothing changes nothing");
+
+    // The set says which tiles are solid, and the tiles of a chunk are one body.
+    map.EraseTile(1024, 1024);
+    map.SetTile(1, 0, TileCell.At(0, 0, 0));
+    map.SetTile(2, 0, TileCell.At(0, 3, 0));
+    physics.Sync();
+    Check(physics.BodyCount == 1 && physics.Physics.ShapeCount == 1, $"two solid tiles side by side are one box on one body: {physics.BodyCount} bodies, {physics.Physics.ShapeCount} shapes");
+    Check(physics.CastRay(new Vector2(8, -8), new Vector2(8, 24)) is { } hit && hit.Collider == map.Id && hit.Shape == map.Id, "a ray stops at the tiles, and names the map");
+    Check(physics.CastRay(new Vector2(40, -8), new Vector2(40, 24)) is null, "a tile its set says nothing of stops nothing");
+    map.EraseTile(0, 0);
+    map.EraseTile(1, 0);
+    physics.Sync();
+    Check(physics.Physics.ShapeCount == 0, "emptied, the tiles stop nothing");
+
+    // A frame of tiles, drawn and kept in step with the physics, takes no memory.
+    for (var x = 0; x < 20; x++) map.PaintTile(x, 10, 0, 0);
+    for (var warm = 0; warm < 30; warm++) application.RunFrame();
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    application.RunFrame();
+    var frameBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    Check(frameBytes == 0, $"a frame of tiles takes no memory, and this took {frameBytes} bytes");
+
+    map.Destroy();
+    application.RunFrame();
+    application.RunFrame();
+    Check(maps.Maps.IsEmpty && physics.Physics.ShapeCount == 0, "a map's tiles go when the map does, and its bodies with them");
+}
+
+{
+    using var application = Make();
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var graphics = application.Plugins.Service<Graphics2D>();
+    var maps = world.Module<TileMaps>();
+
+    // Used cells are the smallest rectangle round what is painted, across chunks; another map's are its own.
+    var plain = world.Spawn(Transform2D.At(0, 0), new TileMap());
+    Check(maps.UsedCells(plain.Id) is null && !maps.TryGetBounds(plain.Id, out _, out _), "a map with nothing painted uses no cells");
+    plain.SetTile(3, 2, TileCell.At(0, 0, 0));
+    plain.SetTile(-20, 40, TileCell.At(0, 0, 0));
+    world.Spawn(Transform2D.At(0, 0), new TileMap()).SetTile(100, 100, TileCell.At(0, 0, 0));
+    Check(maps.UsedCells(plain.Id) is { X: -20, Y: 2, Last: { X: 3, Y: 40 } }, $"used cells across chunks: {maps.UsedCells(plain.Id)}");
+    Check(maps.TryGetBounds(plain.Id, out var topLeft, out var bottomRight) && topLeft == new Vector2(-320, 32) && bottomRight == new Vector2(64, 656),
+          "and the box they fill, in the map's pixels");
+
+    // A tile's data by its cell, or by a point of the world over it.
+    var damage = graphics.AddTileSet("data.tileset", """
+        { "fluxion_tileset": 1, "tile_size": [16, 16], "data_layers": [{ "name": "damage", "type": "int" }],
+          "sources": [{ "id": 0, "tiles": [{ "at": [1, 0], "data": { "damage": 3 } }] }] }
+        """);
+    var hurting = world.Spawn(Transform2D.At(100, 0), TileMap.Of(damage));
+    hurting.SetTile(2, 1, TileCell.At(0, 1, 0));
+    hurting.SetTile(3, 1, TileCell.At(0, 0, 0));
+    Check(maps.TileData(hurting.Id, 2, 1, "damage") == TileValue.Of(3) && maps.TileData(hurting.Id, 3, 1, "damage") == TileValue.Of(0), "a tile says its data, nought for none");
+    Check(maps.TileData(hurting.Id, 4, 1, "damage") is null && maps.TileData(hurting.Id, 2, 1, "speed") is null, "an empty cell or a layer the set has not says nothing");
+    Check(maps.CellAt(hurting.Id, new Vector2(140, 20)) == new TileCoordinates(2, 1) && maps.CellAt(hurting.Id, new Vector2(99, -1)) == new TileCoordinates(-1, -1),
+          "a point of the world is in the cell under it, the map starting 100 to the right");
+    Check(maps.TileDataAt(hurting.Id, new Vector2(140, 20), "damage") == TileValue.Of(3) && maps.CellAt(world.Spawn(Transform2D.At(0, 0)).Id, Vector2.Zero) is null,
+          "a tile's data by a point, and no cell of what is no map");
+
+    // A tile's own shape is a polygon, turned the way its cell is.
+    var physics = world.ModuleOrAdd<PhysicsWorld2D>();
+    var ramp = world.Spawn(Transform2D.At(0, 400), TileMap.Of(graphics.AddTileSet("ramp.tileset", Ramp)));
+    ramp.SetTile(0, 0, TileCell.At(0, 0, 0));
+    physics.Sync();
+    // Rising to the right: at its left edge only the last pixels are solid, at its right edge all but the first.
+    Check(physics.CastRay(new Vector2(2, 400), new Vector2(2, 410)) is null && physics.CastRay(new Vector2(14, 400), new Vector2(14, 410)) is not null,
+          "a ramp rises the way its tile set draws it");
+    ramp.SetTile(0, 0, TileCell.At(0, 0, 0).With(TileFlags.FlipH, true));
+    physics.Sync();
+    Check(physics.CastRay(new Vector2(2, 400), new Vector2(2, 410)) is not null && physics.CastRay(new Vector2(14, 400), new Vector2(14, 410)) is null,
+          "flipped, it rises the other way");
+
+    // A map's tiles are written with it under "cells", and its chunks are no entities of the scene.
+    plain.Name = "level";
+    plain.SetTile(-2, 18, TileCell.At(1, 7, 3).With(TileFlags.FlipH, true));
+    plain.SetTile(0, 0, TileCell.At(0, 1, 1));
+    var text = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources }));
+    Check(text.Contains("\"cells\"") && !text.Contains("TileChunk") && text.Length < 12000, $"a map writes its tiles with itself, a line a chunk: {text.Length} bytes");
+    application.SetState(new Empty());
+    var copy = application.State!.World;
+    Scene.Load(copy, Encoding.UTF8.GetBytes(text), new SceneLoadOptions { Resources = application.Resources });
+    var loaded = copy.Find("level");
+    var cell = loaded.TileAt(-2, 18);
+    Check(cell is { Source: 1, X: 7, Y: 3 } && cell.Has(TileFlags.FlipH) && loaded.TileAt(0, 0).X == 1 && loaded.TileAt(5, 5).IsEmpty
+          && copy.Module<TileMaps>().ChunkAt(loaded.Id, -1, 1) is not null, "and reads them back");
+}
+
+{
+    // A crate stands on a tile floor at rest and pushed along it, and falls off its end.
+    using var application = Make();
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    world.ModuleOrAdd<PhysicsWorld2D>().Gravity = new Vector2(0, 981);
+    var floor = world.Spawn(Transform2D.At(0, 0), TileMap.Of(application.Plugins.Service<Graphics2D>().AddTileSet("tiles.tileset", SolidTiles)));
+    for (var x = 0; x < 10; x++) floor.PaintTile(x, 0, 0, 0);
+    var crate = world.Spawn(Transform2D.At(40, -30), new Sprite { Width = 28, Height = 28 }, new RigidBody2D(), new Collider2D());
+    for (var frame = 0; frame < 60; frame++) application.RunFrame();
+    var resting = crate.Get<Transform2D>().Value.Y + 14;
+    Check(MathF.Abs(resting) < 1, $"a crate stands on the tiles: its bottom is at {resting}");
+    while (crate.Get<Transform2D>().Value.X < 165)
+    {
+        crate.Get<RigidBody2D>().Value.LinearVelocity = crate.Get<RigidBody2D>().Value.LinearVelocity with { X = 120 };
+        application.RunFrame();
+        Check(MathF.Abs(crate.Get<Transform2D>().Value.Y + 14) < 1, "pushed along, it stays on them, also with its middle past their end");
+    }
+    for (var frame = 0; frame < 30; frame++) application.RunFrame();
+    Check(crate.Get<Transform2D>().Value.Y > 20, "off the end, it falls");
+}
+
+Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
+return 0;
+
+internal sealed class Empty : GameState;

@@ -13,7 +13,7 @@ namespace Fluxion.Plugins.Physics2D;
 /// <summary>A world's 2D physics: a body for every <see cref="RigidBody2D"/>, and for every <see cref="Collider2D"/>
 /// with no body above it, kept in step with the entities before each fixed step and written back after it. What
 /// touched comes back as entities; rays stop at whatever crosses them first.</summary>
-public sealed class PhysicsWorld2D : WorldModule
+public sealed partial class PhysicsWorld2D : WorldModule
 {
     /// <summary>Earth's, where a hundred units are a metre, is 981.</summary>
     public const float DefaultGravity = 98;
@@ -164,6 +164,7 @@ public sealed class PhysicsWorld2D : WorldModule
         if (!Unsafe.IsNullRef(ref held))
         {
             var entity = new EntityId(held.UserData);
+            if (_tileMapOfBody.Count > 0 && _tileMapOfBody.TryGetValue(Physics.BodyOf(shape), out var map)) return map;
             var index = entity.Index;
             if (index >= (uint)_shapes.Length) return EntityId.None;
             ref readonly var link = ref _shapes[index];
@@ -211,6 +212,7 @@ public sealed class PhysicsWorld2D : WorldModule
         _moving.Clear();
         SyncRigid();
         SyncColliders();
+        SyncTiles();
         Sweep();
     }
 

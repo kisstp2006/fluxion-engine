@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
 using Fluxion.Core.Input;
 using Fluxion.Core.Messages;
 using Fluxion.Core.Time;
@@ -13,7 +14,11 @@ namespace Fluxion.Core.World;
 /// <see cref="Phase.Shutdown"/> and lets the modules go.</summary>
 public sealed class GameWorld : IDisposable
 {
+    private static int _moduleKinds;
     private readonly List<WorldModule> _modules = [];
+    /// <summary>The module found for each type asked for, by <see cref="ModuleKind{TModule}"/>: a module is never
+    /// taken out of its world, so once found it is found at once.</summary>
+    private WorldModule?[] _found = [];
     private int _systemsAdded;
     private bool _started, _disposed;
 
@@ -76,14 +81,28 @@ public sealed class GameWorld : IDisposable
 
     public bool TryGetModule<TModule>(out TModule module) where TModule : WorldModule
     {
+        var kind = ModuleKind<TModule>.Index;
+        if ((uint)kind < (uint)_found.Length && _found[kind] is { } known)
+        {
+            module = Unsafe.As<TModule>(known);
+            return true;
+        }
         foreach (var joined in _modules)
             if (joined is TModule found)
             {
+                if (kind >= _found.Length) Array.Resize(ref _found, Math.Max(kind + 1, _found.Length * 2));
+                _found[kind] = found;
                 module = found;
                 return true;
             }
         module = null!;
         return false;
+    }
+
+    /// <summary>A number for each type a module is asked for by.</summary>
+    private static class ModuleKind<TModule> where TModule : WorldModule
+    {
+        public static readonly int Index = Interlocked.Increment(ref _moduleKinds) - 1;
     }
 
     public TModule Module<TModule>() where TModule : WorldModule =>
@@ -204,6 +223,7 @@ public sealed class GameWorld : IDisposable
             _disposed = true;
             for (var index = _modules.Count - 1; index >= 0; index--) _modules[index].Dispose();
             _modules.Clear();
+            _found = [];
             Entities.Dispose();
         }
     }

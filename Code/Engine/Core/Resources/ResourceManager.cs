@@ -129,6 +129,26 @@ public sealed class ResourceManager : IDisposable
         }
     }
 
+    /// <summary>A resource made in code rather than read from a file, kept under <paramref name="name"/> as a file's
+    /// path would be: a test's, or a tool's. A name kept already takes the new resource, which its handles then find.</summary>
+    public Handle<T> Add<T>(string name, T resource) where T : class
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(resource);
+        var store = StoreOf<T>();
+        var key = KeyOf(name);
+        if (store.TryFind(key, out var slot))
+        {
+            ref var held = ref store.At(slot);
+            if (held.Resource is { } old && !ReferenceEquals(old, resource)) store.Loader.Release(old);
+            held.Holders++;
+        }
+        else slot = store.Open(key, IdOfKey(key));
+        ref var entry = ref store.At(slot);
+        (entry.Resource, entry.State, entry.Error) = (resource, ResourceState.Ready, null);
+        return store.HandleAt(slot);
+    }
+
     public Handle<T> LoadAsync<T>(AssetId id) where T : class => LoadAsync<T>(id.ToString());
 
     /// <summary>The resource at <paramref name="path"/>, decoded on a loading thread and made by a later
