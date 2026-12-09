@@ -459,6 +459,38 @@ unsafe void GraphsRun()
     }
     holder.Destroy();
 
+    // Text variables: kept when they differ from the graph's, read back as text though one looks like a UUID.
+    var namer = scripting.Graphs.Load("res://namer.fxgraph", GraphGame.Namer(scripting.Graphs.Api.Types.Values.First(type => type.Kind == Fluxion.Graph.Compiler.TypeKind.String).Name), new AssetId(Uuid.FromUInt128(0x53)));
+    var lampNamed = world.Spawn();
+    lampNamed.Name = "Lamp";
+    var naming = lampNamed.AddGraph(namer);
+    world.Step();
+    string Said(GraphScript graph, string name) => ((ReflectStr*)graph.Instance!.Variable(name)!.Value.Address)->ToString();
+    Check(namer.HasCode && Said(naming, "title") == "plain" && Said(naming, "called") == "Lamp",
+          "a graph keeps text in its variables: " + string.Join("; ", scripting.Host.Diagnostics(namer.Module).Select(said => said.Message)));
+    var looksLikeUuid = Uuid.FromUInt128(0x1234).ToString();
+    var code = Encoding.UTF8.GetBytes(looksLikeUuid);
+    fixed (byte* bytes = code)
+    {
+        var given = new ReflectStr(bytes, (nuint)code.Length);
+        naming.Instance!.Set("code", &given);
+    }
+    var namedScene = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = lampNamed.Id }));
+    Check(namedScene.Contains("\"called\": \"Lamp\"") && namedScene.Contains($"\"code\": \"{looksLikeUuid}\"") && !namedScene.Contains("\"title\""),
+          "a scene keeps the text that differs from the graph's: " + namedScene);
+    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.Graphs.Attach(again);
+        var lampAgain = Scene.Load(again, Encoding.UTF8.GetBytes(namedScene.Replace("\"called\": \"Lamp\"", "\"title\": \"fancy\", \"called\": \"Lamp\""))).Single();
+        var notStarted = Encoding.UTF8.GetString(Scene.Save(again, new SceneSaveOptions { Root = lampAgain.Id }));
+        Check(notStarted.Contains($"\"code\": \"{looksLikeUuid}\"") && notStarted.Contains("\"title\": \"fancy\""), "and writes it as it read it before it starts: " + notStarted);
+        again.Step();
+        var readNamer = (GraphScript)lampAgain.Scripts[0];
+        Check(Said(readNamer, "title") == "fancy" && Said(readNamer, "code") == looksLikeUuid && Said(readNamer, "called") == "Lamp",
+              $"and gives it back as text: {Said(readNamer, "title")} {Said(readNamer, "code")}");
+    }
+    lampNamed.Destroy();
+
     var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(scripting.Graphs.Api.Handle));
     Check(presser.HasCode, "a graph calls the input and the time in use, and an object it holds by handle: "
           + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));

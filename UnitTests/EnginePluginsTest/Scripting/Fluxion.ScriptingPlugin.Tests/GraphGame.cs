@@ -184,6 +184,22 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Text kept: a title with a default, the name of its entity taken as it starts, and a code a scene gives.</summary>
+    public static string Namer(string text)
+    {
+        var graph = new GraphFile { Name = "namer" };
+        graph.Variables.Add(new Variable { Name = "title", Type = text, Default = "plain", Exported = true });
+        graph.Variables.Add(new Variable { Name = "called", Type = text, Exported = true });
+        graph.Variables.Add(new Variable { Name = "code", Type = text, Exported = true });
+        var start = Hook(graph, "OnStart", out var entry);
+        var called = Node(start, "var.set", "called");
+        var name = Node(start, "call", "Entity.Name");
+        start.Link(Node(start, "self"), "value", name, "self");
+        start.Link(name, "value", called, "value");
+        start.Link(entry, "then", called, "in");
+        return graph.Write();
+    }
+
     public static string Presser(string handle)
     {
         var graph = new GraphFile { Name = "presser" };

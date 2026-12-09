@@ -255,7 +255,7 @@ public sealed class Graph
     internal void Found(GraphFile model, byte[] image)
     {
         Pending = null;
-        Variables = GraphVariable.Read(image);
+        Variables = GraphVariable.Read(image, Graphs.Api);
         var host = Graphs.Host;
         Starts = host.HasHook(Module, Graphs.Start);
         FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
@@ -286,17 +286,24 @@ public sealed class Graph
 
 /// <summary>A variable of a graph's: its name and type as the reflection registry names it, its bytes in an instance,
 /// what a new instance holds there, and whether the graph shows it (what an inspector lists and a scene keeps).</summary>
-public sealed class GraphVariable(string name, string type, int offset, byte[] initial, bool exported)
+public sealed class GraphVariable(string name, string type, int offset, byte[] initial, bool exported, bool holdsText)
 {
     public string Name { get; } = name;
     public string Type { get; } = type;
     public int Offset { get; } = offset;
     public int Size => Initial.Length;
+    /// <summary>What a new instance holds, as the image gives it: where it holds text, the text's place in the image.</summary>
     public byte[] Initial { get; } = initial;
     public bool Exported { get; } = exported;
+    /// <summary>Whether it is or has text, which the instance owns: written only through <see cref="GraphInstance.Set"/>,
+    /// and compared with its initial value by <see cref="GraphInstance.AtInitial"/>.</summary>
+    public bool HoldsText { get; } = holdsText;
+
+    private static bool TextIn(ApiDescription api, string type) =>
+        api.Type(type) is { } info && (info.Kind == TypeKind.String || info.Kind == TypeKind.Record && info.Fields.Any(field => TextIn(api, field.Type)));
 
     /// <summary>The variables of a compiled image, from its header.</summary>
-    internal static unsafe GraphVariable[] Read(byte[] image)
+    internal static unsafe GraphVariable[] Read(byte[] image, ApiDescription api)
     {
         fixed (byte* at = image)
         {
@@ -309,8 +316,9 @@ public sealed class GraphVariable(string name, string type, int offset, byte[] i
                 var initial = new byte[variable.Size];
                 if (variable.Initial != ImageFormat.None)
                     new ReadOnlySpan<byte>(at + header->Constants.Offset + variable.Initial, initial.Length).CopyTo(initial);
-                read[index] = new GraphVariable(Text(at, header, variable.Name), Text(at, header, variable.Type), (int)variable.Offset, initial,
-                                                (variable.Flags & ImageFormat.VariableExported) != 0);
+                var type = Text(at, header, variable.Type);
+                read[index] = new GraphVariable(Text(at, header, variable.Name), type, (int)variable.Offset, initial,
+                                                (variable.Flags & ImageFormat.VariableExported) != 0, TextIn(api, type));
             }
             return read;
         }
