@@ -26,6 +26,8 @@ public sealed class SceneWriter
     private readonly Dictionary<ushort, (SceneComponent? Component, bool Disabled)> _byId = [];
     private readonly Dictionary<EntityId, int> _archetypeOf = [];
     private readonly List<(SceneComponent Component, bool Disabled)> _written = [];
+    /// <summary>The script types this save met that no scene can make, each said once.</summary>
+    private readonly HashSet<ScriptType> _notMade = [];
     private SceneKept? _kept;
     private Scripts? _scripts;
 
@@ -129,7 +131,14 @@ public sealed class SceneWriter
         Json.WriteEndArray();
     }
 
-    private static bool Writable(Script script) => !script.Stopped && script.ScriptType.CanCreate;
+    private bool Writable(Script script)
+    {
+        if (script.Stopped) return false;
+        if (script.ScriptType.CanCreate) return true;
+        if (_notMade.Add(script.ScriptType))
+            Diagnostics.Log.Warning($"{script.ScriptType.Name} is not saved in the scene: each of its constructors takes arguments, and one with none, private if need be, lets a scene make it");
+        return false;
+    }
 
     private void WriteScript(Script script)
     {

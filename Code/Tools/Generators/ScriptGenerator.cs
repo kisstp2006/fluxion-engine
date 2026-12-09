@@ -34,7 +34,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     private const string ListName = "System.Collections.Generic.List<T>";
     private const string NumericsName = "System.Numerics.";
     private const string UnsafeName = "global::System.Runtime.CompilerServices.Unsafe";
-    private const string LeftOutKind = "left out", NotHeardKind = "not heard";
+    private const string LeftOutKind = "left out", NotHeardKind = "not heard", NotMadeKind = "not made";
     private const int MostDepth = 8;
 
     /// <summary>The vectors a scene holds as the lists of their numbers.</summary>
@@ -56,10 +56,19 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         "FXCORE005", "A message a generic script hears by its type parameter", "{0} hears {1}, which its type arguments decide, and nothing connects it",
         "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    /// <summary>A script type and its table's code: what makes one, its field table, its scene reader and writer and
-    /// their helpers, and what is wrong, a line a problem of a kind, a member and why, tab-separated.</summary>
-    private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, bool CanCreate,
-        string Fields, string Read, string Write, string Extra, string Problems, Location? Where);
+    private static readonly DiagnosticDescriptor NotMade = new(
+        "FXCORE007", "A script no scene can make",
+        "{0} is put on by code only and never saved in a scene, as each of its constructors takes arguments; a constructor with none, private if need be, lets a scene make it",
+        "Fluxion.Core", DiagnosticSeverity.Info, isEnabledByDefault: true);
+
+    /// <summary>A script type and its table's code: the code that makes one for a scene (null when none can), its field
+    /// table, its scene reader and writer and their helpers, and what is wrong, a line a problem of a kind, a member and
+    /// why, tab-separated.</summary>
+    private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, string? Make,
+        string Fields, string Read, string Write, string Extra, string Problems, Location? Where)
+    {
+        public bool CanCreate => Make != null;
+    }
 
     /// <summary>What one script's code is written into, and the helpers it has written already, by type.</summary>
     private sealed class Code(int number)
@@ -82,17 +91,48 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var scripts = context.SyntaxProvider.CreateSyntaxProvider(
             static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
             static (declared, token) => Describe(declared, token));
-        context.RegisterSourceOutput(scripts.Where(static script => script != null).Collect(), Emit);
+        // Each closed type of a generic script of the project's that its code names gets a table of its own, so that a
+        // scene holds it under that name.
+        var closed = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is GenericNameSyntax,
+            static (named, token) => DescribeClosed(named, token));
+        context.RegisterSourceOutput(scripts.Where(static script => script != null).Collect().Combine(closed.Where(static script => script != null).Collect()),
+            static (context, both) => Emit(context, both.Left.AddRange(both.Right)));
     }
 
-    private static ScriptInfo? Describe(GeneratorSyntaxContext declared, CancellationToken token)
+    private static ScriptInfo? Describe(GeneratorSyntaxContext declared, CancellationToken token) =>
+        declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is INamedTypeSymbol type ? DescribeType(type) : null;
+
+    /// <summary>A generic script of the project's, closed with types its code can name: <c>Holder&lt;Coin&gt;</c>.</summary>
+    private static ScriptInfo? DescribeClosed(GeneratorSyntaxContext named, CancellationToken token)
     {
-        if (declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is not INamedTypeSymbol type || type.IsAbstract)
+        if (named.SemanticModel.GetSymbolInfo(named.Node, token).Symbol is not INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } type
+            || type.TypeArguments.Any(Open) || !type.TypeArguments.All(Nameable) || !type.OriginalDefinition.Locations.Any(location => location.IsInSource))
             return null;
-        // A type the registration cannot name is left to the engine, which then calls every hook.
+        return DescribeType(type);
+    }
+
+    /// <summary>Whether generated code can name a type: none of it private or protected.</summary>
+    private static bool Nameable(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => Nameable(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.All(Nameable) && Visible(named),
+        _ => true,
+    };
+
+    private static bool Visible(INamedTypeSymbol type)
+    {
         for (var outer = type; outer != null; outer = outer.ContainingType)
             if (outer.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected or Accessibility.ProtectedAndInternal)
-                return null;
+                return false;
+        return true;
+    }
+
+    private static ScriptInfo? DescribeType(INamedTypeSymbol type)
+    {
+        if (type.IsAbstract) return null;
+        // A type the registration cannot name is left to the engine, which then calls every hook.
+        if (!Visible(type)) return null;
         var hooks = 0;
         var isScript = false;
         for (var level = type; level != null; level = level.BaseType)
@@ -121,13 +161,13 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             else hears.Add(TypeOf(message));
         }
         var where = type.Locations.FirstOrDefault();
-        if (type.IsGenericType)
-            return new(TypeOf(type.ConstructUnboundGenericType()), FullName(type), hooks, string.Join(",", hears), Generic: true, CanCreate: false,
+        if (type.IsGenericType && type.TypeArguments.Any(Open))
+            return new(TypeOf(type.ConstructUnboundGenericType()), FullName(type), hooks, string.Join(",", hears), Generic: true, Make: null,
                        "", "", "", "", code.Problems.ToString(), where);
 
         var typeName = TypeOf(type);
-        var canCreate = type.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0
-            && constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal);
+        var make = Maker(code, type, typeName);
+        if (make == null) code.Problems.Append(NotMadeKind).AppendLine("\t\t");
         var seen = new HashSet<string>();
         for (var level = type; level != null && level.ToDisplayString() != ScriptName; level = level.BaseType)
             foreach (var member in level.GetMembers())
@@ -160,8 +200,23 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                 }
                 AddMember(code, typeName, member, key, valueType);
             }
-        return new(typeName, FullName(type), hooks, string.Join(",", hears), Generic: false, canCreate, code.Fields.ToString(),
-                   code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
+        // A closed generic one is named as its code names it: Game.Holder<Game.Coin>.
+        return new(typeName, type.IsGenericType ? type.ToDisplayString() : FullName(type), hooks, string.Join(",", hears), Generic: false, make,
+                   code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
+    }
+
+    /// <summary>The code that makes one for a scene: a constructor that needs no arguments given, called, or one that
+    /// takes none however private, through an accessor. Null when each constructor takes arguments.</summary>
+    private static string? Maker(Code code, INamedTypeSymbol type, string typeName)
+    {
+        if (type.InstanceConstructors.Any(constructor => constructor.Parameters.All(parameter => parameter.IsOptional || parameter.IsParams)
+                && constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
+            return $"new {typeName}()";
+        if (!type.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0)) return null;
+        var accessor = code.Next("Make");
+        code.Extra.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)] private static extern ")
+            .Append(typeName).Append(' ').Append(accessor).AppendLine("();");
+        return accessor + "()";
     }
 
     private static IFieldSymbol? BackingField(INamedTypeSymbol level, IPropertySymbol property) =>
@@ -413,7 +468,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             else source.Append("new ").Append(Scripting).Append("ScriptType<").Append(script.TypeName).Append(">(");
             source.Append(Literal(script.Name)).Append(", ").Append(hooks);
             if (script.CanCreate)
-                source.Append(", static () => new ").Append(script.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number);
+                source.Append(", static () => ").Append(script.Make).Append(", Read").Append(number).Append(", Write").Append(number);
             source.Append(')');
             if (script.Hears.Length > 0 || script.Fields.Length > 0)
             {
@@ -458,6 +513,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         {
             var parts = line.TrimEnd('\r').Split('\t');
             if (parts[0] == NotHeardKind) context.ReportDiagnostic(Diagnostic.Create(NotHeard, script.Where, script.Name, parts[1]));
+            else if (parts[0] == NotMadeKind) context.ReportDiagnostic(Diagnostic.Create(NotMade, script.Where, script.Name));
             else context.ReportDiagnostic(Diagnostic.Create(LeftOut, script.Where, script.Name, parts[1], parts[2]));
         }
     }
