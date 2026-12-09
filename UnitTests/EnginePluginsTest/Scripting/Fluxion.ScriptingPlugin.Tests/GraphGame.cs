@@ -63,6 +63,33 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Counts the presses its <c>OnInput</c> hears and takes them, and counts what its
+    /// <c>OnUnhandledInput</c> hears: input as a record, and a hook's result.</summary>
+    public static string Taker()
+    {
+        var graph = new GraphFile { Name = "taker" };
+        graph.Variables.Add(new Variable { Name = "presses", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "unhandled", Type = "int" });
+
+        var input = Hook(graph, "OnInput", out var heard);
+        var parts = Node(input, "break");
+        parts.Type = "ScriptInput";
+        input.Link(heard, "input", parts, "value");
+        var pressed = Node(input, "flow.branch");
+        input.Link(heard, "then", pressed, "in");
+        input.Link(parts, "Pressed", pressed, "condition");
+        var counted = Add(input, "presses", null, null, 1);
+        input.Link(pressed, "true", counted, "in");
+        input.Link(counted, "then", Node(input, "return").Set("value", true), "in");
+        input.Link(pressed, "false", Node(input, "return").Set("value", false), "in");
+
+        var unhandled = Hook(graph, "OnUnhandledInput", out var missed);
+        var noted = Add(unhandled, "unhandled", null, null, 1);
+        unhandled.Link(missed, "then", noted, "in");
+        unhandled.Link(noted, "then", Node(unhandled, "return").Set("value", false), "in");
+        return graph.Write();
+    }
+
     /// <summary>Keeps <c>Doors.Twice</c> of 3 each frame, what else it takes left to its defaults: a graph linked to a
     /// game's own part of the API.</summary>
     public static string Speeder()

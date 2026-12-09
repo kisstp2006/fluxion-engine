@@ -28,6 +28,7 @@ public sealed class Graphs : IDisposable
 
     // The hooks of Script's a graph has, as the API names them: a graph's function of that name is the hook.
     public const string StartHook = "OnStart", FixedUpdateHook = "OnFixedUpdate", UpdateHook = "OnUpdate", StopHook = "OnStop";
+    public const string InputHook = "OnInput", UnhandledInputHook = "OnUnhandledInput";
 
     private readonly ScriptingHost _scripting;
     private readonly Dictionary<string, Graph> _byPath = [];
@@ -45,6 +46,8 @@ public sealed class Graphs : IDisposable
         FixedUpdate = scripting.Api.Hook(FixedUpdateHook);
         Update = scripting.Api.Hook(UpdateHook);
         Stop = scripting.Api.Hook(StopHook);
+        Input = scripting.Api.Hook(InputHook);
+        UnhandledInput = scripting.Api.Hook(UnhandledInputHook);
         scripting.Host.Reloaded += Reloaded;
         scripting.Host.Reported += Reported;
         ScriptApiParts.Added += ApiAdded;
@@ -64,6 +67,8 @@ public sealed class Graphs : IDisposable
     internal uint FixedUpdate { get; }
     internal uint Update { get; }
     internal uint Stop { get; }
+    internal uint Input { get; }
+    internal uint UnhandledInput { get; }
 
     /// <summary>Where graphs given by their asset are read from: the game's files.</summary>
     public void Attach(GameFiles files) => _files = files;
@@ -241,7 +246,7 @@ public sealed class Graph
 
     /// <summary>What a reload is loading: its model and image, found when the host says it loaded.</summary>
     internal (GraphFile Model, byte[] Image)? Pending { get; set; }
-    internal bool Starts, FixedUpdates, Updates, Stops;
+    internal bool Starts, FixedUpdates, Updates, Stops, Inputs, UnhandledInputs;
     internal Handler[] Handlers = NoHandlers;
 
     /// <summary>A handler of a message an entity hears: the message, and the graph's function that hears it.</summary>
@@ -256,6 +261,8 @@ public sealed class Graph
         FixedUpdates = host.HasHook(Module, Graphs.FixedUpdate);
         Updates = host.HasHook(Module, Graphs.Update);
         Stops = host.HasHook(Module, Graphs.Stop);
+        Inputs = host.HasHook(Module, Graphs.Input);
+        UnhandledInputs = host.HasHook(Module, Graphs.UnhandledInput);
         var handlers = new List<Handler>();
         foreach (var function in model.Functions)
         {
