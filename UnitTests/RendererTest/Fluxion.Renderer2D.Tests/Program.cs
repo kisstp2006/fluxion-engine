@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Text;
 using Fluxion.Core.Application;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Physics2D;
 using Fluxion.Renderer2D;
@@ -170,6 +171,19 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Check(physics.BodyCount == 1 && physics.Physics.ShapeCount == 1, $"two solid tiles side by side are one box on one body: {physics.BodyCount} bodies, {physics.Physics.ShapeCount} shapes");
     Check(physics.CastRay(new Vector2(8, -8), new Vector2(8, 24)) is { } hit && hit.Collider == map.Id && hit.Shape == map.Id, "a ray stops at the tiles, and names the map");
     Check(physics.CastRay(new Vector2(40, -8), new Vector2(40, 24)) is null, "a tile its set says nothing of stops nothing");
+
+    // As a script casts it, through the scripting API: a hit is a record whose collider is the entity's handle, and
+    // none is a hit of no collider.
+    var physicsApi = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.Physics2D");
+    var castRay = physicsApi.Functions.Single(function => function.Name == "PhysicsWorld2D.CastRay");
+    Check(physicsApi.Types.Single(type => type.Name == "RayHit2D").Fields.Take(2).All(field => field.Type == "handle") && castRay.Result == "RayHit2D"
+          && castRay.Parameters.Select(parameter => parameter.Default).SequenceEqual([null, null, uint.MaxValue, false]),
+          "a ray's hit is in the scripting API, its entities as handles");
+    var struck = world.AddSystem(new RayProbe(castRay, new Vector2(8, -8), new Vector2(8, 24)));
+    var missed = world.AddSystem(new RayProbe(castRay, new Vector2(40, -8), new Vector2(40, 24)));
+    world.Step();
+    Check(struck.Hit.Collider == map.Id && struck.Hit.Point.Y == 0 && struck.Hit.Normal == new Vector2(0, -1) && missed.Hit.Collider.IsNone,
+          $"and a script's ray gives the entity it met, where and which way: {struck.Hit}");
     map.EraseTile(0, 0);
     map.EraseTile(1, 0);
     physics.Sync();
@@ -275,3 +289,20 @@ Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>Casts a ray each step as a script does, through the scripting API's call.</summary>
+internal sealed unsafe class RayProbe(ApiFunction castRay, Vector2 from, Vector2 to) : GameSystem
+{
+    public RayHit2D Hit;
+
+    protected override void Update()
+    {
+        Vector2 start = from, end = to;
+        var mask = uint.MaxValue;
+        var sensors = false;
+        RayHit2D hit;
+        void** args = stackalloc void*[] { &start, &end, &mask, &sensors };
+        castRay.Invoke(new ApiArgs(args), new ApiResult(&hit));
+        Hit = hit;
+    }
+}
