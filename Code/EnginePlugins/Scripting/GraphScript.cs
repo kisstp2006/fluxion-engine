@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
@@ -31,7 +32,8 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     // The instance's native pointer kept here too: an update reaches it without loading the wrapper first, one miss
     // of the cache fewer for each graph of a large world.
     private void* _pointer;
-    /// <summary>The values a scene gave its variables, as JSON, kept until it starts.</summary>
+    /// <summary>The values a scene gave its variables, as JSON, kept until it starts; a UUID also as the entity it names,
+    /// which a handle variable takes and text does not.</summary>
     private Dictionary<string, string>? _given;
     private Dictionary<string, EntityId>? _givenEntities;
     private int _connectedVersion;
@@ -115,9 +117,10 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
 
     bool IScriptVariables.ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value)
     {
-        // Text is no graph variable's, so a UUID is an entity a handle names: found in the scene first, then the world.
+        // A UUID is an entity a handle names, found in the scene first, then the world; or text. Which, the graph says when it
+        // starts.
         if (value.TokenType == JsonTokenType.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(ref value, name);
-        else (_given ??= [])[name] = scene.RawText(ref value);
+        (_given ??= [])[name] = scene.RawText(ref value);
         return true;
     }
 
@@ -126,15 +129,13 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         var json = scene.Json;
         if (_instance is null || _graph is null)
         {
+            // An entity by its UUID in the scene written; anything else as it was read.
             foreach (var (name, value) in _given ?? [])
             {
                 json.WritePropertyName(name);
-                json.WriteRawValue(value, skipInputValidation: true);
-            }
-            foreach (var (name, entity) in _givenEntities ?? [])
-            {
-                json.WritePropertyName(name);
-                scene.EntityValue(entity);
+                if (_givenEntities is not null && _givenEntities.TryGetValue(name, out var entity) && scene.World.Entities.IsAlive(entity))
+                    scene.EntityValue(entity);
+                else json.WriteRawValue(value, skipInputValidation: true);
             }
             return;
         }
@@ -153,7 +154,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
                 scene.EntityValue(entity);
                 continue;
             }
-            if (new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial)) continue;
+            if (variable.HoldsText ? _instance.AtInitial(variable.Name) : new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial)) continue;
             json.WritePropertyName(variable.Name);
             json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
         }
@@ -162,31 +163,50 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     /// <summary>What the scene gave its variables, into its instance: each by its name, as the graph's type reads it.</summary>
     private void TakeGiven()
     {
-        foreach (var (name, entity) in _givenEntities ?? [])
+        var graph = _graph!;
+        foreach (var (name, value) in _given ?? [])
         {
-            if (_graph!.Variables.FirstOrDefault(variable => variable.Name == name) is { } variable && variable.Type == _graph.Graphs.Api.Handle)
-                *(ulong*)((byte*)_instance!.Memory + variable.Offset) = entity.Value;
-            else Log.Warning($"{_graph.Path} has no handle variable \"{name}\", and the entity a scene gave it is passed over");
-        }
-        _givenEntities = null;
-        if (_given is null) return;
-        foreach (var (name, value) in _given)
-        {
-            if (_instance!.Variable(name) is not { } variable)
+            if (graph.Variables.FirstOrDefault(variable => variable.Name == name) is not { } variable)
             {
-                Log.Warning($"{_graph!.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
+                Log.Warning($"{graph.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
                 continue;
             }
+            if (variable.Type == graph.Graphs.Api.Handle && _givenEntities is not null && _givenEntities.TryGetValue(name, out var entity))
+            {
+                *(ulong*)((byte*)_instance!.Memory + variable.Offset) = entity.Value;
+                continue;
+            }
+            var place = _instance!.Variable(name)!.Value;
             try
             {
-                variable.FromJson(value);
+                if (variable.HoldsText) GiveText(variable, place.Type, value);
+                else place.FromJson(value);
             }
             catch (ReflectException wrong)
             {
-                Log.Warning($"{_graph!.Path}: the value a scene gave \"{name}\" is no {variable.Type.Name} ({wrong.Message}), and is passed over");
+                Log.Warning($"{graph.Path}: the value a scene gave \"{name}\" is no {variable.Type} ({wrong.Message}), and is passed over");
             }
         }
         _given = null;
+        _givenEntities = null;
+    }
+
+    /// <summary>A variable that holds text given its JSON: read over a copy of what it holds, the text into an arena, then
+    /// given to the instance, which copies the text as its own.</summary>
+    private void GiveText(GraphVariable variable, ReflectType type, string json)
+    {
+        var copy = (byte*)NativeMemory.Alloc((nuint)Math.Max(variable.Size, 1));
+        try
+        {
+            new ReadOnlySpan<byte>((byte*)_instance!.Memory + variable.Offset, variable.Size).CopyTo(new Span<byte>(copy, variable.Size));
+            using var arena = new Arena();
+            new Value(type, copy).FromJson(json, arena);
+            _instance.Set(variable.Name, copy);
+        }
+        finally
+        {
+            NativeMemory.Free(copy);
+        }
     }
 
     /// <summary>Its handlers of messages, connected to its entity for the graph's code as it is now.</summary>
