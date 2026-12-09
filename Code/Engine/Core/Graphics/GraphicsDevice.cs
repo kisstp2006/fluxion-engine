@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
+using RhiBackend = Fluxion.Rhi.Backend;
+
+namespace Fluxion.Core.Graphics;
+
+/// <summary>What a layer draws into this frame: the window's surface or a texture, its size, and the colour to clear
+/// it to when this layer is the frame's first.</summary>
+public readonly record struct RenderTarget(Surface Surface, Texture Texture, uint Width, uint Height, Color4? Clear)
+{
+    /// <summary>A pass of one colour attachment to the target, cleared when the layer is the first.</summary>
+    public PassDesc Pass()
+    {
+        var pass = new PassDesc { ColorCount = 1 };
+        pass.Colors[0] = new ColorAttachment
+        {
+            Surface = Surface, Texture = Texture, Load = Clear is null ? LoadOp.Keep : LoadOp.Clear, ClearColor = Clear ?? Color4.Black,
+        };
+        return pass;
+    }
+}
+
+/// <summary>A part of every frame's picture, drawn in <see cref="Order"/>: the 2D world, debug drawing, the game's
+/// interface, tool windows. A layer submits its own pass: the first of a frame clears the target, the rest draw over.</summary>
+public abstract class RenderLayer
+{
+    /// <summary>Where it is drawn among the others, lower first.</summary>
+    public virtual int Order => RenderOrder.World;
+
+    public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
+}
+
+/// <summary>The orders the engine's own layers are drawn in.</summary>
+public static class RenderOrder
+{
+    public const int World = 0;
+    public const int Debug = 100;
+    public const int Interface = 200;
+    public const int Tools = 300;
+}
+
+/// <summary>The GPU the game draws with, through the RHI: a window's surface, or a texture of its own when there is
+/// none or when the frames are captured. Each frame it draws its layers in order and presents the picture.</summary>
+public sealed class GraphicsDevice : IDisposable
+{
+    /// <summary>The format every layer's pipelines draw in.</summary>
+    public const Format ColorFormat = Format.Rgba8Unorm;
+    private const int BytesPerPixel = 4;
+
+    private readonly List<RenderLayer> _layers = [];
+    private readonly CommandList _clearOnly = new(capacity: 4);
+    private Surface _surface;
+    private Texture _offscreen;
+    private bool _sorted = true;
+
+    private GraphicsDevice(Device device, uint width, uint height)
+    {
+        Device = device;
+        Width = Math.Max(width, 1);
+        Height = Math.Max(height, 1);
+    }
+
+    public Device Device { get; }
+    public uint Width { get; private set; }
+    public uint Height { get; private set; }
+    public Color4 ClearColor { get; set; } = Color4.Black;
+    /// <summary>Frames drawn into a texture of the device's own, which <see cref="ReadPixels"/> reads, instead of the
+    /// window.</summary>
+    public bool Capturing => _surface.IsNone;
+    public IReadOnlyList<RenderLayer> Layers => _layers;
+
+    /// <summary>A device drawing into <paramref name="nativeWindow"/>, <paramref name="width"/> by
+    /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
+    /// to save.</summary>
+    public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false)
+    {
+        var device = Device.Open(new DeviceDesc { Backend = backend });
+        var graphics = new GraphicsDevice(device, width, height);
+        try
+        {
+            if (capture) graphics.MakeOffscreen();
+            else graphics._surface = device.CreateSurface(new SurfaceDesc
+            {
+                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = PresentMode.Enabled,
+            });
+        }
+        catch
+        {
+            device.Dispose();
+            throw;
+        }
+        return graphics;
+    }
+
+    /// <summary>A device with no window, drawing into a texture: on the CPU when <paramref name="software"/>, the same
+    /// picture on any machine.</summary>
+    public static GraphicsDevice Offscreen(uint width, uint height, bool software = true, RhiBackend backend = RhiBackend.D3D11)
+    {
+        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software }), width, height);
+        graphics.MakeOffscreen();
+        return graphics;
+    }
+
+    private void MakeOffscreen()
+    {
+        if (!_offscreen.IsNone) Device.Destroy(_offscreen);
+        _offscreen = Device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D2, Width = Width, Height = Height, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "frame");
+    }
+
+    public void AddLayer(RenderLayer layer)
+    {
+        if (!_layers.Contains(layer)) _layers.Add(layer);
+        _sorted = false;
+    }
+
+    public bool RemoveLayer(RenderLayer layer) => _layers.Remove(layer);
+
+    /// <summary>The window's new size in pixels.</summary>
+    public void Resize(uint width, uint height)
+    {
+        if (width == 0 || height == 0 || (width == Width && height == Height)) return;
+        (Width, Height) = (width, height);
+        if (_surface.IsNone) MakeOffscreen();
+        else Device.Resize(_surface, width, height);
+    }
+
+    /// <summary>The frame: each layer in order, the first clearing the target, then the picture shown.</summary>
+    public void DrawFrame()
+    {
+        if (!_sorted)
+        {
+            // Stable, so layers of one order keep the order they were added in.
+            var ordered = _layers.Select((layer, index) => (layer, index)).OrderBy(entry => entry.layer.Order).ThenBy(entry => entry.index).Select(entry => entry.layer).ToList();
+            _layers.Clear();
+            _layers.AddRange(ordered);
+            _sorted = true;
+        }
+        Color4? clear = ClearColor;
+        foreach (var layer in _layers)
+        {
+            layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, clear));
+            clear = null;
+        }
+        if (clear is not null)
+        {
+            _clearOnly.Clear();
+            _clearOnly.BeginPass(new RenderTarget(_surface, _offscreen, Width, Height, clear).Pass());
+            _clearOnly.EndPass();
+            Device.Submit(_clearOnly);
+        }
+        if (!_surface.IsNone) Device.Present(_surface);
+    }
+
+    /// <summary>The last frame's pixels, RGBA, top row first; only while <see cref="Capturing"/>.</summary>
+    public byte[] ReadPixels()
+    {
+        if (_offscreen.IsNone) throw new InvalidOperationException("only a device drawing into a texture of its own can read its frame");
+        var pixels = new byte[(int)(Width * Height * BytesPerPixel)];
+        Device.ReadTexture(_offscreen, pixels);
+        return pixels;
+    }
+
+    /// <summary>Writes the last frame as a PNG.</summary>
+    public void SaveCapture(string path)
+    {
+        var png = Fluxion.Image.Image.EncodePng(ReadPixels(), (int)Width, (int)Height);
+        if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
+        File.WriteAllBytes(path, png);
+    }
+
+    /// <summary>A shader of the engine's language (<c>.fxs</c>), compiled for this device's backend.</summary>
+    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) CreateShader(string source, string label)
+    {
+        var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = TargetsOf(Device.Backend) });
+        if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{label}:\n{compiled.Log}");
+        ShaderOutput glsl = compiled[ShaderTarget.Glsl330], es = compiled[ShaderTarget.GlslEs300], hlsl = compiled[ShaderTarget.Hlsl50], spirv = compiled[ShaderTarget.SpirvVulkan];
+        var shader = Device.CreateShader(new ShaderSources
+        {
+            GlslVertex = glsl.VertexText, GlslFragment = glsl.FragmentText,
+            GlslEsVertex = es.VertexText, GlslEsFragment = es.FragmentText,
+            HlslVertex = hlsl.VertexText, HlslFragment = hlsl.FragmentText,
+            SpirvVertex = spirv.VertexWords, SpirvFragment = spirv.FragmentWords,
+            Label = label,
+        });
+        return (shader, compiled);
+    }
+
+    private static ShaderTargets TargetsOf(RhiBackend backend) => backend switch
+    {
+        RhiBackend.Gl => ShaderTargets.Glsl330,
+        RhiBackend.Gles or RhiBackend.WebGl => ShaderTargets.GlslEs300,
+        RhiBackend.D3D11 or RhiBackend.D3D12 => ShaderTargets.Hlsl50,
+        RhiBackend.Vulkan => ShaderTargets.SpirvVulkan,
+        _ => ShaderTargets.All,
+    };
+
+    public void Dispose()
+    {
+        foreach (var layer in _layers.OfType<IDisposable>().ToList()) layer.Dispose();
+        _layers.Clear();
+        if (!_offscreen.IsNone) Device.Destroy(_offscreen);
+        if (!_surface.IsNone) Device.Destroy(_surface);
+        Device.Dispose();
+    }
+}

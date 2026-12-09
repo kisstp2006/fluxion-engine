@@ -2,6 +2,7 @@
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
@@ -31,9 +32,17 @@ public sealed class GameApplicationOptions
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
     public int? FrameLimit { get; set; }
+    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL; Auto picks.</summary>
+    public Fluxion.Rhi.Backend GraphicsBackend { get; set; } = Fluxion.Rhi.Backend.Auto;
+    /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather
+    /// than the window, and with no window on the CPU, so a capture is the same picture on any machine.</summary>
+    public string? CapturePath { get; set; }
+    /// <summary>Plugins on besides those the project file turns on, by their folders.</summary>
+    public IReadOnlyList<string> Plugins { get; set; } = [];
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
-    /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--project FOLDER</c> and
+    /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
+    /// last, <c>--size WxH</c> and <c>--backend d3d11|d3d12|vulkan|gl</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are. Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
@@ -56,6 +65,18 @@ public sealed class GameApplicationOptions
                     break;
                 case "--user" when next is not null:
                     options.UserRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--capture" when next is not null:
+                    options.CapturePath = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--size" when next?.Split('x') is [var wide, var high] && uint.TryParse(wide, out var width) && uint.TryParse(high, out var height):
+                    (options.Width, options.Height) = (width, height);
+                    at++;
+                    break;
+                case "--backend" when next is not null && Enum.TryParse<Fluxion.Rhi.Backend>(next, ignoreCase: true, out var backend):
+                    options.GraphicsBackend = backend;
                     at++;
                     break;
             }
@@ -84,6 +105,9 @@ public sealed class GameApplicationOptions
 /// <summary>A game in a window: the platform and its window, the input fed from its events, and the
 /// <see cref="GameState"/> whose world runs each frame. <see cref="Run"/> runs frames until the window is closed or
 /// <see cref="RequestQuit"/> is called; <see cref="RunFrame"/> runs one, for a host with its own loop.</summary>
+/// <summary>Hears a platform event as it comes.</summary>
+public delegate void PlatformEventHandler(in Event happened);
+
 public class GameApplication : IDisposable
 {
     private bool _disposed;
@@ -104,7 +128,7 @@ public class GameApplication : IDisposable
             using (var project = ProjectFile.Read(Files))
             {
                 MainScene = project.MainScene;
-                Plugins.Start(project, this, EngineVersion);
+                Plugins.Start(project, this, EngineVersion, options.Plugins);
             }
             Context = Context.Create(options.Backend);
         }
@@ -115,16 +139,25 @@ public class GameApplication : IDisposable
             Files.Dispose();
             throw;
         }
-        if (Context.Backend == Backend.None) return;
+        _capturePath = options.CapturePath;
         try
         {
+            if (Context.Backend == Backend.None)
+            {
+                if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
+                return;
+            }
             Window = Context.CreateWindow(new WindowOptions
             {
                 Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable,
             });
+            var window = Window.Value;
+            var (width, height) = window.FramebufferSize;
+            Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
         }
         catch
         {
+            Graphics?.Dispose();
             Context.Dispose();
             Plugins.Dispose();
             Resources.Dispose();
@@ -178,9 +211,25 @@ public class GameApplication : IDisposable
     public void Run()
     {
         for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
+        if (_capturePath is not null) Graphics?.SaveCapture(_capturePath);
     }
 
     private readonly int? _frameLimit;
+    private readonly string? _capturePath;
+
+    /// <summary>The GPU the frames are drawn with, in the layers added to it; null with no window and no capture.</summary>
+    public GraphicsDevice? Graphics { get; private set; }
+
+    /// <summary>Every platform event, before the input has it: what a tool's interface listens to.</summary>
+    public event PlatformEventHandler? PlatformEvent;
+
+    /// <summary>How long the last frame took, from its start to the start of the next, in seconds.</summary>
+    public double LastFrameSeconds { get; private set; }
+
+    /// <summary>How many frames have run.</summary>
+    public long FrameCount { get; private set; }
+
+    private long _frameStarted;
 
     /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
     public string? MainScene { get; private set; }
@@ -190,6 +239,10 @@ public class GameApplication : IDisposable
     public bool RunFrame()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_frameStarted != 0) LastFrameSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(_frameStarted, now).TotalSeconds;
+        _frameStarted = now;
+        FrameCount++;
         Input.BeginFrame();
         Context.Pump();
         while (Context.Poll(out var happened)) HandleEvent(happened);
@@ -198,6 +251,7 @@ public class GameApplication : IDisposable
         Resources.Update();
         Plugins.Update();
         State?.Update();
+        if (Graphics is not null && Window?.IsIconified != true) Graphics.DrawFrame();
         return !QuitRequested;
     }
 
@@ -207,6 +261,8 @@ public class GameApplication : IDisposable
     {
         const uint ProcessWide = 0;
         if (happened.Window != ProcessWide && happened.Window != Window?.Id) return;
+        PlatformEvent?.Invoke(happened);
+        if (happened.Kind == EventKind.FramebufferResize) Graphics?.Resize(happened.Size.Width, happened.Size.Height);
         if (happened.Kind == EventKind.Close)
         {
             RequestQuit();
@@ -225,17 +281,25 @@ public class GameApplication : IDisposable
         finally
         {
             _disposed = true;
-            Window?.Destroy();
-            Context.Dispose();
+            // What draws goes before what it draws with: the plugins' services and the resources, then the GPU, then the window.
             try
-            {
-                if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
-            }
-            finally
             {
                 Plugins.Dispose();
                 Resources.Dispose();
-                Files.Dispose();
+                Graphics?.Dispose();
+            }
+            finally
+            {
+                Window?.Destroy();
+                Context.Dispose();
+                try
+                {
+                    if (CVars.Save() != _settingsAsLoaded) CVars.SaveTo(Files);
+                }
+                finally
+                {
+                    Files.Dispose();
+                }
             }
             GC.SuppressFinalize(this);
         }

@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Core</RootNamespace>
-    <Description>The engine's core: the world and its modules, the frame's phases and the system classes in them, the message bus, time, the input manager with its keyboard, mouse, touch, controllers and actions, settings and commands, the game's files and assets by id, and the application that runs a game state in a window.</Description>
+    <Description>The engine's core: the world and its modules, the frame's phases and the system classes in them, the message bus, time, the input manager with its keyboard, mouse, touch, controllers and actions, settings and commands, the game's files and assets by id, plugins, scenes, the GPU the frame is drawn with in layers, and the application that runs a game state in a window.</Description>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
@@ -15,6 +15,9 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-id/Code/Foundation/Ids/Managed/Fluxion.Id/Fluxion.Id.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-platform/Code/Foundation/Platform/Managed/Fluxion.Platform/Fluxion.Platform.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-vfs/Code/Foundation/FileSystem/Managed/Fluxion.Vfs/Fluxion.Vfs.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-rhi/Code/RendererRHI/Managed/Fluxion.Rhi/Fluxion.Rhi.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-shader/Code/ShaderCompiler/Managed/Fluxion.ShaderCompiler.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-image/Code/Foundation/Image/Managed/Fluxion.Image/Fluxion.Image.csproj" />
     <!-- Describes the engine's own systems, as it does a game's. -->
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
