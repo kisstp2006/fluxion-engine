@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Plugins: registered by the generator from their attributes and namespaces,
+// started in the order they need each other with their services made from
+// what their constructors ask, settings sections read from the project file
+// and its secrets, a plugin's systems added to a state's world, a plugin off
+// left out, and what is wrong said before anything starts.
+using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
+using TestGame.Plugins;
+
+namespace TestGame.Plugins
+{
+    /// <summary>What the plugins below did, in order.</summary>
+    internal static class Happened
+    {
+        public static readonly List<string> Log = [];
+    }
+
+    public enum Region { NorthAmerica, Europe }
+}
+
+namespace TestGame.Plugins.Net
+{
+    [Plugin("Networking", Version = "1.3.0", MinimumEngine = "0.5")]
+    public sealed class NetPlugin : GamePlugin
+    {
+        public override void Start(PluginContext context) => Happened.Log.Add("net started");
+        public override void Stop() => Happened.Log.Add("net stopped");
+    }
+
+    [ProjectSettings("net", Label = "Networking")]
+    public sealed class NetSettings
+    {
+        public string Host = "localhost";
+        public int Port = 80;
+        public Region Region = Region.NorthAmerica;
+    }
+
+    public sealed class NetClient(NetSettings settings) : GameService
+    {
+        public NetSettings Settings { get; } = settings;
+        protected override void Start() => Happened.Log.Add("client started");
+        protected override void Stop() => Happened.Log.Add("client stopped");
+    }
+}
+
+namespace TestGame.Plugins.Scores
+{
+    [Plugin("Scoreboard", Version = "2.0", LeaveOut = ["Examples/**"])]
+    [DependsOn(typeof(Net.NetPlugin), MinimumVersion = "1.2")]
+    [UsesIfPresent(typeof(Unused.UnusedPlugin))]
+    public sealed class ScoresPlugin : GamePlugin
+    {
+        public override void Start(PluginContext context) => Happened.Log.Add("scores started with " + context.Service<Net.NetClient>().Settings.Host);
+        public override void Stop() => Happened.Log.Add("scores stopped");
+    }
+
+    [ProjectSettings("scores")]
+    public sealed class ScoresSettings
+    {
+        public string GameId = "";
+        [Secret] public string PrivateKey = "";
+        public string[] Tables = ["main"];
+        public bool HighFirst = true;
+        public float Wait = 0.5f;
+    }
+
+    public sealed class ScoreBoard(ScoresSettings settings, Net.NetClient net, Board board) : GameService
+    {
+        public ScoresSettings Settings { get; } = settings;
+        public Net.NetClient Net { get; } = net;
+        public Board Board { get; } = board;
+        public int Frames { get; private set; }
+        protected override void Update() => Frames++;
+    }
+
+    /// <summary>Asked for by <see cref="ScoreBoard"/>, so made before it whatever their names.</summary>
+    public sealed class Board : GameService;
+
+    public sealed class Sender : GameSystem
+    {
+        public static int Calls;
+        protected override void Update() => Calls++;
+    }
+}
+
+namespace TestGame.Plugins.Unused
+{
+    [Plugin("Never on")]
+    public sealed class UnusedPlugin : GamePlugin
+    {
+        public override void Start(PluginContext context) => Happened.Log.Add("unused started");
+    }
+
+    [ProjectSettings("unused")]
+    public sealed class UnusedSettings
+    {
+        public int Count = 1;
+    }
+}
+
+internal static partial class Program
+{
+    [ProjectSettings("test_game")]
+    public sealed class TestGameSettings
+    {
+        public string Title = "untitled";
+        public Fluxion.Core.Assets.AssetId FirstLevel;
+    }
+
+    private sealed class Playing : GameState;
+
+    private const string PluginProject = """
+        {
+          "fluxion_project": 2,
+          "application": { "name": "Plugged" },
+          "plugins": { "enabled": ["Scores", "Net"] },
+          "net": { "host": "example.test", "port": 7777, "region": "europe" },
+          "scores": { "game_id": "1234", "tables": ["daily", "weekly"], "high_first": false, "wait": 2, "private_key": "in the wrong file" },
+          "test_game": { "title": "Plugged", "first_level": "uid://0f8fad5b-d9cb-469f-a165-70867728950e" }
+        }
+        """;
+
+    private static void PluginsRegistered()
+    {
+        Check(PluginCatalog.Find("Net") is { Name: "Networking", Version: "1.3.0" }, "a plugin's id is its namespace's last part");
+        var scores = PluginCatalog.Find("Scores")!;
+        Check(scores.DependsOn.SequenceEqual([new PluginDependency("Net", "1.2")]) && scores.UsesIfPresent.SequenceEqual(["Unused"]),
+              "what it needs and uses, by id");
+        Check(scores.LeaveOut.SequenceEqual(["Examples/**"]) && scores.Services.Select(service => service.Type.Name).SequenceEqual(["Board", "ScoreBoard"]),
+              "its files left out of an export, and its services, each after those it asks for");
+        Check(scores.Systems.Length == 1 && scores.Systems[0]() is TestGame.Plugins.Scores.Sender, "and its systems");
+        Check(SettingsCatalog.Find(typeof(TestGame.Plugins.Net.NetSettings)) is { Section: "net", Label: "Networking", Plugin: "Net" }, "a plugin's settings are its own");
+        var game = SettingsCatalog.Find(typeof(TestGameSettings))!;
+        Check(game.Plugin is null && game.Fields.Select(field => field.Key).SequenceEqual(["title", "first_level"]), "the game's settings, keys in snake case");
+        Check(SettingsCatalog.Find(typeof(TestGame.Plugins.Scores.ScoresSettings))!.Fields.Single(field => field.Secret).Key == "private_key", "a secret field is marked");
+    }
+
+    private static void PluginsStarted()
+    {
+        var project = NewFolder("plugged");
+        File.WriteAllText(Path.Combine(project, ProjectFile.FileName), PluginProject);
+        Directory.CreateDirectory(Path.Combine(project, ".fluxion"));
+        File.WriteAllText(Path.Combine(project, ".fluxion", "secrets.json"), """{ "scores": { "private_key": "hidden", "game_id": "not read here" } }""");
+        Happened.Log.Clear();
+        TestGame.Plugins.Scores.Sender.Calls = 0;
+        var options = new GameApplicationOptions { Backend = Backend.None, ProjectRoot = project, UserRoot = TestUserFolder, FixedFrameSeconds = FrameSeconds };
+        using (var application = new GameApplication(options))
+        {
+            var plugins = application.Plugins;
+            Check(plugins.Enabled.Select(plugin => plugin.Id).SequenceEqual(["Net", "Scores"]), "a plugin starts after the one it needs");
+            Check(Happened.Log.SequenceEqual(["net started", "client started", "scores started with example.test"]),
+                  "each plugin, then its services: " + string.Join(", ", Happened.Log));
+            var net = plugins.Settings<TestGame.Plugins.Net.NetSettings>();
+            Check(net is { Host: "example.test", Port: 7777, Region: Region.Europe }, "a section read into its fields, an enum by its snake-case name");
+            var scores = plugins.Settings<TestGame.Plugins.Scores.ScoresSettings>();
+            Check(scores.GameId == "1234" && scores.Tables.SequenceEqual(["daily", "weekly"]) && !scores.HighFirst && scores.Wait == 2f, "strings, arrays, booleans, numbers");
+            Check(scores.PrivateKey == "hidden", "a secret only from the secrets file, and the rest never from it");
+            var game = plugins.Settings<TestGameSettings>();
+            Check(game.Title == "Plugged" && game.FirstLevel == Fluxion.Core.Assets.AssetId.Parse(HeroUid), "the game's own section, an asset by its id");
+            Check(!plugins.TryGetSettings<TestGame.Plugins.Unused.UnusedSettings>(out _) && !plugins.IsEnabled("Unused"), "a plugin off has no settings and does not start");
+            var board = plugins.Service<TestGame.Plugins.Scores.ScoreBoard>();
+            Check(board.Net == plugins.Service<TestGame.Plugins.Net.NetClient>() && board.Board == plugins.Service<TestGame.Plugins.Scores.Board>(), "services made with the services they ask for");
+
+            application.SetState(new Playing());
+            application.RunFrame();
+            application.RunFrame();
+            Check(board.Frames == 2 && TestGame.Plugins.Scores.Sender.Calls == 2, "services and a plugin's systems run every frame");
+            Happened.Log.Clear();
+        }
+        Check(Happened.Log.SequenceEqual(["scores stopped", "client stopped", "net stopped"]), "stopped the other way round: " + string.Join(", ", Happened.Log));
+
+        File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "fluxion_project": 2, "plugins": { "enabled": ["Scores", "Nowhere"] } }""");
+        try
+        {
+            using var broken = new GameApplication(options);
+            Check(false, "a project with plugins missing does not start");
+        }
+        catch (InvalidOperationException wrong)
+        {
+            Check(wrong.Message.Contains("Nowhere is turned on but is not built into the game") && wrong.Message.Contains("Scoreboard needs the plugin Net"),
+                  "what is wrong is said, all of it: " + wrong.Message);
+        }
+        File.WriteAllText(Path.Combine(project, ProjectFile.FileName), """{ "fluxion_project": 1 }""");
+        Check(Throws<FormatException>(() => new GameApplication(options).Dispose()), "a project file of another version is refused");
+        Check(PluginCatalog.AtLeast("1.10", "1.9") && !PluginCatalog.AtLeast("1.2", "1.2.1") && PluginCatalog.AtLeast("2", ""), "versions held number by number");
+    }
+}

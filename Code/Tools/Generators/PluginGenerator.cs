@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The plugins of an assembly, and the settings sections of the engine, the
+// game and the plugins, written down at compile time: each GamePlugin with
+// its attributes, its id (its namespace's last part, its folder), the
+// services in its namespace with what their constructors ask for, the
+// systems in its namespace that can be made with nothing, and every
+// [ProjectSettings] class with a reader and a writer for its fields. A module
+// initializer hands them to the engine, and calls the same of every
+// referenced assembly, so an executable brings in its plugins' assemblies'.
+// Nothing is looked up when the game runs, so it runs compiled ahead of time.
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Fluxion.Core.Generators;
+
+[Generator(LanguageNames.CSharp)]
+public sealed class PluginGenerator : IIncrementalGenerator
+{
+    private const string GamePluginName = "Fluxion.Core.Plugins.GamePlugin";
+    private const string GameServiceName = "Fluxion.Core.Plugins.GameService";
+    private const string GameSystemName = "Fluxion.Core.World.GameSystem";
+    private const string PluginAttributeName = "Fluxion.Core.Plugins.PluginAttribute";
+    private const string DependsOnName = "Fluxion.Core.Plugins.DependsOnAttribute";
+    private const string UsesIfPresentName = "Fluxion.Core.Plugins.UsesIfPresentAttribute";
+    private const string SettingsAttributeName = "Fluxion.Core.Project.ProjectSettingsAttribute";
+    private const string SecretName = "Fluxion.Core.Project.SecretAttribute";
+    private const string ApplicationName = "Fluxion.Core.Application.GameApplication";
+    private const string ContextName = "Fluxion.Core.Plugins.PluginContext";
+    private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
+    private const string GeneratedNamespace = "Fluxion.Generated";
+    private const string ClassPrefix = "PluginsOf_";
+    private const string Plugins = "global::Fluxion.Core.Plugins.";
+    private const string Project = "global::Fluxion.Core.Project.";
+
+    private static readonly DiagnosticDescriptor CannotRegister = new(
+        "FXCORE002", "A plugin part that cannot be registered", "{0} cannot be registered: {1}",
+        "Fluxion.Core", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private enum Kind { Plugin, Service, Settings, System }
+
+    /// <summary>One type of interest, already written as the code that registers it, with its namespace to find its
+    /// plugin by, and what the plugin's own line needs.</summary>
+    private sealed record Part(Kind Kind, string TypeName, string Namespace, string Code, string? Problem, Location? Where,
+        string PluginId = "", string[]? Needs = null);
+
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var parts = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is ClassDeclarationSyntax { BaseList: not null } or ClassDeclarationSyntax { AttributeLists.Count: > 0 },
+            static (declared, token) => Describe(declared, token));
+        var referenced = context.CompilationProvider.Select(static (compilation, _) =>
+            (Name: compilation.AssemblyName ?? "Assembly", Calls: string.Join("\n", ReferencedRegistrations(compilation))));
+        context.RegisterSourceOutput(parts.Where(static part => part != null).Collect().Combine(referenced),
+            static (output, input) => Emit(output, input.Left!, input.Right.Name, input.Right.Calls));
+    }
+
+    private static IEnumerable<string> ReferencedRegistrations(Compilation compilation)
+    {
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
+        {
+            var space = assembly.GlobalNamespace;
+            foreach (var step in GeneratedNamespace.Split('.'))
+            {
+                space = space?.GetNamespaceMembers().FirstOrDefault(inner => inner.Name == step);
+                if (space == null) break;
+            }
+            if (space == null) continue;
+            foreach (var type in space.GetTypeMembers())
+                if (type.Name.StartsWith(ClassPrefix, StringComparison.Ordinal) && type.DeclaredAccessibility == Accessibility.Public)
+                    yield return $"global::{GeneratedNamespace}.{type.Name}.Register();";
+        }
+    }
+
+    private static bool Derives(INamedTypeSymbol type, string baseName)
+    {
+        for (var at = type.BaseType; at != null; at = at.BaseType)
+            if (at.ToDisplayString() == baseName) return true;
+        return false;
+    }
+
+    private static string TypeOf(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    private static string NamespaceOf(INamedTypeSymbol type) =>
+        type.ContainingNamespace is { IsGlobalNamespace: false } space ? space.ToDisplayString() : "";
+
+    /// <summary>A plugin's id: the last part of its namespace, which is its folder.</summary>
+    private static string IdOf(INamedTypeSymbol plugin)
+    {
+        var space = NamespaceOf(plugin);
+        return space.Length == 0 ? "" : space.Substring(space.LastIndexOf('.') + 1);
+    }
+
+    private static string? Unreachable(INamedTypeSymbol type)
+    {
+        for (var at = type; at != null; at = at.ContainingType)
+            if (at.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected) return at.Name;
+        return null;
+    }
+
+    private static AttributeData? AttributeOf(ISymbol symbol, string name) =>
+        symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() == name);
+
+    private static Part? Describe(GeneratorSyntaxContext declared, CancellationToken token)
+    {
+        if (declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is not INamedTypeSymbol type || type.IsAbstract || type.IsGenericType)
+            return null;
+        // A partial class is declared more than once: described at its first declaration only.
+        if (type.DeclaringSyntaxReferences.Length > 1 && type.DeclaringSyntaxReferences[0].GetSyntax(token) != declared.Node) return null;
+        var where = type.Locations.FirstOrDefault();
+        var typeName = TypeOf(type);
+        var space = NamespaceOf(type);
+        if (AttributeOf(type, SettingsAttributeName) is { } settings) return DescribeSettings(type, settings, typeName, space, where);
+        if (Derives(type, GamePluginName)) return DescribePlugin(type, typeName, space, where);
+        if (Derives(type, GameServiceName)) return DescribeService(type, typeName, space, where);
+        if (Derives(type, GameSystemName) && Unreachable(type) == null
+            && type.InstanceConstructors.Any(made => made.Parameters.Length == 0 && made.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal))
+            return new Part(Kind.System, typeName, space, $"static () => new {typeName}()", null, where);
+        return null;
+    }
+
+    private static Part DescribePlugin(INamedTypeSymbol type, string typeName, string space, Location? where)
+    {
+        if (Unreachable(type) is { } hidden) return new(Kind.Plugin, typeName, space, "", $"{hidden} is private or protected", where);
+        var id = IdOf(type);
+        if (id.Length == 0) return new(Kind.Plugin, typeName, space, "", "a plugin needs a namespace of its own, whose last part is its folder", where);
+        string name = type.Name, version = "", engine = "", description = "";
+        var leaveOut = new List<string>();
+        if (AttributeOf(type, PluginAttributeName) is { } plugin)
+        {
+            if (plugin.ConstructorArguments.Length > 0 && plugin.ConstructorArguments[0].Value is string given) name = given;
+            foreach (var named in plugin.NamedArguments)
+            {
+                if (named.Key == "Version" && named.Value.Value is string givenVersion) version = givenVersion;
+                else if (named.Key == "MinimumEngine" && named.Value.Value is string givenEngine) engine = givenEngine;
+                else if (named.Key == "Description" && named.Value.Value is string givenDescription) description = givenDescription;
+                else if (named.Key == "LeaveOut" && !named.Value.IsNull)
+                    leaveOut.AddRange(named.Value.Values.Select(value => value.Value as string).Where(value => value != null)!);
+            }
+        }
+        var depends = new List<string>();
+        var uses = new List<string>();
+        foreach (var attribute in type.GetAttributes())
+        {
+            var attributeName = attribute.AttributeClass?.ToDisplayString();
+            if (attributeName != DependsOnName && attributeName != UsesIfPresentName) continue;
+            if (attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments[0].Value is not INamedTypeSymbol other || !Derives(other, GamePluginName))
+                return new(Kind.Plugin, typeName, space, "", $"[{attribute.AttributeClass?.Name}] names no plugin", where);
+            if (attributeName == UsesIfPresentName)
+            {
+                uses.Add(Literal(IdOf(other)));
+                continue;
+            }
+            var minimum = attribute.NamedArguments.FirstOrDefault(named => named.Key == "MinimumVersion").Value.Value as string ?? "";
+            depends.Add($"new {Plugins}PluginDependency({Literal(IdOf(other))}, {Literal(minimum)})");
+        }
+        var code = $"{Literal(id)}, typeof({typeName}), {Literal(name)}, {Literal(version)}, {Literal(engine)}, {Literal(description)}, "
+                 + $"{Array("string", leaveOut.Select(Literal))}, static () => new {typeName}(), "
+                 + $"{Array(Plugins + "PluginDependency", depends)}, {Array("string", uses)}";
+        return new(Kind.Plugin, typeName, space, code, null, where, id);
+    }
+
+    private static Part DescribeService(INamedTypeSymbol type, string typeName, string space, Location? where)
+    {
+        if (Unreachable(type) is { } hidden) return new(Kind.Service, typeName, space, "", $"{hidden} is private or protected", where);
+        var made = type.InstanceConstructors.Where(constructor => constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
+            .OrderByDescending(constructor => constructor.Parameters.Length).FirstOrDefault();
+        if (made == null) return new(Kind.Service, typeName, space, "", "it has no public or internal constructor", where);
+        var arguments = new List<string>();
+        var needs = new List<string>();
+        foreach (var parameter in made.Parameters)
+        {
+            var asked = parameter.Type as INamedTypeSymbol;
+            var askedName = asked == null ? "" : TypeOf(asked);
+            if (asked != null && AttributeOf(asked, SettingsAttributeName) != null) arguments.Add($"context.Settings<{askedName}>()");
+            else if (asked != null && Derives(asked, GameServiceName))
+            {
+                arguments.Add($"context.Service<{askedName}>()");
+                needs.Add(askedName);
+            }
+            else if (asked?.ToDisplayString() == ApplicationName)
+                arguments.Add("context.Application ?? throw new global::System.InvalidOperationException(\"" + type.Name + " needs an application\")");
+            else if (asked?.ToDisplayString() == ContextName) arguments.Add("context");
+            else
+                return new(Kind.Service, typeName, space, "", $"its constructor asks for {parameter.Type.Name}, which is no settings section, service, application or plugin context", where);
+        }
+        var code = $"new {Plugins}ServiceDescriptor(typeof({typeName}), static context => new {typeName}({string.Join(", ", arguments)}))";
+        return new(Kind.Service, typeName, space, code, null, where, Needs: needs.ToArray());
+    }
+
+    private static Part DescribeSettings(INamedTypeSymbol type, AttributeData attribute, string typeName, string space, Location? where)
+    {
+        if (Unreachable(type) is { } hidden) return new(Kind.Settings, typeName, space, "", $"{hidden} is private or protected", where);
+        if (!type.InstanceConstructors.Any(made => made.Parameters.Length == 0 && made.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal))
+            return new(Kind.Settings, typeName, space, "", "a settings section needs a constructor that takes nothing", where);
+        var section = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "";
+        var label = attribute.NamedArguments.FirstOrDefault(named => named.Key == "Label").Value.Value as string ?? section;
+        var fields = new List<string>();
+        var reads = new StringBuilder();
+        var writes = new StringBuilder();
+        foreach (var field in type.GetMembers().OfType<IFieldSymbol>())
+        {
+            if (field.IsStatic || field.IsConst || field.IsReadOnly || field.DeclaredAccessibility != Accessibility.Public) continue;
+            var key = SnakeCase(field.Name);
+            var secret = AttributeOf(field, SecretName) != null;
+            var read = ReadOf(field, key);
+            var write = WriteOf(field, key);
+            if (read == null || write == null)
+                return new(Kind.Settings, typeName, space, "", $"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold", where);
+            fields.Add($"new {Project}SettingField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {(secret ? "true" : "false")})");
+            var when = secret ? "secrets" : "!secrets";
+            reads.Append("if (").Append(when).Append(" && section.TryGetProperty(").Append(Literal(key)).Append(", out var value_").Append(field.Name)
+                 .Append(")) { var value = value_").Append(field.Name).Append("; ").Append(read).Append(" } ");
+            writes.Append("if (").Append(when).Append(") { ").Append(write).Append(" } ");
+        }
+        var code = $"new {Project}SettingsDescriptor(typeof({typeName}), {Literal(section)}, {Literal(label)}, __FLUXION_PLUGIN__, "
+                 + $"{Array(Project + "SettingField", fields)}, static () => new {typeName}(), "
+                 + $"static (target, section, secrets) => {{ var settings = ({typeName})target; {reads}}}, "
+                 + $"static (target, writer, secrets) => {{ var settings = ({typeName})target; {writes}}})";
+        return new(Kind.Settings, typeName, space, code, null, where);
+    }
+
+    private static string? ReadOf(IFieldSymbol field, string key)
+    {
+        var target = "settings." + field.Name;
+        var type = field.Type;
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_String:
+                return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String) {target} = value.GetString()!;";
+            case SpecialType.System_Boolean:
+                return $"if (value.ValueKind is global::System.Text.Json.JsonValueKind.True or global::System.Text.Json.JsonValueKind.False) {target} = value.GetBoolean();";
+            case SpecialType.System_Int32: return Number(target, "Int32");
+            case SpecialType.System_UInt32: return Number(target, "UInt32");
+            case SpecialType.System_Int64: return Number(target, "Int64");
+            case SpecialType.System_UInt64: return Number(target, "UInt64");
+            case SpecialType.System_Int16: return Number(target, "Int16");
+            case SpecialType.System_UInt16: return Number(target, "UInt16");
+            case SpecialType.System_Byte: return Number(target, "Byte");
+            case SpecialType.System_Single: return Number(target, "Single");
+            case SpecialType.System_Double: return Number(target, "Double");
+        }
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String })
+            return $"if ({Project}SettingsValues.Strings(value) is {{ }} strings) {target} = strings;";
+        if (type.ToDisplayString() == AssetIdName)
+            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String && global::Fluxion.Core.Assets.AssetId.TryParse(value.GetString(), out var id)) {target} = id;";
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
+        {
+            var cases = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
+                .Select(member => $"case {Literal(SnakeCase(member.Name))}: {target} = {TypeOf(enumeration)}.{member.Name}; break; "));
+            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String) switch (value.GetString()) {{ {cases}}}";
+        }
+        return null;
+    }
+
+    private static string Number(string target, string kind) =>
+        $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Number && value.TryGet{kind}(out var number)) {target} = number;";
+
+    private static string? WriteOf(IFieldSymbol field, string key)
+    {
+        var source = "settings." + field.Name;
+        var type = field.Type;
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_String: return $"writer.WriteString({Literal(key)}, {source});";
+            case SpecialType.System_Boolean: return $"writer.WriteBoolean({Literal(key)}, {source});";
+            case SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+                or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Byte or SpecialType.System_Single
+                or SpecialType.System_Double:
+                return $"writer.WriteNumber({Literal(key)}, {source});";
+        }
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String })
+            return $"{Project}SettingsValues.WriteStrings(writer, {Literal(key)}, {source});";
+        if (type.ToDisplayString() == AssetIdName) return $"writer.WriteString({Literal(key)}, {source}.IsNone ? \"\" : {source}.ToString());";
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
+        {
+            var cases = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
+                .Select(member => $"{TypeOf(enumeration)}.{member.Name} => {Literal(SnakeCase(member.Name))}, "));
+            return $"writer.WriteString({Literal(key)}, {source} switch {{ {cases}_ => {source}.ToString() }});";
+        }
+        return null;
+    }
+
+    /// <summary>GameId as game_id, HTTPPort as http_port, Physics2D as physics_2d: as the Zig engine names its keys.</summary>
+    private static string SnakeCase(string name)
+    {
+        var built = new StringBuilder();
+        for (var at = 0; at < name.Length; at++)
+        {
+            var letter = name[at];
+            var breaks = at > 0 && (char.IsUpper(letter) && (!char.IsUpper(name[at - 1]) || at + 1 < name.Length && char.IsLower(name[at + 1]))
+                                    || char.IsDigit(letter) && !char.IsDigit(name[at - 1]));
+            if (breaks && name[at - 1] != '_') built.Append('_');
+            built.Append(char.ToLowerInvariant(letter));
+        }
+        return built.ToString();
+    }
+
+    private static string Literal(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    private static string Array(string elementType, IEnumerable<string> items)
+    {
+        var list = items.ToList();
+        return list.Count == 0 ? $"global::System.Array.Empty<{elementType}>()" : $"new {elementType}[] {{ {string.Join(", ", list)} }}";
+    }
+
+    private static string ClassName(string assembly) =>
+        ClassPrefix + new string(assembly.Select(letter => char.IsLetterOrDigit(letter) ? letter : '_').ToArray());
+
+    /// <summary>A type's plugin: the one whose namespace it is in, the longest such; null for none.</summary>
+    private static Part? PluginOf(string space, List<Part> plugins) =>
+        plugins.Where(plugin => space == plugin.Namespace || space.StartsWith(plugin.Namespace + ".", StringComparison.Ordinal))
+               .OrderByDescending(plugin => plugin.Namespace.Length).FirstOrDefault();
+
+    private static void Emit(SourceProductionContext output, ImmutableArray<Part?> found, string assembly, string referenced)
+    {
+        var parts = new List<Part>();
+        foreach (var part in found)
+        {
+            if (part == null) continue;
+            if (part.Problem != null) output.ReportDiagnostic(Diagnostic.Create(CannotRegister, part.Where, part.TypeName, part.Problem));
+            else parts.Add(part);
+        }
+        var plugins = parts.Where(part => part.Kind == Kind.Plugin).ToList();
+        var settings = parts.Where(part => part.Kind == Kind.Settings).ToList();
+        if (plugins.Count == 0 && settings.Count == 0 && referenced.Length == 0) return;
+
+        var source = new StringBuilder();
+        source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: the plugins and settings sections of this assembly.");
+        source.Append("namespace ").Append(GeneratedNamespace).AppendLine(";");
+        source.AppendLine();
+        source.AppendLine("/// <summary>Hands this assembly's plugins and settings sections to the engine, and those of the assemblies it uses.</summary>");
+        source.Append("public static class ").AppendLine(ClassName(assembly));
+        source.AppendLine("{");
+        source.AppendLine("    private static bool _registered;");
+        source.AppendLine();
+        source.AppendLine("    [global::System.Runtime.CompilerServices.ModuleInitializer]");
+        source.AppendLine("    internal static void Initialize() => Register();");
+        source.AppendLine();
+        source.AppendLine("    public static void Register()");
+        source.AppendLine("    {");
+        source.AppendLine("        if (_registered) return;");
+        source.AppendLine("        _registered = true;");
+        foreach (var call in referenced.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) source.Append("        ").AppendLine(call);
+        foreach (var section in settings)
+        {
+            var plugin = PluginOf(section.Namespace, plugins);
+            source.Append("        ").Append(Project).Append("SettingsCatalog.Add(")
+                  .Append(section.Code.Replace("__FLUXION_PLUGIN__", plugin == null ? "null" : Literal(plugin.PluginId))).AppendLine(");");
+        }
+        foreach (var plugin in plugins)
+        {
+            var services = OrderServices(parts.Where(part => part.Kind == Kind.Service && PluginOf(part.Namespace, plugins) == plugin).ToList());
+            var systems = parts.Where(part => part.Kind == Kind.System && PluginOf(part.Namespace, plugins) == plugin).Select(part => part.Code);
+            source.Append("        ").Append(Plugins).Append("PluginCatalog.Add(new ").Append(Plugins).Append("PluginDescriptor(").Append(plugin.Code)
+                  .Append(", ").Append(Array(Plugins + "ServiceDescriptor", services.Select(service => service.Code)))
+                  .Append(", ").Append(Array("global::System.Func<global::Fluxion.Core.World.GameSystem>", systems)).AppendLine("));");
+        }
+        source.AppendLine("    }");
+        source.AppendLine("}");
+        output.AddSource("PluginRegistration.g.cs", source.ToString());
+    }
+
+    /// <summary>A plugin's services, each after the services of its own plugin its constructor asks for.</summary>
+    private static List<Part> OrderServices(List<Part> services)
+    {
+        var ordered = new List<Part>();
+        var placing = new HashSet<string>();
+        void Place(Part service)
+        {
+            if (ordered.Contains(service) || !placing.Add(service.TypeName)) return;
+            foreach (var needed in service.Needs ?? System.Array.Empty<string>())
+                if (services.FirstOrDefault(other => other.TypeName == needed) is { } other) Place(other);
+            ordered.Add(service);
+        }
+        foreach (var service in services.OrderBy(service => service.TypeName, StringComparer.Ordinal)) Place(service);
+        return ordered;
+    }
+}
