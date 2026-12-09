@@ -23,6 +23,9 @@ public sealed class MessageBus
         public abstract void Deliver(GameWorld world);
         public abstract void Clear();
         public abstract void Forget(EntityId entity);
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+        public abstract void Swap(Scripting.CodeReload reload, MessageBus bus);
     }
 
     private sealed class Channel<TMessage> : Channel where TMessage : struct
@@ -71,6 +74,44 @@ public sealed class MessageBus
         public override void Clear() => _queuedCount = 0;
 
         public override void Forget(EntityId entity) => Connections.Remove(entity);
+
+        /// <summary>The handlers of a reload's older code made the newer's; a channel of an older message type
+        /// moves to the newer type's, its waiting messages let go.</summary>
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+        public override void Swap(Scripting.CodeReload reload, MessageBus bus)
+        {
+            if (!reload.IsPrevious(typeof(TMessage)))
+            {
+                Handlers = [.. Handlers.Select(handler => Remade(reload, handler)).OfType<MessageHandler<TMessage>>()];
+                foreach (var (entity, connected) in Connections.ToArray())
+                {
+                    MessageHandler<TMessage>[] kept = [.. connected.Select(handler => Remade(reload, handler)).OfType<MessageHandler<TMessage>>()];
+                    if (kept.Length == 0) Connections.Remove(entity);
+                    else Connections[entity] = kept;
+                }
+                return;
+            }
+            bus.Drop(this, Index);
+            if (reload.Newer(typeof(TMessage)) is not { } newer)
+            {
+                if (Handlers.Length + Connections.Count > 0) reload.Lose($"{typeof(TMessage).Name} is not in the newer code: its handlers let go");
+                return;
+            }
+            var handlerType = typeof(MessageHandler<>).MakeGenericType(newer);
+            foreach (var handler in Handlers)
+                if (reload.RemakeHandler(handler, handlerType) is { } made) bus.HandleAny(newer, made);
+            foreach (var (entity, connected) in Connections)
+                foreach (var handler in connected)
+                    if (reload.RemakeHandler(handler, handlerType) is { } made) bus.ConnectAny(newer, entity, made);
+        }
+
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+        private static Delegate? Remade(Scripting.CodeReload reload, MessageHandler<TMessage> handler) =>
+            reload.IsPrevious(handler.Method.DeclaringType!) || (handler.Target is { } target && reload.IsPrevious(target.GetType()))
+                ? reload.RemakeHandler(handler, typeof(MessageHandler<TMessage>))
+                : handler;
     }
 
     private const int InitialCapacity = 16;
@@ -123,6 +164,32 @@ public sealed class MessageBus
         else channel.Connections[entity] = [.. connected.AsSpan(0, at), .. connected.AsSpan(at + 1)];
         return true;
     }
+
+    /// <summary>A reload's newer code in place of the older in every channel.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal void Swap(Scripting.CodeReload reload)
+    {
+        foreach (var channel in _channels.ToArray()) channel?.Swap(reload, this);
+    }
+
+    private void Drop(Channel channel, int index)
+    {
+        channel.Clear();
+        _channels[index] = null;
+        _inUse.Remove(channel);
+        _connected.Remove(channel);
+    }
+
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    private void HandleAny(Type message, Delegate handler) =>
+        typeof(MessageBus).GetMethod(nameof(Handle))!.MakeGenericMethod(message).Invoke(this, [handler]);
+
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    private void ConnectAny(Type message, EntityId entity, Delegate handler) =>
+        typeof(MessageBus).GetMethod(nameof(Connect))!.MakeGenericMethod(message).Invoke(this, [entity, handler]);
 
     /// <summary>Drops every connection of a dead entity.</summary>
     internal void Forget(EntityId entity)

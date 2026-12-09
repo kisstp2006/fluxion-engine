@@ -224,7 +224,15 @@ public class GameApplication : IDisposable
             if (_forwarder is not null) Log.RemoveWriter(_forwarder);
             throw;
         }
+        Opened?.Invoke(this);
     }
+
+    /// <summary>Every application as it is opened: where a development tool joins the game it runs, as
+    /// <c>fluxion run</c> does for hot reload.</summary>
+    public static event Action<GameApplication>? Opened;
+
+    /// <summary>At the start of each frame, before anything of it runs: where code is swapped between frames.</summary>
+    public event Action? FrameStarting;
 
     private readonly DiagnosticsLayer? _diagnostics;
     private readonly ConsoleLogForwarder? _forwarder;
@@ -292,6 +300,20 @@ public class GameApplication : IDisposable
 
     /// <summary>Ends <see cref="Run"/> after this frame.</summary>
     public void RequestQuit() => QuitRequested = true;
+
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    internal void SwapCode(Fluxion.Core.Scripting.CodeReload reload)
+    {
+        if (State is not { } state) return;
+        var world = state.WorldIfActive;
+        if (reload.IsPrevious(state.GetType()))
+        {
+            if (reload.Remake(state) is GameState made) State = made;
+            else reload.Lose($"{state.GetType().Name}, the game state, is not in the newer code: it runs on as it was");
+        }
+        world?.SwapCode(reload);
+    }
 
     /// <summary>Moves to <paramref name="state"/>: the one before lets go of its world first. Null leaves the
     /// application with nothing running.</summary>
@@ -361,6 +383,7 @@ public class GameApplication : IDisposable
         if (_frameStarted != 0) LastFrameSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(_frameStarted, now).TotalSeconds;
         _frameStarted = now;
         FrameCount++;
+        FrameStarting?.Invoke();
         Input.BeginFrame();
         // A minimised game wakes for the window's events, or a few times a second to carry on.
         if (Window?.IsIconified == true) Context.PumpWait(MinimizedWaitMilliseconds);

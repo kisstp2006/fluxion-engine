@@ -15,6 +15,7 @@ public abstract class GameState : IDisposable
     private GameApplication? _application;
     private GameWorld? _world;
 
+    internal GameWorld? WorldIfActive => _world;
     public GameApplication Application => _application ?? throw new InvalidOperationException("the state is not active");
     public GameWorld World => _world ?? throw new InvalidOperationException("the state is not active");
     public Camera Camera { get; } = new();

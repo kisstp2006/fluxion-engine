@@ -106,6 +106,13 @@ public static class SystemDescriptions
     public static void Add(Type system, SystemDescription description)
     {
         lock (Guard) Described[system] = description;
+        Scripting.LoadedCode.WhenUnloaded(system.Assembly, Forget);
+    }
+
+    private static void Forget(System.Reflection.Assembly assembly)
+    {
+        lock (Guard)
+            foreach (var system in Described.Keys.Where(system => system.Assembly == assembly).ToList()) Described.Remove(system);
     }
 
     internal static SystemDescription Of(Type system)

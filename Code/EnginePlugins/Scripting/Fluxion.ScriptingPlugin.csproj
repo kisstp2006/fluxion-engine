@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.Scripting</RootNamespace>
+    <Description>The game's scripts on the scripting core's host: the C# runtime registered with it, the project's Game and Plugins projects as its modules while developing, built with MSBuild and loaded in collectible contexts, and hot reload that keeps every script's fields, the old code running on when a build fails, its errors with file, line and column.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+</Project>

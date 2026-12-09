@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Collections;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Fluxion.Core.Application;
+using Fluxion.Core.World;
+
+namespace Fluxion.Core.Scripting;
+
+/// <summary>
+/// Swaps the code a running game was built from for newer code of the same project while it runs. Every script,
+/// system, world module and message handler of the older code, and the game state, becomes an object of the newer
+/// code's type of the same name, with its fields kept.
+/// <code>
+/// var reload = new CodeReload([previousGame], [nextGame]);
+/// reload.Apply(application);
+/// foreach (var lost in reload.Lost) Log.Warning(lost);
+/// </code>
+/// <para>A field keeps its value when the newer type has a field of that name. A value of a type both codes share is
+/// kept as it is. A value of the older code's type is converted:</para>
+/// <list type="bullet">
+/// <item>an enum by its member's name;</item>
+/// <item>a struct or object field by field, each object once, so two fields that held one object still do;</item>
+/// <item>an array, list or dictionary item by item;</item>
+/// <item>a delegate that calls the older code, whatever its own type, to the newer code's method of the same name.</item>
+/// </list>
+/// <para>A field the older type did not have keeps what the newer type's constructor gives it. A number keeps its
+/// value when its field changes to another kind of number.</para>
+/// <para>What cannot be carried over is let go and listed in <see cref="Lost"/>: a value that fits no field of the
+/// newer type, a script, system or module whose type the newer code no longer has, and a handler whose method it no
+/// longer has.</para>
+/// <para>A script's waits end, because they belong to the older code. Its <c>OnStart</c> does not run again. What it
+/// hears by <see cref="IHears{TMessage}"/> is connected again as the newer code declares.</para>
+/// </summary>
+[RequiresUnreferencedCode(Why)]
+[RequiresDynamicCode(Why)]
+public sealed class CodeReload
+{
+    internal const string Why = "A reload matches the older code's types to the newer code's by name at run time, which only a build run by the JIT can do, never a NativeAOT one.";
+    private const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private const BindingFlags AnyMethod = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+    private const BindingFlags AnyConstructor = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    private readonly Assembly[] _previous;
+    private readonly Dictionary<string, Assembly> _nextByName;
+    private readonly Dictionary<Type, bool> _isPrevious = [];
+    private readonly Dictionary<Type, Type?> _newer = [];
+    private readonly Dictionary<object, object?> _remade = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Type, Making?> _makings = [];
+    private readonly List<string> _lost = [];
+
+    private static readonly MethodInfo TypeOfHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!;
+    private static readonly MethodInfo CarryValue = typeof(CodeReload).GetMethod(nameof(Carry), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo TypeOfObject = typeof(object).GetMethod(nameof(GetType))!;
+    private static readonly MethodInfo SameType = typeof(Type).GetMethod("op_Equality", [typeof(Type), typeof(Type)])!;
+
+    private readonly record struct FieldPair(FieldInfo Previous, FieldInfo Next);
+
+    /// <summary>How a field's value goes over to the newer object.</summary>
+    private enum Carrying
+    {
+        /// <summary>As it is: a value of a type both codes share that holds nothing of the older code.</summary>
+        AsItIs,
+        /// <summary>As it is when it is of exactly the field's type; otherwise converted, as an object of a type deriving
+        /// from the field's may be the older code's.</summary>
+        AsItIsWhenOfItsType,
+        /// <summary>Through <see cref="TryConvert"/>.</summary>
+        Converted,
+    }
+
+    /// <summary>How objects of one type of the older code are made again: as the newer type, by its constructor or not,
+    /// with the copy of their fields.</summary>
+    private sealed record Making(Type Next, bool ByConstructor, FieldCopy Copy);
+
+    /// <summary>Copies an older object's fields into a newer one's: a method emitted once for each pair of types, as a
+    /// reload makes many objects of few types.</summary>
+    private delegate void FieldCopy(CodeReload reload, object previous, object made, string where);
+
+    /// <param name="previous">The code running now.</param>
+    /// <param name="next">The code taking its place: each assembly of the same name as one of the older.</param>
+    public CodeReload(IEnumerable<Assembly> previous, IEnumerable<Assembly> next)
+    {
+        _previous = [.. previous];
+        _nextByName = next.ToDictionary(assembly => assembly.GetName().Name!, StringComparer.Ordinal);
+    }
+
+    /// <summary>What could not be carried over, each with where it was.</summary>
+    public IReadOnlyList<string> Lost => _lost;
+
+    /// <summary>How many objects of the older code were made again in the newer.</summary>
+    public int Remade { get; private set; }
+
+    /// <summary>Swaps the older code in the application's game state, and in its world.</summary>
+    public void Apply(GameApplication application) => application.SwapCode(this);
+
+    /// <summary>Swaps the older code in a world: its scripts, systems, modules and message handlers.</summary>
+    public void Apply(GameWorld world) => world.SwapCode(this);
+
+    /// <summary>Whether <paramref name="type"/> is the older code's, or made of its types, such as a list of them.</summary>
+    public bool IsPrevious(Type type)
+    {
+        if (_isPrevious.TryGetValue(type, out var known)) return known;
+        var previous = false;
+        foreach (var assembly in _previous)
+            if (LoadedCode.Uses(type, assembly))
+            {
+                previous = true;
+                break;
+            }
+        return _isPrevious[type] = previous;
+    }
+
+    /// <summary>The newer code's type for one of the older: the type of the same name in the newer assembly of the same
+    /// name; for a type made of older ones, such as <c>List&lt;Guard&gt;</c>, the same made of the newer. The type itself
+    /// when it is not the older code's; null when the newer code has no such type.</summary>
+    public Type? Newer(Type type)
+    {
+        if (_newer.TryGetValue(type, out var known)) return known;
+        Type? found;
+        if (!IsPrevious(type)) found = type;
+        else if (type.IsByRef) found = Newer(type.GetElementType()!)?.MakeByRefType();
+        else if (type.IsArray)
+        {
+            var element = Newer(type.GetElementType()!);
+            found = element is null ? null : type.IsSZArray ? element.MakeArrayType() : element.MakeArrayType(type.GetArrayRank());
+        }
+        else if (type.IsConstructedGenericType)
+        {
+            var definition = Newer(type.GetGenericTypeDefinition());
+            var arguments = Array.ConvertAll(type.GenericTypeArguments, Newer);
+            found = definition is null || Array.IndexOf(arguments, null) >= 0 ? null : definition.MakeGenericType(arguments!);
+        }
+        else if (type.HasElementType || type.FullName is null) found = null;
+        else found = _nextByName.TryGetValue(type.Assembly.GetName().Name!, out var next) ? next.GetType(type.FullName, throwOnError: false) : null;
+        return _newer[type] = found;
+    }
+
+    /// <summary>The newer code's object for one of the older, made once with its fields kept. The object itself when it
+    /// is not the older code's; null when the newer code has no type for it.</summary>
+    public object? Remake(object previous)
+    {
+        var type = previous.GetType();
+        if (!IsPrevious(type)) return previous;
+        ref var remembered = ref CollectionsMarshal.GetValueRefOrAddDefault(_remade, previous, out var known);
+        if (known) return remembered;
+        if (MakingOf(type) is not { } making)
+        {
+            Lose($"{type.FullName} is not in the newer code");
+            return null;
+        }
+        var made = Make(making.Next, making.ByConstructor);
+        // Known before its fields are: an object that refers back to itself finds what it became.
+        remembered = made;
+        making.Copy(this, previous, made, making.Next.Name);
+        Remade++;
+        return made;
+    }
+
+    private Making? MakingOf(Type previous)
+    {
+        if (_makings.TryGetValue(previous, out var known)) return known;
+        return _makings[previous] = Newer(previous) is { } next ? new Making(next, MadeByConstructor(next), Emit(previous, next)) : null;
+    }
+
+    private static bool MadeByConstructor(Type type) => !type.IsValueType && type.GetConstructor(AnyConstructor, Type.EmptyTypes) is not null;
+
+    /// <summary>Makes room to remember <paramref name="count"/> more objects made again.</summary>
+    internal void Expect(int count) => _remade.EnsureCapacity(_remade.Count + count);
+
+    /// <summary>Says what was let go, and where.</summary>
+    internal void Lose(string what) => _lost.Add(what);
+
+    /// <summary>An object of the newer code as its constructor makes it, so a field the older type did not have gets
+    /// its own first value; one whose constructor needs arguments, or throws, with every field empty.</summary>
+    private object Make(Type type, bool byConstructor)
+    {
+        if (!byConstructor) return RuntimeHelpers.GetUninitializedObject(type);
+        try
+        {
+            return Activator.CreateInstance(type, nonPublic: true)!;
+        }
+        catch (TargetInvocationException failure)
+        {
+            Lose($"{type.Name}'s constructor threw {failure.InnerException?.GetType().Name}: its fields start empty");
+            return RuntimeHelpers.GetUninitializedObject(type);
+        }
+    }
+
+    /// <summary>How a field's value goes over, as <see cref="TryConvert"/> would carry it but without asking it for the
+    /// values it leaves as they are: those of a type both codes share, other than a script type's table, a handler and a
+    /// list that may hold objects of the older code.</summary>
+    private Carrying CarryingOf(FieldPair pair)
+    {
+        var type = pair.Next.FieldType;
+        if (type != pair.Previous.FieldType || IsPrevious(type)) return Carrying.Converted;
+        if (type.IsValueType || type.IsPointer || type.IsFunctionPointer) return Carrying.AsItIs;
+        if (type == typeof(ScriptType) || typeof(Delegate).IsAssignableFrom(type) || IsCollection(type) && MayHoldPrevious(type))
+            return Carrying.Converted;
+        return type.IsSealed ? Carrying.AsItIs : Carrying.AsItIsWhenOfItsType;
+    }
+
+    /// <summary>The copy for one pair of types, field by field as <see cref="CarryingOf"/> says. A struct is copied inside
+    /// its box.</summary>
+    private FieldCopy Emit(Type previous, Type next)
+    {
+        // Owned by the newer type: made at once, and let go with its code.
+        var method = new DynamicMethod($"Carry{next.Name}", null, [typeof(CodeReload), typeof(object), typeof(object), typeof(string)], next.IsValueType ? typeof(CodeReload) : next, skipVisibility: true);
+        var code = method.GetILGenerator();
+        var older = Unboxed(code, OpCodes.Ldarg_1, previous);
+        var newer = Unboxed(code, OpCodes.Ldarg_2, next);
+        foreach (var pair in PairsOf(previous, next))
+        {
+            var carrying = CarryingOf(pair);
+            if (carrying == Carrying.Converted)
+            {
+                StoreConverted(code, older, newer, pair);
+                continue;
+            }
+            var value = code.DeclareLocal(pair.Previous.FieldType);
+            code.Emit(OpCodes.Ldloc, older);
+            code.Emit(OpCodes.Ldfld, pair.Previous);
+            code.Emit(OpCodes.Stloc, value);
+            var done = code.DefineLabel();
+            if (carrying == Carrying.AsItIsWhenOfItsType)
+            {
+                var asItIs = code.DefineLabel();
+                code.Emit(OpCodes.Ldloc, value);
+                code.Emit(OpCodes.Brfalse, asItIs);
+                code.Emit(OpCodes.Ldloc, value);
+                code.Emit(OpCodes.Call, TypeOfObject);
+                code.Emit(OpCodes.Ldtoken, pair.Next.FieldType);
+                code.Emit(OpCodes.Call, TypeOfHandle);
+                code.Emit(OpCodes.Call, SameType);
+                code.Emit(OpCodes.Brtrue, asItIs);
+                StoreConverted(code, older, newer, pair);
+                code.Emit(OpCodes.Br, done);
+                code.MarkLabel(asItIs);
+            }
+            code.Emit(OpCodes.Ldloc, newer);
+            code.Emit(OpCodes.Ldloc, value);
+            code.Emit(OpCodes.Stfld, pair.Next);
+            code.MarkLabel(done);
+        }
+        code.Emit(OpCodes.Ret);
+        return method.CreateDelegate<FieldCopy>();
+    }
+
+    /// <summary><c>made.field = reload.Carry(previous.field, made.field, typeof(field), where, "field")</c>.</summary>
+    private static void StoreConverted(ILGenerator code, LocalBuilder older, LocalBuilder newer, FieldPair pair)
+    {
+        code.Emit(OpCodes.Ldloc, newer);
+        code.Emit(OpCodes.Ldarg_0);
+        Boxed(code, older, pair.Previous);
+        Boxed(code, newer, pair.Next);
+        code.Emit(OpCodes.Ldtoken, pair.Next.FieldType);
+        code.Emit(OpCodes.Call, TypeOfHandle);
+        code.Emit(OpCodes.Ldarg_3);
+        code.Emit(OpCodes.Ldstr, pair.Next.Name);
+        code.Emit(OpCodes.Call, CarryValue);
+        code.Emit(OpCodes.Unbox_Any, pair.Next.FieldType);
+        code.Emit(OpCodes.Stfld, pair.Next);
+    }
+
+    /// <summary>An argument as its type: the object, or a struct's place inside its box.</summary>
+    private static LocalBuilder Unboxed(ILGenerator code, OpCode argument, Type type)
+    {
+        var local = code.DeclareLocal(type.IsValueType ? type.MakeByRefType() : type);
+        code.Emit(argument);
+        code.Emit(type.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, type);
+        code.Emit(OpCodes.Stloc, local);
+        return local;
+    }
+
+    private static void Boxed(ILGenerator code, LocalBuilder owner, FieldInfo field)
+    {
+        code.Emit(OpCodes.Ldloc, owner);
+        code.Emit(OpCodes.Ldfld, field);
+        if (field.FieldType.IsValueType) code.Emit(OpCodes.Box, field.FieldType);
+    }
+
+    /// <summary>An older field's value as the newer field's, or what the newer field holds when it cannot be one.</summary>
+    internal object? Carry(object? value, object? otherwise, Type target, string where, string field)
+    {
+        if (TryConvert(value, target, out var converted)) return converted;
+        Lose($"{where}.{field}: its value is not a {target.Name} of the newer code, so it starts again");
+        return otherwise;
+    }
+
+    /// <summary>The fields of the newer type the older had, by name, at each level of their bases: the engine's own
+    /// base classes, the same type in both codes, pair with themselves.</summary>
+    private FieldPair[] PairsOf(Type previous, Type next)
+    {
+        var olderLevels = new Dictionary<string, Type>(StringComparer.Ordinal);
+        for (var level = previous; level is not null && level != typeof(object); level = level.BaseType) olderLevels.TryAdd(LevelName(level), level);
+        var pairs = new List<FieldPair>();
+        for (var level = next; level is not null && level != typeof(object); level = level.BaseType)
+        {
+            if (!olderLevels.TryGetValue(LevelName(level), out var older)) continue;
+            var olderFields = older.GetFields(InstanceFields).ToDictionary(field => field.Name, StringComparer.Ordinal);
+            foreach (var field in level.GetFields(InstanceFields))
+                if (!field.IsDefined(typeof(NotCarriedOverAttribute), inherit: false) && olderFields.TryGetValue(field.Name, out var olderField) && (field.FieldType == olderField.FieldType || !IsAddress(field.FieldType) && !IsAddress(olderField.FieldType)))
+                    pairs.Add(new FieldPair(olderField, field));
+        }
+        return [.. pairs];
+    }
+
+    private static bool IsAddress(Type type) => type.IsPointer || type.IsFunctionPointer || type.IsByRefLike;
+
+    private static string LevelName(Type level) =>
+        (level.IsConstructedGenericType ? level.GetGenericTypeDefinition().FullName : level.FullName) ?? level.Name;
+
+    /// <summary><paramref name="value"/> as a value of <paramref name="target"/>, a type of the newer code: false when it
+    /// cannot be one.</summary>
+    internal bool TryConvert(object? value, Type target, out object? converted)
+    {
+        converted = value;
+        if (value is null) return !target.IsValueType || Nullable.GetUnderlyingType(target) is not null;
+        // A script type's table is its code's: the newer code's own stands in its place.
+        if (value is ScriptType table)
+        {
+            converted = Newer(table.Type) is { } newerScript ? ScriptTypes.Of(newerScript) : null;
+            return true;
+        }
+        var type = value.GetType();
+        // A handler is the older code's when its type, a method or an object it calls is.
+        if (value is Delegate handler && (IsPrevious(type) || CallsPrevious(handler)))
+        {
+            converted = RemakeHandler(handler, target.IsSubclassOf(typeof(Delegate)) ? target : Newer(type));
+            return converted is not null;
+        }
+        if (!IsPrevious(type))
+        {
+            if (target.IsInstanceOfType(value))
+            {
+                if (value is IList shared && MayHoldPrevious(type)) RemakeItems(shared);
+                else if (value is IDictionary entries && MayHoldPrevious(type)) RemakeEntries(entries);
+                return true;
+            }
+            return TryNumber(value, target, out converted);
+        }
+        var newer = Newer(type);
+        if (newer is null) return false;
+        if (type.IsEnum)
+            converted = Enum.TryParse(newer, value.ToString(), ignoreCase: false, out var named)
+                ? named
+                : Enum.ToObject(newer, Convert.ChangeType(value, Enum.GetUnderlyingType(newer), CultureInfo.InvariantCulture));
+        else if (value is Array items)
+        {
+            var element = newer.GetElementType()!;
+            var array = Array.CreateInstance(element, items.Length);
+            for (var index = 0; index < items.Length; index++)
+                if (TryConvert(items.GetValue(index), element, out var item)) array.SetValue(item, index);
+                else Lose($"an item of a {element.Name}[] fits no {element.Name} of the newer code");
+            converted = array;
+        }
+        else if (value is IDictionary dictionary && Make(newer, MadeByConstructor(newer)) is IDictionary madeDictionary)
+        {
+            var (key, entry) = ItemTypes(newer, 2);
+            foreach (DictionaryEntry pair in dictionary)
+                if (TryConvert(pair.Key, key, out var madeKey) && madeKey is not null && TryConvert(pair.Value, entry, out var madeValue))
+                    madeDictionary[madeKey] = madeValue;
+                else Lose($"an entry of a {newer.Name} fits none of the newer code");
+            converted = madeDictionary;
+        }
+        else if (value is IList list && Make(newer, MadeByConstructor(newer)) is IList madeList)
+        {
+            var (element, _) = ItemTypes(newer, 1);
+            foreach (var item in list)
+                if (TryConvert(item, element, out var madeItem)) madeList.Add(madeItem);
+                else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
+            converted = madeList;
+        }
+        else if (type.IsConstructedGenericType && !IsPrevious(type.GetGenericTypeDefinition())) return false;
+        else if (type.IsValueType)
+        {
+            var making = MakingOf(type)!;
+            var made = Make(newer, making.ByConstructor);
+            making.Copy(this, value, made, newer.Name);
+            converted = made;
+        }
+        else converted = Remake(value);
+        return converted is not null && target.IsInstanceOfType(converted);
+    }
+
+    /// <summary>A generic collection's item types: its type arguments, or <c>object</c> for those it does not
+    /// give.</summary>
+    private static (Type First, Type Second) ItemTypes(Type collection, int count)
+    {
+        var arguments = collection.IsConstructedGenericType ? collection.GenericTypeArguments : [];
+        return (arguments.Length >= count ? arguments[0] : typeof(object), arguments.Length >= 2 ? arguments[1] : typeof(object));
+    }
+
+    /// <summary>A number whose field changed to another kind of number: <c>int</c> to <c>float</c>.</summary>
+    private static bool TryNumber(object value, Type target, out object? converted)
+    {
+        converted = null;
+        target = Nullable.GetUnderlyingType(target) ?? target;
+        if (!target.IsPrimitive || target == typeof(bool) || target == typeof(char) || value is not IConvertible || value is bool or char) return false;
+        try
+        {
+            converted = Convert.ChangeType(value, target, CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsCollection(Type type) => typeof(IList).IsAssignableFrom(type) || typeof(IDictionary).IsAssignableFrom(type);
+
+    /// <summary>Whether a list or dictionary both codes share, such as <c>List&lt;Script&gt;</c>, may hold objects of the
+    /// older code: its items, or a dictionary's values.</summary>
+    private static bool MayHoldPrevious(Type collection)
+    {
+        var item = collection.IsArray ? collection.GetElementType()! : collection.IsConstructedGenericType ? collection.GenericTypeArguments[^1] : typeof(object);
+        return !item.IsValueType && !item.IsSealed;
+    }
+
+    private void RemakeItems(IList shared)
+    {
+        if (shared.IsReadOnly && shared is not Array) return;
+        for (var index = 0; index < shared.Count; index++)
+            if (shared[index] is { } item && IsPrevious(item.GetType()))
+                shared[index] = Remake(item);
+    }
+
+    private bool CallsPrevious(Delegate handler)
+    {
+        foreach (var single in handler.GetInvocationList())
+            if (single.Method.DeclaringType is { } owner && IsPrevious(owner) || single.Target is { } receiver && IsPrevious(receiver.GetType()))
+                return true;
+        return false;
+    }
+
+    private void RemakeEntries(IDictionary shared)
+    {
+        if (shared.IsReadOnly) return;
+        foreach (var key in shared.Keys.Cast<object>().ToList())
+            if (shared[key] is { } item && IsPrevious(item.GetType()))
+                shared[key] = Remake(item);
+    }
+
+    /// <summary>A handler of the older code as the newer code's method of the same name, on what its target became.
+    /// Each method of a multicast one alike; one the newer code has no method for is let go.</summary>
+    internal Delegate? RemakeHandler(Delegate handler, Type? delegateType)
+    {
+        if (delegateType is null)
+        {
+            Lose($"a {handler.GetType().Name}: its type is not in the newer code");
+            return null;
+        }
+        Delegate? made = null;
+        foreach (var single in handler.GetInvocationList())
+        {
+            var method = single.Method;
+            var declaring = method.DeclaringType is { } owner ? Newer(owner) : null;
+            object? receiver = null;
+            if (single.Target is not null && !TryConvert(single.Target, declaring ?? typeof(object), out receiver)) receiver = null;
+            var parameters = Array.ConvertAll(method.GetParameters(), parameter => Newer(parameter.ParameterType));
+            var found = declaring is null || method.IsGenericMethod || Array.IndexOf(parameters, null) >= 0 || (single.Target is not null && receiver is null)
+                ? null
+                : declaring.GetMethod(method.Name, AnyMethod, parameters!);
+            var remade = found is null ? null : Delegate.CreateDelegate(delegateType, method.IsStatic ? null : receiver, found, throwOnBindFailure: false);
+            if (remade is null) Lose($"a handler, {method.DeclaringType?.Name}.{method.Name}, is not in the newer code");
+            else made = Delegate.Combine(made, remade);
+        }
+        return made;
+    }
+}
+
+/// <summary>An engine field a reload leaves as the newer object's constructor makes it, as it records what belongs to
+/// the older code: a script's table, or what it hears.</summary>
+[AttributeUsage(AttributeTargets.Field)]
+internal sealed class NotCarriedOverAttribute : Attribute;

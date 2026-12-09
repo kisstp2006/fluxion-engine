@@ -79,6 +79,34 @@ public sealed class Schedule
         _stale[phase] = true;
     }
 
+    /// <summary>Each system of a reload's older code made again in the newer, in the phase and order the newer code
+    /// gives it; one whose type the newer code no longer has leaves.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal void Swap(Scripting.CodeReload reload)
+    {
+        var moved = new List<GameSystem>();
+        for (var phase = 0; phase < PhaseCount; phase++)
+        {
+            var systems = _added[phase];
+            for (var index = systems.Count - 1; index >= 0; index--)
+            {
+                var system = systems[index];
+                if (!reload.IsPrevious(system.GetType())) continue;
+                systems.RemoveAt(index);
+                if (reload.Remake(system) is GameSystem made) moved.Add(made);
+                else reload.Lose($"{system.GetType().Name} is not in the newer code, so it leaves the world");
+            }
+            _stale[phase] = true;
+        }
+        foreach (var system in moved)
+        {
+            system.Description = SystemDescriptions.Of(system.GetType());
+            system.Pause = system.Description.Pause;
+            _added[(int)system.Description.Phase].Add(system);
+        }
+    }
+
     internal bool Remove(GameSystem system)
     {
         var phase = (int)system.Description.Phase;

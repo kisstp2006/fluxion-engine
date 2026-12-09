@@ -74,19 +74,35 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 }
 
 /// <summary>Every component a scene can hold, by its name, handed in by the generated code of each assembly as it
-/// loads.</summary>
+/// loads. A name handed in again, by a hot reload's newer code, stands for the newer type until either code is
+/// unloaded, as <see cref="Scripting.ScriptTypes"/> does.</summary>
 public static class SceneComponents
 {
     private static readonly Lock Guard = new();
     private static readonly Dictionary<string, SceneComponent> ByName = new(StringComparer.Ordinal);
+    private static readonly List<SceneComponent> Added = [];
     private static SceneComponent[] _all = [];
 
     public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write) where T : unmanaged
     {
         lock (Guard)
         {
-            ByName[name] = new SceneComponent<T>(name, defaults, read, write);
-            _all = [.. ByName.Values.OrderBy(component => component.Name, StringComparer.Ordinal)];
+            var component = new SceneComponent<T>(name, defaults, read, write);
+            ByName[name] = component;
+            Added.Add(component);
+            _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+        }
+        Scripting.LoadedCode.WhenUnloaded(typeof(T).Assembly, Forget);
+    }
+
+    private static void Forget(System.Reflection.Assembly assembly)
+    {
+        lock (Guard)
+        {
+            Added.RemoveAll(component => component.Type.Assembly == assembly);
+            ByName.Clear();
+            foreach (var component in Added) ByName[component.Name] = component;
+            _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
     }
 

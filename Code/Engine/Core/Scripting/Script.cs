@@ -34,8 +34,8 @@ public abstract class Script
 {
     internal Scripts? Owner;
     internal ScriptHooks Hooks;
-    private ScriptType? _scriptType;
-    internal ScriptHearing? Hearings;
+    [NotCarriedOver] private ScriptType? _scriptType;
+    [NotCarriedOver] internal ScriptHearing? Hearings;
     /// <summary>When it was added, for <see cref="OnStop"/>s in the order the scripts were added.</summary>
     internal long Order;
     internal bool Started;
