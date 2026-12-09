@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Every class made from Fluxion.Core.Scripting.Script gets the hooks it
-// overrides written down at compile time and handed to the engine by a module
-// initializer, so the world calls only those, and asks nothing by reflection
-// when the program runs.
+// overrides, and what connects the messages it hears by IHears<T>, written
+// down at compile time and handed to the engine by a module initializer, so
+// the world calls only those hooks and asks nothing by reflection when the
+// program runs.
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Text;
@@ -17,12 +18,15 @@ public sealed class ScriptGenerator : IIncrementalGenerator
 {
     private const string ScriptName = "Fluxion.Core.Scripting.Script";
     private const string Scripting = "global::Fluxion.Core.Scripting.";
+    private const string HearsName = "Fluxion.Core.Scripting.IHears<TMessage>";
 
     /// <summary>Each hook's method and its bit in ScriptHooks.</summary>
     private static readonly (string Method, int Bit)[] Hooks =
-        [("OnStart", 1 << 0), ("OnFixedUpdate", 1 << 1), ("OnUpdate", 1 << 2), ("OnStop", 1 << 3)];
+        [("OnStart", 1 << 0), ("OnFixedUpdate", 1 << 1), ("OnUpdate", 1 << 2), ("OnStop", 1 << 3), ("OnInput", 1 << 4),
+         ("OnUnhandledInput", 1 << 5)];
 
-    private sealed record ScriptInfo(string TypeName, int Hooks);
+    /// <summary>A script type, its hooks, and the message types it hears, comma-joined.</summary>
+    private sealed record ScriptInfo(string TypeName, int Hooks, string Hears);
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -57,8 +61,12 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             }
         }
         if (!isScript) return null;
+        var hears = new List<string>();
+        foreach (var contract in type.AllInterfaces)
+            if (contract.OriginalDefinition.ToDisplayString() == HearsName)
+                hears.Add(contract.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
         var named = type.IsGenericType ? type.ConstructUnboundGenericType() : type;
-        return new(named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), hooks);
+        return new(named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), hooks, string.Join(",", hears));
     }
 
     private static void Emit(SourceProductionContext context, ImmutableArray<ScriptInfo?> scripts)
@@ -78,7 +86,15 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         {
             if (script == null || !written.Add(script.TypeName)) continue;
             source.Append("        ").Append(Scripting).Append("ScriptDescriptions.Add(typeof(").Append(script.TypeName)
-                  .Append("), (").Append(Scripting).Append("ScriptHooks)").Append(script.Hooks).AppendLine(");");
+                  .Append("), (").Append(Scripting).Append("ScriptHooks)").Append(script.Hooks);
+            if (script.Hears.Length > 0)
+            {
+                source.Append(", static script =>").AppendLine().AppendLine("        {");
+                foreach (var message in script.Hears.Split(','))
+                    source.Append("            ").Append(Scripting).Append("Scripts.Hear<").Append(message).AppendLine(">(script);");
+                source.Append("        }");
+            }
+            source.AppendLine(");");
         }
         source.AppendLine("    }");
         source.AppendLine("}");

@@ -378,6 +378,9 @@ internal static partial class Program
         ScriptsAddedAndHeard();
         ScriptFailures();
         ScriptsAllocateNothing();
+        ScriptInput();
+        ScriptMessages();
+        ScriptsWait();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

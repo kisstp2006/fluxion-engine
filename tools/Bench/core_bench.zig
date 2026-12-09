@@ -4,7 +4,7 @@
 //! tree, done by this engine: a tree of entities built, named and walked,
 //! paths and names looked up, a component read by entity, entities hung
 //! elsewhere, branches despawned, a headless frame, and a Flux script's
-//! update. Each case is the best of several runs.
+//! update and await of the next frame. Each case is the best of several runs.
 //!
 //! zig build bench-core -Doptimize=ReleaseFast
 
@@ -35,6 +35,23 @@ const mover_script =
     \\
     \\    fn update(self, dt: float) {
     \\        self.x += dt;
+    \\    }
+    \\}
+;
+/// What the C# bench's `Waiter` script does: a loop that moves a field and awaits the next frame.
+const waiter_script =
+    \\struct Waiter {
+    \\    var x: float = 0;
+    \\
+    \\    fn ready(self) {
+    \\        self.run();
+    \\    }
+    \\
+    \\    fn run(self) {
+    \\        while (true) {
+    \\            self.x += 1.0;
+    \\            await app.nextFrame();
+    \\        }
     \\    }
     \\}
 ;
@@ -189,4 +206,18 @@ pub fn main(init: std.process.Init) !void {
         best_scripted = @min(best_scripted, since(io, began) / script_frames);
     }
     try out.print("a script's update, of {d}:            {d:8.2} ns\n", .{ script_count, (best_scripted - best_frame) / script_count });
+
+    const waiting = try headlessApp(gpa, io);
+    defer waiting.destroy();
+    try waiting.useScripts(.{});
+    const waiter = try waiting.addScript("waiter.flux", waiter_script);
+    for (0..script_count) |_| _ = try waiting.world.spawnWith(.{fx.Script.of(waiter)});
+    for (0..script_warm_up_frames) |_| _ = try waiting.step();
+    var best_waiting: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..script_frames) |_| _ = try waiting.step();
+        best_waiting = @min(best_waiting, since(io, began) / script_frames);
+    }
+    try out.print("an await of the next frame, of {d}:   {d:8.2} ns\n", .{ script_count, (best_waiting - best_frame) / script_count });
 }
