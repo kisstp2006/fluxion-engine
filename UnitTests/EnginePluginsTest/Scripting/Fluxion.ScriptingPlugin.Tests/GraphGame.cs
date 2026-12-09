@@ -136,6 +136,14 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>An update that does nothing: what the VM costs a call before any work.</summary>
+    public static string Idler()
+    {
+        var graph = new GraphFile { Name = "idler" };
+        Hook(graph, "OnUpdate", out _);
+        return graph.Write();
+    }
+
     /// <summary>Moves a variable of its own by each frame's delta: what the benches' mover script does.</summary>
     public static string Mover()
     {
