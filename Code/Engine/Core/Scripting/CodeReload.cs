@@ -27,7 +27,9 @@ namespace Fluxion.Core.Scripting;
 /// <list type="bullet">
 /// <item>an enum by its member's name;</item>
 /// <item>a struct or object field by field, each object once, so two fields that held one object still do;</item>
-/// <item>an array, list or dictionary item by item;</item>
+/// <item>an array, list or dictionary item by item, and any other collection, such as a set, a queue or a stack, made
+/// again from its items; each keeps a comparer of its own;</item>
+/// <item>a script type's table, or one of its fields, as the newer code's;</item>
 /// <item>a delegate that calls the older code, whatever its own type, to the newer code's method of the same name.</item>
 /// </list>
 /// <para>A field the older type did not have keeps what the newer type's constructor gives it. A number keeps its
@@ -40,8 +42,8 @@ namespace Fluxion.Core.Scripting;
 /// made again. What a script hears by <see cref="IHears{TMessage}"/> is connected again as the newer code declares.
 /// The plugins' services, settings sections and systems are swapped too, and a system a plugin of the newer code
 /// lists that the world lacks is added.</para>
-/// <para>What the engine holds of the older code elsewhere is swapped too: the handlers of the application's frame,
-/// of the console's commands and of every setting, and the resources of the game's own types with their loaders,
+/// <para>What the engine holds of the older code elsewhere is swapped too: the handlers of the engine's static events,
+/// of the application's frame, of the console's commands and of every setting, and the resources of the game's own types with their loaders,
 /// each kept in its slot so a handle to one still names it. A setting the older code made in a static field is taken
 /// out first, its value kept for the newer code's setting of the same name.</para>
 /// </summary>
@@ -147,6 +149,7 @@ public sealed class CodeReload
             }
         CVars.SwapCode(this);
         GameApplication.SwapOpened(this);
+        ScriptApiParts.SwapAdded(this);
     }
 
     private static Type[] TypesOf(Assembly assembly)
@@ -423,6 +426,13 @@ public sealed class CodeReload
             converted = Newer(table.Type) is { } newerScript ? ScriptTypes.Of(newerScript) : null;
             return true;
         }
+        if (value is ScriptField field && IsPrevious(value.GetType()))
+        {
+            converted = Newer(value.GetType().GenericTypeArguments[0]) is { } newerScript
+                ? ScriptTypes.Of(newerScript).Fields.FirstOrDefault(newer => newer.Member == field.Member && target.IsInstanceOfType(newer))
+                : null;
+            return converted is not null;
+        }
         var type = value.GetType();
         // A handler is the older code's when its type, a method or an object it calls is.
         if (value is Delegate handler && (IsPrevious(type) || CallsPrevious(handler)))
@@ -455,7 +465,7 @@ public sealed class CodeReload
                 else Lose($"an item of a {element.Name}[] fits no {element.Name} of the newer code");
             converted = array;
         }
-        else if (value is IDictionary dictionary && Make(newer, MadeByConstructor(newer)) is IDictionary madeDictionary)
+        else if (value is IDictionary dictionary && MadeEmpty(value, newer) is IDictionary madeDictionary)
         {
             var (key, entry) = ItemTypes(newer, 2);
             foreach (DictionaryEntry pair in dictionary)
@@ -464,7 +474,7 @@ public sealed class CodeReload
                 else Lose($"an entry of a {newer.Name} fits none of the newer code");
             converted = madeDictionary;
         }
-        else if (value is IList list && Make(newer, MadeByConstructor(newer)) is IList madeList)
+        else if (value is IList list && MadeEmpty(value, newer) is IList madeList)
         {
             var (element, _) = ItemTypes(newer, 1);
             foreach (var item in list)
@@ -472,9 +482,11 @@ public sealed class CodeReload
                 else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
             converted = madeList;
         }
-        // An engine object made of the older code's types holds what only the engine knows how to make again; an engine
-        // struct, such as a resource's handle, is data, copied field by field as the game's own.
-        else if (type.IsConstructedGenericType && !type.IsValueType && !IsPrevious(type.GetGenericTypeDefinition())) return false;
+        // Another object of a type the engine or .NET made of the older code's types holds what only its own code knows how
+        // to make again, such as a set's hashes: a collection is made from its items, anything else let go. A struct of
+        // theirs, such as a resource's handle, is data, copied field by field as the game's own.
+        else if (type.IsConstructedGenericType && !type.IsValueType && !IsPrevious(type.GetGenericTypeDefinition()))
+            converted = value is IEnumerable collection ? Rebuilt(collection, newer) : null;
         else if (type.IsValueType)
         {
             var making = MakingOf(type)!;
@@ -484,6 +496,57 @@ public sealed class CodeReload
         }
         else converted = Remake(value);
         return converted is not null && target.IsInstanceOfType(converted);
+    }
+
+    /// <summary>An empty collection of the newer type, with the older one's comparer when it has one of its own.</summary>
+    private object MadeEmpty(object previous, Type newer)
+    {
+        if (ComparerOf(previous) is { } comparer)
+            try
+            {
+                return Activator.CreateInstance(newer, comparer)!;
+            }
+            catch (MissingMethodException)
+            {
+                Lose($"a {newer.Name} cannot be given its comparer, a {comparer.GetType().Name}");
+            }
+        return Make(newer, MadeByConstructor(newer));
+    }
+
+    /// <summary>A collection neither a list nor a dictionary, such as a set, a queue or a stack, made again by the newer
+    /// type's constructor taking its items, each converted, and its comparer when it has one of its own. Null when the
+    /// newer type has no such constructor.</summary>
+    private object? Rebuilt(IEnumerable previous, Type newer)
+    {
+        var enumerable = newer.GetInterfaces().FirstOrDefault(contract => contract.IsConstructedGenericType && contract.GetGenericTypeDefinition() == typeof(IEnumerable<>));
+        if (enumerable is null) return null;
+        var element = enumerable.GenericTypeArguments[0];
+        var converted = new List<object?>();
+        foreach (var item in previous)
+            if (TryConvert(item, element, out var made)) converted.Add(made);
+            else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
+        var items = Array.CreateInstance(element, converted.Count);
+        for (var index = 0; index < items.Length; index++) items.SetValue(converted[index], index);
+        // A stack gives its items from the top and is made from them bottom first.
+        if (newer.GetGenericTypeDefinition() == typeof(Stack<>)) Array.Reverse(items);
+        try
+        {
+            return ComparerOf(previous) is { } comparer ? Activator.CreateInstance(newer, items, comparer) : Activator.CreateInstance(newer, items);
+        }
+        catch (MissingMethodException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The comparer a collection was made with, as the newer code's: null when it has none, or compares the
+    /// older code's items as their own type does, which the newer type's own default does too.</summary>
+    private object? ComparerOf(object collection)
+    {
+        if (collection.GetType().GetProperty("Comparer", BindingFlags.Instance | BindingFlags.Public)?.GetValue(collection) is not { } comparer) return null;
+        var type = comparer.GetType();
+        if (!IsPrevious(type)) return comparer;
+        return type.IsConstructedGenericType && !IsPrevious(type.GetGenericTypeDefinition()) ? null : Remake(comparer);
     }
 
     /// <summary>A generic collection's item types: its type arguments, or <c>object</c> for those it does not

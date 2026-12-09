@@ -728,6 +728,7 @@ void PluginsReload()
         older.GetType().GetMethod("Cook")!.Invoke(older, [application.Resources, "user://soup.txt"]);
         Check(older.GetType().GetMethod("Dish")!.Invoke(older, [application.Resources]) is { } soup && Game.Read<string>(soup, "Text") == "soup",
               "a resource of the game's own type loads");
+        older.GetType().GetMethod("Stock")!.Invoke(older, null);
         Check(scripting.Host.Reload(module, Game.CompileWeather(2)) == ScriptingStatus.Ok, "the plugin's code reloads");
         var forecast = Of("Service", "Forecast");
         var settings = Of("Settings", "WeatherSettings");
@@ -742,6 +743,10 @@ void PluginsReload()
         Check(forecast.GetType().GetMethod("Dish")!.Invoke(forecast, [application.Resources]) is { } dish
               && dish.GetType().Assembly == newerCode && Game.Read<string>(dish, "Text") == "soup",
               "a resource of the game's own type is the newer code's, and the handle the service kept still names it");
+        Check(forecast.GetType().GetMethod("Stocked")!.Invoke(forecast, null) is "True True first top named Height",
+              "a set, one with a comparer of the game's, a queue, a stack, a dictionary with a comparer of .NET's, made again of the newer code's items, and a script field's description the newer code's");
+        Check(AddedHandlers().Any(handler => handler.Method.DeclaringType!.Assembly == newerCode) && !AddedHandlers().Any(handler => handler.Method.DeclaringType!.Assembly == code),
+              "a handler of an engine's static event calls the newer code");
         application.Console.Execute("rain");
         Check(application.Console.Lines.Last().Text == "rain 100", "the console's command runs the newer code");
         var ticks = Game.Read<int>(forecast, "Ticks");
@@ -756,6 +761,9 @@ void PluginsReload()
         if (Fluxion.Core.Configuration.CVars.Find("weather.wind") is { } wind) Fluxion.Core.Configuration.CVars.Unregister(wind);
         if (Directory.Exists(user)) Directory.Delete(user, recursive: true);
     }
+    Check(!AddedHandlers().Any(handler => handler.Method.DeclaringType!.Namespace == "Swap.Plugins.Weather"), "and the newer code takes it off");
+    static Delegate[] AddedHandlers() =>
+        (typeof(ScriptApiParts).GetField(nameof(ScriptApiParts.Added), BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null) as Delegate)?.GetInvocationList() ?? [];
 }
 
 void ReloadBench()
@@ -926,6 +934,7 @@ internal static class Game
         using Fluxion.Core.Plugins;
         using Fluxion.Core.Project;
         using Fluxion.Core.Resources;
+        using Fluxion.Core.Scripting;
         using Fluxion.Core.World;
 
         namespace Swap.Plugins.Weather;
@@ -939,7 +948,12 @@ internal static class Game
                 application.Resources.AddLoader(new RecipeLoader());
                 application.FrameStarting += context.Service<Forecast>().Tick;
                 application.Console.Add(new ConsoleCommand("rain", "Says how it rains", Rain));
+                ScriptApiParts.Added += Heard;
             }
+
+            public override void Stop() => ScriptApiParts.Added -= Heard;
+
+            private static void Heard(ScriptApiPart part) { }
 
             private static void Rain(CommandConsole console, IReadOnlyList<string> arguments) => console.Print("rain VERSION");
         }
@@ -977,6 +991,38 @@ internal static class Game
             public void Cook(ResourceManager resources, string path) => Soup = resources.Load<Recipe>(path);
             public Recipe? Dish(ResourceManager resources) => resources.Get(Soup);
             //V2 protected override void Reloaded() => Reloads++;
+            public HashSet<Recipe> Tried = [];
+            public HashSet<Recipe> ByText = new(new SameText());
+            public Queue<Recipe> Next = new();
+            public Stack<Recipe> Done = new();
+            public Dictionary<string, Recipe> Named = new(System.StringComparer.OrdinalIgnoreCase);
+            public ScriptField<Kite, int>? Line;
+
+            public void Stock()
+            {
+                static Recipe Of(string text) => new() { Text = text };
+                Tried.Add(Of("tried"));
+                ByText.Add(Of("same"));
+                Next.Enqueue(Of("first"));
+                Next.Enqueue(Of("second"));
+                Done.Push(Of("bottom"));
+                Done.Push(Of("top"));
+                Named["Soup"] = Of("named");
+                Line = ScriptTypes.Of<Kite>().Field<int>("Height");
+            }
+
+            public string Stocked() => $"{Tried.Contains(System.Linq.Enumerable.Single(Tried))} {ByText.Contains(new Recipe { Text = "same" })} {Next.Peek().Text} {Done.Peek().Text} {Named["soup"].Text} {Line?.Member}";
+        }
+
+        public sealed class SameText : IEqualityComparer<Recipe>
+        {
+            public bool Equals(Recipe? one, Recipe? other) => one?.Text == other?.Text;
+            public int GetHashCode(Recipe recipe) => recipe.Text.GetHashCode();
+        }
+
+        public sealed class Kite : Script
+        {
+            public int Height;
         }
 
         //V2 public sealed class Clouds : GameSystem { public int Runs; protected override void Update() => Runs++; }
