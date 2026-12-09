@@ -27,6 +27,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     private const string Json = "global::System.Text.Json.";
     private const string HearsName = "Fluxion.Core.Scripting.IHears<TMessage>";
     private const string NonSerializedName = "System.NonSerializedAttribute";
+    private const string SavedMembersName = "Fluxion.Core.Scripting.SavedMembersAttribute";
     private const string EntityName = "Fluxion.Core.World.Entity";
     private const string EntityIdName = "Fluxion.Ecs.EntityId";
     private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
@@ -64,6 +65,9 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     /// <summary>A script type and its table's code: the code that makes one for a scene (null when none can), its field
     /// table, its scene reader and writer and their helpers, and what is wrong, a line a problem of a kind, a member and
     /// why, tab-separated.</summary>
+    /// <summary>A script another project may derive from or close, and what it saves of its own: name, key, ...</summary>
+    private sealed record SavedInfo(string Script, string Members);
+
     private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, string? Make,
         string Fields, string Read, string Write, string Extra, string Problems, Location? Where)
     {
@@ -98,18 +102,44 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             static (named, token) => DescribeClosed(named, token));
         context.RegisterSourceOutput(scripts.Where(static script => script != null).Collect().Combine(closed.Where(static script => script != null).Collect()),
             static (context, both) => Emit(context, both.Left.AddRange(both.Right)));
+        // What each script another project may derive from or close saves of its own, for that project's generator.
+        var saved = context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+            static (declared, token) => DescribeSaved(declared, token));
+        context.RegisterSourceOutput(saved.Where(static members => members != null).Collect(), static (context, all) => EmitSaved(context, all));
     }
 
     private static ScriptInfo? Describe(GeneratorSyntaxContext declared, CancellationToken token) =>
-        declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is INamedTypeSymbol type ? DescribeType(type) : null;
+        declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is INamedTypeSymbol type ? DescribeType(type, declared.SemanticModel.Compilation) : null;
 
-    /// <summary>A generic script of the project's, closed with types its code can name: <c>Holder&lt;Coin&gt;</c>.</summary>
+    /// <summary>A generic script, the project's or another's, closed with types its code can name:
+    /// <c>Holder&lt;Coin&gt;</c>.</summary>
     private static ScriptInfo? DescribeClosed(GeneratorSyntaxContext named, CancellationToken token)
     {
         if (named.SemanticModel.GetSymbolInfo(named.Node, token).Symbol is not INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } type
-            || type.TypeArguments.Any(Open) || !type.TypeArguments.All(Nameable) || !type.OriginalDefinition.Locations.Any(location => location.IsInSource))
+            || type.TypeArguments.Any(Open) || !type.TypeArguments.All(Nameable))
             return null;
-        return DescribeType(type);
+        return DescribeType(type, named.SemanticModel.Compilation);
+    }
+
+    /// <summary>A script another project may derive from or close, one not sealed or a generic one, with what it saves
+    /// of its own.</summary>
+    private static SavedInfo? DescribeSaved(GeneratorSyntaxContext declared, CancellationToken token)
+    {
+        if (declared.SemanticModel.GetDeclaredSymbol(declared.Node, token) is not INamedTypeSymbol type || !Visible(type)
+            || type.IsSealed && !type.IsGenericType || !IsScript(type))
+            return null;
+        var members = new StringBuilder();
+        foreach (var (member, key, _) in OwnSaved(type))
+            if (key != null) members.Append(", ").Append(Literal(member.Name)).Append(", ").Append(Literal(key));
+        return new(TypeOf(type.IsGenericType ? type.ConstructUnboundGenericType() : type), members.ToString());
+    }
+
+    private static bool IsScript(INamedTypeSymbol type)
+    {
+        for (var level = type.BaseType; level != null; level = level.BaseType)
+            if (level.ToDisplayString() == ScriptName) return true;
+        return false;
     }
 
     /// <summary>Whether generated code can name a type: none of it private or protected.</summary>
@@ -128,7 +158,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         return true;
     }
 
-    private static ScriptInfo? DescribeType(INamedTypeSymbol type)
+    private static ScriptInfo? DescribeType(INamedTypeSymbol type, Compilation compilation)
     {
         if (type.IsAbstract) return null;
         // A type the registration cannot name is left to the engine, which then calls every hook.
@@ -166,33 +196,13 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                        "", "", "", "", code.Problems.ToString(), where);
 
         var typeName = TypeOf(type);
-        var make = Maker(code, type, typeName);
+        var make = Maker(code, type, typeName, compilation);
         if (make == null) code.Problems.Append(NotMadeKind).AppendLine("\t\t");
         var seen = new HashSet<string>();
         for (var level = type; level != null && level.ToDisplayString() != ScriptName; level = level.BaseType)
-            foreach (var member in level.GetMembers())
+            foreach (var (member, key, valueType) in OwnSaved(level))
             {
-                if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared) continue;
-                ITypeSymbol valueType;
-                IFieldSymbol stored;
-                switch (member)
-                {
-                    case IFieldSymbol { IsConst: false, IsReadOnly: false, AssociatedSymbol: null } field:
-                        valueType = field.Type;
-                        stored = field;
-                        break;
-                    case IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
-                                           SetMethod: { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } } property
-                        when BackingField(level, property) is { } backing:
-                        valueType = property.Type;
-                        stored = backing;
-                        break;
-                    default:
-                        continue;
-                }
-                if (!seen.Add(member.Name) || AttributeOf(stored, NonSerializedName) != null) continue;
-                var savedAs = SavedAs(stored);
-                var key = savedAs is { Count: 1 } ? savedAs[0] : member.Name;
+                if (!seen.Add(member.Name) || key == null) continue;
                 if (Reserved.Contains(key))
                 {
                     LeaveOut(code, member.Name, $"\"{key}\" is what a scene keys a script's own {key} by; [SavedAs] gives it another name");
@@ -205,12 +215,65 @@ public sealed class ScriptGenerator : IIncrementalGenerator
                    code.Fields.ToString(), code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
     }
 
-    /// <summary>The code that makes one for a scene: a constructor that needs no arguments given, called, or one that
-    /// takes none however private, through an accessor. Null when each constructor takes arguments.</summary>
-    private static string? Maker(Code code, INamedTypeSymbol type, string typeName)
+    /// <summary>What <paramref name="level"/> declares that a scene saves, each with its key: its public fields and the
+    /// backing fields of its public auto-properties; a <c>[NonSerialized]</c> one has no key, and hides one of its name
+    /// further down. Another project's type is read from its assembly's <c>[SavedMembers]</c>, since what is private
+    /// or <c>[NonSerialized]</c> does not show through an assembly.</summary>
+    private static IEnumerable<(ISymbol Member, string? Key, ITypeSymbol Type)> OwnSaved(INamedTypeSymbol level)
+    {
+        if (!level.OriginalDefinition.Locations.Any(location => location.IsInSource) && SavedMembersOf(level) is { } listed)
+        {
+            for (var at = 0; at + 1 < listed.Length; at += 2)
+                switch (level.GetMembers(listed[at]).FirstOrDefault())
+                {
+                    case IFieldSymbol field: yield return (field, listed[at + 1], field.Type); break;
+                    case IPropertySymbol property: yield return (property, listed[at + 1], property.Type); break;
+                }
+            yield break;
+        }
+        foreach (var member in level.GetMembers())
+        {
+            if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared) continue;
+            ITypeSymbol valueType;
+            IFieldSymbol stored;
+            switch (member)
+            {
+                case IFieldSymbol { IsConst: false, IsReadOnly: false, AssociatedSymbol: null } field:
+                    valueType = field.Type;
+                    stored = field;
+                    break;
+                case IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                                       SetMethod: { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } } property
+                    when BackingField(level, property) is { } backing:
+                    valueType = property.Type;
+                    stored = backing;
+                    break;
+                default:
+                    continue;
+            }
+            var savedAs = SavedAs(stored);
+            yield return (member, AttributeOf(stored, NonSerializedName) != null ? null : savedAs is { Count: 1 } ? savedAs[0] : member.Name, valueType);
+        }
+    }
+
+    /// <summary>Each saved member's name and key that <paramref name="level"/>'s assembly lists for it, or null.</summary>
+    private static string[]? SavedMembersOf(INamedTypeSymbol level)
+    {
+        foreach (var attribute in level.ContainingAssembly.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == SavedMembersName && attribute.ConstructorArguments.Length == 2
+                && attribute.ConstructorArguments[0].Value is INamedTypeSymbol script
+                && SymbolEqualityComparer.Default.Equals(script.OriginalDefinition, level.OriginalDefinition))
+                return [.. attribute.ConstructorArguments[1].Values.Select(value => (string)value.Value!)];
+        return null;
+    }
+
+    /// <summary>The code that makes one for a scene: a constructor that needs no arguments given and that this project
+    /// may call, called, or one that takes none however private, through an accessor. Null when each constructor takes
+    /// arguments.</summary>
+    private static string? Maker(Code code, INamedTypeSymbol type, string typeName, Compilation compilation)
     {
         if (type.InstanceConstructors.Any(constructor => constructor.Parameters.All(parameter => parameter.IsOptional || parameter.IsParams)
-                && constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
+                && compilation.IsSymbolAccessibleWithin(constructor, compilation.Assembly)))
             return $"new {typeName}()";
         if (!type.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0)) return null;
         var accessor = code.Next("Make");
@@ -439,6 +502,17 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         code.Extra.Append("    private static void ").Append(method).Append('(').Append(Scenes).Append("SceneWriter writer, in ").Append(typeName).AppendLine(" value)")
             .AppendLine("    {").AppendLine("        writer.Json.WriteStartObject();").Append(body).AppendLine("        writer.Json.WriteEndObject();").AppendLine("    }");
         return code.Helpers["write " + typeName] = method;
+    }
+
+    private static void EmitSaved(SourceProductionContext context, ImmutableArray<SavedInfo?> all)
+    {
+        if (all.IsDefaultOrEmpty) return;
+        var source = new StringBuilder();
+        source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: what each script another project may derive from or close saves.");
+        // A partial class is declared more than once.
+        foreach (var saved in all.Distinct().OrderBy(saved => saved!.Script, System.StringComparer.Ordinal))
+            source.Append("[assembly: ").Append(Scripting).Append("SavedMembers(typeof(").Append(saved!.Script).Append(')').Append(saved.Members).AppendLine(")]");
+        context.AddSource("ScriptSavedMembers.g.cs", source.ToString());
     }
 
     private static void Emit(SourceProductionContext context, ImmutableArray<ScriptInfo?> scripts)

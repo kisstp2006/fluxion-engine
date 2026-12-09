@@ -30,6 +30,16 @@ internal static class LoadedCode
         }
     }
 
+    /// <summary>As <see cref="WhenUnloaded"/>, for each assembly <paramref name="type"/> is made of: a generic type of
+    /// one closed with another's goes when either does.</summary>
+    public static void WhenAnyUnloaded(Type type, Action<Assembly> forget)
+    {
+        WhenUnloaded(type.Assembly, forget);
+        if (type.HasElementType) WhenAnyUnloaded(type.GetElementType()!, forget);
+        if (!type.IsConstructedGenericType) return;
+        foreach (var argument in type.GenericTypeArguments) WhenAnyUnloaded(argument, forget);
+    }
+
     /// <summary>Whether <paramref name="type"/> is of <paramref name="assembly"/>, or made of one of its types, such
     /// as a list of them.</summary>
     public static bool Uses(Type type, Assembly assembly)
