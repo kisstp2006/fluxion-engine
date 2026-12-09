@@ -72,6 +72,15 @@ public sealed class Schedule
     /// <summary>The systems of a phase, in the order they run.</summary>
     public IReadOnlyList<GameSystem> SystemsIn(Phase phase) => Array.AsReadOnly(Ordered(phase));
 
+    /// <summary>Whether a system of exactly <paramref name="type"/> is in the schedule, in any phase.</summary>
+    public bool Holds(Type type)
+    {
+        foreach (var phase in Enum.GetValues<Phase>())
+            foreach (var system in Ordered(phase))
+                if (system.GetType() == type) return true;
+        return false;
+    }
+
     internal void Add(GameSystem system)
     {
         var phase = (int)system.Description.Phase;

@@ -206,11 +206,30 @@ public sealed class DevelopmentRun : IDisposable
             _graphsReady.UnionWith(_graphsChanged);
             _graphsChanged.Clear();
         }
-        if (plugins && PluginsModule != 0) Build(_plugins, PluginsModule, restore, moved);
+        if (plugins && PluginsModule != 0)
+        {
+            var built = Build(_plugins, PluginsModule, restore, moved);
+            if (built.Succeeded && Scripting.CSharp.CodeOf(PluginsModule) is { } pluginsCode)
+            {
+                // The game is compiled against the plugins' newer code from now on.
+                var image = built.Image ?? File.ReadAllBytes(built.AssemblyPath!);
+                var against = _compilers.TryGetValue(_game, out var compiler) && compiler.Reference(pluginsCode.Assembly.GetName().Name!, image);
+                // A game that uses the plugins' code is built again against the newer one, and the plugins' reload
+                // takes both as one.
+                if (Scripting.CSharp.UserOf(pluginsCode) is { } user && user.Module == GameModule)
+                {
+                    Build(_game, GameModule, restore, moved || !against, load: false);
+                    game = false;
+                }
+            }
+        }
         if (game) Build(_game, GameModule, restore, moved);
     }
 
-    private void Build(string project, ulong module, bool restore, bool moved)
+    /// <summary>Builds a project, in this process unless MSBuild is needed, and hands the build to the C# runtime:
+    /// loaded by <see cref="LoadBuilt"/> when <paramref name="load"/>, otherwise taken by the reload of the project
+    /// it uses.</summary>
+    private ProjectBuildResult Build(string project, ulong module, bool restore, bool moved, bool load = true)
     {
         var began = Stopwatch.GetTimestamp();
         var compiler = restore || moved ? null : _compilers.GetValueOrDefault(project);
@@ -218,8 +237,9 @@ public sealed class DevelopmentRun : IDisposable
         Log.Info($"{Path.GetFileName(project)} {(result.Succeeded ? "built" : "did not build")} in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms"
                  + (compiler is null ? " by MSBuild" : ""));
         Scripting.CSharp.Built(result);
-        lock (_guard) _ready.Add(module);
+        if (load) lock (_guard) _ready.Add(module);
         if (compiler is null && result.Succeeded) Prepare(project);
+        return result;
     }
 
     /// <summary>The project's compiler, made again from what its last MSBuild build was given.</summary>

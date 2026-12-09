@@ -52,6 +52,10 @@ public abstract class CVar
     /// <summary>After the value changed, by code, the console or a settings file.</summary>
     public event Action<CVar>? Changed;
 
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal void SwapCode(Scripting.CodeReload reload) => Changed = reload.Remake(Changed);
+
     private protected void RaiseChanged() => Changed?.Invoke(this);
 
     /// <summary>Puts it in <see cref="CVars"/>: called by each concrete constructor once its value is set.</summary>

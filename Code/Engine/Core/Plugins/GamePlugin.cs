@@ -42,10 +42,15 @@ public abstract class GameService : IDisposable
     /// service puts in the modules its systems read.</summary>
     protected virtual void WorldMade(GameWorld world) { }
 
+    /// <summary>Its code was reloaded: it was made again in the newer code with its fields kept, and <c>Start</c> does
+    /// not run again.</summary>
+    protected virtual void Reloaded() { }
+
     internal void RunStart() => Start();
     internal void RunWorldMade(GameWorld world) => WorldMade(world);
     internal void RunUpdate() => Update();
     internal void RunStop() => Stop();
+    internal void RunReloaded() => Reloaded();
 
     public void Dispose()
     {

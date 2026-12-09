@@ -41,6 +41,13 @@ public abstract class GameState : IDisposable
     /// <summary>The last of the state, before its world goes.</summary>
     protected virtual void OnDeactivated() { }
 
+    /// <summary>The game's code was reloaded, and the state, its world's scripts and systems made again in the newer
+    /// code with their fields kept. <c>OnActivated</c> does not run again: a system the newer code adds is added
+    /// here. The plugins' new systems are added already.</summary>
+    protected virtual void OnReloaded() { }
+
+    internal void RunReloaded() => OnReloaded();
+
     /// <summary>Reads the player each frame, in the world's input phase after the actions are worked out: what
     /// pauses a game or moves its camera.</summary>
     protected virtual void ProcessInput() { }

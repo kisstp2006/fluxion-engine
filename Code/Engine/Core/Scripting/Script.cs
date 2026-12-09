@@ -111,6 +111,11 @@ public abstract class Script
     [ScriptHook]
     protected virtual void OnStop() { }
 
+    /// <summary>Its code was reloaded: it was made again in the newer code with its fields kept, before the next frame.
+    /// <c>OnStart</c> does not run again, so what the newer code sets up there that a running script needs too is set up
+    /// here.</summary>
+    protected virtual void OnReloaded() { }
+
     /// <summary>Each thing the player did this frame, in order, before the frame's fixed steps; asked which by a
     /// pattern, <c>input is KeyEvent { Key: Key.Space, Pressed: true }</c>. Setting
     /// <see cref="InputEvent.Handled"/> keeps it from the scripts after and from every
@@ -142,6 +147,7 @@ public abstract class Script
     internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
     internal void Update(float delta) => OnUpdate(delta);
     internal void Stop() => OnStop();
+    internal void RunReloaded() => OnReloaded();
     internal void HearInput(InputEvent input) => OnInput(input);
     internal void HearUnhandledInput(InputEvent input) => OnUnhandledInput(input);
 }
