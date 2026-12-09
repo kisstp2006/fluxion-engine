@@ -61,6 +61,18 @@ public sealed class ScriptField<TScript, TValue>(string name, string member, Fun
     public override void SetValue(Script script, object? value) => set((TScript)script, (TValue)value!);
 }
 
+/// <summary>The fields a script type of this assembly saves of its own, each by its member's name and then the key a
+/// scene gives it: written by Fluxion.Core.Generators for a script another project may derive from or close, whose
+/// generator reads them here, since an assembly shows another neither its private backing fields nor which fields
+/// are <c>[NonSerialized]</c>.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class SavedMembersAttribute(Type script, params string[] membersAndKeys) : Attribute
+{
+    public Type Script { get; } = script;
+    public string[] MembersAndKeys { get; } = membersAndKeys;
+}
+
 /// <summary>What the engine knows of a script type, written down at compile time by Fluxion.Core.Generators so nothing
 /// is asked by reflection: the hooks it overrides, the messages it hears (<see cref="IHears{TMessage}"/>), its fields,
 /// and how a scene makes it and holds them. <see cref="ScriptType{TScript}"/> is one typed:
@@ -166,12 +178,14 @@ public static class ScriptTypes
             ByType[type.Type] = type;
             if (!type.Type.IsGenericTypeDefinition)
             {
+                // A closed generic one is written by each project that names it: the last kept.
                 ByName[type.Name] = type;
+                Named.RemoveAll(known => known.Type == type.Type);
                 Named.Add(type);
             }
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
-        LoadedCode.WhenUnloaded(type.Type.Assembly, Forget);
+        LoadedCode.WhenAnyUnloaded(type.Type, Forget);
     }
 
     private static void Forget(System.Reflection.Assembly assembly)
@@ -179,7 +193,7 @@ public static class ScriptTypes
         lock (Guard)
         {
             foreach (var type in ByType.Keys.Where(type => LoadedCode.Uses(type, assembly)).ToList()) ByType.Remove(type);
-            Named.RemoveAll(type => type.Type.Assembly == assembly);
+            Named.RemoveAll(type => LoadedCode.Uses(type.Type, assembly));
             ByName.Clear();
             foreach (var type in Named) ByName[type.Name] = type;
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];

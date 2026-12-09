@@ -62,6 +62,7 @@ if (args is ["bench"])
 Reloads();
 BuildsRead();
 UsedCodeReloadsWithItsUser();
+ClosedElsewhere();
 ApiDescribed();
 ApiCalled();
 GameApiReloads();
@@ -183,6 +184,41 @@ void UsedCodeReloadsWithItsUser()
           "its script is the newer code's, its value kept");
     world.Step();
     Check(Game.Read<int>(entity.Scripts[0], "Value") == 12, "and calls the library's newer code");
+}
+
+// A generic script of one project closed with a type of another that uses it: the user's code writes its table, with
+// what the script's own project says it saves.
+void ClosedElsewhere()
+{
+    using var scripting = new ScriptingHost();
+    var shelf = Game.CompileShelf();
+    Check(scripting.Host.Load(Path.GetFullPath("Shelf/Shelf.csproj"), shelf, out _) == ScriptingStatus.Ok, "a project with a generic script loads");
+    Check(scripting.Host.Load(Path.GetFullPath("Store/Store.csproj"), Game.CompileStore(shelf), out var store) == ScriptingStatus.Ok,
+          "and one closing it");
+    var type = ScriptTypes.Find("Shelf.Holder<Store.Coin>")!;
+    Check(type is { CanCreate: true, Hooks: ScriptHooks.Update } && type.Type.GenericTypeArguments[0] == scripting.CSharp.CodeOf(store)!.Assembly.GetType("Store.Coin")
+          && type.Fields.Select(field => field.Name).SequenceEqual(["Item", "count", "Label"]),
+          "the closed type has a table: its hook, a field, one saved under another name, a property, but not one never saved");
+    byte[] saved;
+    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.CSharp.Attach(world);
+        var holder = world.Spawn().AddScript(type);
+        type.Fields[0].SetValue(holder, Enum.Parse(type.Fields[0].ValueType, "Gold"));
+        type.Fields[1].SetValue(holder, 3);
+        type.Fields[2].SetValue(holder, "till");
+        saved = Scene.Save(world);
+    }
+    var text = Encoding.UTF8.GetString(saved);
+    Check(text.Contains("\"Shelf.Holder<Store.Coin>\"") && text.Contains("\"count\"") && !text.Contains("\"Seen\""),
+          "a scene writes it by the name its user's code gives it: " + text);
+    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.CSharp.Attach(world);
+        var holder = Scene.Load(world, saved)[0].Scripts[0];
+        Check(holder.GetType() == type.Type && type.Fields.Select(field => field.GetValue(holder)?.ToString()).SequenceEqual(["Gold", "3", "till"]),
+              "and reads it back, its fields as they were");
+    }
 }
 
 // The engine's part of the API, as the graph compiler reads the core's description of it.
@@ -1005,6 +1041,28 @@ internal static class Game
             protected override void OnUpdate(float delta) => Value = Lib.Numbers.Twice(Value);
         }
         """ + (extra ? "public sealed class Extra { }" : ""), MetadataReference.CreateFromImage(library));
+
+    /// <summary>A project with a generic script another may close, saving a field under another name, a property, whose
+    /// backing field its assembly does not show, and not a field never saved, which its assembly does not tell.</summary>
+    public static byte[] CompileShelf() => Build("Shelf", """
+        using Fluxion.Core.Scripting;
+        namespace Shelf;
+        public class Holder<TItem> : Script
+        {
+            public TItem? Item;
+            [Fluxion.Ecs.SavedAs("count")] public int Count;
+            public string Label { get; set; } = "";
+            [System.NonSerialized] public int Seen;
+            protected override void OnUpdate(float delta) => Seen++;
+        }
+        """);
+
+    /// <summary>A project closing the shelf's script with a type of its own.</summary>
+    public static byte[] CompileStore(byte[] shelf) => Build("Store", """
+        namespace Store;
+        public enum Coin { Copper, Gold }
+        public static class Till { public static Shelf.Holder<Coin> Make() => new(); }
+        """, MetadataReference.CreateFromImage(shelf));
 
     /// <summary>A game with a component and a function of the scripting API, which multiplies by
     /// <paramref name="times"/>; <paramref name="more"/> gives it another function.</summary>
