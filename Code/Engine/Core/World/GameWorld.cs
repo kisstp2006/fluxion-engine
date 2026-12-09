@@ -58,6 +58,31 @@ public sealed class GameWorld : IDisposable
 
     public TSystem AddSystem<TSystem>() where TSystem : GameSystem, new() => AddSystem(new TSystem());
 
+    /// <summary>A reload's newer code in place of the older: what the scripts hear let go first, then the modules,
+    /// systems, message handlers and scripts made again.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal void SwapCode(Scripting.CodeReload reload)
+    {
+        TryGetModule<Scripting.Scripts>(out var scripts);
+        scripts?.LetGoOfHearing(reload);
+        for (var index = 0; index < _modules.Count; index++)
+        {
+            var module = _modules[index];
+            if (!reload.IsPrevious(module.GetType())) continue;
+            if (reload.Remake(module) is WorldModule made) _modules[index] = made;
+            else
+            {
+                reload.Lose($"the world's {module.GetType().Name} is not in the newer code, so it leaves the world");
+                _modules.RemoveAt(index--);
+            }
+        }
+        _found = [];
+        Schedule.Swap(reload);
+        Messages.Swap(reload);
+        scripts?.Swap(reload);
+    }
+
     /// <summary>Takes a system out of the world; false when it was not in it.</summary>
     public bool RemoveSystem(GameSystem system)
     {

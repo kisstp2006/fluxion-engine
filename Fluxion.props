@@ -28,6 +28,7 @@
     <Using Include="Fluxion.Core.Project" />
     <Using Include="Fluxion.Core.Resources" />
     <Using Include="Fluxion.Core.Scenes" />
+    <Using Include="Fluxion.Core.Scripting" />
     <Using Include="Fluxion.Core.Time" />
     <Using Include="Fluxion.Core.World" />
     <Using Include="Fluxion.Ecs" />

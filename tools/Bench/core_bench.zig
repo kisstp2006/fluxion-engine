@@ -56,6 +56,22 @@ const guard_script =
     \\    }
     \\}
 ;
+/// The guard's next version, as the C# reload bench's: one field more.
+const guard_script_next =
+    \\var started = 0;
+    \\struct Guard {
+    \\    @export var hp: int = 10;
+    \\    @export var speed: float = 1.5;
+    \\    @export var motto: string = "halt";
+    \\    @export var path: [vec2];
+    \\    @export @entity var target: any = null;
+    \\    @export var armor: int = 5;
+    \\
+    \\    fn ready(self) {
+    \\        if (self.hp == 42) { started += 1; }
+    \\    }
+    \\}
+;
 /// What the C# bench's `Waiter` script does: a loop that moves a field and awaits the next frame.
 const waiter_script =
     \\struct Waiter {
@@ -282,4 +298,25 @@ pub fn main(init: std.process.Init) !void {
     }
     try out.print("a scripted entity read and started, of {d}: {d:8.0} ns\n", .{ script_count, best_scene_read });
     try out.print("a scripted entity written, of {d}:   {d:8.0} ns  ({d} bytes)\n", .{ script_count, best_scene_write, written / script_count });
+
+    // The script every entity holds is reloaded: its newer text compiled, and each instance going on in it with its
+    // fields kept. The C# reload bench does the same with the newer code built.
+    const reloading = try headlessApp(gpa, io);
+    defer reloading.destroy();
+    try reloading.useScripts(.{});
+    const guard = try reloading.addScript("res://guard.flux", guard_script);
+    _ = try fx.scene.read(reloading, scene_text, .{});
+    _ = try reloading.step();
+    var best_reload: f64 = std.math.floatMax(f64);
+    for (0..runs + 1) |run| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        try reloading.scripts.?.setText(guard, if (run % 2 == 0) guard_script_next else guard_script);
+        const took = since(io, began) / script_count;
+        _ = try reloading.step();
+        if (reloading.scripts.?.failures != 0 or reloading.scripts.?.instances.count() != script_count) return error.ScriptsFailed;
+        // The first run warms up.
+        if (run == 0) continue;
+        best_reload = @min(best_reload, took);
+    }
+    try out.print("a script reloaded, of {d}:          {d:8.0} ns each\n", .{ script_count, best_reload });
 }

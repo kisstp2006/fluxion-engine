@@ -144,12 +144,15 @@ public sealed class ScriptType<TScript>(string name, ScriptHooks hooks, Func<TSc
 }
 
 /// <summary>Every script type, handed in by the generated code of each assembly as it loads: by its type, and by the
-/// name a scene gives it.</summary>
+/// name a scene gives it. A name handed in again, by a hot reload's newer code, stands for the newer type; when either
+/// code is unloaded, its types leave and the other's name stands again.</summary>
 public static class ScriptTypes
 {
     private static readonly Lock Guard = new();
     private static readonly Dictionary<Type, ScriptType> ByType = [];
     private static readonly Dictionary<string, ScriptType> ByName = new(StringComparer.Ordinal);
+    /// <summary>Those a scene can name, in the order they were handed in.</summary>
+    private static readonly List<ScriptType> Named = [];
     private static ScriptType[] _all = [];
 
     public static void Add(ScriptType type)
@@ -157,7 +160,24 @@ public static class ScriptTypes
         lock (Guard)
         {
             ByType[type.Type] = type;
-            if (!type.Type.IsGenericTypeDefinition) ByName[type.Name] = type;
+            if (!type.Type.IsGenericTypeDefinition)
+            {
+                ByName[type.Name] = type;
+                Named.Add(type);
+            }
+            _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
+        }
+        LoadedCode.WhenUnloaded(type.Type.Assembly, Forget);
+    }
+
+    private static void Forget(System.Reflection.Assembly assembly)
+    {
+        lock (Guard)
+        {
+            foreach (var type in ByType.Keys.Where(type => LoadedCode.Uses(type, assembly)).ToList()) ByType.Remove(type);
+            Named.RemoveAll(type => type.Type.Assembly == assembly);
+            ByName.Clear();
+            foreach (var type in Named) ByName[type.Name] = type;
             _all = [.. ByName.Values.OrderBy(known => known.Name, StringComparer.Ordinal)];
         }
     }

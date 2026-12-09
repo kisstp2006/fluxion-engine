@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Fluxion.Scripting;
+
+namespace Fluxion.Plugins.Scripting;
+
+/// <summary>What building a C# project gave: its assembly and symbols, or what was wrong, with file, line and
+/// column.</summary>
+public sealed class ProjectBuildResult(string project, string? assemblyPath, IReadOnlyList<Diagnostic> diagnostics)
+{
+    /// <summary>The project file built.</summary>
+    public string Project { get; } = project;
+
+    /// <summary>Where the build wrote the project's assembly; null when it failed.</summary>
+    public string? AssemblyPath { get; } = assemblyPath;
+
+    /// <summary>Every error and warning, as MSBuild said them.</summary>
+    public IReadOnlyList<Diagnostic> Diagnostics { get; } = diagnostics;
+
+    public bool Succeeded => AssemblyPath is not null;
+}
+
+/// <summary>Builds a C# project with MSBuild, through <c>dotnet build</c>, and reads what it says: the errors and
+/// warnings in MSBuild's own form, <c>File.cs(12,5): error CS0103: …</c>, and where the assembly was written.</summary>
+public static partial class ProjectBuild
+{
+    /// <summary>How MSBuild says an error or warning of a file.</summary>
+    [GeneratedRegex(@"^\s*(?<file>.+?)\((?<line>\d+),(?<column>\d+)(?:,\d+,\d+)?\): (?<severity>error|warning) (?<code>[A-Za-z]*(?<number>\d+)): (?<message>.*?)(?: \[[^\]]+\])?$")]
+    private static partial Regex FileDiagnostic();
+
+    /// <summary>How MSBuild says an error of no file, such as a project that cannot be read.</summary>
+    [GeneratedRegex(@"^\s*(?<where>.*?) ?: (?<severity>error|warning) (?<code>[A-Za-z]*(?<number>\d+)): (?<message>.*?)(?: \[[^\]]+\])?$")]
+    private static partial Regex OtherDiagnostic();
+
+    /// <summary>Builds <paramref name="project"/>, a <c>.csproj</c>, in its Debug configuration, with what it
+    /// references. <paramref name="restore"/> false skips the package restore, for a rebuild whose project file has
+    /// not changed.</summary>
+    public static ProjectBuildResult Run(string project, bool restore = true, CancellationToken cancel = default)
+    {
+        project = Path.GetFullPath(project);
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(project)!,
+        };
+        foreach (var argument in (string[])["build", project, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-p:GenerateFullPaths=true"])
+            start.ArgumentList.Add(argument);
+        if (!restore) start.ArgumentList.Add("--no-restore");
+        start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+        start.Environment["DOTNET_NOLOGO"] = "1";
+        using var build = Process.Start(start) ?? throw new InvalidOperationException("dotnet did not start");
+        var errors = build.StandardError.ReadToEndAsync(cancel);
+        var output = build.StandardOutput.ReadToEnd();
+        build.WaitForExit();
+        return Read(project, output + "\n" + errors.GetAwaiter().GetResult(), build.ExitCode == 0);
+    }
+
+    /// <summary>What MSBuild's output says of <paramref name="project"/>'s build: each diagnostic once, and the
+    /// assembly from its <c>Name -&gt; path</c> line.</summary>
+    public static ProjectBuildResult Read(string project, string output, bool succeeded)
+    {
+        var said = new HashSet<string>(StringComparer.Ordinal);
+        var diagnostics = new List<Diagnostic>();
+        string? assembly = null;
+        var built = Path.GetFileNameWithoutExtension(project) + " -> ";
+        foreach (var raw in output.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            var arrow = line.IndexOf(built, StringComparison.Ordinal);
+            if (arrow >= 0 && line.AsSpan(0, arrow).Trim().IsEmpty && line.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                assembly = line[(arrow + built.Length)..].Trim();
+                continue;
+            }
+            if (!said.Add(line)) continue;
+            if (FileDiagnostic().Match(line) is { Success: true } inFile)
+                diagnostics.Add(new Diagnostic(SeverityOf(inFile), $"{inFile.Groups["code"].Value}: {inFile.Groups["message"].Value}",
+                    inFile.Groups["file"].Value.Trim(), uint.Parse(inFile.Groups["line"].Value), uint.Parse(inFile.Groups["column"].Value),
+                    int.Parse(inFile.Groups["number"].Value)));
+            else if (OtherDiagnostic().Match(line) is { Success: true } other)
+                diagnostics.Add(new Diagnostic(SeverityOf(other), $"{other.Groups["code"].Value}: {other.Groups["message"].Value}",
+                    other.Groups["where"].Value.Trim(), 0, 0, int.Parse(other.Groups["number"].Value)));
+        }
+        if (!succeeded && !diagnostics.Exists(diagnostic => diagnostic.Severity == Severity.Error))
+            diagnostics.Add(new Diagnostic(Severity.Error, "the build failed and said no error: run dotnet build on it to see why", project, 0, 0, 0));
+        return new ProjectBuildResult(project, succeeded ? assembly : null, diagnostics);
+    }
+
+    private static Severity SeverityOf(Match match) => match.Groups["severity"].Value == "error" ? Severity.Error : Severity.Warning;
+}
