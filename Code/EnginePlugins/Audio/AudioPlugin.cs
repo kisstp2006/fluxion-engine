@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
+using Fluxion.Audio;
+using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Plugins;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Renderer2D;
+
+namespace Fluxion.Plugins.Audio;
+
+/// <summary>Sound for the game. Turned on by <c>"Audio"</c> in <c>plugins.enabled</c>; <see cref="Sounds"/> loads
+/// the clips and holds the buses, an <see cref="AudioPlayer"/> plays one.</summary>
+[Plugin("Audio", Version = "1.0.0", MinimumEngine = "0.5",
+        Description = "Clips from .wav, .ogg and .mp3 files, played by entities, placed in the 2D world and mixed on buses.")]
+[DependsOn(typeof(Renderer2DPlugin))]
+public sealed class AudioPlugin : GamePlugin;
+
+/// <summary>A clip <see cref="Sounds"/> loaded. Default: none.</summary>
+public readonly record struct AudioClipId(uint Index)
+{
+    public bool IsNone => Index == 0;
+}
+
+/// <summary>A bus sounds are mixed on: <see cref="Master"/>, or one <see cref="Sounds.AddBus"/> made.</summary>
+public readonly record struct AudioBusId(byte Index)
+{
+    public static AudioBusId Master => default;
+}
+
+/// <summary>What a <see cref="AudioPlayer.Play"/>, <see cref="AudioPlayer.Stop"/> or <see cref="AudioPlayer.Seek"/>
+/// asked of the next audio pass.</summary>
+public enum AudioRequest : byte { None, Play, Stop, Seek }
+
+/// <summary>A sound its entity plays: data the audio pass makes the sound do, once a frame after the game's late
+/// systems. <see cref="Play"/>, <see cref="Stop"/> and <see cref="Seek"/> ask that pass; <see cref="Playing"/> and
+/// <see cref="Position"/> say what it found. <see cref="AudioFinished"/> is said when a sound that does not loop
+/// comes to its end.</summary>
+[Component(Name = "AudioPlayer", SnakeCaseFields = true)]
+public struct AudioPlayer
+{
+    public AudioClipId Clip;
+    /// <summary>0 plays the clip as loud as it is; -6 about half as loud.</summary>
+    public float VolumeDb;
+    /// <summary>Above 1 faster and higher, below 1 slower and lower: 2 is an octave up at twice the speed.</summary>
+    public float Pitch = 1;
+    public AudioBusId Bus;
+    /// <summary>Whether it starts by itself the first time the game plays its entity.</summary>
+    public bool Autoplay;
+    /// <summary>From the start again at the end, rather than stopping.</summary>
+    public bool Loop;
+    /// <summary>Held where it is while on.</summary>
+    public bool Paused;
+    /// <summary>Whether it plays - held or not - as of this frame's audio pass, and at once from a play.</summary>
+    public bool Playing;
+    /// <summary>Seconds into the clip, as of this frame's audio pass.</summary>
+    public float Position;
+    public AudioRequest Request;
+    /// <summary>Where a play or a seek asked to go, in seconds.</summary>
+    public float From;
+    /// <summary>Whether the audio pass has looked at it yet, and so at <see cref="Autoplay"/>.</summary>
+    public bool Started;
+    /// <summary>The device's voice playing it, or nought.</summary>
+    public ulong Voice;
+
+    public AudioPlayer() { }
+
+    /// <summary>Plays from <paramref name="from"/> seconds in: from the start of what it plays already, too.</summary>
+    public void Play(float from = 0)
+    {
+        Request = AudioRequest.Play;
+        From = MathF.Max(from, 0);
+        Playing = true;
+    }
+
+    /// <summary>Stops, back at the start, saying nothing.</summary>
+    public void Stop()
+    {
+        Request = AudioRequest.Stop;
+        Playing = false;
+    }
+
+    /// <summary>To <paramref name="to"/> seconds in, playing or held as it is.</summary>
+    public void Seek(float to)
+    {
+        From = MathF.Max(to, 0);
+        if (Request != AudioRequest.Play) Request = AudioRequest.Seek;
+    }
+}
+
+/// <summary>Beside an <see cref="AudioPlayer"/> and a <c>Transform2D</c>: the player is quieter the farther it is
+/// from the listener, and panned to the side it is on.</summary>
+[Component(Name = "AudioSpatial2D", SnakeCaseFields = true)]
+public struct AudioSpatial2D
+{
+    /// <summary>Past this far from the listener it is not heard at all.</summary>
+    public float MaxDistance = 2000;
+    /// <summary>How it falls off: 1 evenly with the distance, more sooner, less later.</summary>
+    public float Attenuation = 1;
+    /// <summary>How far to the side it is panned, from none to all the way.</summary>
+    public float Panning = 1;
+
+    public AudioSpatial2D() { }
+}
+
+/// <summary>Where the sounds in the world are heard from, beside a <c>Transform2D</c>: the first found that is
+/// current. With none, the middle of what the camera shows.</summary>
+[Component(Name = "AudioListener2D", SnakeCaseFields = true)]
+public struct AudioListener2D
+{
+    public bool Current = true;
+
+    public AudioListener2D() { }
+}
+
+/// <summary>A clip that does not loop played to its end.</summary>
+public readonly record struct AudioFinished;
+
+/// <summary>The device, the clips and the buses. Silent with no window: a server, a test, a captured run.</summary>
+public sealed class Sounds : GameService
+{
+    /// <summary>Quieter than this is silence.</summary>
+    public const float SilentDb = -80;
+    public const float LoudestDb = 24;
+    public const string MasterName = "Master";
+
+    private readonly GameApplication _application;
+    private readonly List<Clip> _clips = [default];
+    private readonly Dictionary<string, AudioClipId> _byPath = [];
+    private readonly List<(string Name, Submix Submix, float VolumeDb, bool Muted)> _buses = [(MasterName, Submix.Master, 0, false)];
+
+    public Sounds(GameApplication application)
+    {
+        _application = application;
+        var backend = application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None;
+        try
+        {
+            Device = new Device(backend);
+        }
+        catch (AudioException failed)
+        {
+            Log.Warning($"no sound ({failed.Message}): the game plays silently");
+            Device = new Device(Backend.None);
+        }
+    }
+
+    public Device Device { get; }
+
+    public static float Linear(float db) => db <= SilentDb ? 0 : MathF.Pow(10, db / 20);
+
+    /// <summary>The clip at <paramref name="path"/> in the game's files: read once, held after that.</summary>
+    public AudioClipId Load(string path)
+    {
+        if (_byPath.TryGetValue(path, out var held)) return held;
+        var format = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".wav" => ClipFormat.Wav,
+            ".ogg" => ClipFormat.Vorbis,
+            ".mp3" => ClipFormat.Mp3,
+            var other => throw new NotSupportedException($"{path}: a {other} file is not a sound this reads; .wav, .ogg and .mp3 are"),
+        };
+        var made = Add(Device.LoadFile(format, _application.Files.ReadBytes(path)));
+        _byPath[path] = made;
+        return made;
+    }
+
+    /// <summary>Samples the game made itself, interleaved by channel.</summary>
+    public AudioClipId FromSamples(ReadOnlySpan<float> samples, uint channels, uint sampleRate) => Add(Device.LoadSamples(samples, channels, sampleRate));
+
+    private AudioClipId Add(Clip clip)
+    {
+        _clips.Add(clip);
+        return new AudioClipId((uint)(_clips.Count - 1));
+    }
+
+    internal Clip ClipOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index] : default;
+
+    /// <summary>A bus that sends into <paramref name="output"/>, <paramref name="volumeDb"/> loud.</summary>
+    public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default)
+    {
+        if (_buses.Count > byte.MaxValue) throw new InvalidOperationException("there are as many buses as there can be");
+        _buses.Add((name, Device.CreateSubmix(Linear(volumeDb), SubmixOf(output)), volumeDb, false));
+        return new AudioBusId((byte)(_buses.Count - 1));
+    }
+
+    /// <summary>The bus called <paramref name="name"/>, or <see cref="AudioBusId.Master"/>.</summary>
+    public AudioBusId BusNamed(string name)
+    {
+        for (var index = 0; index < _buses.Count; index++)
+            if (_buses[index].Name == name) return new AudioBusId((byte)index);
+        return AudioBusId.Master;
+    }
+
+    public void SetBusVolumeDb(AudioBusId bus, float db)
+    {
+        var held = _buses[bus.Index];
+        _buses[bus.Index] = held with { VolumeDb = db };
+        Apply(bus);
+    }
+
+    public void SetBusMuted(AudioBusId bus, bool muted)
+    {
+        var held = _buses[bus.Index];
+        _buses[bus.Index] = held with { Muted = muted };
+        Apply(bus);
+    }
+
+    private void Apply(AudioBusId bus)
+    {
+        var (_, submix, db, muted) = _buses[bus.Index];
+        // The master's own volume is every voice's: it is held as the voices' gain instead.
+        if (bus.Index != 0) Device.SetVolume(submix, muted ? 0 : Linear(db));
+    }
+
+    internal Submix SubmixOf(AudioBusId bus) => bus.Index < _buses.Count ? _buses[bus.Index].Submix : Submix.Master;
+
+    /// <summary>How loud the master is: what every voice is scaled by.</summary>
+    internal float MasterGain => _buses[0].Muted ? 0 : Linear(_buses[0].VolumeDb);
+
+    protected override void WorldMade(GameWorld world) => world.AddSystem(new PlayAudio(this));
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) Device.Dispose();
+    }
+}
+
+/// <summary>The audio pass: every player's requests, autoplay and place made into what its voice does.</summary>
+[RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
+internal sealed class PlayAudio(Sounds sounds) : GameSystem
+{
+    private Transforms2D _transforms = null!;
+    private Scene2D _scene = null!;
+    private ushort _transformId, _spatialId;
+
+    protected override void OnAdded()
+    {
+        _transforms = World.ModuleOrAdd<Transforms2D>();
+        _scene = World.ModuleOrAdd<Scene2D>();
+        _transformId = World.Entities.Id<Transform2D>();
+        _spatialId = World.Entities.Id<AudioSpatial2D>();
+    }
+
+    protected override void Update()
+    {
+        var device = sounds.Device;
+        var held = World.Paused;
+        // A frame that gives no time starts nothing: an editor's world never starts the sounds of what it edits.
+        var startsNothing = Time.Delta == 0 && !held;
+        var listener = Listener();
+        var master = sounds.MasterGain;
+        foreach (var chunk in World.Entities.Query<AudioPlayer>())
+        {
+            var players = chunk.Column<AudioPlayer>(0);
+            var entities = chunk.Entities;
+            for (var row = 0; row < players.Length; row++)
+            {
+                ref var player = ref players[row];
+                var entity = entities[row];
+                if (!player.Started && !startsNothing)
+                {
+                    player.Started = true;
+                    if (player.Autoplay && player.Request == AudioRequest.None) player.Play();
+                }
+                var voice = new Voice(player.Voice);
+                switch (player.Request)
+                {
+                    case AudioRequest.Play when !startsNothing:
+                        if (player.Voice != 0) device.Stop(voice);
+                        var clip = sounds.ClipOf(player.Clip);
+                        player.Voice = clip.Handle == 0 ? 0 : device.Play(clip, new PlayDesc
+                        {
+                            Volume = 0, Pitch = player.Pitch, Speed = 1, Start = player.From, Output = sounds.SubmixOf(player.Bus),
+                            Loop = player.Loop, Paused = player.Paused || held,
+                        }).Handle;
+                        voice = new Voice(player.Voice);
+                        player.Request = AudioRequest.None;
+                        break;
+                    case AudioRequest.Stop:
+                        if (player.Voice != 0) device.Stop(voice);
+                        player.Voice = 0;
+                        player.Position = 0;
+                        player.Request = AudioRequest.None;
+                        break;
+                    case AudioRequest.Seek:
+                        if (player.Voice != 0) device.Seek(voice, player.From);
+                        player.Request = AudioRequest.None;
+                        break;
+                }
+                if (player.Voice == 0)
+                {
+                    player.Playing = player.Request == AudioRequest.Play;
+                    continue;
+                }
+                var status = device.Status(voice);
+                if (!status.Playing)
+                {
+                    player.Voice = 0;
+                    player.Playing = false;
+                    player.Position = 0;
+                    World.Messages.Send(entity, new AudioFinished());
+                    continue;
+                }
+                var (gain, pan) = Heard(entity, player, listener);
+                device.SetVolume(voice, gain * master);
+                device.SetPan(voice, pan);
+                device.SetPitch(voice, player.Pitch);
+                device.SetLooping(voice, player.Loop);
+                device.SetPaused(voice, player.Paused || held);
+                player.Playing = true;
+                player.Position = (float)status.Position;
+            }
+        }
+    }
+
+    /// <summary>Where the sounds are heard from: the first current listener, or the middle of the camera's view.</summary>
+    private Vector2 Listener()
+    {
+        foreach (var chunk in World.Entities.Query<Transform2D, AudioListener2D>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var listeners = chunk.Column<AudioListener2D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < listeners.Length; row++)
+                if (listeners[row].Current && _transforms.TryResolve(entities[row], places[row], 1, out var at)) return new Vector2(at.X, at.Y);
+        }
+        var view = _scene.View;
+        return new Vector2(view.X, view.Y);
+    }
+
+    private (float Gain, float Pan) Heard(EntityId entity, in AudioPlayer player, Vector2 listener)
+    {
+        var gain = Sounds.Linear(player.VolumeDb);
+        ref var spatial = ref World.Entities.Find<AudioSpatial2D>(entity, _spatialId);
+        if (Unsafe.IsNullRef(ref spatial)) return (gain, 0);
+        ref var local = ref World.Entities.Find<Transform2D>(entity, _transformId);
+        if (Unsafe.IsNullRef(ref local) || !_transforms.TryResolve(entity, local, 1, out var at)) return (gain, 0);
+        var reach = MathF.Max(spatial.MaxDistance, 1);
+        float dx = at.X - listener.X, dy = at.Y - listener.Y;
+        var near = Math.Clamp(1 - MathF.Sqrt(dx * dx + dy * dy) / reach, 0, 1);
+        gain *= MathF.Pow(near, MathF.Max(spatial.Attenuation, 0.01f));
+        var pan = Math.Clamp(dx / (reach * 0.5f), -1, 1) * Math.Clamp(spatial.Panning, 0, 1);
+        return (gain, pan);
+    }
+}

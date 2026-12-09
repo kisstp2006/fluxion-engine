@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Graphics;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Renderer2D;
+
+/// <summary>A world's 2D side: the textures, fonts and animations it draws from, the colour its picture is cleared to,
+/// how big the picture is, and the camera it is seen through.</summary>
+public sealed class Scene2D : WorldModule
+{
+    /// <summary>The service the world's 2D things are drawn from; null in a world no <see cref="Graphics2D"/> made.</summary>
+    public Graphics2D? Library { get; internal set; }
+
+    /// <summary>What the picture is cleared to before the world is drawn: null is the application's.</summary>
+    public Color? ClearColor { get; set; }
+
+    /// <summary>The picture the world is drawn into, in pixels.</summary>
+    public uint Width { get; internal set; } = 1;
+    public uint Height { get; internal set; } = 1;
+
+    public Textures2D Textures => (Library ?? throw new InvalidOperationException("the world has no 2D renderer: turn on the Renderer2D plugin")).Textures;
+    public Fonts2D Fonts => (Library ?? throw new InvalidOperationException("the world has no 2D renderer: turn on the Renderer2D plugin")).Fonts;
+    public SpriteFramesLibrary SpriteFrames => (Library ?? throw new InvalidOperationException("the world has no 2D renderer: turn on the Renderer2D plugin")).SpriteFrames;
+
+    private Transforms2D _transforms = null!;
+
+    protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms2D>();
+
+    /// <summary>The active camera with the highest priority, placed where it is in the world; false for none, and the
+    /// world is then drawn in pixels from the top left.</summary>
+    public bool TryFindCamera(out Entity camera, out Camera2D lens, out Transform2D placed)
+    {
+        camera = default;
+        lens = default;
+        placed = default;
+        var found = false;
+        foreach (var chunk in World.Entities.Query<Transform2D, Camera2D>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var cameras = chunk.Column<Camera2D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < cameras.Length; row++)
+            {
+                ref readonly var candidate = ref cameras[row];
+                if (!candidate.Active || (found && candidate.Priority <= lens.Priority)) continue;
+                if (!_transforms.TryResolve(entities[row], places[row], 1, out var at)) continue;
+                (camera, lens, placed, found) = (World.EntityOf(entities[row]), candidate, at, true);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>What the world's camera sees on a picture <paramref name="width"/> by <paramref name="height"/>.</summary>
+    public View2D ViewOn(float width, float height) =>
+        TryFindCamera(out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height) : View2D.Screen(width, height);
+
+    /// <summary>What the world's camera sees on its picture.</summary>
+    public View2D View => ViewOn(Width, Height);
+
+    /// <summary>Where the pointer is in the world.</summary>
+    public Vector2 PointerInWorld => View.ToWorld(World.Input.Mouse.Position);
+}

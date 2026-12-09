@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Application;
 
+using Fluxion.Core.World;
+
 namespace Fluxion.Core.Plugins;
 
 /// <summary>A plugin: one per folder of the project's plugin project, or one of the engine's own. Everything in its
@@ -36,8 +38,12 @@ public abstract class GameService : IDisposable
     protected virtual void Start() { }
     protected virtual void Update() { }
     protected virtual void Stop() { }
+    /// <summary>A game state's world is made, its plugins' systems in it and its first frame still to come: where a
+    /// service puts in the modules its systems read.</summary>
+    protected virtual void WorldMade(GameWorld world) { }
 
     internal void RunStart() => Start();
+    internal void RunWorldMade(GameWorld world) => WorldMade(world);
     internal void RunUpdate() => Update();
     internal void RunStop() => Stop();
 

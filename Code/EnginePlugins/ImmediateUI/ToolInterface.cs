@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Plugins;
 using Fluxion.Gui;
@@ -10,11 +11,20 @@ namespace Fluxion.Plugins.ImmediateUI;
 // The class of the interface's calls, which the Fluxion.Gui namespace would hide from here.
 using Gui = Fluxion.Gui.Gui;
 
+/// <summary>Where a window goes when the developer console opens, as in ez: the stats on the left, the console in the
+/// middle, the log on the top right and the settings on the bottom right, all below the menu bar.</summary>
+public enum ConsoleSlot : byte { None, Stats, Console, Log, Settings }
+
 /// <summary>A window of the tool interface: drawn each frame it is open, between the frame's start and its picture.</summary>
 public abstract class ToolWindow
 {
     public abstract string Title { get; }
+    /// <summary>Open by itself, with or without the developer console: what its own key turns over.</summary>
     public bool Open { get; set; }
+    /// <summary>Shown while the developer console is open: what the menu's <c>Windows</c> turns over.</summary>
+    public bool ShownWithConsole { get; set; } = true;
+    /// <summary>Where it goes when the developer console opens; None keeps it where it was.</summary>
+    protected internal virtual ConsoleSlot Slot => ConsoleSlot.None;
 
     /// <summary>Draws the window's insides with <see cref="Gui"/>; <see cref="Gui.Begin(string, ref bool, GuiWindowFlags)"/>
     /// and its end are the tool interface's.</summary>
@@ -25,47 +35,84 @@ public abstract class ToolWindow
     protected internal virtual Vector2 FirstSize => new(480, 320);
 }
 
-/// <summary>The tool interface: one Fluxion GUI context drawn over the game as the last layer, its windows opened by
-/// their keys, and the game's own immediate-mode windows drawn through <see cref="Draw"/>. Keys and the mouse it is
+/// <summary>The tool interface: one Fluxion GUI context drawn over the game as the last layer. The developer console
+/// opens with F1 or the key left of 1: the menu bar, the console, and the log, stats and settings windows the menu's
+/// <c>Windows</c> has on, laid out as in ez; F9 opens the menu bar alone, F2 the metrics and F3 the profile by
+/// themselves. The game's own immediate-mode windows are drawn through <see cref="Draw"/>. Keys and the mouse it is
 /// using do not reach the game's input.</summary>
 public sealed class ToolInterface : GameService
 {
     private const float FallbackFrameSeconds = 1f / 60;
+    private const float ConsoleBackgroundAlpha = 0.94f;
+    /// <summary>How many frames the layout is applied for after it changed, while the windows settle their sizes.</summary>
+    private const int LayoutFrames = 3;
+    private const float StatsShare = 0.25f, ConsoleShare = 0.45f;
+
     private readonly GameApplication _application;
     private readonly ImmediateUISettings _settings;
-    private readonly GuiContext _gui;
+    private GuiContext? _gui;
     private readonly Layer _layer;
     private readonly PlatformEventHandler _listener;
     private readonly List<ToolWindow> _windows = [];
     private GuiRhiRenderer? _renderer;
     private GuiPlatformBackend? _backend;
     private bool _frameOpen;
+    private int _layoutFrames = LayoutFrames;
+    private Vector2 _laidOutFor;
 
     public ToolInterface(GameApplication application, ImmediateUISettings settings)
     {
         _application = application;
         _settings = settings;
-        _gui = Gui.CreateContext();
-        _gui.IO.FontGlobalScale = settings.Scale;
-        _gui.IO.IniFilename = null;
         _layer = new Layer(this);
         _listener = OnEvent;
-        Console = Add(new ConsoleWindow());
         Metrics = Add(new MetricsWindow());
-        Profile = Add(new ProfileWindow());
+        Console = Add(new CommandWindow());
+        Log = Add(new LogWindow());
+        Settings = Add(new SettingsWindow());
+        Profile = Add(new ProfileWindow { ShownWithConsole = false });
     }
 
-    public ConsoleWindow Console { get; }
+    public CommandWindow Console { get; }
+    public LogWindow Log { get; }
+    public SettingsWindow Settings { get; }
     public MetricsWindow Metrics { get; }
     public ProfileWindow Profile { get; }
     public IReadOnlyList<ToolWindow> Windows => _windows;
+
+    /// <summary>Whether the developer console is open: the menu bar and the windows shown with it.</summary>
+    public bool ConsoleOpen
+    {
+        get => _application.Console.Shown;
+        set
+        {
+            if (value && !_application.Console.Shown) _layoutFrames = LayoutFrames;
+            _application.Console.Shown = value;
+        }
+    }
+
+    /// <summary>Whether the menu bar is open without the console.</summary>
+    public bool MenuOpen { get; set; }
 
     /// <summary>The game's own windows, drawn each frame with <see cref="Gui"/> after the tool windows.</summary>
     public event Action? Draw;
 
     /// <summary>Whether the interface is using the keyboard or the mouse this frame.</summary>
-    public bool WantsKeyboard => _gui.IO.WantCaptureKeyboard;
-    public bool WantsMouse => _gui.IO.WantCaptureMouse;
+    public bool WantsKeyboard => _gui is { } gui && gui.IO.WantCaptureKeyboard;
+    public bool WantsMouse => _gui is { } gui && gui.IO.WantCaptureMouse;
+
+    /// <summary>Whether anything of the interface is shown: while nothing is, it makes no frame, and until something
+    /// first is, it has no context, font or renderer at all.</summary>
+    public bool Showing
+    {
+        get
+        {
+            if (ConsoleOpen || MenuOpen || Draw is not null) return true;
+            foreach (var window in _windows)
+                if (window.Open) return true;
+            return false;
+        }
+    }
 
     public TWindow Add<TWindow>(TWindow window) where TWindow : ToolWindow
     {
@@ -73,24 +120,45 @@ public sealed class ToolInterface : GameService
         return window;
     }
 
+    /// <summary>Puts the console's windows where they start again, over the next frames.</summary>
+    public void ResetLayout() => _layoutFrames = LayoutFrames;
+
     protected override void Start()
     {
+        _application.Graphics?.AddLayer(_layer);
+        _application.AddEventListener(_listener);
+    }
+
+    /// <summary>The context, its font on the GPU and the window's backend, made the first time something is shown.</summary>
+    private GuiContext Ready()
+    {
+        if (_gui is { } made) return made;
+        var gui = _gui = Gui.CreateContext();
+        gui.IO.FontGlobalScale = _settings.Scale;
+        gui.IO.IniFilename = null;
         if (_application.Graphics is { } graphics)
         {
             _renderer = new GuiRhiRenderer(graphics.Device, new GuiRhiRendererOptions(GraphicsDevice.ColorFormat));
-            _renderer.UpdateFontTexture(_gui.FontAtlas);
-            graphics.AddLayer(_layer);
+            _renderer.UpdateFontTexture(gui.FontAtlas);
         }
-        if (_application.Window is { } window) _backend = new GuiPlatformBackend(_application.Context, window, _gui);
-        _application.AddEventListener(_listener);
+        if (_application.Window is { } window) _backend = new GuiPlatformBackend(_application.Context, window, gui);
+        return gui;
     }
 
     private bool OnEvent(in Event happened)
     {
         if (happened.Kind == EventKind.Key && happened.Key.Action == KeyAction.Press && Toggled(happened.Key.Key)) return true;
-        if (_backend is null) return false;
+        // The key left of 1 types its character too: the console takes it, not its input line.
+        if (happened.Kind == EventKind.Char && happened.Character.Codepoint is '`' or '~' && _swallowGrave)
+        {
+            _swallowGrave = false;
+            return true;
+        }
+        if (_backend is null || _gui is null || !Showing) return false;
         Gui.SetCurrentContext(_gui);
         var read = _backend.ProcessEvent(happened);
+        // While the console is open the game sees no keys at all.
+        if (ConsoleOpen && happened.Kind is EventKind.Key or EventKind.Char) return true;
         return read && happened.Kind switch
         {
             EventKind.Key or EventKind.Char or EventKind.Preedit or EventKind.TextEdited or EventKind.TextDone => _gui.IO.WantCaptureKeyboard,
@@ -99,9 +167,22 @@ public sealed class ToolInterface : GameService
         };
     }
 
+    private bool _swallowGrave;
+
     private bool Toggled(Key key)
     {
-        var window = key == _settings.ConsoleKey ? Console : key == _settings.MetricsKey ? Metrics : key == _settings.ProfileKey ? (ToolWindow)Profile : null;
+        if (key == _settings.ConsoleKey || key == Key.GraveAccent)
+        {
+            ConsoleOpen = !ConsoleOpen;
+            _swallowGrave = key == Key.GraveAccent;
+            return true;
+        }
+        if (key == _settings.MenuKey)
+        {
+            MenuOpen = !MenuOpen;
+            return true;
+        }
+        var window = key == _settings.MetricsKey ? Metrics : key == _settings.ProfileKey ? (ToolWindow)Profile : null;
         if (window is null) return false;
         window.Open = !window.Open;
         return true;
@@ -109,34 +190,132 @@ public sealed class ToolInterface : GameService
 
     protected override void Update()
     {
-        Gui.SetCurrentContext(_gui);
+        if (!Showing)
+        {
+            // A frame begun but never drawn (a hidden window) is ended, and none begins while nothing is shown.
+            if (_frameOpen) Gui.Render();
+            _frameOpen = false;
+            return;
+        }
+        var gui = Ready();
+        Gui.SetCurrentContext(gui);
         // A frame begun but never drawn (a hidden window) is ended before the next.
         if (_frameOpen) Gui.Render();
         if (_backend is not null) _backend.NewFrame();
         else
         {
             var graphics = _application.Graphics;
-            _gui.IO.DisplaySize = graphics is null ? new Vector2(1, 1) : new Vector2(graphics.Width, graphics.Height);
-            _gui.IO.DeltaTime = _application.LastFrameSeconds > 0 ? (float)_application.LastFrameSeconds : FallbackFrameSeconds;
+            gui.IO.DisplaySize = graphics is null ? new Vector2(1, 1) : new Vector2(graphics.Width, graphics.Height);
+            gui.IO.DeltaTime = _application.LastFrameSeconds > 0 ? (float)_application.LastFrameSeconds : FallbackFrameSeconds;
         }
         Gui.NewFrame();
         _frameOpen = true;
+        var console = ConsoleOpen;
+        var menuHeight = console || MenuOpen ? DrawMenuBar() : 0;
+        var display = gui.IO.DisplaySize;
+        if (display != _laidOutFor)
+        {
+            _laidOutFor = display;
+            _layoutFrames = LayoutFrames;
+        }
+        var laying = console && _layoutFrames > 0;
         foreach (var window in _windows)
         {
-            if (!window.Open) continue;
-            Gui.SetNextWindowPos(window.FirstPlace, GuiCond.FirstUseEver);
-            Gui.SetNextWindowSize(window.FirstSize, GuiCond.FirstUseEver);
+            var withConsole = console && window.ShownWithConsole;
+            if (!window.Open && !withConsole) continue;
+            if (withConsole && window.Slot != ConsoleSlot.None)
+            {
+                var (place, size) = SlotOf(window.Slot, display, menuHeight);
+                var condition = laying ? GuiCond.Always : GuiCond.FirstUseEver;
+                Gui.SetNextWindowPos(place, condition);
+                Gui.SetNextWindowSize(size, condition);
+                Gui.SetNextWindowBgAlpha(ConsoleBackgroundAlpha);
+            }
+            else
+            {
+                Gui.SetNextWindowPos(window.FirstPlace, GuiCond.FirstUseEver);
+                Gui.SetNextWindowSize(window.FirstSize, GuiCond.FirstUseEver);
+            }
             var open = true;
             if (Gui.Begin(window.Title, ref open)) window.DrawContents(_application);
             Gui.End();
-            window.Open = open;
+            if (open) continue;
+            // Its close button: off by itself, and off with the console when the console has it.
+            window.Open = false;
+            if (withConsole)
+            {
+                if (window == Console) ConsoleOpen = false;
+                else window.ShownWithConsole = false;
+            }
         }
+        if (laying) _layoutFrames--;
         Draw?.Invoke();
+    }
+
+    /// <summary>The menu bar: the windows to show with the console, and what the console can do. Gives its height.</summary>
+    private float DrawMenuBar()
+    {
+        if (!Gui.BeginMainMenuBar()) return 0;
+        if (Gui.BeginMenu("Windows"))
+        {
+            foreach (var window in _windows)
+            {
+                if (window == Console) continue;
+                var shown = window.ShownWithConsole;
+                if (Gui.MenuItem(window.Title, null, ref shown)) window.ShownWithConsole = shown;
+            }
+            Gui.Separator();
+            if (Gui.MenuItem("Reset layout")) ResetLayout();
+            Gui.EndMenu();
+        }
+        if (Gui.BeginMenu("Actions"))
+        {
+            if (Gui.MenuItem("Developer console", "F1", ConsoleOpen)) ConsoleOpen = !ConsoleOpen;
+            // Ticked by what is there, which the command line may have decided; changing it is kept for the next start.
+            var system = ConsoleWindow.HasWindow;
+            if (Gui.MenuItem("Console window", null, ref system, ConsoleWindow.IsSupported))
+            {
+                if (system) ConsoleWindow.Open();
+                else ConsoleWindow.Close();
+                ConsoleWindow.ShowConsole.Value = system;
+            }
+            Gui.Separator();
+            if (Gui.MenuItem("Clear console")) _application.Console.Execute("clear");
+            if (Gui.MenuItem("Clear log")) Log.Clear();
+            if (Gui.MenuItem("Clear errors on screen")) _application.Errors.Clear();
+            Gui.Separator();
+            if (Gui.MenuItem("Quit")) _application.RequestQuit();
+            Gui.EndMenu();
+        }
+        var height = Gui.GetFrameHeight();
+        Gui.EndMainMenuBar();
+        return height;
+    }
+
+    /// <summary>Where a slot's window goes in a <paramref name="display"/> below a menu bar <paramref name="top"/>
+    /// high: side by side when wider than high, bands of the full width when higher.</summary>
+    private static (Vector2 Place, Vector2 Size) SlotOf(ConsoleSlot slot, Vector2 display, float top)
+    {
+        var height = Math.Max(display.Y - top, 1);
+        if (display.Y > display.X)
+        {
+            var band = height / 4;
+            var row = slot switch { ConsoleSlot.Console => 0, ConsoleSlot.Log => 1, ConsoleSlot.Stats => 2, _ => 3 };
+            return (new Vector2(0, top + row * band), new Vector2(display.X, band));
+        }
+        float stats = display.X * StatsShare, console = display.X * ConsoleShare, right = display.X - stats - console;
+        return slot switch
+        {
+            ConsoleSlot.Stats => (new Vector2(0, top), new Vector2(stats, height)),
+            ConsoleSlot.Console => (new Vector2(stats, top), new Vector2(console, height)),
+            ConsoleSlot.Log => (new Vector2(stats + console, top), new Vector2(right, height / 2)),
+            _ => (new Vector2(stats + console, top + height / 2), new Vector2(right, height / 2)),
+        };
     }
 
     private void Render(in RenderTarget target)
     {
-        if (!_frameOpen || _renderer is null) return;
+        if (!_frameOpen || _renderer is null || _gui is null) return;
         Gui.SetCurrentContext(_gui);
         Gui.Render();
         _frameOpen = false;
@@ -152,9 +331,11 @@ public sealed class ToolInterface : GameService
     protected override void Dispose(bool disposing)
     {
         if (!disposing) return;
+        Log.Detach();
+        ConsoleOpen = false;
         _backend?.Dispose();
         _renderer?.Dispose();
-        _gui.Dispose();
+        _gui?.Dispose();
     }
 
     /// <summary>The interface's place among the frame's layers: the last.</summary>

@@ -18,9 +18,13 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-rhi/Code/RendererRHI/Managed/Fluxion.Rhi/Fluxion.Rhi.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-shader/Code/ShaderCompiler/Managed/Fluxion.ShaderCompiler.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-image/Code/Foundation/Image/Managed/Fluxion.Image/Fluxion.Image.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-debugdraw/Code/RendererCore/DebugDraw/Fluxion.DebugDraw/Fluxion.DebugDraw.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-debugdraw/Code/RendererCore/DebugDraw/Fluxion.DebugDraw.Rhi/Fluxion.DebugDraw.Rhi.csproj" />
     <!-- Describes the engine's own systems, as it does a game's. -->
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
   </ItemGroup>
 </Project>
