@@ -373,6 +373,11 @@ internal static partial class Program
         OldScenesRead();
         NewProjects();
         GraphicsCaptured();
+        ScriptsRun();
+        ScriptsStop();
+        ScriptsAddedAndHeard();
+        ScriptFailures();
+        ScriptsAllocateNothing();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

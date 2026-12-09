@@ -3,8 +3,8 @@
 //! What the C# core's bench (tools/Bench/Fluxion.Core.Bench) measures of the
 //! tree, done by this engine: a tree of entities built, named and walked,
 //! paths and names looked up, a component read by entity, entities hung
-//! elsewhere, branches despawned, and a headless frame. Each case is the best
-//! of several runs.
+//! elsewhere, branches despawned, a headless frame, and a Flux script's
+//! update. Each case is the best of several runs.
 //!
 //! zig build bench-core -Doptimize=ReleaseFast
 
@@ -25,6 +25,19 @@ const walks = 1_000;
 const moves = 100;
 const warm_up_frames = 1_000;
 const measured_frames = 20_000;
+const script_count = 10_000;
+const script_warm_up_frames = 100;
+const script_frames = 500;
+/// What the C# bench's `Mover` script does: a field of its own moved on each frame.
+const mover_script =
+    \\struct Mover {
+    \\    var x: float = 0;
+    \\
+    \\    fn update(self, dt: float) {
+    \\        self.x += dt;
+    \\    }
+    \\}
+;
 
 const Tree = struct {
     roots: [parent_count]Entity,
@@ -162,4 +175,18 @@ pub fn main(init: std.process.Init) !void {
         best_frame = @min(best_frame, since(io, began) / measured_frames);
     }
     try out.print("an empty headless frame:                   {d:8.1} ns\n", .{best_frame});
+
+    const scripted = try headlessApp(gpa, io);
+    defer scripted.destroy();
+    try scripted.useScripts(.{});
+    const mover = try scripted.addScript("mover.flux", mover_script);
+    for (0..script_count) |_| _ = try scripted.world.spawnWith(.{fx.Script.of(mover)});
+    for (0..script_warm_up_frames) |_| _ = try scripted.step();
+    var best_scripted: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..script_frames) |_| _ = try scripted.step();
+        best_scripted = @min(best_scripted, since(io, began) / script_frames);
+    }
+    try out.print("a script's update, of {d}:            {d:8.2} ns\n", .{ script_count, (best_scripted - best_frame) / script_count });
 }

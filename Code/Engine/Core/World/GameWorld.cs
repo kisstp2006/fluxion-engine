@@ -181,6 +181,7 @@ public sealed class GameWorld : IDisposable
         // What was despawned straight in the entities takes what hung from it, and its name, with it; the families
         // close up the holes the frame left.
         Tree.Sweep();
+        foreach (var module in _modules) module.OnFrameEnd();
     }
 
     /// <summary>As many fixed steps as the time makes room for, each with the step as its delta and the input's

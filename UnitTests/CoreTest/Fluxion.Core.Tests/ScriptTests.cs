@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Scripts on entities: their hooks in the order they were added, before the
+// game's systems, only the hooks they override, pausing and switching off,
+// stopping at the frame's end, failures reported and passed over, and a frame
+// of scripts that allocates nothing.
+using System.Runtime.CompilerServices;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
+
+/// <summary>Says each hook it is given, with its name.</summary>
+internal sealed class Noting(List<string> seen, string name) : Script
+{
+    public int Fixed, Frames;
+
+    protected override void OnStart() => seen.Add(name + " start");
+    protected override void OnFixedUpdate(float delta) => Fixed++;
+    protected override void OnUpdate(float delta)
+    {
+        Frames++;
+        seen.Add(name + " update");
+    }
+    protected override void OnStop() => seen.Add(name + " stop");
+}
+
+/// <summary>A script with one hook: the others cost nothing.</summary>
+internal sealed class FramesOnly : Script
+{
+    public int Frames;
+    public float Seconds;
+
+    protected override void OnUpdate(float delta)
+    {
+        Frames++;
+        Seconds += delta;
+    }
+}
+
+internal sealed class Throwing : Script
+{
+    protected override void OnUpdate(float delta) => throw new InvalidOperationException("a script's own mistake");
+}
+
+/// <summary>Puts a script on a new entity of its own from its first frame, and another on its own entity at its start.</summary>
+internal sealed class Spawning(List<string> seen) : Script
+{
+    private bool _spawned;
+
+    protected override void OnStart() => Entity.AddScript(new Noting(seen, "added at start"));
+
+    protected override void OnUpdate(float delta)
+    {
+        if (_spawned) return;
+        _spawned = true;
+        World.Spawn().AddScript(new Noting(seen, "spawned"));
+    }
+}
+
+internal readonly record struct Opened(int Times);
+
+internal sealed class Door : Script
+{
+    public int Heard;
+
+    protected override void OnStart() => Entity.Connect((Entity _, in Opened opened) => Heard += opened.Times);
+    protected override void OnUpdate(float delta) => Emit(new Opened(2));
+}
+
+internal static partial class Program
+{
+    /// <summary>Notes what the game's own systems of the frame see.</summary>
+    internal sealed class GameFrame(List<string> seen) : GameSystem
+    {
+        protected override void Update() => seen.Add("system");
+    }
+
+    private sealed class Collected : LogWriter
+    {
+        public readonly List<string> Errors = [];
+        public override void Write(in LogEntry entry)
+        {
+            if (entry.Level == LogLevel.Error) Errors.Add(entry.Text);
+        }
+    }
+
+    private static void ScriptsRun()
+    {
+        Check(ScriptDescriptions.Of(typeof(FramesOnly)) == ScriptHooks.Update, "the generator wrote down the one hook overridden");
+        Check(ScriptDescriptions.Of(typeof(Noting)) == ScriptHooks.All, "and all four of a script with every hook");
+
+        var seen = new List<string>();
+        using var world = TestWorld();
+        world.AddSystem(new GameFrame(seen));
+        var first = world.Spawn().AddScript(new Noting(seen, "first"));
+        var second = world.Spawn().AddScript(new Noting(seen, "second"));
+        Check(first.Entity.GetScript<Noting>() == first && first.Entity.Scripts.Count == 1, "a script found on its entity");
+        Check(seen.Count == 0 && first.IsAttached, "nothing runs before the frame");
+        world.Step();
+        Check(seen.SequenceEqual(["first start", "second start", "first update", "second update", "system"]),
+              "started, then updated in the order added, before the game's systems: " + string.Join(", ", seen));
+        var fixedCounting = world.AddSystem(new FixedCounting());
+        for (var frame = 0; frame < 4; frame++) world.Step();
+        Check(first.Fixed > 0 && first.Fixed - fixedCounting.Runs == second.Fixed - fixedCounting.Runs, "a fixed step each, as the systems'");
+
+        seen.Clear();
+        var firstEntity = first.Entity;
+        firstEntity.Enabled = false;
+        second.Enabled = false;
+        world.Step();
+        Check(!seen.Contains("first update") && !seen.Contains("second update"), "an entity switched off, and a script switched off, are passed over");
+        firstEntity.Enabled = true;
+        second.Enabled = true;
+        world.Paused = true;
+        second.Pause = PauseBehavior.Always;
+        seen.Clear();
+        world.Step();
+        Check(seen.SequenceEqual(["second update"]), "paused, only what runs paused: " + string.Join(", ", seen));
+        world.Paused = false;
+    }
+
+    private static void ScriptsStop()
+    {
+        var seen = new List<string>();
+        var world = TestWorld();
+        var parent = world.Spawn();
+        var child = world.Spawn();
+        child.SetParent(parent);
+        var onParent = parent.AddScript(new Noting(seen, "parent"));
+        var onChild = child.AddScript(new Noting(seen, "child"));
+        var taken = world.Spawn().AddScript(new Noting(seen, "taken off"));
+        var stays = world.Spawn().AddScript(new Noting(seen, "stays"));
+        var neverStarted = world.Spawn().AddScript(new Noting(seen, "never started"));
+        neverStarted.Remove();
+        world.Step();
+        Check(!seen.Contains("never started start") && !seen.Contains("never started stop"), "taken off before it started: no hook at all");
+
+        seen.Clear();
+        taken.Remove();
+        Check(!taken.IsAttached && seen.Count == 0, "taken off: OnStop waits for the frame's end");
+        parent.Destroy();
+        world.Step();
+        Check(seen.SequenceEqual(["stays update", "parent stop", "child stop", "taken off stop"]),
+              "the dead and the taken off stop at the frame's end, in the order added: " + string.Join(", ", seen));
+        Check(onParent.Frames == 1 && onChild.Frames == 1 && taken.Frames == 1, "and get no hook after");
+        Check(world.Module<Scripts>().Count == 1 && parent.Scripts.Count == 0, "and leave the world");
+
+        var again = world.Spawn().AddScript(taken);
+        world.Step();
+        Check(again.IsAttached && again.Frames == 2, "a script taken off goes on another entity");
+
+        seen.Clear();
+        world.Dispose();
+        Check(seen.SequenceEqual(["stays stop", "taken off stop"]), "the world ends: the rest stop, in the order added: " + string.Join(", ", seen));
+        Check(!stays.IsAttached, "and are off");
+    }
+
+    private static void ScriptsAddedAndHeard()
+    {
+        var seen = new List<string>();
+        using var world = TestWorld();
+        world.Spawn().AddScript(new Spawning(seen));
+        world.Step();
+        Check(seen.SequenceEqual(["added at start start", "added at start update"]), "a script its start added starts in the same pass: " + string.Join(", ", seen));
+        world.Step();
+        Check(seen.Contains("spawned start") && seen.Contains("spawned update"), "one a frame added starts in the next pass");
+
+        var door = world.Spawn().AddScript(new Door());
+        world.Step();
+        world.Step();
+        Check(door.Heard == 4, "what a script emits its entity hears, each frame: " + door.Heard);
+    }
+
+    private static void ScriptFailures()
+    {
+        var log = new Collected();
+        Log.AddWriter(log);
+        try
+        {
+            using var world = TestWorld();
+            world.Spawn().AddScript(new Throwing());
+            var after = world.Spawn().AddScript(new FramesOnly());
+            world.Step();
+            world.Step();
+            var scripts = world.Module<Scripts>();
+            Check(scripts.Failures == 2 && scripts.LastFailure is InvalidOperationException, "each throw counted");
+            Check(after.Frames == 2, "and the scripts after it run on");
+            Check(log.Errors.Count == 2 && log.Errors[0].Contains("Throwing.OnUpdate") && log.Errors[0].Contains("a script's own mistake")
+                  && log.Errors[0].Contains(RuntimeFeature.IsDynamicCodeSupported ? "ScriptTests.cs:" : "Throwing.OnUpdate("),
+                  "said in the log with its hook, its message, and its file and line, or its method compiled ahead of time: " + log.Errors.FirstOrDefault());
+        }
+        finally
+        {
+            Log.RemoveWriter(log);
+        }
+    }
+
+    private static void ScriptsAllocateNothing()
+    {
+        const int ScriptCount = 100, WarmUpFrames = 4, MeasuredFrames = 1000;
+        using var world = TestWorld();
+        var scripts = new FramesOnly[ScriptCount];
+        for (var index = 0; index < ScriptCount; index++) scripts[index] = world.Spawn().AddScript(new FramesOnly());
+        for (var frame = 0; frame < WarmUpFrames; frame++) world.Step();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var frame = 0; frame < MeasuredFrames; frame++) world.Step();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Check(allocated == 0, $"a frame of {ScriptCount} scripts allocates nothing: {allocated} bytes");
+        Check(scripts[^1].Frames == WarmUpFrames + MeasuredFrames, "every script ran every frame");
+    }
+}
