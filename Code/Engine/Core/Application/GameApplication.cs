@@ -46,12 +46,18 @@ public sealed class GameApplicationOptions
     /// <summary>Whether the game has a console window with its log; null leaves it to the saved setting and to how
     /// the game was built. See <see cref="Diagnostics.ConsoleWindow"/>.</summary>
     public bool? ShowConsole { get; set; }
+    /// <summary>Where a report of what each frame cost is written when the game ends; null keeps none. See
+    /// <see cref="FrameStats"/>.</summary>
+    public string? StatsPath { get; set; }
+    /// <summary>Whether frames wait for the screen this run, over the saved <c>renderer.vsync</c>; null leaves it.</summary>
+    public bool? VerticalSync { get; set; }
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
     /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
-    /// window. Anything else is the game's own.</summary>
+    /// window, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
+    /// each frame cost goes. Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
         var options = defaults ?? new GameApplicationOptions();
@@ -93,6 +99,14 @@ public sealed class GameApplicationOptions
                     break;
                 case "--console" when next is "on" or "off":
                     options.ShowConsole = next == "on";
+                    at++;
+                    break;
+                case "--vsync" when next is "on" or "off":
+                    options.VerticalSync = next == "on";
+                    at++;
+                    break;
+                case "--stats" when next is not null:
+                    options.StatsPath = Path.GetFullPath(next);
                     at++;
                     break;
                 case "--backend" when next is not null && Enum.TryParse<Fluxion.Rhi.Backend>(next, ignoreCase: true, out var backend):
@@ -151,10 +165,13 @@ public class GameApplication : IDisposable
             options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
         Resources = new ResourceManager(Files);
         _capturePath = options.CapturePath;
+        if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
         // The plugins start last, so their services find the window and the GPU.
         try
         {
             SettingsProblems = CVars.LoadFrom(Files);
+            // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
+            if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
             _settingsAsLoaded = CVars.Save();
             ConsoleWindow.Start(options.ShowConsole);
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
@@ -306,6 +323,10 @@ public class GameApplication : IDisposable
 
     private readonly int? _frameLimit;
     private readonly string? _capturePath;
+    private readonly FrameStats? _stats;
+    /// <summary>The frames a report is first made room for when the run is not of a set number: a minute.</summary>
+    private const int StatsFramesExpected = 60 * 60;
+    private const double MillisecondsPerSecond = 1000;
 
     /// <summary>The GPU the frames are drawn with, in the layers added to it; null with no window and no capture.</summary>
     public GraphicsDevice? Graphics { get; private set; }
@@ -348,9 +369,17 @@ public class GameApplication : IDisposable
         Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
+        var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
         State?.Update();
+        var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         if (Graphics is not null && Window?.IsIconified != true) Graphics.DrawFrame();
+        if (_stats is not null)
+        {
+            var worked = System.Diagnostics.Stopwatch.GetTimestamp();
+            _stats.Add(new FrameStats.Frame((float)(LastFrameSeconds * MillisecondsPerSecond), Milliseconds(now, worked),
+                Milliseconds(systemsStarted, drawStarted), Milliseconds(drawStarted, worked)));
+        }
         // A run of a set number of frames, or a capture, goes as fast as it can.
         // Each frame is due a frame after the last was due, not after it ended, so the timer's lateness does not add
         // up; one that fell behind starts the count again.
@@ -361,6 +390,9 @@ public class GameApplication : IDisposable
         }
         return !QuitRequested;
     }
+
+    private static float Milliseconds(long from, long to) =>
+        (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
 
     /// <summary>One platform event: a close ends the application, and the rest of this window's, and the process's
     /// own, go to the input.</summary>
@@ -385,6 +417,7 @@ public class GameApplication : IDisposable
         if (_disposed) return;
         try
         {
+            _stats?.Finish(Graphics?.Device.Backend.ToString().ToLowerInvariant() ?? "none");
             SetState(null);
         }
         finally

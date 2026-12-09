@@ -206,15 +206,31 @@ internal static partial class Program
         Check(Throws<IOException>(() => ProjectTemplate.Create(folder, "Meadow", engine)) && Throws<ArgumentException>(() => ProjectTemplate.Create(NewFolder("bad-name"), "2 Fast", engine)),
               "never over another folder, and a name a namespace can have");
 
-        var options = GameApplicationOptions.FromArguments(["--headless", "--frames", "3", "--mine", "--project", folder]);
-        Check(options.Backend == Fluxion.Platform.Backend.None && options.FrameLimit == 3 && options.ProjectRoot == Path.GetFullPath(folder), "a game's command line");
+        var report = Path.Combine(folder, "stats.json");
+        var options = GameApplicationOptions.FromArguments(["--headless", "--frames", "3", "--mine", "--project", folder, "--stats", report, "--vsync", "off"]);
+        Check(options.Backend == Fluxion.Platform.Backend.None && options.FrameLimit == 3 && options.ProjectRoot == Path.GetFullPath(folder)
+              && options.StatsPath == Path.GetFullPath(report) && options.VerticalSync == false, "a game's command line");
         options.UserRoot = TestUserFolder;
-        using var application = new GameApplication(options);
-        Check(application.MainScene is { } scene && scene.StartsWith(AssetId.Scheme, StringComparison.Ordinal), "the application knows the main scene");
         var frames = 0;
-        application.SetState(new FrameCounting(() => frames++));
-        application.Run();
+        using (var application = new GameApplication(options))
+        {
+            Check(application.MainScene is { } scene && scene.StartsWith(AssetId.Scheme, StringComparison.Ordinal), "the application knows the main scene");
+            application.SetState(new FrameCounting(() => frames++));
+            application.Run();
+        }
         Check(frames == 3, "and runs as many frames as it is told");
+        using (var stats = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report)))
+        {
+            var root = stats.RootElement;
+            Check(root.GetProperty("fluxion_frame_stats").GetInt32() == FrameStats.FormatVersion && root.GetProperty("frames").GetInt32() == 3
+                  && root.GetProperty("work_ms").GetProperty("max").GetDouble() > 0 && root.GetProperty("slowest").GetArrayLength() == 3,
+                  "a report of what each frame cost, every frame of a run too short to leave a warm-up out");
+        }
+        Check(Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Value == false, "this run's frames do not wait for the screen");
+        Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Reset();
+        var spread = FrameStats.Spread.Of([5, 1, 4, 2, 3, 100, 6, 7, 8, 9]);
+        Check(Math.Abs(spread.Mean - 14.5) < 1e-9 && spread.P50 == 6 && spread.P95 == 100 && spread.Max == 100,
+              "the spread of a frame's times: the mean, the middle, the slow ones, the slowest, as the Zig engine's");
     }
 
     /// <summary>The engine's folder, above this source file, wherever the test was built to.</summary>
