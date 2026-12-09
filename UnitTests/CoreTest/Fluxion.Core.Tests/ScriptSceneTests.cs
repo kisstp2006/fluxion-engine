@@ -76,6 +76,29 @@ namespace Fluxion.Core.Tests.Scripted
     {
         public int Number = number;
     }
+
+    /// <summary>Made by code with an argument, and by a scene through its private constructor.</summary>
+    public sealed class Shy : Script
+    {
+        public int Level = 1;
+
+        public Shy(int level) => Level = level;
+
+        private Shy() { }
+    }
+
+    /// <summary>Made with an argument that has a default.</summary>
+    public sealed class Tuned(int level = 3) : Script
+    {
+        public int Level = level;
+    }
+
+    /// <summary>A generic script: a scene holds each closed type the code names, under that name.</summary>
+    public sealed class Holder<TItem> : Script
+    {
+        public TItem? Item;
+        public int Count;
+    }
 }
 
 internal static partial class Program
@@ -173,6 +196,43 @@ internal static partial class Program
             Check(guard.SeenHealth == 42, "and its OnStart sees what the scene gave it");
             Check(guarding.Scripts.Count == 2 && guarding.Scripts[1] is Gate { Enabled: false }, "the entity's scripts, in order");
             Check(Encoding.UTF8.GetString(Scene.Save(world)) == text, "and writing it again changes nothing");
+        }
+    }
+
+    private static void ScriptsMadeOtherwise()
+    {
+        var log = new Warnings();
+        Log.AddWriter(log);
+        byte[] saved;
+        try
+        {
+            using var world = TestWorld();
+            var keeper = world.Spawn();
+            keeper.AddScript(new Shy(7));
+            keeper.AddScript(new Tuned(5));
+            keeper.AddScript(new Holder<int> { Item = 4, Count = 2 });
+            keeper.AddScript(new Holder<string> { Item = "coin" });
+            keeper.AddScript(new Made(5));
+            keeper.AddScript(new Made(6));
+            saved = Scene.Save(world);
+        }
+        finally
+        {
+            Log.RemoveWriter(log);
+        }
+        var text = Encoding.UTF8.GetString(saved);
+        Check(text.Contains("\"Fluxion.Core.Tests.Scripted.Holder<int>\"") && text.Contains("\"Fluxion.Core.Tests.Scripted.Holder<string>\""),
+              "a closed generic script is written by the name its code gives it: " + text);
+        Check(log.Said.Count(said => said.Contains("Fluxion.Core.Tests.Scripted.Made is not saved")) == 1,
+              "a script no scene can make is left out, said once a save");
+        using (var world = TestWorld())
+        {
+            var keeper = Scene.Load(world, saved)[0];
+            Check(keeper.GetScript<Shy>() is { Level: 7 } && keeper.GetScript<Tuned>() is { Level: 5 },
+                  "a script with a private constructor of none, and one whose argument has a default, are made again");
+            Check(keeper.GetScript<Holder<int>>() is { Item: 4, Count: 2 } && keeper.GetScript<Holder<string>>() is { Item: "coin", Count: 0 },
+                  "and each closed generic one, its fields as they were");
+            Check(keeper.GetScript<Made>() is null, "but not one made with arguments");
         }
     }
 

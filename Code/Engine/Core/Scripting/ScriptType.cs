@@ -75,7 +75,8 @@ public class ScriptType
         Type = type;
         Name = name;
         Hooks = hooks;
-        EncodedName = JsonEncodedText.Encode(name);
+        // As the scene writer writes its other text: a closed generic one's name keeps its angle brackets.
+        EncodedName = JsonEncodedText.Encode(name, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
     }
 
     public Type Type { get; }
