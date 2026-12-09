@@ -246,6 +246,19 @@ pub fn build(b: *std.Build) void {
         });
         compileWith(bench_tiles, llvm);
         b.step("bench-tiles", "Measure cells painted and read, tile bodies made and frames of tiles, as the C# tiles bench does").dependOn(&b.addRunArtifact(bench_tiles).step);
+
+        // zig build bench-3d: what the C# 3D world bench measures, done by this engine.
+        const bench_3d = b.addExecutable(.{
+            .name = "world3d-bench",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/Bench/world3d_bench.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "fluxion_engine", .module = mod }},
+            }),
+        });
+        compileWith(bench_3d, llvm);
+        b.step("bench-3d", "Measure boxes falling, rays, a navigation bake, ways and walking agents, as the C# 3D world bench does").dependOn(&b.addRunArtifact(bench_3d).step);
     }
 
     // zig build visual-test: the shadows example drawn under each kind of
