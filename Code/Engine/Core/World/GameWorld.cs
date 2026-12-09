@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Input;
 using Fluxion.Core.Messages;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 using Fluxion.Ecs;
 using Fluxion.Id;
@@ -12,7 +13,7 @@ namespace Fluxion.Core.World;
 /// its time. <see cref="Step"/> runs one frame: <see cref="Phase.Startup"/> before the first, then input, the fixed
 /// steps the time makes room for, update, late and the interface; <see cref="Dispose"/> runs
 /// <see cref="Phase.Shutdown"/> and lets the modules go.</summary>
-public sealed class GameWorld : IDisposable
+public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
 {
     private static int _moduleKinds;
     private readonly List<WorldModule> _modules = [];
@@ -21,6 +22,7 @@ public sealed class GameWorld : IDisposable
     private WorldModule?[] _found = [];
     private int _systemsAdded;
     private bool _started, _disposed;
+    [ThreadStatic] private static GameWorld? _running;
 
     /// <param name="input">What the world's systems read the player by; an application with more worlds than one
     /// gives them its own.</param>
@@ -136,6 +138,7 @@ public sealed class GameWorld : IDisposable
     // ---- Entities ---------------------------------------------------------------------------------
 
     /// <summary>A new entity with no components, last among the roots nobody placed.</summary>
+    [ScriptApi]
     public Entity Spawn() => new(this, Entities.Spawn());
 
     /// <summary>A new entity with one component.</summary>
@@ -171,9 +174,11 @@ public sealed class GameWorld : IDisposable
 
     /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
     /// nothing is.</summary>
+    [ScriptApi]
     public Entity Find(string name) => new(this, Tree.Find(name));
 
     /// <summary>Where a path of names leads from the roots: "Level/Door".</summary>
+    [ScriptApi]
     public Entity FindPath(ReadOnlySpan<char> path) => new(this, Tree.FindPath(default, path));
 
     /// <summary>The living entity with <paramref name="uuid"/>, or none.</summary>
@@ -185,10 +190,31 @@ public sealed class GameWorld : IDisposable
     /// <summary>Every group: <c>world.Groups["enemies"]</c>.</summary>
     public EntityGroups Groups => new(this);
 
+    /// <summary>The world stepping on this thread, if one is: where the scripting API's calls find the entities they
+    /// are given.</summary>
+    public static GameWorld? Running => _running;
+
+    static GameWorld IScriptCurrent<GameWorld>.Current =>
+        _running ?? throw new InvalidOperationException("the scripting API reaches the world only while it steps");
+
     /// <summary>One frame.</summary>
     public void Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var outer = _running;
+        _running = this;
+        try
+        {
+            Frame();
+        }
+        finally
+        {
+            _running = outer;
+        }
+    }
+
+    private void Frame()
+    {
         if (!_started)
         {
             _started = true;

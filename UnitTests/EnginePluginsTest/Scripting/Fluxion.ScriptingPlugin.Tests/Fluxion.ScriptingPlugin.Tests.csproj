@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
@@ -15,5 +16,7 @@
     <!-- The engine's generators, run on the games the tests compile. -->
     <ProjectReference Include="../../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" />
+    <!-- What reads the scripting API's description: the graph's node palette. -->
+    <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
   </ItemGroup>
 </Project>

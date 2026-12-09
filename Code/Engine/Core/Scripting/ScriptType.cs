@@ -37,6 +37,9 @@ public abstract class ScriptField(string name, string member, Type valueType)
 
     public Type ValueType { get; } = valueType;
 
+    /// <summary>Its doc and what an inspector is told of it: <c>[Range]</c>, <c>[Category]</c>...</summary>
+    public FieldHints Hints { get; init; } = FieldHints.None;
+
     /// <summary>Its value boxed, for a tool that lists any script's fields, such as an inspector.</summary>
     public abstract object? GetValue(Script script);
 
