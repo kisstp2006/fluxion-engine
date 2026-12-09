@@ -272,6 +272,10 @@ public static class ScriptApiParts
     /// <summary>A part given after the ones in <see cref="All"/>: an assembly loaded later, or loaded again.</summary>
     public static event Action<ScriptApiPart>? Added;
 
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(CodeReload.Why)]
+    internal static void SwapAdded(CodeReload reload) => Added = reload.Remake(Added);
+
     /// <summary>The part of the assembly called <paramref name="assembly"/>, or null.</summary>
     public static ScriptApiPart? Of(string assembly)
     {
