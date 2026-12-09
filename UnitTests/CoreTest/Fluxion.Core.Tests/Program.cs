@@ -369,6 +369,8 @@ internal static partial class Program
         ResourcesInTheBackground();
         PluginsRegistered();
         PluginsStarted();
+        ScenesWrittenAndRead();
+        OldScenesRead();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

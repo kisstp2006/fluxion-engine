@@ -70,6 +70,10 @@ public sealed class GameWorld : IDisposable
         return module;
     }
 
+    /// <summary>The module of that type, joined now when the world has none.</summary>
+    public TModule ModuleOrAdd<TModule>() where TModule : WorldModule, new() =>
+        TryGetModule<TModule>(out var module) ? module : AddModule(new TModule());
+
     public bool TryGetModule<TModule>(out TModule module) where TModule : WorldModule
     {
         foreach (var joined in _modules)

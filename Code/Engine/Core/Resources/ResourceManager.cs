@@ -89,7 +89,9 @@ public sealed class ResourceManager : IDisposable
         return Path.GetFullPath(path);
     }
 
-    private AssetId IdOfKey(string key) => _files.Assets.TryFindId(key, out var id) ? id : AssetId.None;
+    /// <summary>The asset a key is: by its file, or by the id it names when no file has that id here.</summary>
+    private AssetId IdOfKey(string key) =>
+        _files.Assets.TryFindId(key, out var id) || AssetId.TryParse(key, out id) ? id : AssetId.None;
 
     public Handle<T> Load<T>(AssetId id) where T : class => Load<T>(id.ToString());
 

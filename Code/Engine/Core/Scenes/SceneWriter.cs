@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Buffers;
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Resources;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Core.Scenes;
+
+/// <summary>Writes one scene: what the generated code of each component writes its fields with. Entities go parents
+/// first, each family in its order; every entity written, and every one a component points at, is given a UUID.</summary>
+public sealed class SceneWriter
+{
+    private readonly SceneSaveOptions _options;
+    private readonly Dictionary<ushort, (SceneComponent? Component, bool Disabled)> _byId = [];
+    private readonly Dictionary<EntityId, int> _archetypeOf = [];
+    private readonly List<(SceneComponent Component, bool Disabled)> _written = [];
+    private SceneKept? _kept;
+
+    internal SceneWriter(GameWorld world, IBufferWriter<byte> output, SceneSaveOptions options)
+    {
+        World = world;
+        _options = options;
+        Json = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = options.Indent > 0, IndentSize = Math.Max(1, options.Indent) });
+    }
+
+    public GameWorld World { get; }
+    public Utf8JsonWriter Json { get; }
+
+    internal void WriteWhole()
+    {
+        var entities = World.Entities;
+        for (var archetype = 0; archetype < entities.ArchetypeCount; archetype++)
+            foreach (var entity in entities.EntitiesIn(archetype)) _archetypeOf[entity] = archetype;
+        if (World.TryGetModule<SceneKept>(out var kept))
+        {
+            _kept = kept;
+            kept.Prune();
+        }
+        World.Tree.PlaceTheRest();
+
+        Json.WriteStartObject();
+        Json.WriteNumber(Scene.Header, Scene.Version);
+        Json.WriteStartArray("entities");
+        if (_options.Root.IsNone)
+            foreach (var root in World.Tree.ChildrenOf(default)) WriteBranch(root.Id, writeParent: false);
+        else WriteBranch(_options.Root, writeParent: false);
+        Json.WriteEndArray();
+        Json.WriteEndObject();
+        Json.Flush();
+    }
+
+    private void WriteBranch(EntityId entity, bool writeParent)
+    {
+        var tree = World.Tree;
+        var inside = _kept?.IsInsideInstance(entity) == true;
+        if (!inside) WriteEntity(entity, writeParent);
+        foreach (var child in tree.ChildrenOf(entity)) WriteBranch(child.Id, writeParent: true);
+    }
+
+    private void WriteEntity(EntityId entity, bool writeParent)
+    {
+        var tree = World.Tree;
+        Json.WriteStartObject();
+        Json.WriteString(Scene.UuidKey, tree.UuidOrNew(entity).ToString());
+        var parent = tree.ParentOf(entity);
+        if (writeParent && !parent.IsNone) Json.WriteString(Scene.ParentKey, tree.UuidOrNew(parent).ToString());
+        if (tree.NameOf(entity) is { } name) Json.WriteString(Scene.NameKey, name);
+        if (!tree.IsEnabled(entity)) Json.WriteBoolean(Scene.EnabledKey, false);
+        var groups = tree.GroupsOf(entity);
+        if (groups.Length > 0)
+        {
+            Json.WriteStartArray(Scene.GroupsKey);
+            foreach (var group in groups) Json.WriteStringValue(group);
+            Json.WriteEndArray();
+        }
+        if (_kept?.InstanceOf(entity) is { } instance) Json.WriteString(Scene.InstanceKey, instance);
+
+        _written.Clear();
+        if (_archetypeOf.TryGetValue(entity, out var archetype))
+            foreach (var id in World.Entities.ComponentsOf(archetype))
+                if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
+        _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
+        foreach (var (component, disabled) in _written) component.Write(this, entity, disabled);
+        if (_kept is not null)
+            foreach (var (key, json) in _kept.UnknownOf(entity))
+            {
+                Json.WritePropertyName(key);
+                Json.WriteRawValue(json, skipInputValidation: true);
+            }
+        Json.WriteEndObject();
+    }
+
+    /// <summary>The scene component a component id is, and whether it is the twin a switched-off one is held under.</summary>
+    private (SceneComponent? Component, bool Disabled) Describe(ushort id)
+    {
+        if (_byId.TryGetValue(id, out var known)) return known;
+        var info = World.Entities.InfoOf(id);
+        var named = info.Disabled ? World.Entities.InfoOf(info.Other).Name : info.Name;
+        return _byId[id] = (SceneComponents.Find(named), info.Disabled);
+    }
+
+    // ---- What the generated code writes with ----------------------------------------------------
+
+    /// <summary>An entity by its UUID, given one when it has none; <c>null</c> for none.</summary>
+    public void Entity(string key, EntityId entity)
+    {
+        if (entity.IsNone || !World.Entities.IsAlive(entity)) Json.WriteNull(key);
+        else Json.WriteString(key, World.Tree.UuidOrNew(entity).ToString());
+    }
+
+    /// <summary>An asset by its id alone: <c>uid://…</c>; <c>null</c> for none.</summary>
+    public void Asset(string key, AssetId id)
+    {
+        if (id.IsNone) Json.WriteNull(key);
+        else Json.WriteString(key, id.ToString());
+    }
+
+    /// <summary>An enum member by its name, or its number when it has none.</summary>
+    public void Member(string key, long value, ReadOnlySpan<string> names)
+    {
+        if ((ulong)value < (ulong)names.Length) Json.WriteString(key, names[(int)value]);
+        else Json.WriteNumber(key, value);
+    }
+
+    /// <summary>A name kept in bytes: the text before the first zero.</summary>
+    public void Text(string key, ReadOnlySpan<byte> bytes)
+    {
+        var end = bytes.IndexOf((byte)0);
+        Json.WriteString(key, end < 0 ? bytes : bytes[..end]);
+    }
+
+    /// <summary>A resource by the id of the asset it was loaded from; <c>null</c> for none, or one made in memory.</summary>
+    public void Resource<T>(string key, Handle<T> handle) where T : class
+    {
+        if (handle.IsNone) Json.WriteNull(key);
+        else
+        {
+            var resources = _options.Resources ?? throw new InvalidOperationException("a scene that holds resources is written with the resource manager that loaded them");
+            Asset(key, resources.IdOf(handle));
+        }
+    }
+}
