@@ -185,7 +185,7 @@ public sealed class CSharpRuntime : IScriptRuntime
                 var assembly = context.LoadFromStream(imageStream, symbolsStream);
                 loaded.Add((context, assembly));
                 others.Add(assembly);
-                if (StaleAgainst(assembly) is { } stale) return Fail(stale);
+                if (StaleAgainst(assembly, context) is { } stale) return Fail(stale);
             }
             // Hands their scripts, components and systems to the engine's tables before anything of them runs.
             foreach (var (_, assembly) in loaded) RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
@@ -234,13 +234,26 @@ public sealed class CSharpRuntime : IScriptRuntime
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LoadsAtRunTime)]
     private static string NameOf(ProjectCode code) => code.Assembly.GetName().Name!;
 
-    /// <summary>Why code built against another scripting API of the engine than the one running is refused, or null.</summary>
+    /// <summary>Why code built against another scripting API than the one it would run with is refused, or null. Each
+    /// assembly it was built against is the one its context gives for that name: another project's newer code loaded
+    /// with it, or the engine's, compared by the stamp it carries, whether or not its own code has run yet.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = LoadsAtRunTime)]
-    private static string? StaleAgainst(Assembly assembly)
+    private static string? StaleAgainst(Assembly assembly, ProjectLoadContext context)
     {
         foreach (var against in assembly.GetCustomAttributes<BuiltAgainstAttribute>())
-            if (ScriptApiParts.Of(against.Assembly) is { } running && running.Stamp != against.Stamp)
+        {
+            Assembly running;
+            try
+            {
+                running = context.LoadFromAssemblyName(new AssemblyName(against.Assembly));
+            }
+            catch (Exception missing) when (missing is FileNotFoundException or FileLoadException)
+            {
+                return $"it was built against {against.Assembly}, which is not here";
+            }
+            if (running.GetCustomAttribute<ScriptApiStampAttribute>() is { } stamp && stamp.Stamp != against.Stamp)
                 return $"it was built against another {against.Assembly} than the one running, whose scripting API differs: build it again";
+        }
         return null;
     }
 

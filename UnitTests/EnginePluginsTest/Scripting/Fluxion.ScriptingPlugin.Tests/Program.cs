@@ -164,6 +164,8 @@ void UsedCodeReloadsWithItsUser()
     var userCode = scripting.CSharp.CodeOf(user)!;
     Check(userCode.Assembly != olderUser && scripting.Host.Version(user) == 1 && userCode.Assembly.GetType("Uses.Extra") is not null,
           "the user's module takes its newer code in place");
+    Check(userCode.Assembly.GetCustomAttributes(typeof(BuiltAgainstAttribute), false).Cast<BuiltAgainstAttribute>().Any(against => against.Assembly == "Lib"),
+          "checked against the newer library's scripting API it was built against, not the older one's");
     Check(entity.Scripts[0].GetType().Assembly == userCode.Assembly && Game.Read<int>(entity.Scripts[0], "Value") == 4,
           "its script is the newer code's, its value kept");
     world.Step();
@@ -250,6 +252,14 @@ unsafe void GameApiReloads()
     }
     Check(twice != FluxionScripting.None && Called(twice) == 6 && api.Component("Door") != FluxionScripting.None
           && ApiDescription.Parse(api.Describe()).Types["Door"].Fields.Count == 2, "its function and component are in the API");
+    var same = api.Function("Doors.Same");
+    var described = ApiDescription.Parse(api.Describe());
+    Check(same != FluxionScripting.None && described.Types["Uuid"].Fields.Select(field => field.Name).SequenceEqual(["A", "B"]),
+          "a function taking and giving a UUID is in it, the UUID a record of its halves");
+    var id = Uuid.Random();
+    var back = default(Uuid);
+    void** given = stackalloc void*[] { &id };
+    Check(api.Call(same, given, &back) == ScriptingStatus.Ok && back == id, "and hands it on as it is");
     Check(scripting.Host.Reload(module, Game.CompileDoors(3)) == ScriptingStatus.Ok && Called(twice) == 9, "a reload keeping the API calls the newer code");
     Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == -1
           && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"), "one changing it is refused until the game runs again");
@@ -794,9 +804,18 @@ internal static class Game
         }
         """.Replace($"//V{version} ", ""));
 
-    /// <summary>A library whose one function multiplies by <paramref name="factor"/>.</summary>
-    public static byte[] CompileLibrary(int factor = 2) =>
-        Build("Lib", $"namespace Lib; public static class Numbers {{ public static int Twice(int value) => value * {factor}; }}");
+    /// <summary>A library whose one function multiplies by <paramref name="factor"/>, with a scripting API whose shape
+    /// another factor than 2 changes: what uses it is built against that API.</summary>
+    public static byte[] CompileLibrary(int factor = 2) => Build("Lib", $$"""
+        namespace Lib;
+        public static class Numbers { public static int Twice(int value) => value * {{factor}}; }
+        [Fluxion.Core.Scripting.ScriptApi]
+        public static class Tools
+        {
+            public static int Factor() => {{factor}};
+            {{(factor == 2 ? "" : "public static int More() => 1;")}}
+        }
+        """);
 
     /// <summary>A project using the library's function; <paramref name="extra"/> gives it a type more.</summary>
     public static byte[] CompileUser(byte[] library, bool extra = false) => Build("Uses", """
@@ -829,6 +848,8 @@ internal static class Game
         {
             /// <summary>The speed, faster.</summary>
             public static float Twice(float speed) => speed * {{times}};
+            /// <summary>The UUID given.</summary>
+            public static Fluxion.Id.Uuid Same(Fluxion.Id.Uuid id) => id;
             {{(more ? "public static float Thrice(float speed) => speed * 3;" : "")}}
         }
         """);
