@@ -145,7 +145,9 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>The first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
-    /// <paramref name="mask"/>, sensors too with <paramref name="sensors"/>.</summary>
+    /// <paramref name="mask"/>, sensors too with <paramref name="sensors"/>. A script is given a hit of no collider
+    /// for none.</summary>
+    [ScriptApi]
     public RayHit2D? CastRay(Vector2 from, Vector2 to, uint mask = uint.MaxValue, bool sensors = false)
     {
         var options = QueryOptions.Default;

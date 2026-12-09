@@ -35,6 +35,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private const string PureName = "System.Diagnostics.Contracts.PureAttribute";
     private const string FieldHintName = "Fluxion.Core.Scripting.FieldHintAttribute";
     private const string UuidName = "Fluxion.Id.Uuid";
+    /// <summary>An entity's id, which is the handle a script holds it by.</summary>
+    private const string EntityIdName = "Fluxion.Ecs.EntityId";
     private const string DesignerNamespace = "System.ComponentModel";
     private const string Scripting = "global::Fluxion.Core.Scripting.";
     private const string Call = Scripting + "ApiCall.";
@@ -84,10 +86,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
         public int FieldsOf(string record) => _fieldCounts.TryGetValue(record, out var count) ? count : 0;
 
         /// <summary>The name the API gives a type: a C# number's own, text, a handle, or an enum's or a record's,
-        /// described first; null, and why, for one no script holds.</summary>
+        /// described first, and a nullable result as its value, none given as the value's default; null, and why, for
+        /// one no script holds.</summary>
         public string? NameOf(ITypeSymbol type, bool returned, out string why, int depth = 0)
         {
             why = "";
+            if (returned && NullableOf(type) is { } value) return NameOf(value, true, out why, depth);
             if (type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_Double and not SpecialType.System_Decimal)
                 return type.ToDisplayString();
             if (type.SpecialType == SpecialType.System_String) return "text";
@@ -97,7 +101,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 why = "text is returned as a string";
                 return null;
             }
-            if (Implements(type, HandleName)) return "handle";
+            if (Implements(type, HandleName) || type.ToDisplayString() == EntityIdName) return "handle";
             if (type.ToDisplayString() == UuidName) return DescribeUuid();
             if (type is not INamedTypeSymbol named || !Visible(named) || named.IsGenericType || !named.IsUnmanagedType
                 || named.TypeKind is not (TypeKind.Enum or TypeKind.Struct))
@@ -337,9 +341,14 @@ public sealed class ApiGenerator : IIncrementalGenerator
         : Implements(type, HandleName) ? $"{Call}FromHandle<{TypeOf(type)}>(args.At<ulong>({index}))"
         : $"args.At<{TypeOf(type)}>({index})";
 
-    /// <summary>A call's statement, its result stored in <c>result</c>.</summary>
+    /// <summary>The value a nullable value type holds, or null for any other type.</summary>
+    private static ITypeSymbol? NullableOf(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
+
+    /// <summary>A call's statement, its result stored in <c>result</c>: a nullable one's none as its value's default.</summary>
     private static string Stored(ITypeSymbol? type, string call) =>
         type == null ? call + ";"
+        : NullableOf(type) is { } value ? Stored(value, $"({call}).GetValueOrDefault()")
         : type.SpecialType == SpecialType.System_String ? $"result.SetText({call});"
         : Implements(type, HandleName) ? $"result.Set({Call}HandleOf({call}));"
         : $"result.Set<{TypeOf(type)}>({call});";
