@@ -6,19 +6,25 @@
 // leaves the older code running, with its errors said where they are; the
 // older code's context is collected. The engine's scripting API, as its
 // assemblies and the game's describe it, read by the graph and called through
-// the scripting core.
+// the scripting core. Graphs on entities, run by the graph VM: their hooks,
+// their entity's messages, their waits, a reload and an error at its node.
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
+using System.Text;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Generators;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Ecs.Generators;
 using Fluxion.Graph.Compiler;
+using Fluxion.Id;
 using Fluxion.Reflect;
 using Fluxion.Plugins.Scripting;
 using Fluxion.Scripting;
+using Fluxion.ScriptingPlugin.Tests;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Diagnostic = Fluxion.Scripting.Diagnostic;
@@ -34,6 +40,7 @@ void Check(bool condition, string what)
 
 if (args is ["bench"])
 {
+    GraphBench();
     ReloadBench();
     ApiBench();
     return;
@@ -44,6 +51,7 @@ UsedCodeStays();
 ApiDescribed();
 ApiCalled();
 GameApiReloads();
+GraphsRun();
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
 
@@ -233,6 +241,130 @@ unsafe void GameApiReloads()
 
 // The bench beside the Zig engine's core bench: the script 10,000 entities hold, of five fields a scene gives, reloaded
 // with the newer code built; Zig's compiles the newer text of a Flux script.
+unsafe void GraphsRun()
+{
+    using var scripting = new ScriptingHost();
+    using var world = new GameWorld(new FrameTime(FrameSeconds));
+    world.AddSystem(new FrameTimers());
+    scripting.Graphs.Attach(world);
+    var blinkerAsset = new AssetId(Uuid.FromUInt128(0x51));
+    var blinker = scripting.Graphs.Load("res://blinker.fxgraph", GraphGame.Blinker(1), blinkerAsset);
+    Check(blinker.HasCode && scripting.Host.Diagnostics(blinker.Module).Length == 0,
+          "a graph compiles against the engine's API and loads: " + string.Join("; ", scripting.Host.Diagnostics(blinker.Module).Select(said => said.Message)));
+    Check(scripting.Graphs.Load("res://blinker.fxgraph", "") == blinker, "and is given again by its path");
+
+    var lamp = world.Spawn(new Timer());
+    var script = lamp.AddGraph(blinker);
+    int Int(GraphScript on, string name) => *(int*)on.Instance!.Variable(name)!.Value.Address;
+    float Float(GraphScript on, string name) => *(float*)on.Instance!.Variable(name)!.Value.Address;
+    const int Frames = 75;
+    for (var frame = 0; frame < Frames; frame++) world.Step();
+    var ticks = Int(script, "ticks");
+    Check(ticks is >= Frames - 1 and <= Frames && MathF.Abs(Float(script, "elapsed") - ticks * FrameSeconds) < 1e-3f,
+          $"its OnUpdate ran each frame with the frame's delta: {ticks} frames, {Float(script, "elapsed")} s");
+    Check(Int(script, "heard") == 2, $"the timer its OnStart started on its entity was heard twice: {Int(script, "heard")}");
+    Check(*(bool*)script.Instance!.Variable("waited")!.Value.Address, "its second's wait went on");
+
+    var heard = Int(script, "heard");
+    world.Spawn(new Timer { WaitTime = 0.05f, Autostart = true });
+    for (var frame = 0; frame < 10; frame++) world.Step();
+    Check(Int(script, "heard") == heard, "another entity's timeouts are not its own");
+
+    ticks = Int(script, "ticks");
+    Check(scripting.Graphs.Reload(blinker, GraphGame.Blinker(2)), "a changed graph reloads");
+    world.Step();
+    Check(Int(script, "ticks") == ticks + 2 && Int(script, "extra") == 7 && Int(script, "heard") == heard,
+          "the newer code runs on the variables kept, a new one at its default");
+    for (var frame = 0; frame < 30; frame++) world.Step();
+    Check(Int(script, "heard") == heard + 1, $"its handler hears on after the reload: {Int(script, "heard") - heard}");
+
+    var broken = scripting.Graphs.Load("res://broken.fxgraph", "{ no graph");
+    Check(!broken.HasCode && scripting.Host.Diagnostics(broken.Module).Any(said => said.Message.Contains("not a graph's file")),
+          "a graph that does not compile is loaded with no code, saying why");
+    var mended = world.Spawn(new Timer()).AddGraph(broken);
+    world.Step();
+    Check(scripting.Graphs.Reload(broken, GraphGame.Blinker(1)) && broken.HasCode, "and a reload mends it");
+    world.Step();
+    Check(Int(mended, "ticks") == 1, "a script on it runs the mended code from the next frame");
+
+    var divider = scripting.Graphs.Load("res://divider.fxgraph", GraphGame.Divider(out var divide));
+    world.Spawn().AddGraph(divider);
+    ticks = Int(script, "ticks");
+    world.Step();
+    Check(scripting.Host.Diagnostics(divider.Module).Any(said => said.Line == divide && said.Severity == Severity.Error)
+          && Int(script, "ticks") == ticks + 2, "a division by nought is said at its node, and the other graphs run on");
+
+    *(int*)script.Instance!.Variable("ticks")!.Value.Address = 42;
+    var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = lamp.Id }));
+    Check(saved.Contains($"\"graph\": \"{AssetId.Scheme}{blinkerAsset.Uuid}\"") && saved.Contains("\"ticks\": 42") && !saved.Contains("\"elapsed\"") && !saved.Contains("\"heard\""),
+          "a scene holds a graph by its asset, with the exported variables that differ from the graph's: " + saved);
+    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.Graphs.Attach(again);
+        var read = Scene.Load(again, Encoding.UTF8.GetBytes(saved));
+        var lampAgain = read.Single();
+        again.Step();
+        var readScript = (GraphScript)lampAgain.Scripts[0];
+        Check(readScript.Graph == blinker && Int(readScript, "ticks") == 44, $"and gives it back before it starts: {Int(readScript, "ticks")}");
+    }
+
+    var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(scripting.Graphs.Api.Handle));
+    Check(presser.HasCode, "a graph calls the input and the time in use, and an object it holds by handle: "
+          + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));
+    var pressing = world.Spawn().AddGraph(presser);
+    world.Step();
+    Check(scripting.Host.Diagnostics(presser.Module).Any(said => said.Message.Contains("no input action is given")),
+          "a call on a handle of nothing is said: " + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));
+    var accept = world.Input.Actions.Find("ui_accept")!;
+    *(ulong*)pressing.Instance!.Variable("action")!.Value.Address = accept.Handle;
+    world.Step();
+    var frameRead = *(ulong*)pressing.Instance!.Variable("frame")!.Value.Address;
+    Check(accept.IsDown && *(bool*)pressing.Instance!.Variable("down")!.Value.Address && frameRead == world.Time.Frame,
+          $"it pressed the input action it holds, and read the frame in use: {frameRead} of {world.Time.Frame}");
+    world.Input.Actions.Remove("ui_accept");
+    world.Step();
+    Check(scripting.Host.Diagnostics(presser.Module).Any(said => said.Message.Contains("taken out")), "and a call on one taken out is said");
+    pressing.Remove();
+
+    script.Remove();
+    world.Step();
+    Check(script.Instance is null && !script.IsAttached, "taken off, its instance goes");
+}
+
+// What tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
+unsafe void GraphBench()
+{
+    const int Count = 10_000, WarmUpFrames = 100, Frames = 500, Runs = 5;
+    static double Best(GameWorld world)
+    {
+        for (var frame = 0; frame < WarmUpFrames; frame++) world.Step();
+        var best = double.MaxValue;
+        for (var run = 0; run < Runs; run++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var frame = 0; frame < Frames; frame++) world.Step();
+            best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames);
+        }
+        return best;
+    }
+    using var scripting = new ScriptingHost();
+    double empty;
+    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.Graphs.Attach(world);
+        empty = Best(world);
+    }
+    using (var world = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.Graphs.Attach(world);
+        var mover = scripting.Graphs.Load("res://mover.fxgraph", GraphGame.Mover());
+        var last = world.Spawn().AddGraph(mover);
+        for (var index = 1; index < Count; index++) world.Spawn().AddGraph(mover);
+        var frame = Best(world);
+        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)last.Instance!.Variable("x")!.Value.Address:F1} s)");
+    }
+}
+
 void ReloadBench()
 {
     const int Count = 10_000;

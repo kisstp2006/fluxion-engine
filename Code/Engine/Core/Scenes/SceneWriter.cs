@@ -139,6 +139,7 @@ public sealed class SceneWriter
         if (!script.Enabled) Json.WriteBoolean(EnabledKey, false);
         if (script.Pause != PauseBehavior.Pausable) Member(Scene.PauseKey, (long)script.Pause, PauseNames);
         type.Write(this, script);
+        if (script is IScriptVariables own) own.WriteVariables(Json);
         Json.WriteEndObject();
     }
 

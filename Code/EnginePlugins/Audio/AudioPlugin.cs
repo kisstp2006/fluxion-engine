@@ -4,6 +4,7 @@ using Fluxion.Audio;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -38,6 +39,7 @@ public enum AudioRequest : byte { None, Play, Stop, Seek }
 /// <see cref="Position"/> say what it found. <see cref="AudioFinished"/> is said when a sound that does not loop
 /// comes to its end.</summary>
 [Component(Name = "AudioPlayer", SnakeCaseFields = true)]
+[ScriptApi]
 public struct AudioPlayer
 {
     public AudioClipId Clip;

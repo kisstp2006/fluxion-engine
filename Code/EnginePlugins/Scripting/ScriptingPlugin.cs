@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Plugins;
+using Fluxion.Core.World;
 using Fluxion.Reflect;
 using Fluxion.Scripting;
 
@@ -8,12 +9,12 @@ namespace Fluxion.Plugins.Scripting;
 /// <summary>The scripting core's host for the game, with the C# runtime in it. Turned on by <c>"Scripting"</c> in
 /// <c>plugins.enabled</c>; <see cref="ScriptingService"/> gives the host.</summary>
 [Plugin("Scripting", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "The scripting core's host with the C# runtime: the game's code as its modules, hot reload while developing, and what went wrong where.")]
+        Description = "The scripting core's host with the C# runtime and the graph VM: the game's code and graphs as its modules, hot reload while developing, and what went wrong where.")]
 public sealed class ScriptingPlugin : GamePlugin;
 
 /// <summary>
-/// The scripting core's host with the C# runtime registered in it: what runs the game's code in each language, holds
-/// it as modules, and says what went wrong in them, with file and line.
+/// The scripting core's host with the C# runtime and the graph VM registered in it: what runs the game's code in each
+/// language, holds it as modules, and says what went wrong in them, with file and line.
 /// <code>
 /// using var scripting = new ScriptingHost();
 /// scripting.CSharp.Attach(world);
@@ -34,6 +35,7 @@ public sealed class ScriptingHost : IDisposable
         Host = new ScriptHost(Api, Events);
         CSharp = new CSharpRuntime();
         Host.AddRuntime(CSharp);
+        Graphs = new Graphs(this);
     }
 
     /// <summary>The host <c>fluxion run</c> made for the game it runs, with the project's code as its modules; null in a
@@ -53,10 +55,15 @@ public sealed class ScriptingHost : IDisposable
 
     public CSharpRuntime CSharp { get; }
 
+    /// <summary>The graph VM, and the graphs loaded.</summary>
+    public Graphs Graphs { get; }
+
     public void Dispose()
     {
         if (Development == this) Development = null;
+        Graphs.Dispose();
         Host.Dispose();
+        Graphs.Runtime.Dispose();
         Events.Dispose();
         Engine.Dispose();
         Api.Dispose();
@@ -65,14 +72,21 @@ public sealed class ScriptingHost : IDisposable
 }
 
 /// <summary>The game's scripting host: under <c>fluxion run</c>, the one holding the project's code and reloading it as
-/// it changes; otherwise one of its own.</summary>
+/// it changes; otherwise one of its own. Graphs are read from the application's files and run in each world it
+/// makes.</summary>
 public sealed class ScriptingService : GameService
 {
     private readonly ScriptingHost? _own;
 
-    public ScriptingService() => Scripting = ScriptingHost.Development ?? (_own = new ScriptingHost());
+    public ScriptingService(PluginContext context)
+    {
+        Scripting = ScriptingHost.Development ?? (_own = new ScriptingHost());
+        if (context.Application is { } application) Scripting.Graphs.Attach(application.Files);
+    }
 
     public ScriptingHost Scripting { get; }
+
+    protected override void WorldMade(GameWorld world) => Scripting.Graphs.Attach(world);
 
     protected override void Dispose(bool disposing) => _own?.Dispose();
 }

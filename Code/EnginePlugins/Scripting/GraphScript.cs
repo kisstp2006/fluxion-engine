@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Graph;
+using Fluxion.Reflect;
+using Fluxion.Scripting;
+
+namespace Fluxion.Plugins.Scripting;
+
+/// <summary>
+/// A graph on an entity: a script among its C# scripts, so it runs in the order they were added, is switched off,
+/// paused, taken off and saved as they are. Its hooks (<c>OnStart</c>, <c>OnFixedUpdate</c>, <c>OnUpdate</c>,
+/// <c>OnStop</c>) run in the graph VM with <c>SELF</c> its entity, and its handlers of a message hear the ones its
+/// entity is sent, as a C# script's <see cref="IHears{TMessage}"/> does. A scene holds it by its graph's asset, with
+/// the graph's exported variables that differ from the graph's own values.
+/// <code>
+/// world.Spawn(new Timer { WaitTime = 1, Autostart = true }).AddGraph(scripting.Graphs.Load(blinkAsset));
+/// </code>
+/// </summary>
+public sealed unsafe class GraphScript : Script, IScriptVariables
+{
+    private Graph? _graph;
+    private GraphInstance? _instance;
+    /// <summary>The values a scene gave its variables, as JSON, kept until it starts.</summary>
+    private Dictionary<string, string>? _given;
+    private int _connectedVersion;
+    private Hearing[] _hearing = [];
+
+    /// <summary>One whose graph a scene gives, by <see cref="Asset"/>.</summary>
+    public GraphScript() { }
+
+    public GraphScript(Graph graph)
+    {
+        _graph = graph;
+        Asset = graph.Asset;
+    }
+
+    /// <summary>The graph's asset: what a scene holds it by.</summary>
+    [SavedAs("graph")]
+    public AssetId Asset;
+
+    /// <summary>Its graph, once it has started or was given one.</summary>
+    public Graph? Graph => _graph;
+
+    /// <summary>The graph's variables for this entity, while it runs.</summary>
+    public GraphInstance? Instance => _instance;
+
+    protected override void OnStart()
+    {
+        _graph ??= World.Module<GraphWorld>().Graphs.Load(Asset);
+        _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value);
+        TakeGiven();
+        Connect();
+        if (_graph.Starts) Call(_graph.Graphs.Start, null);
+    }
+
+    protected override void OnFixedUpdate(float delta)
+    {
+        if (_graph!.FixedUpdates) Call(_graph.Graphs.FixedUpdate, &delta);
+    }
+
+    protected override void OnUpdate(float delta)
+    {
+        if (_connectedVersion != _graph!.Version) Connect();
+        if (_graph.Updates) Call(_graph.Graphs.Update, &delta);
+    }
+
+    protected override void OnStop()
+    {
+        if (_instance is null) return;
+        if (_graph!.Stops) Call(_graph.Graphs.Stop, null);
+        Disconnect();
+        _instance.Dispose();
+        _instance = null;
+    }
+
+    private void Call(uint hook, float* delta)
+    {
+        void** args = stackalloc void*[] { delta };
+        _graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance!.Pointer, delta is null ? null : args);
+    }
+
+    bool IScriptVariables.ReadVariable(string name, JsonElement value)
+    {
+        (_given ??= [])[name] = value.GetRawText();
+        return true;
+    }
+
+    void IScriptVariables.WriteVariables(Utf8JsonWriter json)
+    {
+        if (_instance is null || _graph is null)
+        {
+            foreach (var (name, value) in _given ?? [])
+            {
+                json.WritePropertyName(name);
+                json.WriteRawValue(value, skipInputValidation: true);
+            }
+            return;
+        }
+        var memory = (byte*)_instance.Memory;
+        foreach (var variable in _graph.Variables)
+        {
+            if (!variable.Exported || variable.Type == _graph.Graphs.Api.Handle) continue;
+            if (new ReadOnlySpan<byte>(memory + variable.Offset, variable.Size).SequenceEqual(variable.Initial)) continue;
+            json.WritePropertyName(variable.Name);
+            json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
+        }
+    }
+
+    /// <summary>What the scene gave its variables, into its instance: each by its name, as the graph's type reads it.</summary>
+    private void TakeGiven()
+    {
+        if (_given is null) return;
+        foreach (var (name, value) in _given)
+        {
+            if (_instance!.Variable(name) is not { } variable)
+            {
+                Log.Warning($"{_graph!.Path} has no variable \"{name}\", and the value a scene gave it is passed over");
+                continue;
+            }
+            try
+            {
+                variable.FromJson(value);
+            }
+            catch (ReflectException wrong)
+            {
+                Log.Warning($"{_graph!.Path}: the value a scene gave \"{name}\" is no {variable.Type.Name} ({wrong.Message}), and is passed over");
+            }
+        }
+        _given = null;
+    }
+
+    /// <summary>Its handlers of messages, connected to its entity for the graph's code as it is now.</summary>
+    private void Connect()
+    {
+        Disconnect();
+        var handlers = _graph!.Handlers;
+        _hearing = handlers.Length == 0 ? [] : new Hearing[handlers.Length];
+        for (var index = 0; index < handlers.Length; index++) _hearing[index] = new Hearing(this, handlers[index]);
+        _connectedVersion = _graph.Version;
+    }
+
+    private void Disconnect()
+    {
+        foreach (var hearing in _hearing) hearing.Disconnect();
+        _hearing = [];
+    }
+
+    /// <summary>One handler of the graph's, hearing one message on the entity.</summary>
+    private sealed class Hearing
+    {
+        private readonly GraphScript _script;
+        private readonly Graph.Handler _handler;
+        private readonly object? _connection;
+
+        public Hearing(GraphScript script, Graph.Handler handler)
+        {
+            _script = script;
+            _handler = handler;
+            _connection = handler.Message.Connect(script.Entity, Hear);
+        }
+
+        private void Hear(void* message)
+        {
+            if (!_script.IsAttached || _script._instance is null) return;
+            void** args = stackalloc void*[] { message };
+            var entry = _handler.Entry;
+            entry.Call(entry.Context, (void*)_script._instance.Pointer, args, null);
+            if (FluxionScripting.TakeError() is { } failed)
+            {
+                var graph = _script._graph!;
+                graph.Graphs.Host.Report(graph.Module, Severity.Error, failed.Message, failed.File, failed.Line, failed.Column, failed.Code);
+            }
+        }
+
+        public void Disconnect()
+        {
+            if (_connection is not null) _handler.Message.Disconnect(_script.Entity, _connection);
+        }
+    }
+}
+
+/// <summary>Graphs on entities.</summary>
+public static class EntityGraphs
+{
+    /// <summary>Puts <paramref name="graph"/> on the entity, after its other scripts.</summary>
+    public static GraphScript AddGraph(this Entity entity, Graph graph) => entity.AddScript(new GraphScript(graph));
+}
