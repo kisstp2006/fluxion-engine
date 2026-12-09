@@ -28,6 +28,9 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
 {
     private Graph? _graph;
     private GraphInstance? _instance;
+    // The instance's native pointer kept here too: an update reaches it without loading the wrapper first, one miss
+    // of the cache fewer for each graph of a large world.
+    private void* _pointer;
     /// <summary>The values a scene gave its variables, as JSON, kept until it starts.</summary>
     private Dictionary<string, string>? _given;
     private Dictionary<string, EntityId>? _givenEntities;
@@ -57,6 +60,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     {
         _graph ??= World.Module<GraphWorld>().Graphs.Load(Asset);
         _instance = _graph.Graphs.Runtime.CreateInstance(_graph.Module, Entity.Id.Value);
+        _pointer = (void*)_instance.Pointer;
         TakeGiven();
         Connect();
         if (_graph.Starts) Call(_graph.Graphs.Start, null);
@@ -80,6 +84,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         Disconnect();
         _instance.Dispose();
         _instance = null;
+        _pointer = null;
     }
 
     protected override void OnInput(InputEvent input)
@@ -95,7 +100,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     private void Call(uint hook, float* delta)
     {
         void** args = stackalloc void*[] { delta };
-        _graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance!.Pointer, delta is null ? null : args);
+        _graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, delta is null ? null : args);
     }
 
     /// <summary>An input hook given the event as a record: taken when the graph gives true.</summary>
@@ -105,7 +110,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         var record = ScriptInput.Of(input);
         byte taken = 0;
         void** args = stackalloc void*[] { &record };
-        if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance.Pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
+        if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
     bool IScriptVariables.ReadVariable(SceneReader scene, string name, JsonElement value)
