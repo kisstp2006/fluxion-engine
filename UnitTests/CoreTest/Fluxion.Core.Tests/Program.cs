@@ -372,6 +372,7 @@ internal static partial class Program
         ScenesWrittenAndRead();
         OldScenesRead();
         NewProjects();
+        GraphicsCaptured();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

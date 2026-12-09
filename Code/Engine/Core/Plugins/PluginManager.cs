@@ -26,10 +26,10 @@ public sealed class PluginManager : IDisposable
     public bool IsEnabled(string id) => _started.Exists(plugin => plugin.Id == id);
 
     /// <summary>Reads the settings and starts the plugins <paramref name="project"/> turns on.</summary>
-    public void Start(ProjectFile project, GameApplication? application, string engineVersion)
+    public void Start(ProjectFile project, GameApplication? application, string engineVersion, IReadOnlyList<string>? alsoEnabled = null)
     {
         if (_running) throw new InvalidOperationException("the plugins are started already");
-        var order = Order(project.EnabledPlugins, engineVersion);
+        var order = Order([.. project.EnabledPlugins, .. alsoEnabled ?? []], engineVersion);
         foreach (var settings in SettingsCatalog.All)
             if (settings.Plugin is null || order.Exists(plugin => plugin.Id == settings.Plugin))
                 _settingsByType[settings.Type] = project.ReadSettings(settings);
