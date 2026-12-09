@@ -3,10 +3,12 @@ using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Graph;
+using Fluxion.Id;
 using Fluxion.Reflect;
 using Fluxion.Scripting;
 
@@ -28,6 +30,7 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     private GraphInstance? _instance;
     /// <summary>The values a scene gave its variables, as JSON, kept until it starts.</summary>
     private Dictionary<string, string>? _given;
+    private Dictionary<string, EntityId>? _givenEntities;
     private int _connectedVersion;
     private Hearing[] _hearing = [];
 
@@ -105,14 +108,17 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance.Pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
-    bool IScriptVariables.ReadVariable(string name, JsonElement value)
+    bool IScriptVariables.ReadVariable(SceneReader scene, string name, JsonElement value)
     {
-        (_given ??= [])[name] = value.GetRawText();
+        // Text is no graph variable's, so a UUID is an entity a handle names: found in the scene first, then the world.
+        if (value.ValueKind == JsonValueKind.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(value, name);
+        else (_given ??= [])[name] = value.GetRawText();
         return true;
     }
 
-    void IScriptVariables.WriteVariables(Utf8JsonWriter json)
+    void IScriptVariables.WriteVariables(SceneWriter scene)
     {
+        var json = scene.Json;
         if (_instance is null || _graph is null)
         {
             foreach (var (name, value) in _given ?? [])
@@ -120,13 +126,29 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
                 json.WritePropertyName(name);
                 json.WriteRawValue(value, skipInputValidation: true);
             }
+            foreach (var (name, entity) in _givenEntities ?? [])
+            {
+                json.WritePropertyName(name);
+                scene.EntityValue(entity);
+            }
             return;
         }
         var memory = (byte*)_instance.Memory;
         foreach (var variable in _graph.Variables)
         {
-            if (!variable.Exported || variable.Type == _graph.Graphs.Api.Handle) continue;
-            if (new ReadOnlySpan<byte>(memory + variable.Offset, variable.Size).SequenceEqual(variable.Initial)) continue;
+            if (!variable.Exported) continue;
+            var at = memory + variable.Offset;
+            if (variable.Type == _graph.Graphs.Api.Handle)
+            {
+                // An entity of this world by its UUID. Another object's handle means nothing in another run, and is not
+                // kept; it is never an entity's, whose generation is never nought.
+                var entity = new EntityId(*(ulong*)at);
+                if (!scene.World.Entities.IsAlive(entity)) continue;
+                json.WritePropertyName(variable.Name);
+                scene.EntityValue(entity);
+                continue;
+            }
+            if (new ReadOnlySpan<byte>(at, variable.Size).SequenceEqual(variable.Initial)) continue;
             json.WritePropertyName(variable.Name);
             json.WriteRawValue(_instance.Variable(variable.Name)!.Value.ToJsonUtf8(), skipInputValidation: true);
         }
@@ -135,6 +157,13 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
     /// <summary>What the scene gave its variables, into its instance: each by its name, as the graph's type reads it.</summary>
     private void TakeGiven()
     {
+        foreach (var (name, entity) in _givenEntities ?? [])
+        {
+            if (_graph!.Variables.FirstOrDefault(variable => variable.Name == name) is { } variable && variable.Type == _graph.Graphs.Api.Handle)
+                *(ulong*)((byte*)_instance!.Memory + variable.Offset) = entity.Value;
+            else Log.Warning($"{_graph.Path} has no handle variable \"{name}\", and the entity a scene gave it is passed over");
+        }
+        _givenEntities = null;
         if (_given is null) return;
         foreach (var (name, value) in _given)
         {

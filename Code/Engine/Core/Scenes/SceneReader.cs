@@ -327,7 +327,7 @@ public sealed class SceneReader
         foreach (var property in item.EnumerateObject())
         {
             var name = property.Name;
-            if (IsKnown(name, type) || own.ReadVariable(name, property.Value)) continue;
+            if (IsKnown(name, type) || own.ReadVariable(this, name, property.Value)) continue;
             Log.Warning($"{Where(name)}: {type.Name} has no field or variable \"{name}\", and the value given it is passed over");
         }
     }
