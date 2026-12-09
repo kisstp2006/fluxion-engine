@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Fluxion.Core.Spatial;
+using Fluxion.Ecs;
+using Fluxion.Physics3D;
+using PhysicsTransform = Fluxion.Physics3D.Transform;
+
+namespace Fluxion.Plugins.Physics3D;
+
+/// <summary>Bodies the game moves: <see cref="CharacterBody3D"/>. Moved where the game says, stopping at what they
+/// meet and sliding along it, and never pushed about. <c>MoveAndSlide</c> moves one by its velocity for the step in
+/// as many as <see cref="CharacterBody3D.MaxSlides"/> pieces, each stopping <see cref="CharacterBody3D.SafeMargin"/>
+/// short of what it meets; what it met is a floor, a wall or a ceiling by how it faces the up direction; it stays put
+/// on a slope, keeps to the floor walking off the top of one or down a step, and walks up kerbs and stairs. Before it
+/// moves, a body something pushed into is put back out.</summary>
+public sealed partial class PhysicsWorld3D
+{
+    private const int MostOverlaps = 16;
+    private const int MostRecoveries = 4;
+    private const int MostCharacterShapes = 8;
+    private const float LeastMotion = 1e-14f;
+    private const float LeastStep = 1e-4f;
+    private const float LeastForward = 1e-10f;
+    /// <summary>How much less steep than the floor's angle a floor must be, so a floor at its very limit holds.</summary>
+    private const float FloorTolerance = 0.01f;
+    /// <summary>How little a lift may be, of the step height, before a step up is given up.</summary>
+    private const float LeastLift = 0.25f;
+
+    private enum Facing : byte { Floor, Wall, Ceiling }
+
+    /// <summary>A character's body as a move sees it: its shapes, read once, and where it is now.</summary>
+    private struct Mover
+    {
+        public EntityId Entity;
+        public Body Body;
+        public Vector3 Position;
+        public Quaternion Rotation;
+        public int ShapeCount;
+        public float Margin;
+        public MoverShapes Shapes;
+    }
+
+    [InlineArray(MostCharacterShapes)]
+    private struct MoverShapes
+    {
+        private (Geometry Geometry, PhysicsTransform Offset, uint Mask) _first;
+    }
+
+    private readonly Dictionary<EntityId, List<Collision3D>> _slides = [];
+    private readonly List<EntityId> _deadSlides = [];
+    private ushort _slideSweep;
+
+    /// <summary>What a character's last <c>MoveAndSlide</c> met, in order.</summary>
+    public ReadOnlySpan<Collision3D> SlideCollisions(EntityId character) =>
+        _slides.TryGetValue(character, out var met) ? CollectionsMarshal.AsSpan(met) : [];
+
+    /// <summary>Moves <paramref name="character"/> by <paramref name="motion"/>, stopping its safe margin short of the
+    /// first thing in the way. What stopped it, or none for nothing.</summary>
+    public Collision3D? MoveAndCollide(EntityId character, Vector3 motion)
+    {
+        ref var state = ref CharacterOf(character);
+        var mover = MoverOf(character, state.SafeMargin);
+        Recover(ref mover);
+        var hit = Advance(ref mover, motion, out _, out _);
+        Finish(ref mover);
+        return hit;
+    }
+
+    /// <summary>Moves <paramref name="character"/> by its velocity for this step, sliding along what it meets, and says
+    /// what it stands on. Whether anything stopped it.</summary>
+    public bool MoveAndSlide(EntityId character)
+    {
+        ref var held = ref CharacterOf(character);
+        var state = held;
+        var mover = MoverOf(character, state.SafeMargin);
+        Recover(ref mover);
+        var result = state;
+        result.OnFloor = result.OnWall = result.OnCeiling = false;
+        result.FloorNormal = result.WallNormal = Vector3.Zero;
+        var up = state.UpDirection.LengthSquared() > LeastMotion ? Vector3.Normalize(state.UpDirection) : Vector3.UnitY;
+        var motion = state.Velocity * World.Time.Delta;
+        var collided = false;
+        var met = SlidesOf(character);
+        for (var slide = 0; slide < Math.Max(state.MaxSlides, 1u); slide++)
+        {
+            if (motion.LengthSquared() < LeastMotion) break;
+            if (Advance(ref mover, motion, out _, out var rest) is not { } hit) break;
+            collided = true;
+            met.Add(hit);
+            var normal = hit.Normal;
+            switch (FacingOf(state, up, normal))
+            {
+                case Facing.Floor:
+                    result.OnFloor = true;
+                    result.FloorNormal = normal;
+                    if (Vector3.Dot(result.Velocity, up) < 0) result.Velocity -= up * Vector3.Dot(result.Velocity, up);
+                    if (state.FloorStopOnSlope) rest -= up * Vector3.Dot(rest, up);
+                    break;
+                case Facing.Ceiling:
+                    result.OnCeiling = true;
+                    if (Vector3.Dot(result.Velocity, normal) < 0) result.Velocity -= normal * Vector3.Dot(result.Velocity, normal);
+                    break;
+                default:
+                    // A kerb, a stair: walked up onto from the floor.
+                    if (state.MotionMode == MotionMode3D.Grounded && state.OnFloor && state.MaxStepHeight > 0 && StepUp(ref mover, rest, up, state) is { } left)
+                    {
+                        result.OnFloor = true;
+                        motion = left;
+                        continue;
+                    }
+                    result.OnWall = true;
+                    result.WallNormal = normal;
+                    // A wall stops what goes into it - but not the fall along it.
+                    var flat = Flatten(normal, up, state.MotionMode);
+                    if (Vector3.Dot(result.Velocity, flat) < 0) result.Velocity -= flat * Vector3.Dot(result.Velocity, flat);
+                    break;
+            }
+            // What is left slides along what it met.
+            motion = rest - normal * MathF.Min(Vector3.Dot(rest, normal), 0);
+        }
+        // Walked off the top of a slope, down a step, or on down a ramp: kept to the floor below every step, or a step
+        // that stayed up would be followed by one that fell twice as far: a shake going down a ramp.
+        if (state.MotionMode == MotionMode3D.Grounded && state.OnFloor && state.FloorSnapLength > 0 && Vector3.Dot(result.Velocity, up) <= 0
+            && Cast(mover, -up * state.FloorSnapLength) is { } below && FacingOf(state, up, below.Normal) == Facing.Floor)
+        {
+            MoveBy(ref mover, -up * state.FloorSnapLength * below.Fraction);
+            result.OnFloor = true;
+            result.FloorNormal = below.Normal;
+            if (Vector3.Dot(result.Velocity, up) < 0) result.Velocity -= up * Vector3.Dot(result.Velocity, up);
+        }
+        // Standing on a floor it did not move into this step: resting on it.
+        if (state.MotionMode == MotionMode3D.Grounded && !result.OnFloor && Vector3.Dot(result.Velocity, up) <= 0
+            && Cast(mover, -up * (2 * state.SafeMargin)) is { } under && FacingOf(state, up, under.Normal) == Facing.Floor)
+        {
+            result.OnFloor = true;
+            result.FloorNormal = under.Normal;
+        }
+        Finish(ref mover);
+        ref var written = ref _entities.Find<CharacterBody3D>(character, _characterId);
+        if (!Unsafe.IsNullRef(ref written)) written = result;
+        return collided;
+    }
+
+    private ref CharacterBody3D CharacterOf(EntityId character)
+    {
+        ref var state = ref _entities.Find<CharacterBody3D>(character, _characterId);
+        if (Unsafe.IsNullRef(ref state)) throw new InvalidOperationException($"{character} has no CharacterBody3D");
+        return ref state;
+    }
+
+    private List<Collision3D> SlidesOf(EntityId character)
+    {
+        if (++_slideSweep == 0)
+        {
+            // Now and then, the lists of characters that are gone let go of.
+            foreach (var kept in _slides.Keys)
+                if (!_entities.IsAlive(kept)) _deadSlides.Add(kept);
+            foreach (var dead in _deadSlides) _slides.Remove(dead);
+            _deadSlides.Clear();
+        }
+        ref var met = ref CollectionsMarshal.GetValueRefOrAddDefault(_slides, character, out _);
+        met ??= [];
+        met.Clear();
+        return met;
+    }
+
+    /// <summary>The character's body, made now if the physics has not seen it, and put where its transform is when
+    /// that moved since: its shapes read once for the move.</summary>
+    private Mover MoverOf(EntityId character, float margin)
+    {
+        var body = BodyOfObject(character);
+        if (body.IsNone)
+        {
+            Sync();
+            body = BodyOfObject(character);
+            if (body.IsNone) throw new InvalidOperationException($"{character} has no body: no Transform3D, or a chain above it that cannot be placed");
+        }
+        else
+        {
+            ref var link = ref _bodies[character.Index];
+            ref var place = ref _entities.Find<Transform3D>(character, _transformId);
+            if (!Unsafe.IsNullRef(ref place)) Update(ref link, place, link.Rigid, followsParent: false);
+        }
+        var state = Physics.Get(body);
+        var mover = new Mover { Entity = character, Body = body, Position = state.Transform.Position, Rotation = state.Transform.Rotation, Margin = margin };
+        foreach (var shape in ShapesOnBody(body))
+        {
+            if (mover.ShapeCount == MostCharacterShapes) break;
+            if (!Physics.TryGet(shape, out var definition, out _, out _) || definition.Sensor) continue;
+            mover.Shapes[mover.ShapeCount++] = (definition.Geometry, definition.Offset, definition.Filter.Mask);
+        }
+        return mover;
+    }
+
+    private static PhysicsTransform ShapePlaced(in Mover mover, in PhysicsTransform offset) =>
+        new(mover.Position + Vector3.Transform(offset.Position, mover.Rotation), Quaternion.Concatenate(offset.Rotation, mover.Rotation));
+
+    /// <summary>The nearest thing any of the body's shapes meets along <paramref name="motion"/>: one it started
+    /// against stops it only when it moves into it.</summary>
+    private ShapeHit? Cast(in Mover mover, Vector3 motion)
+    {
+        ShapeHit? best = null;
+        for (var index = 0; index < mover.ShapeCount; index++)
+        {
+            var (geometry, offset, mask) = mover.Shapes[index];
+            var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
+            if (!Physics.CastShape(geometry, ShapePlaced(mover, offset), motion, out var hit, filter) || hit.InitiallyOverlapping) continue;
+            if (best is not { } found || hit.Fraction < found.Fraction) best = hit;
+        }
+        return best;
+    }
+
+    /// <summary>Pushes the body out of whatever it is nearer than its margin: the deepest first, a few times over.</summary>
+    private void Recover(ref Mover mover)
+    {
+        var tolerance = 0.25f * Settings.LinearSlop;
+        Span<Penetration> found = stackalloc Penetration[MostOverlaps];
+        for (var attempt = 0; attempt < MostRecoveries; attempt++)
+        {
+            Penetration? deepest = null;
+            for (var index = 0; index < mover.ShapeCount; index++)
+            {
+                var (geometry, offset, mask) = mover.Shapes[index];
+                var filter = new QueryFilter { Mask = mask, Ignore = mover.Body, Margin = mover.Margin };
+                foreach (var pushed in Physics.Penetrations(geometry, ShapePlaced(mover, offset), found, filter))
+                    if (deepest is not { } held || pushed.Depth > held.Depth) deepest = pushed;
+            }
+            if (deepest is not { } outward || outward.Depth <= tolerance + mover.Margin * 0.5f) return;
+            MoveBy(ref mover, outward.Normal * (outward.Depth - mover.Margin * 0.5f));
+        }
+    }
+
+    /// <summary>One piece of a move: as far along <paramref name="motion"/> as it goes, and what stopped it.</summary>
+    private Collision3D? Advance(ref Mover mover, Vector3 motion, out Vector3 travel, out Vector3 remainder)
+    {
+        if (Cast(mover, motion) is not { } hit)
+        {
+            MoveBy(ref mover, motion);
+            (travel, remainder) = (motion, Vector3.Zero);
+            return null;
+        }
+        travel = motion * hit.Fraction;
+        MoveBy(ref mover, travel);
+        remainder = motion - travel;
+        var shape = EntityOf(hit.Shape);
+        var owner = shape.IsNone ? EntityId.None : ObjectOf(shape) is { IsNone: false } found ? found : shape;
+        return new Collision3D(owner, shape, hit.Point, hit.Normal, travel.Length(), remainder.Length());
+    }
+
+    /// <summary>Up by the step height, on along the ground, and down onto a floor: what is left of the motion when that
+    /// worked, undone when there is no room above, the edge is higher than the step, or there is no floor past it.</summary>
+    private Vector3? StepUp(ref Mover mover, Vector3 motion, Vector3 up, in CharacterBody3D state)
+    {
+        var forward = motion - up * Vector3.Dot(motion, up);
+        if (forward.LengthSquared() < LeastForward) return null;
+        var lift = up * state.MaxStepHeight;
+        var raised = Cast(mover, lift) is { } above ? lift * above.Fraction : lift;
+        if (raised.Length() < state.MaxStepHeight * LeastLift) return null;
+        MoveBy(ref mover, raised);
+        var went = Cast(mover, forward) is { } ahead ? forward * ahead.Fraction : forward;
+        if (went.Length() < LeastStep)
+        {
+            MoveBy(ref mover, -raised);
+            return null;
+        }
+        MoveBy(ref mover, went);
+        var drop = -raised - up * (state.SafeMargin * 2);
+        if (Cast(mover, drop) is { } below && (FacingOf(state, up, below.Normal) == Facing.Floor || FloorAhead(ref mover, forward, drop, up, state)))
+        {
+            MoveBy(ref mover, drop * below.Fraction);
+            return forward - went;
+        }
+        MoveBy(ref mover, -(went + raised));
+        return null;
+    }
+
+    /// <summary>Whether there is a floor to come down onto further on than the raised body has got, looked for as far
+    /// on as it may step up; the body is left where it was.</summary>
+    private bool FloorAhead(ref Mover mover, Vector3 forward, Vector3 drop, Vector3 up, in CharacterBody3D state)
+    {
+        var reach = Vector3.Normalize(forward) * state.MaxStepHeight;
+        var on = Cast(mover, reach) is { } hit ? reach * hit.Fraction : reach;
+        if (on.Length() < LeastStep) return false;
+        MoveBy(ref mover, on);
+        var below = Cast(mover, drop);
+        MoveBy(ref mover, -on);
+        return below is { } floor && FacingOf(state, up, floor.Normal) == Facing.Floor;
+    }
+
+    /// <summary>A wall's normal with its up part taken out, so stopping at a wall that leans does not stop a fall.</summary>
+    private static Vector3 Flatten(Vector3 normal, Vector3 up, MotionMode3D mode)
+    {
+        if (mode == MotionMode3D.Floating) return normal;
+        var flat = normal - up * Vector3.Dot(normal, up);
+        return flat.LengthSquared() > LeastMotion ? Vector3.Normalize(flat) : normal;
+    }
+
+    private static Facing FacingOf(in CharacterBody3D state, Vector3 up, Vector3 normal)
+    {
+        if (state.MotionMode == MotionMode3D.Floating) return Facing.Wall;
+        var steep = MathF.Cos(state.FloorMaxAngle) - FloorTolerance;
+        if (Vector3.Dot(normal, up) >= steep) return Facing.Floor;
+        if (Vector3.Dot(normal, -up) >= steep) return Facing.Ceiling;
+        return Facing.Wall;
+    }
+
+    /// <summary>The body moved by <paramref name="delta"/> in the world, at once.</summary>
+    private void MoveBy(ref Mover mover, Vector3 delta)
+    {
+        if (delta == Vector3.Zero) return;
+        mover.Position += delta;
+        Physics.SetTransform(mover.Body, mover.Position, mover.Rotation);
+    }
+
+    /// <summary>Where the move left the body written into its entity, and kept as where the body was put, so the next
+    /// sync takes it for no move.</summary>
+    private void Finish(ref Mover mover)
+    {
+        ref var place = ref _entities.Find<Transform3D>(mover.Entity, _transformId);
+        if (Unsafe.IsNullRef(ref place)) return;
+        if (!TryLocal(mover.Entity, ref place, mover.Position, mover.Rotation)) return;
+        ref var link = ref _bodies[mover.Entity.Index];
+        if (link.Entity != mover.Entity) return;
+        link.Placed = link.Placed with { Position = mover.Position, Rotation = mover.Rotation };
+        link.Transform = place;
+        link.Parent = _tree.ParentOf(mover.Entity);
+    }
+}

@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Assets;
+using Fluxion.Core.Messages;
+using Fluxion.Ecs;
+
+namespace Fluxion.Plugins.Physics3D;
+
+/// <summary>How a 3D body moves: never, as it is told, or as it is pushed.</summary>
+public enum BodyKind3D : byte { Static, Kinematic, Dynamic }
+
+/// <summary>What a 3D collider is shaped like. A convex one is the hull round a mesh's corners; a mesh one is the
+/// mesh's triangles, for what never moves.</summary>
+public enum ColliderShape3D : byte { Box, Sphere, Capsule, Cylinder, Convex, Mesh }
+
+/// <summary>How a joint holds two bodies: at a point, free to turn, or about one axis.</summary>
+public enum JointKind3D : byte { Ball, Hinge }
+
+/// <summary>Whether a character walks on floors under gravity or flies, everything it meets a wall.</summary>
+public enum MotionMode3D : byte { Grounded, Floating }
+
+/// <summary>A body that the physics moves: on a <c>Transform3D</c>, which it writes back each fixed step, with a
+/// <see cref="Collider3D"/> beside it or below it for its shape. Writing a velocity into it moves it.</summary>
+[Component(Name = "RigidBody3D", SnakeCaseFields = true)]
+public struct RigidBody3D
+{
+    public BodyKind3D Type = BodyKind3D.Dynamic;
+    /// <summary>Metres a second.</summary>
+    public Vector3 LinearVelocity;
+    /// <summary>Radians a second about each axis.</summary>
+    public Vector3 AngularVelocity;
+    /// <summary>How much of its speed it loses a second; below nought, the world's.</summary>
+    public float LinearDamp = -1;
+    /// <summary>How much of its spin it loses a second; below nought, the world's.</summary>
+    public float AngularDamp = -1;
+    /// <summary>Nought floats, minus one rises.</summary>
+    public float GravityScale = 1;
+    /// <summary>It moves but never turns: a character standing up.</summary>
+    public bool LockRotation;
+    public bool CanSleep = true;
+
+    public RigidBody3D() { }
+}
+
+/// <summary>A shape: of the body on its entity, of the nearest body or area above it, or a static body of its own.
+/// Its size is scaled with its entity.</summary>
+[Component(Name = "Collider3D", SnakeCaseFields = true)]
+public struct Collider3D
+{
+    public ColliderShape3D Shape;
+    /// <summary>Half a box's size each way.</summary>
+    public Vector3 Extents = new(0.5f);
+    /// <summary>A sphere's, a capsule's and a cylinder's.</summary>
+    public float Radius = 0.5f;
+    /// <summary>A capsule's from end to end, and a cylinder's, along its entity's y.</summary>
+    public float Height = 2;
+    /// <summary>The mesh a convex or mesh collider is made from, as <see cref="CollisionMeshes3D"/> holds it.</summary>
+    public AssetId Mesh;
+    /// <summary>From its entity's place, in the entity's space.</summary>
+    public Vector3 Offset;
+    public Quaternion Rotation = Quaternion.Identity;
+    public float Friction = 0.6f;
+    public float Bounce;
+    public float Density = 1;
+    /// <summary>Pushes nothing and is still heard: its contacts begin and end.</summary>
+    public bool Sensor;
+    /// <summary>The layers it is on, and the layers it meets.</summary>
+    public uint CollisionLayer = 1, CollisionMask = 1;
+
+    public Collider3D() { }
+
+    public static Collider3D Box(Vector3 half) => new() { Extents = half };
+    public static Collider3D Sphere(float radius) => new() { Shape = ColliderShape3D.Sphere, Radius = radius };
+    public static Collider3D Capsule(float radius, float height) => new() { Shape = ColliderShape3D.Capsule, Radius = radius, Height = height };
+    public static Collider3D Cylinder(float radius, float height) => new() { Shape = ColliderShape3D.Cylinder, Radius = radius, Height = height };
+    public static Collider3D Convex(AssetId mesh) => new() { Shape = ColliderShape3D.Convex, Mesh = mesh };
+    public static Collider3D Triangles(AssetId mesh) => new() { Shape = ColliderShape3D.Mesh, Mesh = mesh };
+}
+
+/// <summary>A joint between this entity's body and <see cref="Connected"/>'s, or the world when that is none. Each
+/// side's frame is where the joint is on it, in its own space: at rest where the two are one. Made again whenever it
+/// or either body changes.</summary>
+[Component(Name = "Joint3D", SnakeCaseFields = true)]
+public struct Joint3D
+{
+    /// <summary>The other body, saved by its UUID.</summary>
+    public EntityId Connected;
+    public JointKind3D Kind;
+    /// <summary>The joint on this entity's body.</summary>
+    public Vector3 Position;
+    public Quaternion Rotation = Quaternion.Identity;
+    /// <summary>The joint on the connected body, or in the world.</summary>
+    public Vector3 ConnectedPosition;
+    public Quaternion ConnectedRotation = Quaternion.Identity;
+    /// <summary>A ball's cone its x axes swing in, in radians.</summary>
+    public bool LimitSwing;
+    public float Swing = MathF.PI / 4;
+    /// <summary>A ball's turn about x, or a hinge's about z, in radians.</summary>
+    public bool LimitTwist;
+    public float TwistLower = -MathF.PI / 4, TwistUpper = MathF.PI / 4;
+    /// <summary>Whether the two bodies still collide.</summary>
+    public bool CollideConnected;
+
+    public Joint3D() { }
+}
+
+/// <summary>A body the game moves: stopped by what it meets and sliding along it, never pushed. Its shapes are its
+/// <see cref="Collider3D"/>s; it is moved with <c>MoveAndSlide</c>, which says what it stands on.</summary>
+[Component(Name = "CharacterBody3D", SnakeCaseFields = true)]
+public struct CharacterBody3D
+{
+    /// <summary>Metres a second: what <c>MoveAndSlide</c> moves it by, and changes where it is stopped.</summary>
+    public Vector3 Velocity;
+    public Vector3 UpDirection = Vector3.UnitY;
+    public MotionMode3D MotionMode;
+    /// <summary>How steep a floor may be, in radians: steeper is a wall.</summary>
+    public float FloorMaxAngle = MathF.PI / 4;
+    /// <summary>How far down it looks for the floor it walked off, to keep to it.</summary>
+    public float FloorSnapLength = 0.1f;
+    /// <summary>Stands still on a slope rather than sliding down it.</summary>
+    public bool FloorStopOnSlope = true;
+    /// <summary>How high a kerb or a stair it walks up onto.</summary>
+    public float MaxStepHeight = 0.3f;
+    /// <summary>How far short of what it meets it stops.</summary>
+    public float SafeMargin = 0.001f;
+    /// <summary>How many pieces a move is cut into as it slides.</summary>
+    public uint MaxSlides = 4;
+    public bool OnFloor, OnWall, OnCeiling;
+    public Vector3 FloorNormal, WallNormal;
+
+    public CharacterBody3D() { }
+}
+
+/// <summary>A space that says what comes into it and goes out: a kinematic body of sensors that goes where its
+/// transform goes, its shapes its colliders.</summary>
+[Component(Name = "Area3D", SnakeCaseFields = true)]
+public struct Area3D
+{
+    /// <summary>Says what enters and leaves it.</summary>
+    public bool Monitoring = true;
+    /// <summary>Is seen by other areas.</summary>
+    public bool Monitorable = true;
+
+    public Area3D() { }
+}
+
+/// <summary>A ray from its entity to <see cref="Target"/>, in the entity's space, asked what it hits after every
+/// physics step.</summary>
+[Component(Name = "RayCast3D", SnakeCaseFields = true)]
+public struct RayCast3D
+{
+    public Vector3 Target = -Vector3.UnitY;
+    public uint CollisionMask = uint.MaxValue;
+    /// <summary>Areas and sensors stop it too.</summary>
+    public bool HitAreas;
+    /// <summary>Looks through the body it is on.</summary>
+    public bool ExcludeParent = true;
+    public bool Colliding;
+    /// <summary>What it hit: the body or area, and the collider.</summary>
+    public EntityId Collider, Shape;
+    public Vector3 Point, Normal;
+
+    public RayCast3D() { }
+}
+
+/// <summary>Two colliders that began or stopped touching, by their entities.</summary>
+public readonly record struct Contact3D(EntityId A, EntityId B, bool Sensor)
+{
+    /// <summary>The other side of the contact from <paramref name="entity"/>, or none when it is not in it.</summary>
+    public EntityId Other(EntityId entity) => A == entity ? B : B == entity ? A : EntityId.None;
+
+    public bool Involves(EntityId entity) => A == entity || B == entity;
+}
+
+/// <summary>What a ray met first: the body or area its collider belongs to, the collider, where, the way the
+/// surface faces, and how far along the ray.</summary>
+public readonly record struct RayHit3D(EntityId Collider, EntityId Shape, Vector3 Point, Vector3 Normal, float Fraction);
+
+/// <summary>What stopped a character's move: the body it hit, the collider, where the two touch, the way out of what
+/// it hit, how far it went and how far it had still to go, in metres along the motion.</summary>
+public readonly record struct Collision3D(EntityId Collider, EntityId Shape, Vector3 Point, Vector3 Normal, float Travel, float Remainder);
+
+/// <summary>Sent to a body, an area or a collider's own static body as one of its colliders begins touching another
+/// object's: the other object, the two colliders, and whether either is a sensor.</summary>
+[Message]
+public readonly record struct ContactBegan3D(EntityId Other, EntityId Shape, EntityId OtherShape, bool Sensor);
+
+/// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
+[Message]
+public readonly record struct ContactEnded3D(EntityId Other, EntityId Shape, EntityId OtherShape, bool Sensor);
+
+/// <summary>A body came into an <see cref="Area3D"/>: sent at its first collider in.</summary>
+[Message]
+public readonly record struct Area3DBodyEntered(EntityId Body);
+
+/// <summary>A body left an <see cref="Area3D"/>: sent at its last collider out.</summary>
+[Message]
+public readonly record struct Area3DBodyExited(EntityId Body);
+
+/// <summary>One collider of a body came into one of an area's: the body, its collider and the area's.</summary>
+[Message]
+public readonly record struct Area3DBodyShapeEntered(EntityId Body, EntityId BodyShape, EntityId LocalShape);
+
+[Message]
+public readonly record struct Area3DBodyShapeExited(EntityId Body, EntityId BodyShape, EntityId LocalShape);
+
+/// <summary>A monitorable area came into this one.</summary>
+[Message]
+public readonly record struct Area3DAreaEntered(EntityId Area);
+
+[Message]
+public readonly record struct Area3DAreaExited(EntityId Area);
+
+[Message]
+public readonly record struct Area3DAreaShapeEntered(EntityId Area, EntityId AreaShape, EntityId LocalShape);
+
+[Message]
+public readonly record struct Area3DAreaShapeExited(EntityId Area, EntityId AreaShape, EntityId LocalShape);

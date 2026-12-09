@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Plugins.Physics3D;
+
+/// <summary>What a script does to a 3D body, a character, an area or a ray through its entity: what graphs reach.
+/// A C# script has the same as operations on the component's handle.</summary>
+[ScriptApi(Name = "Physics3D")]
+public static class PhysicsEntities3D
+{
+    private static PhysicsWorld3D PhysicsOf(Entity entity) => entity.World.ModuleOrAdd<PhysicsWorld3D>();
+
+    /// <summary>A kick through the centre of mass: the velocity changed at once by the impulse over the mass.</summary>
+    public static void ApplyImpulse(this Entity body, Vector3 impulse) => PhysicsOf(body).ApplyImpulse(body.Id, impulse, Vector3.Zero);
+
+    /// <summary>A kick at <paramref name="offset"/> from the centre of mass, in the world's directions: it turns too.</summary>
+    public static void ApplyImpulseAt(this Entity body, Vector3 impulse, Vector3 offset) => PhysicsOf(body).ApplyImpulse(body.Id, impulse, offset);
+
+    /// <summary>A push through the centre of mass for the next physics step.</summary>
+    public static void ApplyForce(this Entity body, Vector3 force) => PhysicsOf(body).ApplyForce(body.Id, force, Vector3.Zero);
+
+    public static void ApplyForceAt(this Entity body, Vector3 force, Vector3 offset) => PhysicsOf(body).ApplyForce(body.Id, force, offset);
+
+    /// <summary>A turning push for the next physics step, about the axis it points along, as hard as it is long.</summary>
+    public static void ApplyTorque(this Entity body, Vector3 torque) => PhysicsOf(body).ApplyTorque(body.Id, torque);
+
+    /// <summary>A turning kick: the spin changed at once.</summary>
+    public static void ApplyTorqueImpulse(this Entity body, Vector3 impulse) => PhysicsOf(body).ApplyTorqueImpulse(body.Id, impulse);
+
+    /// <summary>Moves a character by its velocity for this step, sliding along what it meets; whether anything stopped
+    /// it.</summary>
+    public static bool MoveAndSlide(this Entity character) => PhysicsOf(character).MoveAndSlide(character.Id);
+
+    /// <summary>Moves a character by <paramref name="motion"/>, stopping short of the first thing in the way: what
+    /// stopped it, or none.</summary>
+    public static Collision3D? MoveAndCollide(this Entity character, Vector3 motion) => PhysicsOf(character).MoveAndCollide(character.Id, motion);
+
+    /// <summary>How many things a character's last slide met.</summary>
+    public static int SlideCollisionCount(this Entity character) => PhysicsOf(character).SlideCollisions(character.Id).Length;
+
+    /// <summary>The <paramref name="index"/>th thing a character's last slide met, in order.</summary>
+    public static Collision3D SlideCollision(this Entity character, int index) => PhysicsOf(character).SlideCollisions(character.Id)[index];
+
+    /// <summary>Whether a body is in an area now.</summary>
+    public static bool HasOverlappingBodies(this Entity area) => PhysicsOf(area).HasOverlapping(area.Id);
+
+    /// <summary>Whether a monitorable area is in an area now.</summary>
+    public static bool HasOverlappingAreas(this Entity area) => PhysicsOf(area).HasOverlapping(area.Id, areas: true);
+
+    /// <summary>Whether <paramref name="other"/>, a body or an area, is in <paramref name="area"/> now.</summary>
+    public static bool Overlaps(this Entity area, Entity other) => PhysicsOf(area).Overlaps(area.Id, other.Id);
+
+    /// <summary>Asks a <see cref="RayCast3D"/> now rather than at the next physics step.</summary>
+    public static void ForceRaycastUpdate(this Entity ray) => PhysicsOf(ray).UpdateRayCast(ray.Id);
+
+    /// <summary>Two bodies that never collide, counted: as many removes as adds let them collide again.</summary>
+    public static void AddCollisionExceptionWith(this Entity body, Entity other) => PhysicsOf(body).AddException(body.Id, other.Id);
+
+    public static void RemoveCollisionExceptionWith(this Entity body, Entity other) => PhysicsOf(body).RemoveException(body.Id, other.Id);
+}
+
+/// <summary>The physics' operations on the 3D components' handles, for C# scripts and systems.
+/// <code>
+/// var crate = world.Spawn(Transform3D.At(0, 4, 0), new RigidBody3D(), Collider3D.Box(new(0.5f))).Get&lt;RigidBody3D&gt;();
+/// crate.ApplyImpulse(new Vector3(0, 5, 0));
+/// </code></summary>
+public static class PhysicsComponents3D
+{
+    private static PhysicsWorld3D PhysicsOf(Entity entity) => entity.World.ModuleOrAdd<PhysicsWorld3D>();
+
+    extension(Component<RigidBody3D> body)
+    {
+        /// <summary>A kick: at <paramref name="offset"/> from the centre of mass, in the world's directions, it turns too.</summary>
+        public void ApplyImpulse(Vector3 impulse, Vector3 offset = default) => PhysicsOf(body.Entity).ApplyImpulse(body.Entity.Id, impulse, offset);
+
+        /// <summary>A push for the next physics step, at <paramref name="offset"/> from the centre of mass.</summary>
+        public void ApplyForce(Vector3 force, Vector3 offset = default) => PhysicsOf(body.Entity).ApplyForce(body.Entity.Id, force, offset);
+
+        public void ApplyTorque(Vector3 torque) => PhysicsOf(body.Entity).ApplyTorque(body.Entity.Id, torque);
+
+        public void ApplyTorqueImpulse(Vector3 impulse) => PhysicsOf(body.Entity).ApplyTorqueImpulse(body.Entity.Id, impulse);
+    }
+
+    extension(Component<CharacterBody3D> character)
+    {
+        /// <summary>Moves it by its velocity for this step, sliding along what it meets; whether anything stopped it.</summary>
+        public bool MoveAndSlide() => PhysicsOf(character.Entity).MoveAndSlide(character.Entity.Id);
+
+        /// <summary>Moves it by <paramref name="motion"/>, stopping short of the first thing in the way.</summary>
+        public Collision3D? MoveAndCollide(Vector3 motion) => PhysicsOf(character.Entity).MoveAndCollide(character.Entity.Id, motion);
+
+        /// <summary>What its last slide met, in order: good until its next.</summary>
+        public ReadOnlySpan<Collision3D> SlideCollisions => PhysicsOf(character.Entity).SlideCollisions(character.Entity.Id);
+    }
+
+    extension(Component<Area3D> area)
+    {
+        /// <summary>The bodies in it now, or with <paramref name="areas"/> the areas, as many as <paramref name="found"/>
+        /// holds: how many.</summary>
+        public int Overlapping(Span<EntityId> found, bool areas = false) => PhysicsOf(area.Entity).Overlapping(area.Entity.Id, found, areas);
+
+        public bool Overlaps(Entity other) => PhysicsOf(area.Entity).Overlaps(area.Entity.Id, other.Id);
+    }
+
+    extension(Component<RayCast3D> ray)
+    {
+        /// <summary>Asks it now rather than at the next physics step.</summary>
+        public void ForceUpdate() => PhysicsOf(ray.Entity).UpdateRayCast(ray.Entity.Id);
+    }
+}

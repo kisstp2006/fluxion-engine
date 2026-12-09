@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The 3D physics through a whole application with no window: 3D transforms; a crate falling onto a floor and the
+// contacts it sends; rays, ray casts and shape casts; an area a ball falls through; a character walking, stopped by a
+// wall and walking up a kerb; a pendulum on a joint; hull and mesh colliders made from registered meshes; a joint's
+// other body saved by its UUID; the scripting API; and steps that take no memory.
+using System.Numerics;
+using System.Text;
+using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Plugins.Physics3D;
+
+const float FixedStep = 1f / 60;
+const float Near = 1e-4f;
+var checks = 0;
+void Check(bool condition, string what)
+{
+    if (!condition) throw new Exception("check failed: " + what);
+    checks++;
+}
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-physics3d-tests");
+if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+Directory.CreateDirectory(folder);
+
+GameApplication Make() => new(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+    Plugins = ["Physics3D"], FixedFrameSeconds = FixedStep,
+});
+
+GameWorld Fresh(GameApplication application)
+{
+    application.SetState(new Empty());
+    return application.State!.World;
+}
+
+void Steps(GameWorld world, int count)
+{
+    for (var step = 0; step < count; step++) world.Step();
+}
+
+Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collider3D.Box(new Vector3(20, 0.5f, 20)));
+
+// ---- Transforms ---------------------------------------------------------------------------------
+
+{
+    var parent = new Transform3D { Position = new Vector3(10, 0, 0), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2) };
+    var placed = Transform3D.Compose(parent, Transform3D.At(0, 0, -2));
+    // A quarter turn about +y takes -z to -x.
+    Check(MathF.Abs(placed.Position.X - 8) < Near && MathF.Abs(placed.Position.Z) < Near && MathF.Abs(placed.Forward.X + 1) < Near,
+          "a child is turned and moved through its parent");
+    var back = Transform3D.Within(parent, Transform3D.At(0, 0, 0), placed.Position, placed.Rotation);
+    Check(Vector3.Distance(back.Position, new Vector3(0, 0, -2)) < Near && MathF.Abs(Quaternion.Dot(back.Rotation, Quaternion.Identity)) > 1 - Near,
+          "and put back into its parent's space");
+    var turned = new Transform3D { RotationDegrees = new Vector3(20, -60, 10) };
+    var degrees = turned.RotationDegrees;
+    Check(MathF.Abs(degrees.X - 20) < 1e-3f && MathF.Abs(degrees.Y + 60) < 1e-3f && MathF.Abs(degrees.Z - 10) < 1e-3f, $"degrees go in and come back out: {degrees}");
+    var looking = Transform3D.At(0, 0, 0);
+    looking.LookAt(new Vector3(5, 0, 0), Vector3.UnitY);
+    looking.TranslateLocal(new Vector3(0, 0, -2));
+    Check(MathF.Abs(looking.Forward.X - 1) < Near && MathF.Abs(looking.Position.X - 2) < Near && MathF.Abs(looking.Up.Y - 1) < Near,
+          "a transform looks at a point with -z, and steps forward towards it");
+}
+
+// ---- Bodies, contacts and rays ------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Check(physics.Gravity == new Vector3(0, -PhysicsWorld3D.DefaultGravity, 0), "things fall at 9.8 down");
+    var floor = Floor(world);
+    var crate = world.Spawn(Transform3D.At(0, 3, 0), new RigidBody3D(), Collider3D.Box(new Vector3(0.5f)));
+    var began = new List<ContactBegan3D>();
+    crate.Connect((Entity _, in ContactBegan3D touched) => began.Add(touched));
+    Steps(world, 180);
+    var resting = crate.Get<Transform3D>().Value.Position.Y;
+    Check(MathF.Abs(resting - 0.5f) < 0.02f, $"a crate rests on the floor, half its height up: {resting}");
+    Check(began.Count == 1 && began[0].Other == floor.Id && began[0].Shape == crate.Id && !began[0].Sensor, "and was told once that it touched the floor");
+    Check(physics.BodyCount == 2 && physics.AwakeCount == 0, $"two bodies, the crate asleep: {physics.AwakeCount} awake");
+
+    Check(physics.CastRay(new Vector3(0, 5, 0), new Vector3(0, -5, 0)) is { } hit && hit.Collider == crate.Id && MathF.Abs(hit.Point.Y - 1) < 0.03f
+          && hit.Normal.Y > 0.99f, "a ray down stops at the crate's top");
+    Check(physics.FirstCollider(new Vector3(5, 5, 0), new Vector3(5, -5, 0), 1) == floor, "and beside it at the floor");
+    Check(physics.ColliderAt(new Vector3(0, 0.5f, 0)) == crate && physics.ColliderAt(new Vector3(0, 9, 0)).IsNone, "what is at a point");
+    Check(physics.CastShape(Collider3D.Sphere(0.25f), new Vector3(0, 4, 0), Quaternion.Identity, new Vector3(0, -4, 0)) is { } swept
+          && swept.Collider == crate.Id && MathF.Abs(swept.Fraction - (3 - 0.25f) / 4) < 0.02f, "a ball swept down meets the crate");
+
+    // A ray cast on the crate looks through it, at the floor below.
+    var probe = world.Spawn(Transform3D.At(0, 0, 0), new RayCast3D { Target = new Vector3(0, -2, 0) });
+    probe.SetParent(crate);
+    world.Step();
+    ref readonly var ray = ref probe.Get<RayCast3D>().Value;
+    Check(ray.Colliding && ray.Collider == floor.Id && MathF.Abs(ray.Point.Y) < 0.03f, "a ray cast looks through the body it is on");
+
+    // A push wakes it, and a velocity written moves it.
+    crate.Get<RigidBody3D>().ApplyImpulse(new Vector3(0, 6, 0));
+    world.Step();
+    Check(crate.Get<RigidBody3D>().Value.LinearVelocity.Y > 4 && physics.AwakeCount == 1, "a kick wakes it and sends it up");
+    Steps(world, 120);
+    crate.Get<RigidBody3D>().Value.LinearVelocity = new Vector3(3, 0, 0);
+    world.Step();
+    Check(crate.Get<Transform3D>().Value.Position.X > 0.03f, "a velocity written into it moves it");
+
+    // Taken away, its body goes, and the floor is told it parted.
+    var ended = 0;
+    floor.Connect((Entity _, in ContactEnded3D parted) => ended += parted.Other == crate.Id ? 1 : 0);
+    crate.Destroy();
+    world.Step();
+    Check(physics.BodyCount == 1 && ended == 1, $"a crate taken away is no body, and its contact ends: {physics.BodyCount} bodies, {ended} ended");
+}
+
+// ---- Areas ---------------------------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Floor(world);
+    var area = world.Spawn(Transform3D.At(0, 3, 0), new Area3D(), Collider3D.Box(new Vector3(2, 0.5f, 2)));
+    var ball = world.Spawn(Transform3D.At(0, 6, 0), new RigidBody3D(), Collider3D.Sphere(0.25f));
+    var heard = new List<string>();
+    area.Connect((Entity _, in Area3DBodyEntered entered) => heard.Add(entered.Body == ball.Id ? "entered" : "?"));
+    area.Connect((Entity _, in Area3DBodyShapeEntered entered) => heard.Add(entered.BodyShape == ball.Id && entered.LocalShape == area.Id ? "shape entered" : "?"));
+    area.Connect((Entity _, in Area3DBodyShapeExited exited) => heard.Add("shape exited"));
+    area.Connect((Entity _, in Area3DBodyExited exited) => heard.Add(exited.Body == ball.Id ? "exited" : "?"));
+    var inside = false;
+    for (var step = 0; step < 150; step++)
+    {
+        world.Step();
+        inside |= area.Overlaps(ball) && area.HasOverlappingBodies();
+    }
+    Check(string.Join(", ", heard) == "entered, shape entered, shape exited, exited", $"a ball falling through an area is told in and out: {string.Join(", ", heard)}");
+    Check(inside && !area.Overlaps(ball) && !area.HasOverlappingBodies(), "and was in it on the way");
+    Check(ball.Get<Transform3D>().Value.Position.Y is > 0.2f and < 0.3f, "an area stops nothing");
+    Span<EntityId> found = stackalloc EntityId[4];
+    Check(area.Get<Area3D>().Overlapping(found) == 0, "nothing is in it at the end");
+}
+
+// ---- Characters ----------------------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Floor(world);
+    var wall = world.Spawn(Transform3D.At(4, 1, 0), Collider3D.Box(new Vector3(0.5f, 1, 4)));
+    var kerb = world.Spawn(Transform3D.At(-6.5f, 0.1f, 0), Collider3D.Box(new Vector3(4, 0.1f, 4)));
+    var walker = world.Spawn(Transform3D.At(0, 1, 0), new CharacterBody3D(), Collider3D.Capsule(0.3f, 1.8f));
+    var character = walker.Get<CharacterBody3D>();
+    // A step first, so the frame's delta is a fixed step's.
+    world.Step();
+    // Fall onto the floor.
+    for (var step = 0; step < 90; step++)
+    {
+        character.Value.Velocity.Y -= 9.8f * FixedStep;
+        character.MoveAndSlide();
+        world.Step();
+    }
+    Check(character.Value.OnFloor && MathF.Abs(walker.Get<Transform3D>().Value.Position.Y - 0.9f) < 0.02f,
+          $"a character falls onto the floor and stands on it: {walker.Get<Transform3D>().Value.Position.Y}");
+    // Walk into the wall.
+    for (var step = 0; step < 150; step++)
+    {
+        character.Value.Velocity = new Vector3(3, character.Value.Velocity.Y - 9.8f * FixedStep, 0);
+        character.MoveAndSlide();
+        world.Step();
+    }
+    var stopped = walker.Get<Transform3D>().Value.Position.X;
+    Check(MathF.Abs(stopped - (3.5f - 0.3f)) < 0.02f && character.Value.OnWall && character.Value.WallNormal.X < -0.99f && character.Value.OnFloor,
+          $"walking into a wall stops it a radius short, on the floor and at the wall: {stopped}");
+    Check(character.SlideCollisions.Length > 0 && walker.SlideCollision(0).Collider is var met && (met == wall.Id || met.Index != 0),
+          "what its slide met is told");
+    // Walk the other way, up the kerb.
+    for (var step = 0; step < 150; step++)
+    {
+        character.Value.Velocity = new Vector3(-3, character.Value.Velocity.Y - 9.8f * FixedStep, 0);
+        character.MoveAndSlide();
+        world.Step();
+    }
+    var up = walker.Get<Transform3D>().Value.Position;
+    Check(up.X < -3 && up.X > -10 && MathF.Abs(up.Y - 1.1f) < 0.03f && character.Value.OnFloor, $"a character walks up onto a kerb lower than its step: {up}");
+    Check(physics.MoveAndCollide(walker.Id, new Vector3(0, -1, 0)) is { } below && below.Collider == kerb.Id && below.Travel < 0.01f,
+          "moved down, it is stopped by the kerb at once");
+}
+
+// ---- Joints and meshes ---------------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    // A pendulum: a ball hung from the world at (0, 5, 0), two metres out.
+    var bob = world.Spawn(Transform3D.At(2, 5, 0), new RigidBody3D(), Collider3D.Sphere(0.2f),
+                          new Joint3D { Position = new Vector3(-2, 0, 0), ConnectedPosition = new Vector3(0, 5, 0) });
+    var lowest = float.MaxValue;
+    for (var step = 0; step < 120; step++)
+    {
+        world.Step();
+        var at = bob.Get<Transform3D>().Value.Position;
+        Check(MathF.Abs(Vector3.Distance(at, new Vector3(0, 5, 0)) - 2) < 0.05f, $"a pendulum keeps to its length: {at}");
+        lowest = MathF.Min(lowest, at.Y);
+    }
+    Check(lowest < 3.2f && physics.Physics.JointCount == 1, $"and swings down: {lowest}");
+    bob.Remove<Joint3D>();
+    world.Step();
+    Check(physics.Physics.JointCount == 0, "a joint taken away is no joint");
+
+    // A hull from a mesh's corners falls onto a floor made of the mesh's triangles.
+    var meshes = world.ModuleOrAdd<CollisionMeshes3D>();
+    var cube = new AssetId(Fluxion.Id.Uuid.FromUInt128(1));
+    var ground = new AssetId(Fluxion.Id.Uuid.FromUInt128(2));
+    Vector3[] corners = [new(-1, -1, -1), new(1, -1, -1), new(1, 1, -1), new(-1, 1, -1), new(-1, -1, 1), new(1, -1, 1), new(1, 1, 1), new(-1, 1, 1)];
+    meshes.Set(cube, corners, []);
+    meshes.Set(ground, [new(-10, 0, -10), new(10, 0, -10), new(10, 0, 10), new(-10, 0, 10)], [0, 2, 1, 0, 3, 2]);
+    world.Spawn(Transform3D.At(10, 0, 0), Collider3D.Triangles(ground));
+    var rock = world.Spawn(new Transform3D { Position = new Vector3(10, 3, 0), Scale = new Vector3(0.5f) }, new RigidBody3D(), Collider3D.Convex(cube));
+    Steps(world, 150);
+    Check(MathF.Abs(rock.Get<Transform3D>().Value.Position.Y - 0.5f) < 0.03f, $"a hull of half-size corners rests half a metre up on a mesh: {rock.Get<Transform3D>().Value.Position.Y}");
+    var unmade = world.Spawn(Transform3D.At(0, 3, 0), new RigidBody3D(), Collider3D.Triangles(ground));
+    world.Step();
+    Check(physics.ShapeOf(unmade.Id).IsNone, "a mesh on a body that moves makes no shape");
+}
+
+// ---- Scenes and the scripting API ----------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var post = world.Spawn(Transform3D.At(0, 5, 0), new RigidBody3D { Type = BodyKind3D.Static }, Collider3D.Box(new Vector3(0.1f)));
+    post.Name = "post";
+    var lamp = world.Spawn(Transform3D.At(0, 4, 0), new RigidBody3D(), Collider3D.Sphere(0.3f),
+                           new Joint3D { Connected = post.Id, Position = new Vector3(0, 1, 0), Kind = JointKind3D.Hinge, LimitTwist = true });
+    lamp.Name = "lamp";
+    var text = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources }));
+    Check(text.Contains(post.Uuid.ToString()) && text.Contains("\"connected\"") && text.Contains("\"hinge\""), "a joint's other body is saved by its UUID");
+    var copy = Fresh(application);
+    Scene.Load(copy, Encoding.UTF8.GetBytes(text), new SceneLoadOptions { Resources = application.Resources });
+    var loaded = copy.Find("lamp");
+    var held = loaded.Get<Joint3D>().Value;
+    Check(held.Connected == copy.Find("post").Id && held.Kind == JointKind3D.Hinge && held.LimitTwist && held.Position == new Vector3(0, 1, 0),
+          "and read back to the loaded body");
+    copy.Step();
+    Check(copy.Module<PhysicsWorld3D>().Physics.JointCount == 1, "where the joint is made between the two");
+
+    var api = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.Physics3DPlugin");
+    string[] functions = ["PhysicsWorld3D.CastRay", "PhysicsWorld3D.CastShape", "PhysicsWorld3D.ColliderAt", "Physics3D.ApplyImpulse", "Physics3D.MoveAndSlide",
+                          "Physics3D.Overlaps", "Physics3D.ForceRaycastUpdate"];
+    Check(functions.All(name => api.Functions.Any(function => function.Name == name)), "the physics' operations are in the scripting API");
+    string[] components = ["RigidBody3D", "Collider3D", "Joint3D", "CharacterBody3D", "Area3D", "RayCast3D"];
+    Check(components.All(name => api.Components.Any(component => component.Name == name)), "and its components");
+    string[] events = ["ContactBegan3D", "ContactEnded3D", "Area3DBodyEntered", "Area3DAreaShapeExited"];
+    Check(events.All(name => api.Events.Any(heard => heard.Name == name)), "and its messages, as events a graph hears");
+    var castRay = api.Functions.Single(function => function.Name == "PhysicsWorld3D.CastRay");
+    Check(castRay.Result == "RayHit3D" && api.Types.Single(type => type.Name == "RayHit3D").Fields.Take(2).All(field => field.Type == "handle"),
+          "a ray's hit is a record whose entities are handles");
+    var probe = copy.AddSystem(new RayProbe(castRay, new Vector3(0, 9, 0), new Vector3(0, 0, 0)));
+    copy.Step();
+    Check(probe.Hit.Collider == copy.Find("post").Id, $"and a script's ray meets the post: {probe.Hit}");
+}
+
+// ---- No memory taken by a step --------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    Floor(world);
+    for (var index = 0; index < 64; index++)
+        world.Spawn(Transform3D.At(index % 8 - 4, 1 + index / 8, index % 3), new RigidBody3D(), Collider3D.Box(new Vector3(0.3f)));
+    var area = world.Spawn(Transform3D.At(0, 2, 0), new Area3D(), Collider3D.Box(new Vector3(3, 1, 3)));
+    world.Spawn(Transform3D.At(0, 9, 0), new RayCast3D { Target = new Vector3(0, -20, 0) });
+    area.Connect((Entity _, in Area3DBodyEntered _) => { });
+    Steps(world, 240);
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    Steps(world, 60);
+    var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+    Check(allocated == 0, $"a second of steps of 64 bodies, an area and a ray takes no memory: {allocated} bytes");
+}
+
+Console.WriteLine($"Fluxion.Physics3DPlugin: {checks} checks passed");
+return 0;
+
+internal sealed class Empty : GameState;
+
+internal sealed unsafe class RayProbe(ApiFunction castRay, Vector3 from, Vector3 to) : GameSystem
+{
+    public RayHit3D Hit;
+
+    protected override void Update()
+    {
+        Vector3 start = from, end = to;
+        var mask = uint.MaxValue;
+        var sensors = false;
+        RayHit3D hit;
+        void** args = stackalloc void*[] { &start, &end, &mask, &sensors };
+        castRay.Invoke(new ApiArgs(args), new ApiResult(&hit));
+        Hit = hit;
+    }
+}

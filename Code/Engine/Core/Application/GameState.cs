@@ -99,6 +99,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         _world.AddSystem(new ProcessInputSystem(this));
         _world.AddSystem(new FixedTimers());
         _world.AddSystem(new FrameTimers());
+        _world.AddSystem(new Spatial.SnapshotTransforms3D());
         application.Plugins.AddSystemsTo(_world);
         OnActivated();
     }
