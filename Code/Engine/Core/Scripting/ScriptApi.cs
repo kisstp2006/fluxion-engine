@@ -28,7 +28,12 @@ namespace Fluxion.Core.Scripting;
 /// </code>
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field)]
-public sealed class ScriptApiAttribute : Attribute;
+public sealed class ScriptApiAttribute : Attribute
+{
+    /// <summary>On a type, what its static functions are named by in place of its own name: a class of extension
+    /// methods, <c>TileExtensions</c>, gives <c>Tiles.SetTile</c>.</summary>
+    public string? Name { get; init; }
+}
 
 /// <summary>A method the engine calls in a script, if the script has it: a hook of the scripting API, under the
 /// method's name or <see cref="Name"/>, taking its parameters and giving its result.</summary>

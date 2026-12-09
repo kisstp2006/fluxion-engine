@@ -394,6 +394,18 @@ unsafe void GraphsRun()
           "a graph finds an input action by the text it gives: " + string.Join("; ", scripting.Host.Diagnostics(finder.Module).Select(said => said.Message)));
     finding.Remove();
 
+    var asker = scripting.Graphs.Load("res://asker.fxgraph", GraphGame.Asker());
+    var asking = world.Spawn().AddGraph(asker);
+    int Asked(string name) => *(int*)asking.Instance!.Variable(name)!.Value.Address;
+    world.Step();
+    Randomness.Seed(7);
+    int first = Randomness.Int(0, 1000), second = Randomness.Int(0, 1000);
+    Check(asker.HasCode && Asked("first") == first && Asked("second") == second && first != second
+          && *(bool*)asking.Instance!.Variable("pad")!.Value.Address == false && Asked("fingers") == 0,
+          $"a graph draws random numbers from a seed as C# does, and asks the pads and the fingers: {Asked("first")}, {Asked("second")}; "
+          + string.Join("; ", scripting.Host.Diagnostics(asker.Module).Select(said => said.Message)));
+    asking.Remove();
+
     var taker = scripting.Graphs.Load("res://taker.fxgraph", GraphGame.Taker());
     var taking = world.Spawn().AddGraph(taker);
     int Taken(string name) => *(int*)taking.Instance!.Variable(name)!.Value.Address;

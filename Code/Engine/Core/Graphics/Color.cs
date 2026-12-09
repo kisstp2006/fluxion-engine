@@ -77,6 +77,9 @@ public record struct Color
 
     public static implicit operator Color4(Color color) => new(color.R, color.G, color.B, color.A);
 
+    /// <summary>As debug drawing's pens take a colour: a byte a channel.</summary>
+    public static implicit operator DebugDraw.Color(Color color) => DebugDraw.Color.Rgba(color.R, color.G, color.B, color.A);
+
     private static float Encode(float linear)
     {
         var x = Math.Clamp(linear, 0, 1);

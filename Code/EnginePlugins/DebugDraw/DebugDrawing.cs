@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.DebugDraw;
+using Color = Fluxion.Core.Graphics.Color;
 
 namespace Fluxion.Plugins.DebugDraw;
 
@@ -31,7 +33,7 @@ public delegate void StatsWriter(ref TextBuilder line);
 /// many seconds as their style says; a pen for the fixed systems, whose shapes last until the next step; text in the
 /// screen's corners; and messages that stay for a while. Drawn over the world, in the order drawn, when
 /// <see cref="Visible"/>.</summary>
-public sealed class DebugDrawing : WorldModule
+public sealed class DebugDrawing : WorldModule, IScriptCurrent<DebugDrawing>
 {
     /// <summary>The most messages shown at once: a new one past that pushes out the oldest.</summary>
     public const int MostMessages = 16;
@@ -42,7 +44,7 @@ public sealed class DebugDrawing : WorldModule
         public char[] Text;
         public int Length;
         public float Left;
-        public Color Color;
+        public Fluxion.DebugDraw.Color Color;
     }
 
     private readonly Message[] _messages = new Message[MostMessages];
@@ -74,8 +76,33 @@ public sealed class DebugDrawing : WorldModule
 
     protected override void Initialize() { }
 
+    static DebugDrawing IScriptCurrent<DebugDrawing>.Current => ApiCall.Current<GameWorld>().ModuleOrAdd<DebugDrawing>();
+
+    // The engine's colours here, as a game holds them; the pens take debug drawing's own, a byte a channel.
+
+    /// <summary>A line in the world, for this frame.</summary>
+    [ScriptApi]
+    public void Line(Vector2 from, Vector2 to, Color color) => World2D.Line2D(from, to, color);
+
+    /// <summary>An arrow in the world, its head at <paramref name="to"/>, for this frame.</summary>
+    [ScriptApi]
+    public void Arrow(Vector2 from, Vector2 to, Color color) => World2D.Arrow2D(from, to, color);
+
+    /// <summary>A circle's outline in the world, for this frame.</summary>
+    [ScriptApi]
+    public void Circle(Vector2 center, float radius, Color color) => World2D.Circle2D(center, radius, color);
+
+    /// <summary>A rectangle's outline in the world from its top left <paramref name="corner"/>, for this frame.</summary>
+    [ScriptApi]
+    public void Rect(Vector2 corner, Vector2 size, Color color) => World2D.Rect2D(corner, size, color);
+
+    /// <summary>A dot in the world, <paramref name="size"/> pixels across on the screen, for this frame.</summary>
+    [ScriptApi]
+    public void Point(Vector2 at, float size, Color color) => World2D.Point2D(at, size, color);
+
     /// <summary>Writes <paramref name="text"/> on the screen at <paramref name="at"/> pixels from the top left,
     /// <paramref name="scale"/> times the font's size, for this frame.</summary>
+    [ScriptApi]
     public void Text(Vector2 at, ReadOnlySpan<char> text, Color color, float scale = 1) =>
         Screen.With(textScale: scale).Text2D(at, text, color);
 
@@ -83,6 +110,7 @@ public sealed class DebugDrawing : WorldModule
     public void Print(Vector2 at, Color color, ref TextBuilder text) => Screen.Text2D(at, text.Text, color);
 
     /// <summary>Writes a line in a corner of the screen for this frame, stacked with the others there.</summary>
+    [ScriptApi]
     public void Corner(ScreenCorner corner, ReadOnlySpan<char> text, Color color, int group = 0) => Overlay.Write(corner, group, text, color);
 
     /// <summary>Shows <paramref name="text"/> under the other messages at the top left for

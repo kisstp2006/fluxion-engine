@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.Contracts;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -12,7 +15,7 @@ public enum StickSide : byte { Left, Right }
 /// var walk = Input.Pads.Any.LeftStick;
 /// if (Input.Pads[0].JustPressed(GamepadButton.A)) Jump();
 /// </code></summary>
-public sealed class Pads
+public sealed class Pads : IScriptCurrent<Pads>
 {
     public const int MaxCount = Context.MaxGamepads;
     public const float DefaultStickDeadzone = 0.2f;
@@ -45,6 +48,41 @@ public sealed class Pads
 
     /// <summary>Every connected controller at once: a button any of them holds, the stick leaning furthest.</summary>
     public PadView Any => new(this, InputBinding.AnyPad);
+
+    static Pads IScriptCurrent<Pads>.Current => ApiCall.Current<GameWorld>().Input.Pads;
+
+    // A controller by its slot, -1 for every connected one at once: what a script of another language asks, which
+    // holds no PadView.
+
+    /// <summary>Whether the controller in <paramref name="slot"/> is connected; any, for -1.</summary>
+    [ScriptApi, Pure]
+    public bool IsConnected(int slot) => View(slot).Connected;
+
+    /// <summary>Whether the controller in <paramref name="slot"/> holds <paramref name="button"/>; any, for -1.</summary>
+    [ScriptApi, Pure]
+    public bool IsDown(int slot, GamepadButton button) => View(slot).IsDown(button);
+
+    /// <summary>Whether <paramref name="button"/> went down on the controller in <paramref name="slot"/> by the input's
+    /// clock; on any, for -1.</summary>
+    [ScriptApi, Pure]
+    public bool JustPressed(int slot, GamepadButton button) => View(slot).JustPressed(button);
+
+    /// <summary>Whether <paramref name="button"/> came up on the controller in <paramref name="slot"/> by the input's
+    /// clock; on any, for -1.</summary>
+    [ScriptApi, Pure]
+    public bool JustReleased(int slot, GamepadButton button) => View(slot).JustReleased(button);
+
+    /// <summary>A stick of the controller in <paramref name="slot"/>, its dead zone taken out, up negative; the one
+    /// leaning furthest, for -1.</summary>
+    [ScriptApi, Pure]
+    public Vector2 Stick(int slot, StickSide side) => View(slot).Stick(side);
+
+    /// <summary>One axis of the controller in <paramref name="slot"/>, its dead zone taken out; a trigger's from nought
+    /// to one.</summary>
+    [ScriptApi, Pure]
+    public float Axis(int slot, GamepadAxis axis) => View(slot).Axis(axis);
+
+    private PadView View(int slot) => slot < 0 ? Any : this[slot];
 
     internal InputClock Clock => _input.Clock;
 
