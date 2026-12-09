@@ -7,10 +7,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fluxion.Plugins.Scripting</RootNamespace>
-    <Description>The game's scripts on the scripting core's host: the C# runtime registered with it, the project's Game and Plugins projects as its modules while developing, built with MSBuild and loaded in collectible contexts, and hot reload that keeps every script's fields, the old code running on when a build fails, its errors with file, line and column; and graphs on entities, run by the graph VM.</Description>
+    <Description>The game's scripts on the scripting core's host: the C# runtime registered with it, the project's Game and Plugins projects as its modules while developing, built with MSBuild and a saved change compiled in the process with Roslyn, loaded in collectible contexts, and hot reload that keeps every script's fields, the old code running on when a build fails, its errors with file, line and column; and graphs on entities, run by the graph VM.</Description>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-graph/Code/Core/Graph/Managed/Fluxion.Graph.csproj" />

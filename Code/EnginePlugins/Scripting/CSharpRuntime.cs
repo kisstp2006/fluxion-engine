@@ -126,11 +126,20 @@ public sealed class CSharpRuntime : IScriptRuntime
             result ??= ProjectBuild.Run(path);
             foreach (var said in result.Diagnostics)
                 host.Report(module, said.Severity, said.Message, said.File, said.Line, said.Column, said.Code);
-            if (result.AssemblyPath is not { } assemblyPath) return null;
-            image = File.ReadAllBytes(assemblyPath);
-            var symbolsPath = Path.ChangeExtension(assemblyPath, ".pdb");
-            if (File.Exists(symbolsPath)) symbols = File.ReadAllBytes(symbolsPath);
-            outputFolder = Path.GetDirectoryName(assemblyPath);
+            if (result.Image is { } compiled)
+            {
+                // Compiled in memory, against the references of the project's last MSBuild build.
+                image = compiled;
+                symbols = result.Symbols;
+            }
+            else if (result.AssemblyPath is { } assemblyPath)
+            {
+                image = File.ReadAllBytes(assemblyPath);
+                var symbolsPath = Path.ChangeExtension(assemblyPath, ".pdb");
+                if (File.Exists(symbolsPath)) symbols = File.ReadAllBytes(symbolsPath);
+                outputFolder = Path.GetDirectoryName(assemblyPath);
+            }
+            else return null;
         }
         if (_live.TryGetValue(path, out var previous) && UserOf(previous) is { } user)
         {

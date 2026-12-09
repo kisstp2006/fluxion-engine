@@ -7,6 +7,7 @@ using System.Runtime.Loader;
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Project;
+using Fluxion.Graph.Compiler;
 using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
@@ -17,6 +18,9 @@ namespace Fluxion.Plugins.Scripting;
 /// change to the project's C# files is built on another thread and loaded between two frames. The scripts, systems and
 /// game state go on with the newer code, their fields kept; a build that fails is said with file, line and column,
 /// and the older code runs on.
+/// <para>A changed source is compiled in this process by the project's <see cref="ProjectCompiler"/>, made from what
+/// its last MSBuild build was given; a changed project file, or a source added or taken away, is built with MSBuild,
+/// which then makes the compiler again.</para>
 /// <code>
 /// using var run = DevelopmentRun.Start("Meadow");
 /// return run.Loaded ? run.RunGame(args) : 1;
@@ -32,9 +36,11 @@ public sealed class DevelopmentRun : IDisposable
     private readonly Lock _guard = new();
     private readonly AutoResetEvent _changed = new(false);
     private readonly List<ulong> _ready = [];
+    private readonly HashSet<string> _graphsChanged = new(StringComparer.OrdinalIgnoreCase), _graphsReady = new(StringComparer.OrdinalIgnoreCase);
     private FileSystemWatcher? _watcher;
     private Thread? _builder;
-    private bool _gameChanged, _pluginsChanged, _projectFileChanged, _disposed;
+    private readonly Dictionary<string, ProjectCompiler> _compilers = new(StringComparer.OrdinalIgnoreCase);
+    private bool _gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved, _disposed;
     private long _changedAt;
 
     private DevelopmentRun(string folder)
@@ -127,26 +133,43 @@ public sealed class DevelopmentRun : IDisposable
     {
         if (_watcher is not null) return;
         _watcher = new FileSystemWatcher(ProjectFolder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName };
-        _watcher.Changed += (_, change) => Changed(change.FullPath);
-        _watcher.Created += (_, change) => Changed(change.FullPath);
-        _watcher.Deleted += (_, change) => Changed(change.FullPath);
-        _watcher.Renamed += (_, change) => Changed(change.FullPath);
+        _watcher.Changed += (_, change) => FileChanged(change.FullPath, change.ChangeType);
+        _watcher.Created += (_, change) => FileChanged(change.FullPath, change.ChangeType);
+        _watcher.Deleted += (_, change) => FileChanged(change.FullPath, change.ChangeType);
+        _watcher.Renamed += (_, change) =>
+        {
+            FileChanged(change.OldFullPath, WatcherChangeTypes.Deleted);
+            FileChanged(change.FullPath, WatcherChangeTypes.Created);
+        };
         _watcher.EnableRaisingEvents = true;
         _builder = new Thread(BuildChanges) { IsBackground = true, Name = "fluxion run: builds" };
         _builder.Start();
     }
 
-    private void Changed(string path)
+    /// <summary>A file of the project's that was written, made, taken away or renamed: what the next build takes.
+    /// The watcher says it; a tool that writes the files itself may too.</summary>
+    public void FileChanged(string path, WatcherChangeTypes change)
     {
         var extension = Path.GetExtension(path);
-        if (!extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) return;
         var relative = Path.GetRelativePath(ProjectFolder, path).Replace('\\', '/');
         if (relative.Contains("/bin/", StringComparison.Ordinal) || relative.Contains("/obj/", StringComparison.Ordinal)) return;
+        if (extension.Equals(GraphFile.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_guard)
+            {
+                if (change != WatcherChangeTypes.Deleted) _graphsChanged.Add(Path.GetFullPath(path));
+                _changedAt = Stopwatch.GetTimestamp();
+            }
+            _changed.Set();
+            return;
+        }
+        if (!extension.Equals(".cs", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) return;
         lock (_guard)
         {
             if (relative.StartsWith(ProjectTemplate.PluginsFolder + "/", StringComparison.OrdinalIgnoreCase)) _pluginsChanged = true;
             else _gameChanged = true;
             _projectFileChanged |= extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase);
+            _sourcesMoved |= change != WatcherChangeTypes.Changed;
             _changedAt = Stopwatch.GetTimestamp();
         }
         _changed.Set();
@@ -154,40 +177,75 @@ public sealed class DevelopmentRun : IDisposable
 
     private void BuildChanges()
     {
+        PrepareCompilers();
         while (!_disposed)
         {
             _changed.WaitOne();
             while (!_disposed && Stopwatch.GetElapsedTime(Volatile.Read(ref _changedAt)) < Quiet) Thread.Sleep(Quiet / 4);
-            bool game, plugins, restore;
-            lock (_guard)
-            {
-                (game, plugins, restore) = (_gameChanged, _pluginsChanged, _projectFileChanged);
-                _gameChanged = _pluginsChanged = _projectFileChanged = false;
-            }
             if (_disposed) return;
-            if (plugins && PluginsModule != 0) Build(_plugins, PluginsModule, restore);
-            if (game) Build(_game, GameModule, restore);
+            BuildPending();
         }
     }
 
-    private void Build(string project, ulong module, bool restore)
+    /// <summary>Makes each project's compiler from its last build, and compiles once with it, so that the first save
+    /// is as quick as the next: the compiler's own code is made ready then.</summary>
+    public void PrepareCompilers()
     {
-        Log.Info($"building {Path.GetFileName(project)}");
-        Scripting.CSharp.Built(ProjectBuild.Run(project, restore));
+        foreach (var project in (string[])[_plugins, _game])
+            if (!_compilers.ContainsKey(project) && File.Exists(project)) Prepare(project);
+    }
+
+    /// <summary>Builds, on this thread, what changed since the last build; <see cref="LoadBuilt"/> then loads it.</summary>
+    public void BuildPending()
+    {
+        bool game, plugins, restore, moved;
+        lock (_guard)
+        {
+            (game, plugins, restore, moved) = (_gameChanged, _pluginsChanged, _projectFileChanged, _sourcesMoved);
+            _gameChanged = _pluginsChanged = _projectFileChanged = _sourcesMoved = false;
+            _graphsReady.UnionWith(_graphsChanged);
+            _graphsChanged.Clear();
+        }
+        if (plugins && PluginsModule != 0) Build(_plugins, PluginsModule, restore, moved);
+        if (game) Build(_game, GameModule, restore, moved);
+    }
+
+    private void Build(string project, ulong module, bool restore, bool moved)
+    {
+        var began = Stopwatch.GetTimestamp();
+        var compiler = restore || moved ? null : _compilers.GetValueOrDefault(project);
+        var result = compiler?.Compile() ?? ProjectBuild.Run(project, restore);
+        Log.Info($"{Path.GetFileName(project)} {(result.Succeeded ? "built" : "did not build")} in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:F0} ms"
+                 + (compiler is null ? " by MSBuild" : ""));
+        Scripting.CSharp.Built(result);
         lock (_guard) _ready.Add(module);
+        if (compiler is null && result.Succeeded) Prepare(project);
+    }
+
+    /// <summary>The project's compiler, made again from what its last MSBuild build was given.</summary>
+    private void Prepare(string project)
+    {
+        if (_compilers.Remove(project, out var older)) older.Dispose();
+        if (ProjectCompiler.For(project) is not { } compiler) return;
+        compiler.Compile();
+        _compilers[project] = compiler;
     }
 
     /// <summary>Between two frames: each project built since is loaded, taking its older code's place.</summary>
     public void LoadBuilt()
     {
         ulong[] ready;
+        string[] graphs;
         lock (_guard)
         {
-            if (_ready.Count == 0) return;
-            ready = [.. _ready];
+            if (_ready.Count == 0 && _graphsReady.Count == 0) return;
+            (ready, graphs) = ([.. _ready], [.. _graphsReady]);
             _ready.Clear();
+            _graphsReady.Clear();
         }
         foreach (var module in ready) Scripting.Host.Reload(module, []);
+        foreach (var graph in graphs)
+            if (Scripting.Graphs.ReloadFile(graph)) Log.Info($"{Path.GetFileName(graph)} reloaded");
     }
 
     private void Said(ulong module, bool loaded)
@@ -209,6 +267,7 @@ public sealed class DevelopmentRun : IDisposable
         _disposed = true;
         _changed.Set();
         _watcher?.Dispose();
+        foreach (var compiler in _compilers.Values) compiler.Dispose();
         Scripting.Dispose();
         _changed.Dispose();
     }

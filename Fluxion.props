@@ -33,4 +33,12 @@
     <Using Include="Fluxion.Core.World" />
     <Using Include="Fluxion.Ecs" />
   </ItemGroup>
+
+  <!-- What the compiler was given, for a development run to compile a saved change in its own process with the same
+       inputs: the sources, references, generators and their options, one "kind=value" a line. -->
+  <Target Name="FluxionWriteCompileInputs" AfterTargets="CoreCompile" Condition="'$(BuildingInsideVisualStudio)' != 'true'">
+    <WriteLinesToFile File="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'fluxion-compile.txt'))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="assembly=$(AssemblyName);output=$(TargetPath);kind=$(OutputType);language=$(LangVersion);nullable=$(Nullable);unsafe=$(AllowUnsafeBlocks);optimize=$(Optimize);checked=$(CheckForOverflowUnderflow);defines=$(DefineConstants.Replace(';', ','));nowarn=$(NoWarn.Replace(';', ','));@(Compile->'source=%(FullPath)');@(ReferencePathWithRefAssemblies->'reference=%(FullPath)');@(Analyzer->'generator=%(FullPath)');@(EditorConfigFiles->'options=%(FullPath)');@(AdditionalFiles->'additional=%(FullPath)')" />
+  </Target>
 </Project>

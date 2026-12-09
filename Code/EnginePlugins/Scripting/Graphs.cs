@@ -117,6 +117,18 @@ public sealed class Graphs : IDisposable
     /// <summary>The graph loaded from <paramref name="path"/>, or null.</summary>
     public Graph? Find(string path) => _byPath.GetValueOrDefault(path);
 
+    /// <summary>The graph loaded from its asset whose file on disk is <paramref name="file"/>, read again and reloaded:
+    /// what a development run does when the file is saved. Whether one was reloaded.</summary>
+    public bool ReloadFile(string file)
+    {
+        if (_files is null) return false;
+        file = System.IO.Path.GetFullPath(file);
+        foreach (var graph in _byAsset.Values)
+            if (_files.Assets.FileSystemPathOf(graph.Asset) is { } path && string.Equals(System.IO.Path.GetFullPath(path), file, StringComparison.OrdinalIgnoreCase))
+                return Reload(graph, File.ReadAllText(file));
+        return false;
+    }
+
     private byte[]? Compile(string path, string text, out GraphFile? model, out IReadOnlyList<Problem> problems)
     {
         try
