@@ -369,6 +369,33 @@ unsafe void GraphsRun()
         Check(readScript.Graph == blinker && Int(readScript, "ticks") == 44, $"and gives it back before it starts: {Int(readScript, "ticks")}");
     }
 
+    // A handle naming an entity is kept by the entity's UUID and found again among the entities read; another object's
+    // handle means nothing in another run, and is not kept.
+    var pointer = scripting.Graphs.Load("res://pointer.fxgraph", GraphGame.Pointer(scripting.Graphs.Api.Handle), new AssetId(Uuid.FromUInt128(0x52)));
+    var holder = world.Spawn();
+    var aimed = world.Spawn();
+    aimed.SetParent(holder);
+    var pointing = holder.AddGraph(pointer);
+    world.Step();
+    ulong* Handle(GraphScript graph, string name) => (ulong*)graph.Instance!.Variable(name)!.Value.Address;
+    *Handle(pointing, "target") = aimed.Id.Value;
+    *Handle(pointing, "action") = world.Input.Actions.Find("ui_cancel")!.Handle;
+    var pointed = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Root = holder.Id }));
+    Check(pointer.HasCode && pointed.Contains($"\"target\": \"{aimed.Uuid}\"") && !pointed.Contains("\"action\""),
+          "a scene keeps a graph's entity handle by the entity's UUID, and no other object's: " + pointed);
+    using (var again = new GameWorld(new FrameTime(FrameSeconds)))
+    {
+        scripting.Graphs.Attach(again);
+        var holderAgain = Scene.Load(again, Encoding.UTF8.GetBytes(pointed)).Single();
+        again.Step();
+        var readPointer = (GraphScript)holderAgain.Scripts[0];
+        Check(*Handle(readPointer, "target") == holderAgain.Children[0].Id.Value && *Handle(readPointer, "action") == 0,
+              $"and gives it back as the entity read from it: {*Handle(readPointer, "target")}");
+        var resaved = Encoding.UTF8.GetString(Scene.Save(again, new SceneSaveOptions { Root = holderAgain.Id }));
+        Check(resaved.Contains($"\"target\": \"{holderAgain.Children[0].Uuid}\""), "and keeps it again");
+    }
+    holder.Destroy();
+
     var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(scripting.Graphs.Api.Handle));
     Check(presser.HasCode, "a graph calls the input and the time in use, and an object it holds by handle: "
           + string.Join("; ", scripting.Host.Diagnostics(presser.Module).Select(said => said.Message)));
