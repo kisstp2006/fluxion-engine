@@ -12,9 +12,9 @@ namespace Fluxion.Plugins.Scripting;
 /// The engine's scripting API in the scripting core: every assembly's part (<see cref="ScriptApiParts"/>), its enums
 /// and records defined in the reflection registry, then its functions, classes, components, events and hooks added.
 /// The core calls each through one function of this, which finds the part's call by the slot its context holds and
-/// raises what it throws to whoever called. A part given again, by a module loaded again, takes over its slots when its
-/// stamp is the same; when not, its calls are refused until the game runs again, so the core never calls into code
-/// that was unloaded.
+/// raises what it throws to whoever called. A part given again, by a module loaded again, takes over its slots; a call
+/// whose signature changed is replaced in the core in place, and its older slot refused, so the core never calls into
+/// code that was unloaded nor with the arguments of an older signature.
 /// </summary>
 public sealed unsafe class EngineApi : IDisposable
 {
@@ -35,8 +35,9 @@ public sealed unsafe class EngineApi : IDisposable
     private readonly Dictionary<string, Registered> _registered = [];
     private readonly Action<ScriptApiPart> _added;
 
-    /// <summary>An assembly's part as it went in: its stamp, and the slots of its calls and components, in order.</summary>
-    private sealed record Registered(ulong Stamp, int[] Calls, int[] Components);
+    /// <summary>An assembly's part as it went in, and the slots of its calls and components by name, a method's by
+    /// <c>Class.method</c>.</summary>
+    private sealed record Registered(ScriptApiPart Part, Dictionary<string, int> Calls, Dictionary<string, int> Components);
 
     /// <summary>Registers every part given so far, and each given later, into <paramref name="api"/>.</summary>
     public EngineApi(ScriptApi api)
@@ -47,73 +48,210 @@ public sealed unsafe class EngineApi : IDisposable
         foreach (var part in ScriptApiParts.All) Register(part);
     }
 
+    /// <summary>Raised when a part given again changed the core's API in place: what links to it by name, as a graph
+    /// does, links again to call the newer functions.</summary>
+    public event Action? Changed;
+
     public void Dispose() => ScriptApiParts.Added -= _added;
 
     private void Register(ScriptApiPart part)
     {
         if (_registered.TryGetValue(part.Assembly, out var before))
         {
-            Repoint(before, part);
+            Update(before, part);
             return;
         }
         foreach (var type in part.Types) Attempt(part, type.Name, () => Define(type));
-        var calls = new List<int>();
-        var components = new List<int>();
-        foreach (var function in part.Functions) Attempt(part, function.Name, () => _api.AddFunction(Describe(function, calls)));
-        foreach (var owner in part.Classes)
+        var calls = new Dictionary<string, int>();
+        var components = new Dictionary<string, int>();
+        foreach (var function in part.Functions) AddFunction(part, function, calls);
+        foreach (var owner in part.Classes) AddClass(part, owner, calls);
+        foreach (var component in part.Components) AddComponent(part, component, components);
+        foreach (var heard in part.Events) AddEvent(part, heard);
+        foreach (var hook in part.Hooks) AddHook(part, hook);
+        _registered[part.Assembly] = new(part, calls, components);
+    }
+
+    /// <summary>
+    /// A part given again, by its module loaded again: each call and component the same takes the newer code in its
+    /// slot. One whose signature changed is replaced in the core with a new slot, and the older slot refused, so what
+    /// linked to it before never calls it with the older arguments; what is new is added, and what is gone refused.
+    /// A part whose types are laid out otherwise is refused whole until the game runs again: what was compiled against
+    /// them would read them wrong.
+    /// </summary>
+    private void Update(Registered before, ScriptApiPart part)
+    {
+        var olderTypes = before.Part.Types.ToDictionary(type => type.Name);
+        if (part.Types.Any(type => olderTypes.TryGetValue(type.Name, out var older) && !SameType(older, type)))
         {
-            var methods = owner.Methods.Select(method => Describe(method, calls)).ToArray();
-            Attempt(part, owner.Name, () => _api.AddClass(owner.Name, owner.Type is { } record ? TypeNamed(record) : Opaque(owner.Name), doc: owner.Doc, methods: methods));
+            Log.Warning($"{part.Assembly}'s scripting types changed in a reload: what scripts call of it is refused until the game runs again");
+            foreach (var slot in before.Calls.Values) Point(ref _calls, slot, null);
+            foreach (var slot in before.Components.Values) Point(ref _components, slot, null);
+            return;
         }
+        var changed = false;
+        foreach (var type in part.Types) Attempt(part, type.Name, () => Define(type));
+
+        var olderCalls = CallsOf(before.Part).ToDictionary(call => call.Name, call => call.Function);
+        var olderClasses = before.Part.Classes.Select(owner => owner.Name).ToHashSet();
+        var calls = new Dictionary<string, int>();
+        foreach (var (name, function, owner) in CallsOf(part))
+        {
+            if (before.Calls.TryGetValue(name, out var slot))
+            {
+                var older = olderCalls[name];
+                if (SameSignature(older, function))
+                {
+                    Point(ref _calls, slot, function.Invoke);
+                    calls[name] = slot;
+                    if (!SameDescription(older, function)) changed |= Attempt(part, name, () => _api.ReplaceFunction(Describe(name, function, slot)));
+                    continue;
+                }
+                Point(ref _calls, slot, null);
+                var newer = Take(ref _calls, ref _callCount, function.Invoke);
+                if (Attempt(part, name, () => _api.ReplaceFunction(Describe(name, function, newer)))) calls[name] = newer;
+                changed = true;
+            }
+            else if (owner == null)
+            {
+                changed |= AddFunction(part, function, calls);
+            }
+            else if (olderClasses.Contains(owner))
+            {
+                Log.Warning($"{part.Assembly}'s {name} is new to a class the scripting API has: run the game again to call it");
+            }
+        }
+        foreach (var owner in part.Classes.Where(owner => !olderClasses.Contains(owner.Name))) changed |= AddClass(part, owner, calls);
+        foreach (var (name, slot) in before.Calls)
+            if (!calls.ContainsKey(name)) Point(ref _calls, slot, null);
+
+        var olderComponents = before.Part.Components.ToDictionary(component => component.Name);
+        var components = new Dictionary<string, int>();
         foreach (var component in part.Components)
         {
-            var slot = Take(ref _components, ref _componentCount, component);
-            components.Add(slot);
-            Attempt(part, component.Name, () => _api.AddComponent(component.Name, TypeNamed(component.Type), &Find, &Add, &Remove, (void*)slot, component.Doc));
+            if (!before.Components.TryGetValue(component.Name, out var slot)) changed |= AddComponent(part, component, components);
+            else if (olderComponents[component.Name].Type != component.Type)
+                Log.Warning($"{part.Assembly}'s component {component.Name} is of another record: run the game again to reach it");
+            else
+            {
+                Point(ref _components, slot, component);
+                components[component.Name] = slot;
+            }
         }
+        foreach (var (name, slot) in before.Components)
+            if (!components.ContainsKey(name)) Point(ref _components, slot, null);
+
+        var olderEvents = before.Part.Events.ToDictionary(heard => heard.Name);
         foreach (var heard in part.Events)
-            Attempt(part, heard.Name, () => _api.AddEvent(heard.Name, heard.Payload is { } payload ? TypeNamed(payload) : default, heard.Doc));
-        foreach (var hook in part.Hooks)
-            Attempt(part, hook.Name, () => _api.AddHook(hook.Name, hook.Result is { } result ? TypeNamed(result) : default,
-                                                        [.. hook.Parameters.Select(parameter => TypeNamed(parameter.Type))],
-                                                        [.. hook.Parameters.Select(parameter => parameter.Name)], hook.Doc));
-        _registered[part.Assembly] = new(part.Stamp, [.. calls], [.. components]);
-    }
-
-    /// <summary>Points a part's slots at the calls of the same part loaded again; with another stamp, at none.</summary>
-    private static void Repoint(Registered before, ScriptApiPart part)
-    {
-        var same = before.Stamp == part.Stamp;
-        if (!same) Log.Warning($"{part.Assembly}'s scripting API changed in a reload: what scripts call of it is refused until the game runs again");
-        var calls = part.Functions.Concat(part.Classes.SelectMany(owner => owner.Methods)).ToArray();
-        lock (Guard)
         {
-            for (var index = 0; index < before.Calls.Length; index++) _calls[before.Calls[index]] = same ? calls[index].Invoke : null;
-            for (var index = 0; index < before.Components.Length; index++) _components[before.Components[index]] = same ? part.Components[index] : null;
+            if (!olderEvents.TryGetValue(heard.Name, out var older)) changed |= AddEvent(part, heard);
+            else if (older.Payload != heard.Payload) Log.Warning($"{part.Assembly}'s message {heard.Name} carries another record: run the game again to hear it");
         }
+        var olderHooks = before.Part.Hooks.ToDictionary(hook => hook.Name);
+        foreach (var hook in part.Hooks)
+        {
+            if (!olderHooks.TryGetValue(hook.Name, out var older)) changed |= AddHook(part, hook);
+            else if (older.Result != hook.Result || !older.Parameters.SequenceEqual(hook.Parameters))
+                Log.Warning($"{part.Assembly}'s hook {hook.Name} is given otherwise: run the game again for scripts to have it");
+        }
+
+        _registered[part.Assembly] = new(part, calls, components);
+        if (changed) Changed?.Invoke();
     }
 
-    /// <summary>One thing of a part added, or why not logged: a name another part took already.</summary>
-    private static void Attempt(ScriptApiPart part, string name, Action add)
+    /// <summary>A part's functions and its classes' methods, each by its name in the core and its class, if any.</summary>
+    private static IEnumerable<(string Name, ApiFunction Function, string? Owner)> CallsOf(ScriptApiPart part) =>
+        part.Functions.Select(function => (function.Name, function, (string?)null))
+            .Concat(part.Classes.SelectMany(owner => owner.Methods.Select(method => ($"{owner.Name}.{method.Name}", method, (string?)owner.Name))));
+
+    /// <summary>Whether a call takes and gives the same types: what linked to the older one calls the newer one
+    /// right.</summary>
+    private static bool SameSignature(ApiFunction older, ApiFunction newer) =>
+        older.Result == newer.Result && older.Parameters.Select(parameter => parameter.Type).SequenceEqual(newer.Parameters.Select(parameter => parameter.Type));
+
+    private static bool SameDescription(ApiFunction older, ApiFunction newer) =>
+        older.Doc == newer.Doc && older.Pure == newer.Pure && older.Parameters.SequenceEqual(newer.Parameters);
+
+    private static bool SameType(ApiType older, ApiType newer) =>
+        older.Kind == newer.Kind && older.Size == newer.Size && older.Alignment == newer.Alignment && older.Underlying == newer.Underlying
+        && older.IsFlags == newer.IsFlags && older.Fields.SequenceEqual(newer.Fields) && older.Members.SequenceEqual(newer.Members);
+
+    private bool AddFunction(ScriptApiPart part, ApiFunction function, Dictionary<string, int> calls)
+    {
+        var slot = Take(ref _calls, ref _callCount, function.Invoke);
+        if (!Attempt(part, function.Name, () => _api.AddFunction(Describe(function.Name, function, slot)))) return false;
+        calls.TryAdd(function.Name, slot);
+        return true;
+    }
+
+    private bool AddClass(ScriptApiPart part, ApiClass owner, Dictionary<string, int> calls)
+    {
+        var slots = owner.Methods.Select(method => Take(ref _calls, ref _callCount, method.Invoke)).ToArray();
+        var methods = owner.Methods.Select((method, index) => Describe(method.Name, method, slots[index])).ToArray();
+        if (!Attempt(part, owner.Name, () => _api.AddClass(owner.Name, owner.Type is { } record ? TypeNamed(record) : Opaque(owner.Name), doc: owner.Doc, methods: methods)))
+            return false;
+        for (var index = 0; index < slots.Length; index++) calls.TryAdd($"{owner.Name}.{owner.Methods[index].Name}", slots[index]);
+        return true;
+    }
+
+    private bool AddComponent(ScriptApiPart part, ApiComponent component, Dictionary<string, int> components)
+    {
+        var slot = Take(ref _components, ref _componentCount, component);
+        if (!Attempt(part, component.Name, () => _api.AddComponent(component.Name, TypeNamed(component.Type), &Find, &Add, &Remove, (void*)slot, component.Doc)))
+            return false;
+        components.TryAdd(component.Name, slot);
+        return true;
+    }
+
+    private bool AddEvent(ScriptApiPart part, ApiEvent heard) =>
+        Attempt(part, heard.Name, () => _api.AddEvent(heard.Name, heard.Payload is { } payload ? TypeNamed(payload) : default, heard.Doc));
+
+    private bool AddHook(ScriptApiPart part, ApiHook hook) =>
+        Attempt(part, hook.Name, () => _api.AddHook(hook.Name, hook.Result is { } result ? TypeNamed(result) : default,
+                                                    [.. hook.Parameters.Select(parameter => TypeNamed(parameter.Type))],
+                                                    [.. hook.Parameters.Select(parameter => parameter.Name)], hook.Doc));
+
+    /// <summary>One thing of a part added, or why not logged: a name another part took already. Whether it was.</summary>
+    private static bool Attempt(ScriptApiPart part, string name, Action add)
     {
         try
         {
             add();
+            return true;
         }
         catch (Exception failure) when (failure is ScriptingException or ReflectException or InvalidOperationException)
         {
             Log.Warning($"{part.Assembly}'s {name} is not in the scripting API: {failure.Message}");
+            return false;
         }
     }
 
-    private ScriptFunction Describe(ApiFunction function, List<int> calls)
+    /// <summary>A call as the core takes it, named <paramref name="name"/>, calling what <paramref name="slot"/>
+    /// holds, with its parameters' defaults.</summary>
+    private ScriptFunction Describe(string name, ApiFunction function, int slot)
     {
-        var slot = Take(ref _calls, ref _callCount, function.Invoke);
-        calls.Add(slot);
-        return new(function.Name, &Invoke, function.Result is { } result ? TypeNamed(result) : default,
-                   [.. function.Parameters.Select(parameter => TypeNamed(parameter.Type))], [.. function.Parameters.Select(parameter => parameter.Name)],
-                   function.Doc, (void*)slot, function.Pure ? PureFlag : 0);
+        var parameters = function.Parameters;
+        var defaults = parameters.Any(parameter => parameter.Default != null) ? parameters.Select(parameter => Encoded(parameter.Default)).ToArray() : null;
+        return new(name, &Invoke, function.Result is { } result ? TypeNamed(result) : default, [.. parameters.Select(parameter => TypeNamed(parameter.Type))],
+                   [.. parameters.Select(parameter => parameter.Name)], function.Doc, (void*)slot, function.Pure ? PureFlag : 0, defaults);
     }
+
+    /// <summary>A default as the bytes of its type: a bool's one byte, a number's own.</summary>
+    private static byte[]? Encoded(object? value) => value switch
+    {
+        bool flag => [(byte)(flag ? 1 : 0)],
+        byte number => [number],
+        sbyte number => [(byte)number],
+        short number => BitConverter.GetBytes(number),
+        ushort number => BitConverter.GetBytes(number),
+        int number => BitConverter.GetBytes(number),
+        uint number => BitConverter.GetBytes(number),
+        long number => BitConverter.GetBytes(number),
+        ulong number => BitConverter.GetBytes(number),
+        float number => BitConverter.GetBytes(number),
+        double number => BitConverter.GetBytes(number),
+        _ => null,
+    };
 
     private void Define(ApiType type)
     {
@@ -154,6 +292,12 @@ public sealed unsafe class EngineApi : IDisposable
             table[count] = value;
             return count++;
         }
+    }
+
+    /// <summary>A slot given what it calls now, or null to refuse its calls.</summary>
+    private static void Point<T>(ref T[] table, int slot, T value) where T : class?
+    {
+        lock (Guard) Volatile.Write(ref table[slot], value);
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -212,7 +356,7 @@ public sealed unsafe class EngineApi : IDisposable
         }
     }
 
-    private const string Refused = "its code was loaded again with another scripting API: run the game again to call it";
+    private const string Refused = "its code was loaded again without it as it was linked: reload what calls it, or run the game again to call it";
 
     private static ApiComponent Of(void* context) => Volatile.Read(ref _components)[(int)(nint)context] ?? throw new InvalidOperationException(Refused);
 }

@@ -261,8 +261,32 @@ unsafe void GameApiReloads()
     void** given = stackalloc void*[] { &id };
     Check(api.Call(same, given, &back) == ScriptingStatus.Ok && back == id, "and hands it on as it is");
     Check(scripting.Host.Reload(module, Game.CompileDoors(3)) == ScriptingStatus.Ok && Called(twice) == 9, "a reload keeping the API calls the newer code");
-    Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == -1
-          && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"), "one changing it is refused until the game runs again");
+
+    // A graph linked to the game's part, which follows it as it changes.
+    scripting.Graphs.Attach(world);
+    var speeder = scripting.Graphs.Load("res://speeder.fxgraph", GraphGame.Speeder());
+    var runner = world.Spawn().AddGraph(speeder);
+    float Fast() => *(float*)runner.Instance!.Variable("fast")!.Value.Address;
+    world.Step();
+    Check(Fast() == 9, $"a graph calls the game's function: {Fast()}");
+
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == 9
+          && Called(api.Function("Doors.Thrice")) == 9, "a reload adding to the API keeps what it had and adds the rest");
+    float CalledBy(uint function, float by)
+    {
+        float speed = 3, result = 0;
+        void** args = stackalloc void*[] { &speed, &by };
+        return api.Call(function, args, &result) == ScriptingStatus.Ok ? result : -1;
+    }
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3, by: true)) == ScriptingStatus.Ok && api.Function("Doors.Twice") == twice
+          && CalledBy(twice, 4) == 13 && api.Describe().Contains("\"name\":\"by\",\"type\":\"float\",\"optional\":true,\"default\":2"),
+          "one changing a function's signature replaces it in place, its default described");
+    world.Step();
+    Check(Fast() == 7, $"and the graph, linked again, calls it as it is now with the default it leaves out: {Fast()}");
+    Check(api.Function("Doors.Thrice") is var thrice && Called(thrice) == -1 && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"),
+          "what it no longer has is refused");
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3, by: true, wide: true)) == ScriptingStatus.Ok && CalledBy(twice, 4) == -1
+          && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"), "one laying a type out otherwise is refused until the game runs again");
     Check(scripting.Host.Load(Path.GetFullPath("Stale/Stale.csproj"), Game.CompileStale(), out var stale) == ScriptingStatus.LoadFailed
           && scripting.Host.Diagnostics(stale).Single().Message.Contains("built against another Fluxion.Core"), "code built against another engine is refused");
 }
@@ -830,7 +854,9 @@ internal static class Game
 
     /// <summary>A game with a component and a function of the scripting API, which multiplies by
     /// <paramref name="times"/>; <paramref name="more"/> gives it another function.</summary>
-    public static byte[] CompileDoors(int times, bool more = false) => Build("Doors", $$"""
+    /// <summary>The Doors game: <paramref name="more"/> adds a function, <paramref name="by"/> gives Twice another
+    /// parameter, with a default, and <paramref name="wide"/> lays the Door out otherwise.</summary>
+    public static byte[] CompileDoors(int times, bool more = false, bool by = false, bool wide = false) => Build("Doors", $$"""
         using Fluxion.Core.Scripting;
         using Fluxion.Ecs;
 
@@ -841,13 +867,14 @@ internal static class Game
         {
             public float Speed;
             public bool Open;
+            {{(wide ? "public float Width;" : "")}}
         }
 
         [ScriptApi]
         public static class Doors
         {
             /// <summary>The speed, faster.</summary>
-            public static float Twice(float speed) => speed * {{times}};
+            {{(by ? "public static float Twice(float speed, float by = 2) => speed * by + 1;" : $"public static float Twice(float speed) => speed * {times};")}}
             /// <summary>The UUID given.</summary>
             public static Fluxion.Id.Uuid Same(Fluxion.Id.Uuid id) => id;
             {{(more ? "public static float Thrice(float speed) => speed * 3;" : "")}}
