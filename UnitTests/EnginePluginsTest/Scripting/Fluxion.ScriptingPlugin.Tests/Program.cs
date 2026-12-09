@@ -328,8 +328,14 @@ unsafe void GameApiReloads()
     world.Step();
     Check(Fast() == 9, $"a graph calls the game's function: {Fast()}");
 
+    var hinge = api.Class("Hinge");
     Check(scripting.Host.Reload(module, Game.CompileDoors(3, more: true)) == ScriptingStatus.Ok && Called(twice) == 9
           && Called(api.Function("Doors.Thrice")) == 9, "a reload adding to the API keeps what it had and adds the rest");
+    ulong held = 1;
+    float swung = 0;
+    void** holder = stackalloc void*[] { &held };
+    Check(api.Class("Hinge") == hinge && api.Method(hinge, "Swing") is var swing && swing != FluxionScripting.None
+          && api.Call(swing, holder, &swung) == ScriptingStatus.Ok && swung == 45, "a method new to a class the API has, added to it");
     float CalledBy(uint function, float by)
     {
         float speed = 3, result = 0;
@@ -343,8 +349,16 @@ unsafe void GameApiReloads()
     Check(Fast() == 7, $"and the graph, linked again, calls it as it is now with the default it leaves out: {Fast()}");
     Check(api.Function("Doors.Thrice") is var thrice && Called(thrice) == -1 && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"),
           "what it no longer has is refused");
-    Check(scripting.Host.Reload(module, Game.CompileDoors(3, by: true, wide: true)) == ScriptingStatus.Ok && CalledBy(twice, 4) == -1
-          && FluxionScripting.TakeError()!.Value.Message.Contains("run the game again"), "one laying a type out otherwise is refused until the game runs again");
+    var knocked = api.Event("Knocked");
+    var pushed = api.Hook("OnPushed");
+    Check(api.EventPayload(knocked).Size == 8 && api.HookType(pushed).Param(0).Type.Size == 8, "a message and a hook of the game's record");
+    Check(scripting.Host.Reload(module, Game.CompileDoors(3, by: true, wide: true)) == ScriptingStatus.Ok && CalledBy(twice, 4) == 13
+          && ApiDescription.Parse(api.Describe()).Types["Door"].Fields.Count == 3 && api.Component("Door") != FluxionScripting.None,
+          "one laying a type out otherwise defines it again, and keeps what does not hold it");
+    Check(api.Event("Knocked") == knocked && api.EventPayload(knocked).Size == 12 && api.Hook("OnPushed") == pushed && api.HookType(pushed).Param(0).Type.Size == 12,
+          "a message holding it and a hook taking it are given again in place, as they are now");
+    world.Step();
+    Check(Fast() == 7, $"and the graph, linked again, still runs: {Fast()}");
     Check(scripting.Host.Load(Path.GetFullPath("Stale/Stale.csproj"), Game.CompileStale(), out var stale) == ScriptingStatus.LoadFailed
           && scripting.Host.Diagnostics(stale).Single().Message.Contains("built against another Fluxion.Core"), "code built against another engine is refused");
 }
@@ -1128,9 +1142,32 @@ internal static class Game
             {{(wide ? "public float Width;" : "")}}
         }
 
+        /// <summary>A door knocked at.</summary>
+        [Fluxion.Core.Messages.Message]
+        public record struct Knocked(Door Door);
+
+        /// <summary>What a door hangs on.</summary>
+        public sealed class Hinge : IScriptHandle<Hinge>
+        {
+            public ulong Handle => 1;
+            static Hinge IScriptHandle<Hinge>.FromHandle(ulong handle) => new();
+            /// <summary>How far it turns.</summary>
+            [ScriptApi] public float Angle() => 90;
+            {{(more ? "[ScriptApi] public float Swing() => 45;" : "")}}
+        }
+
+        /// <summary>A script a door is pushed in.</summary>
+        public abstract class Pushed : Script
+        {
+            /// <summary>When its door is pushed.</summary>
+            [ScriptHook] protected virtual void OnPushed(Door door) { }
+        }
+
         [ScriptApi]
         public static class Doors
         {
+            /// <summary>The hinge doors hang on.</summary>
+            public static Hinge Hanging() => new();
             /// <summary>The speed, faster.</summary>
             {{(by ? "public static float Twice(float speed, float by = 2) => speed * by + 1;" : $"public static float Twice(float speed) => speed * {times};")}}
             /// <summary>The UUID given.</summary>
