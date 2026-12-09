@@ -285,6 +285,9 @@ public static class ScriptApiParts
 /// <summary>A call's arguments, as the scripting core gives them: a pointer to each.</summary>
 public readonly unsafe struct ApiArgs(void** args)
 {
+    private const int FirstRoom = 64, FirstArguments = 8;
+    [ThreadStatic] private static char[]?[]? _rooms;
+
     private readonly void** _args = args;
 
     /// <summary>The argument at <paramref name="index"/>, in place.</summary>
@@ -292,6 +295,21 @@ public readonly unsafe struct ApiArgs(void** args)
 
     /// <summary>The text at <paramref name="index"/>, as a string.</summary>
     public string Text(int index) => ((ApiText*)_args[index])->ToString();
+
+    /// <summary>The text at <paramref name="index"/>, decoded into this thread's room for that argument: no string is
+    /// made, and it lasts until a call decodes that argument again.</summary>
+    public ReadOnlySpan<char> Chars(int index)
+    {
+        var text = (ApiText*)_args[index];
+        var bytes = new ReadOnlySpan<byte>(text->Bytes, (int)text->Length);
+        var rooms = _rooms ??= new char[]?[FirstArguments];
+        if (index >= rooms.Length) Array.Resize(ref rooms, Math.Max(index + 1, rooms.Length * 2));
+        _rooms = rooms;
+        var needed = Encoding.UTF8.GetMaxCharCount(bytes.Length);
+        var room = rooms[index];
+        if (room is null || room.Length < needed) room = rooms[index] = new char[Math.Max(needed, FirstRoom)];
+        return room.AsSpan(0, Encoding.UTF8.GetChars(bytes, room));
+    }
 }
 
 /// <summary>Where a call's result goes.</summary>

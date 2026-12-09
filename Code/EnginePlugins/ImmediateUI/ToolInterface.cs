@@ -47,6 +47,8 @@ public sealed class ToolInterface : GameService
     /// <summary>How many frames the layout is applied for after it changed, while the windows settle their sizes.</summary>
     private const int LayoutFrames = 3;
     private const float StatsShare = 0.25f, ConsoleShare = 0.45f;
+    /// <summary>How many frames are made after a script last drew, so one that draws each frame always has one.</summary>
+    private const int ScriptFrames = 2;
 
     private readonly GameApplication _application;
     private readonly ImmediateUISettings _settings;
@@ -57,6 +59,7 @@ public sealed class ToolInterface : GameService
     private GuiRhiRenderer? _renderer;
     private GuiPlatformBackend? _backend;
     private bool _frameOpen;
+    private int _scriptFrames;
     private int _layoutFrames = LayoutFrames;
     private Vector2 _laidOutFor;
 
@@ -97,6 +100,10 @@ public sealed class ToolInterface : GameService
     /// <summary>The game's own windows, drawn each frame with <see cref="Gui"/> after the tool windows.</summary>
     public event Action? Draw;
 
+    /// <summary>The tool interface of the application running: what a script's <see cref="Scripting.Gui"/> calls draw
+    /// into.</summary>
+    internal static ToolInterface? Running { get; private set; }
+
     /// <summary>Whether the interface is using the keyboard or the mouse this frame.</summary>
     public bool WantsKeyboard => _gui is { } gui && gui.IO.WantCaptureKeyboard;
     public bool WantsMouse => _gui is { } gui && gui.IO.WantCaptureMouse;
@@ -107,7 +114,7 @@ public sealed class ToolInterface : GameService
     {
         get
         {
-            if (ConsoleOpen || MenuOpen || Draw is not null) return true;
+            if (ConsoleOpen || MenuOpen || Draw is not null || _scriptFrames > 0) return true;
             foreach (var window in _windows)
                 if (window.Open) return true;
             return false;
@@ -127,6 +134,25 @@ public sealed class ToolInterface : GameService
     {
         _application.Graphics?.AddLayer(_layer);
         _application.AddEventListener(_listener);
+        Running = this;
+    }
+
+    /// <summary>What a script's call to draw asks first: frames keep coming while it draws, and whether one is open
+    /// to draw into now, the world updating between the frame's start and its picture.</summary>
+    internal bool ScriptDraws()
+    {
+        _scriptFrames = ScriptFrames;
+        if (!_frameOpen || _gui is null) return false;
+        Gui.SetCurrentContext(_gui);
+        return true;
+    }
+
+    /// <summary>Ends the frame: the windows a script left open first.</summary>
+    private void EndFrame()
+    {
+        Scripting.Gui.EndLeftOpen();
+        Gui.Render();
+        _frameOpen = false;
     }
 
     /// <summary>The context, its font on the GPU and the window's backend, made the first time something is shown.</summary>
@@ -190,17 +216,17 @@ public sealed class ToolInterface : GameService
 
     protected override void Update()
     {
+        if (_scriptFrames > 0) _scriptFrames--;
         if (!Showing)
         {
             // A frame begun but never drawn (a hidden window) is ended, and none begins while nothing is shown.
-            if (_frameOpen) Gui.Render();
-            _frameOpen = false;
+            if (_frameOpen) EndFrame();
             return;
         }
         var gui = Ready();
         Gui.SetCurrentContext(gui);
         // A frame begun but never drawn (a hidden window) is ended before the next.
-        if (_frameOpen) Gui.Render();
+        if (_frameOpen) EndFrame();
         if (_backend is not null) _backend.NewFrame();
         else
         {
@@ -317,13 +343,13 @@ public sealed class ToolInterface : GameService
     {
         if (!_frameOpen || _renderer is null || _gui is null) return;
         Gui.SetCurrentContext(_gui);
-        Gui.Render();
-        _frameOpen = false;
+        EndFrame();
         _renderer.Render(Gui.GetDrawData(), new GuiRhiTarget(target.Texture, target.Surface, target.Clear));
     }
 
     protected override void Stop()
     {
+        if (Running == this) Running = null;
         _application.RemoveEventListener(_listener);
         _application.Graphics?.RemoveLayer(_layer);
     }

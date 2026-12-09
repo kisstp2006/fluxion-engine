@@ -260,6 +260,13 @@ unsafe void GameApiReloads()
     var back = default(Uuid);
     void** given = stackalloc void*[] { &id };
     Check(api.Call(same, given, &back) == ScriptingStatus.Ok && back == id, "and hands it on as it is");
+    fixed (byte* word = "héllo"u8)
+    {
+        var text = new ApiText(word, 6);
+        var letters = 0;
+        void** worded = stackalloc void*[] { &text };
+        Check(api.Call(api.Function("Doors.Letters"), worded, &letters) == ScriptingStatus.Ok && letters == 5, $"text given as characters, decoded with no string made: {letters}");
+    }
     Check(scripting.Host.Reload(module, Game.CompileDoors(3)) == ScriptingStatus.Ok && Called(twice) == 9, "a reload keeping the API calls the newer code");
 
     // A graph linked to the game's part, which follows it as it changes.
@@ -884,6 +891,8 @@ internal static class Game
             {{(by ? "public static float Twice(float speed, float by = 2) => speed * by + 1;" : $"public static float Twice(float speed) => speed * {times};")}}
             /// <summary>The UUID given.</summary>
             public static Fluxion.Id.Uuid Same(Fluxion.Id.Uuid id) => id;
+            /// <summary>How many letters a word has.</summary>
+            public static int Letters(System.ReadOnlySpan<char> word) => word.Length;
             {{(more ? "public static float Thrice(float speed) => speed * 3;" : "")}}
         }
         """);

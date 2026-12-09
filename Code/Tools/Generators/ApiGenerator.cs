@@ -332,7 +332,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
 
     /// <summary>The argument at <paramref name="index"/> of <c>args</c>.</summary>
     private static string Argument(ITypeSymbol type, int index) =>
-        type.SpecialType == SpecialType.System_String || IsCharSpan(type) ? $"args.Text({index})"
+        type.SpecialType == SpecialType.System_String ? $"args.Text({index})"
+        : IsCharSpan(type) ? $"args.Chars({index})"
         : Implements(type, HandleName) ? $"{Call}FromHandle<{TypeOf(type)}>(args.At<ulong>({index}))"
         : $"args.At<{TypeOf(type)}>({index})";
 
