@@ -31,6 +31,7 @@ using Diagnostic = Fluxion.Scripting.Diagnostic;
 using Timer = Fluxion.Core.Time.Timer;
 
 const float FrameSeconds = 1f / 60;
+const double WarmUpSeconds = 1;
 var checks = 0;
 void Check(bool condition, string what)
 {
@@ -535,10 +536,13 @@ void SaveBench()
 // What tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
 unsafe void GraphBench()
 {
-    const int Count = 10_000, WarmUpFrames = 100, Frames = 500, Runs = 5;
+    const int Count = 10_000, Frames = 500, Runs = 5;
     static double Best(GameWorld world)
     {
-        for (var frame = 0; frame < WarmUpFrames; frame++) world.Step();
+        // Warmed up for a time rather than a number of frames: the runtime makes the code a frame runs fast only once
+        // nothing new has been compiled for a while, and a short warm-up would measure part of it before.
+        var warming = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (System.Diagnostics.Stopwatch.GetElapsedTime(warming).TotalSeconds < WarmUpSeconds) world.Step();
         var best = double.MaxValue;
         for (var run = 0; run < Runs; run++)
         {
@@ -579,6 +583,23 @@ unsafe void GraphBench()
         Console.WriteLine($"  its entry called straight, each:       {Each(Way.Entry, host, mover.Module, update, moving, args),8:F2} ns");
         Console.WriteLine($"  every instance in one host call:       {Each(Way.AllAtOnce, host, mover.Module, update, moving, args),8:F2} ns");
         Console.WriteLine($"  an update doing nothing, its entry:    {Each(Way.Entry, host, idler.Module, update, idling, args),8:F2} ns");
+        // What a call into native code costs before any work: with the switch of the GC's mode, and without it.
+        var runtime = scripting.Graphs.Runtime;
+        Console.WriteLine($"  a native call doing nothing:           {Native(runtime, switched: true),8:F2} ns");
+        Console.WriteLine($"  the same without the GC's switch:      {Native(runtime, switched: false),8:F2} ns");
+    }
+
+    static double Native(Fluxion.Graph.GraphRuntime runtime, bool switched)
+    {
+        var best = double.MaxValue;
+        var kept = 0;
+        for (var run = -1; run < Runs; run++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var call = 0; call < Count; call++) kept += switched ? runtime.Tick(0) : runtime.Waiting;
+            if (run >= 0) best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Count);
+        }
+        return best + kept;
     }
 
     static double Each(Way way, Fluxion.Scripting.ScriptHost host, ulong module, uint hook, nint[] instances, void** args)
