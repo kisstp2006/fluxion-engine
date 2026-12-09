@@ -378,6 +378,13 @@ unsafe void GraphsRun()
     Check(scripting.Host.Diagnostics(presser.Module).Any(said => said.Message.Contains("taken out")), "and a call on one taken out is said");
     pressing.Remove();
 
+    var finder = scripting.Graphs.Load("res://finder.fxgraph", GraphGame.Finder("ui_cancel"));
+    var finding = world.Spawn().AddGraph(finder);
+    world.Step();
+    Check(finder.HasCode && world.Input.Actions.Find("ui_cancel")!.IsDown && *(bool*)finding.Instance!.Variable("down")!.Value.Address,
+          "a graph finds an input action by the text it gives: " + string.Join("; ", scripting.Host.Diagnostics(finder.Module).Select(said => said.Message)));
+    finding.Remove();
+
     script.Remove();
     world.Step();
     Check(script.Instance is null && !script.IsAttached, "taken off, its instance goes");

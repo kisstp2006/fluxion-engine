@@ -43,6 +43,26 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Each frame finds the input action named <paramref name="name"/> and presses it, keeping whether it is
+    /// down: text given to the engine.</summary>
+    public static string Finder(string name)
+    {
+        var graph = new GraphFile { Name = "finder" };
+        graph.Variables.Add(new Variable { Name = "down", Type = "bool" });
+        var update = Hook(graph, "OnUpdate", out var entry);
+        var find = Node(update, "call", "InputActions.Find").Set("name", name);
+        update.Link(entry, "then", find, "in");
+        var press = Node(update, "call", "InputAction.Press").Set("strength", 1.0);
+        update.Link(find, "value", press, "self");
+        update.Link(find, "then", press, "in");
+        var isDown = Node(update, "call", "InputAction.IsDown");
+        update.Link(find, "value", isDown, "self");
+        var down = Node(update, "var.set", "down");
+        update.Link(isDown, "value", down, "value");
+        update.Link(press, "then", down, "in");
+        return graph.Write();
+    }
+
     /// <summary>Keeps <c>Doors.Twice</c> of 3 each frame, what else it takes left to its defaults: a graph linked to a
     /// game's own part of the API.</summary>
     public static string Speeder()
