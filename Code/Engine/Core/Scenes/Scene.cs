@@ -40,7 +40,8 @@ public sealed class SceneSaveOptions
 ///   "fluxion_scene": 3,
 ///   "entities": [
 ///     { "uuid": "0b8e3c1a-…", "name": "player", "Transform2D": { "x": 320, "y": 180 }, "Sprite": { "texture": "uid://2f8a1c40-…" } },
-///     { "uuid": "5c2d7e9f-…", "parent": "0b8e3c1a-…", "name": "turret", "groups": ["guns"], "Transform2D": { "y": -6 } }
+///     { "uuid": "5c2d7e9f-…", "parent": "0b8e3c1a-…", "name": "turret", "groups": ["guns"], "Transform2D": { "y": -6 },
+///       "scripts": [ { "type": "Game.Turret", "Range": 120, "Target": "0b8e3c1a-…" } ] }
 ///   ]
 /// }
 /// </code>
@@ -48,7 +49,15 @@ public sealed class SceneSaveOptions
 /// that holds its default is left out. An asset is written by its id alone; an old scene's <c>res://</c> paths are
 /// read by the ids its <c>assets</c> gives them, or the <c>.uid</c> files beside them. An entity that is an instance
 /// of another scene says which, and the components its root has. A component no assembly here knows is kept with its
-/// entity as the file has it and written back, so a scene from a newer build stays whole.</summary>
+/// entity as the file has it and written back, so a scene from a newer build stays whole.
+/// <para>An entity's scripts are its <c>scripts</c>, in the order they were added: each its type's name and the fields
+/// that do not hold what a new one holds, its <c>enabled</c> when it is switched off and its <c>pause</c> when it does
+/// not pause with the world. A number, a boolean or a text is itself, an entity its UUID, an asset its id, an enum its
+/// member's name, a vector or a rotation a list of its numbers, a struct an object of its fields, and an array or a
+/// <c>List</c> a list of any of those. The scripts are made as the scene is read, with their fields given, and start
+/// with the next frame. A script made with arguments is put on by code and not written; one of a type no assembly
+/// here has is kept as the file has it, as a component is. The scripts on an instance's root are given what the scene
+/// says over the ones its own scene gave it, one of a type for one of that type, in order.</para></summary>
 public static class Scene
 {
     public const int Version = 3;
@@ -60,6 +69,9 @@ public static class Scene
     internal const string GroupsKey = "groups";
     internal const string InstanceKey = "instance";
     internal const string RemovedKey = "removed";
+    internal const string ScriptsKey = "scripts";
+    internal const string ScriptTypeKey = "type";
+    internal const string PauseKey = "pause";
 
     /// <summary>Reads a scene's JSON into <paramref name="world"/>, and gives the entities that hang from nothing in it.</summary>
     public static IReadOnlyList<Entity> Load(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions? options = null, string source = "scene")
@@ -96,6 +108,7 @@ public static class Scene
 public sealed class SceneKept : WorldModule
 {
     private readonly Dictionary<EntityId, List<KeyValuePair<string, string>>> _unknown = [];
+    private readonly Dictionary<EntityId, List<string>> _unknownScripts = [];
     private readonly Dictionary<EntityId, string> _instanceRoots = [];
     private readonly HashSet<EntityId> _insideInstances = [];
 
@@ -107,6 +120,16 @@ public sealed class SceneKept : WorldModule
         kept.RemoveAll(held => held.Key == key);
         kept.Add(new(key, json));
     }
+
+    internal void KeepScript(EntityId entity, string json)
+    {
+        if (!_unknownScripts.TryGetValue(entity, out var kept)) _unknownScripts[entity] = kept = [];
+        kept.Add(json);
+    }
+
+    /// <summary>An entity's scripts of types no assembly here has, each as its JSON.</summary>
+    public IReadOnlyList<string> UnknownScriptsOf(EntityId entity) =>
+        _unknownScripts.TryGetValue(entity, out var kept) && World.Entities.IsAlive(entity) ? kept : [];
 
     /// <summary>The keys of an entity's that no assembly here knew, with their JSON.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> UnknownOf(EntityId entity) =>
@@ -131,6 +154,7 @@ public sealed class SceneKept : WorldModule
     {
         var entities = World.Entities;
         foreach (var dead in _unknown.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _unknown.Remove(dead);
+        foreach (var dead in _unknownScripts.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _unknownScripts.Remove(dead);
         foreach (var dead in _instanceRoots.Keys.Where(entity => !entities.IsAlive(entity)).ToList()) _instanceRoots.Remove(dead);
         _insideInstances.RemoveWhere(entity => !entities.IsAlive(entity));
     }

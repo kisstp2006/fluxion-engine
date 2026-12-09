@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Every class made from Fluxion.Core.Scripting.Script gets the hooks it
-// overrides, and what connects the messages it hears by IHears<T>, written
-// down at compile time and handed to the engine by a module initializer, so
-// the world calls only those hooks and asks nothing by reflection when the
-// program runs.
+// Every class made from Fluxion.Core.Scripting.Script gets its table written
+// at compile time and handed to the engine by a module initializer: the hooks
+// it overrides, what connects the messages it hears by IHears<T>, its fields
+// read and written typed, and how a scene makes it and holds them. The world
+// calls only those hooks, and nothing is asked by reflection when the program
+// runs. A public field, or a public auto-property with a public setter, is
+// held by scenes; one of a type no scene holds is left out with a warning,
+// and [NonSerialized] leaves one out without it.
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Fluxion.Core.Generators.SceneGenerator;
 
 namespace Fluxion.Core.Generators;
 
@@ -18,15 +23,59 @@ public sealed class ScriptGenerator : IIncrementalGenerator
 {
     private const string ScriptName = "Fluxion.Core.Scripting.Script";
     private const string Scripting = "global::Fluxion.Core.Scripting.";
+    private const string Scenes = "global::Fluxion.Core.Scenes.";
+    private const string Json = "global::System.Text.Json.";
     private const string HearsName = "Fluxion.Core.Scripting.IHears<TMessage>";
+    private const string NonSerializedName = "System.NonSerializedAttribute";
+    private const string EntityName = "Fluxion.Core.World.Entity";
+    private const string EntityIdName = "Fluxion.Ecs.EntityId";
+    private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
+    private const string HandleName = "Fluxion.Core.Resources.Handle<T>";
+    private const string ListName = "System.Collections.Generic.List<T>";
+    private const string NumericsName = "System.Numerics.";
+    private const string UnsafeName = "global::System.Runtime.CompilerServices.Unsafe";
+    private const string LeftOutKind = "left out", NotHeardKind = "not heard";
+    private const int MostDepth = 8;
+
+    /// <summary>The vectors a scene holds as the lists of their numbers.</summary>
+    private static readonly string[] Vectors = ["Vector2", "Vector3", "Vector4", "Quaternion"];
+
+    /// <summary>What a script's object in a scene keys beside its fields.</summary>
+    private static readonly string[] Reserved = ["type", "enabled", "pause"];
 
     /// <summary>Each hook's method and its bit in ScriptHooks.</summary>
     private static readonly (string Method, int Bit)[] Hooks =
         [("OnStart", 1 << 0), ("OnFixedUpdate", 1 << 1), ("OnUpdate", 1 << 2), ("OnStop", 1 << 3), ("OnInput", 1 << 4),
          ("OnUnhandledInput", 1 << 5)];
 
-    /// <summary>A script type, its hooks, and the message types it hears, comma-joined.</summary>
-    private sealed record ScriptInfo(string TypeName, int Hooks, string Hears);
+    private static readonly DiagnosticDescriptor LeftOut = new(
+        "FXCORE004", "A script field no scene can hold", "{0}.{1} is left out of scenes: {2}; [NonSerialized] leaves it out without this warning",
+        "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NotHeard = new(
+        "FXCORE005", "A message a generic script hears by its type parameter", "{0} hears {1}, which its type arguments decide, and nothing connects it",
+        "Fluxion.Core", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    /// <summary>A script type and its table's code: what makes one, its field table, its scene reader and writer and
+    /// their helpers, and what is wrong, a line a problem of a kind, a member and why, tab-separated.</summary>
+    private sealed record ScriptInfo(string TypeName, string Name, int Hooks, string Hears, bool Generic, bool CanCreate,
+        string Fields, string Read, string Write, string Extra, string Problems, Location? Where);
+
+    /// <summary>What one script's code is written into, and the helpers it has written already, by type.</summary>
+    private sealed class Code(int number)
+    {
+        public readonly StringBuilder Fields = new();
+        public readonly StringBuilder Read = new();
+        public readonly StringBuilder Write = new();
+        public readonly StringBuilder Extra = new();
+        public readonly StringBuilder Problems = new();
+        public readonly Dictionary<string, string> Helpers = [];
+        public readonly int Number = number;
+        public int Locals;
+        public string? Problem;
+
+        public string Next(string what) => $"{what}{Number}_{Locals++}";
+    }
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -61,19 +110,286 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             }
         }
         if (!isScript) return null;
+
+        var code = new Code(StableNumber(TypeOf(type)));
         var hears = new List<string>();
         foreach (var contract in type.AllInterfaces)
-            if (contract.OriginalDefinition.ToDisplayString() == HearsName)
-                hears.Add(contract.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
-        var named = type.IsGenericType ? type.ConstructUnboundGenericType() : type;
-        return new(named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), hooks, string.Join(",", hears));
+        {
+            if (contract.OriginalDefinition.ToDisplayString() != HearsName) continue;
+            var message = contract.TypeArguments[0];
+            if (Open(message)) code.Problems.Append(NotHeardKind).Append('\t').Append(message.ToDisplayString()).AppendLine("\t");
+            else hears.Add(TypeOf(message));
+        }
+        var where = type.Locations.FirstOrDefault();
+        if (type.IsGenericType)
+            return new(TypeOf(type.ConstructUnboundGenericType()), FullName(type), hooks, string.Join(",", hears), Generic: true, CanCreate: false,
+                       "", "", "", "", code.Problems.ToString(), where);
+
+        var typeName = TypeOf(type);
+        var canCreate = type.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0
+            && constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal);
+        var seen = new HashSet<string>();
+        for (var level = type; level != null && level.ToDisplayString() != ScriptName; level = level.BaseType)
+            foreach (var member in level.GetMembers())
+            {
+                if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared) continue;
+                ITypeSymbol valueType;
+                IFieldSymbol stored;
+                switch (member)
+                {
+                    case IFieldSymbol { IsConst: false, IsReadOnly: false, AssociatedSymbol: null } field:
+                        valueType = field.Type;
+                        stored = field;
+                        break;
+                    case IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public,
+                                           SetMethod: { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } } property
+                        when BackingField(level, property) is { } backing:
+                        valueType = property.Type;
+                        stored = backing;
+                        break;
+                    default:
+                        continue;
+                }
+                if (!seen.Add(member.Name) || AttributeOf(stored, NonSerializedName) != null) continue;
+                var savedAs = SavedAs(stored);
+                var key = savedAs is { Count: 1 } ? savedAs[0] : member.Name;
+                if (Reserved.Contains(key))
+                {
+                    LeaveOut(code, member.Name, $"\"{key}\" is what a scene keys a script's own {key} by; [SavedAs] gives it another name");
+                    continue;
+                }
+                AddMember(code, typeName, member.Name, key, valueType);
+            }
+        return new(typeName, FullName(type), hooks, string.Join(",", hears), Generic: false, canCreate, code.Fields.ToString(),
+                   code.Read.ToString(), code.Write.ToString(), code.Extra.ToString(), code.Problems.ToString(), where);
+    }
+
+    private static IFieldSymbol? BackingField(INamedTypeSymbol level, IPropertySymbol property) =>
+        level.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+
+    /// <summary>Whether a type is decided by a type parameter.</summary>
+    private static bool Open(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => Open(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(Open),
+        _ => false,
+    };
+
+    private static void LeaveOut(Code code, string member, string why) =>
+        code.Problems.Append(LeftOutKind).Append('\t').Append(member).Append('\t').AppendLine(why);
+
+    /// <summary>One field of the script: read from a scene, written when it differs from a new one's, and listed typed.</summary>
+    private static void AddMember(Code code, string typeName, string member, string key, ITypeSymbol type)
+    {
+        code.Problem = null;
+        var given = "given" + code.Locals++;
+        var keyText = Literal(key);
+        var read = ReadOf(code, type, given, keyText, "script." + member, depth: 0);
+        var write = WriteOf(code, type, "script." + member, depth: 0);
+        if (read == null || write == null)
+        {
+            LeaveOut(code, member, code.Problem ?? "no scene holds it");
+            return;
+        }
+        var valueType = TypeOf(type);
+        code.Read.Append("        if (fields.TryGetProperty(").Append(keyText).Append("u8, out var ").Append(given).Append(")) { script.")
+            .Append(member).Append(" = ").Append(read).AppendLine("; found++; }");
+        code.Write.Append("        if (").Append(Differs(type, "script." + member, "defaults." + member)).Append(") { writer.Json.WritePropertyName(")
+            .Append(keyText).Append("u8); ").Append(write).AppendLine(" }");
+        code.Fields.Append("                new ").Append(Scripting).Append("ScriptField<").Append(typeName).Append(", ").Append(valueType).Append(">(")
+            .Append(keyText).Append(", ").Append(Literal(member)).Append(", static script => script.").Append(member)
+            .Append(", static (script, value) => script.").Append(member).AppendLine(" = value),");
+    }
+
+    private static string? Vector(ITypeSymbol type)
+    {
+        var name = type.ToDisplayString();
+        if (!name.StartsWith(NumericsName)) return null;
+        name = name.Substring(NumericsName.Length);
+        return Vectors.Contains(name) ? name : null;
+    }
+
+    /// <summary>An array or a <c>List</c>'s item type, or null for neither.</summary>
+    private static ITypeSymbol? ItemOf(ITypeSymbol type, out bool isArray)
+    {
+        isArray = type is IArrayTypeSymbol { Rank: 1 };
+        if (isArray) return ((IArrayTypeSymbol)type).ElementType;
+        return type is INamedTypeSymbol named && named.OriginalDefinition.ToDisplayString() == ListName ? named.TypeArguments[0] : null;
+    }
+
+    private static bool IsStruct(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } named
+        && named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T;
+
+    /// <summary>The names a scene gives an enum's members, in a field of the registration's.</summary>
+    private static string MemberNames(Code code, INamedTypeSymbol type)
+    {
+        var typeName = TypeOf(type);
+        if (code.Helpers.TryGetValue("names " + typeName, out var known)) return known;
+        var names = code.Next("Members");
+        var members = type.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue)
+                          .OrderBy(member => System.Convert.ToInt64(member.ConstantValue)).Select(member => Literal(SnakeCase(member.Name)));
+        code.Extra.Append("    private static readonly string[] ").Append(names).Append(" = [").Append(string.Join(", ", members)).AppendLine("];");
+        return code.Helpers["names " + typeName] = names;
+    }
+
+    /// <summary>An expression that reads a <paramref name="type"/> from the JSON <paramref name="given"/>; for a
+    /// struct, over <paramref name="current"/>. Null, with why in the code's problem, for a type no scene holds.</summary>
+    private static string? ReadOf(Code code, ITypeSymbol type, string given, string key, string current, int depth)
+    {
+        if (depth > MostDepth)
+        {
+            code.Problem = "it nests too deeply";
+            return null;
+        }
+        if (Scalar(type) is { } scalar) return $"reader.{scalar}({given}, {key})";
+        if (type.SpecialType == SpecialType.System_String) return $"reader.TextOrNull({given}, {key})";
+        var display = type.ToDisplayString();
+        if (display == EntityName) return $"reader.WorldEntity({given}, {key})";
+        if (display == EntityIdName) return $"reader.Entity({given}, {key})";
+        if (display == AssetIdName) return $"reader.Asset({given}, {key})";
+        if (type.OriginalDefinition.ToDisplayString() == HandleName)
+            return $"reader.Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>({given}, {key})";
+        if (Vector(type) is { } vector) return $"reader.{vector}({given}, {key})";
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
+            return $"({TypeOf(type)})reader.Member({given}, {key}, {MemberNames(code, enumType)})";
+        if (ItemOf(type, out var isArray) is { } item) return ReadList(code, type, item, isArray, depth) is { } list ? $"{list}(reader, {given}, {key})" : null;
+        if (IsStruct(type)) return ReadStruct(code, (INamedTypeSymbol)type, depth) is { } nested ? $"{nested}(reader, reader.Fields({given}, {key}), {current})" : null;
+        code.Problem = $"a {type.ToDisplayString()} is no value a scene holds";
+        return null;
+    }
+
+    /// <summary>A statement that writes a <paramref name="type"/> from <paramref name="source"/>, with no key.</summary>
+    private static string? WriteOf(Code code, ITypeSymbol type, string source, int depth)
+    {
+        if (depth > MostDepth)
+        {
+            code.Problem = "it nests too deeply";
+            return null;
+        }
+        if (Scalar(type) is { } scalar) return scalar == "Boolean" ? $"writer.Json.WriteBooleanValue({source});" : $"writer.Json.WriteNumberValue({source});";
+        if (type.SpecialType == SpecialType.System_String) return $"writer.TextValue({source});";
+        var display = type.ToDisplayString();
+        if (display == EntityName || display == EntityIdName) return $"writer.EntityValue({source});";
+        if (display == AssetIdName) return $"writer.AssetValue({source});";
+        if (type.OriginalDefinition.ToDisplayString() == HandleName) return $"writer.ResourceValue({source});";
+        if (Vector(type) != null) return $"writer.VectorValue({source});";
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType) return $"writer.MemberValue((long){source}, {MemberNames(code, enumType)});";
+        if (ItemOf(type, out _) is { } item) return WriteList(code, type, item, depth) is { } list ? $"{list}(writer, {source});" : null;
+        if (IsStruct(type)) return WriteStruct(code, (INamedTypeSymbol)type, depth) is { } nested ? $"{nested}(writer, {source});" : null;
+        code.Problem = $"a {type.ToDisplayString()} is no value a scene holds";
+        return null;
+    }
+
+    /// <summary>Whether a field's value is not a new script's: a list by its items, anything else by its equality.</summary>
+    private static string Differs(ITypeSymbol type, string value, string defaults)
+    {
+        if (Scalar(type) != null || type.SpecialType == SpecialType.System_String || type.TypeKind == TypeKind.Enum) return $"{value} != {defaults}";
+        if (ItemOf(type, out _) != null) return $"!{Scenes}SceneValues.SameItems({value}, {defaults})";
+        return $"!global::System.Collections.Generic.EqualityComparer<{TypeOf(type)}>.Default.Equals({value}, {defaults})";
+    }
+
+    private static string? ReadList(Code code, ITypeSymbol type, ITypeSymbol item, bool isArray, int depth)
+    {
+        var typeName = TypeOf(type);
+        if (code.Helpers.TryGetValue("read " + typeName, out var known)) return known;
+        var itemName = TypeOf(item);
+        var read = ReadOf(code, item, "item", "key", IsStruct(item) ? $"new {itemName}()" : "default", depth + 1);
+        if (read == null) return null;
+        var method = code.Next("ReadList");
+        code.Extra.Append("    private static ").Append(typeName).Append(' ').Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ")
+            .Append(Json).AppendLine("JsonElement given, string key)").AppendLine("    {")
+            .Append("        if (given.ValueKind == ").Append(Json).AppendLine("JsonValueKind.Null) return null;")
+            .Append("        var count = reader.ItemCount(given, key);").AppendLine();
+        if (isArray)
+            code.Extra.Append("        var items = Items<").Append(itemName).AppendLine(">(count);")
+                .AppendLine("        var index = 0;")
+                .Append("        foreach (var item in reader.Items(given, key)) items[index++] = ").Append(read).AppendLine(";");
+        else
+            code.Extra.Append("        var items = new ").Append(typeName).AppendLine("(count);")
+                .Append("        foreach (var item in reader.Items(given, key)) items.Add(").Append(read).AppendLine(");");
+        code.Extra.AppendLine("        return items;").AppendLine("    }");
+        return code.Helpers["read " + typeName] = method;
+    }
+
+    private static string? WriteList(Code code, ITypeSymbol type, ITypeSymbol item, int depth)
+    {
+        var typeName = TypeOf(type);
+        if (code.Helpers.TryGetValue("write " + typeName, out var known)) return known;
+        var write = WriteOf(code, item, "item", depth + 1);
+        if (write == null) return null;
+        var method = code.Next("WriteList");
+        code.Extra.Append("    private static void ").Append(method).Append('(').Append(Scenes).Append("SceneWriter writer, ").Append(typeName).AppendLine(" items)")
+            .AppendLine("    {")
+            .AppendLine("        if (items is null)").AppendLine("        {")
+            .AppendLine("            writer.Json.WriteNullValue();").AppendLine("            return;").AppendLine("        }")
+            .AppendLine("        writer.Json.WriteStartArray();")
+            .Append("        foreach (var item in items) { ").Append(write).AppendLine(" }")
+            .AppendLine("        writer.Json.WriteEndArray();").AppendLine("    }");
+        return code.Helpers["write " + typeName] = method;
+    }
+
+    /// <summary>A <c>ref</c> to a struct's field: the field itself when code can write it, else an accessor.</summary>
+    private static string Access(Code code, IFieldSymbol field, string owner, bool readOnlyOwner)
+    {
+        if (field.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal && !field.IsReadOnly && field.AssociatedSymbol == null)
+            return owner + "." + field.Name;
+        var key = $"field {TypeOf(field.ContainingType)}.{field.Name}";
+        if (!code.Helpers.TryGetValue(key, out var accessor))
+        {
+            accessor = code.Helpers[key] = code.Next("Field");
+            code.Extra.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = ")
+                .Append(Literal(field.Name)).Append(")] private static extern ref ").Append(TypeOf(field.Type)).Append(' ').Append(accessor)
+                .Append("(ref ").Append(TypeOf(field.ContainingType)).AppendLine(" owner);");
+        }
+        return $"{accessor}(ref {(readOnlyOwner ? $"{UnsafeName}.AsRef(in {owner})" : owner)})";
+    }
+
+    private static string? ReadStruct(Code code, INamedTypeSymbol type, int depth)
+    {
+        var typeName = TypeOf(type);
+        if (code.Helpers.TryGetValue("read " + typeName, out var known)) return known;
+        var body = new StringBuilder();
+        foreach (var field in Fields(type))
+        {
+            var given = "given" + code.Locals++;
+            var target = Access(code, field, "value", readOnlyOwner: false);
+            var read = ReadOf(code, field.Type, given, Literal(NameOf(field)), target, depth + 1);
+            if (read == null) return null;
+            body.Append("        if (fields.TryGetProperty(").Append(Literal(NameOf(field))).Append("u8, out var ").Append(given).Append(")) ")
+                .Append(target).Append(" = ").Append(read).AppendLine(";");
+        }
+        var method = code.Next("ReadStruct");
+        code.Extra.Append("    private static ").Append(typeName).Append(' ').Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ")
+            .Append(Json).Append("JsonElement fields, ").Append(typeName).AppendLine(" value)").AppendLine("    {")
+            .Append(body).AppendLine("        return value;").AppendLine("    }");
+        return code.Helpers["read " + typeName] = method;
+    }
+
+    private static string? WriteStruct(Code code, INamedTypeSymbol type, int depth)
+    {
+        var typeName = TypeOf(type);
+        if (code.Helpers.TryGetValue("write " + typeName, out var known)) return known;
+        var body = new StringBuilder();
+        foreach (var field in Fields(type))
+        {
+            var write = WriteOf(code, field.Type, Access(code, field, "value", readOnlyOwner: true), depth + 1);
+            if (write == null) return null;
+            body.Append("        writer.Json.WritePropertyName(").Append(Literal(NameOf(field))).Append("u8); ").AppendLine(write);
+        }
+        var method = code.Next("WriteStruct");
+        code.Extra.Append("    private static void ").Append(method).Append('(').Append(Scenes).Append("SceneWriter writer, in ").Append(typeName).AppendLine(" value)")
+            .AppendLine("    {").AppendLine("        writer.Json.WriteStartObject();").Append(body).AppendLine("        writer.Json.WriteEndObject();").AppendLine("    }");
+        return code.Helpers["write " + typeName] = method;
     }
 
     private static void Emit(SourceProductionContext context, ImmutableArray<ScriptInfo?> scripts)
     {
         if (scripts.IsDefaultOrEmpty) return;
         var source = new StringBuilder();
-        source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: the hooks each Script overrides.");
+        source.AppendLine("// <auto-generated/> by Fluxion.Core.Generators: each Script's table, its hooks, fields and scene code.");
+        source.AppendLine("#pragma warning disable CS0612, CS0618");
         source.AppendLine("namespace Fluxion.Core.Generated;");
         source.AppendLine("file static class ScriptRegistration");
         source.AppendLine("{");
@@ -82,22 +398,65 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         source.AppendLine("    {");
         // A partial class is declared more than once.
         var written = new HashSet<string>();
+        var described = new List<ScriptInfo>();
         foreach (var script in scripts)
+            if (script != null && written.Add(script.TypeName)) described.Add(script);
+        var number = 0;
+        foreach (var script in described)
         {
-            if (script == null || !written.Add(script.TypeName)) continue;
-            source.Append("        ").Append(Scripting).Append("ScriptDescriptions.Add(typeof(").Append(script.TypeName)
-                  .Append("), (").Append(Scripting).Append("ScriptHooks)").Append(script.Hooks);
-            if (script.Hears.Length > 0)
+            Report(context, script);
+            var hooks = $"({Scripting}ScriptHooks){script.Hooks}";
+            source.Append("        ").Append(Scripting).Append("ScriptTypes.Add(");
+            if (script.Generic) source.Append("new ").Append(Scripting).Append("ScriptType(typeof(").Append(script.TypeName).Append("), ");
+            else source.Append("new ").Append(Scripting).Append("ScriptType<").Append(script.TypeName).Append(">(");
+            source.Append(Literal(script.Name)).Append(", ").Append(hooks);
+            if (script.CanCreate)
+                source.Append(", static () => new ").Append(script.TypeName).Append("(), Read").Append(number).Append(", Write").Append(number);
+            source.Append(')');
+            if (script.Hears.Length > 0 || script.Fields.Length > 0)
             {
-                source.Append(", static script =>").AppendLine().AppendLine("        {");
-                foreach (var message in script.Hears.Split(','))
-                    source.Append("            ").Append(Scripting).Append("Scripts.Hear<").Append(message).AppendLine(">(script);");
+                source.AppendLine().AppendLine("        {");
+                if (script.Hears.Length > 0)
+                {
+                    source.AppendLine("            Hears = static script =>").AppendLine("            {");
+                    foreach (var message in script.Hears.Split(','))
+                        source.Append("                ").Append(Scripting).Append("Scripts.Hear<").Append(message).AppendLine(">(script);");
+                    source.AppendLine("            },");
+                }
+                if (script.Fields.Length > 0) source.AppendLine("            Fields =").AppendLine("            [").Append(script.Fields).AppendLine("            ],");
                 source.Append("        }");
             }
             source.AppendLine(");");
+            number++;
         }
         source.AppendLine("    }");
+        source.AppendLine();
+        source.AppendLine("    private static T[] Items<T>(int count) => new T[count];");
+        number = 0;
+        foreach (var script in described)
+        {
+            if (script.CanCreate)
+            {
+                source.Append(script.Extra);
+                source.Append("    private static int Read").Append(number).Append('(').Append(Scenes).Append("SceneReader reader, ").Append(Json)
+                      .Append("JsonElement fields, ").Append(script.TypeName).AppendLine(" script)").AppendLine("    {")
+                      .AppendLine("        var found = 0;").Append(script.Read).AppendLine("        return found;").AppendLine("    }");
+                source.Append("    private static void Write").Append(number).Append('(').Append(Scenes).Append("SceneWriter writer, ").Append(script.TypeName)
+                      .Append(" script, ").Append(script.TypeName).AppendLine(" defaults)").AppendLine("    {").Append(script.Write).AppendLine("    }");
+            }
+            number++;
+        }
         source.AppendLine("}");
         context.AddSource("ScriptRegistration.g.cs", source.ToString());
+    }
+
+    private static void Report(SourceProductionContext context, ScriptInfo script)
+    {
+        foreach (var line in script.Problems.Split(['\n'], System.StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.TrimEnd('\r').Split('\t');
+            if (parts[0] == NotHeardKind) context.ReportDiagnostic(Diagnostic.Create(NotHeard, script.Where, script.Name, parts[1]));
+            else context.ReportDiagnostic(Diagnostic.Create(LeftOut, script.Where, script.Name, parts[1], parts[2]));
+        }
     }
 }

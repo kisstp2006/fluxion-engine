@@ -106,6 +106,17 @@ public static class SceneValues
     public static bool Same<T>(in T first, in T second) where T : unmanaged =>
         MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in first)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in second)));
 
+    /// <summary>Whether two lists hold the same items, in order: a script's list written when it does not.</summary>
+    public static bool SameItems<T>(IReadOnlyList<T>? first, IReadOnlyList<T>? second)
+    {
+        if (ReferenceEquals(first, second)) return true;
+        if (first is null || second is null || first.Count != second.Count) return false;
+        var comparer = EqualityComparer<T>.Default;
+        for (var index = 0; index < first.Count; index++)
+            if (!comparer.Equals(first[index], second[index])) return false;
+        return true;
+    }
+
     /// <summary>How many of a list's items are written: up to its last that is not the default's.</summary>
     public static int End<T>(ReadOnlySpan<T> items, ReadOnlySpan<T> defaults) where T : unmanaged
     {

@@ -88,7 +88,7 @@ internal static partial class Program
 {
     private static void ScriptInput()
     {
-        Check(ScriptDescriptions.Of(typeof(Listener)).Hooks == (ScriptHooks.Input | ScriptHooks.UnhandledInput), "the input hooks written down");
+        Check(ScriptTypes.Of(typeof(Listener)).Hooks == (ScriptHooks.Input | ScriptHooks.UnhandledInput), "the input hooks written down");
         var heard = new List<string>();
         using var world = TestWorld();
         var input = world.Input;
@@ -140,7 +140,7 @@ internal static partial class Program
 
     private static void ScriptMessages()
     {
-        Check(ScriptDescriptions.Of(typeof(Hearer)).Hears is not null, "the generator connects what a script hears");
+        Check(ScriptTypes.Of(typeof(Hearer)).Hears is not null, "the generator connects what a script hears");
         using var world = TestWorld();
         var hearer = world.Spawn().AddScript(new Hearer());
         var entity = hearer.Entity;

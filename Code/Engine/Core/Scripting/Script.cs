@@ -22,16 +22,19 @@ namespace Fluxion.Core.Scripting;
 ///     }
 /// }
 ///
-/// world.Spawn(new Transform2D()).AddScript(new Door());
+/// world.Spawn(new Transform2D()).AddScript&lt;Door&gt;();
 /// </code>
 /// Only the hooks a script overrides are called: Fluxion.Core.Generators writes down which, so a script with no
 /// <see cref="OnFixedUpdate"/> costs the fixed step nothing. A hook that throws is said in the log with its file and
-/// line and counted in <see cref="Scripts.Failures"/>; the other scripts run on.</summary>
+/// line and counted in <see cref="Scripts.Failures"/>; the other scripts run on.
+/// <para>A scene saves a script with its entity: its public fields and public auto-properties with public setters,
+/// those that do not hold what a new one holds. <c>[NonSerialized]</c> leaves one out, <c>[SavedAs]</c> renames one,
+/// and <see cref="ScriptType"/> lists them typed, for tools.</para></summary>
 public abstract class Script
 {
     internal Scripts? Owner;
     internal ScriptHooks Hooks;
-    internal Action<Script>? HearsWith;
+    private ScriptType? _scriptType;
     internal ScriptHearing? Hearings;
     /// <summary>When it was added, for <see cref="OnStop"/>s in the order the scripts were added.</summary>
     internal long Order;
@@ -83,6 +86,13 @@ public abstract class Script
 
     /// <summary>Whether it is on an entity and has not been taken off.</summary>
     public bool IsAttached => Owner is not null && !Stopped;
+
+    /// <summary>What the engine knows of the script's type: its hooks, and the fields a scene holds of it.</summary>
+    public ScriptType ScriptType
+    {
+        get => _scriptType ??= ScriptTypes.Of(GetType());
+        internal set => _scriptType = value;
+    }
 
     /// <summary>Before anything else of it: in the first fixed step or frame after it was added.</summary>
     protected virtual void OnStart() { }
@@ -138,6 +148,12 @@ public static class EntityScripts
         /// <summary>Puts <paramref name="script"/> on the entity, after the scripts already in its world.</summary>
         public TScript AddScript<TScript>(TScript script) where TScript : Script =>
             entity.World.ModuleOrAdd<Scripts>().Add(entity, script);
+
+        /// <summary>Puts a new <typeparamref name="TScript"/>, its fields at their defaults, on the entity.</summary>
+        public TScript AddScript<TScript>() where TScript : Script, new() => entity.AddScript(new TScript());
+
+        /// <summary>Puts a new script of <paramref name="type"/> on the entity: what a tool that lists the types does.</summary>
+        public Script AddScript(ScriptType type) => entity.AddScript(type.Create());
 
         /// <summary>The entity's first script of <typeparamref name="TScript"/>'s type, or null.</summary>
         public TScript? GetScript<TScript>() where TScript : Script =>

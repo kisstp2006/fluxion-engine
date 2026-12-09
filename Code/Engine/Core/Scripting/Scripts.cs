@@ -70,11 +70,11 @@ public sealed partial class Scripts : WorldModule
         ArgumentNullException.ThrowIfNull(script);
         if (script.Owner is not null) throw new InvalidOperationException($"{script.GetType().Name} is on an entity already");
         if (!entity.IsAlive) throw new InvalidOperationException($"{entity} is not alive to take {script.GetType().Name}");
-        var description = ScriptDescriptions.Of(script.GetType());
+        var type = ScriptTypes.Of(script.GetType());
         script.Owner = this;
         script.Entity = entity;
-        script.Hooks = description.Hooks;
-        script.HearsWith = description.Hears;
+        script.ScriptType = type;
+        script.Hooks = type.Hooks;
         script.Order = _added++;
         if (!_byEntity.TryGetValue(entity.Id, out var onEntity))
         {
@@ -104,6 +104,9 @@ public sealed partial class Scripts : WorldModule
 
     internal IReadOnlyList<Script> On(Entity entity) =>
         _byEntity.TryGetValue(entity.Id, out var onEntity) ? onEntity.AsReadOnly() : [];
+
+    /// <summary>The scripts on an entity, taken off ones too until the frame ends; null for none.</summary>
+    internal List<Script>? ListOn(EntityId entity) => _byEntity.GetValueOrDefault(entity);
 
     /// <summary>The entity died: its scripts stop at the frame's end. Said by the tree, as the entity goes.</summary>
     internal void Died(EntityId entity)
@@ -136,7 +139,7 @@ public sealed partial class Scripts : WorldModule
             _current = script;
             try
             {
-                script.HearsWith?.Invoke(script);
+                script.ScriptType.Hears?.Invoke(script);
                 if ((hooks & ScriptHooks.Start) != 0) script.Start();
             }
             catch (Exception failure)
