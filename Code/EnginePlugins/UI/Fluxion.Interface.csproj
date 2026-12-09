@@ -16,6 +16,5 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-ui/Code/RendererCore/UI/Managed/Fluxion.UI.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
-    <EmbeddedResource Include="../../../Data/Base/Shaders/UI/interface.fxs" LogicalName="Fluxion.Plugins.UI.interface.fxs" />
   </ItemGroup>
 </Project>
