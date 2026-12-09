@@ -12,6 +12,9 @@ public abstract class WorldModule : IDisposable
     /// <summary>Adds the module's systems, handlers and state. Called once, when it joins.</summary>
     protected abstract void Initialize();
 
+    /// <summary>Once a frame, at its very end, after the tree has let go of the dead.</summary>
+    protected internal virtual void OnFrameEnd() { }
+
     internal void Join(GameWorld world)
     {
         World = world;

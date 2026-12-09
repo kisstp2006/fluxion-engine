@@ -2,6 +2,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 using Fluxion.Id;
 
@@ -62,6 +63,8 @@ public sealed class EntityTree
         public bool Placed;
         /// <summary>Has message connections to drop when it dies.</summary>
         public bool Connected;
+        /// <summary>Has scripts to stop when it dies.</summary>
+        public bool Scripted;
         public Family Children;
         /// <summary>Its name's roster: what it is called, and who else is.</summary>
         public Roster? Named;
@@ -781,6 +784,9 @@ public sealed class EntityTree
     /// <summary>Marks an entity as one with message connections to drop when it dies.</summary>
     internal void Connected(EntityId entity) => Track(entity).Connected = true;
 
+    /// <summary>Marks an entity as one with scripts to stop when it dies.</summary>
+    internal void Scripted(EntityId entity) => Track(entity).Scripted = true;
+
     /// <summary>Lets go of everything the tree holds of an entity and of what hangs from it, unhanging it from its
     /// parent, and despawns them all: the ones still alive.</summary>
     private void Forget(EntityId top)
@@ -817,6 +823,7 @@ public sealed class EntityTree
         for (var group = 0; group < node.GroupCount; group++)
             if (_groups.TryGetValue(node.Groups![group], out var members)) MarkDead(members, _groupsWithDead);
         if (node.Connected) _world.Messages.Forget(entity);
+        if (node.Scripted && _world.TryGetModule<Scripts>(out var scripts)) scripts.Died(entity);
         if (node.Parent.IsNone && !node.Placed) _unplacedStale = true;
         if (node.Children.Members is { } children) _letGo.Add(children);
         node = default;

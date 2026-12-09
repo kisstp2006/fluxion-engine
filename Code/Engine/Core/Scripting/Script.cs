@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using Fluxion.Core.Input;
+using Fluxion.Core.Time;
+using Fluxion.Core.World;
+
+namespace Fluxion.Core.Scripting;
+
+/// <summary>The game's logic for one entity: an object on it whose hooks the world calls, in the order the scripts were
+/// added, before the game's systems of the same phase. The work many entities share belongs in a
+/// <see cref="GameSystem"/>.
+/// <code>
+/// public sealed class Door : Script
+/// {
+///     public bool Open;
+///
+///     protected override void OnStart() => Entity.Connect((Entity _, in TimerTimeout _) => Open = !Open);
+///
+///     protected override void OnUpdate(float delta)
+///     {
+///         if (Open) Entity.Get&lt;Transform2D&gt;().Value.Rotation += delta;
+///     }
+/// }
+///
+/// world.Spawn(new Transform2D()).AddScript(new Door());
+/// </code>
+/// Only the hooks a script overrides are called: Fluxion.Core.Generators writes down which, so a script with no
+/// <see cref="OnFixedUpdate"/> costs the fixed step nothing. A hook that throws is said in the log with its file and
+/// line and counted in <see cref="Scripts.Failures"/>; the other scripts run on.</summary>
+public abstract class Script
+{
+    internal Scripts? Owner;
+    internal ScriptHooks Hooks;
+    /// <summary>When it was added, for <see cref="OnStop"/>s in the order the scripts were added.</summary>
+    internal long Order;
+    internal bool Started;
+
+    // What a hook's walk asks of each script, in one byte it reads once: whether it is taken off, switched off, or on
+    // an entity that was not active when the walk last looked (asked again only when the world's structure has
+    // changed since), and which of the world's paused and unpaused frames it runs in.
+    internal const byte Stopping = 1 << 0, Disabled = 1 << 1, Inactive = 1 << 2, Blocked = Stopping | Disabled;
+    private const int PauseShift = 3;
+    internal const int RunsUnpaused = 1 << PauseShift + (int)PauseBehavior.Pausable | 1 << PauseShift + (int)PauseBehavior.Always;
+    internal const int RunsWhenPaused = 1 << PauseShift + (int)PauseBehavior.WhenPaused | 1 << PauseShift + (int)PauseBehavior.Always;
+    internal byte State = 1 << PauseShift + (int)PauseBehavior.Pausable;
+
+    internal bool Stopped
+    {
+        get => (State & Stopping) != 0;
+        set => Flag(Stopping, value);
+    }
+
+    private void Flag(byte flag, bool on) => State = (byte)(on ? State | flag : State & ~flag);
+
+    /// <summary>The entity it is on.</summary>
+    public Entity Entity { get; internal set; }
+
+    /// <summary>The entity's world.</summary>
+    public GameWorld World => Entity.World;
+
+    /// <summary>The world's time: the frame's delta, or the fixed step's inside <see cref="OnFixedUpdate"/>.</summary>
+    protected FrameTime Time => World.Time;
+
+    /// <summary>What the player does.</summary>
+    protected InputManager Input => World.Input;
+
+    /// <summary>Whether its <see cref="OnFixedUpdate"/> and <see cref="OnUpdate"/> are called; off, it keeps its place
+    /// and its state.</summary>
+    public bool Enabled
+    {
+        get => (State & Disabled) == 0;
+        set => Flag(Disabled, !value);
+    }
+
+    /// <summary>Whether it runs while the world is paused: not, by default; a pause menu's only then; or always.</summary>
+    public PauseBehavior Pause
+    {
+        get => (PauseBehavior)BitOperations.TrailingZeroCount(State >> PauseShift);
+        set => State = (byte)(State & (1 << PauseShift) - 1 | 1 << PauseShift + (int)value);
+    }
+
+    /// <summary>Whether it is on an entity and has not been taken off.</summary>
+    public bool IsAttached => Owner is not null && !Stopped;
+
+    /// <summary>Before anything else of it: in the first fixed step or frame after it was added.</summary>
+    protected virtual void OnStart() { }
+
+    /// <summary>Every fixed step, at <see cref="FrameTime.FixedDelta"/>, while its entity is active.</summary>
+    protected virtual void OnFixedUpdate(float delta) { }
+
+    /// <summary>Every frame, while its entity is active.</summary>
+    protected virtual void OnUpdate(float delta) { }
+
+    /// <summary>Last, if it started: at the end of the frame its entity died in or it was taken off, or when the world
+    /// ends.</summary>
+    protected virtual void OnStop() { }
+
+    /// <summary>Sends <paramref name="message"/> to its entity: what <see cref="Entity.Connect{TMessage}"/> hears.</summary>
+    protected void Emit<TMessage>(in TMessage message) where TMessage : struct => Entity.Send(message);
+
+    /// <summary>Takes it off its entity: no hook of it is called after this, and <see cref="OnStop"/> at the end of the
+    /// frame.</summary>
+    public void Remove() => Owner?.Remove(this);
+
+    // What the world calls: the hooks stay protected to every assembly alike.
+    internal void Start() => OnStart();
+    internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
+    internal void Update(float delta) => OnUpdate(delta);
+    internal void Stop() => OnStop();
+}
+
+/// <summary>Scripts on an entity.</summary>
+public static class EntityScripts
+{
+    extension(Entity entity)
+    {
+        /// <summary>Puts <paramref name="script"/> on the entity, after the scripts already in its world.</summary>
+        public TScript AddScript<TScript>(TScript script) where TScript : Script =>
+            entity.World.ModuleOrAdd<Scripts>().Add(entity, script);
+
+        /// <summary>The entity's first script of <typeparamref name="TScript"/>'s type, or null.</summary>
+        public TScript? GetScript<TScript>() where TScript : Script =>
+            !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.Find<TScript>(entity) : null;
+
+        /// <summary>Every script on the entity, in the order they were added.</summary>
+        public IReadOnlyList<Script> Scripts =>
+            !entity.IsNone && entity.World.TryGetModule<Scripts>(out var scripts) ? scripts.On(entity) : [];
+    }
+}

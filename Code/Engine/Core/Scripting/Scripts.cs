@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Core.Scripting;
+
+/// <summary>A world's scripts: which entity each is on, and what calls their hooks. It joins a world with its first
+/// script. Each hook keeps a dense array of the scripts that override it, in the order they were added, and calls them
+/// one after another: a script hook is a plain virtual call, with no lookup and nothing allocated.</summary>
+public sealed class Scripts : WorldModule
+{
+    /// <summary>The scripts that override one hook, in the order they were added; the taken off are closed up at the
+    /// frame's end, so a walk never loses its place.</summary>
+    private sealed class HookList
+    {
+        public Script[] Items = [];
+        public int Count;
+
+        public void Add(Script script)
+        {
+            if (Count == Items.Length) Array.Resize(ref Items, Math.Max(Count * 2, InitialCapacity));
+            Items[Count++] = script;
+        }
+
+        public void DropStopped()
+        {
+            var kept = 0;
+            for (var index = 0; index < Count; index++)
+                if (!Items[index].Stopped) Items[kept++] = Items[index];
+            Array.Clear(Items, kept, Count - kept);
+            Count = kept;
+        }
+    }
+
+    private const int InitialCapacity = 16;
+
+    private readonly HookList _fixed = new(), _update = new(), _stop = new();
+    private readonly List<Script> _starting = [], _stopping = [];
+    private readonly Dictionary<EntityId, List<Script>> _byEntity = [];
+    private long _added;
+    /// <summary>The world's structure when every script's <see cref="Script.Active"/> was last asked.</summary>
+    private ulong _activeAt = ulong.MaxValue;
+
+    /// <summary>How many scripts are on entities.</summary>
+    public int Count { get; private set; }
+
+    /// <summary>How many hooks have thrown.</summary>
+    public int Failures { get; private set; }
+
+    /// <summary>What the last hook to throw threw.</summary>
+    public Exception? LastFailure { get; private set; }
+
+    protected override void Initialize()
+    {
+        World.AddSystem(new FixedScripts(this));
+        World.AddSystem(new FrameScripts(this));
+    }
+
+    internal TScript Add<TScript>(Entity entity, TScript script) where TScript : Script
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        if (script.Owner is not null) throw new InvalidOperationException($"{script.GetType().Name} is on an entity already");
+        if (!entity.IsAlive) throw new InvalidOperationException($"{entity} is not alive to take {script.GetType().Name}");
+        script.Owner = this;
+        script.Entity = entity;
+        script.Hooks = ScriptDescriptions.Of(script.GetType());
+        script.Order = _added++;
+        if (!_byEntity.TryGetValue(entity.Id, out var onEntity))
+        {
+            _byEntity.Add(entity.Id, onEntity = []);
+            World.Tree.Scripted(entity.Id);
+        }
+        onEntity.Add(script);
+        _starting.Add(script);
+        Count++;
+        return script;
+    }
+
+    internal void Remove(Script script)
+    {
+        if (script.Owner != this || script.Stopped) return;
+        script.Stopped = true;
+        _stopping.Add(script);
+    }
+
+    internal TScript? Find<TScript>(Entity entity) where TScript : Script
+    {
+        if (_byEntity.TryGetValue(entity.Id, out var onEntity))
+            foreach (var script in onEntity)
+                if (!script.Stopped && script is TScript found) return found;
+        return null;
+    }
+
+    internal IReadOnlyList<Script> On(Entity entity) =>
+        _byEntity.TryGetValue(entity.Id, out var onEntity) ? onEntity.AsReadOnly() : [];
+
+    /// <summary>The entity died: its scripts stop at the frame's end. Said by the tree, as the entity goes.</summary>
+    internal void Died(EntityId entity)
+    {
+        if (!_byEntity.TryGetValue(entity, out var onEntity)) return;
+        foreach (var script in onEntity)
+        {
+            if (script.Stopped) continue;
+            script.Stopped = true;
+            _stopping.Add(script);
+        }
+    }
+
+    /// <summary>Starts what was added since, in the order it was added; a script added by an <c>OnStart</c> starts in
+    /// the same pass.</summary>
+    private void StartAdded()
+    {
+        for (var index = 0; index < _starting.Count; index++)
+        {
+            var script = _starting[index];
+            if (script.Stopped) continue;
+            script.Started = true;
+            MarkActive(script);
+            var hooks = script.Hooks;
+            if ((hooks & ScriptHooks.FixedUpdate) != 0) _fixed.Add(script);
+            if ((hooks & ScriptHooks.Update) != 0) _update.Add(script);
+            if ((hooks & ScriptHooks.Stop) != 0) _stop.Add(script);
+            if ((hooks & ScriptHooks.Start) == 0) continue;
+            try
+            {
+                script.Start();
+            }
+            catch (Exception failure)
+            {
+                Fail(script, nameof(Script.Start), failure);
+            }
+        }
+        _starting.Clear();
+    }
+
+    private void RunFixed() => Run(_fixed, fixedStep: true);
+
+    private void RunUpdate() => Run(_update, fixedStep: false);
+
+    private void Run(HookList hook, bool fixedStep)
+    {
+        if (_starting.Count > 0) StartAdded();
+        var world = World;
+        var entities = world.Entities;
+        if (entities.Structure != _activeAt) RefreshActive(entities);
+        var delta = world.Time.Delta;
+        var allowed = world.Paused ? Script.RunsWhenPaused : Script.RunsUnpaused;
+        var activeAt = _activeAt;
+        var scripts = hook.Items;
+        var count = hook.Count;
+        var index = 0;
+        // The try is around the walk, not each call: a hook that throws is reported and the walk goes on after it.
+        while (index < count)
+        {
+            try
+            {
+                for (; index < count; index++)
+                {
+                    var script = scripts[index];
+                    var state = script.State;
+                    if ((state & allowed) == 0 || (state & Script.Blocked) != 0) continue;
+                    // A hook before this one changed the world: ask this entity alone rather than every one again.
+                    if (entities.Structure == activeAt ? (state & Script.Inactive) != 0 : !script.Entity.IsActive) continue;
+                    if (fixedStep) script.FixedUpdate(delta);
+                    else script.Update(delta);
+                }
+            }
+            catch (Exception failure)
+            {
+                Fail(scripts[index], fixedStep ? "OnFixedUpdate" : "OnUpdate", failure);
+                index++;
+            }
+        }
+    }
+
+    private void RefreshActive(Ecs.World entities)
+    {
+        RefreshActive(_fixed);
+        RefreshActive(_update);
+        _activeAt = entities.Structure;
+    }
+
+    private static void RefreshActive(HookList hook)
+    {
+        var scripts = hook.Items;
+        for (var index = 0; index < hook.Count; index++) MarkActive(scripts[index]);
+    }
+
+    private static void MarkActive(Script script) =>
+        script.State = (byte)(script.Stopped || script.Entity.IsActive ? script.State & ~Script.Inactive : script.State | Script.Inactive);
+
+    /// <summary>The scripts taken off this frame, and those whose entity died, stop: their <c>OnStop</c> in the order
+    /// they were added, and they leave every hook.</summary>
+    protected internal override void OnFrameEnd()
+    {
+        if (_stopping.Count == 0) return;
+        if (_stopping.Count > 1) _stopping.Sort(static (left, right) => left.Order.CompareTo(right.Order));
+        // An OnStop that takes off another script adds to the list being walked; it stops in this pass too.
+        for (var index = 0; index < _stopping.Count; index++)
+        {
+            var script = _stopping[index];
+            Forget(script);
+            if (!script.Started || (script.Hooks & ScriptHooks.Stop) == 0) continue;
+            try
+            {
+                script.Stop();
+            }
+            catch (Exception failure)
+            {
+                Fail(script, "OnStop", failure);
+            }
+        }
+        _fixed.DropStopped();
+        _update.DropStopped();
+        _stop.DropStopped();
+        // Off its entity, a script may be put on one again.
+        foreach (var script in _stopping)
+        {
+            script.Owner = null;
+            script.Started = script.Stopped = false;
+        }
+        _stopping.Clear();
+    }
+
+    private void Forget(Script script)
+    {
+        Count--;
+        if (_byEntity.TryGetValue(script.Entity.Id, out var onEntity))
+        {
+            onEntity.Remove(script);
+            if (onEntity.Count == 0) _byEntity.Remove(script.Entity.Id);
+        }
+    }
+
+    private void Fail(Script script, string hook, Exception failure)
+    {
+        Failures++;
+        LastFailure = failure;
+        Log.Error($"{script.GetType().Name}.{hook} on {script.Entity} threw {failure.GetType().Name}: {failure.Message}{Where(failure)}");
+    }
+
+    /// <summary>Where it was thrown: the first frame with a file, " at Door.cs:12"; in a build with no line
+    /// information, as one compiled ahead of time, the trace's first frame, " at Door.OnUpdate(Single) + 0x2a".</summary>
+    private static string Where(Exception failure)
+    {
+        foreach (var frame in new StackTrace(failure, fNeedFileInfo: true).GetFrames())
+            if (frame.GetFileName() is { } file)
+                return $" at {Path.GetFileName(file)}:{frame.GetFileLineNumber()}";
+        var trace = failure.StackTrace.AsSpan().TrimStart();
+        var end = trace.IndexOfAny("\r\n");
+        return trace.IsEmpty ? "" : " " + (end < 0 ? trace : trace[..end]).TrimEnd().ToString();
+    }
+
+    /// <summary>The world ends: every script that started and has not stopped, stops, in the order they were added.</summary>
+    public override void Dispose()
+    {
+        OnFrameEnd();
+        var scripts = _stop.Items;
+        for (var index = 0; index < _stop.Count; index++)
+        {
+            var script = scripts[index];
+            if (script.Stopped) continue;
+            script.Stopped = true;
+            try
+            {
+                script.Stop();
+            }
+            catch (Exception failure)
+            {
+                Fail(script, "OnStop", failure);
+            }
+        }
+        _stop.Count = 0;
+        base.Dispose();
+    }
+
+    /// <summary>The scripts' fixed step, before the game's.</summary>
+    [RunIn(Phase.Fixed, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
+    internal sealed class FixedScripts(Scripts scripts) : GameSystem
+    {
+        protected override void Update() => scripts.RunFixed();
+    }
+
+    /// <summary>The scripts' frame, before the game's.</summary>
+    [RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
+    internal sealed class FrameScripts(Scripts scripts) : GameSystem
+    {
+        protected override void Update() => scripts.RunUpdate();
+    }
+}

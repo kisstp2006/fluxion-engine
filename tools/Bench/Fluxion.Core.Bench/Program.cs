@@ -1,29 +1,44 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// What the core costs a frame: systems called, messages heard, fixed steps,
+// What the core costs a frame: systems called, scripts' hooks, messages heard, fixed steps,
 // the input with its actions, and the application's frame on the headless platform;
 // then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
+using Fluxion.Core.Scripting;
 
 const int SystemCount = 50, MessagesPerFrame = 1000, WarmUpFrames = 1000, MeasuredFrames = 20000, Runs = 5;
 const int ActionCount = 32, EventsPerFrame = 4;
+const int ScriptCount = 10000, ScriptWarmUpFrames = 100, ScriptFrames = 500;
 const float FrameSeconds = 1f / 60f;
 
-double BestNanosecondsPerFrame(GameWorld world)
+double BestNanosecondsPerFrame(GameWorld world, int warmUpFrames = WarmUpFrames, int measuredFrames = MeasuredFrames)
 {
-    for (var frame = 0; frame < WarmUpFrames; frame++) world.Step();
+    for (var frame = 0; frame < warmUpFrames; frame++) world.Step();
     var best = double.MaxValue;
     for (var run = 0; run < Runs; run++)
     {
         var started = Stopwatch.GetTimestamp();
-        for (var frame = 0; frame < MeasuredFrames; frame++) world.Step();
-        best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalNanoseconds / MeasuredFrames);
+        for (var frame = 0; frame < measuredFrames; frame++) world.Step();
+        best = Math.Min(best, Stopwatch.GetElapsedTime(started).TotalNanoseconds / measuredFrames);
     }
     return best;
 }
 
+double emptyFrame;
 using (var empty = new GameWorld(new FrameTime(FrameSeconds)))
-    Console.WriteLine($"an empty frame (no systems):              {BestNanosecondsPerFrame(empty),8:F1} ns");
+{
+    emptyFrame = BestNanosecondsPerFrame(empty);
+    Console.WriteLine($"an empty frame (no systems):              {emptyFrame,8:F1} ns");
+}
+
+// What tools/Bench/core_bench.zig measures of Flux scripts: a field of the script's own moved on each frame.
+using (var scripted = new GameWorld(new FrameTime(FrameSeconds)))
+{
+    var movers = new Mover[ScriptCount];
+    for (var index = 0; index < ScriptCount; index++) movers[index] = scripted.Spawn().AddScript(new Mover());
+    var frame = BestNanosecondsPerFrame(scripted, ScriptWarmUpFrames, ScriptFrames);
+    Console.WriteLine($"a script's update, of {ScriptCount}:            {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({movers[^1].X:F1} s)");
+}
 
 using (var systems = new GameWorld(new FrameTime(FrameSeconds)))
 {
@@ -89,6 +104,13 @@ TreeBench.Run();
 internal readonly record struct Hit(int Damage);
 
 /// <summary>A system that only counts its calls.</summary>
+internal sealed class Mover : Script
+{
+    public float X;
+
+    protected override void OnUpdate(float delta) => X += delta;
+}
+
 internal sealed class Counter : GameSystem
 {
     public long Calls;
