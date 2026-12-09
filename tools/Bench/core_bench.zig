@@ -40,6 +40,17 @@ const mover_script =
     \\    }
     \\}
 ;
+/// What the C# bench's `Checker` script does: the mover, asking its entity
+/// whether it is alive first, an engine call on each frame.
+const checker_script =
+    \\struct Checker {
+    \\    var x: float = 0;
+    \\
+    \\    fn update(self, dt: float) {
+    \\        if (self.entity.alive()) { self.x += dt; }
+    \\    }
+    \\}
+;
 /// What the C# bench's `Guard` script holds: five fields a scene gives, one
 /// seen as it starts.
 const guard_script =
@@ -256,6 +267,20 @@ pub fn main(init: std.process.Init) !void {
         best_scripted = @min(best_scripted, since(io, began) / script_frames);
     }
     try out.print("a script's update, of {d}:            {d:8.2} ns\n", .{ script_count, (best_scripted - best_frame) / script_count });
+
+    const checking = try headlessApp(gpa, io);
+    defer checking.destroy();
+    try checking.useScripts(.{});
+    const checker = try checking.addScript("checker.flux", checker_script);
+    for (0..script_count) |_| _ = try checking.world.spawnWith(.{fx.Script.of(checker)});
+    for (0..script_warm_up_frames) |_| _ = try checking.step();
+    var best_checking: f64 = std.math.floatMax(f64);
+    for (0..runs) |_| {
+        const began = std.Io.Timestamp.now(io, .awake);
+        for (0..script_frames) |_| _ = try checking.step();
+        best_checking = @min(best_checking, since(io, began) / script_frames);
+    }
+    try out.print("a script's update that asks its entity:     {d:8.2} ns\n", .{(best_checking - best_frame) / script_count});
 
     const waiting = try headlessApp(gpa, io);
     defer waiting.destroy();

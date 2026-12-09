@@ -44,6 +44,15 @@ using (var scripted = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"a script's update, of {ScriptCount}:            {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({movers[^1].X:F1} s)");
 }
 
+// The mover asking its entity whether it is alive first: an engine call from a script.
+using (var checking = new GameWorld(new FrameTime(FrameSeconds)))
+{
+    var checkers = new Checker[ScriptCount];
+    for (var index = 0; index < ScriptCount; index++) checkers[index] = checking.Spawn().AddScript(new Checker());
+    var frame = BestNanosecondsPerFrame(checking, ScriptWarmUpFrames, ScriptFrames);
+    Console.WriteLine($"a script's update that asks its entity:     {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({checkers[^1].X:F1} s)");
+}
+
 // And what it measures of a Flux task: a loop that moves a field and awaits the next frame.
 using (var waiting = new GameWorld(new FrameTime(FrameSeconds)))
 {
@@ -153,6 +162,17 @@ internal sealed class Mover : Script
     public float X;
 
     protected override void OnUpdate(float delta) => X += delta;
+}
+
+/// <summary>The mover, asking its entity whether it is alive first.</summary>
+internal sealed class Checker : Script
+{
+    public float X;
+
+    protected override void OnUpdate(float delta)
+    {
+        if (Entity.IsAlive) X += delta;
+    }
 }
 
 internal sealed class Waiter : Script
