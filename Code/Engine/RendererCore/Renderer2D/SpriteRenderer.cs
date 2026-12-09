@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
@@ -7,8 +8,9 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer2D;
 
-/// <summary>What the last frame of the 2D world drew.</summary>
-public readonly record struct SpriteRendererStats(int Drawn, int Culled, int DrawCalls);
+/// <summary>What the last frame of the 2D world drew: its quads and draws, and the tile maps' chunks drawn and culled,
+/// each as one before its tiles are looked at.</summary>
+public readonly record struct SpriteRendererStats(int Drawn, int Culled, int DrawCalls, int TileChunksDrawn = 0, int TileChunksCulled = 0);
 
 /// <summary>One quad on the GPU: its first corner and the way to the next, the way to the third and whether it is a
 /// triangle, its tint, and its region of the texture.</summary>
@@ -99,6 +101,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     private readonly int[] _counts = new int[Radix];
     private int _count;
     private int _culled;
+    private int _chunksDrawn, _chunksCulled;
 
     private readonly Dictionary<EntityId, LaidText> _laid = [];
     private readonly List<EntityId> _forgotten = [];
@@ -133,7 +136,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _frameNumber++;
         var world = _library.World;
         var clear = target.Clear;
-        _count = _culled = 0;
+        _count = _culled = _chunksDrawn = _chunksCulled = 0;
         var time = 0f;
         var view = View2D.Screen(target.Width, target.Height);
         if (world is not null && world.TryGetModule<Scene2D>(out var scene))
@@ -144,6 +147,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
             var transforms = world.ModuleOrAdd<Transforms2D>();
             var alpha = world.Time.Alpha;
             GatherSprites(world, transforms, view, alpha);
+            GatherTiles(world, transforms, view, alpha);
             GatherText(world, transforms, view, alpha);
             Forget();
             Sort();
@@ -157,7 +161,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var draws = _count > 0 ? Record(view, target.Width, target.Height, time) : 0;
         _commands.EndPass();
         _device.Submit(_commands);
-        Stats = new SpriteRendererStats(_count, _culled, draws);
+        Stats = new SpriteRendererStats(_count, _culled, draws, _chunksDrawn, _chunksCulled);
     }
 
     private void GatherSprites(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
@@ -190,6 +194,79 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 Add(SpriteInstance.Quad(placed.X, placed.Y, width, height, sprite.PivotX, sprite.PivotY, cosine, sine, sprite.Tint,
                         new Vector4(region.U0, region.V0, region.U1, region.V1)),
                     RankOf(sprite.Layer, sprite.Order, sprite.Blend, (uint)source), source, sprite.Blend);
+            }
+        }
+    }
+
+    /// <summary>Every tile of every chunk near the camera, as one quad each: a chunk is culled as a whole, and the
+    /// tiles of one sheet are one draw. A turned cell is a quad turned a quarter about its middle: see
+    /// <see cref="TileCell.DrawnFrom"/>.</summary>
+    private void GatherTiles(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
+    {
+        if (!world.TryGetModule<TileMaps>(out var maps) || maps.Maps.IsEmpty) return;
+        var (left, top, right, bottom) = view.Bounds;
+        var textures = _library.Textures;
+        var resources = _library.Resources;
+        foreach (var chunk in world.Entities.Query<Transform2D, TileMap>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var tileMaps = chunk.Column<TileMap>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < tileMaps.Length; row++)
+            {
+                ref readonly var map = ref tileMaps[row];
+                if (!map.Visible || map.Tint.A <= 0) continue;
+                var tiles = maps.ChunksOf(entities[row]);
+                if (tiles.IsEmpty || !transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
+                var set = resources.Get(map.TileSet);
+                var tileWidth = (float)(set?.TileWidth ?? TileSet.DefaultTileSize);
+                var tileHeight = (float)(set?.TileHeight ?? TileSet.DefaultTileSize);
+                var chunkWidth = tileWidth * TileChunk.Side;
+                var chunkHeight = tileHeight * TileChunk.Side;
+                var reach = MathF.Abs(chunkWidth * placed.ScaleX) + MathF.Abs(chunkHeight * placed.ScaleY);
+                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                // One cell to the right and one down, in the world: a tile's quad is these two, and a turned tile's is
+                // the same quad a quarter turn round, the second backwards and then the first.
+                var across = new Vector2(cosine, sine) * (tileWidth * placed.ScaleX);
+                var down = new Vector2(-sine, cosine) * (tileHeight * placed.ScaleY);
+                var origin = new Vector2(placed.X, placed.Y);
+                var tint = new Vector4(map.Tint.R, map.Tint.G, map.Tint.B, map.Tint.A);
+                var white = RankOf(map.Layer, map.Order, SpriteBlend.Alpha, 0);
+                var (sheet, sheetSource, rank) = (default(TileSheet), -1, white);
+                foreach (var held in tiles)
+                {
+                    var centre = origin + across * (held.X * TileChunk.Side + TileChunk.Side / 2f) + down * (held.Y * TileChunk.Side + TileChunk.Side / 2f);
+                    if (centre.X + reach < left || centre.X - reach > right || centre.Y + reach < top || centre.Y - reach > bottom)
+                    {
+                        _chunksCulled++;
+                        continue;
+                    }
+                    _chunksDrawn++;
+                    // The middle of the chunk's first cell, so a turned quad turns about its own.
+                    var first = origin + across * (held.X * TileChunk.Side + 0.5f) + down * (held.Y * TileChunk.Side + 0.5f);
+                    var cells = held.Cells;
+                    for (var index = 0; index < cells.Length; index++)
+                    {
+                        var cell = cells[index];
+                        if (cell.IsEmpty) continue;
+                        // A map with no tile set draws white squares its tint colours.
+                        if (cell.Source != sheetSource && set is not null)
+                        {
+                            (sheet, sheetSource) = (set.SheetOf(textures, cell.Source), cell.Source);
+                            rank = sheet.Texture.IsNone ? white : RankOf(map.Layer, map.Order, SpriteBlend.Alpha, sheet.Texture.Index);
+                        }
+                        var (region, turned) = cell.DrawnFrom(sheet.RegionOf(cell));
+                        var middle = first + across * (index % TileChunk.Side) + down * (index / TileChunk.Side);
+                        var (edge, side) = turned ? (-down, across) : (across, down);
+                        var corner = middle - 0.5f * edge - 0.5f * side;
+                        Add(new SpriteInstance
+                            {
+                                Place = new(corner.X, corner.Y, edge.X, edge.Y), Shape = new(side.X, side.Y, 0, 0), Tint = tint,
+                                Region = new(region.U0, region.V0, region.U1, region.V1),
+                            },
+                            rank, (int)sheet.Texture.Index, SpriteBlend.Alpha);
+                    }
+                }
             }
         }
     }
@@ -262,6 +339,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _forgotten.Clear();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Add(in SpriteInstance instance, UInt128 rank, int source, SpriteBlend blend)
     {
         if (_count == _instances.Length) Grow();
@@ -271,6 +349,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _count++;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void Grow()
     {
         var room = _instances.Length * 2;
@@ -299,28 +378,32 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var ranks = _ranks.AsSpan(0, _count);
         var sorted = true;
         for (var at = 1; at < ranks.Length && sorted; at++) sorted = ranks[at - 1].Rank <= ranks[at].Rank;
-        if (!sorted)
+        if (sorted)
         {
-            UInt128 differ = 0;
-            var first = ranks[0].Rank;
-            foreach (ref readonly var ranked in ranks) differ |= ranked.Rank ^ first;
-            var from = ranks;
-            var into = _room.AsSpan(0, _count);
-            for (var place = 0; place < RankBytes; place++)
-            {
-                var shift = place * 8;
-                if ((byte)(differ >> shift) == 0) continue;
-                Array.Clear(_counts);
-                foreach (ref readonly var ranked in from) _counts[(byte)(ranked.Rank >> shift)]++;
-                var total = 0;
-                for (var digit = 0; digit < Radix; digit++) (total, _counts[digit]) = (total + _counts[digit], total);
-                foreach (ref readonly var ranked in from) into[_counts[(byte)(ranked.Rank >> shift)]++] = ranked;
-                var swap = from;
-                from = into;
-                into = swap;
-            }
-            ranks = from;
+            // In order as gathered: the gathered instances are the ones drawn, and the next frame gathers into the others.
+            (_sortedInstances, _instances) = (_instances, _sortedInstances);
+            (_sortedDrawn, _drawn) = (_drawn, _sortedDrawn);
+            return;
         }
+        UInt128 differ = 0;
+        var first = ranks[0].Rank;
+        foreach (ref readonly var ranked in ranks) differ |= ranked.Rank ^ first;
+        var from = ranks;
+        var into = _room.AsSpan(0, _count);
+        for (var place = 0; place < RankBytes; place++)
+        {
+            var shift = place * 8;
+            if ((byte)(differ >> shift) == 0) continue;
+            Array.Clear(_counts);
+            foreach (ref readonly var ranked in from) _counts[(byte)(ranked.Rank >> shift)]++;
+            var total = 0;
+            for (var digit = 0; digit < Radix; digit++) (total, _counts[digit]) = (total + _counts[digit], total);
+            foreach (ref readonly var ranked in from) into[_counts[(byte)(ranked.Rank >> shift)]++] = ranked;
+            var swap = from;
+            from = into;
+            into = swap;
+        }
+        ranks = from;
         for (var at = 0; at < ranks.Length; at++)
         {
             var found = ranks[at].At;

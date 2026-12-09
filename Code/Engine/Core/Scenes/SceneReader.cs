@@ -218,6 +218,12 @@ public sealed class SceneReader
                 component.Read(this, entity, member.Value, instance);
                 _component = "";
             }
+            else if (SceneBeside.Find(member.Name) is { } beside)
+            {
+                _component = member.Name;
+                beside.Read(this, entity, member.Value);
+                _component = "";
+            }
             else World.ModuleOrAdd<SceneKept>().Keep(entity, member.Name, member.Value.GetRawText());
         }
         if (!on) tree.SetEnabled(entity, false);

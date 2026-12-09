@@ -310,6 +310,7 @@ one library, and a compiler message reading
 | `example-pong` | A whole game in one file: two paddles, a ball and a scoreboard, with components of its own the engine has never heard of |
 | `example-creatures` | The 2D layer: a sprite sheet, animation, things attached to other things, and a camera that follows |
 | `example-crates` | Physics: crates, a ramp, a ball on a rod, a sensor that counts what falls into it, and a ray |
+| `example-tiles` | Tile maps: a level painted from a tile set, every way a tile turns, a map blocked out before its art exists, and crates standing on the tiles |
 | `example-shapes` | The 3D layer: shapes made from numbers, the sun, a camera going round them, and a click that picks one |
 | `example-light` | The light from everywhere: a room baked into a lightmap at startup, a probe volume - its light as baked, or lit again every frame as the lamp changes colour - and a reflection probe in a chrome ball |
 

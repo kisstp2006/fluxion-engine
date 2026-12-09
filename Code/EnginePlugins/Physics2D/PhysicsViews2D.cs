@@ -57,6 +57,9 @@ public sealed class DrawPhysicsViews2D : GameSystem
         {
             for (var index = 0; index < _physics.Room; index++)
                 if (_physics.TryShapeAt(index, out var shape, out var body)) DrawShape(pen, shape, body, alpha);
+            foreach (var body in _physics.TileBodies)
+                for (var shape = _physics.Physics.Get(body).FirstShape; !shape.IsNone; shape = _physics.Physics.NextShapeOnBody(shape))
+                    DrawShape(pen, shape, body, alpha);
         }
         if (views.Bodies)
         {

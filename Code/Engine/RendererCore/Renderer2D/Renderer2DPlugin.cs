@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 
 namespace Fluxion.Renderer2D;
@@ -11,9 +14,9 @@ namespace Fluxion.Renderer2D;
         Description = "Sprites, text, sprite animations and tile maps, drawn through a 2D camera in one instanced draw for each texture.")]
 public sealed class Renderer2DPlugin : GamePlugin;
 
-/// <summary>What the 2D world is drawn from and with: its textures, fonts and animations, held while the game runs,
-/// and the layer that draws the running state's world. With no GPU - a server, a test - the textures keep their sizes
-/// and nothing is drawn.</summary>
+/// <summary>What the 2D world is drawn from and with: its textures, fonts, animations and tile sets, held while the
+/// game runs, and the layer that draws the running state's world. With no GPU - a server, a test - the textures keep
+/// their sizes and nothing is drawn.</summary>
 public sealed class Graphics2D : GameService
 {
     private readonly GameApplication _application;
@@ -25,14 +28,31 @@ public sealed class Graphics2D : GameService
         Textures = new Textures2D(device);
         Fonts = new Fonts2D(device);
         SpriteFrames = new SpriteFramesLibrary(Textures);
+        application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         if (application.Graphics is { } graphics) Renderer = new SpriteRenderer(this, graphics);
     }
 
     public Textures2D Textures { get; }
     public Fonts2D Fonts { get; }
     public SpriteFramesLibrary SpriteFrames { get; }
+    /// <summary>What tile sets and the game's other assets are loaded through.</summary>
+    public ResourceManager Resources => _application.Resources;
     /// <summary>The layer that draws the 2D world; null with no GPU.</summary>
     public SpriteRenderer? Renderer { get; }
+
+    /// <summary>A <c>.tileset</c> and its sheets, read now: see <see cref="TileSet"/>.</summary>
+    public Handle<TileSet> LoadTileSet(AssetId id) => Resources.Load<TileSet>(id);
+
+    public Handle<TileSet> LoadTileSet(string path) => Resources.Load<TileSet>(path);
+
+    /// <summary>A tile set made in code, or from a file's text, kept under <paramref name="name"/>: a test's, or a
+    /// tool's. A name kept already takes the new set.</summary>
+    public Handle<TileSet> AddTileSet(string name, TileSet tiles) => Resources.Add(name, tiles);
+
+    public Handle<TileSet> AddTileSet(string name, string json) =>
+        Resources.Add(name, TileSet.Parse(name, System.Text.Encoding.UTF8.GetBytes(json), static problem => Log.Warning(problem)));
+
+    public TileSet? TileSetOf(Handle<TileSet> tiles) => Resources.Get(tiles);
 
     /// <summary>The world being drawn: the running state's.</summary>
     internal GameWorld? World => _application.State?.World;
@@ -47,12 +67,15 @@ public sealed class Graphics2D : GameService
         var scene = world.ModuleOrAdd<Scene2D>();
         scene.Library = this;
         world.ModuleOrAdd<Texts2D>();
+        world.ModuleOrAdd<TileMaps>();
         Fit(scene);
     }
 
     protected override void Update()
     {
-        if (World is { } world && world.TryGetModule<Scene2D>(out var scene)) Fit(scene);
+        if (World is not { } world) return;
+        if (world.TryGetModule<Scene2D>(out var scene)) Fit(scene);
+        if (world.TryGetModule<TileMaps>(out var maps)) maps.Prune();
     }
 
     /// <summary>The picture's size, for the systems that place things by it before it is drawn.</summary>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Buffers;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Resources;
@@ -22,7 +23,7 @@ public sealed class SceneWriter
     {
         World = world;
         _options = options;
-        Json = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = options.Indent > 0, IndentSize = Math.Max(1, options.Indent) });
+        Json = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = options.Indent > 0, IndentSize = Math.Max(1, options.Indent), Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
 
     public GameWorld World { get; }
@@ -83,6 +84,7 @@ public sealed class SceneWriter
                 if (Describe(id) is { Component: { } component } described) _written.Add((component, described.Disabled));
         _written.Sort(static (first, second) => string.CompareOrdinal(first.Component.Name, second.Component.Name));
         foreach (var (component, disabled) in _written) component.Write(this, entity, disabled);
+        foreach (var beside in SceneBeside.All) beside.Write(this, entity);
         if (_kept is not null)
             foreach (var (key, json) in _kept.UnknownOf(entity))
             {

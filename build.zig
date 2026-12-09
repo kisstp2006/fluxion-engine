@@ -158,6 +158,11 @@ pub fn build(b: *std.Build) void {
             .about = "Rigid bodies: crates, a ramp, a ball on a rod, and a basket that counts",
         },
         .{
+            .name = "tiles",
+            .step = "example-tiles",
+            .about = "Tile maps: a level from a tile set, every way a tile turns, a turned map, and crates standing on the tiles",
+        },
+        .{
             .name = "shapes",
             .step = "example-shapes",
             .about = "The 3D layer: shapes made from numbers, a camera going round them, the sun",
@@ -228,6 +233,19 @@ pub fn build(b: *std.Build) void {
         });
         compileWith(bench_core, llvm);
         b.step("bench-core", "Measure the tree, names, paths and a headless frame, as the C# core's bench does").dependOn(&b.addRunArtifact(bench_core).step);
+
+        // zig build bench-tiles: what the C# tiles bench measures, done by this engine.
+        const bench_tiles = b.addExecutable(.{
+            .name = "tiles-bench",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/Bench/tiles_bench.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "fluxion_engine", .module = mod }},
+            }),
+        });
+        compileWith(bench_tiles, llvm);
+        b.step("bench-tiles", "Measure cells painted and read, tile bodies made and frames of tiles, as the C# tiles bench does").dependOn(&b.addRunArtifact(bench_tiles).step);
     }
 
     // zig build visual-test: the shadows example drawn under each kind of
