@@ -18,7 +18,6 @@ public sealed class InterfaceRenderer : IDisposable
     private const int InitialCommands = 256;
     private const uint QuadCorners = 4;
 
-    private const string ShaderResource = "Fluxion.Plugins.UI.interface.fxs";
 
     private readonly Device _device;
     private readonly CommandList _commands = new(InitialCommands);
@@ -35,7 +34,7 @@ public sealed class InterfaceRenderer : IDisposable
     {
         _device = graphics.Device;
         _batcher = new Batcher(face, FirstRoom);
-        var (shader, module) = graphics.CreateShader(ReadShader(ShaderResource), Label);
+        var (shader, module) = graphics.CreateShader(Batcher.Shader, Label);
         _shader = shader;
         _batcher.Atlas.Pixels(out var atlasWidth, out var atlasHeight);
         var size = (uint)Marshal.SizeOf<Instance>();
@@ -130,14 +129,6 @@ public sealed class InterfaceRenderer : IDisposable
         _commands.NoScissor();
         _commands.EndPass();
         _device.Submit(_commands);
-    }
-
-    private static string ReadShader(string resource)
-    {
-        using var stream = typeof(InterfaceRenderer).Assembly.GetManifestResourceStream(resource)
-            ?? throw new InvalidOperationException($"no {resource} in the assembly");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
     }
 
     public void Dispose()
