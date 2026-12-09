@@ -3,6 +3,8 @@ using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Files;
 using Fluxion.Core.Input;
+using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Platform;
 
@@ -48,10 +50,13 @@ public class GameApplication : IDisposable
         {
             SettingsProblems = CVars.LoadFrom(Files);
             _settingsAsLoaded = CVars.Save();
+            using (var project = ProjectFile.Read(Files)) Plugins.Start(project, this, EngineVersion);
             Context = Context.Create(options.Backend);
         }
         catch
         {
+            Plugins.Dispose();
+            Resources.Dispose();
             Files.Dispose();
             throw;
         }
@@ -66,6 +71,8 @@ public class GameApplication : IDisposable
         catch
         {
             Context.Dispose();
+            Plugins.Dispose();
+            Resources.Dispose();
             Files.Dispose();
             throw;
         }
@@ -79,6 +86,11 @@ public class GameApplication : IDisposable
     public GameFiles Files { get; }
     /// <summary>The loaded resources, made each frame as their background loads come in.</summary>
     public ResourceManager Resources { get; }
+    /// <summary>The plugins the project turns on, their services and the settings sections.</summary>
+    public PluginManager Plugins { get; } = new();
+
+    /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against.</summary>
+    public const string EngineVersion = "0.5.10";
     /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
     public IReadOnlyList<string> SettingsProblems { get; }
 
@@ -124,6 +136,7 @@ public class GameApplication : IDisposable
         Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
+        Plugins.Update();
         State?.Update();
         return !QuitRequested;
     }
@@ -160,6 +173,7 @@ public class GameApplication : IDisposable
             }
             finally
             {
+                Plugins.Dispose();
                 Resources.Dispose();
                 Files.Dispose();
             }
