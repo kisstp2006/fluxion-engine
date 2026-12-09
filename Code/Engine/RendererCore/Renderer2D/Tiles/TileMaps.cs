@@ -8,6 +8,7 @@ using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -202,7 +203,9 @@ public sealed class TileMaps : WorldModule
         CellAt(map, point) is { } cell ? TileData(map, cell.X, cell.Y, layer) : null;
 }
 
-/// <summary>Tiles painted on the entity a <see cref="TileMap"/> is on.</summary>
+/// <summary>Tiles painted on the entity a <see cref="TileMap"/> is on: scripts of other languages call them
+/// <c>Tiles.SetTile</c> and so on, the map's handle first.</summary>
+[ScriptApi(Name = "Tiles")]
 public static class TileExtensions
 {
     /// <summary>See <see cref="TileMaps.SetTile"/>.</summary>

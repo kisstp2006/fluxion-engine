@@ -2,6 +2,7 @@
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 
@@ -10,10 +11,17 @@ namespace Fluxion.Core.Application;
 /// <summary>What a game is doing in its window: the world it runs, the camera it looks through and the actions its
 /// player has. A game has one state at a time (a menu, a level) and <see cref="GameApplication.SetState"/> moves
 /// between them. Override what is needed; each hook has a plain default.</summary>
-public abstract class GameState : IDisposable
+public abstract class GameState : IDisposable, IScriptCurrent<GameState>
 {
+    [ThreadStatic] private static GameState? _running;
     private GameApplication? _application;
     private GameWorld? _world;
+
+    /// <summary>The state updating on this thread, if one is: where the scripting API's scene calls go.</summary>
+    public static GameState? Running => _running;
+
+    static GameState IScriptCurrent<GameState>.Current =>
+        _running ?? throw new InvalidOperationException("the scripting API reaches the state only while it updates");
 
     internal GameWorld? WorldIfActive => _world;
     public GameApplication Application => _application ?? throw new InvalidOperationException("the state is not active");
@@ -34,7 +42,17 @@ public abstract class GameState : IDisposable
     public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
         Scene.Load(World, Application.Files, path, Application.Resources, parent.IsNone ? default : parent.Id);
 
+    /// <summary>Reads a scene into the state's world as <see cref="LoadScene"/> does, for scripts of other languages,
+    /// which hold no list: its first root, or none for a scene with no entity.</summary>
+    [ScriptApi]
+    public Entity LoadSceneRoot(string path, Entity parent = default)
+    {
+        var roots = LoadScene(path, parent);
+        return roots.Count == 0 ? default : roots[0];
+    }
+
     /// <summary>Writes the state's world, or a branch of it, as a scene.</summary>
+    [ScriptApi]
     public void SaveScene(string path, Entity root = default) =>
         Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });
 
@@ -81,9 +99,18 @@ public abstract class GameState : IDisposable
 
     internal void Update()
     {
-        BeforeWorldUpdate();
-        World.Step();
-        AfterWorldUpdate();
+        var outer = _running;
+        _running = this;
+        try
+        {
+            BeforeWorldUpdate();
+            World.Step();
+            AfterWorldUpdate();
+        }
+        finally
+        {
+            _running = outer;
+        }
     }
 
     internal void Deactivate()

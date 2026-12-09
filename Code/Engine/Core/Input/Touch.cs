@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.Contracts;
 using System.Numerics;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Input;
@@ -9,7 +12,7 @@ namespace Fluxion.Core.Input;
 /// foreach (ref readonly var finger in Input.Touch.Points)
 ///     if (finger.Pressed) Spark(finger.Position);
 /// </code></summary>
-public sealed class Touch
+public sealed class Touch : IScriptCurrent<Touch>
 {
     /// <summary>The most fingers followed at once.</summary>
     public const int MaxFingers = 16;
@@ -26,10 +29,21 @@ public sealed class Touch
     /// <summary>This frame's fingers in the order they touched: those down, and those lifted this frame.</summary>
     public ReadOnlySpan<TouchPoint> Points => _fingers.AsSpan(0, _count);
 
+    [ScriptApi]
     public int Count => _count;
 
     /// <summary>The <paramref name="index"/>th of this frame's <see cref="Points"/>.</summary>
     public ref readonly TouchPoint this[int index] => ref Points[index];
+
+    static Touch IScriptCurrent<Touch>.Current => ApiCall.Current<GameWorld>().Input.Touch;
+
+    /// <summary>The finger at <paramref name="index"/> of <see cref="Points"/>, or none past the last.</summary>
+    [ScriptApi, Pure]
+    public TouchPoint PointAt(int index) => (uint)index < (uint)_count ? _fingers[index] : default;
+
+    /// <summary>The finger numbered <paramref name="finger"/> this frame, or none.</summary>
+    [ScriptApi, Pure]
+    public TouchPoint Finger(uint finger) => TryGet(finger, out var touch) ? touch : default;
 
     public bool TryGet(uint finger, out TouchPoint touch)
     {
@@ -43,6 +57,7 @@ public sealed class Touch
         return false;
     }
 
+    [ScriptApi]
     public int FingersDown
     {
         get
@@ -55,9 +70,11 @@ public sealed class Touch
     }
 
     /// <summary>What two fingers did this frame.</summary>
+    [ScriptApi]
     public TwoFingers TwoFingers => _gestures.TwoFingers;
 
     /// <summary>A screen a finger has touched.</summary>
+    [ScriptApi]
     public bool HasTouchscreen { get; private set; }
 
     /// <summary>Whether the left mouse button is a finger as well (<see cref="MouseAsFinger"/>): to try a game made for

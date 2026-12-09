@@ -5,7 +5,9 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Assets;
+using Fluxion.Core.Application;
 using Fluxion.Core.Files;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Resources;
 
@@ -21,7 +23,7 @@ namespace Fluxion.Core.Resources;
 /// </code>
 /// A resource is let go when the last who loaded it calls <see cref="Release{T}"/>; its handles then find nothing.
 /// Only the game's thread calls it.</summary>
-public sealed class ResourceManager : IDisposable
+public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManager>
 {
     private const double DefaultBudgetMilliseconds = 2;
     private const int InitialSlots = 16;
@@ -55,7 +57,10 @@ public sealed class ResourceManager : IDisposable
     public TimeSpan FinishBudget { get; set; } = TimeSpan.FromMilliseconds(DefaultBudgetMilliseconds);
 
     /// <summary>The background loads since the last time none were left.</summary>
+    [ScriptApi]
     public LoadingReport Loading => new(_pending, _done, _failed);
+
+    static ResourceManager IScriptCurrent<ResourceManager>.Current => ApiCall.Current<GameState>().Application.Resources;
 
     /// <summary>Makes <typeparamref name="T"/> loadable, or changes what loads it.</summary>
     public void AddLoader<T>(ResourceLoader<T> loader) where T : class

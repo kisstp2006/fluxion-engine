@@ -184,6 +184,25 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     world.Step();
     Check(struck.Hit.Collider == map.Id && struck.Hit.Point.Y == 0 && struck.Hit.Normal == new Vector2(0, -1) && missed.Hit.Collider.IsNone,
           $"and a script's ray gives the entity it met, where and which way: {struck.Hit}");
+
+    // The tiles and the debug drawing as a script of another language calls them: the map by its handle.
+    var tilesApi = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.Renderer2D");
+    ApiFunction TileFunction(string name) => tilesApi.Functions.Single(function => function.Name == name);
+    var drawingApi = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.DebugDrawing");
+    var line = drawingApi.Functions.Single(function => function.Name == "DebugDrawing.Line");
+    Check(TileFunction("Tiles.PaintTile").Parameters[0].Type == "handle" && TileFunction("Tiles.TileAt").Result == "TileCell"
+          && TileFunction("Tiles.EraseTile").Result == "bool" && line.Parameters[2].Type == "Color"
+          && drawingApi.Types.Single(type => type.Name == "Color").Fields.All(field => field.Type == "float"),
+          "the tiles' methods are in the scripting API under Tiles, and debug drawing takes the engine's colour");
+    var debug = world.ModuleOrAdd<Fluxion.Plugins.DebugDraw.DebugDrawing>();
+    var linesBefore = debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines;
+    var painter = world.AddSystem(new TileProbe(TileFunction("Tiles.PaintTile"), TileFunction("Tiles.TileAt"), line, map.Id.Value));
+    world.Step();
+    Check(painter.Painted && painter.Read == TileCell.At(0, 3, 0) && map.TileAt(5, 5) == TileCell.At(0, 3, 0)
+          && debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines > linesBefore,
+          $"and a script paints a tile, reads it back and draws a line: {painter.Read}");
+    world.RemoveSystem(painter);
+    map.EraseTile(5, 5);
     map.EraseTile(0, 0);
     map.EraseTile(1, 0);
     physics.Sync();
@@ -289,6 +308,33 @@ Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>Paints a tile at 5, 5 and reads it back, and draws a line, each step as a script does, through the
+/// scripting API's calls.</summary>
+internal sealed unsafe class TileProbe(ApiFunction paint, ApiFunction tileAt, ApiFunction line, ulong map) : GameSystem
+{
+    public bool Painted;
+    public TileCell Read;
+
+    protected override void Update()
+    {
+        var handle = map;
+        int x = 5, y = 5;
+        byte column = 3, row = 0, source = 0;
+        bool painted;
+        void** painting = stackalloc void*[] { &handle, &x, &y, &column, &row, &source };
+        paint.Invoke(new ApiArgs(painting), new ApiResult(&painted));
+        Painted = painted;
+        TileCell read;
+        void** reading = stackalloc void*[] { &handle, &x, &y };
+        tileAt.Invoke(new ApiArgs(reading), new ApiResult(&read));
+        Read = read;
+        Vector2 from = Vector2.Zero, to = new(32, 0);
+        var color = Fluxion.Core.Graphics.Color.Red;
+        void** drawing = stackalloc void*[] { &from, &to, &color };
+        line.Invoke(new ApiArgs(drawing), new ApiResult(null));
+    }
+}
 
 /// <summary>Casts a ray each step as a script does, through the scripting API's call.</summary>
 internal sealed unsafe class RayProbe(ApiFunction castRay, Vector2 from, Vector2 to) : GameSystem

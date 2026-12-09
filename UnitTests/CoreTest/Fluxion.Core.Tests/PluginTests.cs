@@ -6,6 +6,9 @@
 // left out, and what is wrong said before anything starts.
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Scripting;
+using Fluxion.Ecs;
 using TestGame.Plugins;
 
 namespace TestGame.Plugins
@@ -219,6 +222,13 @@ internal static partial class Program
             application.Run();
         }
         Check(frames == 3, "and runs as many frames as it is told");
+        using (var application = new GameApplication(options))
+        {
+            var asking = new SceneAsking();
+            application.SetState(asking);
+            application.Run();
+            Check(asking.Asker.Rooted && asking.Asker.Report.Finished, "a script of another language saves and loads a scene through the running state, and reads what is loading");
+        }
         using (var stats = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report)))
         {
             var root = stats.RootElement;
@@ -239,6 +249,45 @@ internal static partial class Program
         var folder = Path.GetDirectoryName(here)!;
         while (!File.Exists(Path.Combine(folder, "Fluxion.props"))) folder = Path.GetDirectoryName(folder)!;
         return folder;
+    }
+
+    /// <summary>On its first frame, saves an entity as a scene and loads it back, and reads the loading report, as a
+    /// script of another language does: through the scripting API's calls.</summary>
+    internal sealed class SceneAsking : GameState
+    {
+        public SceneAsker Asker { get; } = new();
+
+        protected override void OnActivated() => World.AddSystem(Asker);
+    }
+
+    internal sealed unsafe class SceneAsker : GameSystem
+    {
+        public bool Rooted;
+        public LoadingReport Report;
+        private bool _asked;
+
+        protected override void Update()
+        {
+            if (_asked) return;
+            _asked = true;
+            var core = ScriptApiParts.All.Single(part => part.Assembly == "Fluxion.Core");
+            ApiFunction Function(string name) => core.Functions.Single(function => function.Name == name);
+            var saved = World.Spawn();
+            var path = "user://asked.json"u8;
+            fixed (byte* bytes = path)
+            {
+                var text = new ApiText(bytes, (nuint)path.Length);
+                ulong branch = saved.Id.Value, parent = 0, root = 0;
+                void** saving = stackalloc void*[] { &text, &branch };
+                Function("GameState.SaveScene").Invoke(new ApiArgs(saving), new ApiResult(null));
+                void** loading = stackalloc void*[] { &text, &parent };
+                Function("GameState.LoadSceneRoot").Invoke(new ApiArgs(loading), new ApiResult(&root));
+                Rooted = root != 0 && root != branch && World.EntityOf(new EntityId(root)).IsAlive && World.Roots.Count == 2;
+            }
+            LoadingReport report;
+            Function("ResourceManager.Loading").Invoke(new ApiArgs(null), new ApiResult(&report));
+            Report = report;
+        }
     }
 
     private sealed class FrameCounting(Action frame) : GameState

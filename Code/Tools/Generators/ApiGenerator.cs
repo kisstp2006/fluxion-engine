@@ -203,7 +203,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
         /// is, as <paramref name="fields"/> lets it.</summary>
         public void Member(INamedTypeSymbol type, ISymbol member, string? owner, string? self, FieldAccess fields)
         {
-            var where = $"{type.Name}.{member.Name}";
+            var named = AttributeOf(type, ScriptApiName)?.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string;
+            var where = $"{named ?? type.Name}.{member.Name}";
             if (member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared || member.IsOverride
                 || member is IFieldSymbol described && (described.IsConst || fields == FieldAccess.None) || ImplementsInterface(type, member)) return;
             string name, target, of;

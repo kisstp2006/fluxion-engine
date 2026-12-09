@@ -63,6 +63,37 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Seeds the random numbers with 7 and draws two, and asks whether any controller is connected and how
+    /// many fingers there are: the engine's parts a graph reaches through the API.</summary>
+    public static string Asker()
+    {
+        var graph = new GraphFile { Name = "asker" };
+        graph.Variables.Add(new Variable { Name = "first", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "second", Type = "int" });
+        graph.Variables.Add(new Variable { Name = "pad", Type = "bool" });
+        graph.Variables.Add(new Variable { Name = "fingers", Type = "int" });
+        var update = Hook(graph, "OnUpdate", out var frame);
+        var seed = Node(update, "call", "Randomness.Seed").Set("seed", 7);
+        update.Link(frame, "then", seed, "in");
+        var last = seed;
+        foreach (var name in (string[])["first", "second"])
+        {
+            var draw = Node(update, "call", "Randomness.Int").Set("min", 0).Set("max", 1000);
+            update.Link(last, "then", draw, "in");
+            var set = Node(update, "var.set", name);
+            update.Link(draw, "value", set, "value");
+            update.Link(draw, "then", set, "in");
+            last = set;
+        }
+        var pad = Node(update, "var.set", "pad");
+        update.Link(Node(update, "call", "Pads.IsConnected").Set("slot", -1), "value", pad, "value");
+        update.Link(last, "then", pad, "in");
+        var fingers = Node(update, "var.set", "fingers");
+        update.Link(Node(update, "call", "Touch.Count"), "value", fingers, "value");
+        update.Link(pad, "then", fingers, "in");
+        return graph.Write();
+    }
+
     /// <summary>Counts the presses its <c>OnInput</c> hears and takes them, and counts what its
     /// <c>OnUnhandledInput</c> hears: input as a record, and a hook's result.</summary>
     public static string Taker()
