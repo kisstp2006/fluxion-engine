@@ -230,7 +230,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                         LeaveOut(where, "it is generic");
                         return;
                     }
-                    var parameters = new List<(string Name, string Type)>();
+                    var parameters = new List<(string Name, string Type, string? Default)>();
                     var arguments = new List<string>();
                     foreach (var parameter in method.Parameters)
                     {
@@ -242,7 +242,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                             return;
                         }
                         arguments.Add(Argument(parameter.Type, first + parameters.Count));
-                        parameters.Add((parameter.Name, parameterType));
+                        parameters.Add((parameter.Name, parameterType, DefaultOf(parameter)));
                     }
                     string? result = null;
                     if (!method.ReturnsVoid)
@@ -295,7 +295,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         private void Setter(string of, string name, ISymbol member, string valueType, string place, ITypeSymbol type, int first)
         {
             var dot = name.LastIndexOf('.') + 1;
-            Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), member, [("value", valueType)], null,
+            Function(of, name.Substring(0, dot) + "Set" + name.Substring(dot), member, [("value", valueType, null)], null,
                      $"{place} = {Argument(type, first)};", pure: false);
         }
 
@@ -318,13 +318,15 @@ public sealed class ApiGenerator : IIncrementalGenerator
             Add(HookEntry, "", hook.Name, $"new({Literal(hook.Name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}])", "", stamp.Append(')').ToString());
         }
 
-        private void Function(string owner, string name, ISymbol member, List<(string Name, string Type)> parameters, string? result, string body, bool pure)
+        private void Function(string owner, string name, ISymbol member, List<(string Name, string Type, string? Default)> parameters, string? result, string body,
+                              bool pure)
         {
-            var listed = string.Join(", ", parameters.Select(parameter => $"new({Literal(parameter.Name)}, {Literal(parameter.Type)})"));
+            var listed = string.Join(", ", parameters.Select(parameter =>
+                $"new({Literal(parameter.Name)}, {Literal(parameter.Type)}{(parameter.Default == null ? "" : ", " + parameter.Default)})"));
             Add(FunctionEntry, owner, name,
                 $"new({Literal(name)}, {DocLiteral(member)}, [{listed}], {(result == null ? "null" : Literal(result))}, {Placeholder}, {(pure ? "true" : "false")})",
                 $"    private static void {Placeholder}({Scripting}ApiArgs args, {Scripting}ApiResult result) {{ {body} }}\n",
-                $"{owner}.{name}({string.Join(",", parameters.Select(parameter => parameter.Type))}){result}{(pure ? " pure" : "")}");
+                $"{owner}.{name}({string.Join(",", parameters.Select(parameter => parameter.Type + (parameter.Default == null ? "" : "=" + parameter.Default)))}){result}{(pure ? " pure" : "")}");
         }
     }
 
@@ -340,6 +342,20 @@ public sealed class ApiGenerator : IIncrementalGenerator
         : type.SpecialType == SpecialType.System_String ? $"result.SetText({call});"
         : Implements(type, HandleName) ? $"result.Set({Call}HandleOf({call}));"
         : $"result.Set<{TypeOf(type)}>({call});";
+
+    /// <summary>A parameter's default as a typed constant, when it is a bool or a finite number, or an enum's member as its
+    /// integer: what the API describes a script may leave out.</summary>
+    private static string? DefaultOf(IParameterSymbol parameter)
+    {
+        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not { } value) return null;
+        var type = parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying } ? underlying : parameter.Type;
+        if (type.SpecialType is not (SpecialType.System_Boolean or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16
+            or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64
+            or SpecialType.System_Single or SpecialType.System_Double)) return null;
+        if (value is float single && (float.IsNaN(single) || float.IsInfinity(single)) || value is double number && (double.IsNaN(number) || double.IsInfinity(number)))
+            return null;
+        return $"({type.ToDisplayString()})({SymbolDisplay.FormatPrimitive(value, quoteStrings: false, useHexadecimalNumbers: false)})";
+    }
 
     private static bool IsCharSpan(ITypeSymbol type) =>
         type is INamedTypeSymbol { TypeArguments.Length: 1 } span && span.TypeArguments[0].SpecialType == SpecialType.System_Char

@@ -118,8 +118,9 @@ public readonly record struct ApiField(string Name, string Type, int Offset);
 /// <summary>An enum's member.</summary>
 public readonly record struct ApiMember(string Name, long Value);
 
-/// <summary>A parameter: its name and its type's name.</summary>
-public readonly record struct ApiParameter(string Name, string Type);
+/// <summary>A parameter: its name, its type's name, and what a script that leaves it out is given: a bool or a number
+/// (an enum's as its integer), or null when a script must give it.</summary>
+public readonly record struct ApiParameter(string Name, string Type, object? Default = null);
 
 /// <summary>A call of the scripting API: its arguments, a method's handle first, and where its result goes.</summary>
 public delegate void ApiInvoke(ApiArgs args, ApiResult result);

@@ -35,6 +35,7 @@ public sealed class Graphs : IDisposable
     private readonly Dictionary<AssetId, Graph> _byAsset = [];
     private ApiDescription? _api;
     private GameFiles? _files;
+    private bool _relink;
 
     internal Graphs(ScriptingHost scripting)
     {
@@ -47,6 +48,7 @@ public sealed class Graphs : IDisposable
         scripting.Host.Reloaded += Reloaded;
         scripting.Host.Reported += Reported;
         ScriptApiParts.Added += ApiAdded;
+        scripting.Engine.Changed += ApiChanged;
     }
 
     public GraphRuntime Runtime { get; }
@@ -91,7 +93,7 @@ public sealed class Graphs : IDisposable
         if (_byPath.TryGetValue(path, out var held)) return held;
         var image = Compile(path, text, out var model, out var problems);
         Host.Load(path, image ?? [], out var module);
-        var graph = new Graph(this, path, asset, module);
+        var graph = new Graph(this, path, asset, module) { Text = text };
         _byPath[path] = graph;
         _byModule[module] = graph;
         if (asset != AssetId.None) _byAsset[asset] = graph;
@@ -104,6 +106,7 @@ public sealed class Graphs : IDisposable
     /// variables of its instances kept by name. Whether it loaded; if not, the older code runs on.</summary>
     public bool Reload(Graph graph, string text)
     {
+        graph.Text = text;
         var image = Compile(graph.Path, text, out var model, out var problems);
         if (image is null)
         {
@@ -116,6 +119,18 @@ public sealed class Graphs : IDisposable
 
     /// <summary>The graph loaded from <paramref name="path"/>, or null.</summary>
     public Graph? Find(string path) => _byPath.GetValueOrDefault(path);
+
+    /// <summary>Every graph compiled again against the API as it is now and reloaded, its variables kept: what links its
+    /// calls to the engine's functions again after a reload changed them in place. Done by itself once the module
+    /// whose reload changed them is loaded. How many reloaded.</summary>
+    public int Relink()
+    {
+        _relink = false;
+        var reloaded = 0;
+        foreach (var graph in _byPath.Values.ToArray())
+            if (Reload(graph, graph.Text)) reloaded++;
+        return reloaded;
+    }
 
     /// <summary>The graph loaded from its asset whose file on disk is <paramref name="file"/>, read again and reloaded:
     /// what a development run does when the file is saved. Whether one was reloaded.</summary>
@@ -154,7 +169,11 @@ public sealed class Graphs : IDisposable
 
     private void Reloaded(ulong module, bool loaded)
     {
-        if (!_byModule.TryGetValue(module, out var graph)) return;
+        if (!_byModule.TryGetValue(module, out var graph))
+        {
+            if (_relink) Relink();
+            return;
+        }
         if (loaded && graph.Pending is { } pending) graph.Found(pending.Model, pending.Image);
         graph.Pending = null;
     }
@@ -169,9 +188,16 @@ public sealed class Graphs : IDisposable
 
     private void ApiAdded(ScriptApiPart part) => _api = null;
 
+    private void ApiChanged()
+    {
+        _api = null;
+        _relink = true;
+    }
+
     public void Dispose()
     {
         ScriptApiParts.Added -= ApiAdded;
+        _scripting.Engine.Changed -= ApiChanged;
         Host.Reloaded -= Reloaded;
         Host.Reported -= Reported;
     }
@@ -195,6 +221,9 @@ public sealed class Graph
 
     /// <summary>The file it was read from, and the module's name in the host.</summary>
     public string Path { get; }
+
+    /// <summary>What its file held when it was last loaded: what it is compiled from again when the API changes.</summary>
+    internal string Text { get; set; } = "";
 
     /// <summary>The asset it is, or none for a graph given as text.</summary>
     public AssetId Asset { get; }

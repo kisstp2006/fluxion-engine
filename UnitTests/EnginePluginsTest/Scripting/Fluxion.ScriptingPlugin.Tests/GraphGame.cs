@@ -43,6 +43,21 @@ internal static class GraphGame
         return graph.Write();
     }
 
+    /// <summary>Keeps <c>Doors.Twice</c> of 3 each frame, what else it takes left to its defaults: a graph linked to a
+    /// game's own part of the API.</summary>
+    public static string Speeder()
+    {
+        var graph = new GraphFile { Name = "speeder" };
+        graph.Variables.Add(new Variable { Name = "fast", Type = "float" });
+        var update = Hook(graph, "OnUpdate", out var frame);
+        var twice = Node(update, "call", "Doors.Twice").Set("speed", 3);
+        var set = Node(update, "var.set", "fast");
+        update.Link(frame, "then", twice, "in");
+        update.Link(twice, "value", set, "value");
+        update.Link(twice, "then", set, "in");
+        return graph.Write();
+    }
+
     /// <summary>Moves a variable of its own by each frame's delta: what the benches' mover script does.</summary>
     public static string Mover()
     {
