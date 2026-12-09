@@ -49,7 +49,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public static Entity None => default;
 
     /// <summary>The entity of the world being stepped that a script holds by its id's bits.</summary>
-    static Entity IScriptHandle<Entity>.FromHandle(ulong handle) => handle == 0 ? default : ApiCall.Current<GameWorld>().EntityOf(new EntityId(handle));
+    static Entity IScriptHandle<Entity>.FromHandle(ulong handle) => handle == 0 ? default : Known(ApiCall.Current<GameWorld>(), new EntityId(handle));
 
     ulong IScriptHandle<Entity>.Handle => Id.Value;
 
@@ -57,7 +57,11 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public EntityId Id { get; }
 
     /// <summary>The world it is in. No entity has none.</summary>
-    public GameWorld World => _world ?? throw new InvalidOperationException("no entity is in no world");
+    public GameWorld World => _world ?? InNoWorld();
+
+    // The throw in a method of its own, so that World, which most members go through, is inlined.
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static GameWorld InNoWorld() => throw new InvalidOperationException("no entity is in no world");
 
     internal GameWorld? WorldOrNull => _world;
     private EntityTree Tree => World.Tree;

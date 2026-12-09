@@ -337,13 +337,18 @@ public readonly unsafe struct ApiResult(void* at)
 /// entity's handle, and a record's layout.</summary>
 public static unsafe class ApiCall
 {
+    // Inlined so a call site's exact type resolves the static member: through the generic code a class shares, it is
+    // looked up each call.
+
     /// <summary>What <paramref name="handle"/> names.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T FromHandle<T>(ulong handle) where T : IScriptHandle<T> => T.FromHandle(handle);
 
     /// <summary>The handle <paramref name="value"/> is held by; 0 for none.</summary>
     public static ulong HandleOf<T>(T? value) where T : IScriptHandle<T> => value is null ? 0 : value.Handle;
 
     /// <summary>The <typeparamref name="T"/> in use.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Current<T>() where T : class, IScriptCurrent<T> => T.Current;
 
     /// <summary>The entity's component, in place; throws when it has none.</summary>

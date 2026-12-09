@@ -194,8 +194,11 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     /// are given.</summary>
     public static GameWorld? Running => _running;
 
-    static GameWorld IScriptCurrent<GameWorld>.Current =>
-        _running ?? throw new InvalidOperationException("the scripting API reaches the world only while it steps");
+    // The throw in a method of its own, so the getter stays small enough to be inlined into every call.
+    static GameWorld IScriptCurrent<GameWorld>.Current => _running ?? NotStepping();
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static GameWorld NotStepping() => throw new InvalidOperationException("the scripting API reaches the world only while it steps");
 
     /// <summary>One frame.</summary>
     public void Step()

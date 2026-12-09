@@ -43,12 +43,19 @@ if (args is ["bench", "graph"])
     GraphBench();
     return;
 }
+if (args is ["bench", "api"])
+{
+    ApiBench();
+    return;
+}
 if (args is ["bench"])
 {
-    SaveBench();
-    GraphBench();
-    ReloadBench();
+    // The benches of code that has warmed up first: once a bench has compiled code in the process, the JIT keeps
+    // putting off making what runs after it faster, and a call measured then costs nine times its own.
     ApiBench();
+    GraphBench();
+    SaveBench();
+    ReloadBench();
     return;
 }
 Reloads();
