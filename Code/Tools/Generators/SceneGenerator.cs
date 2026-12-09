@@ -208,15 +208,14 @@ public sealed class SceneGenerator : IIncrementalGenerator
     /// unless it is <paramref name="defaults"/>'s, or always when there are none to hold it against.</summary>
     private static void WriteValue(Writing writing, ITypeSymbol type, string key, string target, string source, string? defaults, bool snakeCase, int depth)
     {
-        var local = "given" + writing.Locals++;
         var keyText = Literal(key);
         var read = writing.Read;
         var write = writing.Write;
-        read.Append("        if (fields.TryGetProperty(").Append(keyText).Append(", out var ").Append(local).Append(")) ");
+        read.Append("        if (json.ValueTextEquals(").Append(keyText).Append("u8)) { json.Read(); ");
         string? differs = null;
         if (Scalar(type) is { } scalar)
         {
-            read.Append(target).Append(" = reader.").Append(scalar).Append('(').Append(local).Append(", ").Append(keyText).AppendLine(");");
+            read.Append(target).Append(" = reader.").Append(scalar).Append("(ref json, ").Append(keyText).AppendLine("); return true; }");
             if (defaults != null) differs = $"{source} != {defaults}";
             var call = scalar == "Boolean" ? "WriteBoolean" : "WriteNumber";
             Guarded(write, differs, $"writer.Json.{call}({keyText}, {source});");
@@ -228,7 +227,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
             var (reading, writer) = type.ToDisplayString() == EntityName ? ("Entity", "Entity")
                 : type.ToDisplayString() == AssetIdName ? ("Asset", "Asset")
                 : ($"Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>", "Resource");
-            read.Append(target).Append(" = reader.").Append(reading).Append('(').Append(local).Append(", ").Append(keyText).AppendLine(");");
+            read.Append(target).Append(" = reader.").Append(reading).Append("(ref json, ").Append(keyText).AppendLine("); return true; }");
             if (defaults != null) differs = $"!{source}.Equals({defaults})";
             Guarded(write, differs, $"writer.{writer}({keyText}, {source});");
             return;
@@ -244,7 +243,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
             var members = named.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue)
                                .OrderBy(member => System.Convert.ToInt64(member.ConstantValue)).Select(member => Literal(SnakeCase(member.Name)));
             writing.Extra.Append("    private static readonly string[] ").Append(names).Append(" = [").Append(string.Join(", ", members)).AppendLine("];");
-            read.Append(target).Append(" = (").Append(TypeOf(type)).Append(")reader.Member(").Append(local).Append(", ").Append(keyText).Append(", ").Append(names).AppendLine(");");
+            read.Append(target).Append(" = (").Append(TypeOf(type)).Append(")reader.Member(ref json, ").Append(keyText).Append(", ").Append(names).AppendLine("); return true; }");
             if (defaults != null) differs = $"{source} != {defaults}";
             Guarded(write, differs, $"writer.Member({keyText}, (long){source}, {names});");
             return;
@@ -258,7 +257,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
             if (defaults != null) differs = $"!{Scenes}SceneValues.Same(in {source}, in {defaults})";
             if (element.SpecialType == SpecialType.System_Byte)
             {
-                read.Append("reader.Text(").Append(local).Append(", ").Append(keyText).Append(", ").Append(span).AppendLine(");");
+                read.Append("reader.Text(ref json, ").Append(keyText).Append(", ").Append(span).AppendLine("); return true; }");
                 Guarded(write, differs, $"writer.Text({keyText}, {readSpan});");
                 return;
             }
@@ -269,11 +268,13 @@ public sealed class SceneGenerator : IIncrementalGenerator
             }
             var items = "items" + writing.Locals++;
             var index = "index" + writing.Locals++;
-            read.AppendLine("{")
+            read.AppendLine()
                 .Append("            var ").Append(items).Append(" = ").Append(span).AppendLine(";")
                 .Append("            var ").Append(index).AppendLine(" = 0;")
-                .Append("            foreach (var item in reader.Items(").Append(local).Append(", ").Append(keyText).Append(")) if (").Append(index).Append(" < ").Append(items).Append(".Length) ")
-                .Append(items).Append('[').Append(index).Append("++] = reader.").Append(item).Append("(item, ").Append(keyText).AppendLine(");")
+                .Append("            reader.ExpectList(ref json, ").Append(keyText).AppendLine(");")
+                .Append("            while (").Append(Scenes).Append("SceneReader.NextItem(ref json)) if (").Append(index).Append(" < ").Append(items).Append(".Length) ")
+                .Append(items).Append('[').Append(index).Append("++] = reader.").Append(item).Append("(ref json, ").Append(keyText).AppendLine("); else json.Skip();")
+                .AppendLine("            return true;")
                 .AppendLine("        }");
             var call = item == "Boolean" ? "WriteBooleanValue" : "WriteNumberValue";
             var last = defaults == null ? $"{length}"
@@ -293,11 +294,11 @@ public sealed class SceneGenerator : IIncrementalGenerator
         writing.Locals = nested.Locals;
         writing.Problem ??= nested.Problem;
         writing.Extra.Append(nested.Extra)
-               .Append("    private static void Read").Append(method).Append('(').Append(Scenes).Append("SceneReader reader, global::System.Text.Json.JsonElement fields, ref ")
-               .Append(TypeOf(type)).AppendLine(" value)").AppendLine("    {").Append(nested.Read).AppendLine("    }")
+               .Append("    private static bool Read").Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ref global::System.Text.Json.Utf8JsonReader json, ref ")
+               .Append(TypeOf(type)).AppendLine(" value)").AppendLine("    {").Append(nested.Read).AppendLine("        return false;").AppendLine("    }")
                .Append("    private static void Write").Append(method).Append('(').Append(Scenes).Append("SceneWriter writer, in ").Append(TypeOf(type))
                .AppendLine(" value)").AppendLine("    {").Append(nested.Write).AppendLine("    }");
-        read.Append("Read").Append(method).Append("(reader, reader.Fields(").Append(local).Append(", ").Append(keyText).Append("), ref ").Append(target).AppendLine(");");
+        read.Append("reader.Fields<").Append(TypeOf(type)).Append(">(ref json, ").Append(keyText).Append(", ref ").Append(target).Append(", Read").Append(method).AppendLine("); return true; }");
         if (defaults != null) differs = $"!{Scenes}SceneValues.Same(in {source}, in {defaults})";
         Guarded(write, differs, $"{{ writer.Json.WriteStartObject({keyText}); Write{method}(writer, in {source}); writer.Json.WriteEndObject(); }}");
     }
@@ -361,8 +362,8 @@ public sealed class SceneGenerator : IIncrementalGenerator
         {
             if (component.Problem != null) continue;
             source.Append(component.Extra);
-            source.Append("    private static void Read").Append(number).Append('(').Append(Scenes).Append("SceneReader reader, global::System.Text.Json.JsonElement fields, ref ")
-                  .Append(component.TypeName).AppendLine(" value)").AppendLine("    {").Append(component.Read).AppendLine("    }");
+            source.Append("    private static bool Read").Append(number).Append('(').Append(Scenes).Append("SceneReader reader, ref global::System.Text.Json.Utf8JsonReader json, ref ")
+                  .Append(component.TypeName).AppendLine(" value)").AppendLine("    {").Append(component.Read).AppendLine("        return false;").AppendLine("    }");
             source.Append("    private static void Write").Append(number).Append('(').Append(Scenes).Append("SceneWriter writer, in ").Append(component.TypeName)
                   .Append(" value, in ").Append(component.TypeName).AppendLine(" defaults)").AppendLine("    {").Append(component.Write).AppendLine("    }");
             number++;

@@ -302,9 +302,8 @@ public sealed class ScriptGenerator : IIncrementalGenerator
     {
         var member = symbol.Name;
         code.Problem = null;
-        var given = "given" + code.Locals++;
         var keyText = Literal(key);
-        var read = ReadOf(code, type, given, keyText, "script." + member, depth: 0);
+        var read = ReadOf(code, type, keyText, "script." + member, depth: 0);
         var write = WriteOf(code, type, "script." + member, depth: 0);
         if (read == null || write == null)
         {
@@ -312,8 +311,8 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             return;
         }
         var valueType = TypeOf(type);
-        code.Read.Append("        if (fields.TryGetProperty(").Append(keyText).Append("u8, out var ").Append(given).Append(")) { script.")
-            .Append(member).Append(" = ").Append(read).AppendLine("; found++; }");
+        code.Read.Append("        if (json.ValueTextEquals(").Append(keyText).Append("u8)) { json.Read(); script.")
+            .Append(member).Append(" = ").Append(read).AppendLine("; return true; }");
         code.Write.Append("        if (").Append(Differs(type, "script." + member, "defaults." + member)).Append(") { writer.Json.WritePropertyName(")
             .Append(keyText).Append("u8); ").Append(write).AppendLine(" }");
         code.Fields.Append("                new ").Append(Scripting).Append("ScriptField<").Append(typeName).Append(", ").Append(valueType).Append(">(")
@@ -354,28 +353,29 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         return code.Helpers["names " + typeName] = names;
     }
 
-    /// <summary>An expression that reads a <paramref name="type"/> from the JSON <paramref name="given"/>; for a
+    /// <summary>An expression that reads a <paramref name="type"/> from the token the reader <c>json</c> is at; for a
     /// struct, over <paramref name="current"/>. Null, with why in the code's problem, for a type no scene holds.</summary>
-    private static string? ReadOf(Code code, ITypeSymbol type, string given, string key, string current, int depth)
+    private static string? ReadOf(Code code, ITypeSymbol type, string key, string current, int depth)
     {
         if (depth > MostDepth)
         {
             code.Problem = "it nests too deeply";
             return null;
         }
-        if (Scalar(type) is { } scalar) return $"reader.{scalar}({given}, {key})";
-        if (type.SpecialType == SpecialType.System_String) return $"reader.TextOrNull({given}, {key})";
+        if (Scalar(type) is { } scalar) return $"reader.{scalar}(ref json, {key})";
+        if (type.SpecialType == SpecialType.System_String) return $"reader.TextOrNull(ref json, {key})";
         var display = type.ToDisplayString();
-        if (display == EntityName) return $"reader.WorldEntity({given}, {key})";
-        if (display == EntityIdName) return $"reader.Entity({given}, {key})";
-        if (display == AssetIdName) return $"reader.Asset({given}, {key})";
+        if (display == EntityName) return $"reader.WorldEntity(ref json, {key})";
+        if (display == EntityIdName) return $"reader.Entity(ref json, {key})";
+        if (display == AssetIdName) return $"reader.Asset(ref json, {key})";
         if (type.OriginalDefinition.ToDisplayString() == HandleName)
-            return $"reader.Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>({given}, {key})";
-        if (Vector(type) is { } vector) return $"reader.{vector}({given}, {key})";
+            return $"reader.Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>(ref json, {key})";
+        if (Vector(type) is { } vector) return $"reader.{vector}(ref json, {key})";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
-            return $"({TypeOf(type)})reader.Member({given}, {key}, {MemberNames(code, enumType)})";
-        if (ItemOf(type, out var isArray) is { } item) return ReadList(code, type, item, isArray, depth) is { } list ? $"{list}(reader, {given}, {key})" : null;
-        if (IsStruct(type)) return ReadStruct(code, (INamedTypeSymbol)type, depth) is { } nested ? $"{nested}(reader, reader.Fields({given}, {key}), {current})" : null;
+            return $"({TypeOf(type)})reader.Member(ref json, {key}, {MemberNames(code, enumType)})";
+        if (ItemOf(type, out var isArray) is { } item) return ReadList(code, type, item, isArray, depth) is { } list ? $"{list}(reader, ref json, {key})" : null;
+        if (IsStruct(type))
+            return ReadStruct(code, (INamedTypeSymbol)type, depth) is { } nested ? $"reader.Fields<{TypeOf(type)}>(ref json, {key}, {current}, {nested})" : null;
         code.Problem = $"a {type.ToDisplayString()} is no value a scene holds";
         return null;
     }
@@ -415,20 +415,20 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var typeName = TypeOf(type);
         if (code.Helpers.TryGetValue("read " + typeName, out var known)) return known;
         var itemName = TypeOf(item);
-        var read = ReadOf(code, item, "item", "key", IsStruct(item) ? $"new {itemName}()" : "default", depth + 1);
+        var read = ReadOf(code, item, "key", IsStruct(item) ? $"new {itemName}()" : "default", depth + 1);
         if (read == null) return null;
         var method = code.Next("ReadList");
         code.Extra.Append("    private static ").Append(typeName).Append(' ').Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ")
-            .Append(Json).AppendLine("JsonElement given, string key)").AppendLine("    {")
-            .Append("        if (given.ValueKind == ").Append(Json).AppendLine("JsonValueKind.Null) return null;")
-            .Append("        var count = reader.ItemCount(given, key);").AppendLine();
+            .Append("ref ").Append(Json).AppendLine("Utf8JsonReader json, string key)").AppendLine("    {")
+            .Append("        if (json.TokenType == ").Append(Json).AppendLine("JsonTokenType.Null) return null;")
+            .AppendLine("        var count = reader.ItemCount(json, key);");
         if (isArray)
             code.Extra.Append("        var items = Items<").Append(itemName).AppendLine(">(count);")
                 .AppendLine("        var index = 0;")
-                .Append("        foreach (var item in reader.Items(given, key)) items[index++] = ").Append(read).AppendLine(";");
+                .Append("        while (").Append(Scenes).Append("SceneReader.NextItem(ref json)) items[index++] = ").Append(read).AppendLine(";");
         else
             code.Extra.Append("        var items = new ").Append(typeName).AppendLine("(count);")
-                .Append("        foreach (var item in reader.Items(given, key)) items.Add(").Append(read).AppendLine(");");
+                .Append("        while (").Append(Scenes).Append("SceneReader.NextItem(ref json)) items.Add(").Append(read).AppendLine(");");
         code.Extra.AppendLine("        return items;").AppendLine("    }");
         return code.Helpers["read " + typeName] = method;
     }
@@ -473,17 +473,16 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         var body = new StringBuilder();
         foreach (var field in Fields(type))
         {
-            var given = "given" + code.Locals++;
             var target = Access(code, field, "value", readOnlyOwner: false);
-            var read = ReadOf(code, field.Type, given, Literal(NameOf(field)), target, depth + 1);
+            var read = ReadOf(code, field.Type, Literal(NameOf(field)), target, depth + 1);
             if (read == null) return null;
-            body.Append("        if (fields.TryGetProperty(").Append(Literal(NameOf(field))).Append("u8, out var ").Append(given).Append(")) ")
-                .Append(target).Append(" = ").Append(read).AppendLine(";");
+            body.Append("        if (json.ValueTextEquals(").Append(Literal(NameOf(field))).Append("u8)) { json.Read(); ")
+                .Append(target).Append(" = ").Append(read).AppendLine("; return true; }");
         }
         var method = code.Next("ReadStruct");
-        code.Extra.Append("    private static ").Append(typeName).Append(' ').Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ")
-            .Append(Json).Append("JsonElement fields, ").Append(typeName).AppendLine(" value)").AppendLine("    {")
-            .Append(body).AppendLine("        return value;").AppendLine("    }");
+        code.Extra.Append("    private static bool ").Append(method).Append('(').Append(Scenes).Append("SceneReader reader, ref ")
+            .Append(Json).Append("Utf8JsonReader json, ref ").Append(typeName).AppendLine(" value)").AppendLine("    {")
+            .Append(body).AppendLine("        return false;").AppendLine("    }");
         return code.Helpers["read " + typeName] = method;
     }
 
@@ -569,9 +568,9 @@ public sealed class ScriptGenerator : IIncrementalGenerator
             if (script.CanCreate)
             {
                 source.Append(script.Extra);
-                source.Append("    private static int Read").Append(number).Append('(').Append(Scenes).Append("SceneReader reader, ").Append(Json)
-                      .Append("JsonElement fields, ").Append(script.TypeName).AppendLine(" script)").AppendLine("    {")
-                      .AppendLine("        var found = 0;").Append(script.Read).AppendLine("        return found;").AppendLine("    }");
+                source.Append("    private static bool Read").Append(number).Append('(').Append(Scenes).Append("SceneReader reader, ref ").Append(Json)
+                      .Append("Utf8JsonReader json, ").Append(script.TypeName).AppendLine(" script)").AppendLine("    {")
+                      .Append(script.Read).AppendLine("        return false;").AppendLine("    }");
                 source.Append("    private static void Write").Append(number).Append('(').Append(Scenes).Append("SceneWriter writer, ").Append(script.TypeName)
                       .Append(" script, ").Append(script.TypeName).AppendLine(" defaults)").AppendLine("    {").Append(script.Write).AppendLine("    }");
             }

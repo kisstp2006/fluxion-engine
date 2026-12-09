@@ -17,7 +17,8 @@ public abstract class SceneBeside(string key)
     /// <summary>Writes the key and its value, or nothing for an entity it holds nothing of.</summary>
     public abstract void Write(SceneWriter writer, EntityId entity);
 
-    public abstract void Read(SceneReader reader, EntityId entity, JsonElement value);
+    /// <summary>Reads the key's value, from the token <paramref name="json"/> is at to the one it ends at.</summary>
+    public abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json);
 
     public static void Add(SceneBeside beside)
     {
@@ -26,10 +27,10 @@ public abstract class SceneBeside(string key)
 
     internal static ReadOnlySpan<SceneBeside> All => Volatile.Read(ref _all);
 
-    internal static SceneBeside? Find(string key)
+    internal static SceneBeside? Find(ReadOnlySpan<char> key)
     {
         foreach (var beside in All)
-            if (beside.Key == key) return beside;
+            if (key.SequenceEqual(beside.Key)) return beside;
         return null;
     }
 }

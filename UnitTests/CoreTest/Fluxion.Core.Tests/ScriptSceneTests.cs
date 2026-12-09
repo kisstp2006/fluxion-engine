@@ -257,6 +257,25 @@ internal static partial class Program
             var written = Encoding.UTF8.GetString(Scene.Save(world));
             Check(written.Contains("Game.FromANewerBuild") && written.Contains("\"Power\": 9"), "and one of a type no assembly here has is kept and written back");
 
+            // Keys in any order: a child before its parent, a script's type after its fields, an entity's UUID after
+            // what it holds, the header last; a reference to an entity further on, a UUID in capitals, comments.
+            var anyOrder = $$"""
+                { "entities": [
+                  { "name": "post", "parent": "2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d", "Odd": { "kept": [1, { "deep": true }] },
+                    "uuid": "1E1E1E1E-1E1E-4E1E-8E1E-1E1E1E1E1E1E" },
+                  /* the guard, which points at the post */
+                  { "scripts": [ { "Health": 7, "Target": "1e1e1e1e-1e1e-4e1e-8e1e-1e1e1e1e1e1e", "type": "{{GuardType}}" } ],
+                    "name": "watch", "uuid": "2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d" },
+                ],
+                "fluxion_scene": 3 } // the end
+                """;
+            Scene.Load(world, Encoding.UTF8.GetBytes(anyOrder), source: "order.json");
+            var watch = world.Find("watch");
+            var post = world.Find("post");
+            Check(watch.GetScript<Guard>() is { Health: 7 } guard && guard.Target == post && post.Parent == watch,
+                  "keys in any order, a reference to an entity further on, a child before its parent");
+            Check(Encoding.UTF8.GetString(Scene.Save(world)).Contains("\"deep\": true"), "and a key no component has is kept whole");
+
             var count = world.Entities.Count;
             var scripts = world.Module<Scripts>().Count;
             var wrong = $$"""{ "fluxion_scene": 3, "entities": [ { "name": "w" }, { "scripts": [ { "type": "{{GuardType}}", "Health": "lots" } ] } ] }""";

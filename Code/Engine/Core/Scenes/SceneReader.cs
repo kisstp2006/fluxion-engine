@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
@@ -21,13 +23,19 @@ public sealed class SceneException(string message) : FormatException(message);
 /// mints new entities, gives each the UUID the file has for it (or a new one when the world has that one already, as
 /// when a scene is read twice), and points each reference at the right one: in the scene first, then in the world.
 /// What is wrong is a <see cref="SceneException"/> that says where, and leaves the world as it was.</summary>
+/// <remarks>The text is read token by token, twice: once whole, which checks it and finds where each entity starts,
+/// its UUID, its parent and the scene it is an instance of; then, once every entity is made, each entity from where it
+/// starts, so that a reference to one further on finds it. A value is read from the token it starts at, and leaves the
+/// reader at the token it ends at.</remarks>
 public sealed class SceneReader
 {
     private const string EntitiesKey = "entities";
     private const string AssetsKey = "assets";
-    private const string UidKey = "uid";
-    private const string FileKey = "file";
     private const int MostNesting = 32;
+    /// <summary>The longest key of an entity's object looked up from the stack; a longer one is made a text.</summary>
+    private const int MostKeyLength = 128;
+
+    private static readonly JsonReaderOptions Options = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     private readonly SceneLoadOptions _options;
     private readonly string _source;
@@ -35,9 +43,17 @@ public sealed class SceneReader
     private readonly HashSet<string> _within;
     private readonly Dictionary<string, AssetId> _assetsByPath = new(StringComparer.Ordinal);
     private readonly Dictionary<Uuid, EntityId> _byFileUuid = [];
-    /// <summary>The script types this scene named, last first: a scene names few, many times each.</summary>
-    private readonly List<ScriptType> _scriptTypes = [];
+    /// <summary>The script types this scene named, last first, each with its name as the scene has it: a scene names
+    /// few, many times each.</summary>
+    private readonly List<(ScriptType Type, byte[] Name)> _scriptTypes = [];
+    /// <summary>The types of the scripts read so far of the list being read: which of its type an instance's is.</summary>
+    private readonly List<ScriptType> _listed = [];
     private Scripts? _scripts;
+    /// <summary>The scene's text, held in place while it is read.</summary>
+    private unsafe byte* _whole;
+    private int _length;
+    /// <summary>Where the entity being read starts in the text: what its reader's places count from.</summary>
+    private int _entityStart;
     private int _entityIndex = -1;
     private int _item = -1;
     private string _component = "";
@@ -52,6 +68,8 @@ public sealed class SceneReader
     }
 
     public GameWorld World { get; }
+
+    private unsafe ReadOnlySpan<byte> Whole => new(_whole, _length);
 
     internal static List<EntityId> Read(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions options, string source)
     {
@@ -68,65 +86,76 @@ public sealed class SceneReader
         }
     }
 
-    private List<EntityId> ReadWhole(ReadOnlySpan<byte> json, EntityId parent, Uuid? instance)
+    private unsafe List<EntityId> ReadWhole(ReadOnlySpan<byte> json, EntityId parent, Uuid? instance)
     {
-        JsonDocument document;
-        try
+        fixed (byte* whole = json)
         {
-            document = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            _whole = whole;
+            _length = json.Length;
+            try
+            {
+                return ReadDocument(parent, instance);
+            }
+            catch (JsonException wrong)
+            {
+                throw new SceneException($"{_source}: {wrong.Message}");
+            }
+            finally
+            {
+                _whole = null;
+            }
         }
-        catch (JsonException wrong)
-        {
-            throw new SceneException($"{_source}: {wrong.Message}");
-        }
-        using (document) return ReadDocument(document.RootElement, parent, instance);
     }
 
-    private List<EntityId> ReadDocument(JsonElement root, EntityId parent, Uuid? instance)
-    {
-        if (root.ValueKind != JsonValueKind.Object) throw Wrong("", "a scene, which is an object");
-        if (!root.TryGetProperty(Scene.Header, out var version) || version.ValueKind != JsonValueKind.Number)
-            throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
-        if (!version.TryGetInt32(out var given) || given != Scene.Version)
-            throw new SceneException($"{_source} is a scene of version {version.GetRawText()}, and this reads version {Scene.Version}");
-        if (root.TryGetProperty(AssetsKey, out var assets) && assets.ValueKind == JsonValueKind.Object)
-            foreach (var asset in assets.EnumerateObject())
-                if (asset.Value.ValueKind == JsonValueKind.Object && asset.Value.TryGetProperty(UidKey, out var uid)
-                    && uid.ValueKind == JsonValueKind.String && AssetId.TryParse(uid.GetString(), out var id))
-                    _assetsByPath[asset.Name] = id;
-        if (!root.TryGetProperty(EntitiesKey, out var entities)) return [];
-        if (entities.ValueKind != JsonValueKind.Array) throw Wrong("", "the entities, which are a list");
+    /// <summary>What the first reading finds of an entity: where its object starts, its UUID, its parent's (nil for
+    /// none) and the scene it is an instance of.</summary>
+    private readonly record struct Found(int Start, Uuid Uuid, Uuid Parent, string? Instance);
 
-        var count = entities.GetArrayLength();
-        var items = new JsonElement[count];
-        var fileUuids = new Uuid[count];
-        var places = new EntityId[count];
-        var instances = new bool[count];
-        var index = 0;
-        foreach (var item in entities.EnumerateArray())
+    private List<EntityId> ReadDocument(EntityId parent, Uuid? instance)
+    {
+        var json = new Utf8JsonReader(Whole, Options);
+        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
+        var header = json;
+        if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
+            throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
+        if (!header.TryGetInt32(out var given) || given != Scene.Version)
+            throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
+        var found = new List<Found>();
+        while (NextField(ref json))
         {
-            _entityIndex = index;
-            if (item.ValueKind != JsonValueKind.Object) throw Wrong("", "an entity, which is an object");
-            items[index] = item;
-            if (item.TryGetProperty(Scene.UuidKey, out var uuid)) fileUuids[index] = UuidOf(uuid, Scene.UuidKey);
-            index++;
+            if (json.ValueTextEquals(EntitiesKey))
+            {
+                json.Read();
+                FindEntities(ref json, found);
+            }
+            else if (json.ValueTextEquals(AssetsKey))
+            {
+                json.Read();
+                ReadAssets(ref json);
+            }
+            else json.Skip();
         }
-        var inFile = new HashSet<Uuid>(fileUuids.Where(uuid => !uuid.IsNil));
+        // What follows the scene's object, which is nothing: the reader throws at anything else.
+        json.Read();
+
+        var count = found.Count;
+        var inFile = new HashSet<Uuid>(count);
+        foreach (var entity in found)
+            if (!entity.Uuid.IsNil) inFile.Add(entity.Uuid);
         var roots = new List<int>();
-        for (index = 0; index < count; index++)
-            if (!items[index].TryGetProperty(Scene.ParentKey, out var parentUuid) || parentUuid.ValueKind != JsonValueKind.String
-                || !Uuid.TryParse(parentUuid.GetString(), out var named) || !inFile.Contains(named))
-                roots.Add(index);
+        for (var index = 0; index < count; index++)
+            if (found[index].Parent.IsNil || !inFile.Contains(found[index].Parent)) roots.Add(index);
         if (instance is not null && roots.Count != 1)
             throw new SceneException($"{_source}: a scene made as an instance has one root, which the rest of it hangs from, and this has {roots.Count}");
 
         // Each entity made, with the UUID the file gives it: an instance's root the instance's own, and the rest one
         // made of it and the file's, the same each time for this instance and others for another.
         Span<byte> uuidBytes = stackalloc byte[16];
-        for (index = 0; index < count; index++)
+        var places = new EntityId[count];
+        for (var index = 0; index < count; index++)
         {
             _entityIndex = index;
-            var fileUuid = fileUuids[index];
+            var fileUuid = found[index].Uuid;
             var wanted = fileUuid;
             if (instance is { } made)
             {
@@ -134,12 +163,7 @@ public sealed class SceneReader
                 wanted = roots[0] == index ? made : Uuid.FromName(made, uuidBytes);
             }
             EntityId entity;
-            if (items[index].TryGetProperty(Scene.InstanceKey, out var source))
-            {
-                if (source.ValueKind != JsonValueKind.String) throw Wrong(Scene.InstanceKey, "the scene it is an instance of, which is a path");
-                entity = ReadInstance(source.GetString()!, wanted.IsNil ? EntityTree.NewUuid() : wanted);
-                instances[index] = true;
-            }
+            if (found[index].Instance is { } path) entity = ReadInstance(path, wanted.IsNil ? EntityTree.NewUuid() : wanted);
             else
             {
                 entity = World.Entities.Spawn();
@@ -150,14 +174,73 @@ public sealed class SceneReader
             if (!fileUuid.IsNil) _byFileUuid[fileUuid] = entity;
         }
 
-        for (index = 0; index < count; index++)
+        for (var index = 0; index < count; index++)
         {
             _entityIndex = index;
-            ReadEntity(items[index], places[index], instances[index], parent);
+            _entityStart = found[index].Start;
+            var item = new Utf8JsonReader(Whole[_entityStart..], Options);
+            item.Read();
+            ReadEntity(ref item, places[index], found[index], parent);
         }
         var rootEntities = new List<EntityId>(roots.Count);
         foreach (var place in roots) rootEntities.Add(places[place]);
         return rootEntities;
+    }
+
+    /// <summary>The first reading of the entities: each one's start, UUID, parent and source, the rest passed over.</summary>
+    private void FindEntities(ref Utf8JsonReader json, List<Found> found)
+    {
+        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
+        while (NextItem(ref json))
+        {
+            _entityIndex = found.Count;
+            if (json.TokenType != JsonTokenType.StartObject) throw Wrong("", "an entity, which is an object");
+            var start = (int)json.TokenStartIndex;
+            Uuid uuid = default, above = default;
+            string? source = null;
+            while (NextField(ref json))
+            {
+                if (json.ValueTextEquals("uuid"u8))
+                {
+                    json.Read();
+                    uuid = UuidOf(ref json, Scene.UuidKey);
+                }
+                else if (json.ValueTextEquals("parent"u8))
+                {
+                    json.Read();
+                    above = json.TokenType == JsonTokenType.Null ? default : UuidOf(ref json, Scene.ParentKey);
+                }
+                else if (json.ValueTextEquals("instance"u8))
+                {
+                    json.Read();
+                    source = json.TokenType == JsonTokenType.String ? json.GetString()
+                        : throw Wrong(Scene.InstanceKey, "the scene it is an instance of, which is a path");
+                }
+                else json.Skip();
+            }
+            found.Add(new Found(start, uuid, above, source));
+        }
+        _entityIndex = -1;
+    }
+
+    /// <summary>The assets the scene names by path, each under its path with its <c>uid</c>.</summary>
+    private void ReadAssets(ref Utf8JsonReader json)
+    {
+        if (json.TokenType != JsonTokenType.StartObject)
+        {
+            json.Skip();
+            return;
+        }
+        while (NextField(ref json))
+        {
+            var path = json.GetString()!;
+            json.Read();
+            var asset = json;
+            json.Skip();
+            if (asset.TokenType == JsonTokenType.StartObject && Find(ref asset, "uid"u8) && asset.TokenType == JsonTokenType.String
+                && AssetId.TryParse(asset.GetString(), out var id))
+                _assetsByPath[path] = id;
+        }
     }
 
     private EntityId ReadInstance(string path, Uuid uuid)
@@ -187,96 +270,97 @@ public sealed class SceneReader
         }
     }
 
-    private void ReadEntity(JsonElement item, EntityId entity, bool instance, EntityId parent)
+    private void ReadEntity(ref Utf8JsonReader json, EntityId entity, in Found found, EntityId parent)
     {
         var tree = World.Tree;
-        if (item.TryGetProperty(Scene.ParentKey, out var parentUuid))
-        {
-            var above = Entity(parentUuid, Scene.ParentKey);
-            if (!above.IsNone) tree.SetParent(entity, above);
-            else if (!parent.IsNone) tree.SetParent(entity, parent);
-        }
+        var above = found.Parent.IsNil ? default : EntityOf(found.Parent);
+        if (!above.IsNone) tree.SetParent(entity, above);
         else if (!parent.IsNone) tree.SetParent(entity, parent);
+        var instance = found.Instance is not null;
         var on = true;
-        foreach (var member in item.EnumerateObject())
+        Span<char> buffer = stackalloc char[MostKeyLength];
+        while (NextField(ref json))
         {
-            switch (member.Name)
+            // The key in the buffer when it fits.
+            ReadOnlySpan<char> name = json.ValueSpan.Length <= buffer.Length ? buffer[..json.CopyString(buffer)] : json.GetString();
+            json.Read();
+            switch (name)
             {
                 case Scene.UuidKey or Scene.ParentKey or Scene.InstanceKey:
                     continue;
                 case Scene.NameKey:
-                    tree.Rename(entity, Text(member.Value, Scene.NameKey));
+                    tree.Rename(entity, Text(ref json, Scene.NameKey));
                     continue;
                 case Scene.EnabledKey:
-                    on = Boolean(member.Value, Scene.EnabledKey);
+                    on = Boolean(ref json, Scene.EnabledKey);
                     continue;
                 case Scene.GroupsKey:
-                    if (member.Value.ValueKind != JsonValueKind.Array) throw Wrong(Scene.GroupsKey, "the groups an entity is in, which is a list of names");
-                    foreach (var group in member.Value.EnumerateArray()) tree.AddToGroup(entity, Text(group, Scene.GroupsKey));
+                    if (json.TokenType != JsonTokenType.StartArray) throw Wrong(Scene.GroupsKey, "the groups an entity is in, which is a list of names");
+                    while (NextItem(ref json)) tree.AddToGroup(entity, Text(ref json, Scene.GroupsKey));
                     continue;
                 case Scene.ScriptsKey:
-                    ReadScripts(entity, member.Value, instance);
+                    ReadScripts(entity, ref json, instance);
                     continue;
                 case Scene.RemovedKey when instance:
-                    if (member.Value.ValueKind != JsonValueKind.Array) throw Wrong(Scene.RemovedKey, "the components its scene gives it that it has not, which is a list of names");
-                    foreach (var removed in member.Value.EnumerateArray())
-                        SceneComponents.Find(Text(removed, Scene.RemovedKey))?.Remove(World.Entities, entity);
+                    if (json.TokenType != JsonTokenType.StartArray) throw Wrong(Scene.RemovedKey, "the components its scene gives it that it has not, which is a list of names");
+                    while (NextItem(ref json)) SceneComponents.Find(Text(ref json, Scene.RemovedKey))?.Remove(World.Entities, entity);
                     continue;
             }
-            if (SceneComponents.Find(member.Name) is { } component)
+            if (SceneComponents.Find(name) is { } component)
             {
-                _component = member.Name;
-                component.Read(this, entity, member.Value, instance);
+                _component = component.Name;
+                component.Read(this, entity, ref json, instance);
                 _component = "";
             }
-            else if (SceneBeside.Find(member.Name) is { } beside)
+            else if (SceneBeside.Find(name) is { } beside)
             {
-                _component = member.Name;
-                beside.Read(this, entity, member.Value);
+                _component = beside.Key;
+                beside.Read(this, entity, ref json);
                 _component = "";
             }
-            else World.ModuleOrAdd<SceneKept>().Keep(entity, member.Name, member.Value.GetRawText());
+            else World.ModuleOrAdd<SceneKept>().Keep(entity, name.ToString(), RawText(ref json));
         }
         if (!on) tree.SetEnabled(entity, false);
     }
 
     /// <summary>The entity's scripts, each made, given its fields and put on it; on an instance's root, given over
     /// the ones of their type its own scene put there, in order.</summary>
-    private void ReadScripts(EntityId entity, JsonElement list, bool instance)
+    private void ReadScripts(EntityId entity, ref Utf8JsonReader json, bool instance)
     {
         _component = Scene.ScriptsKey;
-        if (list.ValueKind != JsonValueKind.Array) throw Wrong("", "the scripts on an entity, which are a list");
+        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the scripts on an entity, which are a list");
         var scripts = _scripts ??= World.ModuleOrAdd<Scripts>();
         var on = new GameEntity(World, entity);
+        _listed.Clear();
         _item = 0;
-        foreach (var item in list.EnumerateArray())
+        while (NextItem(ref json))
         {
-            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("type"u8, out var named) || named.ValueKind != JsonValueKind.String)
-                throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
-            var type = ScriptTypeNamed(named);
+            var type = ScriptTypeOf(json);
+            if (type is not null) _listed.Add(type);
             if (type is not { CanCreate: true })
             {
-                World.ModuleOrAdd<SceneKept>().KeepScript(entity, item.GetRawText());
+                World.ModuleOrAdd<SceneKept>().KeepScript(entity, RawText(ref json));
                 _item++;
                 continue;
             }
-            var script = instance ? Given(scripts.ListOn(entity), type, list, _item) : null;
+            var script = instance ? Given(scripts.ListOn(entity), type) : null;
             var made = script is null;
             script ??= type.Create();
-            var found = 1;
-            if (item.TryGetProperty("enabled"u8, out var enabled))
+            while (NextField(ref json))
             {
-                script.Enabled = Boolean(enabled, Scene.EnabledKey);
-                found++;
+                if (json.ValueTextEquals("type"u8)) json.Skip();
+                else if (json.ValueTextEquals("enabled"u8))
+                {
+                    json.Read();
+                    script.Enabled = Boolean(ref json, Scene.EnabledKey);
+                }
+                else if (json.ValueTextEquals("pause"u8))
+                {
+                    json.Read();
+                    script.Pause = (PauseBehavior)Member(ref json, Scene.PauseKey, SceneWriter.PauseNames);
+                }
+                else if (!type.Read(this, ref json, script)) ReadOther(ref json, type, script);
             }
-            if (item.TryGetProperty("pause"u8, out var pause))
-            {
-                script.Pause = (PauseBehavior)Member(pause, Scene.PauseKey, SceneWriter.PauseNames);
-                found++;
-            }
-            found += type.Read(this, item, script);
-            if (script is IScriptVariables own) ReadVariables(item, type, own);
-            else if (found < item.GetPropertyCount()) SayUnknown(item, type);
             if (made) on.AddScript(script);
             _item++;
         }
@@ -284,61 +368,84 @@ public sealed class SceneReader
         _component = "";
     }
 
-    private ScriptType? ScriptTypeNamed(JsonElement named)
+    /// <summary>The type a script's object says, looked for ahead of its fields: null when no script type has that name.</summary>
+    private ScriptType? ScriptTypeOf(Utf8JsonReader item)
     {
-        foreach (var known in _scriptTypes)
-            if (named.ValueEquals(known.Name)) return known;
-        var type = ScriptTypes.Find(named.GetString()!);
-        if (type is not null) _scriptTypes.Insert(0, type);
+        if (item.TokenType != JsonTokenType.StartObject || !Find(ref item, "type"u8) || item.TokenType != JsonTokenType.String)
+            throw Wrong("", $"a script, which is an object that says its \"{Scene.ScriptTypeKey}\"");
+        foreach (var (known, name) in _scriptTypes)
+            if (item.ValueTextEquals(name)) return known;
+        var type = ScriptTypes.Find(item.GetString()!);
+        if (type is not null) _scriptTypes.Insert(0, (type, Encoding.UTF8.GetBytes(type.Name)));
         return type;
     }
 
-    /// <summary>The script of <paramref name="type"/> an instance's own scene put on its root that the item at
-    /// <paramref name="index"/> of <paramref name="list"/> is: the n-th of that type for its n-th.</summary>
-    private Script? Given(List<Script>? onEntity, ScriptType type, JsonElement list, int index)
+    /// <summary>The script of <paramref name="type"/> an instance's own scene put on its root that the script being
+    /// read is: the n-th of that type for its n-th.</summary>
+    private Script? Given(List<Script>? onEntity, ScriptType type)
     {
         if (onEntity is null) return null;
-        var before = 0;
-        var at = 0;
-        foreach (var item in list.EnumerateArray())
-        {
-            if (at++ == index) break;
-            if (item.TryGetProperty("type"u8, out var named) && named.ValueKind == JsonValueKind.String && named.ValueEquals(type.Name)) before++;
-        }
+        // The list holds the one being read too.
+        var before = -1;
+        foreach (var listed in _listed)
+            if (listed == type) before++;
         foreach (var script in onEntity)
             if (!script.Stopped && script.ScriptType == type && before-- == 0) return script;
         return null;
     }
 
-    /// <summary>Says the fields a scene gives a script that its type no longer has, which are passed over.</summary>
-    private void SayUnknown(JsonElement item, ScriptType type)
+    /// <summary>A key a scene gives a script that no field of its type reads: a variable of a script that keeps its
+    /// own, else passed over, and said unless its type has a field by that name.</summary>
+    private void ReadOther(ref Utf8JsonReader json, ScriptType type, Script script)
     {
-        foreach (var property in item.EnumerateObject())
+        var name = json.GetString()!;
+        json.Read();
+        if (type.Field(name) is null)
         {
-            var name = property.Name;
-            if (IsKnown(name, type)) continue;
-            Log.Warning($"{Where(name)}: {type.Name} has no field \"{name}\", and the value given it is passed over");
+            if (script is IScriptVariables own)
+            {
+                if (own.ReadVariable(this, name, ref json)) return;
+                Log.Warning($"{Where(name)}: {type.Name} has no field or variable \"{name}\", and the value given it is passed over");
+            }
+            else Log.Warning($"{Where(name)}: {type.Name} has no field \"{name}\", and the value given it is passed over");
         }
+        json.Skip();
     }
 
-    /// <summary>Gives a script that keeps variables of its own the keys no field of its type has.</summary>
-    private void ReadVariables(JsonElement item, ScriptType type, IScriptVariables own)
+    /// <summary>Moves <paramref name="json"/>, at the start of an object, to the value of <paramref name="key"/> in
+    /// it; false, at the object's end, when it has none.</summary>
+    private static bool Find(ref Utf8JsonReader json, ReadOnlySpan<byte> key)
     {
-        foreach (var property in item.EnumerateObject())
+        while (NextField(ref json))
         {
-            var name = property.Name;
-            if (IsKnown(name, type) || own.ReadVariable(this, name, property.Value)) continue;
-            Log.Warning($"{Where(name)}: {type.Name} has no field or variable \"{name}\", and the value given it is passed over");
+            if (json.ValueTextEquals(key))
+            {
+                json.Read();
+                return true;
+            }
+            json.Skip();
         }
+        return false;
     }
 
-    private static bool IsKnown(string name, ScriptType type) =>
-        name is Scene.ScriptTypeKey or Scene.EnabledKey or Scene.PauseKey || type.Field(name) is not null;
+    private EntityId EntityOf(Uuid uuid) => _byFileUuid.TryGetValue(uuid, out var entity) ? entity : World.Tree.FindUuid(uuid);
 
-    private Uuid UuidOf(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.String && Uuid.TryParse(value.GetString(), out var uuid) ? uuid : throw Wrong(key, "a UUID");
+    /// <summary>A UUID, written as one usually is (<c>xxxxxxxx-xxxx-…</c>) read in place, else as text.</summary>
+    private Uuid UuidOf(ref Utf8JsonReader json, string key)
+    {
+        if (json.TokenType != JsonTokenType.String) throw Wrong(key, "a UUID");
+        var text = json.ValueSpan;
+        if (!json.ValueIsEscaped && Utf8Parser.TryParse(text, out Guid guid, out var length) && length == text.Length) return Uuid.FromGuid(guid);
+        return Uuid.TryParse(json.GetString(), out var uuid) ? uuid : throw Wrong(key, "a UUID");
+    }
 
     // ---- What the generated code reads with ------------------------------------------------------
+
+    /// <summary>Moves to the next key of the object being read: false at its end.</summary>
+    public static bool NextField(ref Utf8JsonReader json) => json.Read() && json.TokenType == JsonTokenType.PropertyName;
+
+    /// <summary>Moves to the next item of the list being read: false at its end.</summary>
+    public static bool NextItem(ref Utf8JsonReader json) => json.Read() && json.TokenType != JsonTokenType.EndArray;
 
     /// <summary>A mistake at <paramref name="key"/> of the component being read: what was expected there.</summary>
     [DoesNotReturn]
@@ -356,140 +463,181 @@ public sealed class SceneReader
         return $"{_source}: {(where.Length == 0 ? "/" : where)}";
     }
 
-    public bool Boolean(JsonElement value, string key) => value.ValueKind switch
+    /// <summary>The value <paramref name="json"/> is at, as the scene has it, passed over.</summary>
+    public string RawText(ref Utf8JsonReader json)
     {
-        JsonValueKind.True => true,
-        JsonValueKind.False => false,
+        var start = (int)json.TokenStartIndex;
+        json.Skip();
+        return Encoding.UTF8.GetString(Whole.Slice(_entityStart + start, (int)json.BytesConsumed - start));
+    }
+
+    /// <summary>A nested struct's object of fields, read over <paramref name="value"/> key by key by
+    /// <paramref name="read"/>, the keys it does not take passed over.</summary>
+    public void Fields<T>(ref Utf8JsonReader json, string key, ref T value, SceneFieldsReader<T> read)
+    {
+        if (json.TokenType != JsonTokenType.StartObject) throw Wrong(key, "an object of fields");
+        while (NextField(ref json))
+            if (!read(this, ref json, ref value)) json.Skip();
+    }
+
+    /// <summary>A nested struct read over <paramref name="value"/>, as a script's field holds one.</summary>
+    public T Fields<T>(ref Utf8JsonReader json, string key, T value, SceneFieldsReader<T> read)
+    {
+        Fields(ref json, key, ref value, read);
+        return value;
+    }
+
+    /// <summary>Checks that a list starts here, whose items the generated code reads one by one.</summary>
+    public void ExpectList(ref Utf8JsonReader json, string key)
+    {
+        if (json.TokenType != JsonTokenType.StartArray) throw Wrong(key, "a list");
+    }
+
+    /// <summary>How many items the list here has, counted ahead of reading them.</summary>
+    public int ItemCount(Utf8JsonReader json, string key)
+    {
+        ExpectList(ref json, key);
+        var count = 0;
+        for (; NextItem(ref json); count++) json.Skip();
+        return count;
+    }
+
+    public bool Boolean(ref Utf8JsonReader json, string key) => json.TokenType switch
+    {
+        JsonTokenType.True => true,
+        JsonTokenType.False => false,
         _ => throw Wrong(key, "true or false"),
     };
 
-    public string Text(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.String ? value.GetString()! : throw Wrong(key, "a text");
+    public string Text(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.String ? json.GetString()! : throw Wrong(key, "a text");
 
-    public float Single(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetSingle(out var number) ? number : throw Wrong(key, "a number");
+    public float Single(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetSingle(out var number) ? number : throw Wrong(key, "a number");
 
-    public double Double(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) ? number : throw Wrong(key, "a number");
+    public double Double(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetDouble(out var number) ? number : throw Wrong(key, "a number");
 
-    public byte Byte(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetByte(out var number) ? number : throw Wrong(key, "a whole number from 0 to 255");
+    public byte Byte(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetByte(out var number) ? number : throw Wrong(key, "a whole number from 0 to 255");
 
-    public sbyte SByte(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetSByte(out var number) ? number : throw Wrong(key, "a whole number from -128 to 127");
+    public sbyte SByte(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetSByte(out var number) ? number : throw Wrong(key, "a whole number from -128 to 127");
 
-    public short Int16(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetInt16(out var number) ? number : throw Wrong(key, "a 16-bit whole number");
+    public short Int16(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetInt16(out var number) ? number : throw Wrong(key, "a 16-bit whole number");
 
-    public ushort UInt16(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetUInt16(out var number) ? number : throw Wrong(key, "an unsigned 16-bit whole number");
+    public ushort UInt16(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetUInt16(out var number) ? number : throw Wrong(key, "an unsigned 16-bit whole number");
 
-    public int Int32(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : throw Wrong(key, "a 32-bit whole number");
+    public int Int32(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetInt32(out var number) ? number : throw Wrong(key, "a 32-bit whole number");
 
-    public uint UInt32(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetUInt32(out var number) ? number : throw Wrong(key, "an unsigned 32-bit whole number");
+    public uint UInt32(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetUInt32(out var number) ? number : throw Wrong(key, "an unsigned 32-bit whole number");
 
-    public long Int64(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) ? number : throw Wrong(key, "a 64-bit whole number");
+    public long Int64(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetInt64(out var number) ? number : throw Wrong(key, "a 64-bit whole number");
 
-    public ulong UInt64(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out var number) ? number : throw Wrong(key, "an unsigned 64-bit whole number");
+    public ulong UInt64(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Number && json.TryGetUInt64(out var number) ? number : throw Wrong(key, "an unsigned 64-bit whole number");
 
     /// <summary>A text, or null for <c>null</c>.</summary>
-    public string? TextOrNull(JsonElement value, string key) => value.ValueKind == JsonValueKind.Null ? null : Text(value, key);
-
-    /// <summary>How many items a list has.</summary>
-    public int ItemCount(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Array ? value.GetArrayLength() : throw Wrong(key, "a list");
+    public string? TextOrNull(ref Utf8JsonReader json, string key) => json.TokenType == JsonTokenType.Null ? null : Text(ref json, key);
 
     /// <summary>A vector, the list of its numbers: <c>[x, y]</c>.</summary>
-    public Vector2 Vector2(JsonElement value, string key)
+    public Vector2 Vector2(ref Utf8JsonReader json, string key)
     {
         Span<float> numbers = stackalloc float[2];
-        Numbers(value, key, numbers);
+        Numbers(ref json, key, numbers);
         return new(numbers[0], numbers[1]);
     }
 
-    public Vector3 Vector3(JsonElement value, string key)
+    public Vector3 Vector3(ref Utf8JsonReader json, string key)
     {
         Span<float> numbers = stackalloc float[3];
-        Numbers(value, key, numbers);
+        Numbers(ref json, key, numbers);
         return new(numbers[0], numbers[1], numbers[2]);
     }
 
-    public Vector4 Vector4(JsonElement value, string key)
+    public Vector4 Vector4(ref Utf8JsonReader json, string key)
     {
         Span<float> numbers = stackalloc float[4];
-        Numbers(value, key, numbers);
+        Numbers(ref json, key, numbers);
         return new(numbers[0], numbers[1], numbers[2], numbers[3]);
     }
 
     /// <summary>A rotation, the list of its four numbers: <c>[x, y, z, w]</c>.</summary>
-    public Quaternion Quaternion(JsonElement value, string key)
+    public Quaternion Quaternion(ref Utf8JsonReader json, string key)
     {
         Span<float> numbers = stackalloc float[4];
-        Numbers(value, key, numbers);
+        Numbers(ref json, key, numbers);
         return new(numbers[0], numbers[1], numbers[2], numbers[3]);
     }
 
-    private void Numbers(JsonElement value, string key, Span<float> numbers)
+    /// <summary>A list of exactly as many numbers as <paramref name="numbers"/> holds: a list of another length is
+    /// said before an item that is no number.</summary>
+    private void Numbers(ref Utf8JsonReader json, string key, scoped Span<float> numbers)
     {
-        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != numbers.Length) throw Wrong(key, $"a list of {numbers.Length} numbers");
-        var index = 0;
-        foreach (var number in value.EnumerateArray()) numbers[index++] = Single(number, key);
+        var count = 0;
+        var allNumbers = true;
+        if (json.TokenType == JsonTokenType.StartArray)
+            for (; NextItem(ref json); count++)
+            {
+                if (count < numbers.Length && json.TokenType == JsonTokenType.Number && json.TryGetSingle(out var number)) numbers[count] = number;
+                else allNumbers = false;
+                json.Skip();
+            }
+        if (count != numbers.Length) throw Wrong(key, $"a list of {numbers.Length} numbers");
+        if (!allNumbers) throw Wrong(key, "a number");
     }
 
     /// <summary>A name kept in bytes, as many as fit, the rest zero.</summary>
-    public void Text(JsonElement value, string key, Span<byte> bytes)
+    public void Text(ref Utf8JsonReader json, string key, scoped Span<byte> bytes)
     {
-        var text = Text(value, key);
-        if (System.Text.Encoding.UTF8.GetByteCount(text) > bytes.Length) throw Wrong(key, $"a name of at most {bytes.Length} bytes");
+        var text = Text(ref json, key);
+        if (Encoding.UTF8.GetByteCount(text) > bytes.Length) throw Wrong(key, $"a name of at most {bytes.Length} bytes");
         bytes.Clear();
-        System.Text.Encoding.UTF8.GetBytes(text, bytes);
+        Encoding.UTF8.GetBytes(text, bytes);
     }
 
-    /// <summary>A list: the generated code reads its items into the start of an array, the rest keeping theirs.</summary>
-    public JsonElement.ArrayEnumerator Items(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : throw Wrong(key, "a list");
-
-    /// <summary>A nested struct's fields: an object, which the generated code reads key by key.</summary>
-    public JsonElement Fields(JsonElement value, string key) =>
-        value.ValueKind == JsonValueKind.Object ? value : throw Wrong(key, "an object of fields");
-
     /// <summary>An enum member by its name in snake case, or as the Zig engine wrote one without a name, a number.</summary>
-    public long Member(JsonElement value, string key, ReadOnlySpan<string> names)
+    public long Member(ref Utf8JsonReader json, string key, ReadOnlySpan<string> names)
     {
-        if (value.ValueKind == JsonValueKind.Number) return Int64(value, key);
-        var text = Text(value, key);
+        if (json.TokenType == JsonTokenType.Number) return Int64(ref json, key);
+        if (json.TokenType != JsonTokenType.String) throw Wrong(key, "a text");
         for (var at = 0; at < names.Length; at++)
-            if (string.Equals(names[at], text, StringComparison.Ordinal) || string.Equals(names[at].Replace("_", ""), text, StringComparison.OrdinalIgnoreCase))
-                return at;
+            if (json.ValueTextEquals(names[at])) return at;
+        var text = json.GetString()!;
+        for (var at = 0; at < names.Length; at++)
+            if (string.Equals(names[at].Replace("_", ""), text, StringComparison.OrdinalIgnoreCase)) return at;
         throw Wrong(key, "one of " + string.Join(", ", names.ToArray()));
     }
 
     /// <summary>The entity a UUID names, of this world, as a script holds one; none for <c>null</c>.</summary>
-    public GameEntity WorldEntity(JsonElement value, string key)
+    public GameEntity WorldEntity(ref Utf8JsonReader json, string key)
     {
-        var entity = Entity(value, key);
+        var entity = Entity(ref json, key);
         return entity.IsNone ? default : new GameEntity(World, entity);
     }
 
     /// <summary>The entity a UUID names: in this scene first, then in the world; none for <c>null</c>.</summary>
-    public EntityId Entity(JsonElement value, string key)
-    {
-        if (value.ValueKind == JsonValueKind.Null) return default;
-        var uuid = UuidOf(value, key);
-        return _byFileUuid.TryGetValue(uuid, out var entity) ? entity : World.Tree.FindUuid(uuid);
-    }
+    public EntityId Entity(ref Utf8JsonReader json, string key) =>
+        json.TokenType == JsonTokenType.Null ? default : EntityOf(UuidOf(ref json, key));
 
     /// <summary>An asset: <c>uid://…</c>, or an old scene's <c>res://…</c> path, found by the UUID the scene's
     /// <c>assets</c> gives it, else by the <c>.uid</c> file beside it; none for <c>null</c>.</summary>
-    public AssetId Asset(JsonElement value, string key)
+    public AssetId Asset(ref Utf8JsonReader json, string key)
     {
-        if (value.ValueKind == JsonValueKind.Null) return AssetId.None;
-        if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(FileKey, out var file)) value = file;
-        var text = Text(value, key);
+        if (json.TokenType == JsonTokenType.Null) return AssetId.None;
+        string text;
+        if (json.TokenType == JsonTokenType.StartObject)
+        {
+            var file = json;
+            json.Skip();
+            text = Find(ref file, "file"u8) ? Text(ref file, key) : throw Wrong(key, "a text");
+        }
+        else text = Text(ref json, key);
         if (AssetId.TryParse(text, out var id)) return id;
         // By the UUID first, so a file moved with its .uid file is found where it went; by the path when nothing here
         // holds that UUID.
@@ -501,9 +649,9 @@ public sealed class SceneReader
     }
 
     /// <summary>The resource an asset is: loaded now, shared with whatever else holds it.</summary>
-    public Resources.Handle<T> Resource<T>(JsonElement value, string key) where T : class
+    public Resources.Handle<T> Resource<T>(ref Utf8JsonReader json, string key) where T : class
     {
-        var id = Asset(value, key);
+        var id = Asset(ref json, key);
         if (id.IsNone) return Resources.Handle<T>.None;
         var resources = _options.Resources ?? throw Wrong(key, "a resource, which a scene read without a resource manager cannot load");
         return resources.Load<T>(id);

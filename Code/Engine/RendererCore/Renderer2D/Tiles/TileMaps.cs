@@ -269,20 +269,22 @@ internal sealed class TileCellsInScenes() : SceneBeside(Name)
         json.WriteEndObject();
     }
 
-    public override void Read(SceneReader reader, EntityId entity, JsonElement value)
+    public override void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
     {
-        if (value.ValueKind != JsonValueKind.Object) reader.Fail(Key, "a map's tiles, which is an object of its chunks");
+        if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Key, "a map's tiles, which is an object of its chunks");
         var maps = reader.World.ModuleOrAdd<TileMaps>();
         Span<TileCell> cells = stackalloc TileCell[TileChunk.CellCount];
-        foreach (var chunk in value.EnumerateObject())
+        while (SceneReader.NextField(ref json))
         {
-            var comma = chunk.Name.IndexOf(',');
+            var place = json.GetString()!;
+            var comma = place.IndexOf(',');
             int x = 0, y = 0;
-            if (comma < 0 || !int.TryParse(chunk.Name.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
-                || !int.TryParse(chunk.Name.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y))
-                reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{chunk.Name}\" is not one");
+            if (comma < 0 || !int.TryParse(place.AsSpan(0, comma), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
+                || !int.TryParse(place.AsSpan(comma + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y))
+                reader.Fail(Key, $"chunks under their places, written \"x,y\", and \"{place}\" is not one");
+            json.Read();
             byte[]? bytes = null;
-            if (chunk.Value.ValueKind != JsonValueKind.String || !chunk.Value.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
+            if (json.TokenType != JsonTokenType.String || !json.TryGetBytesFromBase64(out bytes) || bytes.Length != ChunkBytes)
                 reader.Fail(Key, $"a chunk's tiles, which are {ChunkBytes} bytes in base64");
             bytes.CopyTo(MemoryMarshal.AsBytes(cells));
             maps.LoadChunk(entity, x, y, cells);
