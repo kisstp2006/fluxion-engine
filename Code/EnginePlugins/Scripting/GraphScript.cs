@@ -2,6 +2,7 @@
 using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Input;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -78,10 +79,30 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         _instance = null;
     }
 
+    protected override void OnInput(InputEvent input)
+    {
+        if (_graph is { Inputs: true }) Hear(_graph.Graphs.Input, input);
+    }
+
+    protected override void OnUnhandledInput(InputEvent input)
+    {
+        if (_graph is { UnhandledInputs: true }) Hear(_graph.Graphs.UnhandledInput, input);
+    }
+
     private void Call(uint hook, float* delta)
     {
         void** args = stackalloc void*[] { delta };
         _graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance!.Pointer, delta is null ? null : args);
+    }
+
+    /// <summary>An input hook given the event as a record: taken when the graph gives true.</summary>
+    private void Hear(uint hook, InputEvent input)
+    {
+        if (_instance is null) return;
+        var record = ScriptInput.Of(input);
+        byte taken = 0;
+        void** args = stackalloc void*[] { &record };
+        if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, (void*)_instance.Pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
     bool IScriptVariables.ReadVariable(string name, JsonElement value)

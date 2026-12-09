@@ -306,20 +306,31 @@ public sealed class ApiGenerator : IIncrementalGenerator
         /// <summary>A method the engine calls in a script, which takes what a script is given.</summary>
         public void Hook(IMethodSymbol hook)
         {
+            // Named by the attribute when it only describes the C# hook of that name to scripts of other languages.
+            var name = AttributeOf(hook, HookName)?.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string ?? hook.Name;
             var parameters = new List<string>();
-            var stamp = new StringBuilder("hook ").Append(hook.Name).Append('(');
+            var stamp = new StringBuilder("hook ").Append(name).Append('(');
+            var why = "";
             foreach (var parameter in hook.Parameters)
             {
-                var type = NameOf(parameter.Type, false, out var why);
+                var type = NameOf(parameter.Type, false, out why);
                 if (type == null)
                 {
-                    LeaveOut($"{hook.ContainingType.Name}.{hook.Name}", $"{parameter.Name}: {why}");
+                    LeaveOut($"{hook.ContainingType.Name}.{name}", $"{parameter.Name}: {why}");
                     return;
                 }
                 parameters.Add($"new({Literal(parameter.Name)}, {Literal(type)})");
                 stamp.Append(type).Append(',');
             }
-            Add(HookEntry, "", hook.Name, $"new({Literal(hook.Name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}])", "", stamp.Append(')').ToString());
+            var result = hook.ReturnsVoid ? null : NameOf(hook.ReturnType, true, out why);
+            if (!hook.ReturnsVoid && result == null)
+            {
+                LeaveOut($"{hook.ContainingType.Name}.{name}", $"its result: {why}");
+                return;
+            }
+            Add(HookEntry, "", name,
+                $"new({Literal(name)}, {DocLiteral(hook)}, [{string.Join(", ", parameters)}]{(result == null ? "" : ", " + Literal(result))})", "",
+                stamp.Append(')').Append(result).ToString());
         }
 
         private void Function(string owner, string name, ISymbol member, List<(string Name, string Type, string? Default)> parameters, string? result, string body,

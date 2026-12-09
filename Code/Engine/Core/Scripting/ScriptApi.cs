@@ -31,9 +31,14 @@ namespace Fluxion.Core.Scripting;
 public sealed class ScriptApiAttribute : Attribute;
 
 /// <summary>A method the engine calls in a script, if the script has it: a hook of the scripting API, under the
-/// method's name.</summary>
+/// method's name or <see cref="Name"/>, taking its parameters and giving its result.</summary>
 [AttributeUsage(AttributeTargets.Method)]
-public sealed class ScriptHookAttribute : Attribute;
+public sealed class ScriptHookAttribute : Attribute
+{
+    /// <summary>The hook's name, when the method only describes it to scripts of other languages, beside the C# hook
+    /// of that name whose parameters they can't hold.</summary>
+    public string? Name { get; init; }
+}
 
 /// <summary>A type a script holds by a 64-bit handle, as the scripting core holds engine objects: a class of the
 /// scripting API, whose instance members are called on the handle.</summary>

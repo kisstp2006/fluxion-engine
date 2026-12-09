@@ -192,8 +192,10 @@ void ApiDescribed()
     Check(described.Types["TimerClock"].Kind == Fluxion.Graph.Compiler.TypeKind.Enum && timer.Fields.Single(field => field.Name == "Clock").Type == "TimerClock",
           "an enum a field holds");
     Check(described.Function("Timer.IsStopped") is { Pure: true } && described.Events.ContainsKey("TimerTimeout"), "a component's method, and a message");
-    Check(described.Hooks["OnUpdate"].Params is [{ Name: "delta", Type: "float" }] && !described.Hooks.ContainsKey("OnInput"),
-          "the hooks, without one taking what a script holds none of");
+    Check(described.Hooks["OnUpdate"].Params is [{ Name: "delta", Type: "float" }]
+          && described.Hooks["OnInput"] is { Params: [{ Name: "input", Type: "ScriptInput" }], Result: "bool" }
+          && described.Types["ScriptInput"].Fields.Any(field => field.Name == "Key" && field.Type == "Key"),
+          "the hooks, the input's as the record a script of another language holds, giving whether it took it");
     Check(scripting.Api.Fingerprint != 0 && scripting.Api.Fingerprint == new ScriptingHost().Api.Fingerprint, "a fingerprint, the same for the same API");
 }
 
@@ -391,6 +393,27 @@ unsafe void GraphsRun()
     Check(finder.HasCode && world.Input.Actions.Find("ui_cancel")!.IsDown && *(bool*)finding.Instance!.Variable("down")!.Value.Address,
           "a graph finds an input action by the text it gives: " + string.Join("; ", scripting.Host.Diagnostics(finder.Module).Select(said => said.Message)));
     finding.Remove();
+
+    var taker = scripting.Graphs.Load("res://taker.fxgraph", GraphGame.Taker());
+    var taking = world.Spawn().AddGraph(taker);
+    int Taken(string name) => *(int*)taking.Instance!.Variable(name)!.Value.Address;
+    world.Step();
+    var space = new Fluxion.Platform.Event
+    {
+        Kind = Fluxion.Platform.EventKind.Key,
+        Key = new Fluxion.Platform.KeyData { Key = Fluxion.Platform.Key.Space, VirtualKey = Fluxion.Platform.Key.Space, Action = Fluxion.Platform.KeyAction.Press },
+    };
+    world.Input.BeginFrame();
+    world.Input.Apply(space);
+    world.Step();
+    Check(taker.HasCode && Taken("presses") == 1 && Taken("unhandled") == 0 && world.Input.Events[0].Handled,
+          "a graph's OnInput hears a key as a record, and takes it by giving true: "
+          + string.Join("; ", scripting.Host.Diagnostics(taker.Module).Select(said => said.Message)));
+    world.Input.BeginFrame();
+    world.Input.Apply(space with { Key = space.Key with { Action = Fluxion.Platform.KeyAction.Release } });
+    world.Step();
+    Check(Taken("presses") == 1 && Taken("unhandled") == 1 && !world.Input.Events[0].Handled, "and what it does not take its OnUnhandledInput hears");
+    taking.Remove();
 
     script.Remove();
     world.Step();

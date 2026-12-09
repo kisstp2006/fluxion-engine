@@ -120,13 +120,22 @@ public abstract class Script
     /// pattern, <c>input is KeyEvent { Key: Key.Space, Pressed: true }</c>. Setting
     /// <see cref="InputEvent.Handled"/> keeps it from the scripts after and from every
     /// <see cref="OnUnhandledInput"/>.</summary>
-    [ScriptHook]
     protected virtual void OnInput(InputEvent input) { }
 
     /// <summary>What no script's <see cref="OnInput"/> took and the interface did not have: a click on the world rather
     /// than on a button over it, a key while no field has the keys.</summary>
-    [ScriptHook]
     protected virtual void OnUnhandledInput(InputEvent input) { }
+
+    /// <summary>Each thing the player did this frame, in order, before the frame's fixed steps, as a record of its
+    /// values; giving true takes it from the scripts after and from every <c>OnUnhandledInput</c>.</summary>
+    [ScriptHook(Name = nameof(OnInput))]
+    private static bool OnInputDescribed(ScriptInput input) => false;
+
+    /// <summary>What no script's <c>OnInput</c> took and the interface did not have, as a record of its values: a click
+    /// on the world rather than on a button over it, a key while no field has the keys. Giving true takes it from the
+    /// scripts after.</summary>
+    [ScriptHook(Name = nameof(OnUnhandledInput))]
+    private static bool OnUnhandledInputDescribed(ScriptInput input) => false;
 
     /// <summary>Waits <paramref name="seconds"/> of the world's time while the script runs:
     /// <c>await Wait(1.5f)</c>; see <see cref="ScriptWait"/>.</summary>
