@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Ecs;
@@ -181,16 +182,32 @@ public static class TileSolids
     /// written into <paramref name="into"/>, which has room for a chunk's every cell, and counted.</summary>
     public static int Of(TileChunk chunk, TileSet tiles, Span<TileSolid> into)
     {
-        const int Side = TileChunk.Side;
+        const int Side = TileChunk.Side, Block = 8;
         const byte None = (byte)TileCollision.None, Full = (byte)TileCollision.Full;
+        // A cell as a word, little-endian as Windows is: its source, column and row in the low three bytes, its flags
+        // in the top one. How a cell is turned does not change what its tile is.
+        const uint TileBits = 0x00FF_FFFF, PresentBit = (uint)TileFlags.Present << 24;
         Span<byte> kinds = stackalloc byte[TileChunk.CellCount];
         var cells = chunk.Cells;
-        for (var at = 0; at < cells.Length; at++) kinds[at] = cells[at].IsEmpty ? None : (byte)tiles.TileOf(cells[at]).Collision;
+        var words = MemoryMarshal.Cast<TileCell, uint>(cells);
+        // Cells side by side are mostly the same tile: its set is asked only when the tile changes. An empty cell is
+        // all zeros and stays none, so whole blocks of them are passed over at once.
+        var (known, knownKind) = (uint.MaxValue, None);
+        for (var block = 0; block < words.Length; block += Block)
+        {
+            if (!words.Slice(block, Block).ContainsAnyExcept(0u)) continue;
+            for (var at = block; at < block + Block; at++)
+            {
+                var word = words[at];
+                if ((word & PresentBit) == 0) continue;
+                if ((word & TileBits) != known) (known, knownKind) = (word & TileBits, (byte)tiles.TileOf(cells[at]).Collision);
+                kinds[at] = knownKind;
+            }
+        }
         var count = 0;
-        for (var start = 0; start < cells.Length; start++)
+        for (var start = 0; (start = NextSolid(kinds, start)) >= 0; start++)
         {
             var kind = kinds[start];
-            if (kind == None) continue;
             var x = start % Side;
             var y = start / Side;
             kinds[start] = None;
@@ -211,5 +228,12 @@ public static class TileSolids
             into[count++] = new TileSolid(true, (byte)x, (byte)y, (byte)width, (byte)height, cells[start]);
         }
         return count;
+    }
+
+    /// <summary>The first cell from <paramref name="from"/> on with something solid in it, or -1.</summary>
+    private static int NextSolid(ReadOnlySpan<byte> kinds, int from)
+    {
+        var found = kinds[from..].IndexOfAnyExcept((byte)TileCollision.None);
+        return found < 0 ? -1 : from + found;
     }
 }
