@@ -85,8 +85,9 @@ internal static partial class Program
 
     private static void ScriptsRun()
     {
-        Check(ScriptDescriptions.Of(typeof(FramesOnly)) == ScriptHooks.Update, "the generator wrote down the one hook overridden");
-        Check(ScriptDescriptions.Of(typeof(Noting)) == ScriptHooks.All, "and all four of a script with every hook");
+        Check(ScriptDescriptions.Of(typeof(FramesOnly)).Hooks == ScriptHooks.Update, "the generator wrote down the one hook overridden");
+        Check(ScriptDescriptions.Of(typeof(Noting)).Hooks == (ScriptHooks.Start | ScriptHooks.FixedUpdate | ScriptHooks.Update | ScriptHooks.Stop),
+              "and the four of a script with those");
 
         var seen = new List<string>();
         using var world = TestWorld();

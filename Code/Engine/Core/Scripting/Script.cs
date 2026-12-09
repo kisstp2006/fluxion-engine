@@ -31,6 +31,8 @@ public abstract class Script
 {
     internal Scripts? Owner;
     internal ScriptHooks Hooks;
+    internal Action<Script>? HearsWith;
+    internal ScriptHearing? Hearings;
     /// <summary>When it was added, for <see cref="OnStop"/>s in the order the scripts were added.</summary>
     internal long Order;
     internal bool Started;
@@ -95,6 +97,23 @@ public abstract class Script
     /// ends.</summary>
     protected virtual void OnStop() { }
 
+    /// <summary>Each thing the player did this frame, in order, before the frame's fixed steps; asked which by a
+    /// pattern, <c>input is KeyEvent { Key: Key.Space, Pressed: true }</c>. Setting
+    /// <see cref="InputEvent.Handled"/> keeps it from the scripts after and from every
+    /// <see cref="OnUnhandledInput"/>.</summary>
+    protected virtual void OnInput(InputEvent input) { }
+
+    /// <summary>What no script's <see cref="OnInput"/> took and the interface did not have: a click on the world rather
+    /// than on a button over it, a key while no field has the keys.</summary>
+    protected virtual void OnUnhandledInput(InputEvent input) { }
+
+    /// <summary>Waits <paramref name="seconds"/> of the world's time while the script runs:
+    /// <c>await Wait(1.5f)</c>; see <see cref="ScriptWait"/>.</summary>
+    protected ScriptWait Wait(float seconds) => new(this, seconds);
+
+    /// <summary>Waits for the next frame the script runs in: <c>await NextFrame()</c>.</summary>
+    protected ScriptWait NextFrame() => new(this, 0);
+
     /// <summary>Sends <paramref name="message"/> to its entity: what <see cref="Entity.Connect{TMessage}"/> hears.</summary>
     protected void Emit<TMessage>(in TMessage message) where TMessage : struct => Entity.Send(message);
 
@@ -107,6 +126,8 @@ public abstract class Script
     internal void FixedUpdate(float delta) => OnFixedUpdate(delta);
     internal void Update(float delta) => OnUpdate(delta);
     internal void Stop() => OnStop();
+    internal void HearInput(InputEvent input) => OnInput(input);
+    internal void HearUnhandledInput(InputEvent input) => OnUnhandledInput(input);
 }
 
 /// <summary>Scripts on an entity.</summary>

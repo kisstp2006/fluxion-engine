@@ -10,31 +10,38 @@ public enum ScriptHooks : byte
     FixedUpdate = 1 << 1,
     Update = 1 << 2,
     Stop = 1 << 3,
-    All = Start | FixedUpdate | Update | Stop,
+    Input = 1 << 4,
+    UnhandledInput = 1 << 5,
+    All = Start | FixedUpdate | Update | Stop | Input | UnhandledInput,
 }
 
-/// <summary>Which hooks each script type overrides, written down at compile time by Fluxion.Core.Generators and handed
-/// over by a module initializer, so nothing is asked by reflection when the program runs.</summary>
+/// <summary>What the engine knows of a script type without reflection: the hooks it overrides, and what connects the
+/// messages it hears (<see cref="IHears{TMessage}"/>), null when it hears none.</summary>
+public readonly record struct ScriptDescription(ScriptHooks Hooks, Action<Script>? Hears = null);
+
+/// <summary>Each script type's <see cref="ScriptDescription"/>, written down at compile time by Fluxion.Core.Generators
+/// and handed over by a module initializer, so nothing is asked by reflection when the program runs.</summary>
 public static class ScriptDescriptions
 {
-    private static readonly Dictionary<Type, ScriptHooks> Described = [];
+    private static readonly Dictionary<Type, ScriptDescription> Described = [];
     private static readonly Lock Guard = new();
 
-    /// <summary>A script type's hooks; a generic one's are under its definition, <c>typeof(Some&lt;&gt;)</c>.</summary>
-    public static void Add(Type script, ScriptHooks hooks)
+    /// <summary>A script type's description; a generic one's is under its definition, <c>typeof(Some&lt;&gt;)</c>.</summary>
+    public static void Add(Type script, ScriptHooks hooks, Action<Script>? hears = null)
     {
-        lock (Guard) Described[script] = hooks;
+        lock (Guard) Described[script] = new(hooks, hears);
     }
 
-    /// <summary>The hooks <paramref name="script"/> overrides; every one for a type the generator did not see, such as
-    /// a private nested one, whose base hooks then cost an empty call.</summary>
-    public static ScriptHooks Of(Type script)
+    /// <summary>What <paramref name="script"/> is described as. A type the generator did not see, such as a private
+    /// nested one, has every hook called, whose base ones are empty, and hears no message by
+    /// <see cref="IHears{TMessage}"/>.</summary>
+    public static ScriptDescription Of(Type script)
     {
         lock (Guard)
         {
-            if (Described.TryGetValue(script, out var hooks)) return hooks;
-            if (script.IsGenericType && Described.TryGetValue(script.GetGenericTypeDefinition(), out hooks)) return hooks;
+            if (Described.TryGetValue(script, out var found)) return found;
+            if (script.IsGenericType && Described.TryGetValue(script.GetGenericTypeDefinition(), out found)) return found;
         }
-        return ScriptHooks.All;
+        return new(ScriptHooks.All);
     }
 }

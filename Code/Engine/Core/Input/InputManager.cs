@@ -26,6 +26,9 @@ public sealed class InputManager
     /// <summary>Drops and dialog answers kept a frame.</summary>
     public const int DropCapacity = 4;
     public const int AnswerCapacity = 8;
+    /// <summary>Keys and controller changes kept a frame for <see cref="Events"/>; more are dropped rather than grown.</summary>
+    public const int KeyEventCapacity = 32;
+    public const int PadChangeCapacity = 32;
 
     [Flags]
     private enum Happening : byte { None = 0, Suspended = 1, Resumed = 2, LowMemory = 4 }
@@ -40,7 +43,12 @@ public sealed class InputManager
     private readonly PointerEvent[] _pointerEvents = new PointerEvent[PointerEventCapacity];
     private readonly FileDrop[] _drops = new FileDrop[DropCapacity];
     private readonly DialogAnswer[] _answers = new DialogAnswer[AnswerCapacity];
-    private int _pointerEventCount, _dropCount, _answerCount;
+    private readonly KeyData[] _keys = new KeyData[KeyEventCapacity];
+    private readonly PadChange[] _padChanges = new PadChange[PadChangeCapacity];
+    private int _pointerEventCount, _dropCount, _answerCount, _keyCount, _padChangeCount;
+    private InputEventPool? _eventPool;
+    /// <summary>Whether <see cref="Events"/> holds everything told since the frame began.</summary>
+    private bool _eventsCurrent;
     private Happening _happened;
 
     public InputManager()
@@ -78,6 +86,24 @@ public sealed class InputManager
     /// <summary>Whether something has taken this frame's pointer: picking stops there, and a system that asks leaves
     /// it alone. What keeps a click on an interface from the world behind it.</summary>
     public bool PointerHandled { get; set; }
+
+    /// <summary>Whether something has the keys this frame, as a field being typed in: a script's
+    /// <c>OnUnhandledInput</c> does not hear them.</summary>
+    public bool KeyboardHandled { get; set; }
+
+    /// <summary>Everything the player did this frame, as objects asked which by a pattern: the keys, then the
+    /// pointer's and the fingers' (<see cref="PointerEvents"/>), then the controllers' buttons and axes. Made the first
+    /// time they are asked for in a frame, of objects used again every frame.</summary>
+    public ReadOnlySpan<InputEvent> Events
+    {
+        get
+        {
+            var pool = _eventPool ??= new();
+            if (_eventsCurrent) return pool.Current;
+            _eventsCurrent = true;
+            return pool.Fill(_keys.AsSpan(0, _keyCount), PointerEvents, _padChanges.AsSpan(0, _padChangeCount));
+        }
+    }
 
     public bool Focused { get; private set; } = true;
     /// <summary>In the background, from a suspend to a resume: an Android app switched away from.</summary>
@@ -217,7 +243,11 @@ public sealed class InputManager
         _pointerEventCount = 0;
         _dropCount = 0;
         _answerCount = 0;
+        _keyCount = 0;
+        _padChangeCount = 0;
+        _eventsCurrent = false;
         PointerHandled = false;
+        KeyboardHandled = false;
         Keyboard.BeginFrame();
         Mouse.BeginFrame();
         Touch.BeginFrame();
@@ -325,9 +355,27 @@ public sealed class InputManager
 
     // --- Pointer events -----------------------------------------------------------------------------------------
 
+    /// <summary>A key as it came, for <see cref="Events"/>; dropped rather than grown past
+    /// <see cref="KeyEventCapacity"/>.</summary>
+    internal void RecordKey(in KeyData key)
+    {
+        if (_keyCount == KeyEventCapacity) return;
+        _keys[_keyCount++] = key;
+        _eventsCurrent = false;
+    }
+
+    /// <summary>A controller's button or axis that changed, for <see cref="Events"/>.</summary>
+    internal void RecordPad(in PadChange change)
+    {
+        if (_padChangeCount == PadChangeCapacity) return;
+        _padChanges[_padChangeCount++] = change;
+        _eventsCurrent = false;
+    }
+
     /// <summary>One pointer event; dropped rather than grown past <see cref="PointerEventCapacity"/>.</summary>
     internal void PushPointer(in PointerEvent pointerEvent)
     {
+        _eventsCurrent = false;
         if (_pointerEventCount < PointerEventCapacity) _pointerEvents[_pointerEventCount++] = pointerEvent;
     }
 

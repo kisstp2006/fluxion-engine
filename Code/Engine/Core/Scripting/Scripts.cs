@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Diagnostics;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Input;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -9,7 +10,7 @@ namespace Fluxion.Core.Scripting;
 /// <summary>A world's scripts: which entity each is on, and what calls their hooks. It joins a world with its first
 /// script. Each hook keeps a dense array of the scripts that override it, in the order they were added, and calls them
 /// one after another: a script hook is a plain virtual call, with no lookup and nothing allocated.</summary>
-public sealed class Scripts : WorldModule
+public sealed partial class Scripts : WorldModule
 {
     /// <summary>The scripts that override one hook, in the order they were added; the taken off are closed up at the
     /// frame's end, so a walk never loses its place.</summary>
@@ -34,13 +35,16 @@ public sealed class Scripts : WorldModule
         }
     }
 
+    /// <summary>Which hook a walk calls.</summary>
+    private enum Hook : byte { FixedUpdate, Update, Input, UnhandledInput }
+
     private const int InitialCapacity = 16;
 
-    private readonly HookList _fixed = new(), _update = new(), _stop = new();
+    private readonly HookList _fixed = new(), _update = new(), _input = new(), _unhandled = new(), _stop = new();
     private readonly List<Script> _starting = [], _stopping = [];
     private readonly Dictionary<EntityId, List<Script>> _byEntity = [];
     private long _added;
-    /// <summary>The world's structure when every script's <see cref="Script.Active"/> was last asked.</summary>
+    /// <summary>The world's structure when every script's <see cref="Script.Inactive"/> was last asked.</summary>
     private ulong _activeAt = ulong.MaxValue;
 
     /// <summary>How many scripts are on entities.</summary>
@@ -54,6 +58,9 @@ public sealed class Scripts : WorldModule
 
     protected override void Initialize()
     {
+        _context = new ScriptContext(this);
+        _mainThread = Environment.CurrentManagedThreadId;
+        World.AddSystem(new InputScripts(this));
         World.AddSystem(new FixedScripts(this));
         World.AddSystem(new FrameScripts(this));
     }
@@ -63,9 +70,11 @@ public sealed class Scripts : WorldModule
         ArgumentNullException.ThrowIfNull(script);
         if (script.Owner is not null) throw new InvalidOperationException($"{script.GetType().Name} is on an entity already");
         if (!entity.IsAlive) throw new InvalidOperationException($"{entity} is not alive to take {script.GetType().Name}");
+        var description = ScriptDescriptions.Of(script.GetType());
         script.Owner = this;
         script.Entity = entity;
-        script.Hooks = ScriptDescriptions.Of(script.GetType());
+        script.Hooks = description.Hooks;
+        script.HearsWith = description.Hears;
         script.Order = _added++;
         if (!_byEntity.TryGetValue(entity.Id, out var onEntity))
         {
@@ -108,8 +117,8 @@ public sealed class Scripts : WorldModule
         }
     }
 
-    /// <summary>Starts what was added since, in the order it was added; a script added by an <c>OnStart</c> starts in
-    /// the same pass.</summary>
+    /// <summary>Starts what was added since, in the order it was added: its messages connected, then its
+    /// <c>OnStart</c>. A script added by an <c>OnStart</c> starts in the same pass.</summary>
     private void StartAdded()
     {
         for (var index = 0; index < _starting.Count; index++)
@@ -121,27 +130,69 @@ public sealed class Scripts : WorldModule
             var hooks = script.Hooks;
             if ((hooks & ScriptHooks.FixedUpdate) != 0) _fixed.Add(script);
             if ((hooks & ScriptHooks.Update) != 0) _update.Add(script);
+            if ((hooks & ScriptHooks.Input) != 0) _input.Add(script);
+            if ((hooks & ScriptHooks.UnhandledInput) != 0) _unhandled.Add(script);
             if ((hooks & ScriptHooks.Stop) != 0) _stop.Add(script);
-            if ((hooks & ScriptHooks.Start) == 0) continue;
+            _current = script;
             try
             {
-                script.Start();
+                script.HearsWith?.Invoke(script);
+                if ((hooks & ScriptHooks.Start) != 0) script.Start();
             }
             catch (Exception failure)
             {
-                Fail(script, nameof(Script.Start), failure);
+                Fail(script, "OnStart", failure);
             }
         }
+        _current = null;
         _starting.Clear();
     }
 
-    private void RunFixed() => Run(_fixed, fixedStep: true);
-
-    private void RunUpdate() => Run(_update, fixedStep: false);
-
-    private void Run(HookList hook, bool fixedStep)
+    /// <summary>Each event of the frame, in order: to each <c>OnInput</c> until one takes it; then, if none did and the
+    /// interface did not have it, to each <c>OnUnhandledInput</c> until one takes it.</summary>
+    private void RunInput()
     {
+        using var scope = Enter();
         if (_starting.Count > 0) StartAdded();
+        if (_input.Count + _unhandled.Count == 0) return;
+        var input = World.Input;
+        foreach (var happened in input.Events)
+        {
+            Walk(_input, Hook.Input, happened);
+            if (happened.Handled || TakenByInterface(input, happened)) continue;
+            Walk(_unhandled, Hook.UnhandledInput, happened);
+        }
+    }
+
+    /// <summary>Whether the interface had it: a key while a field has the keys, the pointer's and the fingers' while
+    /// the pointer is over what it draws.</summary>
+    private static bool TakenByInterface(InputManager input, InputEvent happened) => happened switch
+    {
+        KeyEvent => input.KeyboardHandled,
+        PointerInputEvent => input.PointerHandled,
+        _ => false,
+    };
+
+    private void RunFixed()
+    {
+        using var scope = Enter();
+        if (_starting.Count > 0) StartAdded();
+        Walk(_fixed, Hook.FixedUpdate, null);
+    }
+
+    private void RunUpdate()
+    {
+        using var scope = Enter();
+        if (_starting.Count > 0) StartAdded();
+        if (_waitingCount > 0) ResumeWaiting();
+        Walk(_update, Hook.Update, null);
+    }
+
+    /// <summary>Calls one hook of every script in <paramref name="hook"/> that runs now: not taken off, switched on,
+    /// running in this frame's pause, and on an active entity. An input hook stops at the script that takes the event.
+    /// The try is around the walk, not each call: a hook that throws is reported and the walk goes on after it.</summary>
+    private void Walk(HookList hook, Hook which, InputEvent? happened)
+    {
         var world = World;
         var entities = world.Entities;
         if (entities.Structure != _activeAt) RefreshActive(entities);
@@ -151,7 +202,6 @@ public sealed class Scripts : WorldModule
         var scripts = hook.Items;
         var count = hook.Count;
         var index = 0;
-        // The try is around the walk, not each call: a hook that throws is reported and the walk goes on after it.
         while (index < count)
         {
             try
@@ -163,13 +213,34 @@ public sealed class Scripts : WorldModule
                     if ((state & allowed) == 0 || (state & Script.Blocked) != 0) continue;
                     // A hook before this one changed the world: ask this entity alone rather than every one again.
                     if (entities.Structure == activeAt ? (state & Script.Inactive) != 0 : !script.Entity.IsActive) continue;
-                    if (fixedStep) script.FixedUpdate(delta);
-                    else script.Update(delta);
+                    switch (which)
+                    {
+                        case Hook.Update:
+                            script.Update(delta);
+                            break;
+                        case Hook.FixedUpdate:
+                            script.FixedUpdate(delta);
+                            break;
+                        case Hook.Input:
+                            script.HearInput(happened!);
+                            if (happened!.Handled) return;
+                            break;
+                        default:
+                            script.HearUnhandledInput(happened!);
+                            if (happened!.Handled) return;
+                            break;
+                    }
                 }
             }
             catch (Exception failure)
             {
-                Fail(scripts[index], fixedStep ? "OnFixedUpdate" : "OnUpdate", failure);
+                Fail(scripts[index], which switch
+                {
+                    Hook.Update => "OnUpdate",
+                    Hook.FixedUpdate => "OnFixedUpdate",
+                    Hook.Input => "OnInput",
+                    _ => "OnUnhandledInput",
+                }, failure);
                 index++;
             }
         }
@@ -179,6 +250,8 @@ public sealed class Scripts : WorldModule
     {
         RefreshActive(_fixed);
         RefreshActive(_update);
+        RefreshActive(_input);
+        RefreshActive(_unhandled);
         _activeAt = entities.Structure;
     }
 
@@ -191,17 +264,26 @@ public sealed class Scripts : WorldModule
     private static void MarkActive(Script script) =>
         script.State = (byte)(script.Stopped || script.Entity.IsActive ? script.State & ~Script.Inactive : script.State | Script.Inactive);
 
-    /// <summary>The scripts taken off this frame, and those whose entity died, stop: their <c>OnStop</c> in the order
-    /// they were added, and they leave every hook.</summary>
+    /// <summary>Whether its hooks are called now, asked of one script alone.</summary>
+    private bool Runs(Script script) =>
+        (script.State & (World.Paused ? Script.RunsWhenPaused : Script.RunsUnpaused)) != 0 && (script.State & Script.Blocked) == 0 &&
+        script.Entity.IsActive;
+
+    /// <summary>The scripts taken off this frame, and those whose entity died, stop: their messages let go, their
+    /// <c>OnStop</c> in the order they were added, and they leave every hook.</summary>
     protected internal override void OnFrameEnd()
     {
+        _frame++;
+        if (_postedCount > 0) RunPosted();
         if (_stopping.Count == 0) return;
+        using var scope = Enter();
         if (_stopping.Count > 1) _stopping.Sort(static (left, right) => left.Order.CompareTo(right.Order));
         // An OnStop that takes off another script adds to the list being walked; it stops in this pass too.
         for (var index = 0; index < _stopping.Count; index++)
         {
             var script = _stopping[index];
             Forget(script);
+            StopHearing(script);
             if (!script.Started || (script.Hooks & ScriptHooks.Stop) == 0) continue;
             try
             {
@@ -214,6 +296,8 @@ public sealed class Scripts : WorldModule
         }
         _fixed.DropStopped();
         _update.DropStopped();
+        _input.DropStopped();
+        _unhandled.DropStopped();
         _stop.DropStopped();
         // Off its entity, a script may be put on one again.
         foreach (var script in _stopping)
@@ -234,11 +318,14 @@ public sealed class Scripts : WorldModule
         }
     }
 
-    private void Fail(Script script, string hook, Exception failure)
+    /// <summary>Counts and logs what a hook threw; <paramref name="script"/> is null for code an <c>await</c> came back
+    /// to on another thread's word, whose own place the trace says.</summary>
+    internal void Fail(Script? script, string hook, Exception failure)
     {
         Failures++;
         LastFailure = failure;
-        Log.Error($"{script.GetType().Name}.{hook} on {script.Entity} threw {failure.GetType().Name}: {failure.Message}{Where(failure)}");
+        var who = script is null ? $"A script's {hook}" : $"{script.GetType().Name}.{hook} on {script.Entity}";
+        Log.Error($"{who} threw {failure.GetType().Name}: {failure.Message}{Where(failure)}");
     }
 
     /// <summary>Where it was thrown: the first frame with a file, " at Door.cs:12"; in a build with no line
@@ -257,23 +344,34 @@ public sealed class Scripts : WorldModule
     public override void Dispose()
     {
         OnFrameEnd();
-        var scripts = _stop.Items;
-        for (var index = 0; index < _stop.Count; index++)
+        using (Enter())
         {
-            var script = scripts[index];
-            if (script.Stopped) continue;
-            script.Stopped = true;
-            try
+            var scripts = _stop.Items;
+            for (var index = 0; index < _stop.Count; index++)
             {
-                script.Stop();
-            }
-            catch (Exception failure)
-            {
-                Fail(script, "OnStop", failure);
+                var script = scripts[index];
+                if (script.Stopped) continue;
+                script.Stopped = true;
+                try
+                {
+                    script.Stop();
+                }
+                catch (Exception failure)
+                {
+                    Fail(script, "OnStop", failure);
+                }
             }
         }
         _stop.Count = 0;
+        _waitingCount = 0;
         base.Dispose();
+    }
+
+    /// <summary>The scripts' input, before the game's.</summary>
+    [RunIn(Phase.Input, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
+    internal sealed class InputScripts(Scripts scripts) : GameSystem
+    {
+        protected override void Update() => scripts.RunInput();
     }
 
     /// <summary>The scripts' fixed step, before the game's.</summary>
@@ -283,7 +381,7 @@ public sealed class Scripts : WorldModule
         protected override void Update() => scripts.RunFixed();
     }
 
-    /// <summary>The scripts' frame, before the game's.</summary>
+    /// <summary>The scripts' frame, before the game's: what waited comes back first.</summary>
     [RunIn(Phase.Update, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
     internal sealed class FrameScripts(Scripts scripts) : GameSystem
     {

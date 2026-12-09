@@ -133,6 +133,10 @@ public sealed class UserInterface : GameService
         var (width, height) = SurfaceSize();
         Ui.Begin(Surface.Of(width / scale, height / scale, scale));
         _frameOpen = true;
+        // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
+        var input = _application.Input;
+        input.PointerHandled |= Ui.WantsPointer();
+        input.KeyboardHandled |= Ui.WantsKeyboard();
     }
 
     private (float Width, float Height) SurfaceSize()

@@ -40,6 +40,15 @@ using (var scripted = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"a script's update, of {ScriptCount}:            {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({movers[^1].X:F1} s)");
 }
 
+// And what it measures of a Flux task: a loop that moves a field and awaits the next frame.
+using (var waiting = new GameWorld(new FrameTime(FrameSeconds)))
+{
+    var waiters = new Waiter[ScriptCount];
+    for (var index = 0; index < ScriptCount; index++) waiters[index] = waiting.Spawn().AddScript(new Waiter());
+    var frame = BestNanosecondsPerFrame(waiting, ScriptWarmUpFrames, ScriptFrames);
+    Console.WriteLine($"an await of the next frame, of {ScriptCount}:   {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({waiters[^1].X:F0} frames)");
+}
+
 using (var systems = new GameWorld(new FrameTime(FrameSeconds)))
 {
     var counters = new Counter[SystemCount];
@@ -109,6 +118,20 @@ internal sealed class Mover : Script
     public float X;
 
     protected override void OnUpdate(float delta) => X += delta;
+}
+
+internal sealed class Waiter : Script
+{
+    public float X;
+
+    protected override async void OnStart()
+    {
+        while (true)
+        {
+            X += 1;
+            await NextFrame();
+        }
+    }
 }
 
 internal sealed class Counter : GameSystem

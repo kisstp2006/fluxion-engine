@@ -81,6 +81,7 @@ public sealed class Keyboard
     internal void Apply(in KeyData key)
     {
         Mods = key.Mods;
+        _input.RecordKey(key);
         if (key.Action != KeyAction.Repeat)
         {
             _input.ActionsChanged();

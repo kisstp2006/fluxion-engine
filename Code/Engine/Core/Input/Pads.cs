@@ -98,13 +98,22 @@ public sealed class Pads
         {
             if (axes[axis] == state.Axes[axis]) continue;
             changed = true;
+            _input.RecordPad(new PadChange((byte)slot, IsAxis: true, (byte)axis, Pressed: false, axes[axis]));
             if (MathF.Abs(axes[axis]) > DeviceThreshold && MathF.Abs(state.Axes[axis]) <= DeviceThreshold) _input.LastDevice = InputDevice.Pad;
             state.Axes[axis] = axes[axis];
         }
         if (!changed) return;
         _anyStale = true;
         _input.ActionsChanged();
-        if (pressed != 0 || released != 0) _input.EdgesAdded();
+        if (pressed != 0 || released != 0)
+        {
+            _input.EdgesAdded();
+            for (var buttons = (uint)(pressed | released); buttons != 0; buttons &= buttons - 1)
+            {
+                var button = BitOperations.TrailingZeroCount(buttons);
+                _input.RecordPad(new PadChange((byte)slot, IsAxis: false, (byte)button, (pressed & 1 << button) != 0, 0));
+            }
+        }
         state.Pressed |= pressed;
         state.Released |= released;
         state.FixedPressed |= pressed;
