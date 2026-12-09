@@ -38,6 +38,11 @@ void Check(bool condition, string what)
     checks++;
 }
 
+if (args is ["bench", "graph"])
+{
+    GraphBench();
+    return;
+}
 if (args is ["bench"])
 {
     SaveBench();
@@ -547,12 +552,57 @@ unsafe void GraphBench()
     {
         scripting.Graphs.Attach(world);
         var mover = scripting.Graphs.Load("res://mover.fxgraph", GraphGame.Mover());
-        var last = world.Spawn().AddGraph(mover);
-        for (var index = 1; index < Count; index++) world.Spawn().AddGraph(mover);
+        var movers = new GraphScript[Count];
+        for (var index = 0; index < Count; index++) movers[index] = world.Spawn().AddGraph(mover);
         var frame = Best(world);
-        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)last.Instance!.Variable("x")!.Value.Address:F1} s)");
+        Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)movers[^1].Instance!.Variable("x")!.Value.Address:F1} s)");
+
+        // Where it goes: the host's call for each instance, the compiled entry called straight, every instance in one
+        // host call, and an update that does nothing: the VM's own cost of a call.
+        var idler = scripting.Graphs.Load("res://idler.fxgraph", GraphGame.Idler());
+        var idlers = new GraphScript[Count];
+        for (var index = 0; index < Count; index++) idlers[index] = world.Spawn().AddGraph(idler);
+        world.Step();
+        var update = scripting.Api.Hook(Graphs.UpdateHook);
+        nint[] moving = [.. movers.Select(script => script.Instance!.Pointer)], idling = [.. idlers.Select(script => script.Instance!.Pointer)];
+        var delta = FrameSeconds;
+        void** args = stackalloc void*[] { &delta };
+        var host = scripting.Host;
+        Console.WriteLine($"  the host's hook call, each:            {Each(Way.HostCall, host, mover.Module, update, moving, args),8:F2} ns");
+        Console.WriteLine($"  its entry called straight, each:       {Each(Way.Entry, host, mover.Module, update, moving, args),8:F2} ns");
+        Console.WriteLine($"  every instance in one host call:       {Each(Way.AllAtOnce, host, mover.Module, update, moving, args),8:F2} ns");
+        Console.WriteLine($"  an update doing nothing, its entry:    {Each(Way.Entry, host, idler.Module, update, idling, args),8:F2} ns");
+    }
+
+    static double Each(Way way, Fluxion.Scripting.ScriptHost host, ulong module, uint hook, nint[] instances, void** args)
+    {
+        var entry = host.Entry(module, Graphs.UpdateHook);
+        var best = double.MaxValue;
+        for (var run = -1; run < Runs; run++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var frame = 0; frame < Frames; frame++)
+            {
+                switch (way)
+                {
+                    case Way.HostCall:
+                        foreach (var instance in instances) host.CallHook(module, hook, (void*)instance, args);
+                        break;
+                    case Way.Entry:
+                        foreach (var instance in instances) entry.Call(entry.Context, (void*)instance, args, null);
+                        break;
+                    default:
+                        host.CallHookAll(module, hook, instances, args);
+                        break;
+                }
+            }
+            // The first run warms up.
+            if (run >= 0) best = Math.Min(best, System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalNanoseconds / Frames / instances.Length);
+        }
+        return best;
     }
 }
+
 
 // A graph given by its asset, its file saved again: what a development run reloads between two frames.
 unsafe void GraphFilesReload()
@@ -1041,3 +1091,6 @@ internal sealed class Probe(Action during) : GameSystem
 
 /// <summary>A game state with nothing of its own: a world for a plugin's systems.</summary>
 internal sealed class PlainState : Fluxion.Core.Application.GameState;
+
+/// <summary>How the graph bench calls an update.</summary>
+internal enum Way { HostCall, Entry, AllAtOnce }
