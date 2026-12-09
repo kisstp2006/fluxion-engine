@@ -109,6 +109,18 @@ public sealed class GameWorld : IDisposable
         where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged =>
         new(this, Entities.Spawn(first, second, third, fourth));
 
+    /// <summary>A new entity with five components, in one table from the start.</summary>
+    public unsafe Entity Spawn<T1, T2, T3, T4, T5>(T1 first, T2 second, T3 third, T4 fourth, T5 fifth)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged =>
+        new(this, Entities.Spawn([Entities.Id<T1>(), Entities.Id<T2>(), Entities.Id<T3>(), Entities.Id<T4>(), Entities.Id<T5>()],
+            [(nint)(&first), (nint)(&second), (nint)(&third), (nint)(&fourth), (nint)(&fifth)]));
+
+    /// <summary>A new entity with six components, in one table from the start.</summary>
+    public unsafe Entity Spawn<T1, T2, T3, T4, T5, T6>(T1 first, T2 second, T3 third, T4 fourth, T5 fifth, T6 sixth)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged where T5 : unmanaged where T6 : unmanaged =>
+        new(this, Entities.Spawn([Entities.Id<T1>(), Entities.Id<T2>(), Entities.Id<T3>(), Entities.Id<T4>(), Entities.Id<T5>(), Entities.Id<T6>()],
+            [(nint)(&first), (nint)(&second), (nint)(&third), (nint)(&fourth), (nint)(&fifth), (nint)(&sixth)]));
+
     /// <summary>The entity <paramref name="id"/> names here: what a component's <see cref="EntityId"/> field or a
     /// query's row points at.</summary>
     public Entity EntityOf(EntityId id) => new(this, id);

@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer2D;
+
+/// <summary>What the last frame of the 2D world drew.</summary>
+public readonly record struct SpriteRendererStats(int Drawn, int Culled, int DrawCalls);
+
+/// <summary>One quad on the GPU: its first corner and the way to the next, the way to the third and whether it is a
+/// triangle, its tint, and its region of the texture.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct SpriteInstance
+{
+    public const int Size = 64;
+
+    public Vector4 Place, Shape, Tint, Region;
+
+    /// <summary>A box <paramref name="width"/> by <paramref name="height"/> whose pivot sits at <paramref name="x"/>,
+    /// <paramref name="y"/>, turned by the angle whose cosine and sine are given.</summary>
+    public static SpriteInstance Quad(float x, float y, float width, float height, float pivotX, float pivotY, float cosine, float sine,
+                                      in Color tint, Vector4 region)
+    {
+        var acrossX = width * cosine;
+        var acrossY = width * sine;
+        var downX = -height * sine;
+        var downY = height * cosine;
+        return new SpriteInstance
+        {
+            Place = new(x - pivotX * acrossX - pivotY * downX, y - pivotX * acrossY - pivotY * downY, acrossX, acrossY),
+            Shape = new(downX, downY, 0, 0),
+            Tint = new(tint.R, tint.G, tint.B, tint.A),
+            Region = region,
+        };
+    }
+}
+
+/// <summary>The frame's numbers every 2D shader reads.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct FrameBlock
+{
+    public Matrix4x4 Projection;
+    public Vector2 ScreenPixelSize;
+    public float Time;
+    public float ScreenFlip;
+}
+
+/// <summary>Draws the running state's 2D world: sprites and text gathered through its camera, what is nowhere near it
+/// left out, sorted back to front by layer and order and then grouped by blend and texture, uploaded as one buffer of
+/// instances, and drawn with one instanced draw for each run that shares a blend and a texture.</summary>
+public sealed class SpriteRenderer : RenderLayer, IDisposable
+{
+    private const string Label = "2D world";
+    private const string ShaderResource = "Fluxion.Renderer2D.sprite.fxs";
+    private const string MultiplyShaderResource = "Fluxion.Renderer2D.sprite-multiply.fxs";
+    private const uint FrameSlot = 0;
+    private const uint TextureSlot = 0;
+    private const uint QuadCorners = 4;
+    private const int FirstRoom = 256;
+    private const int InitialCommands = 256;
+    private const int BlendCount = 4;
+    /// <summary>A layout not drawn for this many frames is let go of.</summary>
+    private const int ForgetAfterFrames = 64;
+    private const int LayerShift = 68, OrderShift = 36, BlendShift = 32;
+    private const int RankBytes = 11;
+    private const int Radix = 256;
+
+    /// <summary>What a quad is drawn with: a texture of the world's, or a font's atlas when negative.</summary>
+    private struct DrawnWith
+    {
+        public int Source;
+        public SpriteBlend Blend;
+    }
+
+    private struct Ranked
+    {
+        public UInt128 Rank;
+        public int At;
+    }
+
+    private readonly Graphics2D _library;
+    private readonly Device _device;
+    private readonly CommandList _commands = new(InitialCommands);
+    private readonly Fluxion.Rhi.Shader _plain, _multiply;
+    private readonly Pipeline[] _pipelines = new Pipeline[BlendCount];
+    private readonly GpuBuffer _quad, _frame;
+    private GpuBuffer _instanceBuffer;
+    private int _instanceCapacity;
+
+    private SpriteInstance[] _instances = new SpriteInstance[FirstRoom];
+    private SpriteInstance[] _sortedInstances = new SpriteInstance[FirstRoom];
+    private DrawnWith[] _drawn = new DrawnWith[FirstRoom];
+    private DrawnWith[] _sortedDrawn = new DrawnWith[FirstRoom];
+    private Ranked[] _ranks = new Ranked[FirstRoom];
+    private Ranked[] _room = new Ranked[FirstRoom];
+    private readonly int[] _counts = new int[Radix];
+    private int _count;
+    private int _culled;
+
+    private readonly Dictionary<EntityId, LaidText> _laid = [];
+    private readonly List<EntityId> _forgotten = [];
+    private readonly Stack<LaidText> _spareLayouts = [];
+    private ulong _frameNumber;
+
+    internal SpriteRenderer(Graphics2D library, GraphicsDevice graphics)
+    {
+        _library = library;
+        _device = graphics.Device;
+        var (plain, plainModule) = graphics.CreateShader(ReadShader(ShaderResource), "sprites");
+        var (multiply, multiplyModule) = graphics.CreateShader(ReadShader(MultiplyShaderResource), "multiplied sprites");
+        (_plain, _multiply) = (plain, multiply);
+        _pipelines[(int)SpriteBlend.Alpha] = PipelineFor(plain, plainModule, BlendState.Alpha);
+        _pipelines[(int)SpriteBlend.Additive] = PipelineFor(plain, plainModule, BlendState.Additive);
+        _pipelines[(int)SpriteBlend.Subtractive] = PipelineFor(plain, plainModule, ColourOnly(BlendFactor.SrcAlpha, BlendFactor.One, BlendOp.ReverseSubtract));
+        _pipelines[(int)SpriteBlend.Multiply] = PipelineFor(multiply, multiplyModule, ColourOnly(BlendFactor.DstColor, BlendFactor.Zero, BlendOp.Add));
+        ReadOnlySpan<float> corners = [0, 0, 1, 0, 0, 1, 1, 1];
+        _quad = _device.CreateBuffer(BufferKind.Vertex, corners, false, 0, "unit quad");
+        _frame = _device.CreateBuffer(BufferKind.Uniform, (nuint)Marshal.SizeOf<FrameBlock>(), true, Label);
+        _instanceCapacity = FirstRoom;
+        _instanceBuffer = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_instanceCapacity * SpriteInstance.Size), true, Label);
+    }
+
+    public override int Order => RenderOrder.World;
+
+    /// <summary>What the last frame drew.</summary>
+    public SpriteRendererStats Stats { get; private set; }
+
+    public override void Render(GraphicsDevice graphics, in RenderTarget target)
+    {
+        _frameNumber++;
+        var world = _library.World;
+        var clear = target.Clear;
+        _count = _culled = 0;
+        var time = 0f;
+        var view = View2D.Screen(target.Width, target.Height);
+        if (world is not null && world.TryGetModule<Scene2D>(out var scene))
+        {
+            if (clear is not null && scene.ClearColor is { } own) clear = own;
+            view = scene.ViewOn(target.Width, target.Height);
+            time = (float)world.Time.Elapsed;
+            var transforms = world.ModuleOrAdd<Transforms2D>();
+            var alpha = world.Time.Alpha;
+            GatherSprites(world, transforms, view, alpha);
+            GatherText(world, transforms, view, alpha);
+            Forget();
+            Sort();
+            Upload();
+        }
+        for (var index = 0; index < _library.Fonts.Count; index++) _library.Fonts.At(index)?.Upload();
+
+        var pass = (target with { Clear = clear }).Pass();
+        _commands.Clear();
+        _commands.BeginPass(pass);
+        var draws = _count > 0 ? Record(view, target.Width, target.Height, time) : 0;
+        _commands.EndPass();
+        _device.Submit(_commands);
+        Stats = new SpriteRendererStats(_count, _culled, draws);
+    }
+
+    private void GatherSprites(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
+    {
+        var (left, top, right, bottom) = view.Bounds;
+        var textures = _library.Textures;
+        foreach (var chunk in world.Entities.Query<Transform2D, Sprite>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var sprites = chunk.Column<Sprite>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < sprites.Length; row++)
+            {
+                ref readonly var sprite = ref sprites[row];
+                if (!sprite.Visible || sprite.Tint.A <= 0) continue;
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
+                ref readonly var texture = ref textures.EntryOf(sprite.Texture);
+                var size = sprite.SizeOn(texture.Width, texture.Height);
+                var width = size.X * placed.ScaleX;
+                var height = size.Y * placed.ScaleY;
+                var reach = MathF.Abs(width) + MathF.Abs(height);
+                if (placed.X + reach < left || placed.X - reach > right || placed.Y + reach < top || placed.Y - reach > bottom)
+                {
+                    _culled++;
+                    continue;
+                }
+                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                var region = sprite.ShownRegion;
+                var source = texture.Live ? (int)sprite.Texture.Index : 0;
+                Add(SpriteInstance.Quad(placed.X, placed.Y, width, height, sprite.PivotX, sprite.PivotY, cosine, sine, sprite.Tint,
+                        new Vector4(region.U0, region.V0, region.U1, region.V1)),
+                    RankOf(sprite.Layer, sprite.Order, sprite.Blend, (uint)source), source, sprite.Blend);
+            }
+        }
+    }
+
+    private void GatherText(GameWorld world, Transforms2D transforms, in View2D view, float alpha)
+    {
+        if (!world.TryGetModule<Texts2D>(out var texts)) return;
+        var (left, top, right, bottom) = view.Bounds;
+        var fonts = _library.Fonts;
+        foreach (var chunk in world.Entities.Query<Transform2D, Text2D>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var labels = chunk.Column<Text2D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < labels.Length; row++)
+            {
+                ref readonly var label = ref labels[row];
+                var entity = entities[row];
+                var text = texts.Of(entity);
+                if (!label.Visible || text.IsEmpty || label.Color.A <= 0) continue;
+                if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;
+                var fontIndex = label.Font.IsNone ? fonts.Default.Index : label.Font.Index;
+                if (fonts.FaceOf(label.Font) is not { } face) continue;
+                if (!_laid.TryGetValue(entity, out var laid))
+                {
+                    laid = _spareLayouts.Count > 0 ? _spareLayouts.Pop() : new LaidText();
+                    laid.Hash = 0;
+                    _laid[entity] = laid;
+                }
+                laid.UsedAt = _frameNumber;
+                var hash = LaidText.HashOf(face, label, texts.VersionOf(entity));
+                if (laid.Hash != hash || laid.Glyphs.Count == 0)
+                {
+                    laid.Make(face, label, text);
+                    laid.Hash = hash;
+                }
+                var scale = MathF.Max(MathF.Abs(placed.ScaleX), MathF.Abs(placed.ScaleY));
+                var reach = laid.Width * MathF.Abs(placed.ScaleX) + laid.Height * MathF.Abs(placed.ScaleY) + label.Size * 2 * scale;
+                if (placed.X + reach < left || placed.X - reach > right || placed.Y + reach < top || placed.Y - reach > bottom)
+                {
+                    _culled++;
+                    continue;
+                }
+                var (sine, cosine) = MathF.SinCos(placed.Rotation);
+                var rank = RankOf(label.Layer, label.Order, SpriteBlend.Alpha, fontIndex);
+                var source = -(int)fontIndex;
+                var texel = 1f / face.Side;
+                foreach (var glyph in laid.Glyphs)
+                {
+                    var at = placed.Apply(glyph.X, glyph.Y);
+                    Add(SpriteInstance.Quad(at.X, at.Y, glyph.Width * placed.ScaleX, glyph.Height * placed.ScaleY, 0, 0, cosine, sine, label.Color,
+                            new Vector4(glyph.U0 * texel, glyph.V0 * texel, glyph.U1 * texel, glyph.V1 * texel)),
+                        rank, source, SpriteBlend.Alpha);
+                }
+            }
+        }
+    }
+
+    /// <summary>Lets go of the layouts of labels not drawn for a while: gone, hidden, or out of sight.</summary>
+    private void Forget()
+    {
+        if (_frameNumber % ForgetAfterFrames != 0) return;
+        foreach (var (entity, laid) in _laid)
+            if (laid.UsedAt + ForgetAfterFrames < _frameNumber) _forgotten.Add(entity);
+        foreach (var entity in _forgotten)
+        {
+            _spareLayouts.Push(_laid[entity]);
+            _laid.Remove(entity);
+        }
+        _forgotten.Clear();
+    }
+
+    private void Add(in SpriteInstance instance, UInt128 rank, int source, SpriteBlend blend)
+    {
+        if (_count == _instances.Length) Grow();
+        _instances[_count] = instance;
+        _drawn[_count] = new DrawnWith { Source = source, Blend = blend };
+        _ranks[_count] = new Ranked { Rank = rank, At = _count };
+        _count++;
+    }
+
+    private void Grow()
+    {
+        var room = _instances.Length * 2;
+        Array.Resize(ref _instances, room);
+        Array.Resize(ref _drawn, room);
+        Array.Resize(ref _ranks, room);
+        _sortedInstances = new SpriteInstance[room];
+        _sortedDrawn = new DrawnWith[room];
+        _room = new Ranked[room];
+    }
+
+    /// <summary>Back to front: the layer, then the order, then the blend and the texture, each run of them kept in the
+    /// order it was found.</summary>
+    private static UInt128 RankOf(short layer, float order, SpriteBlend blend, uint source)
+    {
+        var biased = (uint)(ushort)layer ^ 0x8000u;
+        var orderBits = BitConverter.SingleToUInt32Bits(order == 0 ? 0 : order);
+        orderBits = orderBits >> 31 != 0 ? ~orderBits : orderBits | 0x8000_0000u;
+        return ((UInt128)biased << LayerShift) | ((UInt128)orderBits << OrderShift) | ((UInt128)(uint)blend << BlendShift) | source;
+    }
+
+    /// <summary>A stable radix sort a byte at a time, over only the bytes that differ; a world found in order already
+    /// is left as it is.</summary>
+    private void Sort()
+    {
+        var ranks = _ranks.AsSpan(0, _count);
+        var sorted = true;
+        for (var at = 1; at < ranks.Length && sorted; at++) sorted = ranks[at - 1].Rank <= ranks[at].Rank;
+        if (!sorted)
+        {
+            UInt128 differ = 0;
+            var first = ranks[0].Rank;
+            foreach (ref readonly var ranked in ranks) differ |= ranked.Rank ^ first;
+            var from = ranks;
+            var into = _room.AsSpan(0, _count);
+            for (var place = 0; place < RankBytes; place++)
+            {
+                var shift = place * 8;
+                if ((byte)(differ >> shift) == 0) continue;
+                Array.Clear(_counts);
+                foreach (ref readonly var ranked in from) _counts[(byte)(ranked.Rank >> shift)]++;
+                var total = 0;
+                for (var digit = 0; digit < Radix; digit++) (total, _counts[digit]) = (total + _counts[digit], total);
+                foreach (ref readonly var ranked in from) into[_counts[(byte)(ranked.Rank >> shift)]++] = ranked;
+                var swap = from;
+                from = into;
+                into = swap;
+            }
+            ranks = from;
+        }
+        for (var at = 0; at < ranks.Length; at++)
+        {
+            var found = ranks[at].At;
+            _sortedInstances[at] = _instances[found];
+            _sortedDrawn[at] = _drawn[found];
+        }
+    }
+
+    private void Upload()
+    {
+        if (_count == 0) return;
+        if (_count > _instanceCapacity)
+        {
+            _device.Destroy(_instanceBuffer);
+            _instanceCapacity = (int)BitOperations.RoundUpToPowerOf2((uint)_count);
+            _instanceBuffer = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_instanceCapacity * SpriteInstance.Size), true, Label);
+        }
+        _device.UpdateBuffer<SpriteInstance>(_instanceBuffer, 0, _sortedInstances.AsSpan(0, _count));
+    }
+
+    private int Record(in View2D view, uint width, uint height, float time)
+    {
+        var block = new FrameBlock
+        {
+            Projection = view.Matrix,
+            ScreenPixelSize = new Vector2(1f / Math.Max(width, 1), 1f / Math.Max(height, 1)),
+            Time = time,
+            ScreenFlip = -1,
+        };
+        _device.UpdateBuffer<FrameBlock>(_frame, 0, new ReadOnlySpan<FrameBlock>(in block));
+        _commands.SetViewport(new Viewport(0, 0, width, height));
+        _commands.SetUniformBuffer(FrameSlot, _frame);
+        _commands.SetVertexBuffer(0, _quad);
+        var textures = _library.Textures;
+        var fonts = _library.Fonts;
+        var linear = textures.SamplerFor(TextureFilter.Linear, TextureWrap.Clamp);
+        var draws = 0;
+        var blend = -1;
+        for (var start = 0; start < _count;)
+        {
+            var drawn = _sortedDrawn[start];
+            var end = start + 1;
+            while (end < _count && _sortedDrawn[end].Source == drawn.Source && _sortedDrawn[end].Blend == drawn.Blend) end++;
+            if ((int)drawn.Blend != blend)
+            {
+                blend = (int)drawn.Blend;
+                _commands.SetPipeline(_pipelines[blend]);
+            }
+            if (drawn.Source >= 0)
+            {
+                ref readonly var texture = ref textures.EntryOf(new TextureId((uint)drawn.Source));
+                _commands.SetTexture(TextureSlot, texture.Gpu, texture.Sampler);
+            }
+            else if (fonts.FaceOf(new FontId((uint)-drawn.Source)) is { } face) _commands.SetTexture(TextureSlot, face.Texture, linear);
+            _commands.SetVertexBuffer(1, _instanceBuffer, (uint)(start * SpriteInstance.Size));
+            _commands.Draw(QuadCorners, (uint)(end - start));
+            draws++;
+            start = end;
+        }
+        return draws;
+    }
+
+    private Pipeline PipelineFor(Fluxion.Rhi.Shader shader, Fluxion.ShaderCompiler.CompiledShader module, BlendState blend) => _device.CreatePipeline(new PipelineSetup
+    {
+        Shader = shader,
+        Attributes =
+        [
+            new(0, VertexFormat.Float2, 0, 0),
+            new(1, VertexFormat.Float4, 0, 1),
+            new(2, VertexFormat.Float4, 16, 1),
+            new(3, VertexFormat.Float4, 32, 1),
+            new(4, VertexFormat.Float4, 48, 1),
+        ],
+        Buffers = [new(sizeof(float) * 2), new(SpriteInstance.Size, VertexStep.PerInstance)],
+        Topology = Topology.TriangleStrip,
+        Blend = blend,
+        UniformBlocks = [.. module.Blocks.Select(block => block.Name)],
+        Textures = [.. module.Textures.Select(texture => texture.Name)],
+        ColorFormats = [GraphicsDevice.ColorFormat],
+        Label = Label,
+    });
+
+    /// <summary>A blend of the colour that leaves the alpha as it was.</summary>
+    private static BlendState ColourOnly(BlendFactor source, BlendFactor destination, BlendOp operation) =>
+        new(true, source, destination, operation, BlendFactor.Zero, BlendFactor.One, BlendOp.Add);
+
+    private static string ReadShader(string resource)
+    {
+        using var stream = typeof(SpriteRenderer).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"no {resource} in the assembly");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    public void Dispose()
+    {
+        foreach (var pipeline in _pipelines) _device.Destroy(pipeline);
+        _device.Destroy(_plain);
+        _device.Destroy(_multiply);
+        _device.Destroy(_quad);
+        _device.Destroy(_frame);
+        _device.Destroy(_instanceBuffer);
+    }
+}

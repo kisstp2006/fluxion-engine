@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Commands;
+using System.Runtime.InteropServices;
 using Fluxion.Core.Configuration;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Time;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Application;
@@ -39,11 +42,15 @@ public sealed class GameApplicationOptions
     public string? CapturePath { get; set; }
     /// <summary>Plugins on besides those the project file turns on, by their folders.</summary>
     public IReadOnlyList<string> Plugins { get; set; } = [];
+    /// <summary>Whether the game has a console window with its log; null leaves it to the saved setting and to how
+    /// the game was built. See <see cref="Diagnostics.ConsoleWindow"/>.</summary>
+    public bool? ShowConsole { get; set; }
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
-    /// last, <c>--size WxH</c> and <c>--backend d3d11|d3d12|vulkan|gl</c> say what to draw, <c>--project FOLDER</c> and
-    /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are. Anything else is the game's own.</summary>
+    /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl</c> say what to draw, <c>--project FOLDER</c> and
+    /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
+    /// window. Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
         var options = defaults ?? new GameApplicationOptions();
@@ -71,8 +78,20 @@ public sealed class GameApplicationOptions
                     options.CapturePath = Path.GetFullPath(next);
                     at++;
                     break;
-                case "--size" when next?.Split('x') is [var wide, var high] && uint.TryParse(wide, out var width) && uint.TryParse(high, out var height):
+                case "--width" when uint.TryParse(next, out var wide) && wide > 0:
+                    options.Width = wide;
+                    at++;
+                    break;
+                case "--height" when uint.TryParse(next, out var high) && high > 0:
+                    options.Height = high;
+                    at++;
+                    break;
+                case "--size" when next?.Split('x') is [var across, var down] && uint.TryParse(across, out var width) && uint.TryParse(down, out var height):
                     (options.Width, options.Height) = (width, height);
+                    at++;
+                    break;
+                case "--console" when next is "on" or "off":
+                    options.ShowConsole = next == "on";
                     at++;
                     break;
                 case "--backend" when next is not null && Enum.TryParse<Fluxion.Rhi.Backend>(next, ignoreCase: true, out var backend):
@@ -81,8 +100,17 @@ public sealed class GameApplicationOptions
                     break;
             }
         }
+        // A capture is the same picture every run: each frame one fixed step, and two seconds of them unless told.
+        if (options.CapturePath is not null)
+        {
+            options.FixedFrameSeconds ??= Time.FrameTime.DefaultFixedDelta;
+            options.FrameLimit ??= CaptureFrames;
+        }
         return options;
     }
+
+    /// <summary>How many frames a capture runs when <c>--frames</c> does not say: two seconds.</summary>
+    public const int CaptureFrames = 120;
 
     /// <summary>Where the project is when no option says: the working folder when it holds the project file, else the
     /// folder a build of the game wrote into it (<c>FluxionProjectRoot</c>), else the program's own folder when it holds
@@ -127,6 +155,13 @@ public class GameApplication : IDisposable
         {
             SettingsProblems = CVars.LoadFrom(Files);
             _settingsAsLoaded = CVars.Save();
+            ConsoleWindow.Start(options.ShowConsole);
+            Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
+            Log.AddWriter(Errors);
+            Log.Info($"Fluxion {EngineVersion} on {RuntimeInformation.OSDescription}, {RuntimeInformation.FrameworkDescription}");
+            if (SettingsProblems.Count > 0)
+                using (Log.Group("Settings"))
+                    foreach (var problem in SettingsProblems) Log.Warning(problem);
             Context = Context.Create(options.Backend);
             if (Context.Backend != Backend.None)
             {
@@ -136,22 +171,75 @@ public class GameApplication : IDisposable
                 });
                 var window = Window.Value;
                 var (width, height) = window.FramebufferSize;
-                Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
+                using (Log.Group("Graphics device"))
+                    Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
             }
             else if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
+            if (Graphics is not null)
+            {
+                Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
+                _diagnostics = new DiagnosticsLayer(Graphics, Errors, () => Console.Shown);
+                Graphics.AddLayer(_diagnostics);
+            }
             using var project = ProjectFile.Read(Files);
             MainScene = project.MainScene;
-            Plugins.Start(project, this, EngineVersion, options.Plugins);
+            using (Log.Group("Plugins"))
+            {
+                Plugins.Start(project, this, EngineVersion, options.Plugins);
+                foreach (var plugin in Plugins.Enabled) Log.Dev($"{plugin.Name} {plugin.Version}");
+            }
         }
-        catch
+        catch (Exception failure)
         {
+            Stopped(failure);
             Plugins.Dispose();
             Resources.Dispose();
+            _diagnostics?.Dispose();
             Graphics?.Dispose();
             Window?.Destroy();
             Context?.Dispose();
             Files.Dispose();
+            _pacer.Dispose();
+            Log.RemoveWriter(Errors);
+            if (_forwarder is not null) Log.RemoveWriter(_forwarder);
             throw;
+        }
+    }
+
+    private readonly DiagnosticsLayer? _diagnostics;
+    private readonly ConsoleLogForwarder? _forwarder;
+
+    /// <summary>The errors the log says, shown in the window while the developer console is closed.</summary>
+    public ErrorDisplay Errors { get; } = new();
+
+    /// <summary>The error that stopped the game: said in the log, and, when no console will still show it once the
+    /// game is gone, shown in the window on black until the player closes it. A run that ends by itself (a set number
+    /// of frames, a capture) only says it.</summary>
+    private void Stopped(Exception failure)
+    {
+        Log.Error($"The game stopped: {failure}");
+        if (Window is not { } window || Graphics is not { } graphics || _diagnostics is null || _frameLimit is not null || _capturePath is not null
+            || ConsoleWindow.OutlivesGame)
+            return;
+        const int WaitMilliseconds = 100;
+        _diagnostics.Fatal = failure;
+        try
+        {
+            for (var open = true; open;)
+            {
+                Context.PumpWait(WaitMilliseconds);
+                while (Context.Poll(out var happened))
+                {
+                    if (happened.Window != window.Id && happened.Window != 0) continue;
+                    if (happened.Kind == EventKind.FramebufferResize) graphics.Resize(happened.Size.Width, happened.Size.Height);
+                    else if (happened.Kind == EventKind.Close || happened.Kind == EventKind.Key && happened.Key.Key == Key.Escape) open = false;
+                }
+                if (window.IsIconified != true) graphics.DrawOnly(_diagnostics);
+            }
+        }
+        catch (Exception drawing)
+        {
+            Log.Error($"The error could not be shown in the window: {drawing.Message}");
         }
     }
 
@@ -197,9 +285,19 @@ public class GameApplication : IDisposable
         State = state;
     }
 
+    /// <summary>Runs frames until the game ends. An error that stops it is said in the log and shown in the window
+    /// before it is thrown on.</summary>
     public void Run()
     {
-        for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
+        try
+        {
+            for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
+        }
+        catch (Exception failure)
+        {
+            Stopped(failure);
+            throw;
+        }
         if (_capturePath is not null) Graphics?.SaveCapture(_capturePath);
     }
 
@@ -223,6 +321,9 @@ public class GameApplication : IDisposable
     public long FrameCount { get; private set; }
 
     private long _frameStarted;
+    private readonly FramePacer _pacer = new();
+    private long _frameDue;
+    private const int MinimizedWaitMilliseconds = 100;
 
     /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
     public string? MainScene { get; private set; }
@@ -237,7 +338,9 @@ public class GameApplication : IDisposable
         _frameStarted = now;
         FrameCount++;
         Input.BeginFrame();
-        Context.Pump();
+        // A minimised game wakes for the window's events, or a few times a second to carry on.
+        if (Window?.IsIconified == true) Context.PumpWait(MinimizedWaitMilliseconds);
+        else Context.Pump();
         while (Context.Poll(out var happened)) HandleEvent(happened);
         Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
@@ -245,6 +348,14 @@ public class GameApplication : IDisposable
         Plugins.Update();
         State?.Update();
         if (Graphics is not null && Window?.IsIconified != true) Graphics.DrawFrame();
+        // A run of a set number of frames, or a capture, goes as fast as it can.
+        // Each frame is due a frame after the last was due, not after it ended, so the timer's lateness does not add
+        // up; one that fell behind starts the count again.
+        if (FramePacer.FrameTicks is > 0 and var least && _frameLimit is null && _capturePath is null)
+        {
+            _frameDue = Math.Max(_frameDue + least, now);
+            _pacer.WaitUntil(_frameDue);
+        }
         return !QuitRequested;
     }
 
@@ -281,10 +392,14 @@ public class GameApplication : IDisposable
             {
                 Plugins.Dispose();
                 Resources.Dispose();
+                _diagnostics?.Dispose();
                 Graphics?.Dispose();
             }
             finally
             {
+                Log.RemoveWriter(Errors);
+                if (_forwarder is not null) Log.RemoveWriter(_forwarder);
+                _pacer.Dispose();
                 Window?.Destroy();
                 Context.Dispose();
                 try

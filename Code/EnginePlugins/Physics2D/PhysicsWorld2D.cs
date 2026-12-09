@@ -1,0 +1,672 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Physics;
+using Fluxion.Renderer2D;
+using PhysicsFilter = Fluxion.Physics.Filter;
+using PhysicsWorld = Fluxion.Physics.World;
+
+namespace Fluxion.Plugins.Physics2D;
+
+/// <summary>A world's 2D physics: a body for every <see cref="RigidBody2D"/>, and for every <see cref="Collider2D"/>
+/// with no body above it, kept in step with the entities before each fixed step and written back after it. What
+/// touched comes back as entities; rays stop at whatever crosses them first.</summary>
+public sealed class PhysicsWorld2D : WorldModule
+{
+    /// <summary>Earth's, where a hundred units are a metre, is 981.</summary>
+    public const float DefaultGravity = 98;
+    public const float DefaultLinearDampValue = 0.1f;
+    public const float DefaultAngularDampValue = 1;
+    /// <summary>The smallest a shape is made: smaller is no shape.</summary>
+    private const float LeastSize = 1e-3f;
+    private const int FirstRoom = 256;
+
+    private record struct Pose(float X, float Y, float Rotation, float ScaleX, float ScaleY)
+    {
+        public static Pose Of(in Transform2D place) => new(place.X, place.Y, place.Rotation, place.ScaleX, place.ScaleY);
+        public readonly bool IsFinite => float.IsFinite(X) && float.IsFinite(Y) && float.IsFinite(Rotation) && float.IsFinite(ScaleX) && float.IsFinite(ScaleY);
+    }
+
+    /// <summary>What a shape was made from: a change to any makes it again.</summary>
+    private struct Inputs
+    {
+        public Collider2D Collider;
+        public Pose Place;
+        /// <summary>The sprite's width and height, and how far its middle is from its pivot.</summary>
+        public Vector4 Sprite;
+
+        public static bool Same(in Inputs left, in Inputs right)
+        {
+            ref readonly var a = ref left.Collider;
+            ref readonly var b = ref right.Collider;
+            return left.Place == right.Place && left.Sprite == right.Sprite && a.Shape == b.Shape && a.Extents == b.Extents && a.Radius == b.Radius
+                && a.Offset == b.Offset && a.Rotation == b.Rotation && a.Friction == b.Friction && a.Bounce == b.Bounce && a.Density == b.Density
+                && a.Sensor == b.Sensor && a.OneWayCollision == b.OneWayCollision && a.CollisionLayer == b.CollisionLayer && a.CollisionMask == b.CollisionMask;
+        }
+    }
+
+    private struct BodyLink
+    {
+        public EntityId Entity;
+        public Body Body;
+        public bool HasRigid;
+        public RigidBody2D Rigid;
+        public Transform2D Transform;
+        public EntityId Parent;
+        public Pose Placed;
+    }
+
+    private struct ShapeLink
+    {
+        public EntityId Entity;
+        public Shape Shape;
+        public Body Body;
+        public Inputs MadeFrom;
+    }
+
+    private BodyLink[] _bodies = new BodyLink[FirstRoom];
+    private ShapeLink[] _shapes = new ShapeLink[FirstRoom];
+    private uint[] _bodySeen = new uint[FirstRoom];
+    private uint[] _shapeSeen = new uint[FirstRoom];
+    private uint _mark;
+    private readonly List<int> _moving = [];
+    private readonly List<(Shape Shape, EntityId Entity)> _departed = [];
+    private readonly List<Contact2D> _begunStep = [], _endedStep = [], _begunFrame = [], _endedFrame = [];
+    private readonly HashSet<EntityId> _warned = [];
+
+    private Ecs.World _entities = null!;
+    private EntityTree _tree = null!;
+    private Transforms2D _transforms = null!;
+    private Scene2D _scene = null!;
+    private ushort _transformId, _rigidId, _spriteId;
+
+    /// <summary>The physics itself: bodies, joints and queries by their own handles.</summary>
+    public PhysicsWorld Physics { get; private set; } = null!;
+
+    /// <summary>What a body loses of its speed and its spin a second, when its own damp is below nought.</summary>
+    public float DefaultLinearDamp { get; set; } = DefaultLinearDampValue;
+    public float DefaultAngularDamp { get; set; } = DefaultAngularDampValue;
+
+    /// <summary>Which way and how hard things fall, in units a second each second.</summary>
+    public Vector2 Gravity
+    {
+        get => Physics.Gravity;
+        set => Physics.Gravity = value;
+    }
+
+    protected override void Initialize()
+    {
+        var settings = Settings.Default;
+        // The engine's rules: either side's filter lets a pair meet, the slipperier surface wins, and bounces add up.
+        settings.FilterRule = FilterRule.Either;
+        settings.FrictionMix = Mix.Minimum;
+        settings.RestitutionMix = Mix.SumClamped;
+        Physics = new PhysicsWorld(settings) { Gravity = new Vector2(0, DefaultGravity) };
+        _entities = World.Entities;
+        _tree = World.Tree;
+        _transforms = World.ModuleOrAdd<Transforms2D>();
+        _scene = World.ModuleOrAdd<Scene2D>();
+        _transformId = _entities.Id<Transform2D>();
+        _rigidId = _entities.Id<RigidBody2D>();
+        _spriteId = _entities.Id<Sprite>();
+    }
+
+    public override void Dispose()
+    {
+        Physics.Dispose();
+        base.Dispose();
+    }
+
+    /// <summary>How many bodies there are, and how many of them are awake.</summary>
+    public int BodyCount => Physics.BodyCount;
+    public int AwakeCount => Physics.AwakeCount;
+
+    /// <summary>What began and stopped touching this frame: every step's since the frame began.</summary>
+    public ReadOnlySpan<Contact2D> ContactsBegun => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_begunFrame);
+    public ReadOnlySpan<Contact2D> ContactsEnded => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_endedFrame);
+
+    /// <summary>What began and stopped touching in the last fixed step alone: what a fixed system reads.</summary>
+    public ReadOnlySpan<Contact2D> StepContactsBegun => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_begunStep);
+    public ReadOnlySpan<Contact2D> StepContactsEnded => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_endedStep);
+
+    /// <summary>The body of an entity: its own, or the one its collider is a shape of; none for neither.</summary>
+    public Body BodyOf(EntityId entity)
+    {
+        var index = entity.Index;
+        if (index < (uint)_bodies.Length && _bodies[index].Entity == entity) return _bodies[index].Body;
+        if (index < (uint)_shapes.Length && _shapes[index].Entity == entity) return _shapes[index].Body;
+        return default;
+    }
+
+    /// <summary>The first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
+    /// <paramref name="mask"/>, sensors too with <paramref name="sensors"/>.</summary>
+    public RayHit2D? CastRay(Vector2 from, Vector2 to, uint mask = uint.MaxValue, bool sensors = false)
+    {
+        var options = QueryOptions.Default;
+        options.Filter = new PhysicsFilter { Category = uint.MaxValue, Mask = mask };
+        options.Sensors = sensors;
+        if (Physics.CastRay(from, to - from, options) is not { } hit) return null;
+        var shape = EntityOf(hit.Shape);
+        var collider = shape.IsNone ? EntityId.None : ObjectOf(shape) is { IsNone: false } owner ? owner : shape;
+        return new RayHit2D(collider, shape, hit.Point, hit.Normal, hit.Fraction);
+    }
+
+    /// <summary>The collider under <paramref name="point"/>, or none.</summary>
+    public EntityId OverlapPoint(Vector2 point) => EntityOf(Physics.OverlapPoint(point));
+
+    /// <summary>The entity whose collider a shape is, or was until this step removed it.</summary>
+    public EntityId EntityOf(Shape shape)
+    {
+        if (shape.IsNone) return EntityId.None;
+        ref var held = ref Physics.Get(shape);
+        if (!Unsafe.IsNullRef(ref held))
+        {
+            var entity = new EntityId(held.UserData);
+            var index = entity.Index;
+            if (index >= (uint)_shapes.Length) return EntityId.None;
+            ref readonly var link = ref _shapes[index];
+            return link.Entity == entity && link.Shape == shape ? entity : EntityId.None;
+        }
+        foreach (var (gone, entity) in _departed)
+            if (gone == shape) return entity;
+        return EntityId.None;
+    }
+
+    /// <summary>How many entity indices the links have room for: what <see cref="TryShapeAt"/> and
+    /// <see cref="TryBodyAt"/> are asked up to.</summary>
+    internal int Room => _bodies.Length;
+
+    /// <summary>The shape made for the collider of the entity at <paramref name="index"/>, and its body.</summary>
+    internal bool TryShapeAt(int index, out Shape shape, out Body body)
+    {
+        ref readonly var link = ref _shapes[index];
+        (shape, body) = (link.Shape, link.Body);
+        return _shapeSeen[index] != 0 && !link.Shape.IsNone;
+    }
+
+    /// <summary>The body made for the entity at <paramref name="index"/>.</summary>
+    internal bool TryBodyAt(int index, out EntityId entity, out Body body)
+    {
+        ref readonly var link = ref _bodies[index];
+        (entity, body) = (link.Entity, link.Body);
+        return _bodySeen[index] != 0;
+    }
+
+    // ---- Keeping step -------------------------------------------------------------------------------
+
+    /// <summary>Starts a frame's contacts afresh.</summary>
+    internal void BeginFrame()
+    {
+        _begunFrame.Clear();
+        _endedFrame.Clear();
+    }
+
+    /// <summary>Makes, moves and lets go of bodies and shapes to match the entities: before each fixed step, and at
+    /// once after spawning what a joint is to be made between.</summary>
+    public void Sync()
+    {
+        if (++_mark == 0) _mark = 1;
+        _moving.Clear();
+        SyncRigid();
+        SyncColliders();
+        Sweep();
+    }
+
+    /// <summary>A fixed step: the entities into the bodies, the bodies on by <paramref name="seconds"/>, and where
+    /// they went back into the entities.</summary>
+    internal void Step(float seconds)
+    {
+        Sync();
+        Physics.Step(seconds);
+        AfterStep();
+    }
+
+    private void SyncRigid()
+    {
+        foreach (var chunk in _entities.Query<Transform2D, RigidBody2D>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var rigids = chunk.Column<RigidBody2D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < rigids.Length; row++)
+            {
+                var entity = entities[row];
+                var index = (int)entity.Index;
+                Reserve(index);
+                ref var link = ref _bodies[index];
+                ref readonly var rigid = ref rigids[row];
+                if (link.Entity == entity && link.HasRigid && link.Rigid.Type == rigid.Type) Update(ref link, places[row], rigid);
+                else
+                {
+                    if (!TryPlace(entity, places[row], out var at)) continue;
+                    Make(ref link, entity, places[row], at, rigid, hasRigid: true);
+                }
+                _bodySeen[index] = _mark;
+                if (rigid.Type != BodyKind.Static) _moving.Add(index);
+            }
+        }
+    }
+
+    /// <summary>What changed in the entity written into its body: a move, a velocity, a damping.</summary>
+    private void Update(ref BodyLink link, in Transform2D place, in RigidBody2D rigid)
+    {
+        ref var body = ref Physics.Get(link.Body);
+        if (Unsafe.IsNullRef(ref body)) return;
+        var was = link.Rigid;
+        var parent = _tree.ParentOf(link.Entity);
+        if (Moved(link.Transform, place) || link.Parent != parent || (rigid.Type == BodyKind.Static && !parent.IsNone))
+        {
+            if (TryPlace(link.Entity, place, out var at))
+            {
+                if (at != link.Placed) body.SetTransform(new Vector2(at.X, at.Y), at.Rotation);
+                link.Placed = at;
+            }
+            link.Transform = place;
+            link.Parent = parent;
+        }
+        if (rigid.LinearVelocity != was.LinearVelocity || rigid.AngularVelocity != was.AngularVelocity)
+        {
+            body.LinearVelocity = rigid.LinearVelocity;
+            body.AngularVelocity = rigid.AngularVelocity;
+            body.Wake();
+        }
+        body.LinearDamping = LinearDampOf(rigid);
+        body.AngularDamping = AngularDampOf(rigid);
+        body.Bullet = rigid.ContinuousCd != ContinuousDetection.Disabled;
+        if (rigid.GravityScale != was.GravityScale)
+        {
+            body.GravityScale = rigid.GravityScale;
+            body.Wake();
+        }
+        if (rigid.CanSleep != was.CanSleep)
+        {
+            body.AllowSleep = rigid.CanSleep;
+            body.Wake();
+        }
+        if (rigid.FixedRotation != was.FixedRotation)
+        {
+            body.FixedRotation = rigid.FixedRotation;
+            Physics.UpdateMass(link.Body);
+        }
+        link.Rigid = rigid;
+    }
+
+    private float LinearDampOf(in RigidBody2D rigid) => rigid.LinearDamp >= 0 ? rigid.LinearDamp : DefaultLinearDamp;
+
+    private float AngularDampOf(in RigidBody2D rigid) => rigid.AngularDamp >= 0 ? rigid.AngularDamp : DefaultAngularDamp;
+
+    private void Make(ref BodyLink link, EntityId entity, in Transform2D place, Pose at, in RigidBody2D rigid, bool hasRigid)
+    {
+        if (!link.Entity.IsNone) Destroy(link.Body);
+        var made = hasRigid ? rigid : new RigidBody2D { Type = BodyKind.Static };
+        var definition = BodyDef.Of((BodyType)made.Type, new Vector2(at.X, at.Y));
+        definition.Angle = at.Rotation;
+        definition.LinearVelocity = made.LinearVelocity;
+        definition.AngularVelocity = made.AngularVelocity;
+        definition.LinearDamping = LinearDampOf(made);
+        definition.AngularDamping = AngularDampOf(made);
+        definition.GravityScale = made.GravityScale;
+        definition.FixedRotation = made.FixedRotation;
+        definition.AllowSleep = made.CanSleep;
+        definition.Bullet = made.ContinuousCd != ContinuousDetection.Disabled;
+        definition.UserData = entity.Value;
+        link = new BodyLink
+        {
+            Entity = entity, Body = Physics.CreateBody(definition), HasRigid = hasRigid, Rigid = rigid, Transform = place,
+            Parent = _tree.ParentOf(entity), Placed = at,
+        };
+    }
+
+    private void Destroy(Body body)
+    {
+        if (!Physics.Exists(body)) return;
+        for (var shape = Physics.Get(body).FirstShape; !shape.IsNone; shape = Physics.NextShapeOnBody(shape))
+            _departed.Add((shape, new EntityId(Physics.Get(shape).UserData)));
+        Physics.DestroyBody(body);
+    }
+
+    private void SyncColliders()
+    {
+        foreach (var chunk in _entities.Query<Transform2D, Collider2D>())
+        {
+            var places = chunk.Column<Transform2D>(0);
+            var colliders = chunk.Column<Collider2D>(1);
+            var entities = chunk.Entities;
+            if (entities.Length == 0) continue;
+            // One archetype: every row has a body of its own, or none does.
+            var ownBody = Owns(entities[0]);
+            for (var row = 0; row < colliders.Length; row++)
+            {
+                var entity = entities[row];
+                var owner = ownBody || _tree.ParentOf(entity).IsNone ? entity : OwnerOf(entity);
+                if (owner.IsNone) continue;
+                Reserve((int)entity.Index);
+                Reserve((int)owner.Index);
+                if (!ownBody && owner == entity) SyncStatic(entity, places[row]);
+                ref readonly var bodyLink = ref _bodies[owner.Index];
+                if (bodyLink.Entity != owner || _bodySeen[owner.Index] != _mark) continue;
+                if (!TryInputs(entity, places[row], colliders[row], owner, out var inputs)) continue;
+                ref var link = ref _shapes[entity.Index];
+                if (link.Entity != entity || link.Body != bodyLink.Body || !Inputs.Same(link.MadeFrom, inputs)) Reshape(ref link, entity, bodyLink.Body, inputs);
+                _shapeSeen[entity.Index] = _mark;
+            }
+        }
+    }
+
+    /// <summary>A collider with no body above it is a static body of its own.</summary>
+    private void SyncStatic(EntityId entity, in Transform2D place)
+    {
+        ref var link = ref _bodies[entity.Index];
+        if (link.Entity == entity && !link.HasRigid)
+        {
+            var parent = _tree.ParentOf(entity);
+            if (Moved(link.Transform, place) || !parent.IsNone || link.Parent != parent)
+            {
+                if (!TryPlace(entity, place, out var at)) return;
+                if (at != link.Placed)
+                {
+                    ref var body = ref Physics.Get(link.Body);
+                    if (!Unsafe.IsNullRef(ref body)) body.SetTransform(new Vector2(at.X, at.Y), at.Rotation);
+                    link.Placed = at;
+                }
+                link.Transform = place;
+                link.Parent = parent;
+            }
+        }
+        else
+        {
+            if (!TryPlace(entity, place, out var at)) return;
+            Make(ref link, entity, place, at, default, hasRigid: false);
+        }
+        _bodySeen[entity.Index] = _mark;
+    }
+
+    private bool Owns(EntityId entity) => _entities.Has<RigidBody2D>(entity);
+
+    /// <summary>The object a collider's entity belongs to: itself with a body, or the body above it.</summary>
+    public EntityId ObjectOf(EntityId entity)
+    {
+        if (!_entities.Has<Transform2D>(entity)) return EntityId.None;
+        if (!_entities.Has<Collider2D>(entity)) return Owns(entity) ? entity : EntityId.None;
+        return OwnerOf(entity);
+    }
+
+    /// <summary>The entity whose body a collider is a shape of: the nearest above it with one, or itself when there
+    /// is none; none when its chain is too deep or broken.</summary>
+    private EntityId OwnerOf(EntityId entity)
+    {
+        if (Owns(entity)) return entity;
+        var above = _tree.ParentOf(entity);
+        for (var depth = 0; !above.IsNone; depth++)
+        {
+            if (depth == Transform2D.MaxDepth) return EntityId.None;
+            if (!_entities.Has<Transform2D>(above)) return _entities.IsAlive(above) ? entity : EntityId.None;
+            if (Owns(above)) return above;
+            above = _tree.ParentOf(above);
+        }
+        return entity;
+    }
+
+    /// <summary>What a shape is made from: the collider, the links from its body down to it composed, and its sprite.</summary>
+    private bool TryInputs(EntityId entity, in Transform2D place, in Collider2D collider, EntityId owner, out Inputs inputs)
+    {
+        inputs = default;
+        Vector2 scale;
+        if (owner == entity && _tree.ParentOf(entity).IsNone) scale = new Vector2(place.ScaleX, place.ScaleY);
+        else if (!TryWorldScale(owner, out scale)) return false;
+        var frame = new Transform2D { ScaleX = scale.X, ScaleY = scale.Y };
+        if (owner != entity)
+        {
+            // The same numbers every time the body moves, so a moving body does not make its shapes again.
+            Span<Transform2D> chain = stackalloc Transform2D[Transform2D.MaxDepth];
+            var depth = 0;
+            var at = entity;
+            var link = place;
+            while (true)
+            {
+                if (depth == chain.Length) return false;
+                chain[depth++] = link;
+                var above = _tree.ParentOf(at);
+                if (above == owner) break;
+                ref var aboveLocal = ref _entities.Find<Transform2D>(above, _transformId);
+                if (Unsafe.IsNullRef(ref aboveLocal)) return false;
+                link = aboveLocal;
+                at = above;
+            }
+            while (depth > 0) frame = Transform2D.Compose(frame, chain[--depth]);
+        }
+        inputs = new Inputs { Collider = collider, Place = Pose.Of(frame), Sprite = SpriteOf(entity, collider) };
+        return true;
+    }
+
+    private bool TryWorldScale(EntityId entity, out Vector2 scale)
+    {
+        scale = default;
+        ref var place = ref _entities.Find<Transform2D>(entity, _transformId);
+        if (Unsafe.IsNullRef(ref place)) return false;
+        if (_tree.ParentOf(entity).IsNone)
+        {
+            scale = new Vector2(place.ScaleX, place.ScaleY);
+            return true;
+        }
+        if (!_transforms.TryResolve(entity, place, 1, out var placed)) return false;
+        scale = new Vector2(placed.ScaleX, placed.ScaleY);
+        return true;
+    }
+
+    /// <summary>The sprite's size and how far its middle is from its pivot, for a collider with no size of its own.</summary>
+    private Vector4 SpriteOf(EntityId entity, in Collider2D collider)
+    {
+        var wanted = collider.Shape switch
+        {
+            ColliderShape.Rectangle => collider.Extents.X == 0 || collider.Extents.Y == 0,
+            ColliderShape.Circle => collider.Radius == 0,
+            _ => collider.Radius == 0 || collider.Extents.Y == 0,
+        };
+        if (!wanted) return Vector4.Zero;
+        ref var drawn = ref _entities.Find<Sprite>(entity, _spriteId);
+        if (Unsafe.IsNullRef(ref drawn)) return Vector4.Zero;
+        var (textureWidth, textureHeight) = _scene.Library?.Textures.SizeOf(drawn.Texture) ?? (1u, 1u);
+        var size = drawn.SizeOn(textureWidth, textureHeight);
+        return new Vector4(size.X, size.Y, (0.5f - drawn.PivotX) * size.X, (0.5f - drawn.PivotY) * size.Y);
+    }
+
+    private void Reshape(ref ShapeLink link, EntityId entity, Body body, in Inputs inputs)
+    {
+        if (!link.Entity.IsNone) Take(link.Shape, link.Entity);
+        link = new ShapeLink { Entity = entity, Body = body, MadeFrom = inputs };
+        if (!TryShape(inputs, entity, out var definition))
+        {
+            if (_warned.Add(entity))
+                Log.Warning($"the collider on {entity} makes no shape: it has no size and no sprite to take one from, or a number in it is not finite");
+            return;
+        }
+        link.Shape = Physics.AddShape(body, definition);
+    }
+
+    private static bool TryShape(in Inputs inputs, EntityId entity, out ShapeDef definition)
+    {
+        definition = default;
+        ref readonly var collider = ref inputs.Collider;
+        var place = inputs.Place;
+        var offset = collider.Offset;
+        var fromSprite = new Vector2(inputs.Sprite.Z, inputs.Sprite.W);
+        Geometry geometry;
+        switch (collider.Shape)
+        {
+            case ColliderShape.Rectangle:
+            {
+                if (collider.Extents.X == 0 || collider.Extents.Y == 0) offset += fromSprite;
+                var halfWidth = MathF.Abs(collider.Extents.X != 0 ? collider.Extents.X * place.ScaleX : inputs.Sprite.X * place.ScaleX / 2);
+                var halfHeight = MathF.Abs(collider.Extents.Y != 0 ? collider.Extents.Y * place.ScaleY : inputs.Sprite.Y * place.ScaleY / 2);
+                var centre = CentreOf(place, offset);
+                var turn = place.Rotation + collider.Rotation;
+                if (!(halfWidth > LeastSize && halfHeight > LeastSize) || !AllFinite(halfWidth, halfHeight, centre.X, centre.Y, turn)) return false;
+                geometry = Geometry.OffsetBox(halfWidth, halfHeight, centre, turn);
+                break;
+            }
+            case ColliderShape.Circle:
+            {
+                if (collider.Radius == 0) offset += fromSprite;
+                var radius = MathF.Abs(collider.Radius != 0 ? collider.Radius : inputs.Sprite.X / 2) * MathF.Max(MathF.Abs(place.ScaleX), MathF.Abs(place.ScaleY));
+                var centre = CentreOf(place, offset);
+                if (!(radius > LeastSize) || !AllFinite(radius, centre.X, centre.Y, 0, 0)) return false;
+                geometry = Geometry.CircleAt(centre, radius);
+                break;
+            }
+            default:
+            {
+                if (collider.Radius == 0 || collider.Extents.Y == 0) offset += fromSprite;
+                var radius = MathF.Abs(collider.Radius != 0 ? collider.Radius : inputs.Sprite.X / 2) * MathF.Abs(place.ScaleX);
+                var halfHeight = MathF.Abs(collider.Extents.Y != 0 ? collider.Extents.Y : inputs.Sprite.Y / 2) * MathF.Abs(place.ScaleY);
+                var centre = CentreOf(place, offset);
+                var turn = place.Rotation + collider.Rotation;
+                if (!(radius > LeastSize) || !AllFinite(radius, halfHeight, centre.X, centre.Y, turn)) return false;
+                // From the middle to each end's centre, along the entity's y; no longer than it is round is a circle.
+                var reach = halfHeight - radius;
+                if (!(reach > LeastSize)) geometry = Geometry.CircleAt(centre, radius);
+                else
+                {
+                    var along = new Vector2(-MathF.Sin(turn) * reach, MathF.Cos(turn) * reach);
+                    geometry = Geometry.CapsuleOf(centre - along, centre + along, radius);
+                }
+                break;
+            }
+        }
+        definition = ShapeDef.Of(geometry);
+        definition.Material = new Material { Friction = collider.Friction, Restitution = collider.Bounce, Density = collider.Density };
+        definition.Filter = new PhysicsFilter { Category = collider.CollisionLayer, Mask = collider.CollisionMask };
+        definition.Sensor = collider.Sensor;
+        if (collider.OneWayCollision)
+        {
+            // The entity's down the screen, turned and flipped into the body's frame: the way something is held going.
+            var turn = place.Rotation + collider.Rotation;
+            var flip = place.ScaleY < 0 ? -1 : 1;
+            definition.OneWay = true;
+            definition.OneWayDirection = new Vector2(-MathF.Sin(turn) * flip, MathF.Cos(turn) * flip);
+        }
+        definition.UserData = entity.Value;
+        return true;
+    }
+
+    private static bool AllFinite(float a, float b, float c, float d, float e) =>
+        float.IsFinite(a) && float.IsFinite(b) && float.IsFinite(c) && float.IsFinite(d) && float.IsFinite(e);
+
+    private static Vector2 CentreOf(Pose place, Vector2 offset) =>
+        new Transform2D { X = place.X, Y = place.Y, Rotation = place.Rotation, ScaleX = place.ScaleX, ScaleY = place.ScaleY }.Apply(offset.X, offset.Y);
+
+    /// <summary>A shape let go of, kept a step so the contacts it ends still name its entity.</summary>
+    private void Take(Shape shape, EntityId entity)
+    {
+        if (shape.IsNone || Unsafe.IsNullRef(ref Physics.Get(shape))) return;
+        _departed.Add((shape, entity));
+        Physics.RemoveShape(shape);
+    }
+
+    /// <summary>What was not seen this time is gone: its shape, then its body.</summary>
+    private void Sweep()
+    {
+        for (var index = 0; index < _shapeSeen.Length; index++)
+        {
+            ref var seen = ref _shapeSeen[index];
+            if (seen == 0 || seen == _mark) continue;
+            Take(_shapes[index].Shape, _shapes[index].Entity);
+            _shapes[index] = default;
+            seen = 0;
+        }
+        for (var index = 0; index < _bodySeen.Length; index++)
+        {
+            ref var seen = ref _bodySeen[index];
+            if (seen == 0 || seen == _mark) continue;
+            Destroy(_bodies[index].Body);
+            _bodies[index] = default;
+            seen = 0;
+        }
+    }
+
+    private static bool Moved(in Transform2D was, in Transform2D now) =>
+        was.X != now.X || was.Y != now.Y || was.Rotation != now.Rotation || was.ScaleX != now.ScaleX || was.ScaleY != now.ScaleY
+        || was.InheritRotation != now.InheritRotation || was.InheritScale != now.InheritScale;
+
+    /// <summary>Where an entity is in the world as its transforms stand.</summary>
+    private bool TryPlace(EntityId entity, in Transform2D place, out Pose at)
+    {
+        at = default;
+        if (!_transforms.TryResolve(entity, place, 1, out var placed)) return false;
+        at = Pose.Of(placed);
+        return at.IsFinite;
+    }
+
+    /// <summary>Where the moving bodies went, written back into their transforms and velocities, and what touched.</summary>
+    private void AfterStep()
+    {
+        foreach (var index in _moving)
+        {
+            ref var link = ref _bodies[index];
+            ref var body = ref Physics.Get(link.Body);
+            if (Unsafe.IsNullRef(ref body)) continue;
+            ref var place = ref _entities.Find<Transform2D>(link.Entity, _transformId);
+            if (Unsafe.IsNullRef(ref place)) continue;
+            var at = body.Transform.P;
+            if (!TryLocal(link.Entity, place, at, body.Angle, out var local)) continue;
+            place.X = local.X;
+            place.Y = local.Y;
+            place.Rotation = local.Rotation;
+            link.Transform = place;
+            link.Placed = link.Placed with { X = at.X, Y = at.Y, Rotation = body.Angle };
+            ref var written = ref _entities.Find<RigidBody2D>(link.Entity, _rigidId);
+            if (Unsafe.IsNullRef(ref written)) continue;
+            written.LinearVelocity = body.LinearVelocity;
+            written.AngularVelocity = body.AngularVelocity;
+            link.Rigid = written;
+        }
+        Hear();
+    }
+
+    /// <summary>A body's place in the world, in its entity's parent's space.</summary>
+    private bool TryLocal(EntityId entity, in Transform2D place, Vector2 at, float angle, out (float X, float Y, float Rotation) local)
+    {
+        local = (at.X, at.Y, angle);
+        var above = _tree.ParentOf(entity);
+        if (above.IsNone) return true;
+        ref var parentLocal = ref _entities.Find<Transform2D>(above, _transformId);
+        if (Unsafe.IsNullRef(ref parentLocal)) return _entities.IsAlive(above);
+        if (!_transforms.TryResolve(above, parentLocal, 1, out var parent)) return false;
+        var inside = parent.Unapply(at.X, at.Y);
+        local = (inside.X, inside.Y, place.InheritRotation ? angle - parent.Rotation : angle);
+        return true;
+    }
+
+    private void Hear()
+    {
+        _begunStep.Clear();
+        _endedStep.Clear();
+        Collect(Physics.BeginEvents, _begunStep);
+        Collect(Physics.EndEvents, _endedStep);
+        _begunFrame.AddRange(_begunStep);
+        _endedFrame.AddRange(_endedStep);
+        _departed.Clear();
+    }
+
+    private void Collect(ReadOnlySpan<ContactEvent> events, List<Contact2D> into)
+    {
+        foreach (ref readonly var happened in events)
+        {
+            var a = EntityOf(happened.ShapeA);
+            var b = EntityOf(happened.ShapeB);
+            if (!a.IsNone && !b.IsNone) into.Add(new Contact2D(a, b, happened.Sensor));
+        }
+    }
+
+    private void Reserve(int index)
+    {
+        if (index < _bodies.Length) return;
+        var room = Math.Max(index + 1, _bodies.Length * 2);
+        Array.Resize(ref _bodies, room);
+        Array.Resize(ref _shapes, room);
+        Array.Resize(ref _bodySeen, room);
+        Array.Resize(ref _shapeSeen, room);
+    }
+}

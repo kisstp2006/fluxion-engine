@@ -65,6 +65,8 @@ public abstract class GameState : IDisposable
         application.Input.Actions.Reset(InputActions);
         _world = CreateWorld();
         _world.AddSystem(new ProcessInputSystem(this));
+        _world.AddSystem(new FixedTimers());
+        _world.AddSystem(new FrameTimers());
         application.Plugins.AddSystemsTo(_world);
         OnActivated();
     }

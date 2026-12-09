@@ -9,6 +9,7 @@ public enum ConsoleLineKind : byte
     /// <summary>What was typed.</summary>
     Input,
     Output,
+    Warning,
     Error,
 }
 
@@ -73,6 +74,10 @@ public sealed class CommandConsole
 
     public void Print(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Output));
     public void PrintError(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Error));
+    public void PrintWarning(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Warning));
+
+    /// <summary>Whether a developer console shows it now: the errors in the window hide meanwhile.</summary>
+    public bool Shown { get; set; }
 
     /// <summary>Runs a line: each of its commands in turn. A command that throws says so and the rest still run. False
     /// when any of them failed.</summary>

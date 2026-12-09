@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The tool interface with no window: drawn over the frame on the CPU, its
-// windows opened, a command run from its console, and a frame with every
-// window shut taking no memory.
+// windows opened, a command run from its console, the developer console with
+// the log in it, and a frame with every window shut taking no memory.
 using Fluxion.Core.Application;
+using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Plugins.ImmediateUI;
 
 const int Width = 960;
@@ -30,7 +32,7 @@ try
     using var application = new GameApplication(options);
     var tools = application.Plugins.Service<ToolInterface>();
     application.SetState(new Empty());
-    Check(application.Graphics!.Layers.Count == 1, "the interface is a layer of the frame");
+    Check(application.Graphics!.Layers.Count == 2, "the interface and the engine's own errors are layers of the frame");
 
     // Code runs its first frames slower and lays things out once.
     for (var warm = 0; warm < 30; warm++) application.RunFrame();
@@ -40,8 +42,15 @@ try
     Check(closedBytes == 0, $"a frame with every tool window shut takes no memory, and this took {closedBytes} bytes");
 
     tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
-    ConsoleWindow.Run(application.Console, "test_said 7");
+    CommandWindow.Run(application.Console, "test_said 7");
     Check(said.Value == 7, "a command run from the console");
+
+    tools.ConsoleOpen = true;
+    Check(application.Console.Shown, "the developer console is open, and the errors on screen hide");
+    Log.Error("a test error");
+    Check(application.Console.Lines.Any(line => line is { Kind: ConsoleLineKind.Error, Text: "a test error" }), "the log is in the console's lines");
+    Check(application.Errors.MessageCount == 1, "the error is kept for the screen");
+    application.Errors.Clear();
     var drawn = false;
     tools.Draw += () => drawn = true;
     application.Run();

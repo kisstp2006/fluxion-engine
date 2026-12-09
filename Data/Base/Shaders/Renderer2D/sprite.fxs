@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Sprites, glyphs and tiles: a unit square drawn once for each instance, placed by its first corner and the ways to
+// the next two, tinted and showing a region of its texture.
+
+attribute vec2 CORNER : 0;
+attribute vec4 PLACE : 1;
+attribute vec4 SHAPE : 2;
+attribute vec4 TINT : 3;
+attribute vec4 REGION : 4;
+
+varying vec2 UV;
+varying vec4 COLOR;
+
+uniform Frame : 0 {
+    mat4 PROJECTION;
+    // One over the picture's width and height.
+    vec2 SCREEN_PIXEL_SIZE;
+    // Seconds since the game started.
+    float TIME;
+    float SCREEN_FLIP;
+}
+
+texture2d TEXTURE : 0;
+
+vertex {
+    // A triangle folds its last corner onto the third.
+    float fold = SHAPE.z * CORNER.x * CORNER.y;
+    vec2 corner = vec2(CORNER.x - CORNER.x * fold, CORNER.y + (1.0 - CORNER.y) * fold);
+    vec2 at = PLACE.xy + PLACE.zw * corner.x + SHAPE.xy * corner.y;
+    UV = mix(REGION.xy, REGION.zw, corner);
+    COLOR = TINT;
+    position = PROJECTION * vec4(at, 0.0, 1.0);
+}
+
+fragment {
+    target = sample(TEXTURE, UV) * COLOR;
+}

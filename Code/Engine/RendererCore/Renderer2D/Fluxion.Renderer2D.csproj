@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Renderer2D</RootNamespace>
+    <Description>The engine's 2D world: transforms that hang from each other and are drawn between fixed steps, sprites, cameras that fit a field to the window, text, sprite animations from grids of cells, tile maps, and the layer that draws them all on the GPU in one instanced draw for each texture.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-font/Code/RendererCore/Fonts/Managed/Fluxion.Font.csproj" />
+    <ProjectReference Include="../../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite.fxs" LogicalName="Fluxion.Renderer2D.sprite.fxs" />
+    <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite-multiply.fxs" LogicalName="Fluxion.Renderer2D.sprite-multiply.fxs" />
+  </ItemGroup>
+</Project>

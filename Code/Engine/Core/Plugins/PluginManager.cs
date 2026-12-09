@@ -123,6 +123,7 @@ public sealed class PluginManager : IDisposable
     {
         foreach (var plugin in _started)
             foreach (var system in plugin.Systems) world.AddSystem(system());
+        foreach (var service in _services) service.RunWorldMade(world);
     }
 
     /// <summary>Each plugin's services stopped and then the plugin, the other way round from how they started.</summary>

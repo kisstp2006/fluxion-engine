@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Configuration;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 using RhiBackend = Fluxion.Rhi.Backend;
@@ -38,6 +39,8 @@ public static class RenderOrder
     public const int Debug = 100;
     public const int Interface = 200;
     public const int Tools = 300;
+    /// <summary>The engine's own: the errors, over everything.</summary>
+    public const int Diagnostics = 400;
 }
 
 /// <summary>The GPU the game draws with, through the RHI: a window's surface, or a texture of its own when there is
@@ -46,6 +49,10 @@ public sealed class GraphicsDevice : IDisposable
 {
     /// <summary>The format every layer's pipelines draw in.</summary>
     public const Format ColorFormat = Format.Rgba8Unorm;
+
+    /// <summary>Whether a frame waits for the screen before it is shown: off draws as fast as the game can, and may
+    /// tear.</summary>
+    public static readonly BoolCVar VerticalSync = new("renderer.vsync", true, "Wait for the screen between frames.", CVarFlags.Save);
     private const int BytesPerPixel = 4;
 
     private readonly List<RenderLayer> _layers = [];
@@ -59,7 +66,16 @@ public sealed class GraphicsDevice : IDisposable
         Device = device;
         Width = Math.Max(width, 1);
         Height = Math.Max(height, 1);
+        _syncChanged = _ =>
+        {
+            if (!_surface.IsNone) Device.SetPresentMode(_surface, PresentModeNow);
+        };
+        VerticalSync.Changed += _syncChanged;
     }
+
+    private readonly Action<CVar> _syncChanged;
+
+    private static PresentMode PresentModeNow => VerticalSync.Value ? PresentMode.Enabled : PresentMode.Disabled;
 
     public Device Device { get; }
     public uint Width { get; private set; }
@@ -82,7 +98,7 @@ public sealed class GraphicsDevice : IDisposable
             if (capture) graphics.MakeOffscreen();
             else graphics._surface = device.CreateSurface(new SurfaceDesc
             {
-                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = PresentMode.Enabled,
+                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = PresentModeNow,
             });
         }
         catch
@@ -155,6 +171,14 @@ public sealed class GraphicsDevice : IDisposable
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
+    /// <summary>A frame of <paramref name="layer"/> alone on black: what the engine shows when the game's own layers
+    /// can no longer draw.</summary>
+    public void DrawOnly(RenderLayer layer)
+    {
+        layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, Color4.Black));
+        if (!_surface.IsNone) Device.Present(_surface);
+    }
+
     /// <summary>The last frame's pixels, RGBA, top row first; only while <see cref="Capturing"/>.</summary>
     public byte[] ReadPixels()
     {
@@ -200,6 +224,7 @@ public sealed class GraphicsDevice : IDisposable
 
     public void Dispose()
     {
+        VerticalSync.Changed -= _syncChanged;
         foreach (var layer in _layers.OfType<IDisposable>().ToList()) layer.Dispose();
         _layers.Clear();
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);

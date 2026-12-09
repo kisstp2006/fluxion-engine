@@ -2,6 +2,7 @@
 using Fluxion.Core.Application;
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.World;
 using Fluxion.Gui;
 
@@ -10,52 +11,25 @@ namespace Fluxion.Plugins.ImmediateUI;
 // The class of the interface's calls, which the Fluxion.Gui namespace would hide from here.
 using Gui = Fluxion.Gui.Gui;
 
-/// <summary>The console: what it printed, a line to type commands into with the earlier ones a key away and names
-/// completed, and every setting with its value to change.</summary>
-public sealed class ConsoleWindow : ToolWindow
+/// <summary>The console: what it and the log said, and a line to type commands into with the earlier ones a key away
+/// and names completed.</summary>
+public sealed class CommandWindow : ToolWindow
 {
     private static readonly Vector4 InputColor = new(0.55f, 0.8f, 1, 1);
+    private static readonly Vector4 WarningColor = new(1, 0.85f, 0.4f, 1);
     private static readonly Vector4 ErrorColor = new(1, 0.45f, 0.4f, 1);
-    private static readonly Vector4 ChangedColor = new(1, 0.85f, 0.4f, 1);
-    private readonly Dictionary<CVar, string> _edits = [];
-    private readonly Dictionary<CVar, string> _labels = [];
     private readonly List<string> _candidates = [];
     private string _line = "";
     private int _printed;
     private bool _focus = true;
 
     public override string Title => "Console";
+    protected internal override ConsoleSlot Slot => ConsoleSlot.Console;
     protected internal override Vector2 FirstSize => new(640, 360);
 
     protected internal override void DrawContents(GameApplication application)
     {
         var console = application.Console;
-        if (Gui.CollapsingHeader("Settings"))
-        {
-            if (Gui.BeginTable("settings", 3, GuiTableFlags.Borders | GuiTableFlags.RowBg | GuiTableFlags.Resizable))
-            {
-                Gui.TableSetupColumn("Name");
-                Gui.TableSetupColumn("Value");
-                Gui.TableSetupColumn("About");
-                Gui.TableHeadersRow();
-                foreach (var cvar in CVars.All)
-                {
-                    Gui.TableNextRow();
-                    Gui.TableNextColumn();
-                    if (cvar.IsDefault) Gui.TextUnformatted(cvar.Name);
-                    else Gui.TextColored(ChangedColor, cvar.Name);
-                    Gui.TableNextColumn();
-                    var text = _edits.TryGetValue(cvar, out var editing) ? editing : cvar.ValueText;
-                    if (!_labels.TryGetValue(cvar, out var label)) _labels[cvar] = label = "##" + cvar.Name;
-                    if (Gui.InputText(label, ref text)) _edits[cvar] = text;
-                    if (Gui.IsItemDeactivatedAfterEdit() && _edits.Remove(cvar, out var given) && !cvar.TrySetText(given, out var problem))
-                        console.PrintError($"{cvar.Name}: {problem}");
-                    Gui.TableNextColumn();
-                    Gui.TextUnformatted(cvar.Description);
-                }
-                Gui.EndTable();
-            }
-        }
         var lineHeight = Gui.GetFrameHeightWithSpacing();
         if (Gui.BeginChild("lines", new Vector2(0, -lineHeight), border: true))
         {
@@ -63,6 +37,7 @@ public sealed class ConsoleWindow : ToolWindow
             {
                 if (line.Kind == ConsoleLineKind.Input) Gui.TextColored(InputColor, line.Text);
                 else if (line.Kind == ConsoleLineKind.Error) Gui.TextColored(ErrorColor, line.Text);
+                else if (line.Kind == ConsoleLineKind.Warning) Gui.TextColored(WarningColor, line.Text);
                 else Gui.TextUnformatted(line.Text);
             }
             // Kept at the bottom while new lines come.
@@ -104,6 +79,7 @@ public sealed class MetricsWindow : ToolWindow
     private long _allocatedBefore;
 
     public override string Title => "Metrics";
+    protected internal override ConsoleSlot Slot => ConsoleSlot.Stats;
     protected internal override Vector2 FirstPlace => new(20, 400);
     protected internal override Vector2 FirstSize => new(420, 300);
 
@@ -177,5 +153,123 @@ public sealed class ProfileWindow : ToolWindow
             }
         }
         Gui.EndTable();
+    }
+}
+
+/// <summary>Every setting: its name, highlighted when not as made, its value to change, and what it is for.</summary>
+public sealed class SettingsWindow : ToolWindow
+{
+    private static readonly Vector4 ChangedColor = new(1, 0.85f, 0.4f, 1);
+    private readonly Dictionary<CVar, string> _edits = [];
+    private readonly Dictionary<CVar, string> _labels = [];
+    private string _filter = "";
+
+    public override string Title => "Settings";
+    protected internal override ConsoleSlot Slot => ConsoleSlot.Settings;
+
+    protected internal override void DrawContents(GameApplication application)
+    {
+        var console = application.Console;
+        Gui.InputTextWithHint("##filter", "filter", ref _filter);
+        if (Gui.BeginTable("settings", 3, GuiTableFlags.Borders | GuiTableFlags.RowBg | GuiTableFlags.Resizable))
+        {
+            Gui.TableSetupColumn("Name");
+            Gui.TableSetupColumn("Value");
+            Gui.TableSetupColumn("About");
+            Gui.TableHeadersRow();
+            foreach (var cvar in CVars.All)
+            {
+                if (_filter.Length > 0 && !cvar.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)) continue;
+                Gui.TableNextRow();
+                Gui.TableNextColumn();
+                if (cvar.IsDefault) Gui.TextUnformatted(cvar.Name);
+                else Gui.TextColored(ChangedColor, cvar.Name);
+                Gui.TableNextColumn();
+                var text = _edits.TryGetValue(cvar, out var editing) ? editing : cvar.ValueText;
+                if (!_labels.TryGetValue(cvar, out var label)) _labels[cvar] = label = "##" + cvar.Name;
+                if (Gui.InputText(label, ref text)) _edits[cvar] = text;
+                if (Gui.IsItemDeactivatedAfterEdit() && _edits.Remove(cvar, out var given) && !cvar.TrySetText(given, out var problem))
+                    console.PrintError($"{cvar.Name}: {problem}");
+                Gui.TableNextColumn();
+                Gui.TextUnformatted(cvar.Description);
+            }
+            Gui.EndTable();
+        }
+    }
+}
+
+/// <summary>The log: what the engine and the game said, coloured by how much it matters, the less important left
+/// out by a choice of level and the rest by a filter.</summary>
+public sealed class LogWindow : ToolWindow
+{
+    private const int Kept = 2000;
+    private static readonly string[] Levels = ["Errors", "Serious warnings", "Warnings", "Successes", "Info", "Dev", "Debug"];
+    private static readonly Vector4[] Colors =
+    [
+        new(1, 0.45f, 0.4f, 1), new(1, 0.5f, 0.85f, 1), new(1, 0.85f, 0.4f, 1), new(0.45f, 0.9f, 0.45f, 1),
+        new(1, 1, 1, 1), new(0.75f, 0.75f, 0.75f, 1), new(0.55f, 0.55f, 0.55f, 1),
+    ];
+
+    private readonly Recorder _recorder = new();
+    private int _level = (int)LogLevel.Dev;
+    private string _filter = "";
+    private int _shown;
+
+    public LogWindow() => Log.AddWriter(_recorder);
+
+    public override string Title => "Log";
+    protected internal override ConsoleSlot Slot => ConsoleSlot.Log;
+
+    /// <summary>Stops recording: the log no longer writes here.</summary>
+    public void Detach() => Log.RemoveWriter(_recorder);
+
+    public void Clear() => _recorder.Clear();
+
+    protected internal override void DrawContents(GameApplication application)
+    {
+        Gui.SetNextItemWidth(160);
+        Gui.Combo("##level", ref _level, Levels);
+        Gui.SameLine();
+        if (Gui.Button("Clear")) _recorder.Clear();
+        Gui.SameLine();
+        Gui.InputTextWithHint("##filter", "filter", ref _filter);
+        if (Gui.BeginChild("entries", new Vector2(0, 0), border: true))
+        {
+            var count = 0;
+            lock (_recorder.Gate)
+            {
+                foreach (var entry in _recorder.Entries)
+                {
+                    count++;
+                    if ((int)entry.Level > _level || _filter.Length > 0 && !entry.Text.Contains(_filter, StringComparison.OrdinalIgnoreCase)) continue;
+                    Gui.TextColored(Colors[(int)entry.Level], entry.Text);
+                }
+            }
+            if (_shown != count && Gui.GetScrollY() >= Gui.GetScrollMaxY() - Gui.GetFrameHeightWithSpacing()) Gui.SetScrollHereY(1);
+            _shown = count;
+        }
+        Gui.EndChild();
+    }
+
+    private sealed class Recorder : LogWriter
+    {
+        private const int Indent = 2;
+        public readonly Lock Gate = new();
+        public readonly Queue<LogEntry> Entries = new();
+
+        public override void Write(in LogEntry entry)
+        {
+            var text = entry.Depth == 0 ? entry.Text : new string(' ', entry.Depth * Indent) + entry.Text;
+            lock (Gate)
+            {
+                Entries.Enqueue(entry with { Text = text });
+                if (Entries.Count > Kept) Entries.Dequeue();
+            }
+        }
+
+        public void Clear()
+        {
+            lock (Gate) Entries.Clear();
+        }
     }
 }

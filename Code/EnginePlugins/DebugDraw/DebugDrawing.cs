@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.World;
+using Fluxion.DebugDraw;
+
+namespace Fluxion.Plugins.DebugDraw;
+
+/// <summary>The engine's own drawings of what it holds: each off until a game, or a tool's View menu, turns it on.</summary>
+public struct DebugViews
+{
+    /// <summary>Every collider's shape, in its body's colour: green static, blue kinematic, orange moving, grey
+    /// asleep, cyan a sensor.</summary>
+    public bool Colliders;
+    /// <summary>Each moving body's centre of mass, with an arrow as long as a tenth of a second of its travel.</summary>
+    public bool Bodies;
+    /// <summary>Each transform's axes, x red and y green, and a line to what it hangs from.</summary>
+    public bool Transforms;
+    /// <summary>Each visible sprite's outline.</summary>
+    public bool Sprites;
+    /// <summary>What the camera shows, and the area a camera fits.</summary>
+    public bool Cameras;
+    /// <summary>The frame's rate and length and what is in the world, in pixels at the top left.</summary>
+    public bool Stats;
+
+    public readonly bool Any => Colliders || Bodies || Transforms || Sprites || Cameras || Stats;
+}
+
+/// <summary>Writes a part of the stats view's second line: what a plugin counts.</summary>
+public delegate void StatsWriter(ref TextBuilder line);
+
+/// <summary>A world's debug drawing: pens for the world and the screen that keep a shape for the frame, or for as
+/// many seconds as their style says; a pen for the fixed systems, whose shapes last until the next step; text in the
+/// screen's corners; and messages that stay for a while. Drawn over the world, in the order drawn, when
+/// <see cref="Visible"/>.</summary>
+public sealed class DebugDrawing : WorldModule
+{
+    /// <summary>The most messages shown at once: a new one past that pushes out the oldest.</summary>
+    public const int MostMessages = 16;
+    private const int MessageGroup = 1000;
+
+    private struct Message
+    {
+        public char[] Text;
+        public int Length;
+        public float Left;
+        public Color Color;
+    }
+
+    private readonly Message[] _messages = new Message[MostMessages];
+    private int _messageCount;
+    private DebugViews _views;
+
+    /// <summary>What the frame drew; aged at the start of each frame.</summary>
+    public Canvas Frame { get; } = new();
+    /// <summary>What the fixed steps drew; aged at the start of each step, so a shape stays between steps.</summary>
+    public Canvas Steps { get; } = new();
+    /// <summary>Lines of text for the screen's corners, forgotten once drawn.</summary>
+    public Overlay Overlay { get; } = new();
+
+    /// <summary>Draws in the world, for this frame: through the world's camera.</summary>
+    public Pen World2D => Frame.Pen();
+    /// <summary>Draws in screen pixels from the top left, for this frame.</summary>
+    public Pen Screen => Frame.Pen().Screen();
+    /// <summary>Draws in the world from a fixed system: until the next fixed step.</summary>
+    public Pen Step => Steps.Pen();
+
+    /// <summary>Whether anything is drawn: off hides it all, and keeps drawing cheap.</summary>
+    public bool Visible { get; set; } = true;
+
+    /// <summary>Which of the engine's views are on.</summary>
+    public ref DebugViews Views => ref _views;
+
+    /// <summary>What the stats view's second line says after the entity count.</summary>
+    public List<StatsWriter> StatsWriters { get; } = [];
+
+    protected override void Initialize() { }
+
+    /// <summary>Writes <paramref name="text"/> on the screen at <paramref name="at"/> pixels from the top left,
+    /// <paramref name="scale"/> times the font's size, for this frame.</summary>
+    public void Text(Vector2 at, ReadOnlySpan<char> text, Color color, float scale = 1) =>
+        Screen.With(textScale: scale).Text2D(at, text, color);
+
+    /// <summary>Writes formatted text on the screen for this frame: <c>debug.Print(new(12, 12), Color.White, $"{fps} fps")</c>.</summary>
+    public void Print(Vector2 at, Color color, ref TextBuilder text) => Screen.Text2D(at, text.Text, color);
+
+    /// <summary>Writes a line in a corner of the screen for this frame, stacked with the others there.</summary>
+    public void Corner(ScreenCorner corner, ReadOnlySpan<char> text, Color color, int group = 0) => Overlay.Write(corner, group, text, color);
+
+    /// <summary>Shows <paramref name="text"/> under the other messages at the top left for
+    /// <paramref name="seconds"/>, then lets it go.</summary>
+    public void Show(ReadOnlySpan<char> text, float seconds = 3, Color? color = null)
+    {
+        if (_messageCount == MostMessages)
+        {
+            // The oldest goes; its text is kept for the newest to write over.
+            var oldest = _messages[0];
+            Array.Copy(_messages, 1, _messages, 0, MostMessages - 1);
+            _messages[MostMessages - 1] = oldest;
+            _messageCount--;
+        }
+        ref var message = ref _messages[_messageCount++];
+        if (message.Text is null || message.Text.Length < text.Length) message.Text = new char[Math.Max(text.Length, TextBuilder.Capacity)];
+        text.CopyTo(message.Text);
+        message.Length = text.Length;
+        message.Left = seconds;
+        message.Color = color ?? Color.White;
+    }
+
+    /// <summary>Shows formatted text for a while: <c>debug.Show($"saved {count} files")</c>.</summary>
+    public void Show(ref TextBuilder text, float seconds = 3, Color? color = null) => Show(text.Text, seconds, color);
+
+    /// <summary>Ages the frame's shapes and messages by <paramref name="seconds"/>: what had none left is gone.</summary>
+    internal void BeginFrame(float seconds)
+    {
+        // Text written for a frame that was not drawn - no GPU, a hidden window - is let go of with it.
+        if (!Overlay.IsEmpty) Overlay.Draw(Screen, 1, 1);
+        Frame.Advance(seconds);
+        var kept = 0;
+        for (var at = 0; at < _messageCount; at++)
+        {
+            var message = _messages[at];
+            message.Left -= seconds;
+            if (message.Left <= 0) continue;
+            // Moved down over what went, the gone one's text kept for the next message.
+            (_messages[at], _messages[kept]) = (_messages[kept], message);
+            kept++;
+        }
+        _messageCount = kept;
+    }
+
+    internal void BeginStep(float seconds) => Steps.Advance(seconds);
+
+    /// <summary>The messages and the corners' text into the frame, for a screen <paramref name="width"/> by
+    /// <paramref name="height"/>.</summary>
+    internal void Settle(float width, float height)
+    {
+        for (var at = 0; at < _messageCount; at++)
+        {
+            ref readonly var message = ref _messages[at];
+            Overlay.Write(ScreenCorner.TopLeft, MessageGroup, message.Text.AsSpan(0, message.Length), message.Color);
+        }
+        if (!Overlay.IsEmpty) Overlay.Draw(Screen, width, height);
+    }
+}
