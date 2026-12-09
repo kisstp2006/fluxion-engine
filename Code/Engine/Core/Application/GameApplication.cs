@@ -29,6 +29,56 @@ public sealed class GameApplicationOptions
     public string? UserRoot { get; set; }
     /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
     public string? ProgramRoot { get; set; }
+    /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
+    public int? FrameLimit { get; set; }
+
+    /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
+    /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--project FOLDER</c> and
+    /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are. Anything else is the game's own.</summary>
+    public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
+    {
+        var options = defaults ?? new GameApplicationOptions();
+        for (var at = 0; at < arguments.Length; at++)
+        {
+            var next = at + 1 < arguments.Length ? arguments[at + 1] : null;
+            switch (arguments[at])
+            {
+                case "--headless":
+                    options.Backend = Backend.None;
+                    break;
+                case "--frames" when int.TryParse(next, out var frames) && frames >= 0:
+                    options.FrameLimit = frames;
+                    at++;
+                    break;
+                case "--project" when next is not null:
+                    options.ProjectRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--user" when next is not null:
+                    options.UserRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+            }
+        }
+        return options;
+    }
+
+    /// <summary>Where the project is when no option says: the working folder when it holds the project file, else the
+    /// folder a build of the game wrote into it (<c>FluxionProjectRoot</c>), else the program's own folder when it holds
+    /// one, as an exported game's does, else the working folder.</summary>
+    internal static string FindProjectRoot()
+    {
+        var working = Environment.CurrentDirectory;
+        if (File.Exists(Path.Combine(working, ProjectFile.FileName))) return working;
+        foreach (var metadata in System.Reflection.Assembly.GetEntryAssembly()?.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false) ?? [])
+            if (metadata is System.Reflection.AssemblyMetadataAttribute { Key: ProjectRootKey, Value: { Length: > 0 } built }
+                && File.Exists(Path.Combine(built, ProjectFile.FileName)))
+                return Path.GetFullPath(built);
+        return File.Exists(Path.Combine(AppContext.BaseDirectory, ProjectFile.FileName)) ? AppContext.BaseDirectory : working;
+    }
+
+    /// <summary>The key a game's build writes its project's folder under, as assembly metadata.</summary>
+    public const string ProjectRootKey = "FluxionProjectRoot";
 }
 
 /// <summary>A game in a window: the platform and its window, the input fed from its events, and the
@@ -43,14 +93,19 @@ public class GameApplication : IDisposable
         options ??= new GameApplicationOptions();
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
-        Files = new GameFiles(options.ProjectRoot ?? Environment.CurrentDirectory,
+        _frameLimit = options.FrameLimit;
+        Files = new GameFiles(options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot(),
             options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
         Resources = new ResourceManager(Files);
         try
         {
             SettingsProblems = CVars.LoadFrom(Files);
             _settingsAsLoaded = CVars.Save();
-            using (var project = ProjectFile.Read(Files)) Plugins.Start(project, this, EngineVersion);
+            using (var project = ProjectFile.Read(Files))
+            {
+                MainScene = project.MainScene;
+                Plugins.Start(project, this, EngineVersion);
+            }
             Context = Context.Create(options.Backend);
         }
         catch
@@ -122,8 +177,13 @@ public class GameApplication : IDisposable
 
     public void Run()
     {
-        while (RunFrame()) { }
+        for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
     }
+
+    private readonly int? _frameLimit;
+
+    /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
+    public string? MainScene { get; private set; }
 
     /// <summary>One frame: the window's events into the input, then the state's world. False once the application
     /// should end.</summary>
