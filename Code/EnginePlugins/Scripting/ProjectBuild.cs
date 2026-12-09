@@ -5,20 +5,33 @@ using Fluxion.Scripting;
 
 namespace Fluxion.Plugins.Scripting;
 
-/// <summary>What building a C# project gave: its assembly and symbols, or what was wrong, with file, line and
-/// column.</summary>
+/// <summary>What building a C# project gave: its assembly and symbols, written by MSBuild or compiled in memory, or
+/// what was wrong, with file, line and column.</summary>
 public sealed class ProjectBuildResult(string project, string? assemblyPath, IReadOnlyList<Diagnostic> diagnostics)
 {
+    /// <summary>Code compiled in memory, as <see cref="ProjectCompiler"/> gives it.</summary>
+    public ProjectBuildResult(string project, IReadOnlyList<Diagnostic> diagnostics, byte[] image, byte[] symbols)
+        : this(project, null, diagnostics)
+    {
+        Image = image;
+        Symbols = symbols;
+    }
+
     /// <summary>The project file built.</summary>
     public string Project { get; } = project;
 
-    /// <summary>Where the build wrote the project's assembly; null when it failed.</summary>
+    /// <summary>Where the build wrote the project's assembly; null when it failed or compiled in memory.</summary>
     public string? AssemblyPath { get; } = assemblyPath;
+
+    /// <summary>The assembly compiled in memory, and its portable symbols; null for one MSBuild wrote.</summary>
+    public byte[]? Image { get; }
+
+    public byte[]? Symbols { get; }
 
     /// <summary>Every error and warning, as MSBuild said them.</summary>
     public IReadOnlyList<Diagnostic> Diagnostics { get; } = diagnostics;
 
-    public bool Succeeded => AssemblyPath is not null;
+    public bool Succeeded => AssemblyPath is not null || Image is not null;
 }
 
 /// <summary>Builds a C# project with MSBuild, through <c>dotnet build</c>, and reads what it says: the errors and

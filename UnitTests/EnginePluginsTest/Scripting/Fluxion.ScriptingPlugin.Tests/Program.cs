@@ -40,6 +40,7 @@ void Check(bool condition, string what)
 
 if (args is ["bench"])
 {
+    SaveBench();
     GraphBench();
     ReloadBench();
     ApiBench();
@@ -52,6 +53,7 @@ ApiDescribed();
 ApiCalled();
 GameApiReloads();
 GraphsRun();
+GraphFilesReload();
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
 
@@ -331,6 +333,46 @@ unsafe void GraphsRun()
     Check(script.Instance is null && !script.IsAttached, "taken off, its instance goes");
 }
 
+// The time from a saved change to the newer code loaded, in a development run of a new game: compiled in the process,
+// and built by MSBuild as a file added or taken away is.
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The bench runs on the JIT.")]
+void SaveBench()
+{
+    const int Saves = 5;
+    var engine = AppContext.BaseDirectory;
+    while (!File.Exists(Path.Combine(engine, "Fluxion.props"))) engine = Path.GetDirectoryName(engine.TrimEnd(Path.DirectorySeparatorChar))!;
+    var folder = Path.Combine(Path.GetTempPath(), "fluxion-save-bench");
+    if (!File.Exists(Path.Combine(folder, Fluxion.Core.Project.ProjectFile.FileName))) Fluxion.Core.Project.ProjectTemplate.Create(folder, "Meadow", engine);
+    using var run = DevelopmentRun.Start(folder);
+    Check(run.Loaded, "a new game builds and loads in a development run");
+    run.PrepareCompilers();
+    var state = Path.Combine(folder, "Game", "MainState.cs");
+    var original = File.ReadAllText(state);
+    double Save(int number, WatcherChangeTypes change)
+    {
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
+        File.WriteAllText(state, original + $"public static class SaveMark {{ public const int Number = {number}; }}" + "\n");
+        run.FileChanged(state, change);
+        run.BuildPending();
+        run.LoadBuilt();
+        var took = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        Check(run.Game?.GetType("Meadow.SaveMark")?.GetField("Number")?.GetRawConstantValue() is int loaded && loaded == number,
+              $"save {number} runs the newer code");
+        return took;
+    }
+    try
+    {
+        var compiled = Enumerable.Range(1, Saves).Select(number => Save(number, WatcherChangeTypes.Changed)).Order().ToArray();
+        var built = Save(Saves + 1, WatcherChangeTypes.Created);
+        Console.WriteLine($"a saved change loaded, compiled in the process: {compiled[0],6:F0} ms best, {compiled[Saves / 2],6:F0} ms median");
+        Console.WriteLine($"a saved change loaded, built by MSBuild:        {built,6:F0} ms");
+    }
+    finally
+    {
+        File.WriteAllText(state, original);
+    }
+}
+
 // What tools/Bench measures of a script's update, a field of its own moved each frame, done by a graph.
 unsafe void GraphBench()
 {
@@ -362,6 +404,35 @@ unsafe void GraphBench()
         for (var index = 1; index < Count; index++) world.Spawn().AddGraph(mover);
         var frame = Best(world);
         Console.WriteLine($"a graph's update, of {Count}:             {(frame - empty) / Count,8:F2} ns  ({*(float*)last.Instance!.Variable("x")!.Value.Address:F1} s)");
+    }
+}
+
+// A graph given by its asset, its file saved again: what a development run reloads between two frames.
+unsafe void GraphFilesReload()
+{
+    var folder = Path.Combine(Path.GetTempPath(), $"fluxion-graph-files-{Environment.ProcessId}");
+    Directory.CreateDirectory(folder);
+    try
+    {
+        var file = Path.Combine(folder, "door.fxgraph");
+        File.WriteAllText(file, GraphGame.Blinker(1));
+        var files = new Fluxion.Core.Files.GameFiles(folder, Path.Combine(folder, "user"));
+        using var scripting = new ScriptingHost();
+        using var world = new GameWorld(new FrameTime(FrameSeconds));
+        scripting.Graphs.Attach(files);
+        scripting.Graphs.Attach(world);
+        var door = world.Spawn(new Timer()).AddGraph(scripting.Graphs.Load(files.Assets.EnsureId("res://door.fxgraph")));
+        world.Step();
+        var ticks = *(int*)door.Instance!.Variable("ticks")!.Value.Address;
+        File.WriteAllText(file, GraphGame.Blinker(2));
+        Check(scripting.Graphs.ReloadFile(file) && !scripting.Graphs.ReloadFile(Path.Combine(folder, "other.fxgraph")),
+              "a graph's saved file reloads it, and a file of no graph's reloads nothing");
+        world.Step();
+        Check(*(int*)door.Instance!.Variable("ticks")!.Value.Address == ticks + 2, "and its newer code runs from the next frame");
+    }
+    finally
+    {
+        Directory.Delete(folder, recursive: true);
     }
 }
 
