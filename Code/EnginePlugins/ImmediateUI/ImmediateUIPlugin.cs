@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Plugins;
+using Fluxion.Core.Project;
+using Fluxion.Platform;
+
+namespace Fluxion.Plugins.ImmediateUI;
+
+/// <summary>The engine's tool interface: Fluxion GUI drawn over the game, with a console, the frame's numbers and each
+/// system's time, each opened by a key, and the game's own windows through <see cref="ToolInterface.Draw"/>. Turned on
+/// by <c>"ImmediateUI"</c> in <c>plugins.enabled</c>.</summary>
+[Plugin("Immediate UI", Version = "1.0.0", MinimumEngine = "0.5",
+        Description = "Tool windows over the game: the console of commands and settings, metrics and the systems' profile.")]
+public sealed class ImmediateUIPlugin : GamePlugin;
+
+/// <summary>The keys that open the tool windows, and how large the interface is drawn.</summary>
+[ProjectSettings("immediate_ui", Label = "Immediate UI")]
+public sealed class ImmediateUISettings
+{
+    public Key ConsoleKey = Key.F1;
+    public Key MetricsKey = Key.F2;
+    public Key ProfileKey = Key.F3;
+    /// <summary>How large the interface's text and widgets are, 1 for as designed.</summary>
+    public float Scale = 1;
+}
