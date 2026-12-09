@@ -5,7 +5,7 @@ namespace Fluxion.Core.Assets;
 
 /// <summary>Where each asset of the project is, by its <see cref="AssetId"/>, learnt from the <c>.uid</c> files under
 /// the project's root. Hidden folders and what a build makes (<c>bin</c>, <c>obj</c>) are passed over. The project is
-/// gone through the first time an id or a path is not known, and again after <see cref="Rescan"/>.
+/// gone through the first time an id or a path is not known, and again after <see cref="Rescan"/>. Any thread may ask.
 /// <code>
 /// var path = assets.PathOf(GameAssets.Art.Hero);             // res://art/hero.png
 /// var relative = assets.RelativePathOf(GameAssets.Art.Hero); // art/hero.png
@@ -20,6 +20,7 @@ public sealed class AssetDatabase
 
     private readonly Dictionary<AssetId, string> _pathById = [];
     private readonly Dictionary<string, AssetId> _idByPath = new(StringComparer.Ordinal);
+    private readonly Lock _guard = new();
     private bool _scanned;
 
     public AssetDatabase(string projectRoot) => ProjectRoot = Path.GetFullPath(projectRoot);
@@ -31,8 +32,11 @@ public sealed class AssetDatabase
     {
         get
         {
-            ScanOnce();
-            return _pathById.Count;
+            lock (_guard)
+            {
+                if (!_scanned) ScanAll();
+                return _pathById.Count;
+            }
         }
     }
 
@@ -40,15 +44,15 @@ public sealed class AssetDatabase
     /// engine.</summary>
     public void Rescan()
     {
+        lock (_guard) ScanAll();
+    }
+
+    private void ScanAll()
+    {
         _pathById.Clear();
         _idByPath.Clear();
         _scanned = true;
         Scan(ProjectRoot);
-    }
-
-    private void ScanOnce()
-    {
-        if (!_scanned) Rescan();
     }
 
     private void Scan(string folder)
@@ -80,10 +84,13 @@ public sealed class AssetDatabase
     /// <summary>The asset's path from the project's root, <c>art/hero.png</c>; null for an id no file has.</summary>
     public string? RelativePathOf(AssetId id)
     {
-        if (_pathById.TryGetValue(id, out var relative)) return relative;
-        if (_scanned) return null;
-        Rescan();
-        return _pathById.GetValueOrDefault(id);
+        lock (_guard)
+        {
+            if (_pathById.TryGetValue(id, out var relative)) return relative;
+            if (_scanned) return null;
+            ScanAll();
+            return _pathById.GetValueOrDefault(id);
+        }
     }
 
     /// <summary><c>res://</c> and the asset's path from the root.</summary>
@@ -106,10 +113,13 @@ public sealed class AssetDatabase
     public bool TryFindId(string path, out AssetId id)
     {
         var relative = WithoutScheme(path);
-        if (_idByPath.TryGetValue(relative, out id)) return true;
-        if (_scanned) return false;
-        Rescan();
-        return _idByPath.TryGetValue(relative, out id);
+        lock (_guard)
+        {
+            if (_idByPath.TryGetValue(relative, out id)) return true;
+            if (_scanned) return false;
+            ScanAll();
+            return _idByPath.TryGetValue(relative, out id);
+        }
     }
 
     /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none: an author's
@@ -123,7 +133,7 @@ public sealed class AssetDatabase
         var id = new AssetId(Uuid.Random());
         // One line, as the Zig engine writes it.
         File.WriteAllText(file + UidExtension, id + "\n");
-        Remember(id, relative);
+        lock (_guard) Remember(id, relative);
         return id;
     }
 }

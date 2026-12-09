@@ -365,6 +365,8 @@ internal static partial class Program
         AssetIds();
         GeneratedAssets();
         PlayerSettingsFile();
+        ResourcesLoaded();
+        ResourcesInTheBackground();
         Console.WriteLine($"Fluxion.Core: {_checks} checks passed");
         return 0;
     }

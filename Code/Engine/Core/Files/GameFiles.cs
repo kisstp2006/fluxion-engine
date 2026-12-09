@@ -13,7 +13,8 @@ namespace Fluxion.Core.Files;
 /// <item><c>uid://</c>, an asset by its id, wherever its file is now.</item>
 /// </list>
 /// Any other path is the system's own. Which source answers a name is the mount table's business, so a shipped game,
-/// a patched one and one being worked on read with the same calls.
+/// a patched one and one being worked on read with the same calls. Any thread may call it: the mount table is used by
+/// one at a time.
 /// <code>
 /// var text = files.ReadText("res://dialogue/intro.txt");
 /// files.WriteText("user://saves/one.json", save);
@@ -30,6 +31,8 @@ public sealed class GameFiles : IDisposable
     private const string ProgramMount = "program";
 
     private readonly VirtualFileSystem _files = new();
+    /// <summary>The mount table is used from one thread at a time; loading threads read through it too.</summary>
+    private readonly Lock _guard = new();
     private bool _userMounted;
 
     /// <summary>The project at <paramref name="projectRoot"/>, the player's files under <paramref name="userRoot"/>,
@@ -107,9 +110,12 @@ public sealed class GameFiles : IDisposable
     /// in it, as a pack has no empty folders.</summary>
     public bool Exists(string path)
     {
-        var inside = Inside(path, writing: false, out var system);
-        if (system) return File.Exists(path) || Directory.Exists(path);
-        return inside is not null && (_files.Exists(inside) || _files.List(inside + "/*").Length > 0);
+        lock (_guard)
+        {
+            var inside = Inside(path, writing: false, out var system);
+            if (system) return File.Exists(path) || Directory.Exists(path);
+            return inside is not null && (_files.Exists(inside) || _files.List(inside + "/*").Length > 0);
+        }
     }
 
     /// <summary>The whole file; <see cref="FileNotFoundException"/> when there is none.</summary>
@@ -122,23 +128,26 @@ public sealed class GameFiles : IDisposable
     /// <summary>The whole file; false when there is none.</summary>
     public bool TryReadBytes(string path, out byte[] bytes)
     {
-        var inside = Inside(path, writing: false, out var system);
-        if (system)
+        string? inside;
+        bool system;
+        lock (_guard)
         {
-            var found = File.Exists(path);
-            bytes = found ? File.ReadAllBytes(path) : [];
-            return found;
+            inside = Inside(path, writing: false, out system);
+            if (!system)
+                try
+                {
+                    bytes = inside is not null ? _files.Read(inside) : [];
+                    return inside is not null;
+                }
+                catch (VfsException missing) when (missing.Status == VfsStatus.NotFound)
+                {
+                    bytes = [];
+                    return false;
+                }
         }
-        try
-        {
-            bytes = inside is not null ? _files.Read(inside) : [];
-            return inside is not null;
-        }
-        catch (VfsException missing) when (missing.Status == VfsStatus.NotFound)
-        {
-            bytes = [];
-            return false;
-        }
+        var found = File.Exists(path);
+        bytes = found ? File.ReadAllBytes(path) : [];
+        return found;
     }
 
     public string ReadText(string path) => Encoding.UTF8.GetString(ReadBytes(path));
@@ -154,19 +163,25 @@ public sealed class GameFiles : IDisposable
     /// own paths take it.</summary>
     public void WriteBytes(string path, ReadOnlySpan<byte> bytes)
     {
-        var inside = Inside(path, writing: true, out var system);
-        if (system)
+        lock (_guard)
         {
-            if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
-            using var file = File.Create(path);
-            file.Write(bytes);
-            return;
+            var inside = Inside(path, writing: true, out var system);
+            if (!system)
+            {
+                if (inside is null) throw new FileNotFoundException($"{path} names no asset to write to", path);
+                _files.Write(inside, bytes);
+                return;
+            }
         }
-        if (inside is null) throw new FileNotFoundException($"{path} names no asset to write to", path);
-        _files.Write(inside, bytes);
+        if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
+        using var file = File.Create(path);
+        file.Write(bytes);
     }
 
     public void WriteText(string path, string text) => WriteBytes(path, Encoding.UTF8.GetBytes(text));
 
-    public void Dispose() => _files.Dispose();
+    public void Dispose()
+    {
+        lock (_guard) _files.Dispose();
+    }
 }

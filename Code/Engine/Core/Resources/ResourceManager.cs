@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Files;
+
+namespace Fluxion.Core.Resources;
+
+/// <summary>Every loaded resource, by type, each kept once however many ask for it, and handed out as a
+/// <see cref="Handle{T}"/>. <see cref="Load{T}(AssetId)"/> reads and makes it at once, for a loading screen;
+/// <see cref="LoadAsync{T}(AssetId)"/> decodes it on a loading thread while the game goes on, and
+/// <see cref="Update"/>, each frame, makes what was decoded within <see cref="FinishBudget"/>.
+/// <code>
+/// var level = resources.LoadAsync&lt;TextResource&gt;(GameAssets.Levels.Two);
+/// // each frame:
+/// bar.Value = resources.Loading.Progress;
+/// if (resources.TryGet(level, out var text)) …
+/// </code>
+/// A resource is let go when the last who loaded it calls <see cref="Release{T}"/>; its handles then find nothing.
+/// Only the game's thread calls it.</summary>
+public sealed class ResourceManager : IDisposable
+{
+    private const double DefaultBudgetMilliseconds = 2;
+    private const int InitialSlots = 16;
+    private static int _nextStoreSlot;
+
+    /// <summary>A resource type's place in every manager's stores, the same in all of them: finding its store is an
+    /// array read, not a lookup by type.</summary>
+    private static class StoreSlot<T> where T : class
+    {
+        internal static readonly int Value = Interlocked.Increment(ref _nextStoreSlot) - 1;
+    }
+
+    private readonly GameFiles _files;
+    private Store?[] _stores = [];
+    /// <summary>Decoded on loading threads, waiting for the game's thread to make them.</summary>
+    private readonly ConcurrentQueue<Decoding> _decoded = new();
+    private int _pending;
+    private int _done;
+    private int _failed;
+    private bool _disposed;
+
+    /// <summary>Reads through <paramref name="files"/>; text and bytes have their loaders already.</summary>
+    public ResourceManager(GameFiles files)
+    {
+        _files = files;
+        AddLoader(new TextLoader());
+        AddLoader(new BytesLoader());
+    }
+
+    /// <summary>How long <see cref="Update"/> may make decoded resources in a frame; one is always made.</summary>
+    public TimeSpan FinishBudget { get; set; } = TimeSpan.FromMilliseconds(DefaultBudgetMilliseconds);
+
+    /// <summary>The background loads since the last time none were left.</summary>
+    public LoadingReport Loading => new(_pending, _done, _failed);
+
+    /// <summary>Makes <typeparamref name="T"/> loadable, or changes what loads it.</summary>
+    public void AddLoader<T>(ResourceLoader<T> loader) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        var slot = StoreSlot<T>.Value;
+        if (slot >= _stores.Length) Array.Resize(ref _stores, slot + 1);
+        if (_stores[slot] is Store<T> store) store.Loader = loader;
+        else _stores[slot] = new Store<T>(loader);
+    }
+
+    private Store<T> StoreOf<T>() where T : class =>
+        StoreOrNull<T>() ?? throw new InvalidOperationException($"nothing loads a {typeof(T).Name}: give the resources a loader for it first");
+
+    /// <summary>A slot only ever holds its own type's store.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Store<T>? StoreOrNull<T>() where T : class
+    {
+        var stores = _stores;
+        var slot = StoreSlot<T>.Value;
+        return (uint)slot < (uint)stores.Length ? Unsafe.As<Store<T>>(stores[slot]) : null;
+    }
+
+    /// <summary>The name a resource is kept by: an asset's <c>res://</c> path however it was asked for, a scheme's
+    /// path as it is, and the system's full path.</summary>
+    private string KeyOf(string path)
+    {
+        if (path.StartsWith(AssetId.Scheme, StringComparison.Ordinal))
+            return AssetId.TryParse(path, out var id) && _files.Assets.PathOf(id) is { } found ? found : path;
+        if (path.StartsWith(GameFiles.ProjectScheme, StringComparison.Ordinal) || path.StartsWith(GameFiles.UserScheme, StringComparison.Ordinal)
+            || path.StartsWith(GameFiles.ProgramScheme, StringComparison.Ordinal)) return path;
+        return Path.GetFullPath(path);
+    }
+
+    private AssetId IdOfKey(string key) => _files.Assets.TryFindId(key, out var id) ? id : AssetId.None;
+
+    public Handle<T> Load<T>(AssetId id) where T : class => Load<T>(id.ToString());
+
+    /// <summary>The resource at <paramref name="path"/>, read and made now if it is not yet: one already loading in
+    /// the background is finished now. A file that cannot be had gives a handle in <see cref="ResourceState.Failed"/>.</summary>
+    public Handle<T> Load<T>(string path) where T : class
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var store = StoreOf<T>();
+        var key = KeyOf(path);
+        if (store.TryFind(key, out var slot))
+        {
+            store.At(slot).Holders++;
+            if (store.At(slot).State == ResourceState.Loading) LoadNow(store, slot);
+            return store.HandleAt(slot);
+        }
+        slot = store.Open(key, IdOfKey(key));
+        LoadNow(store, slot);
+        return store.HandleAt(slot);
+    }
+
+    private void LoadNow<T>(Store<T> store, int slot) where T : class
+    {
+        ref var entry = ref store.At(slot);
+        try
+        {
+            var decoded = store.Loader.DecodeFile(_files.ReadBytes(entry.Path), entry.Path);
+            entry.Resource = store.Loader.CreateFrom(decoded, entry.Path);
+            entry.State = ResourceState.Ready;
+        }
+        catch (Exception failure)
+        {
+            entry.State = ResourceState.Failed;
+            entry.Error = failure.Message;
+        }
+    }
+
+    public Handle<T> LoadAsync<T>(AssetId id) where T : class => LoadAsync<T>(id.ToString());
+
+    /// <summary>The resource at <paramref name="path"/>, decoded on a loading thread and made by a later
+    /// <see cref="Update"/>; until then <see cref="Get{T}"/> finds nothing. One loaded or loading already is
+    /// shared.</summary>
+    public Handle<T> LoadAsync<T>(string path) where T : class
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var store = StoreOf<T>();
+        var key = KeyOf(path);
+        if (store.TryFind(key, out var slot))
+        {
+            store.At(slot).Holders++;
+            return store.HandleAt(slot);
+        }
+        slot = store.Open(key, IdOfKey(key));
+        if (_pending == 0)
+        {
+            _done = 0;
+            _failed = 0;
+        }
+        _pending++;
+        var handle = store.HandleAt(slot);
+        ThreadPool.UnsafeQueueUserWorkItem(new Decoding<T>(this, store, handle, key), preferLocal: false);
+        return handle;
+    }
+
+    /// <summary>Makes what the loading threads decoded, until <see cref="FinishBudget"/> is spent: once a frame, by
+    /// the application.</summary>
+    public void Update()
+    {
+        if (_decoded.IsEmpty) return;
+        var started = Stopwatch.GetTimestamp();
+        var budget = (long)(FinishBudget.TotalSeconds * Stopwatch.Frequency);
+        while (_decoded.TryDequeue(out var decoding))
+        {
+            decoding.Finish();
+            if (Stopwatch.GetTimestamp() - started >= budget) return;
+        }
+    }
+
+    /// <summary>Waits for every background load and makes it: for a loading screen with nothing else to do.</summary>
+    public void FinishAll()
+    {
+        var spin = new SpinWait();
+        while (_pending > 0)
+        {
+            if (_decoded.TryDequeue(out var decoding)) decoding.Finish();
+            else spin.SpinOnce();
+        }
+    }
+
+    /// <summary>The resource, or null while it loads, when it failed, and for a handle of none or of one let go.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public T? Get<T>(Handle<T> handle) where T : class => StoreOrNull<T>()?.Get(handle);
+
+    public bool TryGet<T>(Handle<T> handle, [NotNullWhen(true)] out T? resource) where T : class => (resource = Get(handle)) is not null;
+
+    public ResourceState StateOf<T>(Handle<T> handle) where T : class =>
+        StoreOrNull<T>() is { } store && store.SlotOf(handle) is var slot and >= 0 ? store.At(slot).State : ResourceState.None;
+
+    /// <summary>Why a load failed; null for one that did not.</summary>
+    public string? ErrorOf<T>(Handle<T> handle) where T : class =>
+        StoreOrNull<T>() is { } store && store.SlotOf(handle) is var slot and >= 0 ? store.At(slot).Error : null;
+
+    /// <summary>The file it was loaded from: <c>res://</c> for an asset.</summary>
+    public string? PathOf<T>(Handle<T> handle) where T : class =>
+        StoreOrNull<T>() is { } store && store.SlotOf(handle) is var slot and >= 0 ? store.At(slot).Path : null;
+
+    /// <summary>The asset's id, which a scene saves in the handle's place; none for a file that is not an asset.</summary>
+    public AssetId IdOf<T>(Handle<T> handle) where T : class =>
+        StoreOrNull<T>() is { } store && store.SlotOf(handle) is var slot and >= 0 ? store.At(slot).Id : AssetId.None;
+
+    /// <summary>One user fewer: the last lets the resource go, and every handle of it then finds nothing.</summary>
+    public void Release<T>(Handle<T> handle) where T : class
+    {
+        if (StoreOrNull<T>() is not { } store || store.SlotOf(handle) is not (var slot and >= 0)) return;
+        if (--store.At(slot).Holders == 0) store.Close(slot);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        foreach (var store in _stores) store?.ReleaseAll();
+        _decoded.Clear();
+    }
+
+    private abstract class Store
+    {
+        internal abstract void ReleaseAll();
+    }
+
+    private sealed class Store<T>(ResourceLoader<T> loader) : Store where T : class
+    {
+        internal struct Entry
+        {
+            public T? Resource;
+            public string Path;
+            public AssetId Id;
+            public string? Error;
+            /// <summary>Moves on each time the slot is let go, never to 0.</summary>
+            public uint Generation;
+            public int Holders;
+            public ResourceState State;
+        }
+
+        internal ResourceLoader<T> Loader = loader;
+        private Entry[] _entries = new Entry[InitialSlots];
+        private int _used;
+        private readonly Stack<int> _free = new();
+        private readonly Dictionary<string, int> _byKey = new(StringComparer.Ordinal);
+
+        internal ref Entry At(int slot) => ref _entries[slot];
+
+        internal bool TryFind(string key, out int slot) => _byKey.TryGetValue(key, out slot);
+
+        internal Handle<T> HandleAt(int slot) => new((uint)slot, _entries[slot].Generation);
+
+        /// <summary>The slot a handle names while its resource is held; -1 for none and for one let go.</summary>
+        internal int SlotOf(Handle<T> handle) =>
+            !handle.IsNone && handle.Index < (uint)_used && _entries[handle.Index].Generation == handle.Generation ? (int)handle.Index : -1;
+
+        /// <summary>A free slot never matches a handle: its generation moved on when it was let go, and a slot never
+        /// used is generation 0, which only none has, and holds nothing.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal T? Get(Handle<T> handle)
+        {
+            var entries = _entries;
+            var index = handle.Index;
+            return index < (uint)entries.Length && entries[index].Generation == handle.Generation ? entries[index].Resource : null;
+        }
+
+        internal int Open(string key, AssetId id)
+        {
+            if (!_free.TryPop(out var slot))
+            {
+                if (_used == _entries.Length) Array.Resize(ref _entries, _used * 2);
+                slot = _used++;
+            }
+            ref var entry = ref _entries[slot];
+            var generation = entry.Generation == 0 ? 1u : entry.Generation;
+            entry = new Entry { Path = key, Id = id, Generation = generation, Holders = 1, State = ResourceState.Loading };
+            _byKey[key] = slot;
+            return slot;
+        }
+
+        internal void Close(int slot)
+        {
+            ref var entry = ref _entries[slot];
+            _byKey.Remove(entry.Path);
+            if (entry.Resource is { } resource) Loader.Release(resource);
+            var next = entry.Generation + 1;
+            entry = new Entry { Path = "", Generation = next == 0 ? 1 : next };
+            _free.Push(slot);
+        }
+
+        internal override void ReleaseAll()
+        {
+            for (var slot = 0; slot < _used; slot++)
+                if (_entries[slot].Resource is { } resource)
+                {
+                    Loader.Release(resource);
+                    _entries[slot].Resource = null;
+                }
+        }
+    }
+
+    private abstract class Decoding : IThreadPoolWorkItem
+    {
+        public abstract void Execute();
+        /// <summary>On the game's thread: the resource made, or the load failed.</summary>
+        internal abstract void Finish();
+    }
+
+    private sealed class Decoding<T>(ResourceManager owner, Store<T> store, Handle<T> handle, string path) : Decoding where T : class
+    {
+        private object? _decoded;
+        private string? _error;
+
+        public override void Execute()
+        {
+            try
+            {
+                _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(path), path);
+            }
+            catch (Exception failure)
+            {
+                _error = failure.Message;
+            }
+            owner._decoded.Enqueue(this);
+        }
+
+        internal override void Finish()
+        {
+            owner._pending--;
+            var slot = store.SlotOf(handle);
+            // Let go meanwhile, or loaded at once by a Load that would not wait.
+            if (slot < 0 || store.At(slot).State != ResourceState.Loading)
+            {
+                owner._done++;
+                return;
+            }
+            ref var entry = ref store.At(slot);
+            if (_error is null)
+                try
+                {
+                    entry.Resource = store.Loader.CreateFrom(_decoded!, path);
+                    entry.State = ResourceState.Ready;
+                    owner._done++;
+                    return;
+                }
+                catch (Exception failure)
+                {
+                    _error = failure.Message;
+                }
+            entry.State = ResourceState.Failed;
+            entry.Error = _error;
+            owner._failed++;
+        }
+    }
+}
