@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.Contracts;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Scripting;
@@ -47,10 +48,14 @@ public sealed class Mouse : IScriptCurrent<Mouse>
 
     public MouseButtons Held => (MouseButtons)_down;
 
+    [Pure]
     public bool IsDown(MouseButton button) => (_down & ButtonBit(button)) != 0;
+    [Pure]
     public bool JustPressed(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedPressed : _pressed) & ButtonBit(button)) != 0;
+    [Pure]
     public bool JustReleased(MouseButton button) => ((_input.Clock == InputClock.Fixed ? _fixedReleased : _released) & ButtonBit(button)) != 0;
     /// <summary>Whether its press this frame was the second of a double click, by the system's rule.</summary>
+    [Pure]
     public bool DoubleClicked(MouseButton button) => (_double & ButtonBit(button)) != 0;
 
     /// <summary>How far down a button binding is, nought or one; <paramref name="tapped"/> is set when it went down

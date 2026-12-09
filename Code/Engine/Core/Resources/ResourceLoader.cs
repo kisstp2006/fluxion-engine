@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.Contracts;
 using System.Text;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Resources;
 
@@ -36,6 +38,29 @@ public abstract class ResourceLoader<T, TDecoded> : ResourceLoader<T> where T : 
 public sealed class TextResource(string text)
 {
     public string Text { get; } = text;
+}
+
+/// <summary>Text files as scripts of other languages load them, <c>Texts.Load</c> and so on, and read them.</summary>
+[ScriptApi(Name = "Texts")]
+public static class ScriptTexts
+{
+    /// <summary>A file's text, read now.</summary>
+    public static Handle<TextResource> Load(string path) => Resources.Load<TextResource>(path);
+
+    /// <summary>Read on a loading thread: <see cref="State"/> says when it is ready.</summary>
+    public static Handle<TextResource> LoadAsync(string path) => Resources.LoadAsync<TextResource>(path);
+
+    [Pure]
+    public static ResourceState State(Handle<TextResource> text) => Resources.StateOf(text);
+
+    /// <summary>The text, or none before it is ready.</summary>
+    [Pure]
+    public static string Read(Handle<TextResource> text) => Resources.Get(text)?.Text ?? "";
+
+    /// <summary>Lets it go: the last who loaded it frees it.</summary>
+    public static void Release(Handle<TextResource> text) => Resources.Release(text);
+
+    private static ResourceManager Resources => ApiCall.Current<ResourceManager>();
 }
 
 /// <summary>A file's bytes, as they are.</summary>

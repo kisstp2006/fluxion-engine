@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Runtime.InteropServices;
+using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Resources;
 
@@ -9,10 +10,13 @@ namespace Fluxion.Core.Resources;
 /// <code>
 /// var hero = game.Resources.Load&lt;Texture&gt;(GameAssets.Art.Hero);
 /// entity.Add(new Sprite { Texture = hero });
-/// </code></summary>
+/// </code>
+/// A script holds it by its bits, the slot low and the generation high, as a component's field holds it.</summary>
 [StructLayout(LayoutKind.Sequential)]
-public readonly struct Handle<T> : IEquatable<Handle<T>> where T : class
+public readonly struct Handle<T> : IEquatable<Handle<T>>, IScriptHandle<Handle<T>> where T : class
 {
+    private const int GenerationShift = 32;
+
     public readonly uint Index;
     /// <summary>Never 0 for a resource: 0 is no resource.</summary>
     public readonly uint Generation;
@@ -24,6 +28,11 @@ public readonly struct Handle<T> : IEquatable<Handle<T>> where T : class
     }
 
     public static Handle<T> None => default;
+
+    static Handle<T> IScriptHandle<Handle<T>>.FromHandle(ulong handle) => new((uint)handle, (uint)(handle >> GenerationShift));
+
+    ulong IScriptHandle<Handle<T>>.Handle => Index | (ulong)Generation << GenerationShift;
+
     public bool IsNone => Generation == 0;
 
     public bool Equals(Handle<T> other) => Index == other.Index && Generation == other.Generation;

@@ -5,6 +5,7 @@
 using System.Numerics;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -202,6 +203,15 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
           && debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines > linesBefore,
           $"and a script paints a tile, reads it back and draws a line: {painter.Read}");
     world.RemoveSystem(painter);
+
+    // A tile set as a script loads it: a resource of its type, held by its handle as a map holds it.
+    Check(tilesApi.Types.Single(type => type.Name == "TileMap").Fields.Single(field => field.Name == "TileSet").Type == "handle"
+          && TileFunction("TileSets.Load").Result == "handle" && TileFunction("TileSets.State").Parameters[0].Type == "handle",
+          "a tile set is in the scripting API as a resource of its type, and a map's set as its handle");
+    var loader = world.AddSystem(new TileSetProbe(TileFunction("TileSets.Load"), TileFunction("TileSets.State")));
+    application.RunFrame();
+    Check(loader.Loaded == solid && loader.State == ResourceState.Ready, $"and a script loads the set by its name and finds it ready: {loader.Loaded}");
+    world.RemoveSystem(loader);
     map.EraseTile(5, 5);
     map.EraseTile(0, 0);
     map.EraseTile(1, 0);
@@ -333,6 +343,30 @@ internal sealed unsafe class TileProbe(ApiFunction paint, ApiFunction tileAt, Ap
         var color = Fluxion.Core.Graphics.Color.Red;
         void** drawing = stackalloc void*[] { &from, &to, &color };
         line.Invoke(new ApiArgs(drawing), new ApiResult(null));
+    }
+}
+
+/// <summary>Loads the test's tile set by its name as a script does, through the scripting API's calls, once.</summary>
+internal sealed unsafe class TileSetProbe(ApiFunction load, ApiFunction state) : GameSystem
+{
+    public Handle<TileSet> Loaded;
+    public ResourceState State;
+
+    protected override void Update()
+    {
+        if (!Loaded.IsNone) return;
+        var name = "tiles.tileset"u8;
+        fixed (byte* bytes = name)
+        {
+            var text = new ApiText(bytes, (nuint)name.Length);
+            Handle<TileSet> loaded;
+            void** naming = stackalloc void*[] { &text };
+            load.Invoke(new ApiArgs(naming), new ApiResult(&loaded));
+            ResourceState found;
+            void** held = stackalloc void*[] { &loaded };
+            state.Invoke(new ApiArgs(held), new ApiResult(&found));
+            (Loaded, State) = (loaded, found);
+        }
     }
 }
 
