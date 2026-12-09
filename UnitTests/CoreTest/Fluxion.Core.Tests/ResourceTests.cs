@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Resources: loaded at once and in the background, shared by path and by id,
+// handles that find nothing once let go, a loader with a half for each
+// thread, failures said in words, and the loading report.
+using Fluxion.Core.Files;
+using Fluxion.Core.Resources;
+using GameAssets = Fluxion.Core.Tests.GameAssets;
+
+internal static partial class Program
+{
+    /// <summary>A resource with a half made on the loading thread and a half on the game's, counting both.</summary>
+    internal sealed class Counted(string text, int madeOn)
+    {
+        public string Text { get; } = text;
+        public int MadeOn { get; } = madeOn;
+        public bool Released { get; set; }
+    }
+
+    internal sealed class CountedLoader : ResourceLoader<Counted, string>
+    {
+        public int Decoded;
+        public int DecodedOnThread = -1;
+
+        protected override string Decode(byte[] bytes, string path)
+        {
+            Interlocked.Increment(ref Decoded);
+            DecodedOnThread = Environment.CurrentManagedThreadId;
+            var text = System.Text.Encoding.UTF8.GetString(bytes).Trim();
+            return text == "bad" ? throw new FormatException("this file says bad") : text;
+        }
+
+        protected override Counted Create(string decoded, string path) => new(decoded, Environment.CurrentManagedThreadId);
+
+        public override void Release(Counted resource) => resource.Released = true;
+    }
+
+    private static void ResourcesLoaded()
+    {
+        using var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder);
+        using var resources = new ResourceManager(files);
+
+        var hero = resources.Load<TextResource>(GameAssets.Art.HeroTxt);
+        Check(resources.StateOf(hero) == ResourceState.Ready && resources.Get(hero)!.Text.Trim() == "hero", "loaded at once, by its id");
+        Check(resources.Load<TextResource>("res://art/hero.txt") == hero, "the same file by its path is the same resource");
+        Check(resources.PathOf(hero) == "res://art/hero.txt" && resources.IdOf(hero) == GameAssets.Art.HeroTxt, "it knows its path and its id");
+
+        var missing = resources.Load<TextResource>("res://art/gone.txt");
+        Check(resources.StateOf(missing) == ResourceState.Failed && resources.Get(missing) is null, "a file that is not there fails");
+        Check(resources.ErrorOf(missing)?.Contains("gone.txt") == true, "and says which: " + resources.ErrorOf(missing));
+
+        resources.Release(hero);
+        Check(resources.Get(hero) is not null, "one of two users let go: still there");
+        resources.Release(hero);
+        Check(resources.Get(hero) is null && resources.StateOf(hero) == ResourceState.None, "the last let go: its handle finds nothing");
+        var again = resources.Load<TextResource>(GameAssets.Art.HeroTxt);
+        Check(again != hero && resources.Get(hero) is null && resources.Get(again) is not null, "a slot used again is not the old handle's");
+        Check(resources.Get(Handle<TextResource>.None) is null && Handle<TextResource>.None.IsNone, "none finds nothing");
+        Check(Throws<InvalidOperationException>(() => resources.Load<Counted>("res://art/hero.txt")), "a type nothing loads is said at once");
+    }
+
+    private static void ResourcesInTheBackground()
+    {
+        using var files = new GameFiles(Path.Combine(AppContext.BaseDirectory, "Project"), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        var loader = new CountedLoader();
+        resources.AddLoader(loader);
+        Check(resources.Loading.Finished && resources.Loading.Progress == 1f, "nothing loading is finished");
+
+        var idle = resources.LoadAsync<Counted>(GameAssets.Art.HeroSprites.Idle2);
+        var map = resources.LoadAsync<Counted>("res://levels/3d.txt");
+        Check(resources.LoadAsync<Counted>("res://levels/3d.txt") == map, "one loading already is shared");
+        Check(resources.StateOf(idle) == ResourceState.Loading && resources.Loading.Pending == 2, "two on their way");
+        resources.FinishAll();
+        Check(resources.Get(idle)?.Text == "idle" && resources.Get(map)?.Text == "map", "both made: " + resources.Get(idle)?.Text);
+        Check(resources.Loading is { Pending: 0, Done: 2, Failed: 0, Progress: 1f }, "the report counts them done");
+        Check(resources.Get(idle)!.MadeOn == Environment.CurrentManagedThreadId && loader.DecodedOnThread != Environment.CurrentManagedThreadId,
+              "decoded on a loading thread, made on the game's");
+        Check(loader.Decoded == 2, "each file decoded once");
+
+        Directory.CreateDirectory(TestUserFolder);
+        File.WriteAllText(Path.Combine(TestUserFolder, "bad.txt"), "bad");
+        var failed = resources.LoadAsync<Counted>("user://bad.txt");
+        resources.FinishAll();
+        Check(resources.StateOf(failed) == ResourceState.Failed && resources.ErrorOf(failed) == "this file says bad", "a decoder's throw fails the load, saying why");
+        Check(resources.Loading is { Done: 0, Failed: 1 }, "a new batch counts from nothing: " + resources.Loading);
+
+        var let = resources.LoadAsync<Counted>("res://art/hero.txt");
+        resources.Release(let);
+        resources.FinishAll();
+        Check(resources.Get(let) is null && resources.StateOf(let) == ResourceState.None, "one let go while it loaded is never made");
+
+        var made = resources.Get(idle)!;
+        resources.Release(idle);
+        Check(made.Released, "the loader gives back what it made");
+    }
+}

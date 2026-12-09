@@ -3,6 +3,7 @@ using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Files;
 using Fluxion.Core.Input;
+using Fluxion.Core.Resources;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Application;
@@ -42,6 +43,7 @@ public class GameApplication : IDisposable
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         Files = new GameFiles(options.ProjectRoot ?? Environment.CurrentDirectory,
             options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
+        Resources = new ResourceManager(Files);
         try
         {
             SettingsProblems = CVars.LoadFrom(Files);
@@ -75,6 +77,8 @@ public class GameApplication : IDisposable
 
     /// <summary>The game's files: <c>res://</c>, <c>user://</c>, <c>program://</c> and <c>uid://</c>.</summary>
     public GameFiles Files { get; }
+    /// <summary>The loaded resources, made each frame as their background loads come in.</summary>
+    public ResourceManager Resources { get; }
     /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
     public IReadOnlyList<string> SettingsProblems { get; }
 
@@ -119,6 +123,7 @@ public class GameApplication : IDisposable
         while (Context.Poll(out var happened)) HandleEvent(happened);
         Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
+        Resources.Update();
         State?.Update();
         return !QuitRequested;
     }
@@ -155,6 +160,7 @@ public class GameApplication : IDisposable
             }
             finally
             {
+                Resources.Dispose();
                 Files.Dispose();
             }
             GC.SuppressFinalize(this);

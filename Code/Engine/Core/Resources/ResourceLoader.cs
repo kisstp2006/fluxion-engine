@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Text;
+
+namespace Fluxion.Core.Resources;
+
+/// <summary>What makes a <typeparamref name="T"/> from its file; derive from
+/// <see cref="ResourceLoader{T, TDecoded}"/>.</summary>
+public abstract class ResourceLoader<T> where T : class
+{
+    private protected ResourceLoader() { }
+
+    internal abstract object DecodeFile(byte[] bytes, string path);
+    internal abstract T CreateFrom(object decoded, string path);
+
+    /// <summary>Gives back what a resource holds when the last of its users lets it go: disposed, when it can be.</summary>
+    public virtual void Release(T resource) => (resource as IDisposable)?.Dispose();
+}
+
+/// <summary>Makes a <typeparamref name="T"/> from its file in two halves: <see cref="Decode"/> on a loading thread,
+/// touching nothing but the bytes, and <see cref="Create"/> on the game's thread, where the GPU, the mixer and the
+/// world are. A loader with nothing for the game's thread decodes the resource itself and returns it from
+/// <see cref="Create"/>.</summary>
+public abstract class ResourceLoader<T, TDecoded> : ResourceLoader<T> where T : class where TDecoded : notnull
+{
+    /// <summary>On any thread, at the same time as other loads: throw to fail the load, saying why.</summary>
+    protected abstract TDecoded Decode(byte[] bytes, string path);
+
+    /// <summary>On the game's thread, in the frame the decoding is taken up.</summary>
+    protected abstract T Create(TDecoded decoded, string path);
+
+    internal sealed override object DecodeFile(byte[] bytes, string path) => Decode(bytes, path);
+    internal sealed override T CreateFrom(object decoded, string path) => Create((TDecoded)decoded, path);
+}
+
+/// <summary>A file's text, UTF-8: dialogue, data a game reads its own way.</summary>
+public sealed class TextResource(string text)
+{
+    public string Text { get; } = text;
+}
+
+/// <summary>A file's bytes, as they are.</summary>
+public sealed class BytesResource(byte[] bytes)
+{
+    public ReadOnlyMemory<byte> Bytes { get; } = bytes;
+}
+
+internal sealed class TextLoader : ResourceLoader<TextResource, TextResource>
+{
+    protected override TextResource Decode(byte[] bytes, string path) => new(Encoding.UTF8.GetString(bytes));
+    protected override TextResource Create(TextResource decoded, string path) => decoded;
+}
+
+internal sealed class BytesLoader : ResourceLoader<BytesResource, BytesResource>
+{
+    protected override BytesResource Decode(byte[] bytes, string path) => new(bytes);
+    protected override BytesResource Create(BytesResource decoded, string path) => decoded;
+}
