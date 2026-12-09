@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The tool interface with no window: drawn over the frame on the CPU, its
+// windows opened, a command run from its console, and a frame with every
+// window shut taking no memory.
+using Fluxion.Core.Application;
+using Fluxion.Core.Configuration;
+using Fluxion.Plugins.ImmediateUI;
+
+const int Width = 960;
+const int Height = 640;
+var checks = 0;
+void Check(bool condition, string what)
+{
+    if (!condition) throw new Exception("check failed: " + what);
+    checks++;
+}
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-immediate-ui-tests");
+if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+Directory.CreateDirectory(folder);
+var capture = Path.Combine(folder, "tools.png");
+var options = new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, CapturePath = capture, FrameLimit = 4, Width = Width, Height = Height,
+    ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["ImmediateUI"],
+};
+var said = new IntCVar("test_said", 0, "What the test set from the console");
+try
+{
+    using var application = new GameApplication(options);
+    var tools = application.Plugins.Service<ToolInterface>();
+    application.SetState(new Empty());
+    Check(application.Graphics!.Layers.Count == 1, "the interface is a layer of the frame");
+
+    // Code runs its first frames slower and lays things out once.
+    for (var warm = 0; warm < 30; warm++) application.RunFrame();
+    var closed = GC.GetAllocatedBytesForCurrentThread();
+    application.RunFrame();
+    var closedBytes = GC.GetAllocatedBytesForCurrentThread() - closed;
+    Check(closedBytes == 0, $"a frame with every tool window shut takes no memory, and this took {closedBytes} bytes");
+
+    tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
+    ConsoleWindow.Run(application.Console, "test_said 7");
+    Check(said.Value == 7, "a command run from the console");
+    var drawn = false;
+    tools.Draw += () => drawn = true;
+    application.Run();
+    Check(drawn, "the game's own windows are drawn each frame");
+}
+finally
+{
+    CVars.Unregister(said);
+}
+var picture = Fluxion.Image.Image.DecodeFile(capture);
+var lit = 0;
+for (var at = 0; at < picture.Pixels.Length; at += 4)
+    if (picture.Pixels[at] + picture.Pixels[at + 1] + picture.Pixels[at + 2] > 0) lit++;
+Check(picture.Width == Width && lit > Width * Height / 20, $"the windows are in the picture: {lit} pixels lit");
+Console.WriteLine($"Fluxion.ImmediateUI: {checks} checks passed");
+return 0;
+
+internal sealed class Empty : GameState;

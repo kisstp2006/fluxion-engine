@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.ImmediateUI</RootNamespace>
+    <Description>The engine's tool interface, a plugin on Fluxion GUI: windows drawn over the game for its console of commands and settings, its frame's numbers and each system's time, and the game's own immediate-mode windows.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui/Fluxion.Gui.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui.Rhi/Fluxion.Gui.Rhi.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui.Platform/Fluxion.Gui.Platform.csproj" />
+  </ItemGroup>
+</Project>

@@ -105,8 +105,8 @@ public sealed class GameApplicationOptions
 /// <summary>A game in a window: the platform and its window, the input fed from its events, and the
 /// <see cref="GameState"/> whose world runs each frame. <see cref="Run"/> runs frames until the window is closed or
 /// <see cref="RequestQuit"/> is called; <see cref="RunFrame"/> runs one, for a host with its own loop.</summary>
-/// <summary>Hears a platform event as it comes.</summary>
-public delegate void PlatformEventHandler(in Event happened);
+/// <summary>Hears a platform event as it comes; true keeps it from the game's input, as a tool window typed into does.</summary>
+public delegate bool PlatformEventHandler(in Event happened);
 
 public class GameApplication : IDisposable
 {
@@ -121,46 +121,35 @@ public class GameApplication : IDisposable
         Files = new GameFiles(options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot(),
             options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
         Resources = new ResourceManager(Files);
+        _capturePath = options.CapturePath;
+        // The plugins start last, so their services find the window and the GPU.
         try
         {
             SettingsProblems = CVars.LoadFrom(Files);
             _settingsAsLoaded = CVars.Save();
-            using (var project = ProjectFile.Read(Files))
-            {
-                MainScene = project.MainScene;
-                Plugins.Start(project, this, EngineVersion, options.Plugins);
-            }
             Context = Context.Create(options.Backend);
-        }
-        catch
-        {
-            Plugins.Dispose();
-            Resources.Dispose();
-            Files.Dispose();
-            throw;
-        }
-        _capturePath = options.CapturePath;
-        try
-        {
-            if (Context.Backend == Backend.None)
+            if (Context.Backend != Backend.None)
             {
-                if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
-                return;
+                Window = Context.CreateWindow(new WindowOptions
+                {
+                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable,
+                });
+                var window = Window.Value;
+                var (width, height) = window.FramebufferSize;
+                Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
             }
-            Window = Context.CreateWindow(new WindowOptions
-            {
-                Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable,
-            });
-            var window = Window.Value;
-            var (width, height) = window.FramebufferSize;
-            Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
+            else if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
+            using var project = ProjectFile.Read(Files);
+            MainScene = project.MainScene;
+            Plugins.Start(project, this, EngineVersion, options.Plugins);
         }
         catch
         {
-            Graphics?.Dispose();
-            Context.Dispose();
             Plugins.Dispose();
             Resources.Dispose();
+            Graphics?.Dispose();
+            Window?.Destroy();
+            Context?.Dispose();
             Files.Dispose();
             throw;
         }
@@ -220,8 +209,12 @@ public class GameApplication : IDisposable
     /// <summary>The GPU the frames are drawn with, in the layers added to it; null with no window and no capture.</summary>
     public GraphicsDevice? Graphics { get; private set; }
 
-    /// <summary>Every platform event, before the input has it: what a tool's interface listens to.</summary>
-    public event PlatformEventHandler? PlatformEvent;
+    private readonly List<PlatformEventHandler> _listeners = [];
+
+    /// <summary>Hears every platform event before the input does: what a tool's interface listens to.</summary>
+    public void AddEventListener(PlatformEventHandler listener) => _listeners.Add(listener);
+
+    public bool RemoveEventListener(PlatformEventHandler listener) => _listeners.Remove(listener);
 
     /// <summary>How long the last frame took, from its start to the start of the next, in seconds.</summary>
     public double LastFrameSeconds { get; private set; }
@@ -261,8 +254,10 @@ public class GameApplication : IDisposable
     {
         const uint ProcessWide = 0;
         if (happened.Window != ProcessWide && happened.Window != Window?.Id) return;
-        PlatformEvent?.Invoke(happened);
         if (happened.Kind == EventKind.FramebufferResize) Graphics?.Resize(happened.Size.Width, happened.Size.Height);
+        var taken = false;
+        foreach (var listener in _listeners) taken |= listener(happened);
+        if (taken) return;
         if (happened.Kind == EventKind.Close)
         {
             RequestQuit();
