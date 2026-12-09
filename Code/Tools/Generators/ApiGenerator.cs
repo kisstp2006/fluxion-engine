@@ -34,6 +34,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
     private const string CurrentName = "Fluxion.Core.Scripting.IScriptCurrent<TSelf>";
     private const string PureName = "System.Diagnostics.Contracts.PureAttribute";
     private const string FieldHintName = "Fluxion.Core.Scripting.FieldHintAttribute";
+    private const string UuidName = "Fluxion.Id.Uuid";
     private const string DesignerNamespace = "System.ComponentModel";
     private const string Scripting = "global::Fluxion.Core.Scripting.";
     private const string Call = Scripting + "ApiCall.";
@@ -97,6 +98,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 return null;
             }
             if (Implements(type, HandleName)) return "handle";
+            if (type.ToDisplayString() == UuidName) return DescribeUuid();
             if (type is not INamedTypeSymbol named || !Visible(named) || named.IsGenericType || !named.IsUnmanagedType
                 || named.TypeKind is not (TypeKind.Enum or TypeKind.Struct))
             {
@@ -110,6 +112,19 @@ public sealed class ApiGenerator : IIncrementalGenerator
             }
             if (_fieldCounts.ContainsKey(named.Name)) return named.Name;
             return named.TypeKind == TypeKind.Enum ? DescribeEnum(named) : DescribeRecord(named, depth, out why);
+        }
+
+        /// <summary>A UUID, as a record of its two halves: what a script holds and hands on as it is, such as an
+        /// entity's or an asset's.</summary>
+        private string DescribeUuid()
+        {
+            const string Name = "Uuid";
+            if (_fieldCounts.ContainsKey(Name)) return Name;
+            _fieldCounts[Name] = 2;
+            Add(TypeEntry, "", Name,
+                $"new({Literal(Name)}, {Scripting}ApiTypeKind.Record, 16, 8) {{ Fields = [new(\"A\", \"ulong\", 0), new(\"B\", \"ulong\", 8)] }}",
+                "", "record Uuid:A:ulong,B:ulong,");
+            return Name;
         }
 
         private string DescribeEnum(INamedTypeSymbol type)
