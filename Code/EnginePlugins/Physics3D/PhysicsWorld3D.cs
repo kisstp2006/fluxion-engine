@@ -85,6 +85,8 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         public EntityId Entity;
         public Shape Shape;
         public Body Body;
+        /// <summary>The collision object whose body it is on: the entity itself, or the body it hangs from.</summary>
+        public EntityId Owner;
         public Inputs MadeFrom;
         /// <summary>The hull or mesh it holds a count on.</summary>
         public MeshKey Key;
@@ -122,6 +124,9 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     private uint _mark;
     private readonly List<int> _moving = [];
     private readonly List<(Shape Shape, EntityId Entity)> _departed = [];
+    /// <summary>The entity each shape was made for, by the shape's slot: a hit is turned back into its collider without
+    /// asking the physics.</summary>
+    private (Shape Shape, EntityId Entity)[] _shapeOwners = new (Shape, EntityId)[FirstRoom];
     private readonly List<Contact3D> _begunStep = [], _endedStep = [], _begunFrame = [], _endedFrame = [];
     private readonly HashSet<EntityId> _warned = [];
     private readonly Dictionary<EntityPair, int> _exceptions = [];
@@ -410,7 +415,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
                 if (bodyLink.Entity != owner || _bodySeen[owner.Index] != _mark) continue;
                 if (!TryInputs(entity, places[row], colliders[row], owner, out var inputs)) continue;
                 ref var link = ref _shapes[entity.Index];
-                if (link.Entity != entity || link.Body != bodyLink.Body || !Inputs.Same(link.MadeFrom, inputs)) Reshape(ref link, entity, bodyLink.Body, inputs);
+                if (link.Entity != entity || link.Body != bodyLink.Body || !Inputs.Same(link.MadeFrom, inputs)) Reshape(ref link, entity, owner, bodyLink.Body, inputs);
                 _shapeSeen[entity.Index] = _mark;
             }
         }
@@ -507,10 +512,10 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         return true;
     }
 
-    private void Reshape(ref ShapeLink link, EntityId entity, Body body, in Inputs inputs)
+    private void Reshape(ref ShapeLink link, EntityId entity, EntityId owner, Body body, in Inputs inputs)
     {
         if (!link.Entity.IsNone) Take(ref link);
-        link = new ShapeLink { Entity = entity, Body = body, MadeFrom = inputs };
+        link = new ShapeLink { Entity = entity, Owner = owner, Body = body, MadeFrom = inputs };
         if (!TryShape(ref link, inputs, entity, out var definition))
         {
             if (_warned.Add(entity))
@@ -520,6 +525,9 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         try
         {
             link.Shape = Physics.AddShape(body, definition);
+            var slot = (int)link.Shape.Index;
+            if (slot >= _shapeOwners.Length) Array.Resize(ref _shapeOwners, Math.Max(slot + 1, _shapeOwners.Length * 2));
+            _shapeOwners[slot] = (link.Shape, entity);
         }
         catch (PhysicsException failed) when (failed.Status == PhysicsStatus.MeshOnMovingBody)
         {
@@ -922,15 +930,25 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <summary>The entity whose collider a shape is, or was until this step removed it.</summary>
     public EntityId EntityOf(Shape shape)
     {
+        ref readonly var link = ref LinkOf(shape);
+        return Unsafe.IsNullRef(in link) ? DepartedEntityOf(shape) : link.Entity;
+    }
+
+    /// <summary>The link of a shape still on its collider, or none: every shape the physics has is one, as each is let
+    /// go of with its collider.</summary>
+    private ref readonly ShapeLink LinkOf(Shape shape)
+    {
+        var slot = shape.Index;
+        if (shape.IsNone || slot >= (uint)_shapeOwners.Length || _shapeOwners[slot].Shape != shape) return ref Unsafe.NullRef<ShapeLink>();
+        var index = _shapeOwners[slot].Entity.Index;
+        if (index >= (uint)_shapes.Length) return ref Unsafe.NullRef<ShapeLink>();
+        ref readonly var link = ref _shapes[index];
+        return ref link.Entity == _shapeOwners[slot].Entity && link.Shape == shape ? ref link : ref Unsafe.NullRef<ShapeLink>();
+    }
+
+    private EntityId DepartedEntityOf(Shape shape)
+    {
         if (shape.IsNone) return EntityId.None;
-        if (Physics.TryGet(shape, out var definition, out _, out _))
-        {
-            var entity = new EntityId(definition.UserData);
-            var index = entity.Index;
-            if (index >= (uint)_shapes.Length) return EntityId.None;
-            ref readonly var link = ref _shapes[index];
-            return link.Entity == entity && link.Shape == shape ? entity : EntityId.None;
-        }
         foreach (var (gone, entity) in _departed)
             if (gone == shape) return entity;
         return EntityId.None;
@@ -938,7 +956,9 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
 
     private RayHit3D HitOf(Shape shape, Vector3 point, Vector3 normal, float fraction)
     {
-        var collider = EntityOf(shape);
+        ref readonly var link = ref LinkOf(shape);
+        if (!Unsafe.IsNullRef(in link)) return new RayHit3D(link.Owner, link.Entity, point, normal, fraction);
+        var collider = DepartedEntityOf(shape);
         var owner = collider.IsNone ? EntityId.None : ObjectOf(collider) is { IsNone: false } found ? found : collider;
         return new RayHit3D(owner, collider, point, normal, fraction);
     }
