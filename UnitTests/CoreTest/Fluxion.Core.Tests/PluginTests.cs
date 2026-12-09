@@ -228,6 +228,7 @@ internal static partial class Program
             application.SetState(asking);
             application.Run();
             Check(asking.Asker.Rooted && asking.Asker.Report.Finished, "a script of another language saves and loads a scene through the running state, and reads what is loading");
+            Check(asking.Asker.TextRead, "and loads the scene's file as a text resource by its handle, and reads it");
         }
         using (var stats = System.Text.Json.JsonDocument.Parse(File.ReadAllText(report)))
         {
@@ -262,7 +263,7 @@ internal static partial class Program
 
     internal sealed unsafe class SceneAsker : GameSystem
     {
-        public bool Rooted;
+        public bool Rooted, TextRead;
         public LoadingReport Report;
         private bool _asked;
 
@@ -283,6 +284,17 @@ internal static partial class Program
                 void** loading = stackalloc void*[] { &text, &parent };
                 Function("GameState.LoadSceneRoot").Invoke(new ApiArgs(loading), new ApiResult(&root));
                 Rooted = root != 0 && root != branch && World.EntityOf(new EntityId(root)).IsAlive && World.Roots.Count == 2;
+                ulong words = 0;
+                void** naming = stackalloc void*[] { &text };
+                Function("Texts.Load").Invoke(new ApiArgs(naming), new ApiResult(&words));
+                ResourceState state = default;
+                ApiText read = default;
+                void** held = stackalloc void*[] { &words };
+                Function("Texts.State").Invoke(new ApiArgs(held), new ApiResult(&state));
+                Function("Texts.Read").Invoke(new ApiArgs(held), new ApiResult(&read));
+                TextRead = words != 0 && state == ResourceState.Ready && read.ToString().TrimStart().StartsWith('{')
+                           && core.Functions.Single(function => function.Name == "Texts.Read").Parameters[0].Type == ApiTypeNames.Handle;
+                Function("Texts.Release").Invoke(new ApiArgs(held), new ApiResult(null));
             }
             LoadingReport report;
             Function("ResourceManager.Loading").Invoke(new ApiArgs(null), new ApiResult(&report));

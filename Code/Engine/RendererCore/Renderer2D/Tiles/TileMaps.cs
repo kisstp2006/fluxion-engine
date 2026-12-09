@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Buffers.Text;
+using System.Diagnostics.Contracts;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -201,6 +202,26 @@ public sealed class TileMaps : WorldModule
     /// <summary>The same for the tile under a point of the world: the one something stands on.</summary>
     public TileValue? TileDataAt(EntityId map, Vector2 point, string layer) =>
         CellAt(map, point) is { } cell ? TileData(map, cell.X, cell.Y, layer) : null;
+}
+
+/// <summary>Tile sets as scripts of other languages load them, <c>TileSets.Load</c> and so on: a set's handle is what
+/// a <see cref="TileMap"/>'s <c>tile_set</c> holds. C# code loads them through <see cref="Graphics2D"/>.</summary>
+[ScriptApi(Name = "TileSets")]
+public static class ScriptTileSets
+{
+    /// <summary>A <c>.tileset</c> and its sheets, read now, or the one kept under that name.</summary>
+    public static Handle<TileSet> Load(string path) => Resources.Load<TileSet>(path);
+
+    /// <summary>Read on a loading thread: <see cref="State"/> says when it is ready.</summary>
+    public static Handle<TileSet> LoadAsync(string path) => Resources.LoadAsync<TileSet>(path);
+
+    [Pure]
+    public static ResourceState State(Handle<TileSet> set) => Resources.StateOf(set);
+
+    /// <summary>Lets it go: the last who loaded it frees it.</summary>
+    public static void Release(Handle<TileSet> set) => Resources.Release(set);
+
+    private static ResourceManager Resources => ApiCall.Current<ResourceManager>();
 }
 
 /// <summary>Tiles painted on the entity a <see cref="TileMap"/> is on: scripts of other languages call them

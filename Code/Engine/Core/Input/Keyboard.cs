@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
@@ -57,16 +58,20 @@ public sealed class Keyboard : IScriptCurrent<Keyboard>
 
     public bool AnyDown => !_down.IsEmpty;
 
+    [Pure]
     public bool IsDown(Key key) => KeyBits.TryIndex(key, out var index) && _down.Contains(index);
 
     /// <summary>Whether it went down this frame, or since the last fixed step in a fixed system.</summary>
+    [Pure]
     public bool JustPressed(Key key) =>
         KeyBits.TryIndex(key, out var index) && (_input.Clock == InputClock.Fixed ? _fixedPressed : _pressed).Contains(index);
 
+    [Pure]
     public bool JustReleased(Key key) =>
         KeyBits.TryIndex(key, out var index) && (_input.Clock == InputClock.Fixed ? _fixedReleased : _released).Contains(index);
 
     /// <summary>-1, 0 or 1 from two keys held.</summary>
+    [Pure]
     public float Axis(Key negative, Key positive) => (IsDown(positive) ? 1 : 0) - (IsDown(negative) ? 1 : 0);
 
     /// <summary>How far down a key binding is, nought or one; <paramref name="tapped"/> is set when it went down this
