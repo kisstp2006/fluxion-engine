@@ -51,6 +51,12 @@ public abstract class GameSystem
     /// <summary>It is in its world now: set up what needs the world, a message handler or a query's ids.</summary>
     protected virtual void OnAdded() { }
 
+    /// <summary>Its code was reloaded: it was made again in the newer code with its fields kept, before the next
+    /// frame, and <c>OnAdded</c> does not run again.</summary>
+    protected virtual void OnReloaded() { }
+
+    internal void RunReloaded() => OnReloaded();
+
     internal void Join(GameWorld world, int added)
     {
         if (World is not null) throw new InvalidOperationException($"{GetType().Name} is in a world already");

@@ -10,7 +10,7 @@ namespace Fluxion.Plugins.Scripting;
 public sealed class ProjectBuildResult(string project, string? assemblyPath, IReadOnlyList<Diagnostic> diagnostics)
 {
     /// <summary>Code compiled in memory, as <see cref="ProjectCompiler"/> gives it.</summary>
-    public ProjectBuildResult(string project, IReadOnlyList<Diagnostic> diagnostics, byte[] image, byte[] symbols)
+    public ProjectBuildResult(string project, IReadOnlyList<Diagnostic> diagnostics, byte[] image, byte[]? symbols)
         : this(project, null, diagnostics)
     {
         Image = image;

@@ -47,6 +47,26 @@ public static class CVars
         if (waiting != null) cvar.TrySetText(waiting, out _);
     }
 
+    /// <summary>Takes out a setting of code a reload replaces: what it was set to stays for the newer code's setting of
+    /// its name, whatever its flags.</summary>
+    internal static void Replaced(CVar cvar)
+    {
+        lock (Guard)
+        {
+            if (!ByName.TryGetValue(cvar.Name, out var held) || held != cvar) return;
+            ByName.Remove(cvar.Name);
+            if (!cvar.IsDefault) Waiting[cvar.Name] = cvar.ValueText;
+        }
+    }
+
+    /// <summary>Each setting's handlers, made the newer code's.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal static void SwapCode(Scripting.CodeReload reload)
+    {
+        foreach (var cvar in All) cvar.SwapCode(reload);
+    }
+
     /// <summary>Takes a setting out, for a module that goes; true when it was there.</summary>
     public static bool Unregister(CVar cvar)
     {

@@ -7,6 +7,8 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Application;
+using Fluxion.Core.Configuration;
+using Fluxion.Core.Plugins;
 using Fluxion.Core.World;
 
 namespace Fluxion.Core.Scripting;
@@ -33,8 +35,15 @@ namespace Fluxion.Core.Scripting;
 /// <para>What cannot be carried over is let go and listed in <see cref="Lost"/>: a value that fits no field of the
 /// newer type, a script, system or module whose type the newer code no longer has, and a handler whose method it no
 /// longer has.</para>
-/// <para>A script's waits end, because they belong to the older code. Its <c>OnStart</c> does not run again. What it
-/// hears by <see cref="IHears{TMessage}"/> is connected again as the newer code declares.</para>
+/// <para>A script's waits end, because they belong to the older code. Its <c>OnStart</c> does not run again: once
+/// everything is swapped, <see cref="Finish"/> runs <c>OnReloaded</c> on each script, system, game state and service
+/// made again. What a script hears by <see cref="IHears{TMessage}"/> is connected again as the newer code declares.
+/// The plugins' services, settings sections and systems are swapped too, and a system a plugin of the newer code
+/// lists that the world lacks is added.</para>
+/// <para>What the engine holds of the older code elsewhere is swapped too: the handlers of the application's frame,
+/// of the console's commands and of every setting, and the resources of the game's own types with their loaders,
+/// each kept in its slot so a handle to one still names it. A setting the older code made in a static field is taken
+/// out first, its value kept for the newer code's setting of the same name.</para>
 /// </summary>
 [RequiresUnreferencedCode(Why)]
 [RequiresDynamicCode(Why)]
@@ -52,6 +61,9 @@ public sealed class CodeReload
     private readonly Dictionary<object, object?> _remade = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Type, Making?> _makings = [];
     private readonly List<string> _lost = [];
+    /// <summary>The scripts, systems, states and services made again, in the order they were.</summary>
+    private readonly List<object> _told = [];
+    private bool _begun;
 
     private static readonly MethodInfo TypeOfHandle = typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!;
     private static readonly MethodInfo CarryValue = typeof(CodeReload).GetMethod(nameof(Carry), BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -95,10 +107,71 @@ public sealed class CodeReload
     public int Remade { get; private set; }
 
     /// <summary>Swaps the older code in the application's game state, and in its world.</summary>
-    public void Apply(GameApplication application) => application.SwapCode(this);
+    public void Apply(GameApplication application)
+    {
+        Begin();
+        application.SwapCode(this);
+    }
 
     /// <summary>Swaps the older code in a world: its scripts, systems, modules and message handlers.</summary>
-    public void Apply(GameWorld world) => world.SwapCode(this);
+    public void Apply(GameWorld world)
+    {
+        Begin();
+        world.SwapCode(this);
+    }
+
+    /// <summary>Once, before anything is swapped and so before the newer code makes its settings: those the older code
+    /// made in its static fields are taken out, their values kept for the newer ones of the same names. Then every
+    /// setting's handlers are made the newer code's.</summary>
+    private void Begin()
+    {
+        if (_begun) return;
+        _begun = true;
+        const BindingFlags StaticFields = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        foreach (var assembly in _previous)
+            foreach (var type in TypesOf(assembly))
+            {
+                if (type.ContainsGenericParameters) continue;
+                foreach (var field in type.GetFields(StaticFields))
+                {
+                    if (!typeof(CVar).IsAssignableFrom(field.FieldType)) continue;
+                    try
+                    {
+                        if (field.GetValue(null) is CVar setting) CVars.Replaced(setting);
+                    }
+                    catch (TargetInvocationException failure)
+                    {
+                        Lose($"{type.Name}'s settings could not be read: {failure.InnerException?.Message}");
+                    }
+                }
+            }
+        CVars.SwapCode(this);
+        GameApplication.SwapOpened(this);
+    }
+
+    private static Type[] TypesOf(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException partly)
+        {
+            return [.. partly.Types.OfType<Type>()];
+        }
+    }
+
+    /// <summary>A handler an engine object holds, such as an event's, with each of its methods of the older code made
+    /// the newer code's method of the same name on what its target became: the handler itself when none is the older
+    /// code's. A method the newer code does not have is let go, and listed in <see cref="Lost"/>.</summary>
+    public TDelegate? Remake<TDelegate>(TDelegate? handler) where TDelegate : Delegate
+    {
+        if (handler is null) return null;
+        foreach (var single in handler.GetInvocationList())
+            if (single.Target is { } target && IsPrevious(target.GetType()) || single.Method.DeclaringType is { } owner && IsPrevious(owner))
+                return (TDelegate?)RemakeHandler(handler, typeof(TDelegate));
+        return handler;
+    }
 
     /// <summary>Whether <paramref name="type"/> is the older code's, or made of its types, such as a list of them.</summary>
     public bool IsPrevious(Type type)
@@ -157,7 +230,32 @@ public sealed class CodeReload
         remembered = made;
         making.Copy(this, previous, made, making.Next.Name);
         Remade++;
+        if (made is Script or GameSystem or GameState or GameService) _told.Add(made);
         return made;
+    }
+
+    /// <summary>Tells each script, system, game state and service made again that it was, in the order they were made:
+    /// its <c>OnReloaded</c>. What one throws is lost with where, and the others are told still.</summary>
+    public void Finish()
+    {
+        foreach (var made in _told)
+        {
+            try
+            {
+                switch (made)
+                {
+                    case Script script: script.RunReloaded(); break;
+                    case GameSystem system: system.RunReloaded(); break;
+                    case GameState state: state.RunReloaded(); break;
+                    case GameService service: service.RunReloaded(); break;
+                }
+            }
+            catch (Exception failure)
+            {
+                Lose($"{made.GetType().Name}'s OnReloaded threw: {failure.Message}");
+            }
+        }
+        _told.Clear();
     }
 
     private Making? MakingOf(Type previous)
@@ -374,7 +472,9 @@ public sealed class CodeReload
                 else Lose($"an item of a {newer.Name} fits no {element.Name} of the newer code");
             converted = madeList;
         }
-        else if (type.IsConstructedGenericType && !IsPrevious(type.GetGenericTypeDefinition())) return false;
+        // An engine object made of the older code's types holds what only the engine knows how to make again; an engine
+        // struct, such as a resource's handle, is data, copied field by field as the game's own.
+        else if (type.IsConstructedGenericType && !type.IsValueType && !IsPrevious(type.GetGenericTypeDefinition())) return false;
         else if (type.IsValueType)
         {
             var making = MakingOf(type)!;

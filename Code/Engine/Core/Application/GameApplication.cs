@@ -231,6 +231,10 @@ public class GameApplication : IDisposable
     /// <c>fluxion run</c> does for hot reload.</summary>
     public static event Action<GameApplication>? Opened;
 
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    internal static void SwapOpened(Fluxion.Core.Scripting.CodeReload reload) => Opened = reload.Remake(Opened);
+
     /// <summary>At the start of each frame, before anything of it runs: where code is swapped between frames.</summary>
     public event Action? FrameStarting;
 
@@ -305,6 +309,10 @@ public class GameApplication : IDisposable
     [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
     internal void SwapCode(Fluxion.Core.Scripting.CodeReload reload)
     {
+        Plugins.SwapCode(reload);
+        FrameStarting = reload.Remake(FrameStarting);
+        Console.SwapCode(reload);
+        Resources.SwapCode(reload);
         if (State is not { } state) return;
         var world = state.WorldIfActive;
         if (reload.IsPrevious(state.GetType()))
@@ -313,6 +321,7 @@ public class GameApplication : IDisposable
             else reload.Lose($"{state.GetType().Name}, the game state, is not in the newer code: it runs on as it was");
         }
         world?.SwapCode(reload);
+        if (world is not null) Plugins.AddMissingSystemsTo(world);
     }
 
     /// <summary>Moves to <paramref name="state"/>: the one before lets go of its world first. Null leaves the

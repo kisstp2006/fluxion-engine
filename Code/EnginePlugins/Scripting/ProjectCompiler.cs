@@ -118,6 +118,21 @@ public sealed class ProjectCompiler : IDisposable
             : new ProjectBuildResult(_project, null, problems);
     }
 
+    /// <summary>Compiles from now on against <paramref name="image"/> in place of the reference to the assembly named
+    /// <paramref name="assembly"/>: the newer code of another project this one uses, compiled in memory. Whether this
+    /// project references it.</summary>
+    public bool Reference(string assembly, byte[] image)
+    {
+        foreach (var reference in _compilation.References)
+            if (reference is PortableExecutableReference { FilePath: { } path }
+                && string.Equals(Path.GetFileNameWithoutExtension(path), assembly, StringComparison.OrdinalIgnoreCase))
+            {
+                _compilation = _compilation.ReplaceReference(reference, MetadataReference.CreateFromImage(image, filePath: path));
+                return true;
+            }
+        return false;
+    }
+
     private SyntaxTree Parse(string path)
     {
         using var file = File.OpenRead(path);

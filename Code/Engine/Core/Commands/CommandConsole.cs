@@ -72,6 +72,22 @@ public sealed class CommandConsole
 
     public bool Remove(string name) => _commands.Remove(name);
 
+    /// <summary>The commands and listeners of the older code made the newer code's; a command whose method the newer
+    /// code does not have is taken out.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    internal void SwapCode(Fluxion.Core.Scripting.CodeReload reload)
+    {
+        foreach (var command in _commands.Values.ToList())
+        {
+            var run = reload.Remake(command.Run);
+            if (run == command.Run) continue;
+            if (run is null) _commands.Remove(command.Name);
+            else _commands[command.Name] = command with { Run = run };
+        }
+        LinePrinted = reload.Remake(LinePrinted);
+    }
+
     public void Print(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Output));
     public void PrintError(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Error));
     public void PrintWarning(string text) => Say(new ConsoleLine(text, ConsoleLineKind.Warning));

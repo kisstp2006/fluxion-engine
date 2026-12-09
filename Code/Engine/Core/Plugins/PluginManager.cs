@@ -118,6 +118,58 @@ public sealed class PluginManager : IDisposable
         foreach (var service in _updated) service.RunUpdate();
     }
 
+    /// <summary>The plugins, services and settings sections of the older code made again in the newer, with their
+    /// fields kept; each plugin's description is the newer code's, so its systems are the newer ones.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    internal void SwapCode(Fluxion.Core.Scripting.CodeReload reload)
+    {
+        for (var index = 0; index < _started.Count; index++)
+            if (PluginCatalog.Find(_started[index].Id) is { } newer) _started[index] = newer;
+        for (var index = 0; index < _plugins.Count; index++)
+            if (reload.IsPrevious(_plugins[index].GetType()) && reload.Remake(_plugins[index]) is GamePlugin made) _plugins[index] = made;
+        for (var index = 0; index < _services.Count; index++)
+        {
+            var service = _services[index];
+            if (!reload.IsPrevious(service.GetType())) continue;
+            if (reload.Remake(service) is not GameService made)
+            {
+                reload.Lose($"the service {service.GetType().Name} is not in the newer code: it runs on as it was");
+                continue;
+            }
+            _services[index] = made;
+        }
+        Rekey(_serviceByType, reload);
+        Rekey(_settingsByType, reload);
+        _updated = [.. _services];
+    }
+
+    /// <summary>Each value of the older code made again, under the newer code's type.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Fluxion.Core.Scripting.CodeReload.Why)]
+    private static void Rekey<TValue>(Dictionary<Type, TValue> byType, Fluxion.Core.Scripting.CodeReload reload) where TValue : class
+    {
+        foreach (var (type, value) in byType.ToList())
+        {
+            if (!reload.IsPrevious(type) && !reload.IsPrevious(value.GetType())) continue;
+            byType.Remove(type);
+            if (reload.Remake(value) is TValue made) byType[reload.Newer(type) ?? made.GetType()] = made;
+            else reload.Lose($"{type.Name} is not in the newer code, so it is let go");
+        }
+    }
+
+    /// <summary>The systems the plugins that are on list that <paramref name="world"/> does not have: what the newer
+    /// code of a reload adds.</summary>
+    public void AddMissingSystemsTo(GameWorld world)
+    {
+        foreach (var plugin in _started)
+            foreach (var system in plugin.Systems)
+            {
+                var made = system();
+                if (!world.Schedule.Holds(made.GetType())) world.AddSystem(made);
+            }
+    }
+
     /// <summary>The systems of the plugins that are on, added to a world as a state makes it.</summary>
     public void AddSystemsTo(GameWorld world)
     {

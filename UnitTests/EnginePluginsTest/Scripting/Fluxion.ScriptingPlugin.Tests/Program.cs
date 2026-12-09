@@ -48,12 +48,13 @@ if (args is ["bench"])
 }
 Reloads();
 BuildsRead();
-UsedCodeStays();
+UsedCodeReloadsWithItsUser();
 ApiDescribed();
 ApiCalled();
 GameApiReloads();
 GraphsRun();
 GraphFilesReload();
+PluginsReload();
 Console.WriteLine($"Fluxion.ScriptingPlugin: {checks} checks passed");
 return;
 
@@ -81,6 +82,7 @@ void Reloads()
     Check(Game.Read<object>(script, "Partner") == partner.Scripts[0] && Game.Read<int>(script, "_frames") == 4,
           "another script as the one it became, a private field kept");
     Check(Game.Read<int>(script, "Armor") == 5, "a field new to the code gets the newer constructor's value");
+    Check(Game.Read<int>(script, "Reloads") == 1, "and its OnReloaded ran once, OnStart not again");
     var done = Game.Read<Action>(script, "Done")!;
     done();
     Check(done.Target == script && done.Method.DeclaringType == script.GetType() && Game.Read<int>(script, "Finished") == 1,
@@ -97,6 +99,7 @@ void Reloads()
     Check(Game.Read<int>(script, "SeenMarker") == 7, "a component of the game kept its data in the world");
     var counter = world.Schedule.SystemsIn(Phase.Update).Single(system => system.GetType().Name == "Counter");
     Check(counter.GetType().Assembly == code.Assembly && Game.Read<int>(counter, "Runs") == 4 + 200, "the game's system went on, its count kept");
+    Check(Game.Read<int>(counter, "Reloads") == 1, "and was told it was reloaded");
     for (var frame = 0; frame < 90; frame++) world.Step();
     Check(Game.Read<int>(script, "Waited") == 0, "what the older code awaited never comes back");
 
@@ -135,7 +138,8 @@ void BuildsRead()
     Check(succeeded.AssemblyPath == @"C:\Meadow\Game\bin\Debug\net10.0\Meadow.dll" && succeeded.Diagnostics.Count == 0, "the assembly the project built, not one it used");
 }
 
-void UsedCodeStays()
+// A project another uses, reloaded: the one using it is built again against it, and both are swapped in one reload.
+void UsedCodeReloadsWithItsUser()
 {
     using var scripting = new ScriptingHost();
     using var world = new GameWorld(new FrameTime(FrameSeconds));
@@ -149,9 +153,21 @@ void UsedCodeStays()
     world.Step();
     world.Step();
     Check(Game.Read<int>(entity.Scripts[0], "Value") == 4, "its script calls the library's code");
-    Check(scripting.Host.Reload(lib, library) == ScriptingStatus.LoadFailed
-          && scripting.Host.Diagnostics(lib).Single().Message.Contains("running the game again"), "a project another uses waits for the next run");
-    Check(scripting.Host.Version(user) == 1, "and the one using it is as it was");
+    var newer = Game.CompileLibrary(factor: 3);
+    Check(scripting.Host.Reload(lib, newer) == ScriptingStatus.LoadFailed
+          && scripting.Host.Diagnostics(lib).Single().Message.Contains("did not build against its newer code"),
+          "a project another uses is not reloaded without that one built against it");
+    var usesPath = Path.GetFullPath("Uses/Uses.csproj");
+    scripting.CSharp.Built(new ProjectBuildResult(usesPath, [], Game.CompileUser(newer, extra: true), null));
+    var olderUser = scripting.CSharp.CodeOf(user)!.Assembly;
+    Check(scripting.Host.Reload(lib, newer) == ScriptingStatus.Ok, "with it, both reload as one");
+    var userCode = scripting.CSharp.CodeOf(user)!;
+    Check(userCode.Assembly != olderUser && scripting.Host.Version(user) == 1 && userCode.Assembly.GetType("Uses.Extra") is not null,
+          "the user's module takes its newer code in place");
+    Check(entity.Scripts[0].GetType().Assembly == userCode.Assembly && Game.Read<int>(entity.Scripts[0], "Value") == 4,
+          "its script is the newer code's, its value kept");
+    world.Step();
+    Check(Game.Read<int>(entity.Scripts[0], "Value") == 12, "and calls the library's newer code");
 }
 
 // The engine's part of the API, as the graph compiler reads the core's description of it.
@@ -360,16 +376,37 @@ void SaveBench()
               $"save {number} runs the newer code");
         return took;
     }
+    // A change to the plugins' code, which the game uses: the game is built again against it, and both reload as one.
+    var tune = Path.Combine(folder, "Plugins", "Tune.cs");
+    double SaveTune(int value, WatcherChangeTypes change)
+    {
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
+        File.WriteAllText(tune, $"namespace Meadow.Plugins;\npublic static class Tune {{ public static int Value => {value}; }}\n");
+        run.FileChanged(tune, change);
+        run.BuildPending();
+        run.LoadBuilt();
+        var took = System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds;
+        Check(run.Game?.GetType("Meadow.UsesTune")?.GetMethod("Read")?.Invoke(null, null) is int read && read == value,
+              $"plugins save {value} runs in the game");
+        return took;
+    }
     try
     {
         var compiled = Enumerable.Range(1, Saves).Select(number => Save(number, WatcherChangeTypes.Changed)).Order().ToArray();
         var built = Save(Saves + 1, WatcherChangeTypes.Created);
         Console.WriteLine($"a saved change loaded, compiled in the process: {compiled[0],6:F0} ms best, {compiled[Saves / 2],6:F0} ms median");
         Console.WriteLine($"a saved change loaded, built by MSBuild:        {built,6:F0} ms");
+        File.WriteAllText(state, original + "public static class UsesTune { public static int Read() => Meadow.Plugins.Tune.Value; }\n");
+        run.FileChanged(state, WatcherChangeTypes.Changed);
+        var pluginsBuilt = SaveTune(1, WatcherChangeTypes.Created);
+        var pluginsCompiled = Enumerable.Range(2, Saves).Select(value => SaveTune(value, WatcherChangeTypes.Changed)).Order().ToArray();
+        Console.WriteLine($"a saved change to the plugins loaded with the game, compiled in the process: {pluginsCompiled[0],6:F0} ms best, {pluginsCompiled[Saves / 2],6:F0} ms median");
+        Console.WriteLine($"a saved change to the plugins loaded with the game, built by MSBuild:        {pluginsBuilt,6:F0} ms");
     }
     finally
     {
         File.WriteAllText(state, original);
+        if (File.Exists(tune)) File.Delete(tune);
     }
 }
 
@@ -433,6 +470,67 @@ unsafe void GraphFilesReload()
     finally
     {
         Directory.Delete(folder, recursive: true);
+    }
+}
+
+// A plugin of the game's code reloaded in a running application: its service and settings section made again in the
+// newer code with their fields kept and told so, and the system the newer code adds put into the world.
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The tests run on the JIT.")]
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "The tests run on the JIT.")]
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The tests run on the JIT.")]
+void PluginsReload()
+{
+    var user = Path.Combine(Path.GetTempPath(), $"fluxion-plugins-reload-{Environment.ProcessId}");
+    try
+    {
+        using var scripting = new ScriptingHost();
+        scripting.Host.Load(Path.GetFullPath("Weather/Weather.csproj"), Game.CompileWeather(1), out var module);
+        using var application = new Fluxion.Core.Application.GameApplication(new Fluxion.Core.Application.GameApplicationOptions { Backend = Fluxion.Platform.Backend.None, UserRoot = user, Plugins = ["Weather"] });
+        scripting.CSharp.Attach(application);
+        application.SetState(new PlainState());
+        object Of(string kind, string name)
+        {
+            var type = scripting.CSharp.CodeOf(module)!.Assembly.GetType("Swap.Plugins.Weather." + name)!;
+            return typeof(Fluxion.Core.Plugins.PluginManager).GetMethod(kind)!.MakeGenericMethod(type).Invoke(application.Plugins, null)!;
+        }
+        for (var frame = 0; frame < 3; frame++) application.RunFrame();
+        Check(Game.Read<int>(Of("Service", "Forecast"), "Updates") == 3, "the game's plugin runs its service");
+        var code = scripting.CSharp.CodeOf(module)!.Assembly;
+        _ = code.GetType("Swap.Plugins.Weather.Knobs")!.GetField("Wind")!.GetValue(null);
+        Check(Fluxion.Core.Configuration.CVars.Find("weather.wind")!.TrySetText("7", out _), "the game's setting is set");
+        Directory.CreateDirectory(user);
+        File.WriteAllText(Path.Combine(user, "soup.txt"), "soup");
+        var older = Of("Service", "Forecast");
+        older.GetType().GetMethod("Cook")!.Invoke(older, [application.Resources, "user://soup.txt"]);
+        Check(older.GetType().GetMethod("Dish")!.Invoke(older, [application.Resources]) is { } soup && Game.Read<string>(soup, "Text") == "soup",
+              "a resource of the game's own type loads");
+        Check(scripting.Host.Reload(module, Game.CompileWeather(2)) == ScriptingStatus.Ok, "the plugin's code reloads");
+        var forecast = Of("Service", "Forecast");
+        var settings = Of("Settings", "WeatherSettings");
+        Check(Game.Read<int>(forecast, "Updates") == 3 && Game.Read<int>(forecast, "Reloads") == 1,
+              "its service is the newer code's, its fields kept, and was told it was reloaded");
+        Check(Game.Read<int>(settings, "Rain") == 3 && Game.Read<int>(settings, "Snow") == 4,
+              "its settings section is the newer code's, with the field new to it");
+        var newerCode = scripting.CSharp.CodeOf(module)!.Assembly;
+        var wind = (Fluxion.Core.Configuration.CVar)newerCode.GetType("Swap.Plugins.Weather.Knobs")!.GetField("Wind")!.GetValue(null)!;
+        Check(wind.ValueText == "7" && Fluxion.Core.Configuration.CVars.Find("weather.wind") == wind,
+              "the newer code's setting of the same name takes the older one's place, and its value");
+        Check(forecast.GetType().GetMethod("Dish")!.Invoke(forecast, [application.Resources]) is { } dish
+              && dish.GetType().Assembly == newerCode && Game.Read<string>(dish, "Text") == "soup",
+              "a resource of the game's own type is the newer code's, and the handle the service kept still names it");
+        application.Console.Execute("rain");
+        Check(application.Console.Lines.Last().Text == "rain 100", "the console's command runs the newer code");
+        var ticks = Game.Read<int>(forecast, "Ticks");
+        application.RunFrame();
+        Check(Game.Read<int>(forecast, "Ticks") == ticks + 100, "and the frame's handler the newer service's");
+        var world = application.State!.World;
+        Check(world.Schedule.SystemsIn(Phase.Update).Any(system => system.GetType().Name == "Clouds" && Game.Read<int>(system, "Runs") == 1),
+              "and the system the newer code adds runs in the world");
+    }
+    finally
+    {
+        if (Fluxion.Core.Configuration.CVars.Find("weather.wind") is { } wind) Fluxion.Core.Configuration.CVars.Unregister(wind);
+        if (Directory.Exists(user)) Directory.Delete(user, recursive: true);
     }
 }
 
@@ -550,6 +648,8 @@ internal static class Game
             public System.Action? Done;
             private int _frames;
             //V2 public int Armor = 5;
+            public int Reloads;
+            //V2 protected override void OnReloaded() => Reloads++;
 
             protected override async void OnStart()
             {
@@ -577,7 +677,8 @@ internal static class Game
 
         public sealed class Counter : GameSystem
         {
-            public int Runs;
+            public int Runs, Reloads;
+            //V2 protected override void OnReloaded() => Reloads++;
 
             protected override void Update() => Runs += RUN_STEP;
         }
@@ -591,6 +692,71 @@ internal static class Game
                            .Replace("RUN_STEP", version == 1 ? "1" : "100").Replace($"//V{version} ", "");
         return Build("Game", source);
     }
+
+    /// <summary>A plugin of the game's with a service and a settings section, version 1 or 2: the second gives the
+    /// settings a field more, tells its service it was reloaded, and adds a system.</summary>
+    public static byte[] CompileWeather(int version) => Build("Weather", """
+        using System.Collections.Generic;
+        using Fluxion.Core.Commands;
+        using Fluxion.Core.Configuration;
+        using Fluxion.Core.Plugins;
+        using Fluxion.Core.Project;
+        using Fluxion.Core.Resources;
+        using Fluxion.Core.World;
+
+        namespace Swap.Plugins.Weather;
+
+        [Plugin("Weather")]
+        public sealed class WeatherPlugin : GamePlugin
+        {
+            public override void Start(PluginContext context)
+            {
+                var application = context.Application!;
+                application.Resources.AddLoader(new RecipeLoader());
+                application.FrameStarting += context.Service<Forecast>().Tick;
+                application.Console.Add(new ConsoleCommand("rain", "Says how it rains", Rain));
+            }
+
+            private static void Rain(CommandConsole console, IReadOnlyList<string> arguments) => console.Print("rain VERSION");
+        }
+
+        public static class Knobs
+        {
+            public static readonly IntCVar Wind = new("weather.wind", 1, "How windy it is");
+        }
+
+        public sealed class Recipe
+        {
+            public string Text = "";
+        }
+
+        public sealed class RecipeLoader : ResourceLoader<Recipe, string>
+        {
+            protected override string Decode(byte[] bytes, string path) => System.Text.Encoding.UTF8.GetString(bytes);
+            protected override Recipe Create(string decoded, string path) => new() { Text = decoded };
+        }
+
+        [ProjectSettings("weather")]
+        public sealed class WeatherSettings
+        {
+            public int Rain = 3;
+            //V2 public int Snow = 4;
+        }
+
+        public sealed class Forecast(WeatherSettings settings) : GameService
+        {
+            public WeatherSettings Settings { get; } = settings;
+            public int Updates, Reloads, Ticks;
+            public Handle<Recipe> Soup;
+            protected override void Update() => Updates++;
+            public void Tick() => Ticks += VERSION;
+            public void Cook(ResourceManager resources, string path) => Soup = resources.Load<Recipe>(path);
+            public Recipe? Dish(ResourceManager resources) => resources.Get(Soup);
+            //V2 protected override void Reloaded() => Reloads++;
+        }
+
+        //V2 public sealed class Clouds : GameSystem { public int Runs; protected override void Update() => Runs++; }
+        """.Replace($"//V{version} ", "").Replace("VERSION", version == 1 ? "1" : "100"));
 
     /// <summary>The bench's guard, version 1 or 2: the second has a field more.</summary>
     public static byte[] CompileBench(int version) => Build("Bench", """
@@ -628,10 +794,12 @@ internal static class Game
         }
         """.Replace($"//V{version} ", ""));
 
-    public static byte[] CompileLibrary() =>
-        Build("Lib", "namespace Lib; public static class Numbers { public static int Twice(int value) => value * 2; }");
+    /// <summary>A library whose one function multiplies by <paramref name="factor"/>.</summary>
+    public static byte[] CompileLibrary(int factor = 2) =>
+        Build("Lib", $"namespace Lib; public static class Numbers {{ public static int Twice(int value) => value * {factor}; }}");
 
-    public static byte[] CompileUser(byte[] library) => Build("Uses", """
+    /// <summary>A project using the library's function; <paramref name="extra"/> gives it a type more.</summary>
+    public static byte[] CompileUser(byte[] library, bool extra = false) => Build("Uses", """
         using Fluxion.Core.Scripting;
         namespace Uses;
         public sealed class Doubler : Script
@@ -639,7 +807,7 @@ internal static class Game
             public int Value = 1;
             protected override void OnUpdate(float delta) => Value = Lib.Numbers.Twice(Value);
         }
-        """, MetadataReference.CreateFromImage(library));
+        """ + (extra ? "public sealed class Extra { }" : ""), MetadataReference.CreateFromImage(library));
 
     /// <summary>A game with a component and a function of the scripting API, which multiplies by
     /// <paramref name="times"/>; <paramref name="more"/> gives it another function.</summary>
@@ -679,7 +847,7 @@ internal static class Game
             .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path));
         var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source, parsing, path: name + ".cs")], [.. references, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, deterministic: true));
-        var generators = new IIncrementalGenerator[] { new ScriptGenerator(), new SceneGenerator(), new SystemGenerator(), new ComponentGenerator(), new ApiGenerator() };
+        var generators = new IIncrementalGenerator[] { new ScriptGenerator(), new SceneGenerator(), new SystemGenerator(), new ComponentGenerator(), new ApiGenerator(), new PluginGenerator() };
         CSharpGeneratorDriver.Create(generators.Select(GeneratorExtensions.AsSourceGenerator), parseOptions: parsing)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
         using var image = new MemoryStream();
@@ -744,3 +912,6 @@ internal sealed class Probe(Action during) : GameSystem
 
     protected override void Update() => during();
 }
+
+/// <summary>A game state with nothing of its own: a world for a plugin's systems.</summary>
+internal sealed class PlainState : Fluxion.Core.Application.GameState;

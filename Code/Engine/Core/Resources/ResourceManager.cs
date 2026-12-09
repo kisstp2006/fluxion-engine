@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
@@ -64,6 +65,22 @@ public sealed class ResourceManager : IDisposable
         if (slot >= _stores.Length) Array.Resize(ref _stores, slot + 1);
         if (_stores[slot] is Store<T> store) store.Loader = loader;
         else _stores[slot] = new Store<T>(loader);
+    }
+
+    /// <summary>The older code's loaders made the newer code's, and the stores of its own resource types moved to the
+    /// newer types, each resource made again in its slot: a handle to one names it still.</summary>
+    [RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+    [RequiresDynamicCode(Scripting.CodeReload.Why)]
+    internal void SwapCode(Scripting.CodeReload reload)
+    {
+        foreach (var store in _stores.ToList())
+            if (store is not null && store.SwapCode(reload) is { } moved)
+            {
+                _stores[Array.IndexOf(_stores, store)] = null;
+                var (slot, made) = moved;
+                if (slot >= _stores.Length) Array.Resize(ref _stores, slot + 1);
+                _stores[slot] = made;
+            }
     }
 
     private Store<T> StoreOf<T>() where T : class =>
@@ -240,6 +257,12 @@ public sealed class ResourceManager : IDisposable
     private abstract class Store
     {
         internal abstract void ReleaseAll();
+
+        /// <summary>Its loader and resources of the older code made the newer code's. A store of a type of the older
+        /// code gives the newer type's store and its slot, to take its place.</summary>
+        [RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [RequiresDynamicCode(Scripting.CodeReload.Why)]
+        internal abstract (int Slot, Store Made)? SwapCode(Scripting.CodeReload reload);
     }
 
     private sealed class Store<T>(ResourceLoader<T> loader) : Store where T : class
@@ -304,6 +327,54 @@ public sealed class ResourceManager : IDisposable
             var next = entry.Generation + 1;
             entry = new Entry { Path = "", Generation = next == 0 ? 1 : next };
             _free.Push(slot);
+        }
+
+        [RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [RequiresDynamicCode(Scripting.CodeReload.Why)]
+        internal override (int Slot, Store Made)? SwapCode(Scripting.CodeReload reload)
+        {
+            if (reload.IsPrevious(typeof(T)))
+            {
+                if (reload.Newer(typeof(T)) is not { } newer)
+                {
+                    reload.Lose($"{typeof(T).Name}, a type of resource, is not in the newer code, so its resources are let go");
+                    return null;
+                }
+                var move = typeof(Store<T>).GetMethod(nameof(MoveTo), BindingFlags.Instance | BindingFlags.NonPublic)!.MakeGenericMethod(newer);
+                return ((int, Store)?)move.Invoke(this, [reload]);
+            }
+            if (reload.IsPrevious(Loader.GetType()) && reload.Remake(Loader) is ResourceLoader<T> loader) Loader = loader;
+            for (var slot = 0; slot < _used; slot++)
+                if (_entries[slot].Resource is { } resource && reload.IsPrevious(resource.GetType()))
+                    _entries[slot].Resource = reload.Remake(resource) as T;
+            return null;
+        }
+
+        /// <summary>The newer type's store, with each resource made again in its slot and the loader made again.</summary>
+        [RequiresUnreferencedCode(Scripting.CodeReload.Why)]
+        [RequiresDynamicCode(Scripting.CodeReload.Why)]
+        private (int, Store)? MoveTo<TNewer>(Scripting.CodeReload reload) where TNewer : class
+        {
+            if (reload.Remake(Loader) is not ResourceLoader<TNewer> loader)
+            {
+                reload.Lose($"the loader of {typeof(T).Name} is not in the newer code, so its resources are let go");
+                return null;
+            }
+            var made = new Store<TNewer>(loader);
+            if (made._entries.Length < _entries.Length) Array.Resize(ref made._entries, _entries.Length);
+            for (var slot = 0; slot < _used; slot++)
+            {
+                ref readonly var entry = ref _entries[slot];
+                made._entries[slot] = new Store<TNewer>.Entry
+                {
+                    Resource = entry.Resource is null ? null : reload.Remake(entry.Resource) as TNewer,
+                    Path = entry.Path, Id = entry.Id, Error = entry.Error, Generation = entry.Generation, Holders = entry.Holders, State = entry.State,
+                };
+            }
+            made._used = _used;
+            foreach (var slot in _free.Reverse()) made._free.Push(slot);
+            foreach (var (key, slot) in _byKey) made._byKey[key] = slot;
+            return (StoreSlot<TNewer>.Value, made);
         }
 
         internal override void ReleaseAll()
