@@ -81,8 +81,9 @@ public sealed partial class PhysicsWorld3D
         var up = state.UpDirection.LengthSquared() > LeastMotion ? Vector3.Normalize(state.UpDirection) : Vector3.UnitY;
         var motion = state.Velocity * World.Time.Delta;
         var collided = false;
-        var met = SlidesOf(character);
-        for (var slide = 0; slide < Math.Max(state.MaxSlides, 1u); slide++)
+        var slides = (int)Math.Max(state.MaxSlides, 1u);
+        var met = SlidesOf(character, slides);
+        for (var slide = 0; slide < slides; slide++)
         {
             if (motion.LengthSquared() < LeastMotion) break;
             if (Advance(ref mover, motion, out _, out var rest) is not { } hit) break;
@@ -149,7 +150,9 @@ public sealed partial class PhysicsWorld3D
         return ref state;
     }
 
-    private List<Collision3D> SlidesOf(EntityId character)
+    /// <summary>The character's list of what its slide met, emptied, with room for every slide: the first thing it
+    /// meets takes no memory.</summary>
+    private List<Collision3D> SlidesOf(EntityId character, int slides)
     {
         if (++_slideSweep == 0)
         {
@@ -160,8 +163,9 @@ public sealed partial class PhysicsWorld3D
             _deadSlides.Clear();
         }
         ref var met = ref CollectionsMarshal.GetValueRefOrAddDefault(_slides, character, out _);
-        met ??= [];
+        met ??= new List<Collision3D>(slides);
         met.Clear();
+        met.EnsureCapacity(slides);
         return met;
     }
 
