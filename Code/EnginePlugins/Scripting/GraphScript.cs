@@ -113,11 +113,11 @@ public sealed unsafe class GraphScript : Script, IScriptVariables
         if (_graph!.Graphs.Host.CallHook(_graph.Module, hook, _pointer, args, &taken) == ScriptingStatus.Ok && taken != 0) input.Handled = true;
     }
 
-    bool IScriptVariables.ReadVariable(SceneReader scene, string name, JsonElement value)
+    bool IScriptVariables.ReadVariable(SceneReader scene, string name, ref Utf8JsonReader value)
     {
         // Text is no graph variable's, so a UUID is an entity a handle names: found in the scene first, then the world.
-        if (value.ValueKind == JsonValueKind.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(value, name);
-        else (_given ??= [])[name] = value.GetRawText();
+        if (value.TokenType == JsonTokenType.String && Uuid.TryParse(value.GetString(), out _)) (_givenEntities ??= [])[name] = scene.Entity(ref value, name);
+        else (_given ??= [])[name] = scene.RawText(ref value);
         return true;
     }
 

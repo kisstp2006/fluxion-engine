@@ -19,8 +19,9 @@ public enum ScriptHooks : byte
     All = Start | FixedUpdate | Update | Stop | Input | UnhandledInput,
 }
 
-/// <summary>Reads the fields a scene gives a script over what it holds; says how many it found.</summary>
-public delegate int ScriptFieldsReader<in TScript>(SceneReader reader, JsonElement fields, TScript script) where TScript : Script;
+/// <summary>Reads the field of a script whose key <paramref name="json"/> is at: whether it is one of its fields. When
+/// it is, the value is read and the reader left at its end; when not, the reader is left at the key.</summary>
+public delegate bool ScriptFieldsReader<in TScript>(SceneReader reader, ref Utf8JsonReader json, TScript script) where TScript : Script;
 
 /// <summary>Writes a script's fields that do not hold what <paramref name="defaults"/>, a new one, holds.</summary>
 public delegate void ScriptFieldsWriter<in TScript>(SceneWriter writer, TScript script, TScript defaults) where TScript : Script;
@@ -124,8 +125,8 @@ public class ScriptType
         return null;
     }
 
-    /// <summary>Reads what a scene gives the fields; says how many fields it found.</summary>
-    internal virtual int Read(SceneReader reader, JsonElement fields, Script script) => 0;
+    /// <summary>Reads the field whose key a scene's reader is at: whether it is one of its fields.</summary>
+    internal virtual bool Read(SceneReader reader, ref Utf8JsonReader json, Script script) => false;
 
     internal virtual void Write(SceneWriter writer, Script script) { }
 
@@ -149,8 +150,8 @@ public sealed class ScriptType<TScript>(string name, ScriptHooks hooks, Func<TSc
     /// <summary>A field by its name, typed: null when it has none of that name and type.</summary>
     public ScriptField<TScript, TValue>? Field<TValue>(string name) => Field(name) as ScriptField<TScript, TValue>;
 
-    internal override int Read(SceneReader reader, JsonElement fields, Script script) =>
-        read is null ? 0 : read(reader, fields, (TScript)script);
+    internal override bool Read(SceneReader reader, ref Utf8JsonReader json, Script script) =>
+        read is not null && read(reader, ref json, (TScript)script);
 
     internal override void Write(SceneWriter writer, Script script)
     {

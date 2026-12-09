@@ -7,9 +7,10 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Core.Scenes;
 
-/// <summary>Reads a component's fields that a scene gives over <paramref name="value"/>, which starts as the
-/// component's default, or as what an instance's scene gave it.</summary>
-public delegate void SceneFieldsReader<T>(SceneReader reader, JsonElement fields, ref T value) where T : unmanaged;
+/// <summary>Reads the field of a struct whose key <paramref name="json"/> is at over <paramref name="value"/>, which
+/// starts as the default, or as what an instance's scene gave it: whether it is one of its fields. When it is, the
+/// value is read and the reader left at its end; when not, the reader is left at the key.</summary>
+public delegate bool SceneFieldsReader<T>(SceneReader reader, ref Utf8JsonReader json, ref T value);
 
 /// <summary>Writes a component's fields that do not hold their defaults.</summary>
 public delegate void SceneFieldsWriter<T>(SceneWriter writer, in T value, in T defaults) where T : unmanaged;
@@ -29,7 +30,7 @@ public abstract class SceneComponent(string name, Type type)
     public IReadOnlyList<SceneField> Fields { get; init; } = [];
 
     internal abstract ushort IdIn(Ecs.World world);
-    internal abstract void Read(SceneReader reader, EntityId entity, JsonElement fields, bool overriding);
+    internal abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding);
     internal abstract void Write(SceneWriter writer, EntityId entity, bool disabled);
     internal abstract void Remove(Ecs.World world, EntityId entity);
 }
@@ -42,9 +43,9 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 
     internal override ushort IdIn(Ecs.World world) => world.Id<T>();
 
-    internal override void Read(SceneReader reader, EntityId entity, JsonElement fields, bool overriding)
+    internal override void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding)
     {
-        if (fields.ValueKind != JsonValueKind.Object) reader.Fail(Name, "a component, which is an object of its fields");
+        if (json.TokenType != JsonTokenType.StartObject) reader.Fail(Name, "a component, which is an object of its fields");
         var world = reader.World.Entities;
         var value = _defaults;
         var held = false;
@@ -58,8 +59,15 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
             }
         }
         var on = !world.IsDisabled<T>(entity) || !held;
-        if (fields.TryGetProperty(EnabledKey, out var enabled)) on = reader.Boolean(enabled, EnabledKey);
-        read(reader, fields, ref value);
+        while (SceneReader.NextField(ref json))
+        {
+            if (json.ValueTextEquals("enabled"u8))
+            {
+                json.Read();
+                on = reader.Boolean(ref json, EnabledKey);
+            }
+            else if (!read(reader, ref json, ref value)) json.Skip();
+        }
         if (held) world.FindEvenDisabled<T>(entity) = value;
         else world.Add(entity, value);
         if (!on) world.SetEnabled<T>(entity, false);
@@ -114,9 +122,9 @@ public static class SceneComponents
         }
     }
 
-    public static SceneComponent? Find(string name)
+    public static SceneComponent? Find(ReadOnlySpan<char> name)
     {
-        lock (Guard) return ByName.GetValueOrDefault(name);
+        lock (Guard) return ByName.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var component) ? component : null;
     }
 
     /// <summary>All of them, by name.</summary>
