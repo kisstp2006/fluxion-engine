@@ -75,32 +75,26 @@ public sealed unsafe class EngineApi : IDisposable
     /// <summary>
     /// A part given again, by its module loaded again: each call and component the same takes the newer code in its
     /// slot. One whose signature changed is replaced in the core with a new slot, and the older slot refused, so what
-    /// linked to it before never calls it with the older arguments; what is new is added, and what is gone refused.
-    /// A part whose types are laid out otherwise is refused whole until the game runs again: what was compiled against
-    /// them would read them wrong.
+    /// linked to it before never calls it with the older arguments; what is new is added, a method new to a class
+    /// too, and what is gone refused. A type laid out otherwise is defined again under its name, and so is a record
+    /// with a field of one; each class, component, event and hook given otherwise, or of such a type, is given again
+    /// in place, and each call of such a type replaced, so what links to them again reads them as they are now.
     /// </summary>
     private void Update(Registered before, ScriptApiPart part)
     {
-        var olderTypes = before.Part.Types.ToDictionary(type => type.Name);
-        if (part.Types.Any(type => olderTypes.TryGetValue(type.Name, out var older) && !SameType(older, type)))
-        {
-            Log.Warning($"{part.Assembly}'s scripting types changed in a reload: what scripts call of it is refused until the game runs again");
-            foreach (var slot in before.Calls.Values) Point(ref _calls, slot, null);
-            foreach (var slot in before.Components.Values) Point(ref _components, slot, null);
-            return;
-        }
-        var changed = false;
-        foreach (var type in part.Types) Attempt(part, type.Name, () => Define(type));
+        var redefined = DefineTypes(before.Part, part);
+        var changed = redefined.Count > 0;
+        bool Otherwise(string? type) => type != null && redefined.Contains(type);
 
         var olderCalls = CallsOf(before.Part).ToDictionary(call => call.Name, call => call.Function);
-        var olderClasses = before.Part.Classes.Select(owner => owner.Name).ToHashSet();
+        var olderClasses = before.Part.Classes.ToDictionary(owner => owner.Name);
         var calls = new Dictionary<string, int>();
         foreach (var (name, function, owner) in CallsOf(part))
         {
             if (before.Calls.TryGetValue(name, out var slot))
             {
                 var older = olderCalls[name];
-                if (SameSignature(older, function))
+                if (SameSignature(older, function) && !Otherwise(function.Result) && !function.Parameters.Any(parameter => Otherwise(parameter.Type)))
                 {
                     Point(ref _calls, slot, function.Invoke);
                     calls[name] = slot;
@@ -116,12 +110,19 @@ public sealed unsafe class EngineApi : IDisposable
             {
                 changed |= AddFunction(part, function, calls);
             }
-            else if (olderClasses.Contains(owner))
+            else if (olderClasses.ContainsKey(owner))
             {
-                Log.Warning($"{part.Assembly}'s {name} is new to a class the scripting API has: run the game again to call it");
+                var newer = Take(ref _calls, ref _callCount, function.Invoke);
+                if (Attempt(part, name, () => _api.AddMethod(_api.Class(owner), Describe(function.Name, function, newer)))) calls[name] = newer;
+                changed = true;
             }
         }
-        foreach (var owner in part.Classes.Where(owner => !olderClasses.Contains(owner.Name))) changed |= AddClass(part, owner, calls);
+        foreach (var owner in part.Classes)
+        {
+            if (!olderClasses.TryGetValue(owner.Name, out var older)) changed |= AddClass(part, owner, calls);
+            else if (older.Type != owner.Type || older.Doc != owner.Doc || Otherwise(owner.Type))
+                changed |= Attempt(part, owner.Name, () => _api.ReplaceClass(owner.Name, ClassType(owner), doc: owner.Doc));
+        }
         foreach (var (name, slot) in before.Calls)
             if (!calls.ContainsKey(name)) Point(ref _calls, slot, null);
 
@@ -129,14 +130,16 @@ public sealed unsafe class EngineApi : IDisposable
         var components = new Dictionary<string, int>();
         foreach (var component in part.Components)
         {
-            if (!before.Components.TryGetValue(component.Name, out var slot)) changed |= AddComponent(part, component, components);
-            else if (olderComponents[component.Name].Type != component.Type)
-                Log.Warning($"{part.Assembly}'s component {component.Name} is of another record: run the game again to reach it");
-            else
+            if (!before.Components.TryGetValue(component.Name, out var slot))
             {
-                Point(ref _components, slot, component);
-                components[component.Name] = slot;
+                changed |= AddComponent(part, component, components);
+                continue;
             }
+            Point(ref _components, slot, component);
+            components[component.Name] = slot;
+            var older = olderComponents[component.Name];
+            if (older.Type != component.Type || older.Doc != component.Doc || Otherwise(component.Type))
+                changed |= Attempt(part, component.Name, () => _api.ReplaceComponent(component.Name, TypeNamed(component.Type), &Find, &Add, &Remove, (void*)slot, component.Doc));
         }
         foreach (var (name, slot) in before.Components)
             if (!components.ContainsKey(name)) Point(ref _components, slot, null);
@@ -145,18 +148,58 @@ public sealed unsafe class EngineApi : IDisposable
         foreach (var heard in part.Events)
         {
             if (!olderEvents.TryGetValue(heard.Name, out var older)) changed |= AddEvent(part, heard);
-            else if (older.Payload != heard.Payload) Log.Warning($"{part.Assembly}'s message {heard.Name} carries another record: run the game again to hear it");
+            else if (older.Payload != heard.Payload || older.Doc != heard.Doc || Otherwise(heard.Payload))
+                changed |= Attempt(part, heard.Name, () => _api.ReplaceEvent(heard.Name, PayloadOf(heard), heard.Doc));
         }
         var olderHooks = before.Part.Hooks.ToDictionary(hook => hook.Name);
         foreach (var hook in part.Hooks)
         {
             if (!olderHooks.TryGetValue(hook.Name, out var older)) changed |= AddHook(part, hook);
-            else if (older.Result != hook.Result || !older.Parameters.SequenceEqual(hook.Parameters))
-                Log.Warning($"{part.Assembly}'s hook {hook.Name} is given otherwise: run the game again for scripts to have it");
+            else if (older.Result != hook.Result || older.Doc != hook.Doc || !older.Parameters.SequenceEqual(hook.Parameters)
+                     || Otherwise(hook.Result) || hook.Parameters.Any(parameter => Otherwise(parameter.Type)))
+                changed |= Attempt(part, hook.Name, () => _api.ReplaceHook(hook.Name, ResultOf(hook), ParametersOf(hook), NamesOf(hook), hook.Doc));
         }
 
         _registered[part.Assembly] = new(part, calls, components);
         if (changed) Changed?.Invoke();
+    }
+
+    /// <summary>Defines each type new to the part, and again each laid out otherwise than it was and each record with a
+    /// field of a type defined again, here or by a part given again before: the older type stays for what holds it, and
+    /// the name is the newer one's. A part lists a type after those its fields are of. The names defined again.</summary>
+    private HashSet<string> DefineTypes(ScriptApiPart older, ScriptApiPart part)
+    {
+        var olderTypes = older.Types.ToDictionary(type => type.Name);
+        var redefined = new HashSet<string>();
+        foreach (var type in part.Types)
+        {
+            var found = _api.Types.Find(type.Name);
+            if (found.IsNull)
+            {
+                Attempt(part, type.Name, () => Define(type));
+                continue;
+            }
+            if (olderTypes.TryGetValue(type.Name, out var was) && SameType(was, type) && !HoldsOlder(found)) continue;
+            if (Attempt(part, type.Name, () =>
+                {
+                    _api.Types.Retire(type.Name);
+                    Define(type);
+                }))
+                redefined.Add(type.Name);
+        }
+        return redefined;
+    }
+
+    /// <summary>Whether a record has a field of a type its name no longer stands for.</summary>
+    private bool HoldsOlder(ReflectType record)
+    {
+        for (var index = 0; index < record.FieldCount; index++)
+        {
+            var type = record.Field(index).Type;
+            var now = _api.Types.Find(type.Name);
+            if (!now.IsNull && !type.Equals(now)) return true;
+        }
+        return false;
     }
 
     /// <summary>A part's functions and its classes' methods, each by its name in the core and its class, if any.</summary>
@@ -188,7 +231,7 @@ public sealed unsafe class EngineApi : IDisposable
     {
         var slots = owner.Methods.Select(method => Take(ref _calls, ref _callCount, method.Invoke)).ToArray();
         var methods = owner.Methods.Select((method, index) => Describe(method.Name, method, slots[index])).ToArray();
-        if (!Attempt(part, owner.Name, () => _api.AddClass(owner.Name, owner.Type is { } record ? TypeNamed(record) : Opaque(owner.Name), doc: owner.Doc, methods: methods)))
+        if (!Attempt(part, owner.Name, () => _api.AddClass(owner.Name, ClassType(owner), doc: owner.Doc, methods: methods)))
             return false;
         for (var index = 0; index < slots.Length; index++) calls.TryAdd($"{owner.Name}.{owner.Methods[index].Name}", slots[index]);
         return true;
@@ -203,13 +246,20 @@ public sealed unsafe class EngineApi : IDisposable
         return true;
     }
 
-    private bool AddEvent(ScriptApiPart part, ApiEvent heard) =>
-        Attempt(part, heard.Name, () => _api.AddEvent(heard.Name, heard.Payload is { } payload ? TypeNamed(payload) : default, heard.Doc));
+    private bool AddEvent(ScriptApiPart part, ApiEvent heard) => Attempt(part, heard.Name, () => _api.AddEvent(heard.Name, PayloadOf(heard), heard.Doc));
 
     private bool AddHook(ScriptApiPart part, ApiHook hook) =>
-        Attempt(part, hook.Name, () => _api.AddHook(hook.Name, hook.Result is { } result ? TypeNamed(result) : default,
-                                                    [.. hook.Parameters.Select(parameter => TypeNamed(parameter.Type))],
-                                                    [.. hook.Parameters.Select(parameter => parameter.Name)], hook.Doc));
+        Attempt(part, hook.Name, () => _api.AddHook(hook.Name, ResultOf(hook), ParametersOf(hook), NamesOf(hook), hook.Doc));
+
+    private ReflectType ClassType(ApiClass owner) => owner.Type is { } record ? TypeNamed(record) : Opaque(owner.Name);
+
+    private ReflectType PayloadOf(ApiEvent heard) => heard.Payload is { } payload ? TypeNamed(payload) : default;
+
+    private ReflectType ResultOf(ApiHook hook) => hook.Result is { } result ? TypeNamed(result) : default;
+
+    private ReflectType[] ParametersOf(ApiHook hook) => [.. hook.Parameters.Select(parameter => TypeNamed(parameter.Type))];
+
+    private static string[] NamesOf(ApiHook hook) => [.. hook.Parameters.Select(parameter => parameter.Name)];
 
     /// <summary>One thing of a part added, or why not logged: a name another part took already. Whether it was.</summary>
     private static bool Attempt(ScriptApiPart part, string name, Action add)
