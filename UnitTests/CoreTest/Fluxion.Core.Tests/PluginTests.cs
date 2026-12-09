@@ -186,3 +186,48 @@ internal static partial class Program
         Check(PluginCatalog.AtLeast("1.10", "1.9") && !PluginCatalog.AtLeast("1.2", "1.2.1") && PluginCatalog.AtLeast("2", ""), "versions held number by number");
     }
 }
+
+internal static partial class Program
+{
+    private static void NewProjects()
+    {
+        var engine = EngineFolder();
+        var folder = NewFolder("new-game");
+        var written = ProjectTemplate.Create(folder, "Meadow", engine);
+        Check(written.Contains("Meadow.slnx") && written.Contains("Game/Game.csproj") && written.Contains("Plugins/Plugins.csproj")
+              && written.Contains("Directory.Build.props") && written.Contains(ProjectTemplate.MainScenePath + ".uid"), "a game's files: " + string.Join(", ", written));
+        Check(File.ReadAllText(Path.Combine(folder, "Directory.Build.props")).Contains("Fluxion.props") && !File.ReadAllText(Path.Combine(folder, "Game", "Program.cs")).Contains('\r'),
+              "its props bring in the engine's, its text has LF line ends");
+        using (var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName))))
+        {
+            var mainId = File.ReadAllText(Path.Combine(folder, "scenes", "main.json.uid")).Trim();
+            Check(project.Name == "Meadow" && project.MainScene == mainId && project.EnabledPlugins.Count == 0, "the project names its main scene by its id");
+        }
+        Check(Throws<IOException>(() => ProjectTemplate.Create(folder, "Meadow", engine)) && Throws<ArgumentException>(() => ProjectTemplate.Create(NewFolder("bad-name"), "2 Fast", engine)),
+              "never over another folder, and a name a namespace can have");
+
+        var options = GameApplicationOptions.FromArguments(["--headless", "--frames", "3", "--mine", "--project", folder]);
+        Check(options.Backend == Fluxion.Platform.Backend.None && options.FrameLimit == 3 && options.ProjectRoot == Path.GetFullPath(folder), "a game's command line");
+        options.UserRoot = TestUserFolder;
+        using var application = new GameApplication(options);
+        Check(application.MainScene is { } scene && scene.StartsWith(AssetId.Scheme, StringComparison.Ordinal), "the application knows the main scene");
+        var frames = 0;
+        application.SetState(new FrameCounting(() => frames++));
+        application.Run();
+        Check(frames == 3, "and runs as many frames as it is told");
+    }
+
+    /// <summary>The engine's folder, above this source file, wherever the test was built to.</summary>
+    private static string EngineFolder([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    {
+        var folder = Path.GetDirectoryName(here)!;
+        while (!File.Exists(Path.Combine(folder, "Fluxion.props"))) folder = Path.GetDirectoryName(folder)!;
+        return folder;
+    }
+
+    private sealed class FrameCounting(Action frame) : GameState
+    {
+        protected override void OnActivated() => LoadScene(Application.MainScene!);
+        protected override void BeforeWorldUpdate() => frame();
+    }
+}

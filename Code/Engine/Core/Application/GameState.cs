@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 
@@ -27,6 +28,14 @@ public abstract class GameState : IDisposable
 
     /// <summary>The world is made and the actions are set: add the modules, systems and entities.</summary>
     protected virtual void OnActivated() { }
+
+    /// <summary>Reads a scene into the state's world, its resources loaded by the application: the roots it made.</summary>
+    public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
+        Scene.Load(World, Application.Files, path, Application.Resources, parent.IsNone ? default : parent.Id);
+
+    /// <summary>Writes the state's world, or a branch of it, as a scene.</summary>
+    public void SaveScene(string path, Entity root = default) =>
+        Scene.Save(World, Application.Files, path, new SceneSaveOptions { Resources = Application.Resources, Root = root.IsNone ? default : root.Id });
 
     /// <summary>The last of the state, before its world goes.</summary>
     protected virtual void OnDeactivated() { }

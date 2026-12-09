@@ -1,0 +1,35 @@
+<Project>
+  <!-- What a game's projects build with, imported by the Directory.Build.props a new game is given: the engine's
+       core and its generators, the project's folder for them, and the engine's namespaces. -->
+  <PropertyGroup>
+    <FluxionEngine Condition="'$(FluxionEngine)' == ''">$(MSBuildThisFileDirectory)</FluxionEngine>
+    <FluxionProjectRoot Condition="'$(FluxionProjectRoot)' == ''">$(MSBuildProjectDirectory)/</FluxionProjectRoot>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Desktop builds compiled ahead of time are for x86-64-v3. -->
+    <IlcInstructionSet Condition="'$(IlcInstructionSet)' == ''">x86-64-v3</IlcInstructionSet>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(FluxionEngine)Code/Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionEngine)Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <CompilerVisibleProperty Include="FluxionProjectRoot" />
+    <CompilerVisibleProperty Include="RootNamespace" />
+    <!-- Where a run from the build's folder finds the project: see GameApplicationOptions. -->
+    <AssemblyMetadata Include="FluxionProjectRoot" Value="$(FluxionProjectRoot)" />
+    <Using Include="Fluxion.Core.Application" />
+    <Using Include="Fluxion.Core.Assets" />
+    <Using Include="Fluxion.Core.Input" />
+    <Using Include="Fluxion.Core.Plugins" />
+    <Using Include="Fluxion.Core.Project" />
+    <Using Include="Fluxion.Core.Resources" />
+    <Using Include="Fluxion.Core.Scenes" />
+    <Using Include="Fluxion.Core.Time" />
+    <Using Include="Fluxion.Core.World" />
+    <Using Include="Fluxion.Ecs" />
+  </ItemGroup>
+</Project>

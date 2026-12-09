@@ -28,6 +28,7 @@ public sealed class ProjectFile : IDisposable
     private const string EnabledKey = "enabled";
     private const string ApplicationSection = "application";
     private const string NameKey = "name";
+    private const string MainSceneKey = "main_scene";
 
     private static readonly JsonDocumentOptions Lenient = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
@@ -78,6 +79,12 @@ public sealed class ProjectFile : IDisposable
     public string Name =>
         TryGetSection(ApplicationSection, out var application) && application.TryGetProperty(NameKey, out var name) && name.ValueKind == JsonValueKind.String
             ? name.GetString() ?? "" : "";
+
+    /// <summary>The scene the game starts in: <c>application.main_scene</c>, a <c>uid://</c> or <c>res://</c> path; null
+    /// when it names none.</summary>
+    public string? MainScene =>
+        TryGetSection(ApplicationSection, out var application) && application.TryGetProperty(MainSceneKey, out var scene)
+        && scene.ValueKind == JsonValueKind.String && scene.GetString() is { Length: > 0 } path ? path : null;
 
     /// <summary>The plugins turned on, by their folders, in the file's order.</summary>
     public IReadOnlyList<string> EnabledPlugins
