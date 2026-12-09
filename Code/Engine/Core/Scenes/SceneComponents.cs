@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Fluxion.Ecs;
+
+namespace Fluxion.Core.Scenes;
+
+/// <summary>Reads a component's fields that a scene gives over <paramref name="value"/>, which starts as the
+/// component's default, or as what an instance's scene gave it.</summary>
+public delegate void SceneFieldsReader<T>(SceneReader reader, JsonElement fields, ref T value) where T : unmanaged;
+
+/// <summary>Writes a component's fields that do not hold their defaults.</summary>
+public delegate void SceneFieldsWriter<T>(SceneWriter writer, in T value, in T defaults) where T : unmanaged;
+
+/// <summary>A component a scene can hold, under the name a scene keys it by: every <c>[Component]</c> struct, written
+/// down by the generator.</summary>
+public abstract class SceneComponent(string name, Type type)
+{
+    public string Name { get; } = name;
+    public Type Type { get; } = type;
+
+    internal abstract ushort IdIn(Ecs.World world);
+    internal abstract void Read(SceneReader reader, EntityId entity, JsonElement fields, bool overriding);
+    internal abstract void Write(SceneWriter writer, EntityId entity, bool disabled);
+    internal abstract void Remove(Ecs.World world, EntityId entity);
+}
+
+internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write)
+    : SceneComponent(name, typeof(T)) where T : unmanaged
+{
+    private const string EnabledKey = "enabled";
+    private readonly T _defaults = defaults;
+
+    internal override ushort IdIn(Ecs.World world) => world.Id<T>();
+
+    internal override void Read(SceneReader reader, EntityId entity, JsonElement fields, bool overriding)
+    {
+        if (fields.ValueKind != JsonValueKind.Object) reader.Fail(Name, "a component, which is an object of its fields");
+        var world = reader.World.Entities;
+        var value = _defaults;
+        var held = false;
+        if (overriding)
+        {
+            ref var existing = ref world.FindEvenDisabled<T>(entity);
+            if (!Unsafe.IsNullRef(ref existing))
+            {
+                value = existing;
+                held = true;
+            }
+        }
+        var on = !world.IsDisabled<T>(entity) || !held;
+        if (fields.TryGetProperty(EnabledKey, out var enabled)) on = reader.Boolean(enabled, EnabledKey);
+        read(reader, fields, ref value);
+        if (held) world.FindEvenDisabled<T>(entity) = value;
+        else world.Add(entity, value);
+        if (!on) world.SetEnabled<T>(entity, false);
+    }
+
+    internal override void Write(SceneWriter writer, EntityId entity, bool disabled)
+    {
+        var json = writer.Json;
+        json.WriteStartObject(Name);
+        if (disabled) json.WriteBoolean(EnabledKey, false);
+        ref var value = ref writer.World.Entities.FindEvenDisabled<T>(entity);
+        write(writer, in value, in _defaults);
+        json.WriteEndObject();
+    }
+
+    internal override void Remove(Ecs.World world, EntityId entity)
+    {
+        if (world.Has<T>(entity) || world.IsDisabled<T>(entity)) world.Remove<T>(entity);
+    }
+}
+
+/// <summary>Every component a scene can hold, by its name, handed in by the generated code of each assembly as it
+/// loads.</summary>
+public static class SceneComponents
+{
+    private static readonly Lock Guard = new();
+    private static readonly Dictionary<string, SceneComponent> ByName = new(StringComparer.Ordinal);
+    private static SceneComponent[] _all = [];
+
+    public static void Add<T>(string name, T defaults, SceneFieldsReader<T> read, SceneFieldsWriter<T> write) where T : unmanaged
+    {
+        lock (Guard)
+        {
+            ByName[name] = new SceneComponent<T>(name, defaults, read, write);
+            _all = [.. ByName.Values.OrderBy(component => component.Name, StringComparer.Ordinal)];
+        }
+    }
+
+    public static SceneComponent? Find(string name)
+    {
+        lock (Guard) return ByName.GetValueOrDefault(name);
+    }
+
+    /// <summary>All of them, by name.</summary>
+    public static ReadOnlySpan<SceneComponent> All => Volatile.Read(ref _all);
+}
+
+/// <summary>What the generated code compares a field with its default by, and reads a list with.</summary>
+public static class SceneValues
+{
+    /// <summary>Whether two values hold the same bytes: a nested struct written whole when any of it differs.</summary>
+    public static bool Same<T>(in T first, in T second) where T : unmanaged =>
+        MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in first)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in second)));
+
+    /// <summary>How many of a list's items are written: up to its last that is not the default's.</summary>
+    public static int End<T>(ReadOnlySpan<T> items, ReadOnlySpan<T> defaults) where T : unmanaged
+    {
+        var end = items.Length;
+        while (end > 0 && Same(in items[end - 1], in defaults[end - 1])) end--;
+        return end;
+    }
+}
