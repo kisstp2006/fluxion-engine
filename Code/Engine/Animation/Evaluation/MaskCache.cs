@@ -22,6 +22,7 @@ public sealed class MaskCache
     private bool[] _has = [];
     private int _slotsSeen;
     private AnimationLibrary? _library;
+    private AnimationMask? _given;
     private int _revision = -1;
     private int _mask = -1;
     private AnimationRig? _rig;
@@ -35,15 +36,40 @@ public sealed class MaskCache
     /// at yet. One the library has not moves nothing.</summary>
     internal void Prepare(AnimationLibrary library, int mask, AnimationRig rig)
     {
-        if (_library != library || _revision != library.Revision || _mask != mask || _rig != rig || !AllAlive(rig))
+        if (_library != library || _given != null || _revision != library.Revision || _mask != mask || _rig != rig || !AllAlive(rig))
         {
             _library = library;
+            _given = null;
             _revision = library.Revision;
             _mask = mask;
             _rig = rig;
             _slotsSeen = 0;
             Find(library, mask, rig);
         }
+        LookAtNewSlots(rig);
+    }
+
+    /// <summary><paramref name="mask"/> found from the rig's root, again after it or the rig changed, after
+    /// <paramref name="revision"/> moved on or once something it has is gone; then each of the rig's slots it has not
+    /// looked at yet: an animator's own mask.</summary>
+    internal void Prepare(AnimationMask mask, int revision, AnimationRig rig)
+    {
+        if (_given != mask || _revision != revision || _rig != rig || !AllAlive(rig))
+        {
+            _given = mask;
+            _library = null;
+            _revision = revision;
+            _rig = rig;
+            _slotsSeen = 0;
+            _bones.Clear();
+            _entities.Clear();
+            Find(mask, rig);
+        }
+        LookAtNewSlots(rig);
+    }
+
+    private void LookAtNewSlots(AnimationRig rig)
+    {
         if (_slotsSeen == rig.SlotCount) return;
         if (_has.Length < rig.SlotCount) Array.Resize(ref _has, Math.Max(rig.SlotCount, _has.Length * 2));
         for (; _slotsSeen < rig.SlotCount; _slotsSeen++) _has[_slotsSeen] = HasSlot(rig, rig.SlotAt(_slotsSeen));
@@ -69,7 +95,11 @@ public sealed class MaskCache
             _below = false;
             return;
         }
-        var found = library.Masks[mask];
+        Find(library.Masks[mask], rig);
+    }
+
+    private void Find(AnimationMask found, AnimationRig rig)
+    {
         _below = found.Below;
         var world = rig.World;
         ref var avatar = ref world.Entities.Find<Avatar3D>(rig.Root);

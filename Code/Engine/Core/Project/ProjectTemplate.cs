@@ -90,6 +90,8 @@ public static class ProjectTemplate
                     <ProjectReference Include="../{PluginsFolder}/{PluginsFolder}.csproj" />
                     <!-- Every asset of the project, as a GameAssets constant by its id. -->
                     <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
+                    <!-- Every animator controller, its parameters, layers and states as GameAnimators constants. -->
+                    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.animator" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
                   </ItemGroup>
                 </Project>
 

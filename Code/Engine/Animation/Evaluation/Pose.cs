@@ -86,6 +86,19 @@ public sealed class Pose
     /// <summary>Nothing said of the slot any more.</summary>
     public void Remove(int slot) => _stamps[slot] = 0;
 
+    /// <summary>The same values and weights as <paramref name="other"/>, of a rig as large: what an interrupted
+    /// transition keeps to fade from.</summary>
+    public void CopyFrom(Pose other)
+    {
+        Fit(other._values.Length);
+        Clear();
+        foreach (var slot in other.Used)
+            if (other.Has(slot)) Put(slot, other._values[slot], other._weights[slot]);
+    }
+
+    /// <summary>How much of all the weight is said of the slot yet.</summary>
+    public float WeightOf(int slot) => Has(slot) ? _weights[slot] : 0;
+
     private void Put(int slot, in TrackValue value, float weight)
     {
         _stamps[slot] = _stamp;

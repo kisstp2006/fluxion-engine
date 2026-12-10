@@ -1,0 +1,12 @@
+{ "fluxion_animator": 1, "name": "Locomotion", "libraries": [ "moves.anim" ],
+  "parameters": [ { "name": "speed", "type": "float" }, { "name": "jump", "type": "trigger" },
+                  { "name": "grounded", "type": "bool", "default": 1 }, { "name": "style", "type": "int" } ],
+  "layers": [ { "name": "Base", "machine": { "default": "Idle",
+    "states": [
+      { "name": "Idle", "motion": "idle", "tag": "still",
+        "transitions": [ { "to": "Move", "conditions": [ { "parameter": "speed", "mode": "greater", "value": 0.5 } ], "duration": 0.5 } ] },
+      { "name": "Move", "motion": { "tree": "1d", "parameter": "speed",
+          "children": [ { "clip": "walk", "at": 1 }, { "clip": "run", "at": 2 } ] },
+        "transitions": [ { "to": "Idle", "conditions": [ { "parameter": "speed", "mode": "less", "value": 0.5 } ], "duration": 0 } ] },
+      { "name": "Jump", "motion": "jump", "transitions": [ { "to": "Idle", "exit_time": 1, "duration": 0 } ] } ],
+    "any": [ { "to": "Jump", "conditions": [ { "parameter": "jump", "mode": "if" } ], "duration": 0, "can_transition_to_self": false } ] } } ] }

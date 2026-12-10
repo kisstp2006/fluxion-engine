@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Animation.Animators;
 using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Humanoid;
@@ -47,6 +48,7 @@ public sealed class AnimationResources : GameService
         _application = application;
         application.Resources.AddLoader(new AnimationLibraryLoader());
         application.Resources.AddLoader(new SkeletonLoader());
+        application.Resources.AddLoader(new AnimatorControllerLoader());
         application.Resources.AddLoader(new MadeInCodeLoader<MorphSet>());
         application.Resources.AddLoader(new MadeInCodeLoader<HumanoidRig>());
         application.Resources.AddLoader(new MadeInCodeLoader<ExpressionSet>());
@@ -57,5 +59,6 @@ public sealed class AnimationResources : GameService
         world.ModuleOrAdd<SkeletonPoses>().Resources = _application.Resources;
         world.ModuleOrAdd<AnimationPlayers>().Resources = _application.Resources;
         world.ModuleOrAdd<AvatarWorld>().Resources = _application.Resources;
+        world.ModuleOrAdd<AnimatorWorld>().Resources = _application.Resources;
     }
 }

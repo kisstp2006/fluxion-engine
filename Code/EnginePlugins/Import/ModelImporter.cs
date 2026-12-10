@@ -36,8 +36,9 @@ public static class ModelImporter
             Parallel.For(0, model.Meshes.Count, index => model.ProcessMesh(index, MeshWork));
             Parallel.For(0, model.Images.Count, index => model.ProcessImage(index, ImageWork, settings.MaxImageSize));
             model.FinishToon();
-            var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), HumanBonesOf(model, settings));
-            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source));
+            var humanBones = HumanBonesOf(model, settings);
+            var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), humanBones);
+            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source, humanBones));
         }
         catch
         {
