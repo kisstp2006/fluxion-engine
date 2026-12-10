@@ -18,6 +18,9 @@ public sealed class Scene3D : WorldModule
     public DebugView3D DebugView { get; set; }
     /// <summary>Culling stays as the camera saw the world when it was set.</summary>
     public bool FreezeCulling { get; set; }
+    /// <summary>How the camera saw the world in the last frame drawn of it, for what is done by what is on screen: none
+    /// before the first.</summary>
+    public CameraView3D? Seen { get; internal set; }
 
     protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms3D>();
 

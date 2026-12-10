@@ -241,6 +241,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (remade) Reimport();
         _viewLayers = lens.CullMask;
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame);
+        scene.Seen = _camera;
         WriteView(scene);
         _graph.SetEnabled(_scatterPass, Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, Scene.SkinJobs.Count > 0);

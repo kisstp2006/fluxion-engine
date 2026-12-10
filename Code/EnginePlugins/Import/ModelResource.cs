@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Assets;
+using Fluxion.Core.Resources;
 using Fluxion.Import;
+using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.Import;
 
@@ -36,6 +38,20 @@ public sealed class ModelResource : IDisposable
 
     /// <summary>What it plays its animations with: its skeletons, morphs, person, expressions and clips.</summary>
     public ModelRig Rig { get; }
+
+    /// <summary>With the 3D renderer on, its mesh for each of the model's, kept as the model's <c>mesh/i</c> parts with
+    /// their materials and pictures; empty with it off.</summary>
+    public Handle<Mesh3D>[] DrawnMeshes { get; internal set; } = [];
+
+    /// <summary>With the 3D renderer on, how each skin bends its meshes by its skeleton; none for a skin whose
+    /// skeleton is not kept, as with the Animation plugin off.</summary>
+    public Handle<SkinBinding>[] SkinBindings { get; internal set; } = [];
+
+    /// <summary>The sphere around its meshes as they stand at rest, in its root's space: the middle and the radius.</summary>
+    public Vector4 Bounds { get; internal set; }
+
+    /// <summary>Its meshes and pictures made for the 3D renderer on the loading thread, until they are kept.</summary>
+    internal ModelDrawing3D? Drawing { get; set; }
 
     /// <summary>The model's own id; none until the asset database has given it one.</summary>
     public AssetId Id { get; internal set; }

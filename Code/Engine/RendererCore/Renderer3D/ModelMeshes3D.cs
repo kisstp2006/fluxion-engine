@@ -17,17 +17,17 @@ public static class ModelMeshes3D
 
     /// <summary>The meshes of <paramref name="model"/>, in its order, kept in <paramref name="resources"/> as
     /// <c>name/mesh/i</c>, with their materials and pictures beside them.</summary>
-    public static Handle<Mesh3D>[] Add(ImportedModel model, ResourceManager resources, string name)
+    public static Handle<Mesh3D>[] Add(ImportedModel model, ResourceManager resources, string name) => Prepare(model).Keep(model, resources, name + "/");
+
+    /// <summary>The meshes and pictures of <paramref name="model"/> made for the renderer, on any thread: the slow part
+    /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's.</summary>
+    public static ModelDrawing3D Prepare(ImportedModel model)
     {
-        var pictures = new Handle<Picture>[model.Images.Count];
-        for (var image = 0; image < pictures.Length; image++)
-            pictures[image] = PictureOf(model.Images[image], default) is { } picture ? resources.Add($"{name}/picture/{image}", picture) : default;
-        var materials = new Handle<Material>[model.Materials.Count];
-        for (var material = 0; material < materials.Length; material++)
-            materials[material] = resources.Add($"{name}/material/{material}", MaterialOf(model, model.Materials[material], pictures, resources, $"{name}/picture"));
-        var meshes = new Handle<Mesh3D>[model.Meshes.Count];
-        for (var mesh = 0; mesh < meshes.Length; mesh++) meshes[mesh] = resources.Add($"{name}/mesh/{mesh}", MeshOf(model.Meshes[mesh], materials));
-        return meshes;
+        var pictures = new Picture?[model.Images.Count];
+        for (var image = 0; image < pictures.Length; image++) pictures[image] = PictureOf(model.Images[image], default);
+        var meshes = new Mesh3D[model.Meshes.Count];
+        for (var mesh = 0; mesh < meshes.Length; mesh++) meshes[mesh] = MeshOf(model.Meshes[mesh], []);
+        return new ModelDrawing3D(pictures, meshes);
     }
 
     /// <summary>A mesh of the importer's, its finest meshlets kept with their triangles packed a word each.</summary>
@@ -158,5 +158,40 @@ public static class ModelMeshes3D
                         Name = image.Name, Sampling = sampling, Source = source,
                     };
         }
+    }
+}
+
+/// <summary>A model's pictures and meshes made for the 3D renderer where the model was read, waiting to be kept with
+/// the materials between them on the game's thread.</summary>
+public sealed class ModelDrawing3D
+{
+    private readonly Picture?[] _pictures;
+    private readonly Mesh3D[] _meshes;
+
+    internal ModelDrawing3D(Picture?[] pictures, Mesh3D[] meshes) => (_pictures, _meshes) = (pictures, meshes);
+
+    public IReadOnlyList<Mesh3D> Meshes => _meshes;
+
+    /// <summary>Each picture kept in <paramref name="resources"/> as <c>image/i</c> after <paramref name="prefix"/>,
+    /// each of <paramref name="model"/>'s materials as <c>material/i</c> and each mesh as <c>mesh/i</c>, its surfaces
+    /// given their materials; the meshes' handles in the model's order.</summary>
+    public Handle<Mesh3D>[] Keep(ImportedModel model, ResourceManager resources, string prefix)
+    {
+        var pictures = new Handle<Picture>[_pictures.Length];
+        for (var image = 0; image < pictures.Length; image++)
+            pictures[image] = _pictures[image] is { } picture ? resources.Add($"{prefix}image/{image}", picture) : default;
+        var materials = new Handle<Material>[model.Materials.Count];
+        for (var material = 0; material < materials.Length; material++)
+            materials[material] = resources.Add($"{prefix}material/{material}", ModelMeshes3D.MaterialOf(model, model.Materials[material], pictures, resources, $"{prefix}image"));
+        var meshes = new Handle<Mesh3D>[_meshes.Length];
+        for (var mesh = 0; mesh < meshes.Length; mesh++)
+        {
+            var surfaces = _meshes[mesh].Surfaces;
+            var given = model.Meshes[mesh].Surfaces;
+            for (var at = 0; at < surfaces.Length; at++)
+                if (given[at].Material is var material and >= 0 && material < materials.Length) surfaces[at] = surfaces[at] with { Material = materials[material] };
+            meshes[mesh] = resources.Add($"{prefix}mesh/{mesh}", _meshes[mesh]);
+        }
+        return meshes;
     }
 }

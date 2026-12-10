@@ -4,13 +4,15 @@ using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.Import;
 
 /// <summary>Models put into a world as entities, the way their <c>.anim</c> libraries name them: an entity for each
 /// node that is no bone, a <see cref="Skeleton3D"/> on the entity each skeleton is on, a <see cref="BoneAttachment3D"/>
 /// for a bone something hangs from, morph weights for a mesh with morphs, and on the root the avatar's person,
-/// expressions, look and springs and a player of the model's clips.</summary>
+/// expressions, look and springs and a player of the model's clips. With the 3D renderer on, each mesh is drawn, a
+/// skinned one bent by its skeleton's pose, and the root has the sphere around the model.</summary>
 public static class ModelScenes
 {
     /// <summary>The model's entities under a root called <paramref name="name"/>; the model's parts must be in the
@@ -37,7 +39,28 @@ public static class ModelScenes
             if (rig.Humanoid.Springs.Count > 0) root.Add(new SpringBones3D());
         }
         if (rig.Library is not null) root.Add(AnimationPlayer.Of(rig.LibraryHandle));
+        if (model.DrawnMeshes.Length > 0) Draw(model, root, entities);
         return root;
+    }
+
+    /// <summary>Each mesh node drawn, a skinned one bent by the pose of the skeleton its skin is of, and the sphere
+    /// around the model kept on its root.</summary>
+    private static void Draw(ModelResource model, Entity root, Entity?[] entities)
+    {
+        var rig = model.Rig;
+        var nodes = model.Model.Nodes;
+        for (var node = 0; node < nodes.Count; node++)
+        {
+            var mesh = nodes[node].Mesh;
+            if (mesh < 0 || mesh >= model.DrawnMeshes.Length || entities[node] is not { } entity) continue;
+            entity.Add(MeshInstance3D.Of(model.DrawnMeshes[mesh]));
+            var skin = nodes[node].Skin;
+            if (skin < 0 || skin >= model.SkinBindings.Length || model.SkinBindings[skin].IsNone) continue;
+            var holder = rig.Skeletons[rig.SkeletonOfSkin[skin]].Node;
+            if ((holder >= 0 ? entities[holder] : root) is { } skeleton) entity.Add(new ModelSkin3D { Skin = model.SkinBindings[skin], Skeleton = skeleton.Id });
+        }
+        var bounds = model.Bounds;
+        root.Add(new ModelBounds3D { Middle = new Vector3(bounds.X, bounds.Y, bounds.Z), Radius = bounds.W });
     }
 
     /// <summary>Which nodes are entities: each that is no bone, each skeleton is on, and each bone something hangs
