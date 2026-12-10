@@ -39,6 +39,8 @@ public struct BoundTrack
     public int Cursor;
     /// <summary>A person's track's fit to the bone it moves.</summary>
     public bool Fitted;
+    /// <summary>A person's track played on the other side: its value seen in a mirror before it is fitted.</summary>
+    public bool Mirrored;
     public HumanoidFit Fit;
 }
 
@@ -70,6 +72,7 @@ public sealed class AnimationRig
     private int _count;
     private readonly Dictionary<SlotKey, int> _slotOf = [];
     private readonly Dictionary<AnimationClip, ClipBinding> _bindings = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<AnimationClip, ClipBinding> _mirroredBindings = new(ReferenceEqualityComparer.Instance);
     private readonly GameWorld _world;
     private readonly SkeletonPoses _poses;
     private readonly ResourceManager? _resources;
@@ -96,26 +99,41 @@ public sealed class AnimationRig
 
     /// <summary>The clip's tracks bound from <see cref="Root"/>: found again after a change to its library, or once an
     /// entity it moves is gone.</summary>
-    public ClipBinding BindingOf(AnimationLibrary library, AnimationClip clip)
+    public ClipBinding BindingOf(AnimationLibrary library, AnimationClip clip) => BindingOf(library, clip, mirrored: false);
+
+    /// <summary>The clip's tracks bound from <see cref="Root"/>, a person's left for its right where
+    /// <paramref name="mirrored"/>: see the other.</summary>
+    public ClipBinding BindingOf(AnimationLibrary library, AnimationClip clip, bool mirrored)
     {
-        if (!_bindings.TryGetValue(clip, out var binding)) _bindings[clip] = binding = new ClipBinding();
+        var bindings = mirrored ? _mirroredBindings : _bindings;
+        if (!bindings.TryGetValue(clip, out var binding)) bindings[clip] = binding = new ClipBinding();
         if (binding.Revision == library.Revision && AllAlive(binding)) return binding;
-        Bind(clip, binding);
+        Bind(clip, binding, mirrored);
         binding.Revision = library.Revision;
         FitPoses();
         return binding;
+    }
+
+    /// <summary>The clip's tracks bound from <see cref="Root"/> again now, whatever changed: what a skeleton made since
+    /// may move.</summary>
+    internal ClipBinding BindAgain(AnimationLibrary library, AnimationClip clip, bool mirrored)
+    {
+        var bindings = mirrored ? _mirroredBindings : _bindings;
+        if (bindings.TryGetValue(clip, out var binding)) binding.Revision = -1;
+        return BindingOf(library, clip, mirrored);
     }
 
     /// <summary>The clip's tracks bound for once, with no player: what an editor scrubbing through it puts.</summary>
     public ClipBinding BindOnce(AnimationClip clip)
     {
         var binding = new ClipBinding();
-        Bind(clip, binding);
+        Bind(clip, binding, mirrored: false);
         FitPoses();
         return binding;
     }
 
-    private bool AllAlive(ClipBinding binding)
+    /// <summary>Whether every entity the binding moves is still there.</summary>
+    public bool AllAlive(ClipBinding binding)
     {
         for (var at = 0; at < binding.EntityCount; at++)
             if (!_world.Entities.IsAlive(binding.Entities[at])) return false;
@@ -133,7 +151,7 @@ public sealed class AnimationRig
     /// <summary>The entity a track's target names from the root: the root for none, or <c>.</c>.</summary>
     public EntityId TargetOf(string target) => _world.Entities.IsAlive(Root) ? _world.Tree.FindPath(Root, target) : default;
 
-    private void Bind(AnimationClip clip, ClipBinding binding)
+    private void Bind(AnimationClip clip, ClipBinding binding, bool mirrored)
     {
         var tracks = clip.Tracks;
         if (binding.Tracks.Length < tracks.Count) binding.Tracks = new BoundTrack[tracks.Count];
@@ -141,7 +159,7 @@ public sealed class AnimationRig
         binding.EntityCount = 0;
         for (var at = 0; at < tracks.Count; at++)
         {
-            var bound = BindTrack(tracks[at]);
+            var bound = BindTrack(tracks[at], mirrored);
             if (bound is not { } found) continue;
             found.Track = at;
             binding.Tracks[binding.Count++] = found;
@@ -152,7 +170,7 @@ public sealed class AnimationRig
         }
     }
 
-    private BoundTrack? BindTrack(AnimationTrack track)
+    private BoundTrack? BindTrack(AnimationTrack track, bool mirrored)
     {
         var target = TargetOf(track.Target);
         if (target.IsNone) return null;
@@ -164,7 +182,7 @@ public sealed class AnimationRig
             if (index < 0 || index >= MorphWeights3D.MaxMorphs) return null;
             return new BoundTrack { Slot = SlotOf(new SlotKey(target, SlotKind.Morph, index, default, null)) };
         }
-        if (track.Humanoid.Length > 0) return BindHumanoid(track, target);
+        if (track.Humanoid.Length > 0) return BindHumanoid(track, target, mirrored);
         if (track.Expression.Length > 0)
         {
             ref var weights = ref _world.Entities.Find<Expressions3D>(target);
@@ -184,9 +202,10 @@ public sealed class AnimationRig
         return PropertySlot(target, track.Property) is { } property ? new BoundTrack { Slot = property } : null;
     }
 
-    private BoundTrack? BindHumanoid(AnimationTrack track, EntityId target)
+    private BoundTrack? BindHumanoid(AnimationTrack track, EntityId target, bool mirrored)
     {
         if (!HumanBones.TryParse(track.Humanoid, out var bone)) return null;
+        if (mirrored) bone = HumanBones.MirrorOf(bone);
         HumanChannel channel;
         if (track.Property == TrackProperties.Rotation) channel = HumanChannel.Rotation;
         else if (track.Property == TrackProperties.Position) channel = HumanChannel.Position;
@@ -213,7 +232,7 @@ public sealed class AnimationRig
             held.HasRest = true;
             held.Rest = rest;
         }
-        return new BoundTrack { Slot = slot, Fitted = true, Fit = fit };
+        return new BoundTrack { Slot = slot, Fitted = true, Mirrored = mirrored, Fit = fit };
     }
 
     private int BoneSlot(EntityId entity, SkeletonPose pose, int index, BoneChannel channel)
@@ -269,23 +288,45 @@ public sealed class AnimationRig
             ref var bound = ref binding.Tracks[at];
             if ((uint)bound.Track >= (uint)tracks.Count) continue;
             var value = tracks[bound.Track].Sample(time, ref bound.Cursor);
-            if (value.IsNone) continue;
-            if (bound.Fitted)
-            {
-                if (bound.Fit.Channel == HumanChannel.Rotation)
-                {
-                    if (value.Kind != ValueKind.Rotation) continue;
-                    value = TrackValue.Of(bound.Fit.Onto(value.Rotation));
-                }
-                else
-                {
-                    if (value.Kind != ValueKind.Vector3) continue;
-                    value = TrackValue.Of(bound.Fit.Onto(value.Vector3));
-                }
-            }
+            if (value.IsNone || (bound.Fitted && !TryFit(bound, ref value))) continue;
             pose.Add(bound.Slot, value, weight);
         }
     }
+
+    /// <summary>What one of a clip's bound tracks says <paramref name="time"/> seconds in, fitted as a pose takes it,
+    /// from where <paramref name="cursor"/> was left among its keys: none for nothing it can say.</summary>
+    public static TrackValue SampleTrack(AnimationClip clip, in BoundTrack bound, float time, ref int cursor)
+    {
+        if ((uint)bound.Track >= (uint)clip.Tracks.Count) return default;
+        var value = clip.Tracks[bound.Track].Sample(time, ref cursor);
+        return value.IsNone || (bound.Fitted && !TryFit(bound, ref value)) ? default : value;
+    }
+
+    /// <summary>A person's value in the bone's space: seen in a mirror first for a track played on the other side.
+    /// False for a value of a kind its channel takes not.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryFit(in BoundTrack bound, ref TrackValue value)
+    {
+        if (bound.Fit.Channel == HumanChannel.Rotation)
+        {
+            if (value.Kind != ValueKind.Rotation) return false;
+            var turn = bound.Mirrored ? HumanBones.Mirrored(value.Rotation) : value.Rotation;
+            value = TrackValue.Of(bound.Fit.Onto(turn));
+            return true;
+        }
+        if (value.Kind != ValueKind.Vector3) return false;
+        var place = bound.Mirrored ? HumanBones.Mirrored(value.Vector3) : value.Vector3;
+        value = TrackValue.Of(bound.Fit.Onto(place));
+        return true;
+    }
+
+    /// <summary>The slot of a bone's channel, or -1 for one no clip bound yet.</summary>
+    public int FindBoneSlot(EntityId entity, int bone, BoneChannel channel) =>
+        _slotOf.TryGetValue(new SlotKey(entity, SlotKind.Bone, bone, channel, null), out var slot) ? slot : -1;
+
+    /// <summary>The slot of an entity's property, <c>Transform3D.position</c>, or -1 for one no clip bound yet.</summary>
+    public int FindPropertySlot(EntityId entity, string property) =>
+        _slotOf.TryGetValue(new SlotKey(entity, SlotKind.Property, -1, default, property), out var slot) ? slot : -1;
 
     /// <summary><paramref name="value"/> put where the slot's target is: a value of a kind it does not take is passed
     /// over.</summary>

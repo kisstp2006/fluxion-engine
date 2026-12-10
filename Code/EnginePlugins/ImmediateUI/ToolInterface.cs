@@ -74,6 +74,7 @@ public sealed class ToolInterface : GameService
         Log = Add(new LogWindow());
         Settings = Add(new SettingsWindow());
         Profile = Add(new ProfileWindow { ShownWithConsole = false });
+        Animators = Add(new AnimatorWindow { ShownWithConsole = false });
     }
 
     public CommandWindow Console { get; }
@@ -81,6 +82,7 @@ public sealed class ToolInterface : GameService
     public SettingsWindow Settings { get; }
     public MetricsWindow Metrics { get; }
     public ProfileWindow Profile { get; }
+    public AnimatorWindow Animators { get; }
     public IReadOnlyList<ToolWindow> Windows => _windows;
 
     /// <summary>Whether the developer console is open: the menu bar and the windows shown with it.</summary>

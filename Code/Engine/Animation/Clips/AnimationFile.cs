@@ -11,7 +11,8 @@ namespace Fluxion.Animation.Clips;
 /// <code>
 /// { "fluxion_animation": 1,
 ///   "animations": [ { "name": "open", "length": 0.3, "tracks": [
-///     { "target": "Panel", "property": "Sprite.tint.a", "keys": [ { "time": 0, "value": 0 }, { "time": 0.3, "value": 1, "ease": "quad_out" } ] } ] } ],
+///     { "target": "Panel", "property": "Sprite.tint.a", "keys": [ { "time": 0, "value": 0 }, { "time": 0.3, "value": 1, "ease": "quad_out" } ] } ],
+///     "events": [ { "time": 0.3, "name": "opened", "number": 1, "text": "door" } ] } ],
 ///   "blend_spaces": [ { "name": "move", "axes": 2, "points": [ { "animation": "idle", "at": [0, 0] }, { "animation": "run", "at": [0, 4] } ] } ],
 ///   "masks": [ { "name": "upper_body", "humanoid": ["spine"] } ] }
 /// </code>
@@ -83,6 +84,12 @@ public static class AnimationFile
             track.SortKeys();
             clip.Tracks.Add(track);
         }
+        foreach (var eventJson in Items(given, "events"))
+        {
+            if (Text(eventJson, "name") is not { } eventName) continue;
+            clip.Events.Add(ClipEvent.Of(Number(eventJson, "time") ?? 0, eventName, Number(eventJson, "number") ?? 0, Text(eventJson, "text") ?? ""));
+        }
+        clip.Events.Sort((first, second) => first.Time.CompareTo(second.Time));
         library.Clips.Add(clip);
     }
 
@@ -121,7 +128,14 @@ public static class AnimationFile
 
     private static void ReadMask(AnimationLibrary library, JsonElement given)
     {
-        if (Text(given, "name") is not { } name) return;
+        if (MaskOf(given) is { } mask) library.Masks.Add(mask);
+    }
+
+    /// <summary>A mask as a file writes it, or null for one with no name: what an animator controller's masks are
+    /// read with too.</summary>
+    internal static AnimationMask? MaskOf(JsonElement given)
+    {
+        if (Text(given, "name") is not { } name) return null;
         var mask = new AnimationMask(name) { Below = !given.TryGetProperty("below", out var below) || below.ValueKind != JsonValueKind.False };
         foreach (var bone in Items(given, "humanoid"))
             if (bone.ValueKind == JsonValueKind.String) mask.Humanoid.Add(bone.GetString()!);
@@ -129,7 +143,7 @@ public static class AnimationFile
             if (target.ValueKind == JsonValueKind.String) mask.Targets.Add(target.GetString()!);
         foreach (var bone in Items(given, "bones"))
             if (Text(bone, "bone") is { } boneName) mask.Bones.Add(new MaskBone(Text(bone, "target") ?? "", boneName));
-        library.Masks.Add(mask);
+        return mask;
     }
 
     /// <summary>A key's value as a file writes it: a string is a colour when it reads as one and a name otherwise; two
@@ -264,6 +278,20 @@ public static class AnimationFile
             json.WriteEndObject();
         }
         json.WriteEndArray();
+        if (clip.Events.Count > 0)
+        {
+            json.WriteStartArray("events");
+            foreach (var passed in clip.Events)
+            {
+                json.WriteStartObject();
+                json.WriteNumber("time", passed.Time);
+                json.WriteString("name", passed.NameText);
+                if (passed.Number != 0) json.WriteNumber("number", passed.Number);
+                if (passed.Text != 0) json.WriteString("text", passed.TextValue);
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+        }
         json.WriteEndObject();
     }
 

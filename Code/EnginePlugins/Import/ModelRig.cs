@@ -23,7 +23,7 @@ public sealed class ModelRig
     public const string ExpressionsPart = "expressions";
     public const string MorphsPart = "morphs";
 
-    internal ModelRig(ImportedModel model, string? clips, ReadOnlySpan<byte> bytes, float scale, string source)
+    internal ModelRig(ImportedModel model, string? clips, ReadOnlySpan<byte> bytes, float scale, string source, int[]? humanBones = null)
     {
         Nodes = new ModelNodes(model);
         (Skeletons, SkeletonOfSkin) = SkeletonsOf(model, Nodes);
@@ -38,9 +38,19 @@ public sealed class ModelRig
             Morphs[mesh] = new MorphSet(names);
         }
         if (clips is not null) Library = AnimationFile.Read(clips, source);
-        if (model.Avatar is not { } avatar) return;
+        if (model.Avatar is not { } avatar)
+        {
+            // A model that is no VRM is a person where its .import names its bones, its hips among them.
+            if (humanBones is { Length: > 0 } named)
+            {
+                var made = HumanoidOf(named, Nodes, Quaternion.Identity, new AvatarMeta(Name: source));
+                if (made.PlaceOf(HumanBone.Hips) is not null) Humanoid = made;
+            }
+            return;
+        }
         using var json = VrmExtensions.JsonOf(bytes);
-        Humanoid = HumanoidOf(avatar, Nodes);
+        Humanoid = HumanoidOf(avatar.HumanBones, Nodes, avatar.Front.Z < 0 ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Identity,
+            new AvatarMeta(Name: avatar.Name, Version: avatar.SpecVersion, Authors: string.Join(", ", avatar.Authors), License: avatar.LicenseUrl));
         Expressions = ExpressionsOf(avatar, Nodes, json?.RootElement);
         if (json is not null) VrmExtensions.Read(json.RootElement, Humanoid, Nodes, scale);
     }
@@ -138,15 +148,11 @@ public sealed class ModelRig
         return (skeletons, skeletonOfSkin);
     }
 
-    /// <summary>The avatar's person: each of its bones where the scene puts it, turned as it is in the model at rest.</summary>
-    private static HumanoidRig HumanoidOf(ModelAvatar avatar, ModelNodes nodes)
+    /// <summary>A person of the model's nodes, the node of each of its bones by <paramref name="humanBones"/>: each where
+    /// the scene puts it, turned as it is in the model at rest.</summary>
+    private static HumanoidRig HumanoidOf(ReadOnlySpan<int> humanBones, ModelNodes nodes, Quaternion facing, AvatarMeta meta)
     {
-        var rig = new HumanoidRig
-        {
-            Facing = avatar.Front.Z < 0 ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Identity,
-            Meta = new AvatarMeta(Name: avatar.Name, Version: avatar.SpecVersion, Authors: string.Join(", ", avatar.Authors), License: avatar.LicenseUrl),
-        };
-        var humanBones = avatar.HumanBones;
+        var rig = new HumanoidRig { Facing = facing, Meta = meta };
         for (var at = 0; at < humanBones.Length; at++)
         {
             var node = humanBones[at];

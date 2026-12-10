@@ -3,6 +3,8 @@
 // windows opened, a command run from its console, the developer console with
 // the log in it, a frame with every window shut taking no memory, and a
 // script's windows drawn through the scripting API's Gui.
+using Fluxion.Animation.Animators;
+using Fluxion.Animation.Clips;
 using Fluxion.Core.Application;
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
@@ -26,7 +28,7 @@ var capture = Path.Combine(folder, "tools.png");
 var options = new GameApplicationOptions
 {
     Backend = Fluxion.Platform.Backend.None, CapturePath = capture, FrameLimit = 4, Width = Width, Height = Height,
-    ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["ImmediateUI"],
+    ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["ImmediateUI", "Animation"],
 };
 var said = new IntCVar("test_said", 0, "What the test set from the console");
 try
@@ -71,10 +73,23 @@ try
     Check(application.Console.Lines.Any(line => line is { Kind: ConsoleLineKind.Error, Text: "a test error" }), "the log is in the console's lines");
     Check(application.Errors.MessageCount == 1, "the error is kept for the screen");
     application.Errors.Clear();
+    // An animator as it plays, in its own window.
+    application.Resources.Add("moves.anim", AnimationFile.Read("""
+        { "fluxion_animation": 1, "animations": [ { "name": "idle", "length": 1, "loop": "repeat", "tracks": [
+          { "target": "", "property": "Transform3D.position", "keys": [ { "time": 0, "value": [0, 0, 0] }, { "time": 1, "value": [0, 1, 0] } ] } ] } ] }
+        """, "moves.anim"));
+    var controller = application.Resources.Add("look.animator", AnimatorFile.Read("""
+        { "fluxion_animator": 1, "libraries": [ "moves.anim" ], "parameters": [ { "name": "speed", "type": "float" } ],
+          "layers": [ { "name": "Base", "machine": { "default": "Idle", "states": [ { "name": "Idle", "motion": "idle" } ] } } ] }
+        """, "look.animator"));
+    application.State!.World.Spawn(Fluxion.Core.Spatial.Transform3D.At(0, 0, 0), Animator.Of(controller)).Name = "Looked";
+    tools.Animators.Open = true;
     var drawn = false;
     tools.Draw += () => drawn = true;
     application.Run();
     Check(drawn, "the game's own windows are drawn each frame");
+    Check(application.State!.World.TryGetModule<AnimatorWorld>(out var animators) && animators.At(0)?.CurrentState().IsName("Idle") == true,
+          "the animator played while its window showed it");
 }
 finally
 {

@@ -37,6 +37,7 @@ public sealed class AnimationPlayers : WorldModule
     private readonly List<Turn> _turns = [];
     private readonly List<Group> _groups = [];
     private readonly List<Said> _said = [];
+    private readonly List<(EntityId Entity, ClipEvent Passed)> _reached = [];
     private readonly List<EntityId> _gone = [];
     private readonly PoseWork _work;
     private SkeletonPoses _poses = null!;
@@ -103,6 +104,8 @@ public sealed class AnimationPlayers : WorldModule
             if (said.Started) World.Messages.Send(said.Entity, new AnimationStarted(said.Animation));
             else World.Messages.Send(said.Entity, new AnimationFinished(said.Animation));
         }
+        foreach (var (entity, passed) in _reached) World.Messages.Send(entity, new ClipEventReached(passed.Name, passed.Number, passed.Text));
+        _reached.Clear();
         ForgetDead();
     }
 
@@ -162,7 +165,10 @@ public sealed class AnimationPlayers : WorldModule
         }
         var blend = new Vector2(player.BlendX, player.BlendY);
         var direction = player.Backwards ? -1f : 1f;
+        var startedAt = player.Position;
         player.Position += delta * player.Speed * direction * library.RateOf(playing, blend);
+        PassEvents(entity, library, playing, blend, startedAt, player.Position, player.Fresh);
+        player.Fresh = false;
         var length = playing.Length;
         var ended = false;
         switch (playing.Loop)
@@ -213,6 +219,32 @@ public sealed class AnimationPlayers : WorldModule
         return true;
     }
 
+    /// <summary>Each event passed between two positions of what it plays, kept to be sent once the pass is done: a
+    /// clip's own, or a blend space's of the clip it plays the most of, as far through it as through the space.</summary>
+    private void PassEvents(EntityId entity, AnimationLibrary library, Playable playing, Vector2 blend, float from, float to, bool fromStart)
+    {
+        var sink = new EventSink(_reached, entity);
+        if (playing.Clip is { } clip)
+        {
+            clip.EventsPassed(from, to, fromStart, ref sink);
+            return;
+        }
+        var clips = library.PointClips(playing.Space!);
+        if (clips.Length == 0) return;
+        Span<float> weights = stackalloc float[clips.Length];
+        playing.Space!.WeightsAt(blend, weights);
+        var most = 0;
+        for (var at = 1; at < weights.Length; at++)
+            if (weights[at] > weights[most]) most = at;
+        if (clips[most] is { } played) played.EventsPassed(from * played.Length, to * played.Length, fromStart, ref sink);
+    }
+
+    /// <summary>Keeps each event passed for its entity.</summary>
+    private readonly struct EventSink(List<(EntityId Entity, ClipEvent Passed)> reached, EntityId entity) : IClipEventSink
+    {
+        public void Reached(in ClipEvent passed) => reached.Add((entity, passed));
+    }
+
     /// <summary>The floored remainder, as Zig's <c>@mod</c>: never below nought.</summary>
     private static float Wrapped(float value, float length)
     {
@@ -259,6 +291,7 @@ public sealed class AnimationPlayers : WorldModule
         player.Current = animation;
         player.Position = from == AnimationPlayer.FromTheEnd ? playing.Length : from;
         player.Playing = true;
+        player.Fresh = true;
         _said.Add(new Said(entity, true, animation));
     }
 

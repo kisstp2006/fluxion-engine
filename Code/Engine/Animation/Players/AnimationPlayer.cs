@@ -81,6 +81,9 @@ public struct AnimationPlayer
     /// <summary>What it was last posed with, its blend, weight, mode, mask, what it plays over and its order, as one
     /// number: a change to any poses its group again though nothing plays. Nought before its first pass.</summary>
     public ulong PosedLook;
+    /// <summary>Whether what it plays started since it last moved on: an event at its start is passed as it moves off
+    /// it.</summary>
+    public bool Fresh;
 
     public AnimationPlayer() { }
 

@@ -20,5 +20,8 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.fbx" Link="animated.fbx" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The tests' controller, read as it runs and written out as GameAnimators constants. -->
+    <AdditionalFiles Include="locomotion.animator" />
+    <None Include="locomotion.animator" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

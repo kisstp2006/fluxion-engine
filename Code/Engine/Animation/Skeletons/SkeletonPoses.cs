@@ -216,6 +216,7 @@ public sealed class SkeletonPoses : WorldModule
 /// animations, so the game's systems find them where they are.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
 [RunAfter(typeof(Players.AnimatePlayers))]
+[RunAfter(typeof(Animators.AnimateAnimators))]
 public sealed class PoseSkeletons : GameSystem
 {
     private SkeletonPoses _poses = null!;
