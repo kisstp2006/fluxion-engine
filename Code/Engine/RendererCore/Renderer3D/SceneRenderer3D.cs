@@ -199,7 +199,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         }
         MakeShading(Materials.Features & MaterialFeatures.Compiled);
         _graph = new RenderGraph(_device);
-        _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Count * sizeof(uint), false, "3D counters");
+        _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
         _histogramCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[HistogramBins], false, HistogramBins * sizeof(uint), "3D exposure histogram");
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
@@ -358,6 +358,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What the last frame streamed of meshes' levels.</summary>
     public GeometryStreaming3D GeometryStreaming => Pool.Streaming.Stats;
 
+    /// <summary>Bytes of the GPU the levels of materials' pictures may take, each kept from its coarsest up to the
+    /// finest a meshlet seen needs; nought, as it starts, keeps every level. Set before the first picture is drawn: a
+    /// picture is kept whole or streamed from the frame it is first drawn in. Only where the device has a picture
+    /// table.</summary>
+    public long TextureBudget
+    {
+        get => Materials.Streaming.Budget;
+        set => Materials.Streaming.Budget = value;
+    }
+
+    /// <summary>What the last frame streamed of materials' pictures.</summary>
+    public PictureStreaming3D TextureStreaming => Materials.Streaming.Stats;
+
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
     {
         var started = Stopwatch.GetTimestamp();
@@ -417,6 +430,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_adaptPass, _meteredOn);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _graph.Execute();
+        Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _pyramidHolds = true;
         _previousPlain = _camera.PlainViewProjection;
@@ -820,7 +834,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.Timestamp(MarkStart);
         list.SetPipeline(_reset);
         list.SetStorageBuffer(0, _counters);
-        list.Dispatch(1);
+        list.Dispatch(Counter.Words / Counter.ResetGroup);
     }
 
     /// <summary>The instances that changed put where they go, a word a thread.</summary>

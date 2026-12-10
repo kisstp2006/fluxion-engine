@@ -20,13 +20,15 @@ static class Bistro
     private const uint Width = 1920, Height = 1080;
     /// <summary>The budget a walk is given unless told otherwise.</summary>
     public const int StatedMegabytes = 32;
+    /// <summary>The pictures' budget unless told otherwise: their levels kept as finely as the culling sees them.</summary>
+    public const int StatedTextureMegabytes = 512;
     /// <summary>A brisk walk at sixty frames a second, an eye's height above the lowest of the scene.</summary>
     private const float Speed = 3, FrameSeconds = 1f / 60, EyeHeight = 1.7f;
     private const float NearPlane = 0.05f, FarPlane = 1000;
     private const int Saved = 4;
     private const float Megabyte = 1 << 20;
 
-    public static void Run(GameFiles files, string folder, string pictures, ReadOnlySpan<int> megabytes)
+    public static void Run(GameFiles files, string folder, string pictures, ReadOnlySpan<int> megabytes, int textureMegabytes)
     {
         var started = Stopwatch.GetTimestamp();
         var options = new ImportOptions { Flags = new ImportOptions().Flags | ImportFlags.FetchImages, Fetch = name => Fetch(folder, name) };
@@ -38,7 +40,7 @@ static class Bistro
             var meshShaders = (graphics.Device.Caps.Features & Fluxion.Rhi.Features.MeshShaders) != 0;
             foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
                 foreach (var budget in megabytes)
-                    Walk(graphics, files, path, model, (long)budget << 20, $"{name}, {path}", Path.Combine(pictures, "bistro", $"{backend}-{path}-{budget}MB"));
+                    Walk(graphics, files, path, model, (long)budget << 20, (long)textureMegabytes << 20, $"{name}, {path}", Path.Combine(pictures, "bistro", $"{backend}-{path}-{budget}MB"));
         }
     }
 
@@ -64,10 +66,12 @@ static class Bistro
         return (new Vector3(xs[first], ys[first], zs[first]), new Vector3(xs[last], ys[last], zs[last]));
     }
 
-    private static void Walk(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, ImportedModel model, long budget, string what, string saveAs)
+    private static void Walk(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, ImportedModel model, long budget, long textureBudget, string what,
+        string saveAs)
     {
         using var stage = new Stage(graphics, files, path);
         stage.Renderer.GeometryBudget = budget;
+        stage.Renderer.TextureBudget = textureBudget;
         var spawned = new Models.Spawned();
         Models.Spawn(stage, model, "bistro", spawned);
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, NearPlane, FarPlane);
@@ -85,6 +89,7 @@ static class Bistro
         Console.WriteLine($"{what}: {spawned.Middles.Count} instances from {low} to {high}, walked from {from} to {to} in {frames} frames");
         ref var camera = ref stage.Camera.Get<Transform3D>().Value;
         var (most, mostNeeded, loaded, dropped, missingFrames, mostMissing) = (0L, 0L, 0, 0, 0, 0);
+        var (mostTexture, finerPictures, coarserPictures, coarseFrames) = (0L, 0, 0, 0);
         double gpu = 0, cpu = 0;
         Directory.CreateDirectory(Path.GetDirectoryName(saveAs)!);
         for (var frame = 0; frame <= frames; frame++)
@@ -98,6 +103,9 @@ static class Bistro
             (loaded, dropped) = (loaded + streaming.Loaded, dropped + streaming.Dropped);
             if (frame > 0 && streaming.Missing > 0) missingFrames++;
             mostMissing = Math.Max(mostMissing, streaming.Missing);
+            var pictures = stage.Renderer.TextureStreaming;
+            (mostTexture, finerPictures, coarserPictures) = (Math.Max(mostTexture, pictures.KeptBytes), finerPictures + pictures.Finer, coarserPictures + pictures.Coarser);
+            if (pictures.Missing > 0) coarseFrames++;
             (gpu, cpu) = (gpu + stats.CullingMilliseconds, cpu + stage.Renderer.CpuMilliseconds);
             if (frame % (frames / Saved) == 0) graphics.SaveCapture($"{saveAs}-{frame}.png");
         }
@@ -107,5 +115,9 @@ static class Bistro
                           $"of all {last.Pages} pages; {loaded} brought, " +
                           $"{dropped} dropped; {missingFrames} of {frames} frames missing a page (at most {mostMissing}); culling, prepass and " +
                           $"pyramid {gpu / (frames + 1):F3} ms, the CPU {cpu / (frames + 1):F3} ms a frame; {saveAs}-*.png");
+        var textures = stage.Renderer.TextureStreaming;
+        Console.WriteLine($"{what}: {textures.Pictures} pictures within {textureBudget / Megabyte:F0} MB held at most {mostTexture / Megabyte:F1} MB " +
+                          $"of their {textures.WholeBytes / Megabyte:F1} MB; {finerPictures} made finer, {coarserPictures} coarser; " +
+                          $"{coarseFrames} of {frames} frames with a picture coarser than seen");
     }
 }

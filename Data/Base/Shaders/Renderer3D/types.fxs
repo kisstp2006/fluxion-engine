@@ -89,7 +89,8 @@ struct Meshlet {
     float lod_error;
     float parent_error;
     uint level;
-    uint unused;
+    // The UV a unit of its surface spans in the mesh's space, on average: how finely its pictures are laid on it.
+    float uv_density;
 }
 
 // A vertex of the pool: where it is, which way it faces (octahedral, 16 bits a half), and where on its pictures.
@@ -255,6 +256,12 @@ const uint count_triangles = 21u;
 const uint count_overflow = 22u;
 const uint count_retested_meshlets = 23u;
 const uint counter_count = 32u;
+// After the counters, a word for each of the first material_rates materials: how finely the frame saw its pictures,
+// the most of any meshlet seen, as rate_steps times rate_bias less the log2 of the UV a radian of the eye's view spans
+// at the meshlet (a unit of the view, for an orthographic camera); nought where none was seen.
+const uint material_rates = 4096u;
+const float rate_bias = 32.0;
+const float rate_steps = 256.0;
 
 // The indirect arguments, by place in words: each is eight words, a dispatch's three or a draw's five.
 const uint arguments_stride = 8u;

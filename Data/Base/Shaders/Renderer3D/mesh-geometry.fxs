@@ -75,6 +75,11 @@ task(32) {
                 kept = true;
                 kept_slot = atomic_add(kept_count, 1u);
                 kept_material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+                uint rate = material_rate(sphere, meshlets[meshlet].uv_density, instances[instance].world_x, instances[instance].world_y,
+                    instances[instance].world_z, instances[instance].scale);
+                if (rate != 0u && kept_material < material_rates && counters[counter_count + kept_material] < rate) {
+                    atomic_max(counters[counter_count + kept_material], rate);
+                }
                 atomic_add(tallies[1], 1u);
             } else {
                 if (result == hidden && phase == first_phase) {

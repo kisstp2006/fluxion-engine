@@ -39,6 +39,7 @@ internal sealed class MaterialTable : IDisposable
     private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
     private const int LayerSide = 256;
     private const int SamplerKinds = 8;
+    private const int NotWriting = -1;
     private const float NoPicture = -1;
 
     private readonly Device _device;
@@ -56,11 +57,15 @@ internal sealed class MaterialTable : IDisposable
     private bool _layersChanged;
     private int _layersWritten;
     private readonly int _tableSize;
+    private readonly Stack<int> _freePlaces = new();
+    /// <summary>The material being written, whose pictures are told to the streaming; NotWriting otherwise.</summary>
+    private int _writing = NotWriting;
 
     public MaterialTable(Device device, ResourceManager resources)
     {
         _device = device;
         _resources = resources;
+        Streaming = new PictureStreaming(device, this);
         _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
         for (var kind = 0; kind < SamplerKinds; kind++)
         {
@@ -95,6 +100,8 @@ internal sealed class MaterialTable : IDisposable
     public Sampler ArraySampler => _samplers[0];
     public bool Bindless => _bindless;
     public int MaterialCount => _materials.Count;
+    /// <summary>The levels of materials' pictures kept on the GPU.</summary>
+    public PictureStreaming Streaming { get; }
     /// <summary>Every extension a material of the table has: what the lit passes are compiled with.</summary>
     public MaterialFeatures Features { get; private set; }
 
@@ -136,8 +143,35 @@ internal sealed class MaterialTable : IDisposable
         var picture = handle.IsNone ? null : _resources.Get(handle);
         if (picture is null) return 0;
         if (picture.GpuIndex < 0) AddPicture(picture);
+        if (_writing != NotWriting) Streaming.Uses(_writing, picture);
         return picture.GpuIndex;
     }
+
+    /// <summary>A new place in the table for a streamed picture made again, from those given back first; -1 where
+    /// the table is full.</summary>
+    internal int TakePlace(Picture picture, Texture texture)
+    {
+        int place;
+        if (_freePlaces.Count > 0)
+        {
+            place = _freePlaces.Pop();
+            _pictures[place] = picture;
+        }
+        else if (_pictures.Count < _tableSize)
+        {
+            place = _pictures.Count;
+            _pictures.Add(picture);
+        }
+        else return -1;
+        _device.Put(Table, (uint)place, texture);
+        return place;
+    }
+
+    /// <summary>A place no frame in flight reads any more.</summary>
+    internal void GivePlace(int place) => _freePlaces.Push(place);
+
+    /// <summary>A material written again in the next upload: one of its pictures has moved.</summary>
+    internal void Rewrite(int material) => _revisions[material] = _materials[material].Revision - 1;
 
     private void AddPicture(Picture picture)
     {
@@ -145,13 +179,9 @@ internal sealed class MaterialTable : IDisposable
         _pictures.Add(picture);
         if (_bindless)
         {
-            var texture = _device.CreateTexture(new TextureDesc
-            {
-                Width = (uint)picture.Width, Height = (uint)picture.Height, MipLevels = (uint)picture.Levels.Length, Format = picture.Format, Usage = Usage.Sampled,
-            }, picture.Levels[0], picture.Name);
-            for (var level = 1; level < picture.Levels.Length; level++)
-                _device.WriteTexture(texture, picture.Levels[level], new TextureRegion((uint)level, 0, 0, 0, 0, 0, 1));
-            _pictureTextures.Add(texture);
+            var streamed = Streaming.Takes(picture, _writing != NotWriting);
+            var texture = streamed ? Streaming.Add(picture) : PictureStreaming.Texture(_device, picture, 0);
+            if (!streamed) _pictureTextures.Add(texture);
             if (_pictures.Count > _tableSize) Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
             else _device.Put(Table, (uint)picture.GpuIndex, texture);
         }
@@ -190,12 +220,15 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>Writes the materials added or changed since the last frame, and the array again if it grew.</summary>
     public void Upload()
     {
+        Streaming.Update();
         for (var index = 0; index < _materials.Count; index++)
         {
             var material = _materials[index];
             if (_revisions[index] == material.Revision) continue;
             _revisions[index] = material.Revision;
+            _writing = index;
             Write(index, material);
+            _writing = NotWriting;
         }
         if (_changedFrom < _changedTo)
         {
@@ -307,6 +340,7 @@ internal sealed class MaterialTable : IDisposable
 
     public void Dispose()
     {
+        Streaming.Dispose();
         foreach (var texture in _pictureTextures) _device.Destroy(texture);
         if (!PictureArray.IsNone) _device.Destroy(PictureArray);
         if (_bindless) _device.Destroy(Table);
