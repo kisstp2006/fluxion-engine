@@ -218,6 +218,10 @@ const uint meshlet_no_cone = 65536u;
 // A group's error where nothing coarser was made of it: too large to be drawn instead of, however far.
 const float no_coarser = 3.0e38;
 const uint meshlet_double_sided = 131072u;
+// A streamed mesh's meshlet whose words and vertices are not on the GPU, and one whose finer meshlets are not: drawn
+// coarser than the error asks for until they are.
+const uint meshlet_away = 262144u;
+const uint meshlet_finer_away = 524288u;
 // What a test leaves a meshlet or an instance as: seen, or why not.
 const uint seen = 0u;
 const uint outside_frustum = 1u;

@@ -6,7 +6,9 @@
 // views, and the two paths drawing the same picture; and models through the Import and Animation plugins, skinned ones
 // as their skins stand at rest and as a clip bends them, a morphed one as its weights do, an animator told when its
 // model is on screen. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent and with an expression. With
-// "bench" it times 100 000 instances instead; with "games FOLDER", every model there.
+// "bench" it times 100 000 instances instead; with "games FOLDER", every model there; with "bistro FOLDER", Lumberyard
+// Bistro's exterior unpacked there, walked through with its meshes' levels streamed within the megabytes given after it,
+// as many budgets as are given apart by commas.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -49,6 +51,11 @@ if (mode == "bench")
 if (mode == "games")
 {
     Games.Run(files, args[1], folder);
+    return;
+}
+if (mode == "bistro")
+{
+    Bistro.Run(files, args[1], folder, args.Length > 2 ? [.. args[2].Split(',').Select(int.Parse)] : [Bistro.StatedMegabytes]);
     return;
 }
 
@@ -182,6 +189,8 @@ foreach (var (name, open) in setups)
             {
                 ClusterLevels.Run(graphics, files, path, Check);
                 Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels of detail far and near, no change of level showing");
+                StreamedLevels.Run(graphics, files, path, Check);
+                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels streamed a page at a time, within a budget");
             }
             continue;
         }
@@ -189,6 +198,8 @@ foreach (var (name, open) in setups)
         {
             ClusterLevels.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: a mesh's levels of detail far and near, no change of level showing");
+            StreamedLevels.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: a mesh's levels streamed a page at a time, within a budget");
             var picture = Pictures.Run(graphics, files, path, Check);
             Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: pictures as they should be");
             AnimatedModels.Run(graphics, path, folder, Check);
