@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's shading: a mesh group for each meshlet the prepass drew, in the list its task stages kept, drawn
+// again where the prepass left their depth, each pixel its material's colour times its picture's, or a debug view's.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+readonly buffer uint counters : 5;
+readonly buffer Cluster clusters : 7;
+
+texture2d pictures[];
+sampler samplers[];
+
+varying vec3 normal;
+varying vec4 now_place;
+varying vec4 before_place;
+varying vec2 uv;
+varying int material;
+// The cluster's number, and its phase in the top bit.
+varying int cluster;
+
+const uint late_bit = 2147483648u;
+
+shared vec4 screen_places[64];
+
+mesh(32) triangles(64, 124) {
+    uint drawn = group_id.y * dispatch_width + group_id.x;
+    uint kept = counters[count_clusters] < cluster_capacity ? counters[count_clusters] : cluster_capacity;
+    bool live = drawn < kept;
+    uint instance = live ? clusters[drawn].instance : 0u;
+    uint meshlet = live ? clusters[drawn].meshlet : 0u;
+    uint counts = live ? meshlets[meshlet].counts : 0u;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint flags = instances[instance].flags;
+    bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
+    uint drawn_material = live ? clusters[drawn].material : 0u;
+    uint number = drawn | ((live ? clusters[drawn].flags >> 1u : 0u) != 0u ? late_bit : 0u);
+    set_mesh_outputs(vertex_count, triangle_count);
+    for (uint corner = local_index; corner < vertex_count; corner += 32u) {
+        uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + corner];
+        uint now = instances[instance].vertex_base + mesh_vertex;
+        uint before = instances[instance].previous_vertex_base + mesh_vertex;
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
+            vec3(pool[before].x, pool[before].y, pool[before].z));
+        vec4 on_screen = view_projection * vec4(place, 1.0);
+        position[corner] = on_screen;
+        screen_places[corner] = on_screen;
+        now_place[corner] = motion_view_projection * vec4(place, 1.0);
+        before_place[corner] = previous_view_projection * vec4(previous, 1.0);
+        normal[corner] = turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal));
+        uv[corner] = vec2(pool[now].u, pool[now].v);
+        material[corner] = int(drawn_material);
+        cluster[corner] = int(number);
+    }
+    group_barrier();
+    for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
+        uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
+        uvec3 three = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
+        indices[corner_set] = three;
+        vec4 a = screen_places[three.x];
+        vec4 b = screen_places[three.y];
+        vec4 c = screen_places[three.z];
+        bool away = false;
+        if (!both_faces && a.w > 0.0 && b.w > 0.0 && c.w > 0.0) {
+            vec2 ab = b.xy / b.w - a.xy / a.w;
+            vec2 ac = c.xy / c.w - a.xy / a.w;
+            float area = ab.x * ac.y - ab.y * ac.x;
+            away = (flags & instance_mirrored) != 0u ? area >= 0.0 : area <= 0.0;
+        }
+        cull_primitive[corner_set] = away;
+    }
+}
+
+fragment {
+    uint chosen_material = uint(material);
+    vec4 details = material_details(chosen_material);
+    vec4 unlit = material_colour(chosen_material) * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), uv);
+    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    uint chosen_number = uint(cluster);
+    vec4 shown = debug_look(vec4(unlit.rgb, 1.0), chosen_number & (late_bit - 1u), (chosen_number & late_bit) != 0u, normalize(normal), motion);
+    target = vec4(debug_view == view_overdraw ? shown.rgb : encoded(shown.rgb), 1.0);
+}

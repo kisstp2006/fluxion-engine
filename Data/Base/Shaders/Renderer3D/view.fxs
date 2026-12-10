@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What a frame of the 3D world is seen through, at uniform slot 0: the drawing camera's matrices, the culling camera's
+// (the same unless the culling view froze it), the picture's and the depth pyramid's sizes, and how much room the
+// frame's lists have. Included by every shader that places, culls or shades what it draws.
+
+uniform View : 0 {
+    // What draws: jittered for temporal antialiasing.
+    mat4 view_projection;
+    // The same without the jitter: what motion is measured with.
+    mat4 motion_view_projection;
+    // Last frame's, without its jitter.
+    mat4 previous_view_projection;
+    // What culls: the drawing camera's, or the one frozen for the culling view.
+    mat4 culling_view_projection;
+    // The culling camera's last frame: what the first phase tests against last frame's pyramid with.
+    mat4 culling_previous_view_projection;
+    // The culling camera's frustum, in the world: a point is inside where dot(plane.xyz, point) + plane.w >= 0.
+    vec4 frustum[6];
+    // Where the culling camera is; w is 1 for an orthographic one.
+    vec4 eye;
+    // Which way an orthographic culling camera looks.
+    vec4 forward;
+    // The picture: its width and height in pixels, and one over each.
+    vec4 screen;
+    // The pyramid: its first level's width and height, its levels, and 1 while it holds a frame to test against.
+    vec4 pyramid;
+    uint instance_count;
+    uint view_layers;
+    uint debug_view;
+    uint frame_index;
+    // How many of each the frame's lists hold: work items in each region, clusters, cluster vertices, indices of a kind.
+    uint item_capacity;
+    uint cluster_capacity;
+    uint vertex_capacity;
+    uint index_capacity;
+}

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Bounds each meshlet of a bent instance from its bones, once a frame: a thread for each meshlet, a row of groups for
+// each instance. Every vertex of the meshlet is a blend of where its bones carry it, so a sphere around each bone's
+// carrying of the meshlet's own sphere (grown by how far its morphs reach) holds them all.
+#include "types.fxs"
+#include "placing.fxs"
+
+readonly buffer BoundsJob jobs : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer MeshletSkin meshlet_skins : 2;
+readonly buffer uint meshlet_bones : 3;
+readonly buffer Bone bones : 4;
+buffer vec4 bounds : 5;
+
+const uint group_size = 64u;
+
+// How much a bone's rows grow a length: the longest of their three axes.
+float stretch(vec4 row_x, vec4 row_y, vec4 row_z) {
+    vec3 across = vec3(row_x.x, row_y.x, row_z.x);
+    vec3 up = vec3(row_x.y, row_y.y, row_z.y);
+    vec3 deep = vec3(row_x.z, row_y.z, row_z.z);
+    return sqrt(max(max(dot(across, across), dot(up, up)), dot(deep, deep)));
+}
+
+compute(64) {
+    uint job = group_id.y;
+    uint index = group_id.x * group_size + local_index;
+    if (index < jobs[job].meshlet_count) {
+        uint meshlet = jobs[job].first_meshlet + index;
+        uint skin = meshlets[meshlet].skin;
+        vec4 sphere = meshlets[meshlet].sphere;
+        float radius = sphere.w + meshlet_skins[skin].reach * jobs[job].morph_weight;
+        uint first_bone = meshlet_skins[skin].first_bone;
+        uint bone_count = meshlet_skins[skin].bone_count;
+        uint bone_base = jobs[job].bone_base;
+        // The middle of the carried middles, then the farthest any carried sphere reaches from it.
+        vec3 middle = vec3(0.0);
+        for (uint bone = 0u; bone < bone_count; bone += 1u) {
+            uint at = bone_base + meshlet_bones[first_bone + bone];
+            middle += placed(bones[at].x, bones[at].y, bones[at].z, sphere.xyz);
+        }
+        middle = bone_count > 0u ? middle / float(bone_count) : sphere.xyz;
+        float reach = bone_count > 0u ? 0.0 : radius;
+        for (uint bone = 0u; bone < bone_count; bone += 1u) {
+            uint at = bone_base + meshlet_bones[first_bone + bone];
+            vec3 carried = placed(bones[at].x, bones[at].y, bones[at].z, sphere.xyz);
+            reach = max(reach, distance(carried, middle) + radius * stretch(bones[at].x, bones[at].y, bones[at].z));
+        }
+        bounds[jobs[job].bounds_base + meshlet] = vec4(middle, reach);
+    }
+}

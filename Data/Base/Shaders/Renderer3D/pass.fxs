@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What a pass of the frame is, at uniform slot 1: its phase, the kind of meshlets it draws, and a step of the frame.
+// Not named Pass, which HLSL 5.0 keeps for itself.
+
+uniform PassInfo : 1 {
+    uint phase;
+    uint kind;
+    uint stage;
+    uint pass_flags;
+}

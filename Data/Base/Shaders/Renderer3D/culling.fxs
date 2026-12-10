@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The tests both drawing paths cull with, the task stage's and the compute pass's alike: a sphere against the
+// frustum, a meshlet's cone against the eye, and a box on the screen against the pixels it covers and the depth
+// pyramid. Included after types.fxs, view.fxs and placing.fxs, by every shader that culls.
+
+// The farthest depth under each texel of the picture: level 0 is half the picture's size, each level half the last.
+texture2d depth_pyramid : 0;
+
+// Whether a sphere is at least partly inside the culling camera's frustum.
+bool in_frustum(vec4 sphere) {
+    bool inside = true;
+    for (int plane = 0; plane < 6; plane += 1) {
+        if (dot(frustum[plane].xyz, sphere.xyz) + frustum[plane].w < -sphere.w) {
+            inside = false;
+        }
+    }
+    return inside;
+}
+
+// Whether every triangle of a meshlet faces away from the culling camera: its cone is in the world, its apex too.
+bool faces_away(vec3 apex, vec3 axis, float cutoff) {
+    vec3 toward = eye.w > 0.5 ? forward.xyz : normalize(apex - eye.xyz);
+    return dot(toward, axis) >= cutoff;
+}
+
+// A sphere's box on the screen, seen through seen_by: whether it covers no pixel's middle (too_small), lies wholly
+// behind what the pyramid holds (hidden, when asked), or is seen. A box that reaches behind the eye is seen.
+uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
+    vec3 low = sphere.xyz - vec3(sphere.w);
+    vec3 high = sphere.xyz + vec3(sphere.w);
+    vec2 box_low = vec2(1.0e9);
+    vec2 box_high = vec2(-1.0e9);
+    // Depth is reversed: one at the near plane, nought at the far one, so the nearest is the largest.
+    float nearest = 0.0;
+    bool behind = false;
+    for (uint corner = 0u; corner < 8u; corner += 1u) {
+        float x = (corner & 1u) != 0u ? high.x : low.x;
+        float y = (corner & 2u) != 0u ? high.y : low.y;
+        float z = (corner & 4u) != 0u ? high.z : low.z;
+        vec4 clip_place = seen_by * vec4(x, y, z, 1.0);
+        if (clip_place.w <= 0.000001) {
+            behind = true;
+        } else {
+            vec3 projected = clip_place.xyz / clip_place.w;
+            box_low = min(box_low, projected.xy);
+            box_high = max(box_high, projected.xy);
+            nearest = max(nearest, projected.z);
+        }
+    }
+    uint result = seen;
+    if (!behind) {
+        // In pixels from the top left.
+        vec2 first = vec2(box_low.x * 0.5 + 0.5, 0.5 - box_high.y * 0.5) * screen.xy;
+        vec2 last = vec2(box_high.x * 0.5 + 0.5, 0.5 - box_low.y * 0.5) * screen.xy;
+        // A pixel is drawn where its middle is covered: a box between two middles on either axis covers none.
+        if (floor(first.x + 0.5) == floor(last.x + 0.5) || floor(first.y + 0.5) == floor(last.y + 0.5)) {
+            result = too_small;
+        } else if (against_pyramid && pyramid.w > 0.5 && nearest < 1.0) {
+            first = clamp(first, vec2(0.0), screen.xy) * 0.5;
+            last = clamp(last, vec2(0.0), screen.xy) * 0.5;
+            // The level where the box is at most one texel across, so four texels hold it.
+            float across = max(max(last.x - first.x, last.y - first.y), 1.0);
+            float level = min(ceil(log2(across)), pyramid.z - 1.0);
+            float size = exp2(level);
+            float width = max(ceil(pyramid.x / size), 1.0) - 1.0;
+            float height = max(ceil(pyramid.y / size), 1.0) - 1.0;
+            int left = int(min(floor(first.x / size), width));
+            int top = int(min(floor(first.y / size), height));
+            int right = int(min(floor(last.x / size), width));
+            int bottom = int(min(floor(last.y / size), height));
+            int lod = int(level);
+            float farthest = min(min(texel_fetch(depth_pyramid, ivec2(left, top), lod).x, texel_fetch(depth_pyramid, ivec2(right, top), lod).x),
+                                 min(texel_fetch(depth_pyramid, ivec2(left, bottom), lod).x, texel_fetch(depth_pyramid, ivec2(right, bottom), lod).x));
+            if (nearest < farthest) {
+                result = hidden;
+            }
+        }
+    }
+    return result;
+}
+
+// A sphere's verdict: its sphere and cone are in the world already. The first phase tests the pyramid as last frame
+// left it, through last frame's eyes; the second the one this frame's first draws made.
+uint meshlet_test(vec4 sphere, vec3 apex, vec3 axis, float cutoff, bool cone_holds, uint test_phase) {
+    uint result = seen;
+    if (!in_frustum(sphere)) {
+        result = outside_frustum;
+    } else if (cone_holds && faces_away(apex, axis, cutoff)) {
+        result = facing_away;
+    } else if (test_phase == first_phase) {
+        result = screen_test(sphere, culling_view_projection, false);
+        if (result == seen) {
+            result = screen_test(sphere, culling_previous_view_projection, true);
+            // Small through last frame's eyes is not small now.
+            if (result == too_small) {
+                result = seen;
+            }
+        }
+    } else {
+        result = screen_test(sphere, culling_view_projection, true);
+    }
+    return result;
+}
+
+// A meshlet of an instance, as the buffers hold them: its sphere (from its bones when bent, in the mesh's space),
+// its cone and apex, and the instance's rows, scale and flags. What both drawing paths ask of each meshlet.
+uint meshlet_verdict(vec4 sphere, vec4 cone, vec3 apex, uint counts, vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, uint test_phase) {
+    vec4 world_sphere = vec4(placed(row_x, row_y, row_z, sphere.xyz), sphere.w * scale);
+    bool cone_holds = (counts & (meshlet_no_cone | meshlet_double_sided)) == 0u
+        && (flags & (instance_bent | instance_double_sided)) == 0u && (flags & instance_even_scale) != 0u;
+    vec3 world_apex = placed(row_x, row_y, row_z, apex);
+    vec3 world_axis = normalize(turned(row_x, row_y, row_z, cone.xyz));
+    return meshlet_test(world_sphere, world_apex, world_axis, cone.w, cone_holds, test_phase);
+}

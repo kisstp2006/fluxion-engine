@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Puts the items of a list that changed where they go, a word a thread: the CPU hands over only those, packed, and the
+// slot of each, so a few changed among many cost a few. An item's words are as many as the packed words over the slots.
+buffer uint items : 0;
+readonly buffer uint changed : 1;
+readonly buffer uint targets : 2;
+
+const uint group_size = 64u;
+
+compute(64) {
+    uint word = group_id.x * group_size + local_index;
+    uint count = buffer_length(targets);
+    uint item_words = 0u;
+    if (count > 0u) {
+        item_words = buffer_length(changed) / count;
+    }
+    if (word < count * item_words) {
+        uint item = word / item_words;
+        items[targets[item] * item_words + word - item * item_words] = changed[word];
+    }
+}

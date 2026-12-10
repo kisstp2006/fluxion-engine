@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.CompilerServices;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>A list of <typeparamref name="T"/> kept on the CPU and in a GPU buffer, made again twice the size when the
+/// list outgrows it. What changed is written before the next frame: a few items each where it goes; in a list that
+/// scatters, more handed over packed, with the slot of each, for a compute pass to put in place; else, or when most of
+/// the list changed, one span from the first changed to the last.</summary>
+internal sealed class GpuList<T>(Device device, string label, int capacity, BufferKind kind = BufferKind.Storage,
+                                 BufferUsage usage = BufferUsage.None, bool scatters = false) : IDisposable
+    where T : unmanaged
+{
+    /// <summary>So many changed items or fewer are written one by one.</summary>
+    private const int WrittenAlone = 16;
+    /// <summary>A change of more items at once is kept as a span, not item by item.</summary>
+    private const int ItemsAtOnce = 64;
+    /// <summary>When more than a part this large of the list changed, it is written as one span.</summary>
+    private const int SpanPart = 4;
+    /// <summary>The most items one scatter pass puts in place, a word a thread: as many groups of 64 as a dispatch
+    /// has across.</summary>
+    private static int MostScattered => 65535 * 64 * sizeof(uint) / Unsafe.SizeOf<T>();
+    private const int PackedAtLeast = 256;
+
+    private T[] _items = new T[Math.Max(capacity, 1)];
+    private uint[] _stamps = new uint[Math.Max(capacity, 1)];
+    private int[] _changed = new int[Math.Max(capacity, 1)];
+    private int _changedCount;
+    private uint _stamp = 1;
+    private int _spanFrom = int.MaxValue, _spanTo;
+    private int _gpuCapacity;
+    private T[] _packed = [];
+    private uint[] _targets = [];
+
+    public GpuBuffer Buffer { get; private set; }
+    public int Count { get; private set; }
+
+    /// <summary>In a list that scatters, the items handed over packed this frame, the slot of each, and how many.</summary>
+    public GpuBuffer Packed { get; private set; }
+    public GpuBuffer Targets { get; private set; }
+    public int ScatteredCount { get; private set; }
+    public Span<T> Items => _items.AsSpan(0, Count);
+
+    public ref T this[int index] => ref _items[index];
+
+    /// <summary>Adds <paramref name="values"/> at the end; where they start.</summary>
+    public int Add(ReadOnlySpan<T> values)
+    {
+        var at = Count;
+        Grow(Count + values.Length);
+        values.CopyTo(_items.AsSpan(at));
+        Count += values.Length;
+        Changed(at, values.Length);
+        return at;
+    }
+
+    public int Add(in T value)
+    {
+        Grow(Count + 1);
+        _items[Count] = value;
+        Changed(Count, 1);
+        return Count++;
+    }
+
+    /// <summary>Room for <paramref name="count"/> more, left as they are; where they start.</summary>
+    public int Reserve(int count)
+    {
+        var at = Count;
+        Grow(Count + count);
+        Count += count;
+        Changed(at, count);
+        return at;
+    }
+
+    /// <summary>Forgets every item, keeping the room.</summary>
+    public void Clear() => Count = 0;
+
+    public void Set(int index, in T value)
+    {
+        _items[index] = value;
+        Changed(index, 1);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Changed(int from, int count)
+    {
+        if (count <= 0) return;
+        if (count > ItemsAtOnce)
+        {
+            _spanFrom = Math.Min(_spanFrom, from);
+            _spanTo = Math.Max(_spanTo, from + count);
+            return;
+        }
+        for (var item = from; item < from + count; item++)
+        {
+            if (_stamps[item] == _stamp) continue;
+            _stamps[item] = _stamp;
+            _changed[_changedCount++] = item;
+        }
+    }
+
+    private void Grow(int needed)
+    {
+        if (needed <= _items.Length) return;
+        var size = Math.Max(needed, _items.Length * 2);
+        Array.Resize(ref _items, size);
+        Array.Resize(ref _stamps, size);
+        Array.Resize(ref _changed, size);
+    }
+
+    /// <summary>Writes what changed to the GPU; true when a buffer was made again, and what binds it must take the new
+    /// one.</summary>
+    public bool Upload()
+    {
+        ScatteredCount = 0;
+        var remade = false;
+        if (Buffer.IsNone || Count > _gpuCapacity)
+        {
+            if (!Buffer.IsNone) device.Destroy(Buffer);
+            _gpuCapacity = Math.Max(_items.Length, 1);
+            Buffer = device.CreateBuffer(kind, (nuint)(_gpuCapacity * Unsafe.SizeOf<T>()), false, label, usage | BufferUsage.Storage);
+            (_spanFrom, _spanTo, remade) = (0, Count, true);
+        }
+        if (scatters && Packed.IsNone) remade |= MakePacked(PackedAtLeast);
+        var alone = _changedCount <= WrittenAlone;
+        if (!alone && (!scatters || _changedCount > Count / SpanPart || _changedCount > MostScattered))
+        {
+            for (var at = 0; at < _changedCount; at++)
+            {
+                _spanFrom = Math.Min(_spanFrom, _changed[at]);
+                _spanTo = Math.Max(_spanTo, _changed[at] + 1);
+            }
+            _changedCount = 0;
+        }
+        if (_spanFrom < _spanTo) Write(_spanFrom, _spanTo);
+        if (alone)
+        {
+            for (var at = 0; at < _changedCount; at++)
+                if (_changed[at] < _spanFrom || _changed[at] >= _spanTo) Write(_changed[at], _changed[at] + 1);
+        }
+        else if (_changedCount > 0) remade |= Pack();
+        (_spanFrom, _spanTo, _changedCount) = (int.MaxValue, 0, 0);
+        if (++_stamp == 0)
+        {
+            Array.Clear(_stamps);
+            _stamp = 1;
+        }
+        return remade;
+    }
+
+    /// <summary>The changed items one after another, and the slot of each, for the scatter pass.</summary>
+    private bool Pack()
+    {
+        var remade = _changedCount > _targets.Length && MakePacked(Math.Max(_changedCount, _targets.Length * 2));
+        var count = 0;
+        for (var at = 0; at < _changedCount; at++)
+        {
+            var item = _changed[at];
+            if (item >= Count) continue;
+            _packed[count] = _items[item];
+            _targets[count++] = (uint)item;
+        }
+        if (count == 0) return remade;
+        device.UpdateBuffer(Packed, 0, new ReadOnlySpan<T>(_packed, 0, count));
+        device.UpdateBuffer(Targets, 0, new ReadOnlySpan<uint>(_targets, 0, count));
+        ScatteredCount = count;
+        return remade;
+    }
+
+    private bool MakePacked(int capacity)
+    {
+        if (!Packed.IsNone) device.Destroy(Packed);
+        if (!Targets.IsNone) device.Destroy(Targets);
+        _packed = new T[capacity];
+        _targets = new uint[capacity];
+        Packed = device.CreateBuffer(BufferKind.Storage, (nuint)(capacity * Unsafe.SizeOf<T>()), false, label + " changed", BufferUsage.Storage);
+        Targets = device.CreateBuffer(BufferKind.Storage, (nuint)(capacity * sizeof(uint)), false, label + " targets", BufferUsage.Storage);
+        return true;
+    }
+
+    private void Write(int from, int to)
+    {
+        to = Math.Min(to, Count);
+        if (from < to) device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, to - from));
+    }
+
+    public void Dispose()
+    {
+        if (!Buffer.IsNone) device.Destroy(Buffer);
+        if (!Packed.IsNone) device.Destroy(Packed);
+        if (!Targets.IsNone) device.Destroy(Targets);
+        (Buffer, Packed, Targets) = (default, default, default);
+    }
+}

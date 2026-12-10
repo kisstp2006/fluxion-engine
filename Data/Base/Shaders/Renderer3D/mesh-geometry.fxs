@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's culling and drawing, for its prepass: a task group of 32 for each work item of this phase and kind,
+// a thread for each meshlet, testing it as the compute path does; those seen go to the mesh stage and into the list
+// the shading pass draws, and in the first phase those last frame's depth hid go back as a work item of the second.
+// The mesh stage places each kept meshlet's vertices and leaves out the triangles that face away. Included after
+// types.fxs, view.fxs, pass.fxs, placing.fxs and culling.fxs by the prepasses, which add their fragment stage.
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+buffer WorkItem items : 4;
+buffer uint counters : 5;
+readonly buffer vec4 bounds : 6;
+// What was drawn, for the shading pass.
+buffer Cluster clusters : 7;
+
+varying vec3 normal;
+varying vec4 now_place;
+varying vec4 before_place;
+varying vec2 uv;
+varying int material;
+
+// The meshlets kept, then their instance, then their kind and phase.
+payload uint chosen[34];
+
+const uint payload_instance = 32u;
+const uint payload_flags = 33u;
+const uint tally_count = 6u;
+
+shared uint kept_count;
+shared uint kept_base;
+shared uint hidden_lanes;
+shared uint tallies[6];
+// Where the meshlet's vertices are on the screen, for the triangles to tell which way they face.
+shared vec4 screen_places[64];
+
+task(32) {
+    uint item = group_id.y * dispatch_width + group_id.x;
+    uint region = phase * 2u + kind;
+    uint lane = local_index;
+    if (lane == 0u) {
+        kept_count = 0u;
+        hidden_lanes = 0u;
+    }
+    if (lane < tally_count) {
+        tallies[lane] = 0u;
+    }
+    group_barrier();
+    bool kept = false;
+    uint kept_slot = 0u;
+    uint instance = 0u;
+    uint meshlet = 0u;
+    uint first = 0u;
+    uint kept_material = 0u;
+    uint item_count = counters[region] < item_capacity ? counters[region] : item_capacity;
+    if (item < item_count) {
+        uint at = region * item_capacity + item;
+        instance = items[at].instance;
+        first = items[at].first;
+        meshlet = first + lane;
+        if ((items[at].lanes & (1u << lane)) != 0u) {
+            uint flags = instances[instance].flags;
+            vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+            vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);
+            uint result = meshlet_verdict(sphere, meshlets[meshlet].cone, apex, meshlets[meshlet].counts,
+                instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale, flags, phase);
+            atomic_add(tallies[0], 1u);
+            if (result == seen) {
+                kept = true;
+                kept_slot = atomic_add(kept_count, 1u);
+                kept_material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+                atomic_add(tallies[1], 1u);
+            } else {
+                if (result == hidden && phase == first_phase) {
+                    atomic_or(hidden_lanes, 1u << lane);
+                }
+                atomic_add(tallies[result + 1u], 1u);
+            }
+        }
+    }
+    group_barrier();
+    if (lane == 0u) {
+        kept_base = atomic_add(counters[count_clusters], kept_count);
+        chosen[payload_instance] = instance;
+        chosen[payload_flags] = kind | (phase << 1u);
+        if (hidden_lanes != 0u) {
+            uint retest_region = 2u + kind;
+            uint slot = atomic_add(counters[retest_region], 1u);
+            if (slot < item_capacity) {
+                uint at = retest_region * item_capacity + slot;
+                items[at].instance = instance;
+                items[at].first = first;
+                items[at].lanes = hidden_lanes;
+                items[at].kind = kind;
+            }
+        }
+    }
+    if (lane < tally_count && tallies[lane] != 0u) {
+        atomic_add(counters[count_meshlets_tested + lane], tallies[lane]);
+    }
+    group_barrier();
+    if (kept) {
+        chosen[kept_slot] = meshlet;
+        if (kept_base + kept_slot < cluster_capacity) {
+            uint at = kept_base + kept_slot;
+            clusters[at].instance = instance;
+            clusters[at].meshlet = meshlet;
+            clusters[at].material = kept_material;
+            clusters[at].flags = kind | (phase << 1u);
+        }
+    }
+    dispatch_mesh(kept_count, 1u, 1u);
+}
+
+mesh(32) triangles(64, 124) {
+    uint meshlet = chosen[group_id.x];
+    uint instance = chosen[payload_instance];
+    uint counts = meshlets[meshlet].counts;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint flags = instances[instance].flags;
+    bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
+    uint drawn_material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+    set_mesh_outputs(vertex_count, triangle_count);
+    for (uint corner = local_index; corner < vertex_count; corner += 32u) {
+        uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + corner];
+        uint now = instances[instance].vertex_base + mesh_vertex;
+        uint before = instances[instance].previous_vertex_base + mesh_vertex;
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
+            vec3(pool[before].x, pool[before].y, pool[before].z));
+        vec4 on_screen = view_projection * vec4(place, 1.0);
+        position[corner] = on_screen;
+        screen_places[corner] = on_screen;
+        now_place[corner] = motion_view_projection * vec4(place, 1.0);
+        before_place[corner] = previous_view_projection * vec4(previous, 1.0);
+        normal[corner] = turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal));
+        uv[corner] = vec2(pool[now].u, pool[now].v);
+        material[corner] = int(drawn_material);
+    }
+    group_barrier();
+    for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
+        uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
+        uvec3 three = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
+        indices[corner_set] = three;
+        vec4 a = screen_places[three.x];
+        vec4 b = screen_places[three.y];
+        vec4 c = screen_places[three.z];
+        bool away = false;
+        if (!both_faces && a.w > 0.0 && b.w > 0.0 && c.w > 0.0) {
+            vec2 ab = b.xy / b.w - a.xy / a.w;
+            vec2 ac = c.xy / c.w - a.xy / a.w;
+            float area = ab.x * ac.y - ab.y * ac.x;
+            away = (flags & instance_mirrored) != 0u ? area >= 0.0 : area <= 0.0;
+        }
+        cull_primitive[corner_set] = away;
+    }
+}

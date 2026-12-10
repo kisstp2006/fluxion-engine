@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Culls whole instances, a thread each, and hands the meshlets of those seen on as work items of 32. The first phase
+// tests every instance against last frame's depth pyramid, and keeps those it hid for the second; the second tests
+// those again against the pyramid this frame's first draws made.
+#include "types.fxs"
+#include "view.fxs"
+#include "pass.fxs"
+#include "placing.fxs"
+#include "culling.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Mesh meshes : 1;
+buffer uint counters : 2;
+buffer WorkItem items : 3;
+// The instances the first phase hid, for the second to test again.
+buffer uint retests : 4;
+
+const uint group_size = 64u;
+const uint lane_count = 32u;
+const uint all_lanes = 4294967295u;
+
+compute(64) {
+    uint thread = (group_id.y * dispatch_width + group_id.x) * group_size + local_index;
+    uint instance = 0u;
+    bool tested = false;
+    if (phase == first_phase) {
+        instance = thread;
+        tested = thread < instance_count && (instances[thread].layers & view_layers) != 0u;
+    } else if (thread < counters[count_retest]) {
+        instance = retests[thread];
+        tested = true;
+    }
+    if (tested) {
+        vec4 sphere = instances[instance].sphere;
+        uint result = seen;
+        if (phase == first_phase) {
+            atomic_add(counters[count_instances_tested], 1u);
+            result = in_frustum(sphere) ? screen_test(sphere, culling_view_projection, false) : outside_frustum;
+            if (result == seen) {
+                result = screen_test(sphere, culling_previous_view_projection, true);
+                if (result == too_small) {
+                    result = seen;
+                }
+            }
+            if (result == hidden) {
+                uint slot = atomic_add(counters[count_retest], 1u);
+                if (slot < buffer_length(retests)) {
+                    retests[slot] = instance;
+                }
+            }
+        } else {
+            result = screen_test(sphere, culling_view_projection, true);
+        }
+        if (result == seen) {
+            atomic_add(counters[phase == first_phase ? count_instances_seen : count_instances_seen_late], 1u);
+            uint mesh = instances[instance].mesh_index;
+            uint flags = instances[instance].flags;
+            bool own_material = instances[instance].material != no_material;
+            uint first = meshes[mesh].first_meshlet;
+            uint solid = meshes[mesh].solid_meshlets;
+            uint masked = meshes[mesh].masked_meshlets;
+            // Solid meshlets first, then the alpha-tested; an instance's own material makes them all of its kind.
+            for (uint range = 0u; range < 2u; range += 1u) {
+                uint count = range == 0u ? solid : masked;
+                uint start = range == 0u ? first : first + solid;
+                uint kind = own_material ? ((flags & instance_masked) != 0u ? masked_kind : solid_kind) : range;
+                uint region = phase * 2u + kind;
+                uint runs = (count + lane_count - 1u) / lane_count;
+                if (runs > 0u) {
+                    uint base = atomic_add(counters[region], runs);
+                    for (uint run = 0u; run < runs; run += 1u) {
+                        uint slot = base + run;
+                        if (slot < item_capacity) {
+                            uint left = count - run * lane_count;
+                            uint at = region * item_capacity + slot;
+                            items[at].instance = instance;
+                            items[at].first = start + run * lane_count;
+                            items[at].lanes = left >= lane_count ? all_lanes : (1u << left) - 1u;
+                            items[at].kind = kind;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

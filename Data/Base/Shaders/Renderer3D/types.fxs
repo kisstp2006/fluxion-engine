@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the 3D renderer keeps on the GPU, laid out under std430 as Renderer3D's C# structs of the same names are.
+// Included by the shaders that read it, before their own buffers.
+
+// A thing drawn: where it is now and where it was last frame, its bounds in the world, and what it draws with.
+struct Instance {
+    // The rows of its world matrix: a point's x in the world is dot(world_x, vec4(point, 1.0)).
+    vec4 world_x;
+    vec4 world_y;
+    vec4 world_z;
+    // Last frame's, for motion.
+    vec4 previous_x;
+    vec4 previous_y;
+    vec4 previous_z;
+    // Its bounds in the world: the middle and the radius.
+    vec4 sphere;
+    uint mesh_index;
+    // Its own material for every surface, or no_material for each meshlet's.
+    uint material;
+    // Where its vertices are in the pool: its mesh's own, or the copy its bones bent this frame and the last.
+    uint vertex_base;
+    uint previous_vertex_base;
+    uint flags;
+    // A bent mesh's meshlet bounds, worked out from its bones each frame: bounds[bounds_base + meshlet].
+    uint bounds_base;
+    // Its largest scale, which a meshlet's radius grows by.
+    float scale;
+    // The render layers it is on.
+    uint layers;
+}
+
+// A mesh: its bounds, its meshlets (those of solid materials first, then the alpha-tested ones) and its vertices.
+struct Mesh {
+    vec4 sphere;
+    uint first_meshlet;
+    uint solid_meshlets;
+    uint masked_meshlets;
+    uint vertex_base;
+    uint vertex_count;
+    // Its morphs, from here in the morph ranges, a range for each vertex; no_morphs without.
+    uint morph_base;
+    // Its joints and weights, from here in the skin vertices; no_skin without.
+    uint skin_base;
+    uint flags;
+}
+
+// At most 64 vertices and 124 triangles of one material: its bounds and the cone its triangles face within.
+struct Meshlet {
+    vec4 sphere;
+    // The cone's axis, and the cosine past which no triangle of it faces the eye.
+    vec4 cone;
+    float apex_x;
+    float apex_y;
+    float apex_z;
+    // Into the meshlet data: a word for each vertex, a vertex of the mesh counted from its first.
+    uint vertex_offset;
+    // Into the meshlet data: a word for each triangle, its three corners a byte each, into the meshlet's own vertices.
+    uint triangle_offset;
+    // vertices | triangles << 8 | meshlet_no_cone.
+    uint counts;
+    uint material;
+    // Its bones and how far its morphs reach, for a bent mesh's bounds: into the meshlet skins.
+    uint skin;
+}
+
+// A vertex of the pool: where it is, which way it faces (octahedral, 16 bits a half), and where on its pictures.
+struct Vertex {
+    float x;
+    float y;
+    float z;
+    uint normal;
+    float u;
+    float v;
+}
+
+// A run of up to 32 meshlets of one instance, and which of them are still to be tested.
+struct WorkItem {
+    uint instance;
+    uint first;
+    uint lanes;
+    uint kind;
+}
+
+// A meshlet that culling kept: what draws it, and with what.
+struct Cluster {
+    uint instance;
+    uint meshlet;
+    uint material;
+    // kind | phase << 1.
+    uint flags;
+}
+
+// A kept meshlet's vertex, placed in the world by the compute path: read as attributes, which every backend has.
+struct ClusterVertex {
+    float x;
+    float y;
+    float z;
+    float previous_x;
+    float previous_y;
+    float previous_z;
+    uint normal;
+    float u;
+    float v;
+    uint material;
+    // The cluster's number | phase << 31.
+    uint cluster;
+    uint unused;
+}
+
+// One instance's vertices to bend this frame: its morphs first, then its bones.
+struct SkinJob {
+    uint source_base;
+    uint target_base;
+    uint vertex_count;
+    uint skin_base;
+    uint bone_base;
+    uint morph_base;
+    uint weight_base;
+    uint flags;
+}
+
+// A vertex's four joints, 16 bits each, and their weights, in 16-bit fractions.
+struct SkinVertex {
+    uint joints_low;
+    uint joints_high;
+    uint weights_low;
+    uint weights_high;
+}
+
+// The morph deltas a vertex has: from first, count of them.
+struct MorphRange {
+    uint first;
+    uint count;
+}
+
+// How far a morph moves a vertex at full weight, and how it turns its normal.
+struct MorphDelta {
+    uint morph;
+    float x;
+    float y;
+    float z;
+    float normal_x;
+    float normal_y;
+    float normal_z;
+}
+
+// A bone's skinning matrix, its rows: from the bind pose into where the bone is now, in the mesh's space.
+struct Bone {
+    vec4 x;
+    vec4 y;
+    vec4 z;
+}
+
+// One instance's bent meshlets to bound this frame.
+struct BoundsJob {
+    uint bounds_base;
+    uint first_meshlet;
+    uint meshlet_count;
+    uint bone_base;
+    // The largest morph weight it has: what a meshlet's morph reach is scaled by.
+    float morph_weight;
+    uint unused_x;
+    uint unused_y;
+    uint unused_z;
+}
+
+// The bones a meshlet's vertices hang from (in the meshlet bones), and the farthest its morphs move one of them.
+struct MeshletSkin {
+    uint first_bone;
+    uint bone_count;
+    float reach;
+    uint unused;
+}
+
+const uint no_material = 4294967295u;
+const uint no_morphs = 4294967295u;
+const uint no_skin = 4294967295u;
+const uint instance_bent = 1u;
+// Scaled the same way along every axis and not mirrored: what a meshlet's cone still holds under.
+const uint instance_even_scale = 2u;
+const uint instance_mirrored = 4u;
+// Its own material is alpha-tested, or shows both faces.
+const uint instance_masked = 8u;
+const uint instance_double_sided = 16u;
+const uint material_masked = 1u;
+const uint material_double_sided = 2u;
+const uint material_unlit = 4u;
+const uint meshlet_no_cone = 65536u;
+const uint meshlet_double_sided = 131072u;
+// What a test leaves a meshlet or an instance as: seen, or why not.
+const uint seen = 0u;
+const uint outside_frustum = 1u;
+const uint facing_away = 2u;
+const uint too_small = 3u;
+const uint hidden = 4u;
+// The first phase draws what last frame's depth showed; the second what this frame's first draws did not hide.
+const uint first_phase = 0u;
+const uint second_phase = 1u;
+const uint solid_kind = 0u;
+const uint masked_kind = 1u;
+
+// The frame's counters, by place: work items of each phase and kind (phase * 2 + kind, 0 to 3), then these.
+const uint count_retest = 4u;
+const uint count_clusters = 5u;
+const uint count_clusters_first_phase = 6u;
+const uint count_cluster_vertices = 7u;
+// Indices of each kind (8 and 9), and where the first phase's ended (10 and 11).
+const uint count_indices = 8u;
+const uint count_indices_first_phase = 10u;
+// What culling did, for the stats and the debug views.
+const uint count_instances_tested = 12u;
+const uint count_instances_seen = 13u;
+const uint count_instances_seen_late = 14u;
+const uint count_meshlets_tested = 15u;
+const uint count_meshlets_seen = 16u;
+// One for each reason a meshlet was left out, outside_frustum to hidden, at 16 + reason.
+const uint count_meshlets_dropped = 16u;
+const uint count_triangles = 21u;
+const uint count_overflow = 22u;
+const uint count_retested_meshlets = 23u;
+const uint counter_count = 32u;
+
+// The indirect arguments, by place in words: each is eight words, a dispatch's three or a draw's five.
+const uint arguments_stride = 8u;
+const uint arguments_retest = 0u;
+// The meshlet culling (or the task stage's draw) over each region of work items, 1 to 4.
+const uint arguments_items = 1u;
+// The cluster emission of each phase, 5 and 6.
+const uint arguments_emit = 5u;
+// The indexed draws of each phase and kind, 7 to 10; of each kind for both phases, 11 and 12.
+const uint arguments_draw = 7u;
+const uint arguments_draw_all = 11u;
+// The mesh stage's draw over every kept meshlet, for the shading pass.
+const uint arguments_drawn = 13u;
+const uint arguments_count = 14u;
+
+// How wide a grid of work groups an indirect dispatch is: a group's number is its y times this, plus its x.
+const uint dispatch_width = 1024u;
+// The most vertices a meshlet has, and the most of its triangles.
+const uint meshlet_vertex_limit = 64u;
+const uint meshlet_triangle_limit = 124u;

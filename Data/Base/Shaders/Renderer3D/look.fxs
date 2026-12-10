@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// How a surface looks while there is no light, and the debug views: the materials, two texels each in a texture of
+// floats, and the colours each view gives a pixel. Included after types.fxs, view.fxs and placing.fxs by every shader
+// that shades or alpha-tests.
+
+// Each material's colour, then its picture, sampler, alpha cutoff and flags: 1024 materials a row.
+texture2d materials : 1;
+
+const uint materials_per_row = 1024u;
+const uint view_unlit = 0u;
+const uint view_meshlets = 1u;
+const uint view_culling = 2u;
+const uint view_overdraw = 3u;
+const uint view_normals = 4u;
+const uint view_motion = 5u;
+const float overdraw_step = 0.1;
+
+ivec2 material_texel(uint material, uint texel) {
+    return ivec2(int((material % materials_per_row) * 2u + texel), int(material / materials_per_row));
+}
+
+vec4 material_colour(uint material) {
+    return texel_fetch(materials, material_texel(material, 0u), 0);
+}
+
+// Its picture, its sampler, its alpha cutoff and its flags.
+vec4 material_details(uint material) {
+    return texel_fetch(materials, material_texel(material, 1u), 0);
+}
+
+// A linear colour as the eight-bit picture keeps it.
+vec3 encoded(vec3 linear_colour) {
+    vec3 low = linear_colour * 12.92;
+    vec3 high = vec3(1.055) * pow(max(linear_colour, vec3(0.0031308)), vec3(1.0 / 2.4)) - vec3(0.055);
+    return vec3(linear_colour.x <= 0.0031308 ? low.x : high.x, linear_colour.y <= 0.0031308 ? low.y : high.y,
+                linear_colour.z <= 0.0031308 ? low.z : high.z);
+}
+
+// A pixel of a debug view, or of the unlit picture when there is none: what drew it (a meshlet, a phase), where it
+// faces, how it moved, or how many times it was drawn over.
+vec4 debug_look(vec4 unlit, uint meshlet_number, bool late, vec3 normal, vec2 motion) {
+    vec4 result = unlit;
+    if (debug_view == view_meshlets) {
+        result = vec4(colour_of(meshlet_number) * (0.6 + 0.4 * unlit.rgb), 1.0);
+    } else if (debug_view == view_culling) {
+        result = vec4(late ? vec3(0.2, 0.4, 1.0) : vec3(0.2, 0.9, 0.3), 1.0);
+    } else if (debug_view == view_overdraw) {
+        result = vec4(vec3(overdraw_step), 1.0);
+    } else if (debug_view == view_normals) {
+        result = vec4(normal * 0.5 + vec3(0.5), 1.0);
+    } else if (debug_view == view_motion) {
+        result = vec4(abs(motion) * screen.xy * 0.05, 0.0, 1.0);
+    }
+    return result;
+}

@@ -1,0 +1,792 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The 3D renderer: cameras with depth reversed, meshes cut into meshlets, the render graph's order and its sharing of
+// targets, and a still world writing nothing; then pictures on every device this machine has, along each path it
+// draws: a box where it should be, a wall hiding what is behind it, what is behind the camera never drawn, a picture's
+// cut-out, a mesh bent by bones and one by a morph, what a wall hid drawn in the same frame it moves away, the debug
+// views, and the two paths drawing the same picture. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent
+// and with an expression. With "bench" it times 100 000 instances instead; with "games FOLDER", every model there.
+using System.Diagnostics;
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.Time;
+using Fluxion.Core.World;
+using Fluxion.Import;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+
+const uint Width = 256, Height = 192;
+var checks = 0;
+void Check(bool condition, string what)
+{
+    if (!condition) throw new Exception("check failed: " + what);
+    checks++;
+}
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests");
+Directory.CreateDirectory(folder);
+using var files = new GameFiles(folder, Path.Combine(folder, "user"));
+
+var mode = args.Length > 0 ? args[0] : "test";
+if (mode == "bench")
+{
+    Bench.Run(files, args.Length > 1 ? args[1] : null);
+    return;
+}
+if (mode == "games")
+{
+    Games.Run(files, args[1], folder);
+    return;
+}
+
+// ---- Cameras -----------------------------------------------------------------------------------
+
+{
+    var lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 100);
+    var view = CameraView3D.From(lens, Transform3D.At(0, 0, 5), Width, Height, 1);
+    Vector4 Clip(Vector3 point) => Vector4.Transform(new Vector4(point, 1), view.ViewProjection);
+    var near = Clip(new Vector3(0, 0, 5 - 0.1f));
+    var far = Clip(new Vector3(0, 0, 5 - 100));
+    Check(MathF.Abs(near.Z / near.W - 1) < 1e-4f && MathF.Abs(far.Z / far.W) < 1e-4f, "depth is one at the near plane and nought at the far one");
+    Span<Vector4> planes = stackalloc Vector4[6];
+    CameraView3D.Planes(view.PlainViewProjection, planes);
+    static bool Inside(ReadOnlySpan<Vector4> planes, Vector3 point)
+    {
+        foreach (var plane in planes)
+            if (Vector3.Dot(new Vector3(plane.X, plane.Y, plane.Z), point) + plane.W < 0) return false;
+        return true;
+    }
+    Check(Inside(planes, Vector3.Zero) && !Inside(planes, new Vector3(0, 0, 10)) && !Inside(planes, new Vector3(50, 0, 0)), "the frustum holds what is in front and not what is behind or beside");
+    Check(!Inside(planes, new Vector3(0, 0, 5 - 200)), "nor what is past the far plane");
+    var orthographic = CameraView3D.From(Camera3D.Orthographic(4, 0.1f, 50), Transform3D.At(0, 0, 5), Width, Height, 1);
+    var edge = Vector4.Transform(new Vector4(0, 2, 0, 1), orthographic.ViewProjection);
+    Check(orthographic.Orthographic && MathF.Abs(edge.Y / edge.W - 1) < 1e-4f, "an orthographic camera of size four sees two up from its middle");
+    var jittered = CameraView3D.From(Camera3D.Perspective() with { Jitter = true }, Transform3D.At(0, 0, 5), Width, Height, 3);
+    var moved = Vector4.Transform(Vector4.UnitW, jittered.ViewProjection) - Vector4.Transform(Vector4.UnitW, jittered.PlainViewProjection);
+    Check(jittered.Jitter != Vector2.Zero && MathF.Abs(moved.X / 5 * Width / 2 - jittered.Jitter.X) < 1e-3f, "jitter moves the picture by a part of a pixel");
+    Check(MathF.Abs(CameraView3D.Halton(1, 2) - 0.5f) < 1e-6f && MathF.Abs(CameraView3D.Halton(2, 3) - 2f / 3) < 1e-6f, "the Halton sequence");
+}
+
+// ---- Meshlets ------------------------------------------------------------------------------------
+
+{
+    var sphere = Mesh3D.Sphere(1, 48, 24);
+    var triangles = 0;
+    foreach (var meshlet in sphere.Meshlets)
+    {
+        Check(meshlet.VertexCount <= 64 && meshlet.TriangleCount <= 124 && meshlet.TriangleCount > 0, "a meshlet keeps to 64 vertices and 124 triangles");
+        triangles += meshlet.TriangleCount;
+    }
+    Check(triangles == sphere.Indices.Length / 3 && sphere.Meshlets.Length > 10, "the meshlets hold every triangle");
+    var first = sphere.Meshlets[0];
+    var word = sphere.MeshletTriangles[first.TriangleOffset];
+    var corner = sphere.MeshletVertices[first.VertexOffset + (int)(word & 0xFF)];
+    Check(corner == sphere.Indices[0], "a meshlet's first corner is the mesh's first index");
+    foreach (var meshlet in sphere.Meshlets)
+        Check(meshlet.ConeCutoff <= 1 && meshlet.Radius > 0, "each meshlet has a sphere and a cone");
+}
+
+// ---- The render graph --------------------------------------------------------------------------
+
+using (var warp = GraphicsDevice.Offscreen(Width, Height))
+{
+    var device = warp.Device;
+    var graph = new RenderGraph(device);
+    var buffer = device.CreateBuffer(BufferKind.Storage, 256, false, "graph test");
+    var shared = graph.Import(buffer, "shared");
+    var desc = new TextureDesc { Width = 16, Height = 16, Format = Format.Rgba8Unorm, Usage = Usage.RenderTarget | Usage.Sampled };
+    var first = graph.Transient(desc, "first");
+    var second = graph.Transient(desc, "second");
+    var order = new List<string>();
+    graph.AddPass("reads the old", _ => order.Add("reads the old")).Reads(shared);
+    graph.AddPass("writes", _ => order.Add("writes")).Writes(shared).Draws(second);
+    graph.AddPass("reads the new", _ => order.Add("reads the new")).Reads(shared).Reads(second);
+    graph.AddPass("first", _ => order.Add("first")).Draws(first);
+    graph.AddPass("after first", _ => order.Add("after first")).Reads(first);
+    graph.Compile();
+    var names = graph.Order.ToList();
+    Check(names.IndexOf("reads the old") < names.IndexOf("writes") && names.IndexOf("writes") < names.IndexOf("reads the new"),
+          "a pass reads what the passes added before it wrote, and a write waits for the reads added before it");
+    Check(names.IndexOf("first") < names.IndexOf("after first"), "a target is drawn before it is read");
+    Check(graph.PhysicalTextureCount == 1, "targets whose lives do not meet share one texture");
+    graph.Execute();
+    Check(order.Count == 5, "every pass runs");
+    graph.Dispose();
+    device.Destroy(buffer);
+}
+
+// ---- Pictures on every device ------------------------------------------------------------------
+
+var hardware = Environment.GetEnvironmentVariable("FLUXION_TEST_GPU") != "0";
+var setups = new List<(string Name, Func<GraphicsDevice> Open)> { ("Direct3D 11 WARP", () => GraphicsDevice.Offscreen(Width, Height)) };
+if (hardware)
+{
+    foreach (var backend in (Fluxion.Rhi.Backend[])[Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan, Fluxion.Rhi.Backend.D3D11])
+        foreach (var adapter in (Adapter[])[Adapter.HighPerformance, Adapter.LowPower])
+        {
+            var (which, kind) = (backend, adapter);
+            setups.Add(($"{which} {kind}", () => GraphicsDevice.Offscreen(Width, Height, software: false, backend: which, adapter: kind)));
+        }
+}
+var seenRenderers = new HashSet<string>();
+var onlySetup = Environment.GetEnvironmentVariable("FLUXION_TEST_ONLY");
+foreach (var (name, open) in setups)
+{
+    if (onlySetup is { Length: > 0 } && !name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase)) continue;
+    GraphicsDevice graphics;
+    try
+    {
+        graphics = open();
+    }
+    catch (Exception failed)
+    {
+        Console.WriteLine($"{name}: not on this machine ({failed.Message})");
+        continue;
+    }
+    using (graphics)
+    {
+        var renderer = $"{graphics.Device.Backend} {graphics.Device.Info.Renderer}";
+        if (!seenRenderers.Add(renderer))
+        {
+            Console.WriteLine($"{name}: the same GPU as before, {graphics.Device.Info.Renderer}");
+            continue;
+        }
+        var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && graphics.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+        byte[]? computePicture = null;
+        foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        {
+            var picture = Pictures.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: pictures as they should be");
+            if (computePicture is null) computePicture = picture;
+            else Check(Pictures.Differing(computePicture, picture) < Width * Height / 200, "the two paths draw the same picture");
+        }
+        if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model))
+            foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+            {
+                Models.Run(graphics, files, path, model, Path.Combine(folder, $"avatar-{graphics.Device.Backend}-{path}.png"), Check);
+                Console.WriteLine($"{name}, {path}: the avatar drawn bent and with an expression");
+            }
+    }
+}
+
+Console.WriteLine($"Renderer3D: {checks} checks passed");
+
+/// <summary>A world with a camera, drawn by a renderer of its own.</summary>
+sealed class Stage : IDisposable
+{
+    public Stage(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    {
+        Graphics = graphics;
+        Resources = new ResourceManager(files);
+        World = new GameWorld(new FrameTime());
+        Scene = World.ModuleOrAdd<Scene3D>();
+        Deformations = World.ModuleOrAdd<Deformations3D>();
+        Renderer = new SceneRenderer3D(graphics, Resources, path) { World = World };
+        Lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 200);
+        Camera = World.Spawn(Transform3D.At(0, 0, 5), Lens);
+    }
+
+    public GraphicsDevice Graphics { get; }
+    public ResourceManager Resources { get; }
+    public GameWorld World { get; }
+    public Scene3D Scene { get; }
+    public Deformations3D Deformations { get; }
+    public SceneRenderer3D Renderer { get; }
+    public Camera3D Lens { get; }
+    public Entity Camera { get; }
+
+    public Handle<Material> Colour(string name, Vector4 colour) => Resources.Add(name, new Material { Name = name, Color = colour });
+
+    public Handle<Mesh3D> Mesh(string name, Mesh3D mesh) => Resources.Add(name, mesh);
+
+    public Entity Place(Handle<Mesh3D> mesh, Vector3 at, Quaternion? rotation = null, Vector3? scale = null) =>
+        World.Spawn(new Transform3D { Position = at, Rotation = rotation ?? Quaternion.Identity, Scale = scale ?? Vector3.One }, MeshInstance3D.Of(mesh));
+
+    public byte[] Draw(int frames = 1)
+    {
+        for (var frame = 0; frame < frames; frame++) Graphics.DrawOnly(Renderer);
+        return Graphics.ReadPixels();
+    }
+
+    /// <summary>Where <paramref name="point"/> lands on the picture.</summary>
+    public (int X, int Y) PixelOf(Vector3 point)
+    {
+        var view = CameraView3D.From(Lens, Camera.Get<Transform3D>().Value, Graphics.Width, Graphics.Height, 0);
+        var clip = Vector4.Transform(new Vector4(point, 1), view.PlainViewProjection);
+        return ((int)((clip.X / clip.W + 1) / 2 * Graphics.Width), (int)((1 - clip.Y / clip.W) / 2 * Graphics.Height));
+    }
+
+    public void Dispose()
+    {
+        Renderer.Dispose();
+        Resources.Dispose();
+    }
+}
+
+static class Pictures
+{
+    private const int Tolerance = 24;
+    private static readonly Vector4 Red = new(1, 0, 0, 1), Green = new(0, 1, 0, 1), Blue = new(0, 0, 1, 1);
+
+    public static (int R, int G, int B) At(byte[] pixels, uint width, (int X, int Y) at)
+    {
+        var index = (at.Y * (int)width + at.X) * 4;
+        return (pixels[index], pixels[index + 1], pixels[index + 2]);
+    }
+
+    public static bool Near((int R, int G, int B) colour, int red, int green, int blue) =>
+        Math.Abs(colour.R - red) <= Tolerance && Math.Abs(colour.G - green) <= Tolerance && Math.Abs(colour.B - blue) <= Tolerance;
+
+    public static int Differing(byte[] first, byte[] second)
+    {
+        var count = 0;
+        for (var at = 0; at < first.Length; at += 4)
+            if (Math.Abs(first[at] - second[at]) > Tolerance || Math.Abs(first[at + 1] - second[at + 1]) > Tolerance || Math.Abs(first[at + 2] - second[at + 2]) > Tolerance)
+                count++;
+        return count;
+    }
+
+    /// <summary>Whether every level of the depth pyramid holds, in each texel, the farthest of the texels under it in
+    /// the level before, a level of odd size folding its last row and column into the texels beside them. The levels
+    /// come back eight bits deep, which keeps the farthest the farthest.</summary>
+    private static bool PyramidHolds(SceneRenderer3D renderer, out string wrong)
+    {
+        const int Channels = 4;
+        var (width, height, levels) = renderer.PyramidSize;
+        var (finerWidth, finerHeight) = ((int)width, (int)height);
+        var finer = new byte[finerWidth * finerHeight * Channels];
+        renderer.ReadPyramid(0, finer);
+        var depths = 0;
+        for (uint level = 1; level < levels; level++)
+        {
+            var (coarserWidth, coarserHeight) = (Math.Max(finerWidth / 2, 1), Math.Max(finerHeight / 2, 1));
+            var coarser = new byte[coarserWidth * coarserHeight * Channels];
+            renderer.ReadPyramid(level, coarser);
+            for (var y = 0; y < coarserHeight; y++)
+                for (var x = 0; x < coarserWidth; x++)
+                {
+                    var right = x == coarserWidth - 1 ? finerWidth - 1 : x * 2 + 1;
+                    var bottom = y == coarserHeight - 1 ? finerHeight - 1 : y * 2 + 1;
+                    var farthest = byte.MaxValue;
+                    for (var row = y * 2; row <= bottom; row++)
+                        for (var column = x * 2; column <= right; column++)
+                            farthest = Math.Min(farthest, finer[(row * finerWidth + column) * Channels]);
+                    var held = coarser[(y * coarserWidth + x) * Channels];
+                    if (held > 0) depths++;
+                    if (held == farthest) continue;
+                    wrong = $"level {level} at ({x}, {y}) holds {held}, not {farthest}";
+                    return false;
+                }
+            (finer, finerWidth, finerHeight) = (coarser, coarserWidth, coarserHeight);
+        }
+        wrong = $"{levels} levels, {depths} texels nearer than the farthest";
+        return depths > 0;
+    }
+
+    /// <summary>The background, as the eight-bit picture keeps the default one.</summary>
+    private static bool IsBackground((int R, int G, int B) colour) => colour.R < 60 && colour.G < 60 && colour.B < 60;
+
+    /// <summary>Every scene's checks; the first scene's picture, for the paths to be compared.</summary>
+    public static byte[] Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        byte[] first;
+        using (var stage = new Stage(graphics, files, path))
+        {
+            var box = stage.Mesh("box", Mesh3D.Box(new Vector3(2), stage.Colour("red", Red)));
+            var placed = stage.Place(box, Vector3.Zero);
+            first = stage.Draw(2);
+            check(Near(At(first, graphics.Width, stage.PixelOf(Vector3.Zero)), 255, 0, 0),
+                  $"{path}: a red box in the middle of the picture is red ({At(first, graphics.Width, stage.PixelOf(Vector3.Zero))}, {stage.Renderer.ReadStats()})");
+            check(IsBackground(At(first, graphics.Width, (2, 2))), $"{path}: the corner is the background");
+            check(PyramidHolds(stage.Renderer, out var wrong), $"{path}: each level of the depth pyramid is the farthest of the one before ({wrong})");
+            var stats = stage.Renderer.ReadStats();
+            check(stats.InstancesTested == 1 && stats.InstancesSeen == 1 && stats.MeshletsSeen >= 1 && stats.Hidden == 0, $"{path}: the box is tested and seen ({stats})");
+            check(stats.FacingAway + stats.MeshletsSeen == stats.MeshletsTested || stats.Triangles > 0, $"{path}: its meshlets are drawn or face away");
+            stage.Draw();
+            check(stage.Renderer.InstancesWritten == 0, $"{path}: a still world writes nothing");
+            placed.Get<Transform3D>().Value.Position = new Vector3(0.5f, 0, 0);
+            var movedPicture = stage.Draw();
+            check(stage.Renderer.InstancesWritten == 1 && Near(At(movedPicture, graphics.Width, stage.PixelOf(new Vector3(1.3f, 0, 1))), 255, 0, 0),
+                  $"{path}: a box moved is written again and drawn where it went");
+            // Thirty of two hundred moved at once go over packed, put in place by one scatter pass: each drawn where it
+            // went, and still there the frame after, when their last places are settled the same way.
+            var blue = stage.Mesh("blue", Mesh3D.Box(new Vector3(0.3f), stage.Colour("blue", Blue)));
+            var many = new List<Entity>();
+            for (var at = 0; at < 200; at++) many.Add(stage.Place(blue, new Vector3(at - 100, 0, 20)));
+            stage.Draw(2);
+            static Vector3 Spot(int at) => new(at % 6 * 0.6f - 1.5f, at / 6 * 0.6f - 1.2f, 2);
+            for (var at = 0; at < 30; at++) many[at * 6].Get<Transform3D>().Value.Position = Spot(at);
+            var scattered = stage.Draw();
+            var written = stage.Renderer.InstancesWritten;
+            var settled = stage.Draw();
+            var drawnThere = true;
+            for (var at = 0; at < 30; at++)
+            {
+                var pixel = stage.PixelOf(Spot(at) + new Vector3(0, 0, 0.15f));
+                drawnThere &= Near(At(scattered, graphics.Width, pixel), 0, 0, 255) && Near(At(settled, graphics.Width, pixel), 0, 0, 255);
+            }
+            check(drawnThere && written == 30, $"{path}: thirty of two hundred moved are written in one pass and drawn where they went ({written} written)");
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        {
+            var wall = stage.Mesh("wall", Mesh3D.Plane(20, stage.Colour("green", Green)));
+            var small = stage.Mesh("small", Mesh3D.Box(new Vector3(0.5f), stage.Colour("blue", Blue)));
+            var front = stage.Place(wall, Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2));
+            const int Hidden = 400;
+            for (var at = 0; at < Hidden; at++) stage.Place(small, new Vector3(at % 20 - 9.5f, at / 20 % 20 * 0.4f - 4, -3 - at % 7));
+            var behind = stage.Place(stage.Mesh("big", Mesh3D.Box(new Vector3(3), stage.Colour("red", Red))), new Vector3(0, 0, -6));
+            for (var outside = 0; outside < 50; outside++) stage.Place(small, new Vector3(outside - 25, 0, 20));
+            var picture = stage.Draw(3);
+            var stats = stage.Renderer.ReadStats();
+            check(Near(At(picture, graphics.Width, stage.PixelOf(Vector3.Zero)), 0, 255, 0), $"{path}: the wall is in front");
+            check(stats.InstancesTested >= Hidden + 52 && stats.InstancesSeen + stats.InstancesSeenLate <= 4, $"{path}: what the wall hides and what is behind the camera are culled ({stats})");
+            front.Get<MeshInstance3D>().Value.Visible = false;
+            var opened = stage.Draw();
+            check(Near(At(opened, graphics.Width, stage.PixelOf(new Vector3(0, 0, -4.5f))), 255, 0, 0),
+                  $"{path}: what the wall hid is drawn in the frame it goes ({stage.Renderer.ReadStats()})");
+            check(stage.Renderer.ReadStats().InstancesSeenLate > 0, $"{path}: found by the second phase");
+            _ = behind;
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        {
+            // Two texels, the left white and the right cut out.
+            var cutOut = stage.Resources.Add("cut-out", new Picture(2, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255, 255, 255, 255, 0]])
+            {
+                Sampling = PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV,
+            });
+            var material = stage.Resources.Add("masked", new Material { Picture = cutOut, AlphaMode = AlphaMode3D.Mask });
+            stage.Place(stage.Mesh("card", Mesh3D.Plane(2, material)), Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2));
+            var picture = stage.Draw(2);
+            var left = At(picture, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 0, 0)));
+            var right = At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, 0, 0)));
+            check(Near(left, 255, 255, 255) && IsBackground(right), $"{path}: a picture's cut-out leaves the background ({left}, {right})");
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        {
+            var red = stage.Colour("red", Red);
+            var plain = Mesh3D.Box(new Vector3(2), red);
+            var joints = new ushort[plain.VertexCount * 4];
+            var weights = new Vector4[plain.VertexCount];
+            MorphDelta3D[] lift = new MorphDelta3D[plain.VertexCount];
+            var lifted = 0;
+            for (var vertex = 0; vertex < plain.VertexCount; vertex++)
+            {
+                var top = plain.Positions[vertex].Y > 0;
+                joints[vertex * 4] = (ushort)(top ? 1 : 0);
+                weights[vertex] = Vector4.UnitX;
+                if (top) lift[lifted++] = new MorphDelta3D(vertex, new Vector3(3, 0, 0), Vector3.Zero);
+            }
+            var skinned = new Mesh3D(plain.Positions, plain.Normals, plain.Uvs, plain.Indices, plain.Surfaces) { Joints = joints, Weights = weights };
+            var morphed = new Mesh3D(plain.Positions, plain.Normals, plain.Uvs, plain.Indices, plain.Surfaces) { Morphs = [lift[..lifted]] };
+            var bent = stage.Place(stage.Mesh("skinned", skinned), new Vector3(-2.5f, 1.5f, -4));
+            var stretched = stage.Place(stage.Mesh("morphed", morphed), new Vector3(-2.5f, -1.5f, -10));
+            var bones = stage.Deformations.Bones(bent.Id, 2);
+            (bones[0], bones[1]) = (Matrix4x4.Identity, Matrix4x4.CreateTranslation(3, 0, 0));
+            stage.Deformations.MorphWeights(stretched.Id, 1)[0] = 1;
+            var picture = stage.Draw(2);
+            check(Near(At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, 2.1f, -3))), 255, 0, 0), $"{path}: a bone carries the top of a box");
+            check(Near(At(picture, graphics.Width, stage.PixelOf(new Vector3(-2.5f, 0.9f, -3))), 255, 0, 0), $"{path}: and leaves the bottom");
+            check(IsBackground(At(picture, graphics.Width, stage.PixelOf(new Vector3(-2.5f, 2.1f, -3)))), $"{path}: where the top was is empty");
+            check(Near(At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))), 255, 0, 0), $"{path}: a morph carries the top of another");
+            var stats = stage.Renderer.ReadStats();
+            check(stats.OutsideFrustum == 0 && stats.Hidden == 0, $"{path}: a bent mesh's meshlets are bounded where they went ({stats})");
+            stage.Deformations.MorphWeights(stretched.Id, 1)[0] = 0;
+            var back = stage.Draw();
+            check(IsBackground(At(back, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))))
+                  && Near(At(back, graphics.Width, stage.PixelOf(new Vector3(-2.5f, -0.9f, -9))), 255, 0, 0), $"{path}: a morph weighed nought leaves the box as it was");
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        {
+            stage.Place(stage.Mesh("ball", Mesh3D.Sphere(1.5f, 48, 24, stage.Colour("white", Vector4.One))), Vector3.Zero);
+            stage.Scene.DebugView = DebugView3D.Meshlets;
+            var picture = stage.Draw(2);
+            var colours = new HashSet<(int, int, int)>();
+            for (var y = -1f; y <= 1; y += 0.25f)
+                for (var x = -1f; x <= 1; x += 0.25f) colours.Add(At(picture, graphics.Width, stage.PixelOf(new Vector3(x, y, 1))));
+            check(colours.Count > 6, $"{path}: the meshlet view gives each meshlet a colour ({colours.Count})");
+            stage.Scene.DebugView = DebugView3D.Overdraw;
+            var layers = stage.Draw();
+            check(!IsBackground(At(layers, graphics.Width, stage.PixelOf(Vector3.Zero))), $"{path}: the overdraw view counts the ball's layers");
+            stage.Scene.DebugView = DebugView3D.Culling;
+            check(!IsBackground(At(stage.Draw(), graphics.Width, stage.PixelOf(Vector3.Zero))), $"{path}: the culling view shows what was kept");
+        }
+        return first;
+    }
+}
+
+/// <summary>A model through the importer, framed by the camera, its skinned meshes bent as their skins stand at rest
+/// and its morphed ones with every morph at once.</summary>
+static class Models
+{
+    /// <summary>What a model put in a world: its bounds, and its skinned and morphed instances.</summary>
+    public sealed class Spawned
+    {
+        public Vector3 Low = new(float.MaxValue), High = new(float.MinValue);
+        public readonly List<Vector3> Middles = [];
+        public readonly List<(Entity Entity, Matrix4x4[] RestBones)> Skinned = [];
+        public readonly List<(Entity Entity, int Count)> Morphed = [];
+    }
+
+    /// <summary>Every mesh of <paramref name="model"/> in the stage's world where its nodes put it, the skinned ones
+    /// bent as their skins stand at rest and the morphed ones with every morph at once.</summary>
+    public static void Spawn(Stage stage, ImportedModel model, string name, Spawned into)
+    {
+        var meshes = ModelMeshes3D.Add(model, stage.Resources, name);
+        var nodes = model.Nodes;
+        var globals = new Matrix4x4[nodes.Count];
+        for (var node = 0; node < nodes.Count; node++) globals[node] = Global(model, node);
+        for (var node = 0; node < nodes.Count; node++)
+        {
+            if (nodes[node].Mesh < 0) continue;
+            var mesh = stage.Resources.Get(meshes[nodes[node].Mesh])!;
+            var skin = nodes[node].Skin;
+            // A skinned mesh is drawn in its skeleton's space: here the model's own.
+            var world = skin >= 0 ? Matrix4x4.Identity : globals[node];
+            Matrix4x4.Decompose(world, out var scale, out var rotation, out var translation);
+            var entity = stage.World.Spawn(new Transform3D { Position = translation, Rotation = rotation, Scale = scale }, MeshInstance3D.Of(meshes[nodes[node].Mesh]));
+            if (skin >= 0 && mesh.Skinned)
+            {
+                var joints = model.Skins[skin].Joints;
+                var inverse = model.Skins[skin].InverseBinds;
+                var bones = stage.Deformations.Bones(entity.Id, joints.Length);
+                for (var joint = 0; joint < joints.Length; joint++) bones[joint] = inverse[joint] * globals[joints[joint]];
+                into.Skinned.Add((entity, bones.ToArray()));
+            }
+            if (mesh.MorphCount > 0)
+            {
+                stage.Deformations.MorphWeights(entity.Id, mesh.MorphCount).Fill(1);
+                into.Morphed.Add((entity, mesh.MorphCount));
+            }
+            var bounds = mesh.Bounds;
+            var middle = Vector3.Transform(new Vector3(bounds.X, bounds.Y, bounds.Z), world);
+            into.Middles.Add(middle);
+            into.Low = Vector3.Min(into.Low, middle - new Vector3(bounds.W));
+            into.High = Vector3.Max(into.High, middle + new Vector3(bounds.W));
+        }
+    }
+
+    /// <summary>The camera back from the middle of <paramref name="spawned"/> far enough to see all of it; of a scene
+    /// of many instances, all but the farthest twentieth on each side, which would leave the rest a speck.</summary>
+    public static float Frame(Stage stage, Spawned spawned)
+    {
+        const int Many = 20;
+        var (low, high) = (spawned.Low, spawned.High);
+        if (spawned.Middles.Count >= Many)
+        {
+            var count = spawned.Middles.Count;
+            float[] xs = [.. spawned.Middles.Select(middle => middle.X)], ys = [.. spawned.Middles.Select(middle => middle.Y)],
+                zs = [.. spawned.Middles.Select(middle => middle.Z)];
+            Array.Sort(xs);
+            Array.Sort(ys);
+            Array.Sort(zs);
+            low = new Vector3(xs[count / Many], ys[count / Many], zs[count / Many]);
+            high = new Vector3(xs[count - 1 - count / Many], ys[count - 1 - count / Many], zs[count - 1 - count / Many]);
+        }
+        var centre = (low + high) / 2;
+        var reach = Math.Max((high - low).Length() / 2, 0.01f);
+        stage.Camera.Get<Transform3D>().Value.Position = centre + new Vector3(0, 0, reach * 1.6f);
+        stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, reach / 1000, reach * 4);
+        return reach;
+    }
+
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string file, string capture, Action<bool, string> check)
+    {
+        using var stage = new Stage(graphics, files, path);
+        using var model = ImportedModel.Read(File.ReadAllBytes(file));
+        var spawned = new Spawned();
+        Spawn(stage, model, "avatar", spawned);
+        var (skinned, morphed) = (spawned.Skinned, spawned.Morphed);
+        check(skinned.Count > 0 && morphed.Count > 0, "the avatar has skinned and morphed meshes");
+        var reach = Frame(stage, spawned);
+        var picture = stage.Draw(3);
+        graphics.SaveCapture(capture);
+        var drawn = 0;
+        for (var at = 0; at < picture.Length; at += 4)
+            if (picture[at] > 60 || picture[at + 1] > 60 || picture[at + 2] > 60) drawn++;
+        var stats = stage.Renderer.ReadStats();
+        check(drawn > picture.Length / 4 / 100 && stats.Overflow == 0, $"{path}: the avatar covers the picture ({drawn} pixels, {stats})");
+        // Every bone a fifth of the model across to the right: the figure goes with them, and with it its bounds.
+        var shift = Matrix4x4.CreateTranslation(reach * 0.4f, 0, 0);
+        foreach (var (entity, rest) in skinned)
+        {
+            var bones = stage.Deformations.Bones(entity.Id, rest.Length);
+            for (var joint = 0; joint < rest.Length; joint++) bones[joint] = rest[joint] * shift;
+        }
+        var moved = stage.Draw();
+        check(Middle(moved, graphics.Width) - Middle(picture, graphics.Width) > graphics.Width / 20f, $"{path}: bones carry the avatar ({Middle(picture, graphics.Width)} to {Middle(moved, graphics.Width)})");
+        foreach (var (entity, rest) in skinned) rest.CopyTo(stage.Deformations.Bones(entity.Id, rest.Length));
+        foreach (var (entity, count) in morphed) stage.Deformations.MorphWeights(entity.Id, count).Clear();
+        var plain = stage.Draw();
+        graphics.SaveCapture(capture.Replace(".png", "-plain.png"));
+        check(Pictures.Differing(picture, plain) > 0, $"{path}: the morphs change the face");
+    }
+
+    /// <summary>The average across of the pixels that are not the background.</summary>
+    private static float Middle(byte[] picture, uint width)
+    {
+        double sum = 0;
+        var count = 0;
+        for (var at = 0; at < picture.Length; at += 4)
+        {
+            if (picture[at] <= 60 && picture[at + 1] <= 60 && picture[at + 2] <= 60) continue;
+            sum += at / 4 % width;
+            count++;
+        }
+        return count == 0 ? 0 : (float)(sum / count);
+    }
+
+    private static Matrix4x4 Global(ImportedModel model, int node)
+    {
+        var matrix = model.Nodes[node].LocalMatrix;
+        for (var above = model.Nodes[node].Parent; above >= 0; above = model.Nodes[above].Parent) matrix *= model.Nodes[above].LocalMatrix;
+        return matrix;
+    }
+}
+
+/// <summary>Two scenes, timed along each path: 100 000 instances of a box and a ball in a grid, the camera inside it,
+/// still and with a hundredth of them moving; and the Zig engine's stress bench rebuilt, twelve rooms a side, each with
+/// a floor, walls with doorways, forty crates, five shelves, a dense turning ball and a hundred little things, walked
+/// through by the camera. Each says the GPU's time over culling, the prepass and the depth pyramid, and the CPU's over
+/// the renderer's frame.</summary>
+static class Bench
+{
+    private const int Side = 100, Layers = 10, Warmup = 20, Timed = 200;
+    private const int Rooms = 12, CratesPerRoom = 40, ShelvesPerRoom = 5, BitsPerRoom = 100;
+    private const float Room = 8, WallHeight = 3, WallThickness = 0.2f, Doorway = 1.4f, FramesPerSecond = 60;
+
+    public static void Run(GameFiles files, string? only)
+    {
+        foreach (var (name, backend, adapter) in (ReadOnlySpan<(string, Fluxion.Rhi.Backend, Adapter)>)
+                 [("Direct3D 12", Fluxion.Rhi.Backend.D3D12, Adapter.HighPerformance), ("Vulkan", Fluxion.Rhi.Backend.Vulkan, Adapter.HighPerformance),
+                  ("Direct3D 11", Fluxion.Rhi.Backend.D3D11, Adapter.HighPerformance), ("Direct3D 12 low power", Fluxion.Rhi.Backend.D3D12, Adapter.LowPower),
+                  ("Vulkan low power", Fluxion.Rhi.Backend.Vulkan, Adapter.LowPower)])
+        {
+            if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var (width, height) in (ReadOnlySpan<(uint, uint)>)[(1920, 1080), (1280, 720)])
+            {
+                GraphicsDevice graphics;
+                try
+                {
+                    graphics = GraphicsDevice.Offscreen(width, height, software: false, backend: backend, adapter: adapter);
+                }
+                catch (Exception failed)
+                {
+                    Console.WriteLine($"{name}: {failed.Message}");
+                    break;
+                }
+                using (graphics)
+                {
+                    var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && backend != Fluxion.Rhi.Backend.D3D11;
+                    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+                    {
+                        var label = $"{name} ({graphics.Device.Info.Renderer}), {path}, {width}x{height}";
+                        // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
+                        if (height == 1080) Grid(graphics, files, path, label);
+                        StressRooms(graphics, files, path, label);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void Grid(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
+    {
+        using var stage = new Stage(graphics, files, path);
+        var box = stage.Mesh("box", Mesh3D.Box(new Vector3(0.8f), stage.Colour("box", new Vector4(0.8f, 0.3f, 0.2f, 1))));
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.5f, 24, 12, stage.Colour("ball", new Vector4(0.2f, 0.5f, 0.8f, 1))));
+        var placed = new List<Entity>(Side * Side * Layers);
+        for (var layer = 0; layer < Layers; layer++)
+            for (var row = 0; row < Side; row++)
+                for (var column = 0; column < Side; column++)
+                    placed.Add(stage.Place((row + column + layer) % 2 == 0 ? box : ball, new Vector3(column * 2 - Side, layer * 2 - 4, -row * 2)));
+        stage.Camera.Get<Transform3D>().Value = new Transform3D { Position = new Vector3(0, 2, 10) };
+        stage.Draw(Warmup);
+        var (cpu, gpu) = Measure(stage, _ => { });
+        var stats = stage.Renderer.ReadStats();
+        var (cpuMoving, gpuMoving) = Measure(stage, frame =>
+        {
+            // A hundredth of them, a different hundredth each frame, up or down a little.
+            for (var at = frame % 100; at < placed.Count; at += 100)
+                placed[at].Get<Transform3D>().Value.Position.Y += frame % 2 == 0 ? 0.01f : -0.01f;
+        });
+        Console.WriteLine($"{label}, grid of 100 000: culling, prepass and pyramid {gpu:F3} ms on the GPU ({gpuMoving:F3} ms moving); " +
+                          $"the CPU {cpu:F3} ms still, {cpuMoving:F3} ms with 1000 moving; {Drawn(stats)}");
+        Passes(stage);
+    }
+
+    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
+    {
+        using var stage = new Stage(graphics, files, path);
+        var random = new Random(0x5713E55);
+        float Between(float low, float high) => low + random.NextSingle() * (high - low);
+        Handle<Material> Hex(string name, uint colour) =>
+            stage.Colour(name, new Vector4((colour >> 16 & 0xFF) / 255f, (colour >> 8 & 0xFF) / 255f, (colour & 0xFF) / 255f, 1));
+        var (floor, wall, crate, shelf) = (Hex("floor", 0x6B6F75), Hex("wall", 0xC9C2B5), Hex("crate", 0x9C6B3E), Hex("shelf", 0x3E4A57));
+        Handle<Material>[] bits = [Hex("bit 0", 0xE0C341), Hex("bit 1", 0x41A0E0), Hex("bit 2", 0x6CC46C)];
+        var (floors, walls, crates, shelves) = (stage.Mesh("floor", Mesh3D.Box(Vector3.One, floor)), stage.Mesh("wall", Mesh3D.Box(Vector3.One, wall)),
+            stage.Mesh("crate", Mesh3D.Box(Vector3.One, crate)), stage.Mesh("shelf", Mesh3D.Box(Vector3.One, shelf)));
+        Handle<Mesh3D>[] bitMeshes = [.. bits.Select((look, index) => stage.Mesh($"bit {index}", Mesh3D.Box(Vector3.One, look)))];
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.6f, 96, 48, Hex("ball", 0xD94F4F)));
+        var balls = new List<Entity>(Rooms * Rooms);
+        for (var roomX = 0; roomX < Rooms; roomX++)
+            for (var roomZ = 0; roomZ < Rooms; roomZ++)
+            {
+                var (x, z) = (roomX * Room, roomZ * Room);
+                stage.Place(floors, new Vector3(x + Room / 2, -0.1f, z + Room / 2), scale: new Vector3(Room, 0.2f, Room));
+                var half = (Room - Doorway) / 2;
+                foreach (var alongX in (ReadOnlySpan<bool>)[true, false])
+                    for (var side = 0; side < 2; side++)
+                    {
+                        var offset = side == 0 ? half / 2 : Room - half / 2;
+                        stage.Place(walls, alongX ? new Vector3(x + offset, WallHeight / 2, z) : new Vector3(x, WallHeight / 2, z + offset),
+                                    scale: alongX ? new Vector3(half, WallHeight, WallThickness) : new Vector3(WallThickness, WallHeight, half));
+                    }
+                for (var at = 0; at < CratesPerRoom; at++)
+                {
+                    var size = Between(0.25f, 0.6f);
+                    stage.Place(crates, new Vector3(x + Between(0.6f, Room - 0.6f), size / 2, z + Between(0.6f, Room - 0.6f)), scale: new Vector3(size));
+                }
+                for (var at = 0; at < ShelvesPerRoom; at++)
+                    stage.Place(shelves, new Vector3(x + 0.6f + at * 1.6f, 1, z + Room - 0.5f), scale: new Vector3(1.2f, 2, 0.4f));
+                balls.Add(stage.Place(ball, new Vector3(x + Room / 2, 0.8f, z + Room / 2)));
+                for (var at = 0; at < BitsPerRoom; at++)
+                {
+                    var size = Between(0.03f, 0.08f);
+                    var height = at % 2 == 0 ? size / 2 : Between(0.3f, 1.9f);
+                    stage.Place(bitMeshes[at % bitMeshes.Length], new Vector3(x + Between(0.3f, Room - 0.3f), height, z + Between(0.3f, Room - 0.3f)), scale: new Vector3(size));
+                }
+            }
+        stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(70 * MathF.PI / 180, 0.1f, 400);
+        var walked = 0;
+        void Walk()
+        {
+            // Along the middle row, turning to look down the rooms on each side: the Zig bench's way, a frame's worth a frame.
+            var seconds = ++walked / FramesPerSecond;
+            ref var eye = ref stage.Camera.Get<Transform3D>().Value;
+            eye.Position = new Vector3(seconds * 2 % (Rooms * Room - 2) + 1, 1.7f, MathF.Floor(Rooms / 2f) * Room + Room / 2);
+            var turn = seconds * 0.6f;
+            eye.LookAt(eye.Position + new Vector3(MathF.Cos(turn), -0.05f, MathF.Sin(turn)), Vector3.UnitY);
+            foreach (var spun in balls) spun.Get<Transform3D>().Value.RotateY(0.5f / FramesPerSecond);
+        }
+        for (var frame = 0; frame < Warmup; frame++)
+        {
+            Walk();
+            stage.Draw();
+        }
+        var (cpu, gpu) = Measure(stage, _ => Walk());
+        var stats = stage.Renderer.ReadStats();
+        graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
+        Console.WriteLine($"{label}, the Zig stress bench's rooms: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
+        Passes(stage);
+    }
+
+    private static string Drawn(in Renderer3DStats stats) =>
+        $"{stats.InstancesSeen + stats.InstancesSeenLate} instances and {stats.MeshletsSeen} meshlets of {stats.Instances} drawn, {stats.Triangles} triangles " +
+        $"(the compute path's count), {stats.TooSmall} meshlets too small, {stats.Hidden} hidden, overflow {stats.Overflow}";
+
+    /// <summary>The medians of the CPU's time over the renderer's frame and the GPU's over culling, the prepass and the
+    /// pyramid, each frame read back: the GPU done before the next begins, so the CPU's time has none of its waiting
+    /// for the GPU.</summary>
+    private static (double CpuMilliseconds, double GpuMilliseconds) Measure(Stage stage, Action<int> move)
+    {
+        var cpu = new List<double>(Timed);
+        var gpu = new List<double>(Timed);
+        for (var frame = 0; frame < Timed; frame++)
+        {
+            move(frame);
+            stage.Graphics.DrawOnly(stage.Renderer);
+            cpu.Add(stage.Renderer.CpuMilliseconds);
+            var stats = stage.Renderer.ReadStats();
+            if (stats.CullingMilliseconds > 0) gpu.Add(stats.CullingMilliseconds);
+        }
+        return (Median(cpu), Median(gpu));
+    }
+
+    private static double Median(List<double> values)
+    {
+        if (values.Count == 0) return 0;
+        values.Sort();
+        return values[values.Count / 2];
+    }
+
+    /// <summary>With FLUXION_BENCH_PASSES=1, the GPU's time over each pass of a frame.</summary>
+    private static void Passes(Stage stage)
+    {
+        if (Environment.GetEnvironmentVariable("FLUXION_BENCH_PASSES") != "1") return;
+        stage.Renderer.ProfilePasses = true;
+        // A device's timings are a frame's when read after each frame.
+        for (var frame = 0; frame < 4; frame++)
+        {
+            stage.Draw();
+            stage.Renderer.ReadStats();
+        }
+        foreach (var (pass, milliseconds) in stage.Renderer.ReadPassTimings()) Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
+        stage.Renderer.ProfilePasses = false;
+    }
+}
+
+/// <summary>A game's geometry: each folder at its top with models in it drawn as one scene, every model in it where its
+/// nodes put it, along each path at 1080p; what culling did, the GPU's time and a picture of each, for a person to look
+/// at.</summary>
+static class Games
+{
+    public static void Run(GameFiles files, string game, string pictures)
+    {
+        foreach (var area in Directory.EnumerateDirectories(game))
+        {
+            if (Path.GetFileName(area).StartsWith('.')) continue;
+            var models = new List<(string Name, ImportedModel Model)>();
+            foreach (var file in Directory.EnumerateFiles(area, "*.glb", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(area, "*.gltf", SearchOption.AllDirectories)))
+            {
+                if (file.EndsWith(".col.glb", StringComparison.OrdinalIgnoreCase) || file.Contains(Path.DirectorySeparatorChar + ".fluxion")) continue;
+                try
+                {
+                    models.Add((Path.GetRelativePath(game, file), ImportedModel.Read(File.ReadAllBytes(file))));
+                }
+                catch (Exception failed)
+                {
+                    Console.WriteLine($"{Path.GetRelativePath(game, file)}: not read: {failed.Message}");
+                }
+            }
+            if (models.Count > 0) Draw(files, Path.GetFileName(area), models, pictures);
+            foreach (var (_, model) in models) model.Dispose();
+        }
+    }
+
+    private static void Draw(GameFiles files, string area, List<(string Name, ImportedModel Model)> models, string pictures)
+    {
+        foreach (var (name, backend) in (ReadOnlySpan<(string, Fluxion.Rhi.Backend)>)
+                 [("Direct3D 12", Fluxion.Rhi.Backend.D3D12), ("Vulkan", Fluxion.Rhi.Backend.Vulkan), ("Direct3D 11", Fluxion.Rhi.Backend.D3D11)])
+        {
+            using var graphics = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+            var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && backend != Fluxion.Rhi.Backend.D3D11;
+            foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+            {
+                using var stage = new Stage(graphics, files, path);
+                var spawned = new Models.Spawned();
+                foreach (var (file, model) in models) Models.Spawn(stage, model, file, spawned);
+                Models.Frame(stage, spawned);
+                stage.Draw(8);
+                double gpu = 0;
+                for (var frame = 0; frame < 8; frame++)
+                {
+                    stage.Draw();
+                    gpu += stage.Renderer.ReadStats().CullingMilliseconds;
+                }
+                var stats = stage.Renderer.ReadStats();
+                var picture = Path.Combine(pictures, "games", $"{area}-{backend}-{path}.png");
+                graphics.SaveCapture(picture);
+                Console.WriteLine($"{name}, {path}: {area}, {models.Count} models, {stats.Instances} instances ({spawned.Skinned.Count} skinned, " +
+                                  $"{spawned.Morphed.Count} morphed): {stats.InstancesSeen + stats.InstancesSeenLate} drawn, {stats.MeshletsSeen} meshlets, " +
+                                  $"{stats.Triangles} triangles, overflow {stats.Overflow}; culling, prepass and pyramid {gpu / 8:F3} ms; the CPU " +
+                                  $"{stage.Renderer.CpuMilliseconds:F3} ms; {picture}");
+            }
+        }
+    }
+}

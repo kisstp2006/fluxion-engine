@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
+
+namespace Fluxion.Renderer3D;
+
+// What the GPU keeps of the 3D world, laid out as the shaders' types.fxs lays out the structs of the same names.
+
+/// <summary>A thing drawn: the rows of its world matrix now and last frame, its sphere in the world, and what it draws
+/// with.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuInstance
+{
+    public Vector4 WorldX, WorldY, WorldZ;
+    public Vector4 PreviousX, PreviousY, PreviousZ;
+    public Vector4 Sphere;
+    public uint Mesh, Material, VertexBase, PreviousVertexBase, Flags, BoundsBase;
+    public float Scale;
+    public uint Layers;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMesh
+{
+    public Vector4 Sphere;
+    public uint FirstMeshlet, SolidMeshlets, MaskedMeshlets, VertexBase, VertexCount, MorphBase, SkinBase, Flags;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMeshlet
+{
+    public Vector4 Sphere;
+    public Vector4 Cone;
+    public Vector3 Apex;
+    public uint VertexOffset, TriangleOffset, Counts, Material, Skin;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuVertex
+{
+    public Vector3 Position;
+    public uint Normal;
+    public Vector2 Uv;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuSkinJob
+{
+    public uint SourceBase, TargetBase, VertexCount, SkinBase, BoneBase, MorphBase, WeightBase, Flags;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuSkinVertex
+{
+    public uint JointsLow, JointsHigh, WeightsLow, WeightsHigh;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMorphRange
+{
+    public uint First, Count;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMorphDelta
+{
+    public uint Morph;
+    public Vector3 Position, Normal;
+}
+
+/// <summary>A bone's skinning matrix as three rows.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuBone
+{
+    public Vector4 X, Y, Z;
+
+    public static GpuBone From(in Matrix4x4 matrix) => new()
+    {
+        X = new(matrix.M11, matrix.M21, matrix.M31, matrix.M41),
+        Y = new(matrix.M12, matrix.M22, matrix.M32, matrix.M42),
+        Z = new(matrix.M13, matrix.M23, matrix.M33, matrix.M43),
+    };
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuBoundsJob
+{
+    public uint BoundsBase, FirstMeshlet, MeshletCount, BoneBase;
+    public float MorphWeight;
+    private readonly uint _unusedX, _unusedY, _unusedZ;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMeshletSkin
+{
+    public uint FirstBone, BoneCount;
+    public float Reach;
+    private readonly uint _unused;
+}
+
+/// <summary>View's uniform block: the cameras' matrices, the frustum, the picture, the pyramid and the lists' room.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct ViewBlock
+{
+    public const int Size = 512;
+
+    public Matrix4x4 ViewProjection, MotionViewProjection, PreviousViewProjection, CullingViewProjection, CullingPreviousViewProjection;
+    public FrustumPlanes Frustum;
+    public Vector4 Eye, Forward, Screen, Pyramid;
+    public uint InstanceCount, ViewLayers, DebugView, FrameIndex;
+    public uint ItemCapacity, ClusterCapacity, VertexCapacity, IndexCapacity;
+}
+
+[System.Runtime.CompilerServices.InlineArray(6)]
+internal struct FrustumPlanes { private Vector4 _first; }
+
+/// <summary>Pass's uniform block, each in a slot of its own in one buffer.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct PassBlock
+{
+    public uint Phase, Kind, Stage, Flags;
+}
+
+[Flags]
+internal enum InstanceFlags : uint
+{
+    None = 0,
+    Bent = 1,
+    EvenScale = 2,
+    Mirrored = 4,
+    Masked = 8,
+    DoubleSided = 16,
+}
+
+/// <summary>The counters' places, as types.fxs names them.</summary>
+internal static class Counter
+{
+    public const int Retest = 4, Clusters = 5, ClustersFirstPhase = 6, ClusterVertices = 7, Indices = 8, IndicesFirstPhase = 10;
+    public const int InstancesTested = 12, InstancesSeen = 13, InstancesSeenLate = 14, MeshletsTested = 15, MeshletsSeen = 16;
+    public const int MeshletsDropped = 16, Triangles = 21, Overflow = 22, Count = 32;
+}
+
+/// <summary>The indirect arguments' places, eight words each, as types.fxs names them.</summary>
+internal static class ArgumentSlot
+{
+    public const uint Stride = 8 * sizeof(uint);
+    public const uint Retest = 0, Items = 1, Emit = 5, Draw = 7, DrawAll = 11, Drawn = 13, Count = 14;
+
+    public static uint Offset(uint slot) => slot * Stride;
+}
+
+internal static class GpuConstants
+{
+    public const uint NoMaterial = uint.MaxValue, NoMorphs = uint.MaxValue, NoSkin = uint.MaxValue;
+    public const uint MeshletNoCone = 1u << 16, MeshletDoubleSided = 1u << 17;
+    public const int MeshletVertexLimit = 64, MeshletTriangleLimit = 124, MeshletLanes = 32;
+    public const uint DispatchWidth = 1024;
+    public const uint FirstPhase = 0, SecondPhase = 1, SolidKind = 0, MaskedKind = 1;
+}

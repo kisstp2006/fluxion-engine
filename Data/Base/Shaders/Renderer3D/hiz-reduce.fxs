@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A level of the depth pyramid from the one below it: each texel the farthest of the four under it, the last row and
+// column of a level of odd size folded into those beside them, so that a texel covers every pixel under it.
+
+image2d r32f finer : 0;
+image2d r32f coarser : 1;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(finer);
+    ivec2 coarser_size = image_size(coarser);
+    if (at.x < coarser_size.x && at.y < coarser_size.y) {
+        int left = at.x * 2;
+        int top = at.y * 2;
+        int right = left + 1 < size.x ? left + 1 : size.x - 1;
+        int bottom = top + 1 < size.y ? top + 1 : size.y - 1;
+        float farthest = min(min(finer[ivec2(left, top)], finer[ivec2(right, top)]), min(finer[ivec2(left, bottom)], finer[ivec2(right, bottom)]));
+        // A level whose size is odd leaves a third row or column for the texel at its edge.
+        if (at.x == coarser_size.x - 1 && right + 1 < size.x) {
+            farthest = min(farthest, min(finer[ivec2(right + 1, top)], finer[ivec2(right + 1, bottom)]));
+        }
+        if (at.y == coarser_size.y - 1 && bottom + 1 < size.y) {
+            farthest = min(farthest, min(finer[ivec2(left, bottom + 1)], finer[ivec2(right, bottom + 1)]));
+            if (at.x == coarser_size.x - 1 && right + 1 < size.x) {
+                farthest = min(farthest, finer[ivec2(right + 1, bottom + 1)]);
+            }
+        }
+        coarser[at] = farthest;
+    }
+}

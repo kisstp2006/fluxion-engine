@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>A buffer or texture of a <see cref="RenderGraph"/>, by its place among the graph's resources.</summary>
+public readonly record struct GraphResource(int Index)
+{
+    public bool IsNone => Index < 0;
+    public static GraphResource None => new(-1);
+}
+
+/// <summary>Where a pass runs: on the queue that draws, or on the compute queue beside it where the device has one.
+/// Work for the compute queue touches buffers alone, and nothing the drawing queue writes in the same frame.</summary>
+public enum GraphQueue { Graphics, AsyncCompute }
+
+/// <summary>The frame as passes that say what they read and write. <see cref="Compile"/> orders them so each comes
+/// after what it needs, gives the short-lived textures their GPU textures (one texture serving several whose lives do
+/// not overlap), and splits the frame where the compute queue's work must be done; <see cref="Execute"/> records
+/// each pass with the barriers its reads and writes need, as the resources stand after the frame before, and submits
+/// the lists. Built once; passes are turned on and off between frames, and nothing is allocated while it runs.</summary>
+public sealed class RenderGraph
+{
+    /// <summary>Read as a vertex, index or indirect buffer or a sampled texture; written; drawn into; or read through a
+    /// storage slot, which the RHI keeps writable, so held in storage after the writes before it.</summary>
+    private enum Use : byte { Read, Write, Attachment, Bind }
+
+    private enum Kind : byte { Buffer, Texture, Transient }
+
+    private struct Resource
+    {
+        public string Name;
+        public Kind Kind;
+        public GpuBuffer Buffer;
+        public Texture Texture;
+        public TextureDesc Desc;
+        /// <summary>Whether shaders write it: only such resources have accesses to move between.</summary>
+        public bool Storage;
+        public Access Access;
+        /// <summary>Written since its last barrier.</summary>
+        public bool Dirty;
+        public int First, Last, Physical;
+    }
+
+    private struct UseOf
+    {
+        public int Resource;
+        public Use Use;
+    }
+
+    private sealed class Pass
+    {
+        public required string Name;
+        public required GraphQueue Queue;
+        public required Action<CommandList> Record;
+        public readonly List<UseOf> Uses = [];
+        public bool Enabled = true;
+        public bool OnComputeQueue;
+        public int Order;
+    }
+
+    private readonly Device _device;
+    private readonly List<Resource> _resources = [];
+    private readonly List<Pass> _passes = [];
+    private readonly List<Pass> _ordered = [];
+    private readonly List<(Texture Texture, TextureDesc Desc, int FreeAfter)> _physical = [];
+    private readonly CommandList _early = new(1024), _late = new(1024), _compute = new(256);
+    private int _split;
+    private bool _compiled;
+    private Fence _lastFrame;
+    private readonly string[] _profiled = new string[Fluxion.Rhi.Rhi.MaxTimestamps];
+    private int _profiledFrom, _profiledTo;
+
+    public RenderGraph(Device device)
+    {
+        _device = device;
+        HasComputeQueue = (device.Caps.Features & Features.AsyncCompute) != 0;
+    }
+
+    /// <summary>Whether the device's compute queue runs beside the one that draws; without it, the compute queue's
+    /// passes run on the drawing queue in their place.</summary>
+    public bool HasComputeQueue { get; }
+
+    /// <summary>How many GPU textures the short-lived ones were given: fewer than there are of them where some share.</summary>
+    public int PhysicalTextureCount => _physical.Count;
+
+    /// <summary>The passes in the order they run.</summary>
+    public IEnumerable<string> Order => _ordered.Select(pass => pass.Name);
+
+    /// <summary>A timestamp after each pass on the drawing queue, from mark <paramref name="firstMark"/> on, for
+    /// <see cref="PassTimings"/>; none for -1.</summary>
+    public void Profile(int firstMark) => (_profiledFrom, _profiledTo) = (firstMark, firstMark);
+
+    /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it.</summary>
+    public List<(string Pass, double Milliseconds)> PassTimings(in Timings marks, int startMark)
+    {
+        const double NanosecondsPerMillisecond = 1e6;
+        var timings = new List<(string, double)>();
+        if (_profiledFrom <= 0 || (marks.Kept & (1u << startMark)) == 0) return timings;
+        var before = marks.Marks[startMark];
+        for (var mark = _profiledFrom; mark < _profiledTo; mark++)
+        {
+            if ((marks.Kept & (1u << mark)) == 0) continue;
+            timings.Add((_profiled[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
+            before = marks.Marks[mark];
+        }
+        return timings;
+    }
+
+    public GraphResource Import(GpuBuffer buffer, string name, bool storage = true) =>
+        AddResource(new Resource { Name = name, Kind = Kind.Buffer, Buffer = buffer, Storage = storage, Access = Access.Read });
+
+    public GraphResource Import(Texture texture, string name, bool storage = false) =>
+        AddResource(new Resource { Name = name, Kind = Kind.Texture, Texture = texture, Storage = storage, Access = Access.Read });
+
+    /// <summary>A texture that lives from its first pass to its last in a frame, its contents not kept between frames.</summary>
+    public GraphResource Transient(TextureDesc desc, string name)
+    {
+        _compiled = false;
+        return AddResource(new Resource { Name = name, Kind = Kind.Transient, Desc = desc, Storage = (desc.Usage & Usage.Storage) != 0, Access = Access.Read });
+    }
+
+    /// <summary>A resource's buffer made again, larger: its access starts over.</summary>
+    public void Replace(GraphResource resource, GpuBuffer buffer)
+    {
+        var entry = _resources[resource.Index];
+        (entry.Buffer, entry.Access) = (buffer, Access.Read);
+        _resources[resource.Index] = entry;
+    }
+
+    public void Replace(GraphResource resource, Texture texture)
+    {
+        var entry = _resources[resource.Index];
+        (entry.Texture, entry.Access) = (texture, Access.Read);
+        _resources[resource.Index] = entry;
+    }
+
+    /// <summary>A short-lived texture's new shape: the frame's textures are given out again before it next runs.</summary>
+    public void Resize(GraphResource resource, TextureDesc desc)
+    {
+        var entry = _resources[resource.Index];
+        entry.Desc = desc;
+        _resources[resource.Index] = entry;
+        _compiled = false;
+    }
+
+    public GpuBuffer BufferOf(GraphResource resource) => _resources[resource.Index].Buffer;
+
+    public Texture TextureOf(GraphResource resource)
+    {
+        var entry = _resources[resource.Index];
+        return entry.Kind == Kind.Transient ? _physical[entry.Physical].Texture : entry.Texture;
+    }
+
+    private GraphResource AddResource(Resource resource)
+    {
+        _resources.Add(resource);
+        return new GraphResource(_resources.Count - 1);
+    }
+
+    /// <summary>A pass that <paramref name="record"/>s its commands into the list it is given, each time it runs.</summary>
+    public PassBuilder AddPass(string name, Action<CommandList> record, GraphQueue queue = GraphQueue.Graphics)
+    {
+        _passes.Add(new Pass { Name = name, Queue = queue, Record = record });
+        _compiled = false;
+        return new PassBuilder(this, _passes.Count - 1);
+    }
+
+    /// <summary>What a pass is said to read and write.</summary>
+    public readonly struct PassBuilder(RenderGraph graph, int pass)
+    {
+        public int Index => pass;
+
+        /// <summary>Read as a vertex, index or indirect buffer, or sampled.</summary>
+        public PassBuilder Reads(GraphResource resource) => Add(resource, Use.Read);
+
+        /// <summary>Read through a storage slot.</summary>
+        public PassBuilder Binds(GraphResource resource) => Add(resource, Use.Bind);
+
+        public PassBuilder Writes(GraphResource resource) => Add(resource, Use.Write);
+
+        /// <summary>Drawn into as a colour or depth target.</summary>
+        public PassBuilder Draws(GraphResource resource) => Add(resource, Use.Attachment);
+
+        private PassBuilder Add(GraphResource resource, Use use)
+        {
+            if (!resource.IsNone) graph._passes[pass].Uses.Add(new UseOf { Resource = resource.Index, Use = use });
+            return this;
+        }
+    }
+
+    public void SetEnabled(int pass, bool enabled) => _passes[pass].Enabled = enabled;
+
+    /// <summary>Orders the passes, gives the short-lived textures theirs and splits the frame for the compute queue.</summary>
+    public void Compile()
+    {
+        OrderPasses();
+        PlaceOnQueues();
+        AliasTransients();
+        _compiled = true;
+    }
+
+    /// <summary>Each pass after every one it depends on: whoever last wrote what it reads or writes, and whoever read
+    /// what it writes since; among those ready, the one added first.</summary>
+    private void OrderPasses()
+    {
+        var count = _passes.Count;
+        var after = new List<int>[count];
+        var waiting = new int[count];
+        for (var pass = 0; pass < count; pass++) after[pass] = [];
+        var lastWriter = new int[_resources.Count];
+        var readers = new List<int>[_resources.Count];
+        Array.Fill(lastWriter, -1);
+        for (var resource = 0; resource < _resources.Count; resource++) readers[resource] = [];
+        for (var pass = 0; pass < count; pass++)
+        {
+            foreach (var use in _passes[pass].Uses)
+            {
+                var writer = lastWriter[use.Resource];
+                if (writer >= 0 && writer != pass) Link(writer, pass);
+                if (use.Use is Use.Read or Use.Bind)
+                {
+                    readers[use.Resource].Add(pass);
+                    continue;
+                }
+                foreach (var reader in readers[use.Resource])
+                    if (reader != pass) Link(reader, pass);
+                readers[use.Resource].Clear();
+                lastWriter[use.Resource] = pass;
+            }
+        }
+        _ordered.Clear();
+        var ready = new PriorityQueue<int, int>();
+        for (var pass = 0; pass < count; pass++)
+            if (waiting[pass] == 0) ready.Enqueue(pass, pass);
+        while (ready.TryDequeue(out var pass, out _))
+        {
+            _passes[pass].Order = _ordered.Count;
+            _ordered.Add(_passes[pass]);
+            foreach (var next in after[pass])
+                if (--waiting[next] == 0) ready.Enqueue(next, next);
+        }
+        if (_ordered.Count != count) throw new InvalidOperationException("the render graph's passes depend on each other in a circle");
+
+        void Link(int before, int later)
+        {
+            if (after[before].Contains(later)) return;
+            after[before].Add(later);
+            waiting[later]++;
+        }
+    }
+
+    /// <summary>The compute queue's passes stay there when they touch buffers alone, read nothing the drawing queue
+    /// wrote this frame and write nothing it used before them; the drawing queue's work is split before the first of
+    /// its passes that touches anything theirs wrote.</summary>
+    private void PlaceOnQueues()
+    {
+        var writtenByGraphics = new bool[_resources.Count];
+        var usedByGraphics = new bool[_resources.Count];
+        var writtenByCompute = new bool[_resources.Count];
+        _split = _ordered.Count;
+        for (var at = 0; at < _ordered.Count; at++)
+        {
+            var pass = _ordered[at];
+            var beside = HasComputeQueue && pass.Queue == GraphQueue.AsyncCompute;
+            foreach (var use in pass.Uses)
+                if (_resources[use.Resource].Kind != Kind.Buffer || writtenByGraphics[use.Resource] || (Writing(use.Use) && usedByGraphics[use.Resource]))
+                    beside = false;
+            pass.OnComputeQueue = beside;
+            foreach (var use in pass.Uses)
+            {
+                if (!beside && writtenByCompute[use.Resource] && _split == _ordered.Count) _split = at;
+                if (beside)
+                {
+                    if (Writing(use.Use)) writtenByCompute[use.Resource] = true;
+                }
+                else
+                {
+                    usedByGraphics[use.Resource] = true;
+                    if (Writing(use.Use)) writtenByGraphics[use.Resource] = true;
+                }
+            }
+        }
+    }
+
+    private static bool Writing(Use use) => use is Use.Write or Use.Attachment;
+
+    /// <summary>Each short-lived texture's life, from its first pass to its last, and a GPU texture of its shape that
+    /// is free by then: one another texture finished with, or a new one.</summary>
+    private void AliasTransients()
+    {
+        foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        _physical.Clear();
+        for (var resource = 0; resource < _resources.Count; resource++)
+        {
+            var entry = _resources[resource];
+            (entry.First, entry.Last) = (int.MaxValue, -1);
+            _resources[resource] = entry;
+        }
+        foreach (var pass in _ordered)
+            foreach (var use in pass.Uses)
+            {
+                var entry = _resources[use.Resource];
+                (entry.First, entry.Last) = (Math.Min(entry.First, pass.Order), Math.Max(entry.Last, pass.Order));
+                _resources[use.Resource] = entry;
+            }
+        var transients = Enumerable.Range(0, _resources.Count).Where(index => _resources[index].Kind == Kind.Transient && _resources[index].Last >= 0)
+            .OrderBy(index => _resources[index].First).ToList();
+        foreach (var index in transients)
+        {
+            var entry = _resources[index];
+            var chosen = -1;
+            for (var physical = 0; physical < _physical.Count && chosen < 0; physical++)
+                if (_physical[physical].FreeAfter < entry.First && SameShape(_physical[physical].Desc, entry.Desc)) chosen = physical;
+            if (chosen < 0)
+            {
+                _physical.Add((_device.CreateTexture(entry.Desc, label: entry.Name), entry.Desc, -1));
+                chosen = _physical.Count - 1;
+            }
+            _physical[chosen] = _physical[chosen] with { FreeAfter = entry.Last };
+            entry.Physical = chosen;
+            entry.Access = Access.Read;
+            _resources[index] = entry;
+        }
+    }
+
+    private static bool SameShape(in TextureDesc a, in TextureDesc b) =>
+        a.Dimension == b.Dimension && a.Width == b.Width && a.Height == b.Height && a.DepthOrLayers == b.DepthOrLayers && a.MipLevels == b.MipLevels
+        && a.Samples == b.Samples && a.Format == b.Format && a.Usage == b.Usage;
+
+    /// <summary>Records and submits the frame: the compute queue's list, then the drawing queue's work before the split
+    /// and after it, the second waiting for the compute queue.</summary>
+    public void Execute()
+    {
+        if (!_compiled) Compile();
+        _early.Clear();
+        _late.Clear();
+        _compute.Clear();
+        _profiledTo = _profiledFrom;
+        var anyCompute = false;
+        for (var at = 0; at < _ordered.Count; at++)
+        {
+            var pass = _ordered[at];
+            if (!pass.Enabled) continue;
+            var list = pass.OnComputeQueue ? _compute : at < _split ? _early : _late;
+            anyCompute |= pass.OnComputeQueue;
+            PlaceBarriers(list, pass);
+            pass.Record(list);
+            if (pass.OnComputeQueue) HandOver(list, pass);
+            else if (_profiledFrom > 0 && _profiledTo < _profiled.Length)
+            {
+                _profiled[_profiledTo] = pass.Name;
+                list.Timestamp((uint)_profiledTo++);
+            }
+        }
+        if (anyCompute)
+        {
+            // The compute queue waits for the frame before to be drawn, so what it writes is read by no frame still
+            // on its way but this one.
+            var done = _device.SubmitTo(Queue.Compute, _compute, _lastFrame);
+            _device.SubmitTo(Queue.Graphics, _early);
+            _lastFrame = _device.SubmitTo(Queue.Graphics, _late, done);
+        }
+        else
+        {
+            _device.Submit(_early);
+            _device.Submit(_late);
+        }
+    }
+
+    /// <summary>Every resource a pass writes moved to storage, from storage too so the writes and reads before it are
+    /// done; every one it reads through a storage slot to storage, or past the writes before it; every one it reads
+    /// otherwise or draws into back to reading.</summary>
+    private void PlaceBarriers(CommandList list, Pass pass)
+    {
+        foreach (var use in pass.Uses)
+        {
+            var entry = _resources[use.Resource];
+            if (!entry.Storage) continue;
+            var wanted = use.Use is Use.Write or Use.Bind ? Access.Storage : Access.Read;
+            var needed = use.Use == Use.Write || entry.Access != wanted || (use.Use == Use.Bind && entry.Dirty);
+            if (needed)
+            {
+                if (entry.Kind == Kind.Buffer) list.Barrier(entry.Buffer, wanted);
+                else list.Barrier(TextureOf(new GraphResource(use.Resource)), wanted);
+            }
+            (entry.Access, entry.Dirty) = (wanted, use.Use == Use.Write || (entry.Dirty && !needed));
+            _resources[use.Resource] = entry;
+        }
+    }
+
+    /// <summary>What the compute queue wrote, back to reading before the drawing queue takes it.</summary>
+    private void HandOver(CommandList list, Pass pass)
+    {
+        foreach (var use in pass.Uses)
+        {
+            var entry = _resources[use.Resource];
+            if (!entry.Storage || use.Use != Use.Write || entry.Access == Access.Read) continue;
+            list.Barrier(entry.Buffer, Access.Read);
+            (entry.Access, entry.Dirty) = (Access.Read, false);
+            _resources[use.Resource] = entry;
+        }
+    }
+
+    /// <summary>Lets go of the short-lived textures' GPU textures.</summary>
+    public void Dispose()
+    {
+        foreach (var (texture, _, _) in _physical) _device.Destroy(texture);
+        _physical.Clear();
+    }
+}

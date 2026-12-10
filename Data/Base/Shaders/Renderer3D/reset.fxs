@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The frame's first pass: every counter back to nought, before anything culls.
+#include "types.fxs"
+
+buffer uint counters : 0;
+
+compute(32) {
+    if (local_index < counter_count) {
+        counters[local_index] = 0u;
+    }
+}
