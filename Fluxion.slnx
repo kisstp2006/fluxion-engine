@@ -1,0 +1,72 @@
+<Solution>
+  <Folder Name="/Engine/">
+    <Project Path="Code/Engine/Animation/Fluxion.Animation.csproj" />
+    <Project Path="Code/Engine/Core/Fluxion.Core.csproj" />
+    <Project Path="Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <Project Path="Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+  </Folder>
+  <Folder Name="/EnginePlugins/">
+    <Project Path="Code/EnginePlugins/Audio/Fluxion.Sound.csproj" />
+    <Project Path="Code/EnginePlugins/DebugDraw/Fluxion.DebugDrawing.csproj" />
+    <Project Path="Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+    <Project Path="Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/Navigation/Fluxion.Navigation.csproj" />
+    <Project Path="Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" />
+    <Project Path="Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+  </Folder>
+  <Folder Name="/Samples/">
+    <Project Path="Code/Samples/Crates/Fluxion.Samples.Crates.csproj" />
+    <Project Path="Code/Samples/Creatures/Fluxion.Samples.Creatures.csproj" />
+    <Project Path="Code/Samples/Pong/Fluxion.Samples.Pong.csproj" />
+    <Project Path="Code/Samples/Tiles/Fluxion.Samples.Tiles.csproj" />
+  </Folder>
+  <Folder Name="/Tools/">
+    <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
+    <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
+    <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
+  </Folder>
+  <Folder Name="/UnitTests/">
+    <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
+    <Project Path="UnitTests/CoreTest/Fluxion.Core.Tests/Fluxion.Core.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/ImmediateUI/Fluxion.ImmediateUI.Tests/Fluxion.ImmediateUI.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Import/Fluxion.ImportPlugin.Tests/Fluxion.ImportPlugin.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests/Fluxion.Navigation.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests/Fluxion.Physics3DPlugin.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests/Fluxion.ScriptingPlugin.Tests.csproj" />
+    <Project Path="UnitTests/RendererTest/Fluxion.Renderer2D.Tests/Fluxion.Renderer2D.Tests.csproj" />
+    <Project Path="UnitTests/RendererTest/Fluxion.Renderer3D.Tests/Fluxion.Renderer3D.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Bench/">
+    <Project Path="tools/Bench/Fluxion.Animation.Bench/Fluxion.Animation.Bench.csproj" />
+    <Project Path="tools/Bench/Fluxion.Core.Bench/Fluxion.Core.Bench.csproj" />
+    <Project Path="tools/Bench/Fluxion.Tiles.Bench/Fluxion.Tiles.Bench.csproj" />
+    <Project Path="tools/Bench/Fluxion.World3D.Bench/Fluxion.World3D.Bench.csproj" />
+  </Folder>
+  <Folder Name="/Dependencies/">
+    <Project Path="../fluxion-audio/Code/EnginePlugins/Audio/Managed/Fluxion.Audio/Fluxion.Audio.csproj" />
+    <Project Path="../fluxion-debugdraw/Code/RendererCore/DebugDraw/Fluxion.DebugDraw.Rhi/Fluxion.DebugDraw.Rhi.csproj" />
+    <Project Path="../fluxion-debugdraw/Code/RendererCore/DebugDraw/Fluxion.DebugDraw/Fluxion.DebugDraw.csproj" />
+    <Project Path="../fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" />
+    <Project Path="../fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs/Fluxion.Ecs.csproj" />
+    <Project Path="../fluxion-font/Code/RendererCore/Fonts/Managed/Fluxion.Font.csproj" />
+    <Project Path="../fluxion-graph/Code/Core/Graph/Managed/Fluxion.Graph.csproj" />
+    <Project Path="../fluxion-graph/Code/Tools/Libs/GraphCompiler/Fluxion.Graph.Compiler.csproj" />
+    <Project Path="../fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui.Platform/Fluxion.Gui.Platform.csproj" />
+    <Project Path="../fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui.Rhi/Fluxion.Gui.Rhi.csproj" />
+    <Project Path="../fluxion-gui/Code/RendererCore/Gui/Fluxion.Gui/Fluxion.Gui.csproj" />
+    <Project Path="../fluxion-id/Code/Foundation/Ids/Managed/Fluxion.Id/Fluxion.Id.csproj" />
+    <Project Path="../fluxion-image/Code/Foundation/Image/Managed/Fluxion.Image/Fluxion.Image.csproj" />
+    <Project Path="../fluxion-import/Code/EnginePlugins/Import/Managed/Fluxion.Import/Fluxion.Import.csproj" />
+    <Project Path="../fluxion-physics/Code/EnginePlugins/Physics2D/Managed/Fluxion.Physics/Fluxion.Physics.csproj" />
+    <Project Path="../fluxion-physics3d/Code/EnginePlugins/Physics3D/Managed/Fluxion.Physics3D/Fluxion.Physics3D.csproj" />
+    <Project Path="../fluxion-platform/Code/Foundation/Platform/Managed/Fluxion.Platform/Fluxion.Platform.csproj" />
+    <Project Path="../fluxion-reflect/Code/Foundation/Reflection/Managed/Fluxion.Reflect.csproj" />
+    <Project Path="../fluxion-rhi/Code/RendererRHI/Managed/Fluxion.Rhi/Fluxion.Rhi.csproj" />
+    <Project Path="../fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
+    <Project Path="../fluxion-shader/Code/ShaderCompiler/Managed/Fluxion.ShaderCompiler.csproj" />
+    <Project Path="../fluxion-ui/Code/RendererCore/UI/Managed/Fluxion.UI.csproj" />
+    <Project Path="../fluxion-vfs/Code/Foundation/FileSystem/Managed/Fluxion.Vfs/Fluxion.Vfs.csproj" />
+  </Folder>
+</Solution>

@@ -5,3 +5,6 @@ zig-pkg/
 # What `dotnet build` leaves beside the C# engine, its tests and its benchmarks.
 **/bin/
 **/obj/
+
+# What Visual Studio keeps beside a solution or a project it opens.
+.vs/
