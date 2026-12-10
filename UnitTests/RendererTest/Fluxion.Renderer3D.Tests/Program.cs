@@ -39,6 +39,8 @@ Directory.CreateDirectory(folder);
 using var files = new GameFiles(folder, Path.Combine(folder, "user"));
 
 var mode = args.Length > 0 ? args[0] : "test";
+// "levels" checks the levels of detail alone, on every device.
+var levelsOnly = mode == "levels";
 if (mode == "bench")
 {
     Bench.Run(files, args.Length > 1 ? args[1] : null);
@@ -82,19 +84,29 @@ if (mode == "games")
 
 {
     var sphere = Mesh3D.Sphere(1, 48, 24);
-    var triangles = 0;
+    // Each triangle by its corners, turned to start at the least, so that it keeps its winding.
+    static (uint, uint, uint) Turned(uint a, uint b, uint c) => a <= b && a <= c ? (a, b, c) : b <= c ? (b, c, a) : (c, a, b);
+    var meshTriangles = new HashSet<(uint, uint, uint)>();
+    for (var at = 0; at < sphere.Indices.Length; at += 3) meshTriangles.Add(Turned(sphere.Indices[at], sphere.Indices[at + 1], sphere.Indices[at + 2]));
+    var finestTriangles = new HashSet<(uint, uint, uint)>();
+    var (finest, levels, ordered) = (0, 0, true);
     foreach (var meshlet in sphere.Meshlets)
     {
         Check(meshlet.VertexCount <= 64 && meshlet.TriangleCount <= 124 && meshlet.TriangleCount > 0, "a meshlet keeps to 64 vertices and 124 triangles");
-        triangles += meshlet.TriangleCount;
-    }
-    Check(triangles == sphere.Indices.Length / 3 && sphere.Meshlets.Length > 10, "the meshlets hold every triangle");
-    var first = sphere.Meshlets[0];
-    var word = sphere.MeshletTriangles[first.TriangleOffset];
-    var corner = sphere.MeshletVertices[first.VertexOffset + (int)(word & 0xFF)];
-    Check(corner == sphere.Indices[0], "a meshlet's first corner is the mesh's first index");
-    foreach (var meshlet in sphere.Meshlets)
         Check(meshlet.ConeCutoff <= 1 && meshlet.Radius > 0, "each meshlet has a sphere and a cone");
+        levels = Math.Max(levels, meshlet.Level + 1);
+        ordered &= meshlet.LodError <= meshlet.ParentError && (meshlet.Level > 0 || meshlet.LodError == 0);
+        if (meshlet.Level != 0) continue;
+        finest += meshlet.TriangleCount;
+        for (var triangle = 0; triangle < meshlet.TriangleCount; triangle++)
+        {
+            var word = sphere.MeshletTriangles[meshlet.TriangleOffset + triangle];
+            uint Corner(int shift) => sphere.MeshletVertices[meshlet.VertexOffset + (int)(word >> shift & 0xFF)];
+            finestTriangles.Add(Turned(Corner(0), Corner(8), Corner(16)));
+        }
+    }
+    Check(finest == sphere.Indices.Length / 3 && finestTriangles.SetEquals(meshTriangles), "the finest meshlets hold every triangle, wound as the mesh winds it");
+    Check(levels >= 3 && ordered, $"a ball made in code is simplified into coarser levels, each error no smaller than the one before ({levels} levels)");
 }
 
 // ---- The render graph --------------------------------------------------------------------------
@@ -164,8 +176,19 @@ foreach (var (name, open) in setups)
         }
         var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && graphics.Device.Backend != Fluxion.Rhi.Backend.D3D11;
         byte[]? computePicture = null;
+        if (levelsOnly)
+        {
+            foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+            {
+                ClusterLevels.Run(graphics, files, path, Check);
+                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels of detail far and near, no change of level showing");
+            }
+            continue;
+        }
         foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         {
+            ClusterLevels.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: a mesh's levels of detail far and near, no change of level showing");
             var picture = Pictures.Run(graphics, files, path, Check);
             Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: pictures as they should be");
             AnimatedModels.Run(graphics, path, folder, Check);

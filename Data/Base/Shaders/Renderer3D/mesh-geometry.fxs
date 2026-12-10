@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The mesh path's culling and drawing, for its prepass: a task group of 32 for each work item of this phase and kind,
-// a thread for each meshlet, testing it as the compute path does; those seen go to the mesh stage and into the list
+// a thread for each meshlet, choosing its level and testing it as the compute path does; those seen go to the mesh stage and into the list
 // the shading pass draws, and in the first phase those last frame's depth hid go back as a work item of the second.
 // The mesh stage places each kept meshlet's vertices and leaves out the triangles that face away. Included after
 // types.fxs, view.fxs, pass.fxs, placing.fxs and culling.fxs by the prepasses, which add their fragment stage.
@@ -59,7 +59,10 @@ task(32) {
         instance = items[at].instance;
         first = items[at].first;
         meshlet = first + lane;
-        if ((items[at].lanes & (1u << lane)) != 0u) {
+        if ((items[at].lanes & (1u << lane)) != 0u
+            && level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
+                instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
+                instances[instance].flags, instances[instance].sphere)) {
             uint flags = instances[instance].flags;
             vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
             vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);

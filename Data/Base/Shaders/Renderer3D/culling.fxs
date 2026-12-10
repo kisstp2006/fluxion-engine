@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The tests both drawing paths cull with, the task stage's and the compute pass's alike: a sphere against the
-// frustum, a meshlet's cone against the eye, and a box on the screen against the pixels it covers and the depth
-// pyramid. Included after types.fxs, view.fxs and placing.fxs, by every shader that culls.
+// The tests both drawing paths cull with, the task stage's and the compute pass's alike: a meshlet's level of detail
+// against the error the screen shows, a sphere against the frustum, a meshlet's cone against the eye, and a box on the
+// screen against the pixels it covers and the depth pyramid. Included after types.fxs, view.fxs and placing.fxs, by
+// every shader that culls.
 
 // The farthest depth under each texel of the picture: level 0 is half the picture's size, each level half the last.
 texture2d depth_pyramid : 0;
@@ -15,6 +16,29 @@ bool in_frustum(vec4 sphere) {
         }
     }
     return inside;
+}
+
+// How far the culling camera is from the nearest point of a sphere in the world: nought within it.
+float nearest_distance(vec4 sphere) {
+    return max(distance(eye.xyz, sphere.xyz) - sphere.w, 0.0);
+}
+
+// Whether an error in a mesh's space, of an instance scaled by scale, shows on the screen seen from away: covers too
+// many pixels. An orthographic camera sees it the same from anywhere; no_coarser always shows.
+bool error_shows(float error, float scale, float away) {
+    return error >= no_coarser || error * scale * forward.w > (eye.w > 0.5 ? 1.0 : away);
+}
+
+// Whether a meshlet is the one of its overlap to draw: the group it is in would show simplified further, and the
+// group it was simplified from does not. Seen from the nearest point of each group's sphere, which holds those of the
+// groups it was made from, so that every finer group shows where a coarser one does; a bent instance's meshlets are
+// all seen from its own sphere, so that they agree however its bones move them.
+bool level_chosen(vec4 lod_sphere, float lod_error, vec4 parent_sphere, float parent_error,
+                  vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, vec4 instance_sphere) {
+    bool bent = (flags & instance_bent) != 0u;
+    vec4 lod_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, lod_sphere.xyz), lod_sphere.w * scale);
+    vec4 parent_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, parent_sphere.xyz), parent_sphere.w * scale);
+    return error_shows(parent_error, scale, nearest_distance(parent_place)) && !error_shows(lod_error, scale, nearest_distance(lod_place));
 }
 
 // Whether every triangle of a meshlet faces away from the culling camera: its cone is in the world, its apex too.

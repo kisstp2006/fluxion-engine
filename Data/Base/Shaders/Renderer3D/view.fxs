@@ -18,7 +18,8 @@ uniform View : 0 {
     vec4 frustum[6];
     // Where the culling camera is; w is 1 for an orthographic one.
     vec4 eye;
-    // Which way an orthographic culling camera looks.
+    // Which way an orthographic culling camera looks; w is how many pixels a unit of error covers on the screen a unit
+    // away, over how many are too many: what picks the levels of detail.
     vec4 forward;
     // The picture: its width and height in pixels, and one over each.
     vec4 screen;

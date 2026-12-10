@@ -262,8 +262,7 @@ internal sealed class GpuScene : IDisposable
         if (moved) Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
         var (scale, flags) = Shape(matrix);
         gpu.Mesh = (uint)entry.Index;
-        ref readonly var meshEntry = ref _pool.Meshes[entry.Index];
-        CountRuns(ref kept, (meshEntry.SolidMeshlets + RunLength - 1) / RunLength + (meshEntry.MaskedMeshlets + RunLength - 1) / RunLength);
+        CountRuns(ref kept, entry.Runs);
         gpu.Material = MaterialOf(look);
         if (gpu.Material != GpuConstants.NoMaterial)
         {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics.CodeAnalysis;
 using Fluxion.Core.Resources;
+using Fluxion.Import;
 
 namespace Fluxion.Renderer3D;
 
@@ -11,9 +13,13 @@ public readonly record struct MorphDelta3D(int Vertex, Vector3 Position, Vector3
 
 /// <summary>At most 64 vertices and 124 triangles of one surface, as the GPU culls and draws them: its vertices, a
 /// word each (the vertex of the mesh), its triangles, a word each (three corners into its own vertices, a byte each),
-/// its bounds and the cone its triangles face within.</summary>
+/// its bounds, the cone its triangles face within, and where it stands among the levels of detail. It is drawn where
+/// the group it was simplified from looks fine enough on the screen and the group it is in, simplified further, would
+/// not: of the meshlets over any part of the mesh, exactly one is.</summary>
 public struct Meshlet3D
 {
+    public Meshlet3D() { }
+
     public int VertexOffset, VertexCount, TriangleOffset, TriangleCount, Surface;
     public Vector3 Center;
     public float Radius;
@@ -21,14 +27,25 @@ public struct Meshlet3D
     /// <summary>The cosine past which no triangle faces the eye; one or more is no cone at all.</summary>
     public float ConeCutoff;
     public Vector3 ConeApex;
+    /// <summary>Nought for the mesh's own triangles; each level is simplified from groups of the one before.</summary>
+    public int Level;
+    /// <summary>The sphere and error of the group it was simplified from, in the mesh's space; no error at level nought.</summary>
+    public Vector4 LodSphere;
+    public float LodError;
+    /// <summary>The sphere and error of the group it is in: <see cref="float.MaxValue"/> where nothing coarser was made
+    /// of it.</summary>
+    public Vector4 ParentSphere;
+    public float ParentError = float.MaxValue;
 }
 
 /// <summary>A mesh of the 3D world: its vertices, its triangles in surfaces of one material each, and the meshlets
-/// the GPU draws them as - the importer's, or cut here from the triangles. A skinned mesh has four joints and weights a
-/// vertex; a morphed one, deltas by morph. Kept on the GPU from the first frame it is drawn in, until it is let go.</summary>
+/// the GPU draws them as, with their coarser levels - the importer's, or cut from the triangles by its code when first
+/// asked. A skinned mesh has four joints and weights a vertex; a morphed one, deltas by morph. Kept on the GPU from the
+/// first frame it is drawn in, until it is let go.</summary>
 public sealed class Mesh3D
 {
-    private const float NoConeBelow = 0.1f;
+    private const int TriangleCorners = 3;
+    private const int NoMaterial = -1;
 
     public Mesh3D(Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices, MeshSurface3D[] surfaces)
     {
@@ -61,7 +78,7 @@ public sealed class Mesh3D
     private Meshlet3D[]? _meshlets;
     private uint[]? _meshletVertices, _meshletTriangles;
 
-    /// <summary>Its meshlets, cut from its triangles when first asked if it was not given them.</summary>
+    /// <summary>Its meshlets of every level, cut from its triangles when first asked if it was not given them.</summary>
     public ReadOnlySpan<Meshlet3D> Meshlets
     {
         get
@@ -89,106 +106,61 @@ public sealed class Mesh3D
         }
     }
 
-    /// <summary>Gives it meshlets made elsewhere: the importer's.</summary>
+    /// <summary>Gives it meshlets made elsewhere.</summary>
     public void SetMeshlets(Meshlet3D[] meshlets, uint[] vertices, uint[] triangles) =>
         (_meshlets, _meshletVertices, _meshletTriangles) = (meshlets, vertices, triangles);
+
+    /// <summary>Gives it the importer's meshlets of every level: their vertex lists as they are, their triangles a word
+    /// each.</summary>
+    [MemberNotNull(nameof(_meshlets), nameof(_meshletVertices), nameof(_meshletTriangles))]
+    public void SetMeshlets(ModelMesh mesh)
+    {
+        var given = mesh.Meshlets;
+        var triangleCount = 0;
+        foreach (ref readonly var meshlet in given) triangleCount += (int)meshlet.TriangleCount;
+        var meshlets = new Meshlet3D[given.Length];
+        var triangles = new uint[triangleCount];
+        var corners = mesh.MeshletTriangles;
+        var wordAt = 0;
+        for (var at = 0; at < meshlets.Length; at++)
+        {
+            ref readonly var meshlet = ref given[at];
+            meshlets[at] = new Meshlet3D
+            {
+                VertexOffset = (int)meshlet.VertexOffset, VertexCount = (int)meshlet.VertexCount,
+                TriangleOffset = wordAt, TriangleCount = (int)meshlet.TriangleCount, Surface = (int)meshlet.Surface,
+                Center = meshlet.Center, Radius = meshlet.Radius, ConeAxis = meshlet.ConeAxis, ConeCutoff = meshlet.ConeCutoff, ConeApex = meshlet.ConeApex,
+                Level = (int)meshlet.Level,
+                LodSphere = new Vector4(meshlet.LodCenter, meshlet.LodRadius), LodError = meshlet.LodError,
+                ParentSphere = new Vector4(meshlet.ParentCenter, meshlet.ParentRadius), ParentError = meshlet.ParentError,
+            };
+            for (var triangle = 0; triangle < meshlet.TriangleCount; triangle++)
+            {
+                var corner = (int)meshlet.TriangleOffset + triangle * TriangleCorners;
+                triangles[wordAt++] = corners[corner] | (uint)corners[corner + 1] << 8 | (uint)corners[corner + 2] << 16;
+            }
+        }
+        (_meshlets, _meshletVertices, _meshletTriangles) = (meshlets, mesh.MeshletVertices.ToArray(), triangles);
+    }
 
     /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
     internal int GpuIndex { get; set; } = -1;
 
-    /// <summary>Cuts each surface's triangles into meshlets in their order, starting a new one when the next triangle
-    /// would take it past 64 vertices or 124 triangles.</summary>
-    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_meshlets), nameof(_meshletVertices), nameof(_meshletTriangles))]
+    /// <summary>Cuts its triangles into meshlets and simplifies them into coarser levels, as the importer does a
+    /// model's meshes.</summary>
+    [MemberNotNull(nameof(_meshlets), nameof(_meshletVertices), nameof(_meshletTriangles))]
     private void Cut()
     {
-        var meshlets = new List<Meshlet3D>();
-        var vertices = new List<uint>();
-        var triangles = new List<uint>();
-        var local = new Dictionary<uint, int>();
-        for (var surface = 0; surface < Surfaces.Length; surface++)
+        if (Indices.Length < TriangleCorners)
         {
-            var (first, count, _) = Surfaces[surface];
-            var current = new Meshlet3D { VertexOffset = vertices.Count, TriangleOffset = triangles.Count, Surface = surface };
-            local.Clear();
-            for (var at = first; at + 2 < first + count; at += 3)
-            {
-                var corners = (Indices[at], Indices[at + 1], Indices[at + 2]);
-                var added = (local.ContainsKey(corners.Item1) ? 0 : 1) + (local.ContainsKey(corners.Item2) ? 0 : 1) + (local.ContainsKey(corners.Item3) ? 0 : 1);
-                if (current.VertexCount + added > GpuConstants.MeshletVertexLimit || current.TriangleCount + 1 > GpuConstants.MeshletTriangleLimit)
-                {
-                    meshlets.Add(Finish(current, vertices, triangles));
-                    current = new Meshlet3D { VertexOffset = vertices.Count, TriangleOffset = triangles.Count, Surface = surface };
-                    local.Clear();
-                }
-                var a = LocalOf(corners.Item1, ref current);
-                var b = LocalOf(corners.Item2, ref current);
-                var c = LocalOf(corners.Item3, ref current);
-                triangles.Add((uint)a | (uint)b << 8 | (uint)c << 16);
-                current.TriangleCount++;
-            }
-            if (current.TriangleCount > 0) meshlets.Add(Finish(current, vertices, triangles));
+            (_meshlets, _meshletVertices, _meshletTriangles) = ([], [], []);
+            return;
         }
-        (_meshlets, _meshletVertices, _meshletTriangles) = ([.. meshlets], [.. vertices], [.. triangles]);
-
-        int LocalOf(uint vertex, ref Meshlet3D meshlet)
-        {
-            if (local.TryGetValue(vertex, out var at)) return at;
-            local[vertex] = meshlet.VertexCount;
-            vertices.Add(vertex);
-            return meshlet.VertexCount++;
-        }
-    }
-
-    /// <summary>A meshlet's sphere, and the cone its triangles' normals fall within, as meshoptimizer works them out.</summary>
-    private Meshlet3D Finish(Meshlet3D meshlet, List<uint> vertices, List<uint> triangles)
-    {
-        var low = new Vector3(float.MaxValue);
-        var high = new Vector3(float.MinValue);
-        for (var at = 0; at < meshlet.VertexCount; at++)
-        {
-            var place = Positions[vertices[meshlet.VertexOffset + at]];
-            (low, high) = (Vector3.Min(low, place), Vector3.Max(high, place));
-        }
-        var center = (low + high) / 2;
-        var radius = 0f;
-        for (var at = 0; at < meshlet.VertexCount; at++) radius = MathF.Max(radius, Vector3.Distance(center, Positions[vertices[meshlet.VertexOffset + at]]));
-        Span<Vector3> normals = stackalloc Vector3[GpuConstants.MeshletTriangleLimit];
-        Span<Vector3> firstCorners = stackalloc Vector3[GpuConstants.MeshletTriangleLimit];
-        var sum = Vector3.Zero;
-        var faces = 0;
-        for (var at = 0; at < meshlet.TriangleCount; at++)
-        {
-            var word = triangles[meshlet.TriangleOffset + at];
-            var a = Positions[vertices[meshlet.VertexOffset + (int)(word & 255)]];
-            var b = Positions[vertices[meshlet.VertexOffset + (int)(word >> 8 & 255)]];
-            var c = Positions[vertices[meshlet.VertexOffset + (int)(word >> 16 & 255)]];
-            var normal = Vector3.Cross(b - a, c - a);
-            var length = normal.Length();
-            if (length <= 0) continue;
-            normals[faces] = normal / length;
-            firstCorners[faces] = a;
-            sum += normals[faces];
-            faces++;
-        }
-        meshlet.Center = center;
-        meshlet.Radius = radius;
-        meshlet.ConeCutoff = 1;
-        var axisLength = sum.Length();
-        if (faces == 0 || axisLength <= 0) return meshlet;
-        var axis = sum / axisLength;
-        var leastDot = 1f;
-        for (var at = 0; at < faces; at++) leastDot = MathF.Min(leastDot, Vector3.Dot(normals[at], axis));
-        if (leastDot <= NoConeBelow) return meshlet;
-        var farthest = 0f;
-        for (var at = 0; at < faces; at++)
-        {
-            var along = Vector3.Dot(normals[at], axis);
-            farthest = MathF.Max(farthest, Vector3.Dot(center - firstCorners[at], normals[at]) / along);
-        }
-        meshlet.ConeAxis = axis;
-        meshlet.ConeCutoff = MathF.Sqrt(1 - leastDot * leastDot);
-        meshlet.ConeApex = center - axis * farthest;
-        return meshlet;
+        var surfaces = new MeshSurface[Surfaces.Length];
+        for (var at = 0; at < surfaces.Length; at++)
+            surfaces[at] = new MeshSurface { FirstIndex = (uint)Surfaces[at].FirstIndex, IndexCount = (uint)Surfaces[at].IndexCount, Material = NoMaterial };
+        using var cut = ImportedModel.FromMesh(Positions, Normals, Uvs, Indices, surfaces, ImportFlags.Meshlets | ImportFlags.ClusterLod);
+        SetMeshlets(cut.Meshes[0]);
     }
 
     internal static Vector4 SphereAround(ReadOnlySpan<Vector3> points)

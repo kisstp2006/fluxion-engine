@@ -76,6 +76,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private GraphResource _gInstances, _gMeshes, _gMeshlets, _gMeshletData, _gPool, _gSkinVertices, _gMorphRanges, _gMorphDeltas;
     private GraphResource _gMeshletSkins, _gMeshletBones, _gBones, _gWeights, _gSkinJobs, _gBoundsJobs, _gBounds;
+    private GraphResource _gLevels;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
@@ -85,6 +86,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
     private Vector3 _cullingEye, _cullingForward;
+    /// <summary>How many pixels a unit of error covers a unit from the culling camera, over how many are too many.</summary>
+    private float _cullingDetail;
     private bool _cullingOrthographic, _hasPrevious;
     private uint _viewLayers = uint.MaxValue;
     private long _frame;
@@ -338,6 +341,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.Replace(_gChanged, Scene.Instances.Packed);
         _graph.Replace(_gTargets, Scene.Instances.Targets);
         _graph.Replace(_gMeshes, Pool.Meshes.Buffer);
+        _graph.Replace(_gLevels, Pool.Levels.Buffer);
         _graph.Replace(_gMeshlets, Pool.Meshlets.Buffer);
         _graph.Replace(_gMeshletData, Pool.MeshletData.Buffer);
         _graph.Replace(_gPool, Pool.Vertices.Buffer);
@@ -367,6 +371,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var graph = _graph;
         _gInstances = graph.Import(Scene.Instances.Buffer, "instances");
         _gMeshes = graph.Import(Pool.Meshes.Buffer, "meshes");
+        _gLevels = graph.Import(Pool.Levels.Buffer, "mesh levels");
         _gMeshlets = graph.Import(Pool.Meshlets.Buffer, "meshlets");
         _gMeshletData = graph.Import(Pool.MeshletData.Buffer, "meshlet words");
         _gPool = graph.Import(Pool.Vertices.Buffer, "vertices");
@@ -405,7 +410,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             var at = phase;
             var first = phase == GpuConstants.FirstPhase;
             var cull = graph.AddPass(first ? "cull instances" : "cull the hidden instances again", list => CullInstances(list, at))
-                .Binds(_gInstances).Binds(_gMeshes).Reads(_gPyramid).Writes(_gCounters).Writes(_gItems).Writes(_gRetests);
+                .Binds(_gInstances).Binds(_gMeshes).Binds(_gLevels).Reads(_gPyramid).Writes(_gCounters).Writes(_gItems).Writes(_gRetests);
             if (!first) cull.Reads(_gArguments);
             graph.AddPass(first ? "arguments for the meshlets" : "arguments for the hidden meshlets", list => Arguments(list, at, AfterInstances))
                 .Writes(_gCounters).Writes(_gArguments);
@@ -463,6 +468,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             _cullingPrevious = _hasPrevious ? _cullingPlain : plain;
             (_cullingPlain, _cullingEye, _cullingForward, _cullingOrthographic) = (plain, _camera.Eye, _camera.Forward, _camera.Orthographic);
+            _cullingDetail = _camera.Projection.M22 * _height / 2 / MathF.Max(scene.LodErrorPixels, Scene3D.LeastLodErrorPixels);
         }
         else _cullingPrevious = _cullingPlain;
         var view = new ViewBlock
@@ -470,7 +476,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             ViewProjection = _camera.ViewProjection, MotionViewProjection = plain,
             PreviousViewProjection = _hasPrevious ? _previousPlain : plain,
             CullingViewProjection = _cullingPlain, CullingPreviousViewProjection = _cullingPrevious,
-            Eye = new Vector4(_cullingEye, _cullingOrthographic ? 1 : 0), Forward = new Vector4(_cullingForward, 0),
+            Eye = new Vector4(_cullingEye, _cullingOrthographic ? 1 : 0), Forward = new Vector4(_cullingForward, _cullingDetail),
             Screen = new Vector4(_width, _height, 1f / _width, 1f / _height),
             Pyramid = new Vector4(_pyramidWidth, _pyramidHeight, _pyramidLevels, _pyramidHolds ? 1 : 0),
             InstanceCount = (uint)Scene.Count, ViewLayers = _viewLayers, DebugView = (uint)scene.DebugView, FrameIndex = (uint)_frame,
@@ -559,6 +565,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetStorageBuffer(2, _counters);
         list.SetStorageBuffer(3, _items);
         list.SetStorageBuffer(4, _retests);
+        list.SetStorageBuffer(5, Pool.Levels.Buffer);
         list.SetTexture(0, _pyramid, _point);
         if (phase == GpuConstants.FirstPhase)
         {

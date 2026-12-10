@@ -18,6 +18,12 @@ public sealed class Scene3D : WorldModule
     public DebugView3D DebugView { get; set; }
     /// <summary>Culling stays as the camera saw the world when it was set.</summary>
     public bool FreezeCulling { get; set; }
+    /// <summary>How many pixels a coarser level of a mesh's meshlets may move its surface on the screen before a finer
+    /// one is drawn: under one, no change of level shows.</summary>
+    public float LodErrorPixels { get; set; } = 1;
+
+    /// <summary>The least <see cref="LodErrorPixels"/> is taken to be.</summary>
+    public const float LeastLodErrorPixels = 1e-3f;
     /// <summary>How the camera saw the world in the last frame drawn of it, for what is done by what is on screen: none
     /// before the first.</summary>
     public CameraView3D? Seen { get; internal set; }
