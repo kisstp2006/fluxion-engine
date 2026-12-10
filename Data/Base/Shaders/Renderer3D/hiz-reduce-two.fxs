@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Two levels of the depth pyramid at once from the one below them, a thread for each texel of the coarser: it makes
+// the texels of the middle level under it, each the farthest of the four finer ones under that, and keeps the farthest
+// of those. As in hiz-reduce, a level of odd size has its last row and column folded into the texels beside them; the
+// thread at the edge makes the middle level's last row and column, which no texel of the coarser has under it alone.
+
+image2d r32f finer : 0;
+image2d r32f middle : 1;
+image2d r32f coarser : 2;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(finer);
+    ivec2 middle_size = image_size(middle);
+    ivec2 coarser_size = image_size(coarser);
+    if (at.x < coarser_size.x && at.y < coarser_size.y) {
+        int columns = at.x == coarser_size.x - 1 && at.x * 2 + 2 < middle_size.x ? 3 : 2;
+        int rows = at.y == coarser_size.y - 1 && at.y * 2 + 2 < middle_size.y ? 3 : 2;
+        // Depth is reversed: the farthest is the smallest, and nothing is farther than nought nor nearer than one.
+        float coarsest = 1.0;
+        for (int row = 0; row < rows; row += 1) {
+            for (int column = 0; column < columns; column += 1) {
+                int middle_x = at.x * 2 + column < middle_size.x ? at.x * 2 + column : middle_size.x - 1;
+                int middle_y = at.y * 2 + row < middle_size.y ? at.y * 2 + row : middle_size.y - 1;
+                int left = middle_x * 2;
+                int top = middle_y * 2;
+                int right = left + 1 < size.x ? left + 1 : size.x - 1;
+                int bottom = top + 1 < size.y ? top + 1 : size.y - 1;
+                float farthest = min(min(finer[ivec2(left, top)], finer[ivec2(right, top)]), min(finer[ivec2(left, bottom)], finer[ivec2(right, bottom)]));
+                if (middle_x == middle_size.x - 1 && right + 1 < size.x) {
+                    farthest = min(farthest, min(finer[ivec2(right + 1, top)], finer[ivec2(right + 1, bottom)]));
+                }
+                if (middle_y == middle_size.y - 1 && bottom + 1 < size.y) {
+                    farthest = min(farthest, min(finer[ivec2(left, bottom + 1)], finer[ivec2(right, bottom + 1)]));
+                    if (middle_x == middle_size.x - 1 && right + 1 < size.x) {
+                        farthest = min(farthest, finer[ivec2(right + 1, bottom + 1)]);
+                    }
+                }
+                middle[ivec2(middle_x, middle_y)] = farthest;
+                coarsest = min(coarsest, farthest);
+            }
+        }
+        coarser[at] = coarsest;
+    }
+}

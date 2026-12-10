@@ -110,10 +110,11 @@ public sealed class GraphicsDevice : IDisposable
     }
 
     /// <summary>A device with no window, drawing into a texture: on the CPU when <paramref name="software"/>, the same
-    /// picture on any machine.</summary>
-    public static GraphicsDevice Offscreen(uint width, uint height, bool software = true, RhiBackend backend = RhiBackend.D3D11)
+    /// picture on any machine; else on <paramref name="adapter"/> where there are two.</summary>
+    public static GraphicsDevice Offscreen(uint width, uint height, bool software = true, RhiBackend backend = RhiBackend.D3D11,
+                                           Adapter adapter = Adapter.HighPerformance)
     {
-        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software }), width, height);
+        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter }), width, height);
         graphics.MakeOffscreen();
         return graphics;
     }

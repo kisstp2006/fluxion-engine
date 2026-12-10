@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's meshlet culling: a group of 32 for each work item of this phase and kind, a thread for each
+// meshlet. Those seen become clusters, for the emission to draw; in the first phase, those last frame's depth hid go
+// back as one work item of the second, with only their lanes left to test.
+#include "types.fxs"
+#include "view.fxs"
+#include "pass.fxs"
+#include "placing.fxs"
+#include "culling.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+buffer WorkItem items : 2;
+buffer uint counters : 3;
+buffer Cluster clusters : 4;
+// Bent meshlets' spheres, in their mesh's space, from this frame's bones.
+readonly buffer vec4 bounds : 5;
+
+const uint tally_count = 6u;
+
+shared uint kept_count;
+shared uint kept_base;
+shared uint hidden_lanes;
+// Tested, seen, then left out for each reason: added to the counters once a group.
+shared uint tallies[6];
+
+compute(32) {
+    uint item = group_id.y * dispatch_width + group_id.x;
+    uint region = phase * 2u + kind;
+    uint lane = local_index;
+    if (lane == 0u) {
+        kept_count = 0u;
+        hidden_lanes = 0u;
+    }
+    if (lane < tally_count) {
+        tallies[lane] = 0u;
+    }
+    group_barrier();
+    bool kept = false;
+    uint kept_slot = 0u;
+    uint instance = 0u;
+    uint meshlet = 0u;
+    uint first = 0u;
+    uint material = 0u;
+    uint item_count = counters[region] < item_capacity ? counters[region] : item_capacity;
+    if (item < item_count) {
+        uint at = region * item_capacity + item;
+        instance = items[at].instance;
+        first = items[at].first;
+        meshlet = first + lane;
+        if ((items[at].lanes & (1u << lane)) != 0u) {
+            uint flags = instances[instance].flags;
+            vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+            vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);
+            uint result = meshlet_verdict(sphere, meshlets[meshlet].cone, apex, meshlets[meshlet].counts,
+                instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale, flags, phase);
+            atomic_add(tallies[0], 1u);
+            if (result == seen) {
+                kept = true;
+                kept_slot = atomic_add(kept_count, 1u);
+                material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+                atomic_add(tallies[1], 1u);
+            } else {
+                if (result == hidden && phase == first_phase) {
+                    atomic_or(hidden_lanes, 1u << lane);
+                }
+                atomic_add(tallies[result + 1u], 1u);
+            }
+        }
+    }
+    group_barrier();
+    if (lane == 0u) {
+        kept_base = atomic_add(counters[count_clusters], kept_count);
+        if (hidden_lanes != 0u) {
+            uint retest_region = 2u + kind;
+            uint slot = atomic_add(counters[retest_region], 1u);
+            if (slot < item_capacity) {
+                uint at = retest_region * item_capacity + slot;
+                items[at].instance = instance;
+                items[at].first = first;
+                items[at].lanes = hidden_lanes;
+                items[at].kind = kind;
+            }
+        }
+    }
+    if (lane < tally_count && tallies[lane] != 0u) {
+        atomic_add(counters[count_meshlets_tested + lane], tallies[lane]);
+    }
+    group_barrier();
+    if (kept && kept_base + kept_slot < cluster_capacity) {
+        uint at = kept_base + kept_slot;
+        clusters[at].instance = instance;
+        clusters[at].meshlet = meshlet;
+        clusters[at].material = material;
+        clusters[at].flags = kind | (phase << 1u);
+    }
+}

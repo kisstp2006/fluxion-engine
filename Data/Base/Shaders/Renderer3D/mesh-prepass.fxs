@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's prepass of solid surfaces: culled and drawn by mesh-geometry.fxs's task and mesh stages, each pixel
+// keeping its depth, its normal and its motion as the compute path's prepass does.
+#include "types.fxs"
+#include "view.fxs"
+#include "pass.fxs"
+#include "placing.fxs"
+#include "culling.fxs"
+#include "mesh-geometry.fxs"
+
+fragment {
+    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    target = vec4(folded(normalize(normal)), motion);
+}

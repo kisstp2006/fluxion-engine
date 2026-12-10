@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Renderer3D</RootNamespace>
+    <Description>The engine's 3D world on the GPU: meshes cut into meshlets in persistent buffers, materials and their pictures in one table, perspective and orthographic cameras, and a frame that culls instances and meshlets in two phases against a depth pyramid, through task and mesh shaders where the GPU has them and a compute pass and indirect draws where it does not, bends skinned and morphed meshes once a frame, and draws a depth, normal and motion prepass and an unlit or debug picture.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-import/Code/EnginePlugins/Import/Managed/Fluxion.Import/Fluxion.Import.csproj" />
+    <ProjectReference Include="../../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer3D/*.fxs" LogicalName="Fluxion.Renderer3D.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
+  </ItemGroup>
+</Project>

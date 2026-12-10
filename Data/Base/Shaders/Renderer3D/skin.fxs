@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Bends the vertices of the instances whose pose changed, once a frame, into their own copies in the pool: a group of
+// 64 for each run of a job's vertices, across, and a row of groups for each job. Morphs move a vertex first, by their
+// weights; then its four bones carry it, and its normal, where they are now.
+#include "types.fxs"
+#include "placing.fxs"
+
+readonly buffer SkinJob jobs : 0;
+buffer Vertex pool : 1;
+readonly buffer SkinVertex skin_vertices : 2;
+readonly buffer Bone bones : 3;
+readonly buffer MorphRange morph_ranges : 4;
+readonly buffer MorphDelta morph_deltas : 5;
+readonly buffer float morph_weights : 6;
+
+const uint group_size = 64u;
+const float weight_scale = 1.0 / 65535.0;
+
+compute(64) {
+    uint job = group_id.y;
+    uint mesh_vertex = group_id.x * group_size + local_index;
+    if (mesh_vertex < jobs[job].vertex_count) {
+        uint source = jobs[job].source_base + mesh_vertex;
+        vec3 place = vec3(pool[source].x, pool[source].y, pool[source].z);
+        vec3 normal = unfolded(pool[source].normal);
+        uint morph_base = jobs[job].morph_base;
+        if (morph_base != no_morphs) {
+            uint first = morph_ranges[morph_base + mesh_vertex].first;
+            uint count = morph_ranges[morph_base + mesh_vertex].count;
+            uint weight_base = jobs[job].weight_base;
+            for (uint delta = first; delta < first + count; delta += 1u) {
+                float weight = morph_weights[weight_base + morph_deltas[delta].morph];
+                place += weight * vec3(morph_deltas[delta].x, morph_deltas[delta].y, morph_deltas[delta].z);
+                normal += weight * vec3(morph_deltas[delta].normal_x, morph_deltas[delta].normal_y, morph_deltas[delta].normal_z);
+            }
+        }
+        uint skin_base = jobs[job].skin_base;
+        if (skin_base != no_skin) {
+            uint at = skin_base + mesh_vertex;
+            uint bone_base = jobs[job].bone_base;
+            uint low = skin_vertices[at].joints_low;
+            uint high = skin_vertices[at].joints_high;
+            uint first_bone = bone_base + (low & 65535u);
+            uint second_bone = bone_base + (low >> 16u);
+            uint third_bone = bone_base + (high & 65535u);
+            uint fourth_bone = bone_base + (high >> 16u);
+            float first_weight = float(skin_vertices[at].weights_low & 65535u) * weight_scale;
+            float second_weight = float(skin_vertices[at].weights_low >> 16u) * weight_scale;
+            float third_weight = float(skin_vertices[at].weights_high & 65535u) * weight_scale;
+            float fourth_weight = float(skin_vertices[at].weights_high >> 16u) * weight_scale;
+            vec4 row_x = bones[first_bone].x * first_weight + bones[second_bone].x * second_weight
+                + bones[third_bone].x * third_weight + bones[fourth_bone].x * fourth_weight;
+            vec4 row_y = bones[first_bone].y * first_weight + bones[second_bone].y * second_weight
+                + bones[third_bone].y * third_weight + bones[fourth_bone].y * fourth_weight;
+            vec4 row_z = bones[first_bone].z * first_weight + bones[second_bone].z * second_weight
+                + bones[third_bone].z * third_weight + bones[fourth_bone].z * fourth_weight;
+            place = placed(row_x, row_y, row_z, place);
+            normal = turned(row_x, row_y, row_z, normal);
+        }
+        uint target_at = jobs[job].target_base + mesh_vertex;
+        pool[target_at].x = place.x;
+        pool[target_at].y = place.y;
+        pool[target_at].z = place.z;
+        pool[target_at].normal = packed_normal(normalize(normal));
+        pool[target_at].u = pool[source].u;
+        pool[target_at].v = pool[source].v;
+    }
+}

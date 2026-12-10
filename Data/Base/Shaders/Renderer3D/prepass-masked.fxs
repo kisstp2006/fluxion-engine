@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's prepass of alpha-tested surfaces, as prepass.fxs draws solid ones, leaving out the pixels whose
+// alpha is under their material's cutoff: their pictures from the table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+
+attribute vec3 place : 0;
+attribute vec3 previous_place : 1;
+attribute uint normal_word : 2;
+attribute vec2 picture_place : 3;
+attribute uint material_number : 4;
+
+texture2d pictures[];
+sampler samplers[];
+
+varying vec3 normal;
+varying vec4 now_place;
+varying vec4 before_place;
+varying vec2 uv;
+varying int material;
+
+vertex {
+    position = view_projection * vec4(place, 1.0);
+    now_place = motion_view_projection * vec4(place, 1.0);
+    before_place = previous_view_projection * vec4(previous_place, 1.0);
+    normal = unfolded(normal_word);
+    uv = picture_place;
+    material = int(material_number);
+}
+
+fragment {
+    uint chosen = uint(material);
+    vec4 details = material_details(chosen);
+    float alpha = material_colour(chosen).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), uv).a;
+    if (alpha < details.z) {
+        discard;
+    }
+    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    target = vec4(folded(normalize(normal)), motion);
+}

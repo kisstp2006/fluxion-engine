@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>What the 3D renderer draws instead of the unlit picture: the meshlets each in a colour of its own, what
+/// each culling phase kept, how many times each pixel was drawn over, the normals, the motion.</summary>
+public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Motion }
+
+/// <summary>A world's 3D side: the camera it is seen through, the debug view, and a culling camera that can be frozen
+/// where it is while the drawing one moves on, to see from outside what it kept.</summary>
+public sealed class Scene3D : WorldModule
+{
+    private Transforms3D _transforms = null!;
+
+    public DebugView3D DebugView { get; set; }
+    /// <summary>Culling stays as the camera saw the world when it was set.</summary>
+    public bool FreezeCulling { get; set; }
+
+    protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms3D>();
+
+    /// <summary>The current camera with the highest priority, placed where it is in the world; false for none.</summary>
+    public bool TryFindCamera(out Entity camera, out Camera3D lens, out Transform3D placed)
+    {
+        camera = default;
+        lens = default;
+        placed = default;
+        var found = false;
+        foreach (var chunk in World.Entities.Query<Transform3D, Camera3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var cameras = chunk.Column<Camera3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < cameras.Length; row++)
+            {
+                ref readonly var candidate = ref cameras[row];
+                if (!candidate.Current || (found && candidate.Priority <= lens.Priority)) continue;
+                if (!_transforms.TryResolve(entities[row], places[row], World.Time.Alpha, out var at)) continue;
+                (camera, lens, placed, found) = (World.EntityOf(entities[row]), candidate, at, true);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>The world's background, from its <see cref="World3D"/>; null for none.</summary>
+    public Vector4? Background
+    {
+        get
+        {
+            foreach (var chunk in World.Entities.Query<World3D>())
+                if (chunk.Length > 0) return chunk.Column<World3D>(0)[0].Background;
+            return null;
+        }
+    }
+}

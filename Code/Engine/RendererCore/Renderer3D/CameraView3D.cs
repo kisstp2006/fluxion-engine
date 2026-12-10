@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Spatial;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>A camera as one frame sees through it: its matrices for row vectors, depth reversed (one at the near plane,
+/// nought at the far one), the jittered one that draws and the plain one that culls and measures motion, its frustum
+/// in the world, and where it is and looks.</summary>
+public readonly struct CameraView3D
+{
+    private const int JitterLength = 8;
+
+    /// <summary>Turns depth around: z becomes w - z.</summary>
+    private static readonly Matrix4x4 Reversed = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1);
+
+    public Matrix4x4 View { get; init; }
+    public Matrix4x4 Projection { get; init; }
+    /// <summary>What draws: moved by the frame's jitter.</summary>
+    public Matrix4x4 ViewProjection { get; init; }
+    /// <summary>What culls and measures motion.</summary>
+    public Matrix4x4 PlainViewProjection { get; init; }
+    public Vector3 Eye { get; init; }
+    public Vector3 Forward { get; init; }
+    public bool Orthographic { get; init; }
+    public Vector2 Jitter { get; init; }
+
+    /// <summary><paramref name="lens"/> placed at <paramref name="placed"/>, on a picture <paramref name="width"/> by
+    /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks.</summary>
+    public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame)
+    {
+        var aspect = width / MathF.Max(height, 1);
+        var near = MathF.Max(lens.Near, 1e-4f);
+        var far = MathF.Max(lens.Far, near * 2);
+        var projection = lens.Projection == Projection3D.Orthographic
+            ? Matrix4x4.CreateOrthographic(lens.Size * aspect, lens.Size, near, far)
+            : Matrix4x4.CreatePerspectiveFieldOfView(Math.Clamp(lens.FieldOfView, 1e-3f, MathF.PI - 1e-3f), aspect, near, far);
+        projection *= Reversed;
+        var world = Matrix4x4.CreateFromQuaternion(placed.Rotation) * Matrix4x4.CreateTranslation(placed.Position);
+        Matrix4x4.Invert(world, out var view);
+        var plain = view * projection;
+        var jitter = lens.Jitter ? new Vector2(Halton((int)(frame % JitterLength) + 1, 2) - 0.5f, Halton((int)(frame % JitterLength) + 1, 3) - 0.5f) : Vector2.Zero;
+        // A part of a pixel in clip space, times w: the same part wherever the point is.
+        var shift = new Vector2(jitter.X * 2 / MathF.Max(width, 1), -jitter.Y * 2 / MathF.Max(height, 1));
+        return new CameraView3D
+        {
+            View = view, Projection = projection, PlainViewProjection = plain,
+            ViewProjection = lens.Jitter ? Jittered(plain, shift) : plain,
+            Eye = placed.Position, Forward = Vector3.Transform(-Vector3.UnitZ, placed.Rotation),
+            Orthographic = lens.Projection == Projection3D.Orthographic, Jitter = jitter,
+        };
+    }
+
+    /// <summary>Clip space's x and y moved by <paramref name="shift"/> times w: the w column added into the x and y ones.</summary>
+    private static Matrix4x4 Jittered(in Matrix4x4 plain, Vector2 shift)
+    {
+        var result = plain;
+        result.M11 += plain.M14 * shift.X;
+        result.M21 += plain.M24 * shift.X;
+        result.M31 += plain.M34 * shift.X;
+        result.M41 += plain.M44 * shift.X;
+        result.M12 += plain.M14 * shift.Y;
+        result.M22 += plain.M24 * shift.Y;
+        result.M32 += plain.M34 * shift.Y;
+        result.M42 += plain.M44 * shift.Y;
+        return result;
+    }
+
+    /// <summary>The <paramref name="index"/>th number of the Halton sequence in <paramref name="radix"/>, in [0, 1).</summary>
+    public static float Halton(int index, int radix)
+    {
+        var result = 0f;
+        var fraction = 1f / radix;
+        while (index > 0)
+        {
+            result += index % radix * fraction;
+            index /= radix;
+            fraction /= radix;
+        }
+        return result;
+    }
+
+    /// <summary>The six planes of the frustum <paramref name="viewProjection"/> sees, in the world, each normalised: a
+    /// point is inside where dot(plane.xyz, point) + plane.w is not below nought.</summary>
+    public static void Planes(in Matrix4x4 viewProjection, Span<Vector4> planes)
+    {
+        var x = new Vector4(viewProjection.M11, viewProjection.M21, viewProjection.M31, viewProjection.M41);
+        var y = new Vector4(viewProjection.M12, viewProjection.M22, viewProjection.M32, viewProjection.M42);
+        var z = new Vector4(viewProjection.M13, viewProjection.M23, viewProjection.M33, viewProjection.M43);
+        var w = new Vector4(viewProjection.M14, viewProjection.M24, viewProjection.M34, viewProjection.M44);
+        planes[0] = w + x;
+        planes[1] = w - x;
+        planes[2] = w + y;
+        planes[3] = w - y;
+        // Depth is reversed: the near plane is where z reaches w, the far one where it reaches nought.
+        planes[4] = w - z;
+        planes[5] = z;
+        for (var at = 0; at < 6; at++)
+        {
+            var length = new Vector3(planes[at].X, planes[at].Y, planes[at].Z).Length();
+            if (length > 0) planes[at] /= length;
+        }
+    }
+}

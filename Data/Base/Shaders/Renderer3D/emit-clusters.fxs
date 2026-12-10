@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's emission: a group of 64 for each cluster this phase kept. Its vertices are placed in the world,
+// now and last frame, into the vertex buffer the draws read as attributes; the triangles that face the eye (all of a
+// two-sided material's) are written as indices into the region of its kind, so a draw of each kind draws them all.
+#include "types.fxs"
+#include "view.fxs"
+#include "pass.fxs"
+#include "placing.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+// A word for each meshlet vertex, then a word for each meshlet triangle.
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+readonly buffer Cluster clusters : 4;
+buffer uint counters : 5;
+buffer ClusterVertex cluster_vertices : 6;
+buffer uint cluster_indices : 7;
+
+const uint group_size = 64u;
+const uint last_bit = 2147483648u;
+
+shared uint vertex_base;
+shared uint index_count;
+shared uint index_base;
+// Where the cluster's vertices are on the screen, for the triangles to tell which way they face.
+shared vec4 screen_places[64];
+
+compute(64) {
+    uint first = phase == first_phase ? 0u : counters[count_clusters_first_phase];
+    uint cluster = first + group_id.y * dispatch_width + group_id.x;
+    uint lane = local_index;
+    // The grid of groups is whole rows: those past the phase's last cluster draw nothing.
+    uint kept = counters[count_clusters] < cluster_capacity ? counters[count_clusters] : cluster_capacity;
+    uint end = phase == first_phase ? counters[count_clusters_first_phase] : kept;
+    bool live = cluster < end;
+    uint instance = live ? clusters[cluster].instance : 0u;
+    uint meshlet = live ? clusters[cluster].meshlet : 0u;
+    uint counts = live ? meshlets[meshlet].counts : 0u;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint flags = instances[instance].flags;
+    uint cluster_kind = clusters[cluster].flags & 1u;
+    bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
+    if (lane == 0u) {
+        index_count = 0u;
+        vertex_base = atomic_add(counters[count_cluster_vertices], vertex_count);
+    }
+    group_barrier();
+    bool room = vertex_base + vertex_count <= vertex_capacity;
+    if (room && lane < vertex_count) {
+        uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + lane];
+        uint now = instances[instance].vertex_base + mesh_vertex;
+        uint before = instances[instance].previous_vertex_base + mesh_vertex;
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        vec3 previous = placed(instances[instance].previous_x, instances[instance].previous_y, instances[instance].previous_z,
+            vec3(pool[before].x, pool[before].y, pool[before].z));
+        vec3 normal = normalize(turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal)));
+        uint at = vertex_base + lane;
+        cluster_vertices[at].x = place.x;
+        cluster_vertices[at].y = place.y;
+        cluster_vertices[at].z = place.z;
+        cluster_vertices[at].previous_x = previous.x;
+        cluster_vertices[at].previous_y = previous.y;
+        cluster_vertices[at].previous_z = previous.z;
+        cluster_vertices[at].normal = packed_normal(normal);
+        cluster_vertices[at].u = pool[now].u;
+        cluster_vertices[at].v = pool[now].v;
+        cluster_vertices[at].material = clusters[cluster].material;
+        cluster_vertices[at].cluster = cluster | (phase == second_phase ? last_bit : 0u);
+        cluster_vertices[at].unused = 0u;
+        screen_places[lane] = view_projection * vec4(place, 1.0);
+    }
+    group_barrier();
+    // Each thread takes two triangles: whether each is drawn, then where its indices go.
+    bool drawn_first = false;
+    bool drawn_second = false;
+    uint corners_first = 0u;
+    uint corners_second = 0u;
+    for (uint half_index = 0u; half_index < 2u; half_index += 1u) {
+        uint corner_set = lane + half_index * group_size;
+        bool drawn = false;
+        uint corners = 0u;
+        if (room && corner_set < triangle_count) {
+            corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
+            vec4 a = screen_places[corners & 255u];
+            vec4 b = screen_places[(corners >> 8u) & 255u];
+            vec4 c = screen_places[(corners >> 16u) & 255u];
+            drawn = true;
+            if (!both_faces && a.w > 0.0 && b.w > 0.0 && c.w > 0.0) {
+                vec2 ab = b.xy / b.w - a.xy / a.w;
+                vec2 ac = c.xy / c.w - a.xy / a.w;
+                float area = ab.x * ac.y - ab.y * ac.x;
+                drawn = (flags & instance_mirrored) != 0u ? area < 0.0 : area > 0.0;
+            }
+        }
+        if (half_index == 0u) {
+            drawn_first = drawn;
+            corners_first = corners;
+        } else {
+            drawn_second = drawn;
+            corners_second = corners;
+        }
+    }
+    uint slot_first = 0u;
+    uint slot_second = 0u;
+    if (drawn_first) {
+        slot_first = atomic_add(index_count, 3u);
+    }
+    if (drawn_second) {
+        slot_second = atomic_add(index_count, 3u);
+    }
+    group_barrier();
+    if (lane == 0u) {
+        index_base = atomic_add(counters[count_indices + cluster_kind], index_count);
+        atomic_add(counters[count_triangles], index_count / 3u);
+        if (!room) {
+            atomic_add(counters[count_overflow], 1u);
+        }
+    }
+    group_barrier();
+    uint region = cluster_kind * index_capacity;
+    if (drawn_first && index_base + slot_first + 3u <= index_capacity) {
+        uint at = region + index_base + slot_first;
+        cluster_indices[at] = vertex_base + (corners_first & 255u);
+        cluster_indices[at + 1u] = vertex_base + ((corners_first >> 8u) & 255u);
+        cluster_indices[at + 2u] = vertex_base + ((corners_first >> 16u) & 255u);
+    }
+    if (drawn_second && index_base + slot_second + 3u <= index_capacity) {
+        uint at = region + index_base + slot_second;
+        cluster_indices[at] = vertex_base + (corners_second & 255u);
+        cluster_indices[at + 1u] = vertex_base + ((corners_second >> 8u) & 255u);
+        cluster_indices[at + 2u] = vertex_base + ((corners_second >> 16u) & 255u);
+    }
+}

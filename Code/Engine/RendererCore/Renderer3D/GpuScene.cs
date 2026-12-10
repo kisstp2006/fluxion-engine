@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>The world's mesh instances as the GPU keeps them, one after another: gathered from the entities with a
+/// <see cref="Transform3D"/> and a <see cref="MeshInstance3D"/>, and written again only where something changed.
+/// The entity store keeps no change ticks, so each chunk's transforms, instances and materials are compared, bytes at
+/// a time, with what they were last frame; a still chunk costs that one comparison. What hangs from a parent, or is
+/// drawn between fixed steps, is worked out every frame. Bent instances get two copies of their vertices in the pool,
+/// the frame's and the last, their bones, their morph weights and their meshlets' bounds.</summary>
+internal sealed class GpuScene : IDisposable
+{
+    private const int FirstInstances = 1024;
+    private const float EvenScaleTolerance = 1e-3f;
+    /// <summary>A work item's meshlets: a wave's lanes.</summary>
+    internal const uint RunLength = 32;
+    /// <summary>Rows compared at once against what they were; a block that differs is compared row by row.</summary>
+    private const int CompareBlock = 32;
+
+    private struct Slot
+    {
+        public EntityId Entity;
+        public Matrix4x4 World;
+        public int Mesh;
+        /// <summary>The runs of meshlets its mesh hands culling, counted in <see cref="MeshletRuns"/>.</summary>
+        public uint Runs;
+        public long MovedFrame;
+        public bool EveryFrame;
+        public bool Listed;
+        public bool Waiting;
+        /// <summary>A bent instance's sphere in its mesh's space, from its bones as they last were.</summary>
+        public Vector4 LocalSphere;
+        // Bent instances only.
+        public bool Bent;
+        public int Revision;
+        public int BoneBase, WeightBase, BoundsBase, RegionA, RegionB;
+        public bool UsingB;
+        public long BentFrame;
+    }
+
+    private readonly GeometryPool _pool;
+    private readonly MaterialTable _materials;
+    private readonly ResourceManager _resources;
+    private Slot[] _slots = new Slot[FirstInstances];
+    private int[] _slotOf = new int[FirstInstances];
+    private byte[] _mirror = [];
+    private readonly List<int> _chunkStarts = [];
+    private readonly List<int> _everyFrame = [];
+    private readonly List<int> _waiting = [];
+    private readonly List<int> _movedLast = [], _movedNow = [];
+    private readonly List<int> _bent = [];
+    private ulong _structure = ulong.MaxValue;
+    private GameWorld? _world;
+    private long _frame;
+    private int _maxSkinChunks, _maxBoundsChunks;
+
+    public GpuScene(Device device, GeometryPool pool, MaterialTable materials, ResourceManager resources)
+    {
+        (_pool, _materials, _resources) = (pool, materials, resources);
+        Instances = new(device, "3D instances", FirstInstances, scatters: true);
+        Bones = new(device, "3D bones", 1);
+        MorphWeights = new(device, "3D morph weights", 1);
+        SkinJobs = new(device, "3D skin jobs", 1);
+        BoundsJobs = new(device, "3D bounds jobs", 1);
+        Bounds = new(device, "3D bent bounds", 1);
+    }
+
+    public GpuList<GpuInstance> Instances { get; }
+    public GpuList<GpuBone> Bones { get; }
+    public GpuList<float> MorphWeights { get; }
+    public GpuList<GpuSkinJob> SkinJobs { get; }
+    public GpuList<GpuBoundsJob> BoundsJobs { get; }
+    public GpuList<Vector4> Bounds { get; }
+    public int Count => Instances.Count;
+    /// <summary>The groups across the skinning and bounding dispatches: the most any job has.</summary>
+    public int SkinChunks => _maxSkinChunks;
+    public int BoundsChunks => _maxBoundsChunks;
+    /// <summary>Instances written this frame, for the stats.</summary>
+    public int Written { get; private set; }
+    /// <summary>Runs of <see cref="RunLength"/> meshlets of one kind over every instance's mesh: the most work items
+    /// culling hands on.</summary>
+    public long MeshletRuns { get; private set; }
+
+    /// <summary>The frame's instances from <paramref name="world"/>, as they stand <paramref name="alpha"/> of the way
+    /// through the fixed step.</summary>
+    public void Gather(GameWorld world, float alpha)
+    {
+        _frame++;
+        Written = 0;
+        SkinJobs.Clear();
+        BoundsJobs.Clear();
+        (_maxSkinChunks, _maxBoundsChunks) = (0, 0);
+        var transforms = world.ModuleOrAdd<Transforms3D>();
+        world.TryGetModule<Deformations3D>(out var deformations);
+        var everything = !ReferenceEquals(world, _world) || world.Entities.Structure != _structure;
+        if (everything) Remap(world);
+        var mirrorAt = 0;
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var meshes = chunk.Column<MeshInstance3D>(1);
+            var looks = chunk.Optional<Material3D>();
+            var bytes = MemoryMarshal.AsBytes(places);
+            var meshBytes = MemoryMarshal.AsBytes(meshes);
+            var lookBytes = MemoryMarshal.AsBytes(looks);
+            var length = bytes.Length + meshBytes.Length + lookBytes.Length;
+            var kept = _mirror.AsSpan(mirrorAt, length);
+            var keptPlaces = MemoryMarshal.Cast<byte, Transform3D>(kept[..bytes.Length]);
+            var keptMeshes = MemoryMarshal.Cast<byte, MeshInstance3D>(kept.Slice(bytes.Length, meshBytes.Length));
+            var keptLooks = MemoryMarshal.Cast<byte, Material3D>(kept[(bytes.Length + meshBytes.Length)..]);
+            var entities = chunk.Entities;
+            // A block against what it was, and only the rows of one that differs, each against what it was.
+            for (var block = 0; block < entities.Length; block += CompareBlock)
+            {
+                var rows = Math.Min(CompareBlock, entities.Length - block);
+                if (!everything && Same<Transform3D>(places, keptPlaces, block, rows) && Same<MeshInstance3D>(meshes, keptMeshes, block, rows)
+                    && (looks.IsEmpty || Same<Material3D>(looks, keptLooks, block, rows)))
+                    continue;
+                for (var row = block; row < block + rows; row++)
+                {
+                    if (!everything && Same<Transform3D>(places, keptPlaces, row, 1) && Same<MeshInstance3D>(meshes, keptMeshes, row, 1)
+                        && (looks.IsEmpty || Same<Material3D>(looks, keptLooks, row, 1)))
+                        continue;
+                    Place(_slotOf[entities[row].Index], places[row], meshes[row], looks.IsEmpty ? default : looks[row].Material, transforms, alpha, deformations);
+                }
+                places.Slice(block, rows).CopyTo(keptPlaces.Slice(block, rows));
+                meshes.Slice(block, rows).CopyTo(keptMeshes.Slice(block, rows));
+                if (!looks.IsEmpty) looks.Slice(block, rows).CopyTo(keptLooks.Slice(block, rows));
+            }
+            mirrorAt += length;
+        }
+        foreach (var slot in _everyFrame)
+        {
+            if (!world.Entities.IsAlive(_slots[slot].Entity)) continue;
+            ref var local = ref world.Entities.Find<Transform3D>(_slots[slot].Entity);
+            ref var instance = ref world.Entities.Find<MeshInstance3D>(_slots[slot].Entity);
+            ref var look = ref world.Entities.Find<Material3D>(_slots[slot].Entity);
+            var material = System.Runtime.CompilerServices.Unsafe.IsNullRef(ref look) ? default : look.Material;
+            Place(slot, local, instance, material, transforms, alpha, deformations);
+        }
+        for (var at = _waiting.Count - 1; at >= 0; at--)
+        {
+            var slot = _waiting[at];
+            if (!world.Entities.IsAlive(_slots[slot].Entity)) continue;
+            ref var local = ref world.Entities.Find<Transform3D>(_slots[slot].Entity);
+            ref var instance = ref world.Entities.Find<MeshInstance3D>(_slots[slot].Entity);
+            ref var look = ref world.Entities.Find<Material3D>(_slots[slot].Entity);
+            Place(slot, local, instance, System.Runtime.CompilerServices.Unsafe.IsNullRef(ref look) ? default : look.Material, transforms, alpha, deformations);
+        }
+        for (var at = _waiting.Count - 1; at >= 0; at--)
+            if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
+        Bend(deformations);
+        Settle();
+    }
+
+    /// <summary>Whether rows' bytes are as they were kept.</summary>
+    private static bool Same<T>(ReadOnlySpan<T> now, ReadOnlySpan<T> kept, int from, int rows) where T : unmanaged =>
+        MemoryMarshal.AsBytes(now.Slice(from, rows)).SequenceEqual(MemoryMarshal.AsBytes(kept.Slice(from, rows)));
+
+    private void CountRuns(ref Slot kept, uint runs)
+    {
+        MeshletRuns += (long)runs - kept.Runs;
+        kept.Runs = runs;
+    }
+
+    /// <summary>Gives every entity drawn a slot, the slots kept one after another, and the comparison's room.</summary>
+    private void Remap(GameWorld world)
+    {
+        _world = world;
+        _structure = world.Entities.Structure;
+        var mirrorBytes = 0;
+        var count = 0;
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
+        {
+            mirrorBytes += chunk.Length * (Marshal.SizeOf<Transform3D>() + Marshal.SizeOf<MeshInstance3D>()) + chunk.Optional<Material3D>().Length * Marshal.SizeOf<Material3D>();
+            count += chunk.Length;
+        }
+        if (_mirror.Length < mirrorBytes) _mirror = new byte[mirrorBytes * 2];
+        var previous = _slots;
+        var previousCount = Instances.Count;
+        var previousInstances = Instances.Items.ToArray();
+        var lookup = new Dictionary<EntityId, int>(previousCount);
+        for (var slot = 0; slot < previousCount; slot++) lookup[previous[slot].Entity] = slot;
+        var slots = new Slot[Math.Max(count, FirstInstances)];
+        Instances.Clear();
+        Instances.Reserve(count);
+        var next = 0;
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
+        {
+            foreach (var entity in chunk.Entities)
+            {
+                if (entity.Index >= _slotOf.Length) Array.Resize(ref _slotOf, (int)Math.Max(entity.Index + 1, _slotOf.Length * 2));
+                if (lookup.TryGetValue(entity, out var was))
+                {
+                    slots[next] = previous[was];
+                    Instances[next] = previousInstances[was];
+                }
+                else slots[next] = new Slot { Entity = entity, Mesh = -1 };
+                _slotOf[entity.Index] = next++;
+            }
+        }
+        _slots = slots;
+        _everyFrame.Clear();
+        _waiting.Clear();
+        _movedLast.Clear();
+        _movedNow.Clear();
+        _bent.Clear();
+        MeshletRuns = 0;
+        for (var slot = 0; slot < count; slot++)
+        {
+            _slots[slot].Listed = _slots[slot].Waiting = false;
+            if (_slots[slot].Bent) _bent.Add(slot);
+            MeshletRuns += _slots[slot].Runs;
+        }
+        Instances.Changed(0, count);
+    }
+
+    /// <summary>Writes a slot's instance where it is, or leaves it unseen while its mesh is not ready.</summary>
+    private void Place(int slot, in Transform3D local, in MeshInstance3D instance, Handle<Material> look, Transforms3D transforms, float alpha,
+                       Deformations3D? deformations)
+    {
+        ref var kept = ref _slots[slot];
+        var entity = kept.Entity;
+        kept.EveryFrame = local.Interpolate || !_world!.Tree.ParentOf(entity).IsNone;
+        if (kept.EveryFrame && !kept.Listed)
+        {
+            kept.Listed = true;
+            _everyFrame.Add(slot);
+        }
+        ref var gpu = ref Instances[slot];
+        var mesh = instance.Mesh.IsNone ? null : _resources.Get(instance.Mesh);
+        if (mesh is null || !transforms.TryResolve(entity, local, alpha, out var placed))
+        {
+            if (!kept.Waiting && mesh is null && !instance.Mesh.IsNone) _waiting.Add(slot);
+            kept.Waiting = mesh is null && !instance.Mesh.IsNone;
+            gpu.Layers = 0;
+            gpu.Mesh = 0;
+            CountRuns(ref kept, 0);
+            Instances.Changed(slot, 1);
+            return;
+        }
+        kept.Waiting = false;
+        var entry = _pool.Add(mesh, _materials);
+        var matrix = placed.Matrix;
+        var moved = kept.Mesh != entry.Index || matrix != kept.World;
+        var previous = kept.Mesh < 0 ? matrix : kept.World;
+        if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)) return;
+        if (moved)
+        {
+            kept.MovedFrame = _frame;
+            _movedNow.Add(slot);
+        }
+        kept.World = matrix;
+        kept.Mesh = entry.Index;
+        Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
+        if (moved) Rows(previous, out gpu.PreviousX, out gpu.PreviousY, out gpu.PreviousZ);
+        var (scale, flags) = Shape(matrix);
+        gpu.Mesh = (uint)entry.Index;
+        ref readonly var meshEntry = ref _pool.Meshes[entry.Index];
+        CountRuns(ref kept, (meshEntry.SolidMeshlets + RunLength - 1) / RunLength + (meshEntry.MaskedMeshlets + RunLength - 1) / RunLength);
+        gpu.Material = MaterialOf(look);
+        if (gpu.Material != GpuConstants.NoMaterial)
+        {
+            var material = _materials.At((int)gpu.Material);
+            if (material.AlphaMode == AlphaMode3D.Mask) flags |= InstanceFlags.Masked;
+            if (material.DoubleSided) flags |= InstanceFlags.DoubleSided;
+        }
+        gpu.Scale = scale;
+        gpu.Layers = instance.Visible ? instance.Layers : 0;
+        var bent = entry.Bendable && deformations?.Find(entity) is not null;
+        if (bent)
+        {
+            if (!kept.Bent) StartBending(slot, entry);
+            flags |= InstanceFlags.Bent;
+            gpu.Sphere = WorldSphere(kept.LocalSphere, matrix, scale);
+        }
+        else
+        {
+            gpu.VertexBase = gpu.PreviousVertexBase = (uint)entry.VertexBase;
+            gpu.Sphere = WorldSphere(mesh.Bounds, matrix, scale);
+        }
+        gpu.Flags = (uint)flags;
+        Instances.Changed(slot, 1);
+        Written++;
+    }
+
+    private uint MaterialOf(Handle<Material> look) => look.IsNone ? GpuConstants.NoMaterial : (uint)_materials.Resolve(look).Index;
+
+    /// <summary>A bent instance's own room: two copies of its vertices, its bones, its weights and its meshlets' bounds.</summary>
+    private void StartBending(int slot, GeometryPool.Entry entry)
+    {
+        ref var kept = ref _slots[slot];
+        kept.Bent = true;
+        kept.Revision = int.MinValue;
+        kept.RegionA = _pool.Vertices.Reserve(entry.Mesh.VertexCount);
+        kept.RegionB = _pool.Vertices.Reserve(entry.Mesh.VertexCount);
+        kept.BoneBase = Bones.Reserve(Math.Max(entry.JointCount, 1));
+        kept.WeightBase = MorphWeights.Reserve(Math.Max(entry.Mesh.MorphCount, 1));
+        kept.BoundsBase = Bounds.Reserve(entry.MeshletCount);
+        kept.LocalSphere = entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach };
+        _bent.Add(slot);
+    }
+
+    /// <summary>The bent instances whose bones or weights were written since: their vertices bent into the other copy,
+    /// their bounds worked out again; those that stopped, their last copy made their previous too.</summary>
+    private void Bend(Deformations3D? deformations)
+    {
+        foreach (var slot in _bent)
+        {
+            ref var kept = ref _slots[slot];
+            if (kept.Mesh < 0) continue;
+            var entry = _pool.Entries[kept.Mesh];
+            var deformation = deformations?.Find(kept.Entity);
+            ref var gpu = ref Instances[slot];
+            if (deformation is null || deformation.Revision == kept.Revision)
+            {
+                if (kept.BentFrame == _frame - 1)
+                {
+                    gpu.PreviousVertexBase = gpu.VertexBase;
+                    Instances.Changed(slot, 1);
+                }
+                continue;
+            }
+            var first = kept.Revision == int.MinValue;
+            kept.Revision = deformation.Revision;
+            kept.BentFrame = _frame;
+            kept.UsingB = !kept.UsingB;
+            var target = kept.UsingB ? kept.RegionB : kept.RegionA;
+            var other = kept.UsingB ? kept.RegionA : kept.RegionB;
+            var mesh = entry.Mesh;
+            var boneCount = Math.Min(deformation.BoneCount, entry.JointCount);
+            for (var bone = 0; bone < boneCount; bone++) Bones[kept.BoneBase + bone] = GpuBone.From(deformation.Bones[bone]);
+            for (var bone = boneCount; bone < entry.JointCount; bone++) Bones[kept.BoneBase + bone] = GpuBone.From(Matrix4x4.Identity);
+            Bones.Changed(kept.BoneBase, entry.JointCount);
+            var weightCount = Math.Min(deformation.WeightCount, mesh.MorphCount);
+            var heaviest = 0f;
+            for (var morph = 0; morph < mesh.MorphCount; morph++)
+            {
+                var weight = morph < weightCount ? deformation.Weights[morph] : 0;
+                MorphWeights[kept.WeightBase + morph] = weight;
+                heaviest = MathF.Max(heaviest, MathF.Abs(weight));
+            }
+            MorphWeights.Changed(kept.WeightBase, mesh.MorphCount);
+            SkinJobs.Add(new GpuSkinJob
+            {
+                SourceBase = (uint)entry.VertexBase, TargetBase = (uint)target, VertexCount = (uint)mesh.VertexCount,
+                SkinBase = mesh.Skinned ? _pool.Meshes[entry.Index].SkinBase : GpuConstants.NoSkin,
+                BoneBase = (uint)kept.BoneBase,
+                MorphBase = mesh.MorphCount > 0 ? _pool.Meshes[entry.Index].MorphBase : GpuConstants.NoMorphs,
+                WeightBase = (uint)kept.WeightBase,
+            });
+            BoundsJobs.Add(new GpuBoundsJob
+            {
+                BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,
+                MeshletCount = (uint)entry.MeshletCount, BoneBase = (uint)kept.BoneBase, MorphWeight = heaviest,
+            });
+            _maxSkinChunks = Math.Max(_maxSkinChunks, (mesh.VertexCount + 63) / 64);
+            _maxBoundsChunks = Math.Max(_maxBoundsChunks, (entry.MeshletCount + 63) / 64);
+            gpu.VertexBase = (uint)target;
+            gpu.PreviousVertexBase = first ? (uint)target : (uint)other;
+            gpu.BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet));
+            var (scale, _) = Shape(kept.World);
+            kept.LocalSphere = BentSphere(entry, deformation, boneCount, heaviest);
+            gpu.Sphere = WorldSphere(kept.LocalSphere, kept.World, scale);
+            Instances.Changed(slot, 1);
+        }
+    }
+
+    /// <summary>A bent mesh's sphere in its own space: around each joint's vertices where the joint carries them, or the
+    /// mesh's own grown by its morphs.</summary>
+    private static Vector4 BentSphere(GeometryPool.Entry entry, Deformations3D.Entry deformation, int boneCount, float heaviest)
+    {
+        if (!entry.Mesh.Skinned) return entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach * heaviest };
+        var low = new Vector3(float.MaxValue);
+        var high = new Vector3(float.MinValue);
+        Span<Vector4> carried = entry.JointSpheres.Length <= 256 ? stackalloc Vector4[entry.JointSpheres.Length] : new Vector4[entry.JointSpheres.Length];
+        for (var joint = 0; joint < entry.JointSpheres.Length; joint++)
+        {
+            var sphere = entry.JointSpheres[joint];
+            if (sphere.W < 0) continue;
+            var bone = joint < boneCount ? deformation.Bones[joint] : Matrix4x4.Identity;
+            var center = Vector3.Transform(new Vector3(sphere.X, sphere.Y, sphere.Z), bone);
+            var radius = sphere.W * MathF.Sqrt(MathF.Max(MathF.Max(RowLength(bone, 0), RowLength(bone, 1)), RowLength(bone, 2)));
+            carried[joint] = new Vector4(center, radius);
+            (low, high) = (Vector3.Min(low, center - new Vector3(radius)), Vector3.Max(high, center + new Vector3(radius)));
+        }
+        if (low.X > high.X) return entry.Mesh.Bounds;
+        var middle = (low + high) / 2;
+        var reach = 0f;
+        for (var joint = 0; joint < entry.JointSpheres.Length; joint++)
+            if (entry.JointSpheres[joint].W >= 0)
+                reach = MathF.Max(reach, Vector3.Distance(middle, new Vector3(carried[joint].X, carried[joint].Y, carried[joint].Z)) + carried[joint].W);
+        return new Vector4(middle, reach);
+    }
+
+    private static float RowLength(in Matrix4x4 matrix, int row) => row switch
+    {
+        0 => matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12 + matrix.M13 * matrix.M13,
+        1 => matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22 + matrix.M23 * matrix.M23,
+        _ => matrix.M31 * matrix.M31 + matrix.M32 * matrix.M32 + matrix.M33 * matrix.M33,
+    };
+
+    /// <summary>The instances that moved last frame and not this one: their previous place is where they are now.</summary>
+    private void Settle()
+    {
+        foreach (var slot in _movedLast)
+        {
+            if (slot >= Instances.Count || _slots[slot].MovedFrame == _frame) continue;
+            ref var gpu = ref Instances[slot];
+            (gpu.PreviousX, gpu.PreviousY, gpu.PreviousZ) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+            Instances.Changed(slot, 1);
+        }
+        _movedLast.Clear();
+        _movedLast.AddRange(_movedNow);
+        _movedNow.Clear();
+    }
+
+    /// <summary>A row-vector matrix's three rows as the shaders read them: a point's x is dot(x, (point, 1)).</summary>
+    internal static void Rows(in Matrix4x4 matrix, out Vector4 x, out Vector4 y, out Vector4 z)
+    {
+        x = new Vector4(matrix.M11, matrix.M21, matrix.M31, matrix.M41);
+        y = new Vector4(matrix.M12, matrix.M22, matrix.M32, matrix.M42);
+        z = new Vector4(matrix.M13, matrix.M23, matrix.M33, matrix.M43);
+    }
+
+    /// <summary>A matrix's largest scale, whether it scales evenly, and whether it mirrors.</summary>
+    private static (float Scale, InstanceFlags Flags) Shape(in Matrix4x4 matrix)
+    {
+        var (x, y, z) = (MathF.Sqrt(RowLength(matrix, 0)), MathF.Sqrt(RowLength(matrix, 1)), MathF.Sqrt(RowLength(matrix, 2)));
+        var largest = MathF.Max(x, MathF.Max(y, z));
+        var smallest = MathF.Min(x, MathF.Min(y, z));
+        var flags = InstanceFlags.None;
+        var mirrored = matrix.GetDeterminant() < 0;
+        if (mirrored) flags |= InstanceFlags.Mirrored;
+        if (!mirrored && largest - smallest <= largest * EvenScaleTolerance) flags |= InstanceFlags.EvenScale;
+        return (largest, flags);
+    }
+
+    private static Vector4 WorldSphere(Vector4 sphere, in Matrix4x4 matrix, float scale) =>
+        new(Vector3.Transform(new Vector3(sphere.X, sphere.Y, sphere.Z), matrix), sphere.W * scale);
+
+    /// <summary>Writes what changed; true when a buffer was made again.</summary>
+    public bool Upload()
+    {
+        var remade = Instances.Upload();
+        remade |= Bones.Upload();
+        remade |= MorphWeights.Upload();
+        remade |= SkinJobs.Upload();
+        remade |= BoundsJobs.Upload();
+        remade |= Bounds.Upload();
+        return remade;
+    }
+
+    public void Dispose()
+    {
+        Instances.Dispose();
+        Bones.Dispose();
+        MorphWeights.Dispose();
+        SkinJobs.Dispose();
+        BoundsJobs.Dispose();
+        Bounds.Dispose();
+    }
+}

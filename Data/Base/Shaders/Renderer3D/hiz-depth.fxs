@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The depth pyramid's first level: each texel the farthest of the four depths under it. Depth is reversed, so the
+// farthest is the smallest; a picture of odd size has its last row and column folded into the texels beside them.
+#include "view.fxs"
+
+texture2d depth : 0;
+image2d r32f first_level : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = texture_size(depth, 0);
+    ivec2 level_size = ivec2(int(pyramid.x), int(pyramid.y));
+    if (at.x < level_size.x && at.y < level_size.y) {
+        int left = at.x * 2;
+        int top = at.y * 2;
+        int right = left + 1 < size.x ? left + 1 : size.x - 1;
+        int bottom = top + 1 < size.y ? top + 1 : size.y - 1;
+        float farthest = min(min(texel_fetch(depth, ivec2(left, top), 0).x, texel_fetch(depth, ivec2(right, top), 0).x),
+                             min(texel_fetch(depth, ivec2(left, bottom), 0).x, texel_fetch(depth, ivec2(right, bottom), 0).x));
+        first_level[at] = farthest;
+    }
+}

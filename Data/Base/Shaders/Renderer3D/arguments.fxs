@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Turns the counters into the indirect arguments the next passes run with. Each stage writes its own: after a phase's
+// instance culling, its meshlet work (and, in the first, the second phase's instance work); after its meshlet culling,
+// its emission (and, in the second, the shading pass's mesh draw over every kept meshlet); after its emission, its
+// indexed draws and the shading pass's.
+#include "types.fxs"
+#include "view.fxs"
+#include "pass.fxs"
+
+buffer uint counters : 0;
+buffer uint arguments : 1;
+
+const uint after_instances = 0u;
+const uint after_meshlets = 1u;
+const uint after_emission = 2u;
+const uint group_size = 64u;
+
+uint at_most(uint value, uint limit) {
+    return value < limit ? value : limit;
+}
+
+// A dispatch's groups across: as wide as dispatch_width at most.
+uint across(uint groups) {
+    return at_most(groups, dispatch_width);
+}
+
+// A dispatch's rows of groups.
+uint down(uint groups) {
+    return (groups + dispatch_width - 1u) / dispatch_width;
+}
+
+compute(1) {
+    if (stage == after_instances) {
+        for (uint kind = 0u; kind < 2u; kind += 1u) {
+            uint region = phase * 2u + kind;
+            uint items = at_most(counters[region], item_capacity);
+            uint place = (arguments_items + region) * arguments_stride;
+            arguments[place] = across(items);
+            arguments[place + 1u] = down(items);
+            arguments[place + 2u] = 1u;
+        }
+        if (phase == first_phase) {
+            uint groups = (at_most(counters[count_retest], instance_count) + group_size - 1u) / group_size;
+            uint place = arguments_retest * arguments_stride;
+            arguments[place] = across(groups);
+            arguments[place + 1u] = down(groups);
+            arguments[place + 2u] = 1u;
+        }
+    } else if (stage == after_meshlets) {
+        uint clusters = at_most(counters[count_clusters], cluster_capacity);
+        uint before = phase == first_phase ? 0u : counters[count_clusters_first_phase];
+        if (phase == first_phase) {
+            counters[count_clusters_first_phase] = clusters;
+        }
+        uint place = (arguments_emit + phase) * arguments_stride;
+        arguments[place] = across(clusters - before);
+        arguments[place + 1u] = down(clusters - before);
+        arguments[place + 2u] = 1u;
+        if (phase == second_phase) {
+            uint drawn = arguments_drawn * arguments_stride;
+            arguments[drawn] = across(clusters);
+            arguments[drawn + 1u] = down(clusters);
+            arguments[drawn + 2u] = 1u;
+        }
+    } else {
+        for (uint kind = 0u; kind < 2u; kind += 1u) {
+            uint index_total = at_most(counters[count_indices + kind], index_capacity);
+            uint before = phase == first_phase ? 0u : counters[count_indices_first_phase + kind];
+            if (phase == first_phase) {
+                counters[count_indices_first_phase + kind] = index_total;
+            }
+            uint place = (arguments_draw + phase * 2u + kind) * arguments_stride;
+            arguments[place] = index_total - before;
+            arguments[place + 1u] = 1u;
+            arguments[place + 2u] = kind * index_capacity + before;
+            arguments[place + 3u] = 0u;
+            arguments[place + 4u] = 0u;
+            uint everything = (arguments_draw_all + kind) * arguments_stride;
+            arguments[everything] = index_total;
+            arguments[everything + 1u] = 1u;
+            arguments[everything + 2u] = kind * index_capacity;
+            arguments[everything + 3u] = 0u;
+            arguments[everything + 4u] = 0u;
+        }
+    }
+}
