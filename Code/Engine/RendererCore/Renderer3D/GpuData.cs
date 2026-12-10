@@ -23,6 +23,8 @@ internal struct GpuMesh
 {
     public Vector4 Sphere;
     public uint FirstMeshlet, SolidMeshlets, MaskedMeshlets, VertexBase, VertexCount, MorphBase, SkinBase, Flags;
+    public uint FirstLevel, LevelCount;
+    private readonly uint _unusedX, _unusedY;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -32,6 +34,21 @@ internal struct GpuMeshlet
     public Vector4 Cone;
     public Vector3 Apex;
     public uint VertexOffset, TriangleOffset, Counts, Material, Skin;
+    public Vector4 LodSphere, ParentSphere;
+    public float LodError, ParentError;
+    public uint Level;
+    private readonly uint _unused;
+}
+
+/// <summary>A level of a mesh's meshlets: where its solid and its alpha-tested ones are, a sphere round every group
+/// they were made from or are in, the least error of the first and the most of the second.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuLevel
+{
+    public Vector4 Sphere;
+    public uint FirstSolid, SolidCount, FirstMasked, MaskedCount;
+    public float LeastError, MostParentError;
+    private readonly uint _unusedX, _unusedY;
 }
 
 [StructLayout(LayoutKind.Sequential)]

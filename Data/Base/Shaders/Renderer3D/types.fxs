@@ -42,9 +42,30 @@ struct Mesh {
     // Its joints and weights, from here in the skin vertices; no_skin without.
     uint skin_base;
     uint flags;
+    // Its levels of detail, from here in the levels: the finest first.
+    uint first_level;
+    uint level_count;
+    uint unused_x;
+    uint unused_y;
 }
 
-// At most 64 vertices and 124 triangles of one material: its bounds and the cone its triangles face within.
+// A level of a mesh's meshlets: its solid ones, then its alpha-tested ones, a sphere in the mesh's space round every
+// group they were made from or are in, the least error of the first and the most of the second.
+struct Level {
+    vec4 sphere;
+    uint first_solid;
+    uint solid_count;
+    uint first_masked;
+    uint masked_count;
+    float least_error;
+    float most_parent_error;
+    uint unused_x;
+    uint unused_y;
+}
+
+// At most 64 vertices and 124 triangles of one material: its bounds, the cone its triangles face within, and the
+// groups it stands between among the levels of detail. It is drawn where the group it was simplified from looks fine
+// enough and the group it is in, simplified further, would not: of the meshlets over any part of a mesh, exactly one.
 struct Meshlet {
     vec4 sphere;
     // The cone's axis, and the cosine past which no triangle of it faces the eye.
@@ -61,6 +82,14 @@ struct Meshlet {
     uint material;
     // Its bones and how far its morphs reach, for a bent mesh's bounds: into the meshlet skins.
     uint skin;
+    // The sphere of the group it was simplified from, and of the group it is in, in the mesh's space.
+    vec4 lod_sphere;
+    vec4 parent_sphere;
+    // Their errors, in the mesh's space: nought at level nought, and no_coarser where nothing was made of its group.
+    float lod_error;
+    float parent_error;
+    uint level;
+    uint unused;
 }
 
 // A vertex of the pool: where it is, which way it faces (octahedral, 16 bits a half), and where on its pictures.
@@ -186,6 +215,8 @@ const uint material_masked = 1u;
 const uint material_double_sided = 2u;
 const uint material_unlit = 4u;
 const uint meshlet_no_cone = 65536u;
+// A group's error where nothing coarser was made of it: too large to be drawn instead of, however far.
+const float no_coarser = 3.0e38;
 const uint meshlet_double_sided = 131072u;
 // What a test leaves a meshlet or an instance as: seen, or why not.
 const uint seen = 0u;

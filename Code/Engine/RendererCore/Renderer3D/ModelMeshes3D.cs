@@ -6,14 +6,12 @@ using Fluxion.Rhi;
 namespace Fluxion.Renderer3D;
 
 /// <summary>An imported model's meshes, materials and pictures as the 3D renderer draws them, kept in a resource
-/// manager under the model's name: each mesh with the meshlets the importer cut (its finest level), its skin and its
+/// manager under the model's name: each mesh with every level of the meshlets the importer cut, its skin and its
 /// morphs; each material's colour, picture, alpha mode and sides; each picture as the importer compressed it, with the
 /// file it came from for a device that cannot read that.</summary>
 public static class ModelMeshes3D
 {
     private const int JointsPerVertex = 4;
-    private const int FinestLevel = 0;
-    private const int TriangleCorners = 3;
 
     /// <summary>The meshes of <paramref name="model"/>, in its order, kept in <paramref name="resources"/> as
     /// <c>name/mesh/i</c>, with their materials and pictures beside them.</summary>
@@ -30,7 +28,7 @@ public static class ModelMeshes3D
         return new ModelDrawing3D(pictures, meshes);
     }
 
-    /// <summary>A mesh of the importer's, its finest meshlets kept with their triangles packed a word each.</summary>
+    /// <summary>A mesh of the importer's, its meshlets of every level kept with their triangles packed a word each.</summary>
     public static Mesh3D MeshOf(ModelMesh mesh, ReadOnlySpan<Handle<Material>> materials)
     {
         var surfaces = new MeshSurface3D[mesh.Surfaces.Length];
@@ -62,41 +60,8 @@ public static class ModelMeshes3D
             Weights = skinned ? mesh.Weights.ToArray() : null,
             Morphs = morphs,
         };
-        if (!mesh.Meshlets.IsEmpty) GiveMeshlets(made, mesh);
+        if (!mesh.Meshlets.IsEmpty) made.SetMeshlets(mesh);
         return made;
-    }
-
-    /// <summary>The importer's finest meshlets, their vertex lists as they are and their triangles a word each.</summary>
-    private static void GiveMeshlets(Mesh3D made, ModelMesh mesh)
-    {
-        var finest = 0;
-        var triangleCount = 0;
-        foreach (ref readonly var meshlet in mesh.Meshlets)
-        {
-            if (meshlet.Level != FinestLevel) continue;
-            finest++;
-            triangleCount += (int)meshlet.TriangleCount;
-        }
-        var meshlets = new Meshlet3D[finest];
-        var triangles = new uint[triangleCount];
-        var bytes = mesh.MeshletTriangles;
-        var (at, wordAt) = (0, 0);
-        foreach (ref readonly var meshlet in mesh.Meshlets)
-        {
-            if (meshlet.Level != FinestLevel) continue;
-            meshlets[at++] = new Meshlet3D
-            {
-                VertexOffset = (int)meshlet.VertexOffset, VertexCount = (int)meshlet.VertexCount,
-                TriangleOffset = wordAt, TriangleCount = (int)meshlet.TriangleCount, Surface = (int)meshlet.Surface,
-                Center = meshlet.Center, Radius = meshlet.Radius, ConeAxis = meshlet.ConeAxis, ConeCutoff = meshlet.ConeCutoff, ConeApex = meshlet.ConeApex,
-            };
-            for (var triangle = 0; triangle < meshlet.TriangleCount; triangle++)
-            {
-                var corner = (int)meshlet.TriangleOffset + triangle * TriangleCorners;
-                triangles[wordAt++] = bytes[corner] | (uint)bytes[corner + 1] << 8 | (uint)bytes[corner + 2] << 16;
-            }
-        }
-        made.SetMeshlets(meshlets, mesh.MeshletVertices.ToArray(), triangles);
     }
 
     /// <summary>A material of the importer's as the renderer's: unlit for now, whatever it asks.</summary>

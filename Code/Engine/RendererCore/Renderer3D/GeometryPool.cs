@@ -3,9 +3,10 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>Every mesh drawn, kept on the GPU in buffers shared by all: their vertices in one pool, their meshlets and
-/// the meshlets' vertex and triangle words, the meshes themselves, and for bent meshes their joints and weights, their
-/// morphs by vertex and the bones each meshlet hangs from. A mesh is added the first frame it is drawn in.</summary>
+/// <summary>Every mesh drawn, kept on the GPU in buffers shared by all: their vertices in one pool, their meshlets of
+/// every level of detail and the meshlets' vertex and triangle words, the meshes themselves and their levels, and for
+/// bent meshes their joints and weights, their morphs by vertex and the bones each meshlet hangs from. A mesh is added
+/// the first frame it is drawn in.</summary>
 internal sealed class GeometryPool : IDisposable
 {
     private const int FirstVertices = 1 << 16, FirstMeshlets = 1 << 12, FirstMeshes = 64;
@@ -17,6 +18,8 @@ internal sealed class GeometryPool : IDisposable
     {
         public required Mesh3D Mesh;
         public int Index, FirstMeshlet, MeshletCount, VertexBase;
+        /// <summary>The most work items of 32 meshlets an instance of it hands on: those of every level.</summary>
+        public uint Runs;
         /// <summary>Each joint's vertices' sphere, in the mesh's space, grown by the morphs; a radius below nought is a
         /// joint no vertex hangs from.</summary>
         public Vector4[] JointSpheres = [];
@@ -33,6 +36,7 @@ internal sealed class GeometryPool : IDisposable
         Meshlets = new(device, "3D meshlets", FirstMeshlets);
         MeshletData = new(device, "3D meshlet words", FirstMeshlets * 64);
         Meshes = new(device, "3D meshes", FirstMeshes);
+        Levels = new(device, "3D mesh levels", FirstMeshes);
         SkinVertices = new(device, "3D joints and weights", 1);
         MorphRanges = new(device, "3D morph ranges", 1);
         MorphDeltas = new(device, "3D morph deltas", 1);
@@ -44,6 +48,7 @@ internal sealed class GeometryPool : IDisposable
     public GpuList<GpuMeshlet> Meshlets { get; }
     public GpuList<uint> MeshletData { get; }
     public GpuList<GpuMesh> Meshes { get; }
+    public GpuList<GpuLevel> Levels { get; }
     public GpuList<GpuSkinVertex> SkinVertices { get; }
     public GpuList<GpuMorphRange> MorphRanges { get; }
     public GpuList<GpuMorphDelta> MorphDeltas { get; }
@@ -52,7 +57,7 @@ internal sealed class GeometryPool : IDisposable
     public List<Entry> Entries { get; } = [];
 
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
-    /// each with its material's place.</summary>
+    /// each kind finest level first, each with its material's place.</summary>
     public Entry Add(Mesh3D mesh, MaterialTable materials)
     {
         if (mesh.GpuIndex >= 0) return Entries[mesh.GpuIndex];
@@ -86,42 +91,90 @@ internal sealed class GeometryPool : IDisposable
         entry.MorphReach = vertexReach is null ? 0 : vertexReach.Max();
 
         entry.FirstMeshlet = Meshlets.Count;
+        var levelCount = 1;
+        foreach (ref readonly var meshlet in meshlets) levelCount = Math.Max(levelCount, meshlet.Level + 1);
+        var levels = new GpuLevel[levelCount];
+        var levelLow = new Vector3[levelCount];
+        var levelHigh = new Vector3[levelCount];
+        for (var level = 0; level < levelCount; level++)
+            (levels[level].LeastError, levelLow[level], levelHigh[level]) = (float.MaxValue, new Vector3(float.MaxValue), new Vector3(float.MinValue));
         var solid = 0;
         Span<bool> jointUsed = mesh.Skinned ? new bool[JointCount(mesh)] : default;
-        for (var pass = 0; pass < 2; pass++)
-            for (var at = 0; at < meshlets.Length; at++)
+        foreach (var at in KindAndLevelOrder(meshlets, surfaceMasked, levelCount))
+        {
+            ref readonly var meshlet = ref meshlets[at];
+            ref var level = ref levels[meshlet.Level];
+            if (surfaceMasked[meshlet.Surface])
             {
-                ref readonly var meshlet = ref meshlets[at];
-                if (surfaceMasked[meshlet.Surface] != (pass == 1)) continue;
-                if (pass == 0) solid++;
-                var vertexOffset = MeshletData.Add(meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount));
-                var triangleOffset = MeshletData.Add(meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
-                var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
-                if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
-                if (surfaceTwoSided[meshlet.Surface]) counts |= GpuConstants.MeshletDoubleSided;
-                var skin = 0u;
-                if (mesh.Skinned || mesh.MorphCount > 0)
-                    skin = (uint)AddMeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed);
-                Meshlets.Add(new GpuMeshlet
-                {
-                    Sphere = new Vector4(meshlet.Center, meshlet.Radius),
-                    Cone = new Vector4(meshlet.ConeAxis, meshlet.ConeCutoff),
-                    Apex = meshlet.ConeApex,
-                    VertexOffset = (uint)vertexOffset, TriangleOffset = (uint)triangleOffset, Counts = counts,
-                    Material = (uint)surfaceMaterials[meshlet.Surface], Skin = skin,
-                });
+                if (level.MaskedCount++ == 0) level.FirstMasked = (uint)Meshlets.Count;
             }
+            else
+            {
+                solid++;
+                if (level.SolidCount++ == 0) level.FirstSolid = (uint)Meshlets.Count;
+            }
+            level.LeastError = MathF.Min(level.LeastError, meshlet.LodError);
+            level.MostParentError = MathF.Max(level.MostParentError, meshlet.ParentError);
+            foreach (var sphere in (ReadOnlySpan<Vector4>)[meshlet.LodSphere, meshlet.ParentSphere])
+            {
+                var (center, radius) = (new Vector3(sphere.X, sphere.Y, sphere.Z), new Vector3(sphere.W));
+                (levelLow[meshlet.Level], levelHigh[meshlet.Level]) = (Vector3.Min(levelLow[meshlet.Level], center - radius), Vector3.Max(levelHigh[meshlet.Level], center + radius));
+            }
+            var vertexOffset = MeshletData.Add(meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount));
+            var triangleOffset = MeshletData.Add(meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
+            var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
+            if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
+            if (surfaceTwoSided[meshlet.Surface]) counts |= GpuConstants.MeshletDoubleSided;
+            var skin = 0u;
+            if (mesh.Skinned || mesh.MorphCount > 0)
+                skin = (uint)AddMeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed);
+            Meshlets.Add(new GpuMeshlet
+            {
+                Sphere = new Vector4(meshlet.Center, meshlet.Radius),
+                Cone = new Vector4(meshlet.ConeAxis, meshlet.ConeCutoff),
+                Apex = meshlet.ConeApex,
+                VertexOffset = (uint)vertexOffset, TriangleOffset = (uint)triangleOffset, Counts = counts,
+                Material = (uint)surfaceMaterials[meshlet.Surface], Skin = skin,
+                LodSphere = meshlet.LodSphere, ParentSphere = meshlet.ParentSphere,
+                LodError = meshlet.LodError, ParentError = meshlet.ParentError, Level = (uint)meshlet.Level,
+            });
+        }
         entry.MeshletCount = Meshlets.Count - entry.FirstMeshlet;
+        var firstLevel = Levels.Reserve(levelCount);
+        for (var level = 0; level < levelCount; level++)
+        {
+            // The box round the level's groups, and the sphere round the box.
+            var (low, high) = (levelLow[level], levelHigh[level]);
+            levels[level].Sphere = low.X > high.X ? Vector4.Zero : new Vector4((low + high) / 2, Vector3.Distance(low, high) / 2);
+            Levels[firstLevel + level] = levels[level];
+            entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
+        }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
         Meshes.Add(new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
             FirstMeshlet = (uint)entry.FirstMeshlet, SolidMeshlets = (uint)solid, MaskedMeshlets = (uint)(entry.MeshletCount - solid),
             VertexBase = (uint)entry.VertexBase, VertexCount = (uint)vertexCount, MorphBase = morphBase, SkinBase = skinBase,
+            FirstLevel = (uint)firstLevel, LevelCount = (uint)levelCount,
         });
         mesh.GpuIndex = entry.Index;
         Entries.Add(entry);
         return entry;
+    }
+
+    private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
+
+    /// <summary>Its meshlets' places, the solid ones first and then the alpha-tested, each kind finest level first.</summary>
+    private static int[] KindAndLevelOrder(ReadOnlySpan<Meshlet3D> meshlets, bool[] surfaceMasked, int levelCount)
+    {
+        var starts = new int[2 * levelCount + 1];
+        foreach (ref readonly var meshlet in meshlets) starts[KeyOf(meshlet) + 1]++;
+        for (var key = 1; key < starts.Length; key++) starts[key] += starts[key - 1];
+        var order = new int[meshlets.Length];
+        for (var at = 0; at < meshlets.Length; at++) order[starts[KeyOf(meshlets[at])]++] = at;
+        return order;
+
+        int KeyOf(in Meshlet3D meshlet) => (surfaceMasked[meshlet.Surface] ? levelCount : 0) + meshlet.Level;
     }
 
     private static int JointCount(Mesh3D mesh)
@@ -249,6 +302,7 @@ internal sealed class GeometryPool : IDisposable
         remade |= Meshlets.Upload();
         remade |= MeshletData.Upload();
         remade |= Meshes.Upload();
+        remade |= Levels.Upload();
         remade |= SkinVertices.Upload();
         remade |= MorphRanges.Upload();
         remade |= MorphDeltas.Upload();
@@ -263,6 +317,7 @@ internal sealed class GeometryPool : IDisposable
         Meshlets.Dispose();
         MeshletData.Dispose();
         Meshes.Dispose();
+        Levels.Dispose();
         SkinVertices.Dispose();
         MorphRanges.Dispose();
         MorphDeltas.Dispose();
