@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.Import</RootNamespace>
+    <Description>Models brought into a project: glTF, VRM, VRM animations and FBX read by fluxion-import, with meshlets, cluster levels, toon data, BC pictures and an .anim library of their clips made at import, and each part kept by the asset database under the model's UUID.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-import/Code/EnginePlugins/Import/Managed/Fluxion.Import/Fluxion.Import.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+</Project>

@@ -10,16 +10,22 @@ namespace Fluxion.Core.Assets;
 /// var path = assets.PathOf(GameAssets.Art.Hero);             // res://art/hero.png
 /// var relative = assets.RelativePathOf(GameAssets.Art.Hero); // art/hero.png
 /// if (assets.TryFindId("res://art/hero.png", out var id)) …
-/// </code></summary>
+/// </code>
+/// What an importer makes of a file - a model's meshes, materials, pictures and animations - is kept as the file's
+/// parts, each by its <see cref="AssetId.Part"/> id, at the file's path and the part's name after a <c>#</c>:
+/// <c>res://models/robot.glb#animations</c>.</summary>
 public sealed class AssetDatabase
 {
     public const string UidExtension = ".uid";
+    public const char PartSeparator = '#';
     private const string ProjectScheme = "res://";
     private const char Separator = '/';
     private static readonly string[] BuiltFolders = ["bin", "obj", "zig-out", "zig-pkg"];
 
     private readonly Dictionary<AssetId, string> _pathById = [];
     private readonly Dictionary<string, AssetId> _idByPath = new(StringComparer.Ordinal);
+    /// <summary>Parts an importer added; kept through a rescan, and found at their file's path wherever it moves.</summary>
+    private readonly Dictionary<AssetId, (AssetId Owner, string Name)> _parts = [];
     private readonly Lock _guard = new();
     private bool _scanned;
 
@@ -81,15 +87,45 @@ public sealed class AssetDatabase
     private static string WithoutScheme(string path) =>
         path.StartsWith(ProjectScheme, StringComparison.Ordinal) ? path[ProjectScheme.Length..] : path;
 
-    /// <summary>The asset's path from the project's root, <c>art/hero.png</c>; null for an id no file has.</summary>
+    /// <summary>The asset's path from the project's root, <c>art/hero.png</c>, or a part's,
+    /// <c>models/robot.glb#animations</c>; null for an id no file has.</summary>
     public string? RelativePathOf(AssetId id)
     {
         lock (_guard)
         {
-            if (_pathById.TryGetValue(id, out var relative)) return relative;
-            if (_scanned) return null;
-            ScanAll();
-            return _pathById.GetValueOrDefault(id);
+            if (_parts.TryGetValue(id, out var part))
+                return FilePathOf(part.Owner) is { } owner ? owner + PartSeparator + part.Name : null;
+            return FilePathOf(id);
+        }
+    }
+
+    private string? FilePathOf(AssetId id)
+    {
+        if (_pathById.TryGetValue(id, out var relative)) return relative;
+        if (_scanned) return null;
+        ScanAll();
+        return _pathById.GetValueOrDefault(id);
+    }
+
+    /// <summary>Keeps a part of <paramref name="owner"/> an importer made, and gives its id: the same for the same
+    /// file and name, every time.</summary>
+    public AssetId AddPart(AssetId owner, string name)
+    {
+        if (owner.IsNone) throw new ArgumentException("a part needs the asset it is part of", nameof(owner));
+        if (name.Contains(PartSeparator)) throw new ArgumentException($"a part's name has no '{PartSeparator}'", nameof(name));
+        var id = owner.Part(name);
+        lock (_guard) _parts[id] = (owner, name);
+        return id;
+    }
+
+    /// <summary>The file a part was made from, and the part's name; false for an id that is no part.</summary>
+    public bool TryGetPart(AssetId id, out AssetId owner, out string name)
+    {
+        lock (_guard)
+        {
+            var found = _parts.TryGetValue(id, out var part);
+            (owner, name) = (part.Owner, part.Name ?? "");
+            return found;
         }
     }
 
@@ -106,20 +142,33 @@ public sealed class AssetDatabase
     }
 
     /// <summary>Where the asset is on the disc, while the project is a folder; a shipped pack has no such place.</summary>
-    public string? FileSystemPathOf(AssetId id) =>
-        RelativePathOf(id) is { } relative ? Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar)) : null;
+    public string? FileSystemPathOf(AssetId id)
+    {
+        string? relative;
+        lock (_guard) relative = _parts.ContainsKey(id) ? null : FilePathOf(id);
+        return relative is null ? null : Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar));
+    }
 
-    /// <summary>The id of the asset at a <c>res://</c> path or a path from the root, for code and the console.</summary>
+    /// <summary>The id of the asset at a <c>res://</c> path or a path from the root, for code and the console; a
+    /// part's, at its file's path and its name, once an importer added it.</summary>
     public bool TryFindId(string path, out AssetId id)
     {
         var relative = WithoutScheme(path);
+        var split = relative.IndexOf(PartSeparator);
         lock (_guard)
         {
-            if (_idByPath.TryGetValue(relative, out id)) return true;
-            if (_scanned) return false;
-            ScanAll();
-            return _idByPath.TryGetValue(relative, out id);
+            if (split < 0) return TryFindFileId(relative, out id);
+            id = TryFindFileId(relative[..split], out var owner) ? owner.Part(relative[(split + 1)..]) : AssetId.None;
+            return _parts.ContainsKey(id);
         }
+    }
+
+    private bool TryFindFileId(string relative, out AssetId id)
+    {
+        if (_idByPath.TryGetValue(relative, out id)) return true;
+        if (_scanned) return false;
+        ScanAll();
+        return _idByPath.TryGetValue(relative, out id);
     }
 
     /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none: an author's

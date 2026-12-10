@@ -259,6 +259,22 @@ pub fn build(b: *std.Build) void {
         });
         compileWith(bench_3d, llvm);
         b.step("bench-3d", "Measure boxes falling, rays, a navigation bake, ways and walking agents, as the C# 3D world bench does").dependOn(&b.addRunArtifact(bench_3d).step);
+
+        // zig build bench-import -- [--summary <dir>] <model>...: what reading
+        // a model costs this engine, to hold beside fluxion-import's bench.
+        const bench_import = b.addExecutable(.{
+            .name = "import-bench",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/Bench/import_bench.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "fluxion_engine", .module = mod }},
+            }),
+        });
+        compileWith(bench_import, llvm);
+        const run_bench_import = b.addRunArtifact(bench_import);
+        run_bench_import.addPassthruArgs();
+        b.step("bench-import", "Measure reading models, and write what was read beside fluxion-import's").dependOn(&run_bench_import.step);
     }
 
     // zig build visual-test: the shadows example drawn under each kind of

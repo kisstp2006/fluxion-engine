@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Assets;
+using Fluxion.Import;
+
+namespace Fluxion.Plugins.Import;
+
+/// <summary>A model brought into the project: what fluxion-import read and made of it, and the parts the asset
+/// database keeps of it, each by an id made from the model's: <c>mesh/0</c>, <c>material/2</c>, <c>image/1</c>,
+/// <c>skeleton/0</c>, and <c>animations</c>, its clips as an <c>.anim</c> library - the same kind of asset as one
+/// keyed by hand.
+/// <code>
+/// var robot = resources.Load&lt;ModelResource&gt;(GameAssets.Models.Robot);
+/// var clips = resources.Load&lt;TextResource&gt;(resources.Get(robot)!.AnimationsId);   // the .anim library
+/// </code></summary>
+public sealed class ModelResource : IDisposable
+{
+    public const string MeshPart = "mesh";
+    public const string MaterialPart = "material";
+    public const string ImagePart = "image";
+    public const string SkeletonPart = "skeleton";
+    public const string AnimationsPart = "animations";
+    private const char Separator = '/';
+
+    internal ModelResource(ImportedModel model, string? animations)
+    {
+        Model = model;
+        Animations = animations;
+    }
+
+    /// <summary>The scene as it was read, with its meshlets, levels, toon data and compressed pictures.</summary>
+    public ImportedModel Model { get; }
+
+    /// <summary>Its clips as an <c>.anim</c> library's text; null for a model with no animations.</summary>
+    public string? Animations { get; }
+
+    /// <summary>The model's own id; none until the asset database has given it one.</summary>
+    public AssetId Id { get; internal set; }
+
+    public AssetId MeshId(int index) => PartId(MeshPart, index, Model.Meshes.Count);
+    public AssetId MaterialId(int index) => PartId(MaterialPart, index, Model.Materials.Count);
+    public AssetId ImageId(int index) => PartId(ImagePart, index, Model.Images.Count);
+    public AssetId SkeletonId(int index) => PartId(SkeletonPart, index, Model.Skins.Count);
+
+    /// <summary>Its <c>.anim</c> library; none for a model with no animations.</summary>
+    public AssetId AnimationsId => Animations is null || Id.IsNone ? AssetId.None : Id.Part(AnimationsPart);
+
+    private AssetId PartId(string kind, int index, int count) =>
+        (uint)index < (uint)count ? Id.IsNone ? AssetId.None : Id.Part(PartName(kind, index)) : throw new ArgumentOutOfRangeException(nameof(index));
+
+    public static string PartName(string kind, int index) => kind + Separator + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Every part's name, as the asset database keeps it after the model's path and a <c>#</c>.</summary>
+    public IEnumerable<string> PartNames()
+    {
+        for (var index = 0; index < Model.Meshes.Count; index++) yield return PartName(MeshPart, index);
+        for (var index = 0; index < Model.Materials.Count; index++) yield return PartName(MaterialPart, index);
+        for (var index = 0; index < Model.Images.Count; index++) yield return PartName(ImagePart, index);
+        for (var index = 0; index < Model.Skins.Count; index++) yield return PartName(SkeletonPart, index);
+        if (Animations is not null) yield return AnimationsPart;
+    }
+
+    /// <summary>Gives every part an id under <paramref name="owner"/> in <paramref name="assets"/>.</summary>
+    public void AddPartsTo(AssetDatabase assets, AssetId owner)
+    {
+        ArgumentNullException.ThrowIfNull(assets);
+        Id = owner;
+        foreach (var name in PartNames()) assets.AddPart(owner, name);
+    }
+
+    public void Dispose() => Model.Dispose();
+}
