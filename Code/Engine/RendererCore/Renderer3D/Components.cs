@@ -50,8 +50,16 @@ public struct Camera3D
     public uint CullMask = uint.MaxValue;
     /// <summary>Moved by a part of a pixel each frame, a different part each, for temporal antialiasing to gather.</summary>
     public bool Jitter;
+    /// <summary>The f-number, the shutter's time in seconds and the film's ISO, which an <see cref="Exposure3D"/> of
+    /// <see cref="ExposureMode3D.Camera"/> exposes with: the sunny sixteen rule by default.</summary>
+    public float Aperture = 16;
+    public float Shutter = 1f / 125;
+    public float Iso = 100;
 
     public Camera3D() { }
+
+    /// <summary>The exposure value its aperture, shutter and ISO make, at ISO 100.</summary>
+    public readonly float Ev100 => MathF.Log2(Aperture * Aperture / MathF.Max(Shutter, 1e-6f) * 100 / MathF.Max(Iso, 1));
 
     public static Camera3D Perspective(float fieldOfView = 75 * MathF.PI / 180, float near = 0.05f, float far = 4000) =>
         new() { FieldOfView = fieldOfView, Near = near, Far = far };
@@ -60,11 +68,11 @@ public struct Camera3D
         new() { Projection = Projection3D.Orthographic, Size = size, Near = near, Far = far };
 }
 
-/// <summary>How the 3D world around everything looks, on one entity of the world: for now, the colour behind it.</summary>
+/// <summary>The colour behind the 3D world, on one entity of the world: as the screen shows it, past the tone curve.</summary>
 [Component(Name = "World3D", SnakeCaseFields = true)]
 public struct World3D
 {
-    /// <summary>Linear, before the picture's own encoding.</summary>
+    /// <summary>Linear, as the screen shows it: one is the paper white.</summary>
     public Vector4 Background = new(0.02f, 0.02f, 0.025f, 1);
 
     public World3D() { }

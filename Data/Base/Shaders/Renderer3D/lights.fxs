@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The frame's lights as the lit passes read them, and how each kind's light reaches a point: the sun as a disc in the
+// sky, point and spot lights as spheres, rectangles, discs and tubes through linearly transformed cosines (Heitz et
+// al. 2016), IES profiles and cookies, and the bins that say which lights reach a pixel (Drobot 2017). Included after
+// brdf.fxs and lighting.fxs. Renderer3D's LightList writes each light as eight texels:
+//   0  where it is (xyz), how far it reaches
+//   1  the way it shines (xyz), its kind
+//   2  its colour times its intensity (lux for the sun, candela for points and spots, nits for areas), specular scale
+//   3  the spot's cone (scale and offset of the cosine), its radius (the sun's: the sine of its angular radius),
+//      its profile's band (-1: none)
+//   4  its right (xyz, half the width for an area), its cookie (-1: none)
+//   5  its up (xyz, half the height for an area), how much dust it lights (volumetric, kept for later)
+//   6  and 7 kept for shadows.
+
+texture2d lights : 3;
+texture2d light_tiles : 4;
+texture2d depth_bins : 5;
+texture2d area_lobes : 7;
+texture2d light_profiles : 8;
+
+const uint texels_per_light = 8u;
+const uint lights_per_row = 512u;
+const uint light_sun = 0u;
+const uint light_point = 1u;
+const uint light_spot = 2u;
+const uint light_rectangle = 3u;
+const uint light_disc = 4u;
+const uint light_tube = 5u;
+// Which kinds of light a frame has, as the lighting block's light_flags says: what the shading leaves out without.
+const uint lights_have_areas = 1u;
+const uint lights_have_profiles = 2u;
+const uint lights_have_cookies = 4u;
+// The table of gloss transforms: its side, and the smoothest roughness it holds.
+const float area_lobe_side = 20.0;
+const float area_lobe_least_roughness = 0.045;
+// A profile's band in the atlas: its rows, round the light, and its columns, down from straight along it.
+const float profile_rows = 32.0;
+const float profile_columns = 64.0;
+const uint bit_lanes = 16u;
+
+vec4 light_at(uint light, uint texel) {
+    return texel_fetch(lights, ivec2(int((light % lights_per_row) * texels_per_light + texel), int(light / lights_per_row)), 0);
+}
+
+// How a light fades to nothing at the end of its reach, falling as light does on the way (Karis 2013's window).
+float reach_window(float distance_squared, float reach) {
+    float ratio = distance_squared / max(reach * reach, 0.000001);
+    float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+    return window * window;
+}
+
+// What a sphere of radius sin_sigma's worth gives a surface facing cos_theta from it, times pi: the sphere's
+// illuminance over its luminance, horizon and all (Lagarde and de Rousiers 2014).
+float sphere_illuminance(float cos_theta, float sin_sigma_squared) {
+    float result = 0.0;
+    if (cos_theta * cos_theta > sin_sigma_squared) {
+        result = pi * sin_sigma_squared * clamp(cos_theta, 0.0, 1.0);
+    } else {
+        float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.000001));
+        float across = sqrt(max(1.0 / sin_sigma_squared - 1.0, 0.000001));
+        float rise = clamp(-across * (cos_theta / sin_theta), -1.0, 1.0);
+        float sin_theta_root = sin_theta * sqrt(1.0 - rise * rise);
+        result = (cos_theta * acos(rise) - across * sin_theta_root) * sin_sigma_squared + atan(sin_theta_root / across);
+    }
+    return max(result, 0.0);
+}
+
+// A spot light's cone: smoothly from its edge in, as its scale and offset of the cosine say.
+float cone_falloff(float cosine, vec4 cone) {
+    float inside = clamp(cosine * cone.x + cone.y, 0.0, 1.0);
+    return inside * inside * (3.0 - 2.0 * inside);
+}
+
+// A light's IES profile toward the way it shines to, from its own frame: its band of the atlas read at the angle down
+// from its axis and round it from its right.
+float profile_of(float band, vec3 toward, vec3 axis, vec3 right, vec3 up) {
+    float down = acos(clamp(dot(toward, axis), -1.0, 1.0)) * inverse_pi;
+    float around_angle = atan2(dot(toward, up), dot(toward, right)) * (0.5 * inverse_pi);
+    around_angle = around_angle < 0.0 ? around_angle + 1.0 : around_angle;
+    vec2 size = vec2(texture_size(light_profiles, 0));
+    float row = band * profile_rows + clamp(around_angle * profile_rows, 0.5, profile_rows - 0.5);
+    vec2 profile_place = vec2((down * (profile_columns - 1.0) + 0.5) / size.x, row / size.y);
+    return sample_level(light_profiles, profile_place, 0.0).r;
+}
+
+// Hill's fit of the integral of the cosine along an arc of the sphere from a to b, over 2 pi: a vector whose z is the
+// edge's share of the polygon's form factor.
+vec3 edge_flow(vec3 from_corner, vec3 to_corner) {
+    float cosine = dot(from_corner, to_corner);
+    float level = abs(cosine);
+    float top = 0.8543985 + (0.4965155 + 0.0145206 * level) * level;
+    float under = 3.4175940 + (4.1616724 + level) * level;
+    float fitted = top / under;
+    float part = cosine > 0.0 ? fitted : 0.5 * inversesqrt(max(1.0 - cosine * cosine, 0.0000001)) - fitted;
+    return cross(from_corner, to_corner) * part;
+}
+
+// Where the edge from a, over the horizon, to b, under it, crosses it.
+vec3 horizon_cut(vec3 over, vec3 under) {
+    return normalize(over * (-under.z) + under * over.z);
+}
+
+// What an edge gives of itself over the horizon, in a space whose z is up.
+float edge_over(vec3 from_corner, vec3 to_corner) {
+    float result = 0.0;
+    if (from_corner.z > 0.0 && to_corner.z > 0.0) {
+        result = edge_flow(from_corner, to_corner).z;
+    } else if (from_corner.z > 0.0) {
+        result = edge_flow(from_corner, horizon_cut(from_corner, to_corner)).z;
+    } else if (to_corner.z > 0.0) {
+        result = edge_flow(horizon_cut(to_corner, from_corner), to_corner).z;
+    }
+    return result;
+}
+
+// How a lobe whose rows are x, y and z sees the quadrilateral c0 to c3 from here, as a share of the whole cosine
+// lobe: its edges over the horizon, and the arc of the horizon from where they go under to where they come back. A
+// flat shape crosses a plane through the eye twice or not at all.
+float quad_seen(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 x, vec3 y, vec3 z) {
+    vec3 a = normalize(vec3(dot(c0, x), dot(c0, y), dot(c0, z)));
+    vec3 b = normalize(vec3(dot(c1, x), dot(c1, y), dot(c1, z)));
+    vec3 c = normalize(vec3(dot(c2, x), dot(c2, y), dot(c2, z)));
+    vec3 d = normalize(vec3(dot(c3, x), dot(c3, y), dot(c3, z)));
+    float sum = edge_over(a, b) + edge_over(b, c) + edge_over(c, d) + edge_over(d, a);
+    float highest = max(max(a.z, b.z), max(c.z, d.z));
+    float lowest = min(min(a.z, b.z), min(c.z, d.z));
+    if (highest > 0.0 && lowest <= 0.0) {
+        vec3 gone = vec3(1.0, 0.0, 0.0);
+        vec3 back = vec3(1.0, 0.0, 0.0);
+        if (a.z > 0.0 && b.z <= 0.0) { gone = horizon_cut(a, b); }
+        if (b.z > 0.0 && c.z <= 0.0) { gone = horizon_cut(b, c); }
+        if (c.z > 0.0 && d.z <= 0.0) { gone = horizon_cut(c, d); }
+        if (d.z > 0.0 && a.z <= 0.0) { gone = horizon_cut(d, a); }
+        if (b.z > 0.0 && a.z <= 0.0) { back = horizon_cut(b, a); }
+        if (c.z > 0.0 && b.z <= 0.0) { back = horizon_cut(c, b); }
+        if (d.z > 0.0 && c.z <= 0.0) { back = horizon_cut(d, c); }
+        if (a.z > 0.0 && d.z <= 0.0) { back = horizon_cut(a, d); }
+        sum = sum + edge_flow(gone, back).z;
+    }
+    return max(sum, 0.0);
+}
+
+// An octagon's corners' distance from its middle, so that it is as large as the disc it stands for.
+const float octagon_widen = 1.0539;
+const float octagon_diagonal = 0.70710678;
+
+// The same for an octagon round middle, its corners at right and up apart: a disc, as much of it as eight corners
+// hold. Below the horizon it is clipped as a sphere of the same flow would be (Hill and Heitz 2016).
+float octagon_seen(vec3 middle, vec3 right, vec3 up, vec3 x, vec3 y, vec3 z) {
+    vec3 across = right * octagon_widen;
+    vec3 along = up * octagon_widen;
+    vec3 slant_a = (across + along) * octagon_diagonal;
+    vec3 slant_b = (along - across) * octagon_diagonal;
+    vec3 c0 = middle + across;
+    vec3 c1 = middle + slant_a;
+    vec3 c2 = middle + along;
+    vec3 c3 = middle + slant_b;
+    vec3 c4 = middle - across;
+    vec3 c5 = middle - slant_a;
+    vec3 c6 = middle - along;
+    vec3 c7 = middle - slant_b;
+    vec3 p0 = normalize(vec3(dot(c0, x), dot(c0, y), dot(c0, z)));
+    vec3 p1 = normalize(vec3(dot(c1, x), dot(c1, y), dot(c1, z)));
+    vec3 p2 = normalize(vec3(dot(c2, x), dot(c2, y), dot(c2, z)));
+    vec3 p3 = normalize(vec3(dot(c3, x), dot(c3, y), dot(c3, z)));
+    vec3 p4 = normalize(vec3(dot(c4, x), dot(c4, y), dot(c4, z)));
+    vec3 p5 = normalize(vec3(dot(c5, x), dot(c5, y), dot(c5, z)));
+    vec3 p6 = normalize(vec3(dot(c6, x), dot(c6, y), dot(c6, z)));
+    vec3 p7 = normalize(vec3(dot(c7, x), dot(c7, y), dot(c7, z)));
+    vec3 flow = edge_flow(p0, p1) + edge_flow(p1, p2) + edge_flow(p2, p3) + edge_flow(p3, p4) + edge_flow(p4, p5)
+        + edge_flow(p5, p6) + edge_flow(p6, p7) + edge_flow(p7, p0);
+    // The flow points at the disc whichever way it is wound: turned toward the eye's side, then clipped.
+    flow = dot(flow, vec3(dot(middle, x), dot(middle, y), dot(middle, z))) < 0.0 ? -flow : flow;
+    float strength = length(flow);
+    return max((strength * strength + flow.z) / (strength + 1.0), 0.0);
+}
+
+// The gloss transform for a roughness, seen n.v from straight on: (a 0 b) (0 c 0) (d 0 1) as (a, b, c, d), read
+// between the table's cells.
+vec4 area_lobe(float roughness, float n_v) {
+    float rough = max(roughness, area_lobe_least_roughness);
+    vec2 cell_place = vec2((rough - area_lobe_least_roughness) / (1.0 - area_lobe_least_roughness), sqrt(max(1.0 - n_v, 0.0)));
+    vec4 cell = sample_level(area_lobes, (cell_place * (area_lobe_side - 1.0) + vec2(0.5)) / area_lobe_side, 0.0);
+    float alpha = rough * rough;
+    return vec4(cell.x / alpha, cell.y / alpha, cell.z / alpha, cell.w);
+}
+
+// The bin of depth a point a distance along the view falls in: finer near the eye.
+int depth_bin_of(float along_view) {
+    float share = clamp((along_view - depth_grid.x) * depth_grid.w, 0.0, 1.0);
+    return int(min(sqrt(share) * depth_grid.z, depth_grid.z - 1.0));
+}
+
+// One of a tile's sixteen-light words: a texel holds four, each a whole number below 65536.
+uint tile_word(ivec2 tile, uint word) {
+    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(tile_grid.z) + int(word / 4u), tile.y), 0);
+    uint lane = word % 4u;
+    float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
+    return uint(chosen + 0.5);
+}
+
+// The lowest bit set in a word, by the exact logarithm of a power of two.
+uint lowest_bit(uint word) {
+    uint lowest = word & (0u - word);
+    return uint(log2(float(lowest)) + 0.5);
+}

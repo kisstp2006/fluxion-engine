@@ -23,6 +23,7 @@
     <Project Path="Code/Samples/Tiles/Fluxion.Samples.Tiles.csproj" />
   </Folder>
   <Folder Name="/Tools/">
+    <Project Path="Code/Tools/AreaLobeFitter/Fluxion.AreaLobeFitter.csproj" />
     <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
@@ -65,6 +66,7 @@
     <Project Path="../fluxion-reflect/Code/Foundation/Reflection/Managed/Fluxion.Reflect.csproj" />
     <Project Path="../fluxion-rhi/Code/RendererRHI/Managed/Fluxion.Rhi/Fluxion.Rhi.csproj" />
     <Project Path="../fluxion-scripting/Code/Core/Scripting/Managed/Fluxion.Scripting.csproj" />
+    <Project Path="../fluxion-smooth/Code/RendererCore/Smooth/Managed/Fluxion.Smooth/Fluxion.Smooth.csproj" />
     <Project Path="../fluxion-shader/Code/ShaderCompiler/Managed/Fluxion.ShaderCompiler.csproj" />
     <Project Path="../fluxion-ui/Code/RendererCore/UI/Managed/Fluxion.UI.csproj" />
     <Project Path="../fluxion-vfs/Code/Foundation/FileSystem/Managed/Fluxion.Vfs/Fluxion.Vfs.csproj" />

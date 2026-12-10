@@ -91,7 +91,7 @@ public sealed class GraphicsDevice : IDisposable
     /// to save.</summary>
     public static GraphicsDevice ForWindow(nint nativeWindow, uint width, uint height, RhiBackend backend = RhiBackend.Auto, bool capture = false)
     {
-        var device = Device.Open(new DeviceDesc { Backend = backend });
+        var device = Device.Open(new DeviceDesc { Backend = backend, ShaderCache = ShaderCache.Hooks });
         var graphics = new GraphicsDevice(device, width, height);
         try
         {
@@ -114,7 +114,8 @@ public sealed class GraphicsDevice : IDisposable
     public static GraphicsDevice Offscreen(uint width, uint height, bool software = true, RhiBackend backend = RhiBackend.D3D11,
                                            Adapter adapter = Adapter.HighPerformance)
     {
-        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter }), width, height);
+        var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }),
+                                          width, height);
         graphics.MakeOffscreen();
         return graphics;
     }

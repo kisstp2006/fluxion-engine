@@ -20,6 +20,8 @@ varying vec4 now_place;
 varying vec4 before_place;
 varying vec2 uv;
 varying int material;
+// One where the instance is mirrored: its front faces wind the other way.
+varying int mirrored;
 
 // The meshlets kept, then their instance, then their kind and phase.
 payload uint chosen[34];
@@ -142,6 +144,7 @@ mesh(32) triangles(64, 124) {
         normal[corner] = turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(pool[now].normal));
         uv[corner] = vec2(pool[now].u, pool[now].v);
         material[corner] = int(drawn_material);
+        mirrored[corner] = (flags & instance_mirrored) != 0u ? 1 : 0;
     }
     group_barrier();
     for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {

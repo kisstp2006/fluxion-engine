@@ -8,7 +8,7 @@
 // model is on screen. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent and with an expression. With
 // "bench" it times 100 000 instances instead; with "games FOLDER", every model there; with "bistro FOLDER", Lumberyard
 // Bistro's exterior unpacked there, walked through with its meshes' levels streamed within the megabytes given after it,
-// as many budgets as are given apart by commas.
+// as many budgets as are given apart by commas, and its pictures' levels within the megabytes given after those.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -48,6 +48,23 @@ if (mode == "bench")
     Bench.Run(files, args.Length > 1 ? args[1] : null);
     return;
 }
+if (mode == "cycles")
+{
+    // The spheres against Cycles alone on the first GPU, each sphere's worst cell said and both pictures saved.
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: Fluxion.Rhi.Backend.D3D12);
+    Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), report: true);
+    return;
+}
+if (mode == "matrix")
+{
+    // The dark and bright matrix alone on the first GPU, through Direct3D 12 or the backend named, every check said.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    DarkAndBright.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+// "light" checks the lighting alone, on every device.
+var lightOnly = mode == "light";
 if (mode == "games")
 {
     Games.Run(files, args[1], folder);
@@ -89,6 +106,7 @@ if (mode == "bistro")
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
+if (!lightOnly)
 {
     var sphere = Mesh3D.Sphere(1, 48, 24);
     // Each triangle by its corners, turned to start at the least, so that it keeps its winding.
@@ -196,18 +214,29 @@ foreach (var (name, open) in setups)
         }
         foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         {
+            Lighting.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: light in physical units, binned, toned, exposed and gathered as it should be");
+            // The spheres and the matrix are for the GPUs; WARP would take minutes over them.
+            if (!graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal))
+            {
+                Cycles.Run(graphics, files, path, folder, Check);
+                Console.WriteLine($"{name}, {path}: the material spheres within {Cycles.Tolerance:P0} of Cycles, {Cycles.AreaTolerance:P0} under a rectangle");
+                DarkAndBright.Run(graphics, files, path, folder, Check);
+                Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
+            }
+            if (lightOnly) continue;
             ClusterLevels.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: a mesh's levels of detail far and near, no change of level showing");
             StreamedLevels.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: a mesh's levels streamed a page at a time, within a budget");
             var picture = Pictures.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: pictures as they should be");
+            Console.WriteLine($"{name}, {path}: pictures as they should be");
             AnimatedModels.Run(graphics, path, folder, Check);
             Console.WriteLine($"{name}, {path}: models drawn as their skeletons and morphs pose them");
             if (computePicture is null) computePicture = picture;
             else Check(Pictures.Differing(computePicture, picture) < Width * Height / 200, "the two paths draw the same picture");
         }
-        if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model))
+        if (!lightOnly && Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model))
             foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
             {
                 Models.Run(graphics, files, path, model, Path.Combine(folder, $"avatar-{graphics.Device.Backend}-{path}.png"), Check);
@@ -221,12 +250,17 @@ Console.WriteLine($"Renderer3D: {checks} checks passed");
 /// <summary>A world with a camera, drawn by a renderer of its own.</summary>
 sealed class Stage : IDisposable
 {
-    public Stage(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    /// <param name="frameSeconds">Where given, every frame drawn moves the world's clock on by this much, for
+    /// exposure to adapt by.</param>
+    public Stage(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, float? frameSeconds = null)
     {
         Graphics = graphics;
         Resources = new ResourceManager(files);
-        World = new GameWorld(new FrameTime());
+        _ticking = frameSeconds is not null;
+        World = new GameWorld(new FrameTime(frameSeconds));
         Scene = World.ModuleOrAdd<Scene3D>();
+        // The geometry's checks read colours as the materials have them; the lighting's set the lit view again.
+        Scene.DebugView = DebugView3D.Unlit;
         Deformations = World.ModuleOrAdd<Deformations3D>();
         Renderer = new SceneRenderer3D(graphics, Resources, path) { World = World };
         Lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 200);
@@ -249,10 +283,35 @@ sealed class Stage : IDisposable
     public Entity Place(Handle<Mesh3D> mesh, Vector3 at, Quaternion? rotation = null, Vector3? scale = null) =>
         World.Spawn(new Transform3D { Position = at, Rotation = rotation ?? Quaternion.Identity, Scale = scale ?? Vector3.One }, MeshInstance3D.Of(mesh));
 
+    private readonly bool _ticking;
+
     public byte[] Draw(int frames = 1)
     {
-        for (var frame = 0; frame < frames; frame++) Graphics.DrawOnly(Renderer);
+        for (var frame = 0; frame < frames; frame++)
+        {
+            if (_ticking) World.Time.Tick();
+            Graphics.DrawOnly(Renderer);
+        }
         return Graphics.ReadPixels();
+    }
+
+    /// <summary>Frames into <paramref name="target"/>, a texture of the format the renderer's output asks and of any
+    /// size, read back as floats, four a pixel: the last <paramref name="averaged"/> of them averaged.</summary>
+    public float[] DrawInto(Texture target, int frames = 1, int averaged = 1)
+    {
+        var size = Graphics.Device.InfoOf(target);
+        var pixels = new float[size.Width * size.Height * 4];
+        var read = averaged > 1 ? new float[pixels.Length] : pixels;
+        for (var frame = 0; frame < frames; frame++)
+        {
+            if (_ticking) World.Time.Tick();
+            Renderer.Render(Graphics, new RenderTarget(default, target, size.Width, size.Height, Color4.Black));
+            if (averaged <= 1 || frame < frames - averaged) continue;
+            Renderer.ReadLinear(target, read);
+            for (var at = 0; at < pixels.Length; at++) pixels[at] += read[at] / averaged;
+        }
+        if (averaged <= 1) Renderer.ReadLinear(target, pixels);
+        return pixels;
     }
 
     /// <summary>Where <paramref name="point"/> lands on the picture.</summary>
@@ -497,6 +556,7 @@ static class AnimatedModels
         });
         application.SetState(new Empty());
         var world = application.State!.World;
+        world.ModuleOrAdd<Scene3D>().DebugView = DebugView3D.Unlit;
         using var renderer = new SceneRenderer3D(graphics, application.Resources, path) { World = world };
         var camera = world.Spawn(Transform3D.At(0, 0, 5), Camera3D.Perspective(MathF.PI / 3, 0.01f, 100));
         Skinned(application, world, graphics, renderer, camera, Models[0].Uid, $"{path}: the glTF", check);
@@ -734,6 +794,8 @@ static class Bench
     private const int Side = 100, Layers = 10, Warmup = 20, Timed = 200;
     private const int Rooms = 12, CratesPerRoom = 40, ShelvesPerRoom = 5, BitsPerRoom = 100;
     private const float Room = 8, WallHeight = 3, WallThickness = 0.2f, Doorway = 1.4f, FramesPerSecond = 60;
+    /// <summary>The lit rooms' lamp in each room and how far it reaches, as the Zig bench's, and their sun, in lux.</summary>
+    private const float LampReach = 6, LampBelowCeiling = 0.3f, SunLux = 20_000;
 
     public static void Run(GameFiles files, string? only)
     {
@@ -763,7 +825,8 @@ static class Bench
                         var label = $"{name} ({graphics.Device.Info.Renderer}), {path}, {width}x{height}";
                         // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
                         if (height == 1080) Grid(graphics, files, path, label);
-                        StressRooms(graphics, files, path, label);
+                        StressRooms(graphics, files, path, label, lit: false);
+                        StressRooms(graphics, files, path, label, lit: true);
                     }
                 }
             }
@@ -782,9 +845,9 @@ static class Bench
                     placed.Add(stage.Place((row + column + layer) % 2 == 0 ? box : ball, new Vector3(column * 2 - Side, layer * 2 - 4, -row * 2)));
         stage.Camera.Get<Transform3D>().Value = new Transform3D { Position = new Vector3(0, 2, 10) };
         stage.Draw(Warmup);
-        var (cpu, gpu) = Measure(stage, _ => { });
+        var (cpu, gpu, _) = Measure(stage, _ => { });
         var stats = stage.Renderer.ReadStats();
-        var (cpuMoving, gpuMoving) = Measure(stage, frame =>
+        var (cpuMoving, gpuMoving, _) = Measure(stage, frame =>
         {
             // A hundredth of them, a different hundredth each frame, up or down a little.
             for (var at = frame % 100; at < placed.Count; at += 100)
@@ -795,9 +858,19 @@ static class Bench
         Passes(stage);
     }
 
-    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
+    /// <summary>The Zig stress bench's rooms, walked through as it walks them: drawn as geometry alone, or lit by its
+    /// lamp in each room and its sun (shadowless here) as a game would leave the renderer, with AgX, metered and local
+    /// exposure and temporal antialiasing.</summary>
+    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit)
     {
         using var stage = new Stage(graphics, files, path);
+        if (lit)
+        {
+            stage.Scene.DebugView = DebugView3D.None;
+            stage.World.Spawn(new Environment3D());
+            stage.World.Spawn(Transform3D.At(0, 0, 0) with { Rotation = Quaternion.CreateFromYawPitchRoll(0.6f, -0.9f, 0) }, new DirectionalLight3D { Illuminance = SunLux });
+            stage.Camera.Add(new Exposure3D());
+        }
         var random = new Random(0x5713E55);
         float Between(float low, float high) => low + random.NextSingle() * (high - low);
         Handle<Material> Hex(string name, uint colour) =>
@@ -830,6 +903,7 @@ static class Bench
                 for (var at = 0; at < ShelvesPerRoom; at++)
                     stage.Place(shelves, new Vector3(x + 0.6f + at * 1.6f, 1, z + Room - 0.5f), scale: new Vector3(1.2f, 2, 0.4f));
                 balls.Add(stage.Place(ball, new Vector3(x + Room / 2, 0.8f, z + Room / 2)));
+                if (lit) stage.World.Spawn(Transform3D.At(x + Room / 2, WallHeight - LampBelowCeiling, z + Room / 2), new PointLight3D { Range = LampReach });
                 for (var at = 0; at < BitsPerRoom; at++)
                 {
                     var size = Between(0.03f, 0.08f);
@@ -837,7 +911,7 @@ static class Bench
                     stage.Place(bitMeshes[at % bitMeshes.Length], new Vector3(x + Between(0.3f, Room - 0.3f), height, z + Between(0.3f, Room - 0.3f)), scale: new Vector3(size));
                 }
             }
-        stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(70 * MathF.PI / 180, 0.1f, 400);
+        stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(70 * MathF.PI / 180, 0.1f, 400) with { Jitter = lit };
         var walked = 0;
         void Walk()
         {
@@ -854,10 +928,14 @@ static class Bench
             Walk();
             stage.Draw();
         }
-        var (cpu, gpu) = Measure(stage, _ => Walk());
+        var (cpu, gpu, whole) = Measure(stage, _ => Walk());
         var stats = stage.Renderer.ReadStats();
-        graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
-        Console.WriteLine($"{label}, the Zig stress bench's rooms: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
+        var lighting = lit ? "-lit" : "";
+        graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms{lighting}-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
+        if (lit)
+            Console.WriteLine($"{label}, the Zig stress bench's rooms lit: the frame {whole:F3} ms on the GPU, culling, prepass and pyramid {gpu:F3} ms of it; the CPU {cpu:F3} ms");
+        else
+            Console.WriteLine($"{label}, the Zig stress bench's rooms: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
         Passes(stage);
     }
 
@@ -865,13 +943,14 @@ static class Bench
         $"{stats.InstancesSeen + stats.InstancesSeenLate} instances and {stats.MeshletsSeen} meshlets of {stats.Instances} drawn, {stats.Triangles} triangles " +
         $"(the compute path's count), {stats.TooSmall} meshlets too small, {stats.Hidden} hidden, overflow {stats.Overflow}";
 
-    /// <summary>The medians of the CPU's time over the renderer's frame and the GPU's over culling, the prepass and the
-    /// pyramid, each frame read back: the GPU done before the next begins, so the CPU's time has none of its waiting
-    /// for the GPU.</summary>
-    private static (double CpuMilliseconds, double GpuMilliseconds) Measure(Stage stage, Action<int> move)
+    /// <summary>The medians of the CPU's time over the renderer's frame, the GPU's over culling, the prepass and the
+    /// pyramid, and the GPU's over the whole frame, each frame read back: the GPU done before the next begins, so the
+    /// CPU's time has none of its waiting for the GPU.</summary>
+    private static (double CpuMilliseconds, double GpuMilliseconds, double FrameMilliseconds) Measure(Stage stage, Action<int> move)
     {
         var cpu = new List<double>(Timed);
         var gpu = new List<double>(Timed);
+        var whole = new List<double>(Timed);
         for (var frame = 0; frame < Timed; frame++)
         {
             move(frame);
@@ -879,8 +958,9 @@ static class Bench
             cpu.Add(stage.Renderer.CpuMilliseconds);
             var stats = stage.Renderer.ReadStats();
             if (stats.CullingMilliseconds > 0) gpu.Add(stats.CullingMilliseconds);
+            if (stats.FrameMilliseconds > 0) whole.Add(stats.FrameMilliseconds);
         }
-        return (Median(cpu), Median(gpu));
+        return (Median(cpu), Median(gpu), Median(whole));
     }
 
     private static double Median(List<double> values)

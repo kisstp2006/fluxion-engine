@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Local exposure's bilateral grid (Chen et al. 2007), as Unreal's local exposure builds it: a group of 256 for each
+// cell of 32 pixels square, each thread two pixels across and two down, adding where each pixel's pre-exposed light
+// falls in the grid's stops, and how many fell there, into the cell's column; the group adds its column to the grid
+// once. A thread's pixels at one depth, as neighbours mostly are, are added together.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d frame_light : 0;
+buffer uint local_counts : 0;
+
+// Each of a column's depths: the sum of where its pixels fell, in 4096ths of the grid's depth, then how many.
+shared uint column[64];
+
+const float place_scale = 4096.0;
+const uint column_words = 64u;
+const uint pixels_across = 2u;
+
+// A pixel's depth in the grid, where in the grid's depth it fell (in 4096ths), and whether it is on the screen.
+uvec3 splat_of(ivec2 at, uint depth_count) {
+    uvec3 result = uvec3(0u, 0u, 0u);
+    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+        vec3 light = texel_fetch(frame_light, at, 0).rgb;
+        float luminance = dot(light, vec3(0.2126, 0.7152, 0.0722));
+        float place = clamp((log2(max(luminance, 0.000001)) - local_least_stops) / local_exposure.w, 0.0, 1.0);
+        result = uvec3(uint(place * float(depth_count - 1u) + 0.5), uint(place * place_scale + 0.5), 1u);
+    }
+    return result;
+}
+
+compute(16, 16) {
+    if (local_index < column_words) {
+        column[local_index] = 0u;
+    }
+    group_barrier();
+    uint depth_count = uint(local_grid.z);
+    ivec2 corner = ivec2(group_id.xy * local_cell_pixels + local_id.xy * pixels_across);
+    uvec3 first = splat_of(corner, depth_count);
+    uvec3 second = splat_of(corner + ivec2(1, 0), depth_count);
+    uvec3 third = splat_of(corner + ivec2(0, 1), depth_count);
+    uvec3 fourth = splat_of(corner + ivec2(1, 1), depth_count);
+    // Each pixel goes to the first before it at the same depth.
+    if (second.x == first.x) {
+        first.yz = first.yz + second.yz;
+        second.z = 0u;
+    }
+    if (third.x == first.x) {
+        first.yz = first.yz + third.yz;
+        third.z = 0u;
+    } else if (third.x == second.x) {
+        second.yz = second.yz + third.yz;
+        third.z = 0u;
+    }
+    if (fourth.x == first.x) {
+        first.yz = first.yz + fourth.yz;
+        fourth.z = 0u;
+    } else if (fourth.x == second.x) {
+        second.yz = second.yz + fourth.yz;
+        fourth.z = 0u;
+    } else if (fourth.x == third.x) {
+        third.yz = third.yz + fourth.yz;
+        fourth.z = 0u;
+    }
+    if (first.z > 0u) {
+        atomic_add(column[first.x * 2u], first.y);
+        atomic_add(column[first.x * 2u + 1u], first.z);
+    }
+    if (second.z > 0u) {
+        atomic_add(column[second.x * 2u], second.y);
+        atomic_add(column[second.x * 2u + 1u], second.z);
+    }
+    if (third.z > 0u) {
+        atomic_add(column[third.x * 2u], third.y);
+        atomic_add(column[third.x * 2u + 1u], third.z);
+    }
+    if (fourth.z > 0u) {
+        atomic_add(column[fourth.x * 2u], fourth.y);
+        atomic_add(column[fourth.x * 2u + 1u], fourth.z);
+    }
+    group_barrier();
+    if (local_index < depth_count * 2u) {
+        uint value = column[local_index];
+        if (value != 0u) {
+            uint depth = local_index / 2u;
+            uint cell = (depth * uint(local_grid.y) + group_id.y) * uint(local_grid.x) + group_id.x;
+            atomic_add(local_counts[cell * 2u + (local_index % 2u)], value);
+        }
+    }
+}

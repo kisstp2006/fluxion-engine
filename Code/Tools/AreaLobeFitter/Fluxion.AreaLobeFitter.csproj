@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>fit-area-lobes</AssemblyName>
+    <RootNamespace>Fluxion.AreaLobeFitter</RootNamespace>
+    <Description>Fits the transformed cosines the 3D renderer's area lights see their gloss through, and writes them as AreaLobes3D.cs.</Description>
+  </PropertyGroup>
+</Project>

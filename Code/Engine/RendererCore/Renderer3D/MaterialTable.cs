@@ -5,17 +5,41 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials two texels
-/// each in a texture of floats, the pictures in a bindless table where the device has one, or else as the layers of
-/// one array, each its picture made 256 texels across. Material 0 and picture 0 are white.</summary>
+/// <summary>The extensions a material has, as the shaders' look.fxs names them: what the lit passes compile in.</summary>
+[Flags]
+internal enum MaterialFeatures : uint
+{
+    None = 0,
+    Masked = 1,
+    DoubleSided = 2,
+    Unlit = 4,
+    Clearcoat = 8,
+    Sheen = 16,
+    Transmission = 32,
+    Volume = 64,
+    Specular = 128,
+    Iridescence = 256,
+    Anisotropy = 512,
+    Dispersion = 1024,
+    NormalMap = 2048,
+    OcclusionMap = 4096,
+    BentNormals = 8192,
+    /// <summary>What a lit pass compiles in or leaves out.</summary>
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy,
+}
+
+/// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials sixteen
+/// texels each in a texture of floats (look.fxs lists them), the pictures in a bindless table where the device has
+/// one, or else as the layers of one array, each its picture made 256 texels across. A picture after the base one is
+/// one number, its place times eight plus its sampler, or -1. Material 0 and picture 0 are white.</summary>
 internal sealed class MaterialTable : IDisposable
 {
-    public const int MaterialsPerRow = 1024;
-    private const int TexelsPerMaterial = 2, FloatsPerTexel = 4;
+    public const int MaterialsPerRow = 256;
+    private const int TexelsPerMaterial = 16, FloatsPerTexel = 4;
     private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
     private const int LayerSide = 256;
     private const int SamplerKinds = 8;
-    private const uint FlagMasked = 1, FlagDoubleSided = 2, FlagUnlit = 4;
+    private const float NoPicture = -1;
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -37,7 +61,7 @@ internal sealed class MaterialTable : IDisposable
     {
         _device = device;
         _resources = resources;
-        _bindless = (device.Caps.Features & Features.Bindless) != 0;
+        _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
         for (var kind = 0; kind < SamplerKinds; kind++)
         {
             var sampling = (PictureSampling)kind;
@@ -71,6 +95,8 @@ internal sealed class MaterialTable : IDisposable
     public Sampler ArraySampler => _samplers[0];
     public bool Bindless => _bindless;
     public int MaterialCount => _materials.Count;
+    /// <summary>Every extension a material of the table has: what the lit passes are compiled with.</summary>
+    public MaterialFeatures Features { get; private set; }
 
     /// <summary>A material's place, adding it the first time; the default for none or one not loaded.</summary>
     public (int Index, Material Material) Resolve(Handle<Material> handle)
@@ -184,18 +210,78 @@ internal sealed class MaterialTable : IDisposable
         if (_layersChanged) WriteLayers();
     }
 
+    /// <summary>A picture as the lit passes find it, added to the table the first time: its place times eight plus its
+    /// sampler, or -1 for none.</summary>
+    public float CodeOf(Handle<Picture> handle) => PictureCode(handle);
+
+    /// <summary>The array's layers written again where pictures were added since: a light's cookie, say.</summary>
+    public void WritePictures()
+    {
+        if (_layersChanged) WriteLayers();
+    }
+
+    private float PictureCode(Handle<Picture> handle)
+    {
+        if (handle.IsNone || _resources.Get(handle) is not { } picture) return NoPicture;
+        return PictureOf(handle) * SamplerKinds + (int)picture.Sampling;
+    }
+
+    private static MaterialFeatures FeaturesOf(Material material)
+    {
+        var features = MaterialFeatures.None;
+        if (material.AlphaMode == AlphaMode3D.Mask) features |= MaterialFeatures.Masked;
+        if (material.DoubleSided) features |= MaterialFeatures.DoubleSided;
+        if (material.Unlit) features |= MaterialFeatures.Unlit;
+        if (material.Clearcoat > 0) features |= MaterialFeatures.Clearcoat;
+        if (material.SheenColor != Vector3.Zero) features |= MaterialFeatures.Sheen;
+        if (material.Transmission > 0) features |= MaterialFeatures.Transmission;
+        if (material.Transmission > 0 && material.Thickness > 0) features |= MaterialFeatures.Volume;
+        if (material.Specular != 1 || material.SpecularColor != Vector3.One || !material.SpecularPicture.IsNone || !material.SpecularColorPicture.IsNone)
+            features |= MaterialFeatures.Specular;
+        if (material.Iridescence > 0) features |= MaterialFeatures.Iridescence;
+        if (material.Anisotropy != 0) features |= MaterialFeatures.Anisotropy;
+        if (material.Dispersion != 0) features |= MaterialFeatures.Dispersion;
+        if (!material.NormalPicture.IsNone) features |= MaterialFeatures.NormalMap;
+        if (!material.OcclusionPicture.IsNone) features |= MaterialFeatures.OcclusionMap;
+        if (!material.BentNormalPicture.IsNone) features |= MaterialFeatures.BentNormals;
+        return features;
+    }
+
     private void Write(int index, Material material)
     {
         var picture = PictureOf(material.Picture);
         var sampling = material.Picture.IsNone ? 0 : (int)(_resources.Get(material.Picture)?.Sampling ?? 0);
-        var flags = (material.AlphaMode == AlphaMode3D.Mask ? FlagMasked : 0) | (material.DoubleSided ? FlagDoubleSided : 0) | (material.Unlit ? FlagUnlit : 0);
-        var at = index * TexelsPerMaterial * FloatsPerTexel;
-        var color = material.Color;
-        (_texels[at], _texels[at + 1], _texels[at + 2], _texels[at + 3]) = (color.X, color.Y, color.Z, color.W);
+        var features = FeaturesOf(material);
+        Features |= features;
+        var texels = new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel);
         var cutoff = material.AlphaMode == AlphaMode3D.Mask ? material.AlphaCutoff : 0;
-        (_texels[at + 4], _texels[at + 5], _texels[at + 6], _texels[at + 7]) = (picture, sampling, cutoff, flags);
+        Put(texels, 0, material.Color.X, material.Color.Y, material.Color.Z, material.Color.W);
+        Put(texels, 1, picture, sampling, cutoff, (float)features);
+        Put(texels, 2, material.Metallic, material.Roughness, PictureCode(material.MetalRoughPicture), PictureCode(material.NormalPicture));
+        Put(texels, 3, material.NormalScale, material.OcclusionStrength, PictureCode(material.OcclusionPicture), PictureCode(material.EmissionPicture));
+        Put(texels, 4, material.Emission.X, material.Emission.Y, material.Emission.Z, material.Ior);
+        Put(texels, 5, material.Specular, material.SpecularColor.X, material.SpecularColor.Y, material.SpecularColor.Z);
+        Put(texels, 6, PictureCode(material.SpecularPicture), PictureCode(material.SpecularColorPicture), material.Clearcoat, material.ClearcoatRoughness);
+        Put(texels, 7, PictureCode(material.ClearcoatPicture), PictureCode(material.ClearcoatRoughnessPicture), PictureCode(material.ClearcoatNormalPicture),
+            material.ClearcoatNormalScale);
+        Put(texels, 8, material.SheenColor.X, material.SheenColor.Y, material.SheenColor.Z, material.SheenRoughness);
+        Put(texels, 9, PictureCode(material.SheenColorPicture), PictureCode(material.SheenRoughnessPicture), material.Transmission,
+            PictureCode(material.TransmissionPicture));
+        Put(texels, 10, material.AttenuationColor.X, material.AttenuationColor.Y, material.AttenuationColor.Z, material.AttenuationDistance);
+        Put(texels, 11, material.Thickness, PictureCode(material.ThicknessPicture), material.Iridescence, material.IridescenceIor);
+        Put(texels, 12, material.IridescenceThicknessMinimum, material.IridescenceThicknessMaximum, PictureCode(material.IridescencePicture),
+            PictureCode(material.IridescenceThicknessPicture));
+        Put(texels, 13, material.Anisotropy, material.AnisotropyRotation, PictureCode(material.AnisotropyPicture), material.Dispersion);
+        Put(texels, 14, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
+        Put(texels, 15, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), 0);
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
+    }
+
+    private static void Put(Span<float> texels, int texel, float x, float y, float z, float w)
+    {
+        var at = texel * FloatsPerTexel;
+        (texels[at], texels[at + 1], texels[at + 2], texels[at + 3]) = (x, y, z, w);
     }
 
     private void WriteLayers()

@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>The frame's lights as the lit passes read them: eight texels a light in a texture of floats (lights.fxs
+/// lists them), the suns first, then every point, spot and area light the camera can be lit by, sorted by how far
+/// along the view each is, for the bins; and each of those lights' spheres for the binning passes. Intensities are
+/// made physical here: lux for the sun, candela for points and spots, nits for areas. Nothing is allocated once the
+/// lists are as long as the most lights a frame has had.</summary>
+internal sealed class LightList : IDisposable
+{
+    public const int TexelsPerLight = 8, LightsPerRow = 512;
+    /// <summary>The most binned lights a frame lights with: the nearest are kept.</summary>
+    public const int MostBinned = 4096;
+    private const int FloatsPerTexel = 4, FloatsPerLight = TexelsPerLight * FloatsPerTexel;
+    private const int FirstCapacity = 64;
+    private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
+    private const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
+    public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4;
+
+    private readonly Device _device;
+    private readonly ResourceManager _resources;
+    private readonly MaterialTable _materials;
+    private readonly ProfileAtlas _profiles;
+    private float[] _suns = new float[FloatsPerLight * 4];
+    private float[] _binned = new float[FloatsPerLight * FirstCapacity];
+    private float[] _texels = new float[FloatsPerLight * FirstCapacity];
+    private Vector4[] _spheres = new Vector4[FirstCapacity];
+    private Vector4[] _sortedSpheres = new Vector4[FirstCapacity];
+    private float[] _depths = new float[FirstCapacity];
+    private int[] _order = new int[FirstCapacity];
+    private int _rows, _sphereCapacity = FirstCapacity;
+    private bool _warned;
+
+    public LightList(Device device, ResourceManager resources, MaterialTable materials)
+    {
+        _device = device;
+        _resources = resources;
+        _materials = materials;
+        _profiles = new ProfileAtlas(device);
+        Texture = MakeTexture(1);
+        Spheres = device.CreateBuffer(BufferKind.Storage, (nuint)(FirstCapacity * Marshal.SizeOf<Vector4>()), false, "3D light spheres");
+    }
+
+    public Texture Texture { get; private set; }
+    public GpuBuffer Spheres { get; private set; }
+    public Texture Profiles => _profiles.Texture;
+    public int DirectionalCount { get; private set; }
+    public int BinnedCount { get; private set; }
+    public uint Flags { get; private set; }
+    /// <summary>The farthest along the view a binned light reaches.</summary>
+    public float Farthest { get; private set; }
+    /// <summary>Whether the texture or the sphere buffer was made again this frame.</summary>
+    public bool Remade { get; private set; }
+
+    /// <summary>The lights of <paramref name="world"/> that light what <paramref name="camera"/> sees.</summary>
+    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha)
+    {
+        DirectionalCount = 0;
+        BinnedCount = 0;
+        Flags = 0;
+        Farthest = 0;
+        Remade = false;
+        var viewRow = ViewDepthRow(camera.View);
+        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<DirectionalLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+            {
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
+                ref readonly var light = ref lights[row];
+                var record = NextSun();
+                var colour = Linear(light.Color) * light.Illuminance;
+                Put(record, 1, at.Forward, KindSun);
+                Put(record, 2, colour, light.Specular);
+                Put(record, 3, Vector3.Zero, NoPicture);
+                record[3 * FloatsPerTexel + 2] = MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f);
+                Put(record, 5, Vector3.Zero, light.Volumetric);
+            }
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, PointLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<PointLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+            {
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
+                ref readonly var light = ref lights[row];
+                var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
+                if (fade <= 0 || light.Range <= 0) continue;
+                var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
+                AddPointLike(at, KindPoint, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                    Vector2.Zero, 0, light.Volumetric, viewRow);
+            }
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<SpotLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+            {
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
+                ref readonly var light = ref lights[row];
+                var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
+                if (fade <= 0 || light.Range <= 0) continue;
+                var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
+                // Blender's spot: smoothly from the cone's edge over blend of the way in to the axis.
+                var angle = Math.Clamp(light.Angle, 1e-3f, MathF.PI * 0.5f - 1e-3f);
+                var outer = MathF.Cos(angle);
+                var softening = (1 - outer) * Math.Clamp(light.Blend, 0, 1);
+                var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
+                AddPointLike(at, KindSpot, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                    new Vector2(scale, -outer * scale), MathF.Tan(angle), light.Volumetric, viewRow);
+            }
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<AreaLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+            {
+                if (!transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
+                ref readonly var light = ref lights[row];
+                var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
+                if (fade <= 0 || light.Range <= 0) continue;
+                AddArea(at, light, fade, viewRow);
+            }
+        }
+        Upload();
+    }
+
+    /// <summary>How far along the view a point is, as a row: dot(row.xyz, point) + row.w. The view looks down -z.</summary>
+    public static Vector4 ViewDepthRow(in Matrix4x4 view) => new(-view.M13, -view.M23, -view.M33, -view.M43);
+
+    private static Vector3 Linear(Color colour)
+    {
+        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
+    }
+
+    private static float Fade(bool fades, float begin, float length, Vector3 place, Vector3 eye)
+    {
+        if (!fades) return 1;
+        var distance = Vector3.Distance(place, eye);
+        return length > 0 ? Math.Clamp(1 - (distance - begin) / length, 0, 1) : distance <= begin ? 1 : 0;
+    }
+
+    /// <summary>A point or spot light's candela at its brightest, and its profile's band in the atlas (-1 for none):
+    /// lumens spread over the whole sphere, or over the solid angle its profile fills.</summary>
+    private (float Candela, float Band) Candela(float intensity, LightUnit3D unit, Handle<IesProfile> profile)
+    {
+        var found = profile.IsNone ? null : _resources.Get(profile);
+        var band = found is null ? NoPicture : _profiles.BandOf(found);
+        if (band >= 0) Flags |= HasProfiles;
+        if (unit == LightUnit3D.Candela) return (intensity, band);
+        var spread = found is not null && found.SolidAngle > 0 ? found.SolidAngle : FourPi;
+        return (intensity / spread, band);
+    }
+
+    private float CookieOf(Handle<Picture> cookie)
+    {
+        if (cookie.IsNone) return NoPicture;
+        var code = _materials.CodeOf(cookie);
+        if (code >= 0) Flags |= HasCookies;
+        return code;
+    }
+
+    private void AddPointLike(in Transform3D at, uint kind, Vector3 colour, float range, float radius, float specular, float band,
+                              Handle<Picture> cookie, Vector2 cone, float coneTangent, float volumetric, Vector4 viewRow)
+    {
+        var record = NextBinned(at.Position, range, viewRow);
+        if (record.IsEmpty) return;
+        Put(record, 0, at.Position, range);
+        Put(record, 1, at.Forward, kind);
+        Put(record, 2, colour, specular);
+        Put(record, 3, new Vector3(cone.X, cone.Y, MathF.Max(radius, 0)), band);
+        Put(record, 4, at.Right, CookieOf(cookie));
+        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation), volumetric);
+        Put(record, 6, new Vector3(coneTangent, 0, 0), 0);
+    }
+
+    /// <summary>An area light: its face's nits from lumens spread evenly over it (π times its area), or as given.</summary>
+    private void AddArea(in Transform3D at, in AreaLight3D light, float fade, Vector4 viewRow)
+    {
+        var (width, height) = (MathF.Max(light.Width, 1e-3f), MathF.Max(light.Height, 1e-3f));
+        var (kind, area) = light.Shape switch
+        {
+            AreaShape3D.Disc => (KindDisc, MathF.PI * width * height * 0.25f),
+            // A tube gives out light all round: its side is π times its width round, as long as it is.
+            AreaShape3D.Tube => (KindTube, MathF.PI * height * width),
+            _ => (KindRectangle, width * height),
+        };
+        var nits = light.Unit == LightUnit3D.Nits ? light.Intensity : light.Intensity / (MathF.PI * area);
+        var record = NextBinned(at.Position, light.Range, viewRow);
+        if (record.IsEmpty) return;
+        Flags |= HasAreas;
+        Put(record, 0, at.Position, light.Range);
+        Put(record, 1, at.Forward, kind);
+        Put(record, 2, Linear(light.Color) * (nits * fade), light.Specular);
+        Put(record, 3, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
+        Put(record, 4, at.Right * (width * 0.5f), CookieOf(light.Cookie));
+        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), light.Volumetric);
+        Put(record, 6, Vector3.Zero, 0);
+    }
+
+    private static void Put(Span<float> record, int texel, Vector3 xyz, float w)
+    {
+        var at = texel * FloatsPerTexel;
+        (record[at], record[at + 1], record[at + 2], record[at + 3]) = (xyz.X, xyz.Y, xyz.Z, w);
+    }
+
+    private Span<float> NextSun()
+    {
+        if ((DirectionalCount + 1) * FloatsPerLight > _suns.Length) Array.Resize(ref _suns, _suns.Length * 2);
+        var record = new Span<float>(_suns, DirectionalCount++ * FloatsPerLight, FloatsPerLight);
+        record.Clear();
+        return record;
+    }
+
+    /// <summary>The next binned light's record, its sphere and depth kept for sorting; none past the most a frame
+    /// lights with.</summary>
+    private Span<float> NextBinned(Vector3 place, float range, Vector4 viewRow)
+    {
+        if (BinnedCount >= MostBinned)
+        {
+            if (!_warned) Log.Warning($"the 3D renderer lights a frame with at most {MostBinned} point, spot and area lights");
+            _warned = true;
+            return default;
+        }
+        var count = BinnedCount;
+        if (count + 1 > _spheres.Length)
+        {
+            var capacity = _spheres.Length * 2;
+            Array.Resize(ref _binned, capacity * FloatsPerLight);
+            Array.Resize(ref _spheres, capacity);
+            Array.Resize(ref _sortedSpheres, capacity);
+            Array.Resize(ref _depths, capacity);
+            Array.Resize(ref _order, capacity);
+        }
+        var along = Vector3.Dot(new Vector3(viewRow.X, viewRow.Y, viewRow.Z), place) + viewRow.W;
+        _spheres[count] = new Vector4(place, range);
+        _depths[count] = along;
+        _order[count] = count;
+        Farthest = MathF.Max(Farthest, along + range);
+        BinnedCount++;
+        var record = new Span<float>(_binned, count * FloatsPerLight, FloatsPerLight);
+        record.Clear();
+        return record;
+    }
+
+    /// <summary>The suns, then the binned lights nearest first, into the texture; their spheres into the buffer.</summary>
+    private void Upload()
+    {
+        var total = DirectionalCount + BinnedCount;
+        Array.Sort(_depths, _order, 0, BinnedCount);
+        if (total * FloatsPerLight > _texels.Length) Array.Resize(ref _texels, Math.Max(_texels.Length * 2, total * FloatsPerLight));
+        _suns.AsSpan(0, DirectionalCount * FloatsPerLight).CopyTo(_texels);
+        for (var at = 0; at < BinnedCount; at++)
+        {
+            var from = _order[at];
+            _binned.AsSpan(from * FloatsPerLight, FloatsPerLight).CopyTo(_texels.AsSpan((DirectionalCount + at) * FloatsPerLight));
+            _sortedSpheres[at] = _spheres[from];
+        }
+        var rows = Math.Max((total + LightsPerRow - 1) / LightsPerRow, 1);
+        if (rows > _rows)
+        {
+            _device.Destroy(Texture);
+            Texture = MakeTexture(rows);
+            Remade = true;
+        }
+        if (total > 0)
+        {
+            // Whole rows up to the last light: the texture's rows are a light-row each.
+            var floatsPerRow = LightsPerRow * FloatsPerLight;
+            var usedRows = (total + LightsPerRow - 1) / LightsPerRow;
+            if (usedRows * floatsPerRow > _texels.Length) Array.Resize(ref _texels, usedRows * floatsPerRow);
+            _device.WriteTexture(Texture, MemoryMarshal.AsBytes(_texels.AsSpan(0, usedRows * floatsPerRow)),
+                new TextureRegion(0, 0, 0, 0, LightsPerRow * TexelsPerLight, (uint)usedRows, 1));
+        }
+        if (BinnedCount > _sphereCapacity)
+        {
+            _sphereCapacity = Math.Max(BinnedCount, _sphereCapacity * 2);
+            _device.Destroy(Spheres);
+            Spheres = _device.CreateBuffer(BufferKind.Storage, (nuint)(_sphereCapacity * Marshal.SizeOf<Vector4>()), false, "3D light spheres");
+            Remade = true;
+        }
+        if (BinnedCount > 0) _device.UpdateBuffer<Vector4>(Spheres, 0, _sortedSpheres.AsSpan(0, BinnedCount));
+        _profiles.Upload();
+    }
+
+    private Texture MakeTexture(int rows)
+    {
+        _rows = rows;
+        return _device.CreateTexture(new TextureDesc
+        {
+            Width = LightsPerRow * TexelsPerLight, Height = (uint)rows, Format = Format.Rgba32Float, Usage = Usage.Sampled,
+        }, label: "3D lights");
+    }
+
+    public void Dispose()
+    {
+        _device.Destroy(Texture);
+        _device.Destroy(Spheres);
+        _profiles.Dispose();
+    }
+}
+
+/// <summary>Every IES profile a light has used, a band of rows each in one texture: its columns down from the light's
+/// axis, its rows round it.</summary>
+internal sealed class ProfileAtlas : IDisposable
+{
+    private readonly Device _device;
+    private readonly List<IesProfile> _profiles = [];
+    private int _bands, _written;
+
+    public ProfileAtlas(Device device)
+    {
+        _device = device;
+        Texture = Make(1);
+    }
+
+    public Texture Texture { get; private set; }
+
+    public float BandOf(IesProfile profile)
+    {
+        if (profile.GpuIndex < 0)
+        {
+            profile.GpuIndex = _profiles.Count;
+            _profiles.Add(profile);
+        }
+        return profile.GpuIndex;
+    }
+
+    public void Upload()
+    {
+        if (_written == _profiles.Count) return;
+        if (_profiles.Count > _bands)
+        {
+            _device.Destroy(Texture);
+            Texture = Make(Math.Max(_profiles.Count, _bands * 2));
+            _written = 0;
+        }
+        Span<Half> band = stackalloc Half[IesProfile.Rows * IesProfile.Columns];
+        for (; _written < _profiles.Count; _written++)
+        {
+            var shares = _profiles[_written].Shares;
+            for (var at = 0; at < band.Length; at++) band[at] = (Half)shares[at];
+            _device.WriteTexture(Texture, MemoryMarshal.AsBytes(band),
+                new TextureRegion(0, 0, (uint)(_written * IesProfile.Rows), 0, IesProfile.Columns, IesProfile.Rows, 1));
+        }
+    }
+
+    private Texture Make(int bands)
+    {
+        _bands = bands;
+        return _device.CreateTexture(new TextureDesc
+        {
+            Width = IesProfile.Columns, Height = (uint)(bands * IesProfile.Rows), Format = Format.R16Float, Usage = Usage.Sampled,
+        }, label: "3D light profiles");
+    }
+
+    public void Dispose() => _device.Destroy(Texture);
+}

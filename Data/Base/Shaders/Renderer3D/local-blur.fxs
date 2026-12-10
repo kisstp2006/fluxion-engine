@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Local exposure's grid blurred, a thread a cell: a tent of three cells each way over its sums and counts, written
+// as what the tone pass slices (the count times the mean place, and the count), so that cells few pixels fell in
+// weigh little when it reads between them.
+#include "lighting.fxs"
+
+readonly buffer uint local_counts : 0;
+image3d rgba16f local_blurred : 0;
+
+const float place_scale = 4096.0;
+// Counts are kept in cells' worth of pixels, small enough for half floats.
+const float count_scale = 1.0 / 1024.0;
+
+compute(4, 4, 4) {
+    ivec3 size = ivec3(int(local_grid.x), int(local_grid.y), int(local_grid.z));
+    ivec3 cell = ivec3(global_id);
+    if (cell.x < size.x && cell.y < size.y && cell.z < size.z) {
+        float sum = 0.0;
+        float count = 0.0;
+        for (int dz = -1; dz <= 1; dz = dz + 1) {
+            for (int dy = -1; dy <= 1; dy = dy + 1) {
+                for (int dx = -1; dx <= 1; dx = dx + 1) {
+                    ivec3 near = ivec3(clamp(vec3(cell + ivec3(dx, dy, dz)), vec3(0.0), vec3(size - ivec3(1))));
+                    float weight = (2.0 - abs(float(dx))) * (2.0 - abs(float(dy))) * (2.0 - abs(float(dz)));
+                    uint index = uint((near.z * size.y + near.y) * size.x + near.x) * 2u;
+                    sum = sum + float(local_counts[index]) * weight;
+                    count = count + float(local_counts[index + 1u]) * weight;
+                }
+            }
+        }
+        float scaled_count = count * count_scale / 64.0;
+        float mean = count > 0.0 ? sum / (count * place_scale) : 0.0;
+        local_blurred[cell] = vec4(scaled_count * mean, scaled_count, 0.0, 0.0);
+    }
+}

@@ -11,6 +11,7 @@ attribute vec3 previous_place : 1;
 attribute uint normal_word : 2;
 attribute vec2 picture_place : 3;
 attribute uint material_number : 4;
+attribute uint facing_word : 6;
 
 texture2d pictures[];
 sampler samplers[];
@@ -18,6 +19,8 @@ sampler samplers[];
 varying vec3 normal;
 varying vec4 now_place;
 varying vec4 before_place;
+// One where the instance is mirrored: its front faces wind the other way.
+varying int mirrored;
 varying vec2 uv;
 varying int material;
 
@@ -26,6 +29,7 @@ vertex {
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);
     normal = unfolded(normal_word);
+    mirrored = int(facing_word);
     uv = picture_place;
     material = int(material_number);
 }
@@ -38,5 +42,6 @@ fragment {
         discard;
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
-    target = vec4(folded(normalize(normal)), motion);
+    bool back_face = mirrored != 0 ? front_facing : !front_facing;
+    target = vec4(folded(back_face ? -normalize(normal) : normalize(normal)), motion);
 }

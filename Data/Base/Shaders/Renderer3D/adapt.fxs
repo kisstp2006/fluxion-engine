@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Automatic exposure, once a frame after the histogram: the average of the frame's stops between its tenth and
+// ninetieth percentile, as EV100 (Lagarde and de Rousiers 2014), moved by the compensation and kept in its range, and
+// followed at the speed toward bright or toward dark; at once when no time passed, as on the first frame metered.
+// Exposure set by hand passes through. It writes what the next frame is shaded with and keeps what this frame and the
+// one before were, for the temporal pass; and it empties the histogram and the local exposure grid for the next frame.
+#include "lighting.fxs"
+
+buffer uint histogram : 0;
+buffer uint local_counts : 1;
+image2d rgba32f exposure : 0;
+
+shared uint counts[256];
+
+const float histogram_least_stops = -12.0;
+const float histogram_stops = 32.0;
+const float lowest_share = 0.1;
+const float highest_share = 0.9;
+// EV100 is log2 of the average nits times 100 over 12.5, the reflected-light meter's constant.
+const float meter_stops = 3.0;
+
+compute(256) {
+    uint lane = local_index;
+    counts[lane] = histogram[lane];
+    histogram[lane] = 0u;
+    uint grid_words = uint(local_grid.w);
+    for (uint word = lane; word < grid_words; word = word + 256u) {
+        local_counts[word] = 0u;
+    }
+    group_barrier();
+    if (lane == 0u) {
+        vec4 state = exposure[ivec2(0, 0)];
+        float total = 0.0;
+        for (uint bin = 0u; bin < 256u; bin = bin + 1u) {
+            total = total + float(counts[bin]);
+        }
+        float metered = state.w;
+        if (total > 0.0) {
+            float low = total * lowest_share;
+            float high = total * highest_share;
+            float seen = 0.0;
+            float sum = 0.0;
+            float weight = 0.0;
+            for (uint bin = 0u; bin < 256u; bin = bin + 1u) {
+                float count = float(counts[bin]);
+                float from = max(seen, low);
+                float to = min(seen + count, high);
+                if (to > from) {
+                    sum = sum + (histogram_least_stops + (float(bin) / 255.0) * histogram_stops) * (to - from);
+                    weight = weight + (to - from);
+                }
+                seen = seen + count;
+            }
+            if (weight > 0.0) {
+                metered = sum / weight + meter_stops;
+            }
+        }
+        float wanted = clamp(metered - exposure_settings.y, exposure_settings.z, exposure_settings.w);
+        float ev = state.w;
+        float seconds = adaptation.z;
+        if (seconds <= 0.0 || state.x <= 0.0) {
+            ev = wanted;
+        } else {
+            float speed = wanted > ev ? adaptation.x : adaptation.y;
+            ev = ev + (wanted - ev) * (1.0 - exp(-seconds * speed));
+        }
+        float next = 1.0 / (1.2 * exp2(ev));
+        if (exposure_settings.x > 0.0) {
+            next = exposure_settings.x;
+            ev = log2(1.0 / (1.2 * next));
+        }
+        // What this frame was shaded with, set by hand or not, is what the next frame's history is brought from. It is
+        // taken from the state as written here, never through exposure_state: a texture bound for writing reads as
+        // nothing through a view of it on Direct3D 11.
+        exposure[ivec2(0, 0)] = vec4(next, exposure_of(state), state.y, ev);
+    }
+}

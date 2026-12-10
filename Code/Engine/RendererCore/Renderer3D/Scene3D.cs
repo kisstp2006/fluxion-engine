@@ -5,9 +5,11 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>What the 3D renderer draws instead of the unlit picture: the meshlets each in a colour of its own, what
-/// each culling phase kept, how many times each pixel was drawn over, the normals, the motion.</summary>
-public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Motion }
+/// <summary>What the 3D renderer draws instead of the lit picture: the meshlets each in a colour of its own, what each
+/// culling phase kept, how many times each pixel was drawn over, the normals, the motion, the materials unlit, how many
+/// lights reach each pixel, the roughness, the metal, the base colour, and each pixel's exposure in stops from middle
+/// grey.</summary>
+public enum DebugView3D : uint { None, Meshlets, Culling, Overdraw, Normals, Motion, Unlit, LightCount, Roughness, Metallic, Albedo, Exposure }
 
 /// <summary>A world's 3D side: the camera it is seen through, the debug view, and a culling camera that can be frozen
 /// where it is while the drawing one moves on, to see from outside what it kept.</summary>
@@ -29,6 +31,9 @@ public sealed class Scene3D : WorldModule
     public CameraView3D? Seen { get; internal set; }
 
     protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms3D>();
+
+    /// <summary>Where the world's entities are, for the renderer to place its lights.</summary>
+    internal Transforms3D Transforms => _transforms;
 
     /// <summary>The current camera with the highest priority, placed where it is in the world; false for none.</summary>
     public bool TryFindCamera(out Entity camera, out Camera3D lens, out Transform3D placed)
