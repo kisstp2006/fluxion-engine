@@ -130,6 +130,18 @@ internal struct ViewBlock
 [System.Runtime.CompilerServices.InlineArray(6)]
 internal struct FrustumPlanes { private Vector4 _first; }
 
+/// <summary>What a frame's light is, as lighting.fxs's uniform block at slot 2 lays it out.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct LightingBlock
+{
+    public const int Size = 304;
+
+    public Matrix4x4 InverseViewProjection;
+    public Vector4 ViewDepthRow, PreviousViewDepthRow, EyePlace, EyeForward, Ambient, TileGrid, DepthGrid;
+    public Vector4 ExposureSettings, Adaptation, LocalExposure, LocalGrid, PictureSettings, Background, Temporal;
+    public uint DirectionalCount, BinnedCount, LightFlags, LightingFrame;
+}
+
 /// <summary>Pass's uniform block, each in a slot of its own in one buffer.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct PassBlock

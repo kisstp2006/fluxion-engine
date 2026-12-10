@@ -133,7 +133,8 @@ struct ClusterVertex {
     uint material;
     // The cluster's number | phase << 31.
     uint cluster;
-    uint unused;
+    // One where its instance is mirrored, so that its pixels can tell which face they show.
+    uint mirrored;
 }
 
 // One instance's vertices to bend this frame: its morphs first, then its bones.

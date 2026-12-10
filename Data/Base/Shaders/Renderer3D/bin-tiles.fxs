@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light tiles: for each tile of the screen, a bit for each binned light whose sphere reaches into it, sixteen to a
+// word and four words to a texel, a thread for each texel. A tile is the part of the view between its four sides and
+// no farther than the farthest depth the pyramid holds under it.
+#include "view.fxs"
+#include "lighting.fxs"
+
+readonly buffer vec4 light_spheres : 0;
+texture2d pyramid_levels : 0;
+image2d rgba32f tiles : 0;
+
+// The pyramid's level whose texels are a tile: its first is half the screen.
+const int tile_level = 3;
+// The tiles reach a pixel past their edges, for the jitter.
+const float tile_margin = 1.0;
+
+vec3 unprojected(vec2 ndc, float depth_value) {
+    vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+    return world.xyz / world.w;
+}
+
+// The plane through the near corners a and b and the deeper a, facing inside.
+vec4 side_plane(vec3 near_a, vec3 near_b, vec3 deep_a, vec3 inside) {
+    vec3 facing = normalize(cross(near_b - near_a, deep_a - near_a));
+    vec4 plane = vec4(facing, -dot(facing, near_a));
+    return dot(plane.xyz, inside) + plane.w < 0.0 ? -plane : plane;
+}
+
+bool sphere_in(vec4 sphere, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
+    float along = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w;
+    return dot(top.xyz, sphere.xyz) + top.w >= -sphere.w && dot(right.xyz, sphere.xyz) + right.w >= -sphere.w
+        && dot(bottom.xyz, sphere.xyz) + bottom.w >= -sphere.w && dot(left.xyz, sphere.xyz) + left.w >= -sphere.w
+        && along - sphere.w <= farthest;
+}
+
+// The sixteen lights from first on that reach the tile, a bit each, as a whole number.
+float word_of(uint first, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
+    uint bits = 0u;
+    for (uint bit = 0u; bit < 16u; bit = bit + 1u) {
+        uint light = first + bit;
+        if (light < binned_count) {
+            if (sphere_in(light_spheres[light], top, right, bottom, left, farthest)) {
+                bits = bits | (1u << bit);
+            }
+        }
+    }
+    return float(bits);
+}
+
+compute(8, 8) {
+    uint texels = uint(tile_grid.z);
+    uint tile_x = global_id.x / texels;
+    uint texel = global_id.x % texels;
+    uint tile_y = global_id.y;
+    if (tile_x < uint(tile_grid.x) && tile_y < uint(tile_grid.y)) {
+        vec2 low = vec2(float(tile_x), float(tile_y)) * tile_pixels - vec2(tile_margin);
+        vec2 high = min(low + vec2(tile_pixels + 2.0 * tile_margin), screen.xy + vec2(tile_margin));
+        vec2 ndc_low = vec2(low.x * screen.z * 2.0 - 1.0, 1.0 - low.y * screen.w * 2.0);
+        vec2 ndc_high = vec2(high.x * screen.z * 2.0 - 1.0, 1.0 - high.y * screen.w * 2.0);
+        vec3 near_a = unprojected(ndc_low, 1.0);
+        vec3 near_b = unprojected(vec2(ndc_high.x, ndc_low.y), 1.0);
+        vec3 near_c = unprojected(ndc_high, 1.0);
+        vec3 near_d = unprojected(vec2(ndc_low.x, ndc_high.y), 1.0);
+        vec3 deep_a = unprojected(ndc_low, 0.5);
+        vec3 deep_b = unprojected(vec2(ndc_high.x, ndc_low.y), 0.5);
+        vec3 deep_c = unprojected(ndc_high, 0.5);
+        vec3 deep_d = unprojected(vec2(ndc_low.x, ndc_high.y), 0.5);
+        vec3 inside = (deep_a + deep_c) * 0.5;
+        vec4 top = side_plane(near_a, near_b, deep_a, inside);
+        vec4 right = side_plane(near_b, near_c, deep_b, inside);
+        vec4 bottom = side_plane(near_c, near_d, deep_c, inside);
+        vec4 left = side_plane(near_d, near_a, deep_d, inside);
+        float farthest = 1000000000.0;
+        if (pyramid.w > 0.5 && int(pyramid.z) > tile_level) {
+            ivec2 level_size = texture_size(pyramid_levels, tile_level);
+            ivec2 under = ivec2(min(vec2(float(tile_x), float(tile_y)), vec2(level_size - ivec2(1))));
+            float deepest = texel_fetch(pyramid_levels, under, tile_level).x;
+            if (deepest > 0.0) {
+                vec3 far_point = unprojected((ndc_low + ndc_high) * 0.5, deepest);
+                farthest = dot(view_depth_row.xyz, far_point) + view_depth_row.w;
+            }
+        }
+        uint first = texel * 64u;
+        vec4 words = vec4(word_of(first, top, right, bottom, left, farthest), word_of(first + 16u, top, right, bottom, left, farthest),
+                          word_of(first + 32u, top, right, bottom, left, farthest), word_of(first + 48u, top, right, bottom, left, farthest));
+        tiles[ivec2(int(global_id.x), int(tile_y))] = words;
+    }
+}

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Ecs;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>What a point or spot light's <c>Intensity</c> is in: lumens, all it gives out, or candela, how bright it
+/// looks straight on. An area light's is in lumens or in nits, how bright its face is.</summary>
+public enum LightUnit3D : byte { Lumens, Candela, Nits }
+
+/// <summary>An area light's shape: a rectangle <c>Width</c> by <c>Height</c>, a disc as wide, or a tube
+/// <c>Width</c> long and <c>Height</c> across.</summary>
+public enum AreaShape3D : byte { Rectangle, Disc, Tube }
+
+/// <summary>Light from far away along the entity's -z, as the sun's: <see cref="Illuminance"/> lux on a surface facing
+/// it, from a disc <see cref="AngularSize"/> radians across.</summary>
+[Component(Name = "DirectionalLight3D", SnakeCaseFields = true)]
+public struct DirectionalLight3D
+{
+    public Color Color = Color.White;
+    /// <summary>Lux on a surface facing it: about 100 000 for the sun at noon, 10 000 for an overcast day.</summary>
+    public float Illuminance = 100_000;
+    /// <summary>How wide it looks across, in radians: the sun is about half a degree.</summary>
+    public float AngularSize = 0.00935f;
+    /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
+    public float Specular = 1;
+    /// <summary>How much dust in the air it shows, for the volumetric passes still to come: nought for none.</summary>
+    public float Volumetric;
+
+    public DirectionalLight3D() { }
+
+    public static DirectionalLight3D Sun(float illuminance = 100_000) => new() { Illuminance = illuminance };
+}
+
+/// <summary>Light from the entity's place every way, from a sphere <see cref="Radius"/> across, reaching
+/// <see cref="Range"/>: <see cref="Intensity"/> in <see cref="Unit"/>. An IES profile shapes it, and a cookie tints it
+/// round the light as a sphere's map.</summary>
+[Component(Name = "PointLight3D", SnakeCaseFields = true)]
+public struct PointLight3D
+{
+    public Color Color = Color.White;
+    /// <summary>800 lumens is a 60 W incandescent bulb's.</summary>
+    public float Intensity = 800;
+    public LightUnit3D Unit = LightUnit3D.Lumens;
+    /// <summary>How far it reaches, in metres: it fades to nothing on the way, as light does.</summary>
+    public float Range = 10;
+    /// <summary>The bulb's radius, in metres: its gloss on a smooth surface is as wide.</summary>
+    public float Radius = 0.02f;
+    public float Specular = 1;
+    public Handle<IesProfile> Profile;
+    public Handle<Picture> Cookie;
+    /// <summary>Whether it fades out as the camera moves away from it.</summary>
+    public bool DistanceFade;
+    public float DistanceFadeBegin = 40;
+    public float DistanceFadeLength = 10;
+    public float Volumetric;
+
+    public PointLight3D() { }
+
+    public static PointLight3D Of(float lumens, float range = 10) => new() { Intensity = lumens, Range = range };
+}
+
+/// <summary>A point light whose light is a cone along the entity's -z, <see cref="Angle"/> from its axis to its edge,
+/// softening toward it over <see cref="Blend"/> of the cone, as Blender's spot does. Lumens are what a point light
+/// would give out, as in Blender; a cookie is drawn across the cone.</summary>
+[Component(Name = "SpotLight3D", SnakeCaseFields = true)]
+public struct SpotLight3D
+{
+    public Color Color = Color.White;
+    public float Intensity = 800;
+    public LightUnit3D Unit = LightUnit3D.Lumens;
+    public float Range = 10;
+    public float Radius = 0.02f;
+    public float Specular = 1;
+    /// <summary>From the middle of the cone to its edge, in radians.</summary>
+    public float Angle = MathF.PI / 4;
+    /// <summary>How much of the cone, from its edge in, it softens over: nought a hard edge, one all of it.</summary>
+    public float Blend = 0.15f;
+    public Handle<IesProfile> Profile;
+    public Handle<Picture> Cookie;
+    public bool DistanceFade;
+    public float DistanceFadeBegin = 40;
+    public float DistanceFadeLength = 10;
+    public float Volumetric;
+
+    public SpotLight3D() { }
+
+    public static SpotLight3D Of(float lumens, float angle = MathF.PI / 4, float range = 10) => new() { Intensity = lumens, Angle = angle, Range = range };
+}
+
+/// <summary>Light from a shape facing the entity's -z: a rectangle <see cref="Width"/> along +x by
+/// <see cref="Height"/> along +y, a disc, or a tube along +x; <see cref="Intensity"/> in lumens, all it gives out, or
+/// in nits, how bright its face is. A cookie is drawn on its face.</summary>
+[Component(Name = "AreaLight3D", SnakeCaseFields = true)]
+public struct AreaLight3D
+{
+    public Color Color = Color.White;
+    public float Intensity = 800;
+    public LightUnit3D Unit = LightUnit3D.Lumens;
+    public AreaShape3D Shape;
+    public float Width = 1;
+    public float Height = 1;
+    public float Range = 10;
+    public float Specular = 1;
+    public Handle<Picture> Cookie;
+    public bool DistanceFade;
+    public float DistanceFadeBegin = 40;
+    public float DistanceFadeLength = 10;
+    public float Volumetric;
+
+    public AreaLight3D() { }
+
+    public static AreaLight3D Rectangle(float width, float height, float lumens) => new() { Width = width, Height = height, Intensity = lumens };
+}
+
+/// <summary>The curve that brings the light into the picture.</summary>
+public enum Tonemap3D : byte
+{
+    /// <summary>Sobotka's AgX: highlights go toward white as film does, and saturated lights do not skew in hue.</summary>
+    AgX,
+    /// <summary>Khronos PBR Neutral: a material's colour is kept as it is up to where it must be compressed.</summary>
+    Neutral,
+    /// <summary>ACES's reference transforms, as Hill fits them.</summary>
+    Aces,
+    /// <summary>Hable's filmic curve.</summary>
+    Filmic,
+    /// <summary>None: the light clipped at white.</summary>
+    Clip,
+}
+
+/// <summary>How the 3D world around everything looks, on one entity of the world: the light from everywhere, until the
+/// sky gives it, and the tone curve.</summary>
+[Component(Name = "Environment", SnakeCaseFields = true)]
+public struct Environment3D
+{
+    /// <summary>Light from everywhere, what a shadow is lit by, times <see cref="AmbientIntensity"/> nits.</summary>
+    public Color AmbientColor = Color.White;
+    public float AmbientIntensity = 1000;
+    public Tonemap3D Tonemap = Tonemap3D.AgX;
+
+    public Environment3D() { }
+}
+
+public enum ExposureMode3D : byte
+{
+    /// <summary>From the frame's light, as a camera's meter would set it.</summary>
+    Automatic,
+    /// <summary>From the camera's aperture, shutter and ISO.</summary>
+    Camera,
+    /// <summary>The EV100 given.</summary>
+    Fixed,
+}
+
+public enum Metering3D : byte
+{
+    /// <summary>Every pixel alike.</summary>
+    Average,
+    /// <summary>The middle of the picture weighing most.</summary>
+    CentreWeighted,
+    /// <summary>Only a spot in the middle.</summary>
+    Spot,
+}
+
+/// <summary>How the camera beside it exposes: automatically from the frame's light, from its aperture, shutter and
+/// ISO, or as said; and how local exposure keeps a dark room and a bright window both readable. A camera without one
+/// exposes automatically, as these defaults say.</summary>
+[Component(Name = "Exposure3D", SnakeCaseFields = true)]
+public struct Exposure3D
+{
+    public ExposureMode3D Mode;
+    /// <summary>Stops brighter than the meter says.</summary>
+    public float Compensation;
+    /// <summary>The EV100 a <see cref="ExposureMode3D.Fixed"/> exposure is.</summary>
+    public float Ev100 = 10;
+    public Metering3D Metering = Metering3D.CentreWeighted;
+    /// <summary>The darkest and the brightest scene automatic exposure follows, in EV100.</summary>
+    public float MinimumEv100 = -6;
+    public float MaximumEv100 = 18;
+    /// <summary>How fast it follows the light as the scene brightens, and as it darkens: an eye's are quicker to the
+    /// bright than to the dark.</summary>
+    public float AdaptToBright = 3;
+    public float AdaptToDark = 1;
+    /// <summary>Local exposure: how much of the highlights' and of the shadows' distance from middle grey is kept (one:
+    /// all, as without), and how much of the detail on them.</summary>
+    public bool Local = true;
+    public float HighlightContrast = 0.6f;
+    public float ShadowContrast = 0.8f;
+    public float Detail = 1;
+
+    public Exposure3D() { }
+
+    public static Exposure3D FromCamera => new() { Mode = ExposureMode3D.Camera, Local = false };
+
+    public static Exposure3D At(float ev100) => new() { Mode = ExposureMode3D.Fixed, Ev100 = ev100, Local = false };
+}

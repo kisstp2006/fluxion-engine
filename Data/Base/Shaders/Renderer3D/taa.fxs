@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Temporal antialiasing, after fluxion-smooth's resolve: each pixel's history read where its motion says it was, by a
+// Catmull-Rom filter, its exposure brought to this frame's, and clamped to a box round its neighbourhood in YCoCg (its
+// moments, and every colour round it as well once the view has held still); then blended with this frame, more of
+// this frame where the history is young, where the surface is reactive (particles, hair, what lets light through), and
+// all of it where what is here now was hidden last frame: where the depth last frame left there is none of the
+// surfaces around this pixel as they were then. The box is measured and the history clamped in a tone-mapped space (Karis 2014), where one bright
+// pixel does not swamp its neighbours' moments; the blend itself is of light, so that a highlight smaller than a pixel keeps its energy as
+// the jitter moves it over the pixels. Motion is taken from the nearest depth around (dilated), and the pass writes
+// this frame's view depth for the next.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d frame_light : 0;
+texture2d depth : 1;
+texture2d motions : 2;
+texture2d history : 3;
+texture2d history_depth : 4;
+image2d rgba16f resolved : 0;
+image2d r32f resolved_depth : 1;
+
+// How far a depth may move between frames and still be the same surface: a share of the depth and a little more.
+const float depth_share_kept = 0.03;
+const float depth_kept = 0.01;
+const float far_away = 1000000000.0;
+// A box in YCoCg reaches past the colours that can be squeezed: what is clamped into it is kept to them, at most a
+// hundred thousand times the light the picture is exposed for.
+const float most_squeezed = 0.99999;
+// The group's pixels and a ring of one round them, each its colour in squeezed YCoCg and its depth: read once each,
+// for the nine pixels whose neighbourhoods take it.
+const uint group_side = 8u;
+const uint tile_side = 10u;
+const uint tile_texels = 100u;
+shared vec4 tile[100];
+
+vec3 ycocg(vec3 rgb) {
+    return vec3(0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b, 0.5 * rgb.r - 0.5 * rgb.b, -0.25 * rgb.r + 0.5 * rgb.g - 0.25 * rgb.b);
+}
+
+vec3 rgb_of(vec3 colour) {
+    float less = colour.x - colour.z;
+    return vec3(less + colour.y, colour.x + colour.z, less - colour.y);
+}
+
+vec3 squeezed(vec3 rgb) {
+    return rgb / (1.0 + max(rgb.r, max(rgb.g, rgb.b)));
+}
+
+vec3 unsqueezed(vec3 rgb) {
+    return rgb / max(1.0 - max(rgb.r, max(rgb.g, rgb.b)), 0.00001);
+}
+
+// How far along the view the depth at a pixel's middle is.
+// A pixel's depth along the view a row of the view matrix gives, this frame's or last frame's; far_away for none.
+float view_depth_at(vec2 pixel, float depth_value, vec4 row) {
+    float result = far_away;
+    if (depth_value > 0.0) {
+        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+        vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+        result = dot(row.xyz, world.xyz / world.w) + row.w;
+    }
+    return result;
+}
+
+// The history at uv through Catmull-Rom's filter in five bilinear reads (Jimenez 2016).
+vec4 history_at(vec2 uv) {
+    vec2 size = screen.xy;
+    vec2 spot = uv * size;
+    vec2 middle = floor(spot - vec2(0.5)) + vec2(0.5);
+    vec2 part = spot - middle;
+    vec2 w0 = part * (vec2(-0.5) + part * (vec2(1.0) - 0.5 * part));
+    vec2 w1 = vec2(1.0) + part * part * (vec2(-2.5) + 1.5 * part);
+    vec2 w2 = part * (vec2(0.5) + part * (vec2(2.0) - 1.5 * part));
+    vec2 w3 = part * part * (vec2(-0.5) + 0.5 * part);
+    vec2 w12 = w1 + w2;
+    vec2 at0 = (middle - vec2(1.0)) * screen.zw;
+    vec2 at3 = (middle + vec2(2.0)) * screen.zw;
+    vec2 at12 = (middle + w2 / w12) * screen.zw;
+    vec4 sum = sample_level(history, vec2(at12.x, at0.y), 0.0) * (w12.x * w0.y)
+        + sample_level(history, vec2(at0.x, at12.y), 0.0) * (w0.x * w12.y)
+        + sample_level(history, at12, 0.0) * (w12.x * w12.y)
+        + sample_level(history, vec2(at3.x, at12.y), 0.0) * (w3.x * w12.y)
+        + sample_level(history, vec2(at12.x, at3.y), 0.0) * (w12.x * w3.y);
+    float weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(sum / weight, vec4(0.0));
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 last = ivec2(int(screen.x) - 1, int(screen.y) - 1);
+    ivec2 tile_corner = ivec2(group_id.xy * group_side) - ivec2(1, 1);
+    for (uint texel = local_index; texel < tile_texels; texel = texel + group_side * group_side) {
+        ivec2 near = ivec2(clamp(vec2(tile_corner + ivec2(int(texel % tile_side), int(texel / tile_side))), vec2(0.0), vec2(last)));
+        tile[texel] = vec4(ycocg(squeezed(texel_fetch(frame_light, near, 0).rgb)), texel_fetch(depth, near, 0).x);
+    }
+    group_barrier();
+    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+        vec4 centre = texel_fetch(frame_light, at, 0);
+        float coverage = min(centre.a, 1.0);
+        float reactive = clamp(centre.a - 1.0, 0.0, 1.0);
+        vec3 mean = vec3(0.0);
+        vec3 square = vec3(0.0);
+        vec3 smallest = vec3(far_away);
+        vec3 largest = vec3(-far_away);
+        float nearest = -1.0;
+        ivec2 nearest_at = at;
+        float farthest = 2.0;
+        ivec2 farthest_at = at;
+        for (int dy = -1; dy <= 1; dy = dy + 1) {
+            for (int dx = -1; dx <= 1; dx = dx + 1) {
+                ivec2 near = ivec2(clamp(vec2(at + ivec2(dx, dy)), vec2(0.0), vec2(last)));
+                vec4 seen = tile[uint(int(local_id.y) + 1 + dy) * tile_side + uint(int(local_id.x) + 1 + dx)];
+                vec3 colour = seen.xyz;
+                smallest = min(smallest, colour);
+                largest = max(largest, colour);
+                mean = mean + colour;
+                square = square + colour * colour;
+                float depth_value = seen.w;
+                if (depth_value > nearest) {
+                    nearest = depth_value;
+                    nearest_at = near;
+                }
+                if (depth_value < farthest) {
+                    farthest = depth_value;
+                    farthest_at = near;
+                }
+            }
+        }
+        mean = mean / 9.0;
+        vec3 spread = sqrt(max(square / 9.0 - mean * mean, vec3(0.0)));
+        vec2 motion = texel_fetch(motions, nearest_at, 0).zw;
+        vec2 pixel = vec2(at) + vec2(0.5);
+        vec2 before_uv = pixel * screen.zw - motion;
+        float depth_here = texel_fetch(depth, at, 0).x;
+        float along = view_depth_at(pixel, depth_here, view_depth_row);
+        resolved_depth[at] = along;
+        vec3 result = centre.rgb;
+        float result_coverage = coverage;
+        bool inside = before_uv.x >= 0.0 && before_uv.y >= 0.0 && before_uv.x <= 1.0 && before_uv.y <= 1.0;
+        if (temporal.w > 0.5 && inside) {
+            vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);
+            vec4 before = history_at(before_uv);
+            before.rgb = before.rgb * (frame_exposure() / max(state.y, 0.0000000001));
+            // The depth last frame left there against the surfaces around this pixel as they were then, from the
+            // nearest to the farthest: on an edge, the jitter takes the depth from one side or the other, and neither
+            // was hidden.
+            ivec2 before_at = ivec2(min(before_uv * screen.xy, vec2(last)));
+            float was = texel_fetch(history_depth, before_at, 0).x;
+            float nearest_then = view_depth_at(vec2(nearest_at) + vec2(0.5), nearest, previous_view_depth_row);
+            float farthest_then = view_depth_at(vec2(farthest_at) + vec2(0.5), farthest, previous_view_depth_row);
+            bool revealed = was < nearest_then - (depth_share_kept * nearest_then + depth_kept)
+                || was > farthest_then + depth_share_kept * farthest_then + depth_kept;
+            float speed = length(motion * screen.xy);
+            float moving = clamp(speed * 0.5, 0.0, 1.0);
+            float gamma = mix(1.25, 0.85, moving);
+            // A highlight smaller than a pixel lies outside its neighbours' moments, and the jitter moves it from one
+            // pixel to the next: once the view has held still a while, the box opens to every colour around where
+            // nothing moves, so its history is not cut down each time it shows next door. Until then, it holds at
+            // least this pixel's own colour, and what a move left behind is cleared first.
+            float opened = clamp(temporal.x / temporal.y - 1.0, 0.0, 1.0) * (1.0 - moving);
+            vec3 now = ycocg(squeezed(centre.rgb));
+            vec3 low = min(mean - spread * gamma, mix(now, smallest, opened));
+            vec3 high = max(mean + spread * gamma, mix(now, largest, opened));
+            // Clamped channel by channel: pulled along the line to the box's middle instead, a highlight's history would
+            // lose its light for the least difference of colour from a grey box, whose colour has no room.
+            vec3 kept = clamp(ycocg(squeezed(before.rgb)), low, high);
+            float share = max(1.0 / (temporal.w + 1.0), temporal.z);
+            share = mix(share, 1.0, reactive);
+            share = revealed ? 1.0 : share;
+            result = mix(unsqueezed(clamp(rgb_of(kept), vec3(0.0), vec3(most_squeezed))), centre.rgb, share);
+            result_coverage = mix(before.a, coverage, share);
+        }
+        resolved[at] = vec4(result, result_coverage);
+    }
+}

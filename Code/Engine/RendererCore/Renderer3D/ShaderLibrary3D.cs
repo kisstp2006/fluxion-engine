@@ -6,21 +6,25 @@ using Fluxion.ShaderCompiler;
 namespace Fluxion.Renderer3D;
 
 /// <summary>The 3D renderer's shaders, each a <c>.fxs</c> file embedded in this library, compiled for the device's
-/// backend once each: HLSL 5.0 for Direct3D 11, DXIL for Direct3D 12, SPIR-V for Vulkan. A line
-/// <c>#include "types.fxs"</c> puts that embedded file in its place, once a shader.</summary>
+/// backend once each in the process, whichever renderer asks first: HLSL 5.0 for Direct3D 11, DXIL for Direct3D 12,
+/// SPIR-V for Vulkan. A line <c>#include "types.fxs"</c> puts that embedded file in its place, once a shader.</summary>
 internal sealed class ShaderLibrary3D(Device device)
 {
     private const string Prefix = "Fluxion.Renderer3D.";
     private const string IncludeMark = "#include \"";
+    private const string FeaturesFile = "features.fxs";
+    /// <summary>Every material extension: what features.fxs itself says.</summary>
+    public const uint AllFeatures = uint.MaxValue;
 
-    private readonly Dictionary<string, CompiledShader> _compiled = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Backend, string), CompiledShader> Compiled = new();
 
     public Backend Backend => device.Backend;
 
-    /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds.</summary>
-    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name)
+    /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
+    /// only the material extensions <paramref name="features"/> names compiled in.</summary>
+    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures)
     {
-        var module = Compile(name);
+        var module = Compile(name, features);
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
         var shader = device.CreateShader(new ShaderSources
         {
@@ -42,9 +46,10 @@ internal sealed class ShaderLibrary3D(Device device)
         return pipeline;
     }
 
-    private CompiledShader Compile(string name)
+    private CompiledShader Compile(string name, uint features)
     {
-        if (_compiled.TryGetValue(name, out var kept)) return kept;
+        var key = (device.Backend, features == AllFeatures ? name : $"{name}/{features}");
+        if (Compiled.TryGetValue(key, out var kept)) return kept;
         var target = device.Backend switch
         {
             Backend.D3D11 => ShaderTargets.Hlsl50,
@@ -52,24 +57,30 @@ internal sealed class ShaderLibrary3D(Device device)
             Backend.Vulkan => ShaderTargets.SpirvVulkan,
             _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {device.Backend}"),
         };
-        var source = Source(name + ".fxs");
+        var source = Source(name + ".fxs", features);
         var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = target });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
-        return _compiled[name] = compiled;
+        return Compiled[key] = compiled;
     }
 
-    /// <summary>An embedded shader's text with its includes in place.</summary>
-    public static string Source(string file)
+    /// <summary>An embedded shader's text with its includes in place, features.fxs said as <paramref name="features"/>
+    /// names.</summary>
+    public static string Source(string file, uint features = AllFeatures)
     {
         var text = new StringBuilder();
         var included = new HashSet<string>(StringComparer.Ordinal);
-        Append(text, file, included);
+        Append(text, file, included, features);
         return text.ToString();
     }
 
-    private static void Append(StringBuilder text, string file, HashSet<string> included)
+    private static void Append(StringBuilder text, string file, HashSet<string> included, uint features)
     {
         if (!included.Add(file)) return;
+        if (file == FeaturesFile && features != AllFeatures)
+        {
+            text.Append($"const uint material_features = {features}u;\n");
+            return;
+        }
         using var stream = typeof(ShaderLibrary3D).Assembly.GetManifestResourceStream(Prefix + file)
             ?? throw new InvalidOperationException($"the 3D renderer has no shader {file}");
         using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -77,7 +88,7 @@ internal sealed class ShaderLibrary3D(Device device)
         {
             if (line.StartsWith(IncludeMark, StringComparison.Ordinal))
             {
-                Append(text, line[IncludeMark.Length..line.LastIndexOf('"')], included);
+                Append(text, line[IncludeMark.Length..line.LastIndexOf('"')], included, features);
             }
             else text.Append(line).Append('\n');
         }

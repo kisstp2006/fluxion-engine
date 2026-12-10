@@ -1,22 +1,63 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// How a surface looks while there is no light, and the debug views: the materials, two texels each in a texture of
-// floats, and the colours each view gives a pixel. Included after types.fxs, view.fxs and placing.fxs by every shader
-// that shades or alpha-tests.
+// The materials, sixteen texels each in a texture of floats, and the colours each debug view gives a pixel. Included
+// after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests. Renderer3D's MaterialTable
+// writes the texels in this order:
+//   0  base colour (linear) and alpha
+//   1  base picture, its sampler, alpha cutoff, flags
+//   2  metallic, roughness, metal and roughness picture, normal picture
+//   3  normal scale, occlusion strength, occlusion picture, emission picture
+//   4  emission in nits (rgb), index of refraction
+//   5  specular, specular colour (rgb)
+//   6  specular picture, specular colour picture, clear coat, clear coat roughness
+//   7  clear coat picture, its roughness picture, its normal picture, its normal scale
+//   8  sheen colour (rgb), sheen roughness
+//   9  sheen colour picture, sheen roughness picture, transmission, transmission picture
+//  10  attenuation colour (rgb), attenuation distance (nought: none)
+//  11  thickness, thickness picture, iridescence, iridescence's index of refraction
+//  12  iridescence's thinnest and thickest film (nanometres), iridescence picture, its thickness picture
+//  13  anisotropy strength, rotation, anisotropy picture, dispersion
+//  14  the pictures' offset (xy) and scale (zw)
+//  15  their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, unused
+// A picture after the first is one number, its place times eight plus its sampler; -1 for none.
 
-// Each material's colour, then its picture, sampler, alpha cutoff and flags: 1024 materials a row.
 texture2d materials : 1;
 
-const uint materials_per_row = 1024u;
-const uint view_unlit = 0u;
+const uint texels_per_material = 16u;
+const uint materials_per_row = 256u;
+const uint view_lit = 0u;
 const uint view_meshlets = 1u;
 const uint view_culling = 2u;
 const uint view_overdraw = 3u;
 const uint view_normals = 4u;
 const uint view_motion = 5u;
+const uint view_unlit = 6u;
+const uint view_light_count = 7u;
+const uint view_roughness = 8u;
+const uint view_metallic = 9u;
+const uint view_albedo = 10u;
+const uint view_exposure = 11u;
 const float overdraw_step = 0.1;
 
+// A material's flags past alpha testing, both faces and unlit: which extensions it has.
+const uint material_clearcoat = 8u;
+const uint material_sheen = 16u;
+const uint material_transmission = 32u;
+const uint material_volume = 64u;
+const uint material_specular = 128u;
+const uint material_iridescence = 256u;
+const uint material_anisotropy = 512u;
+const uint material_dispersion = 1024u;
+// The material's pictures of numbers are kept in a picture array of sRGB layers, and read back to numbers.
+const uint material_normal_map = 2048u;
+const uint material_occlusion_map = 4096u;
+const uint material_bent_normals = 8192u;
+
 ivec2 material_texel(uint material, uint texel) {
-    return ivec2(int((material % materials_per_row) * 2u + texel), int(material / materials_per_row));
+    return ivec2(int((material % materials_per_row) * texels_per_material + texel), int(material / materials_per_row));
+}
+
+vec4 material_at(uint material, uint texel) {
+    return texel_fetch(materials, material_texel(material, texel), 0);
 }
 
 vec4 material_colour(uint material) {
@@ -36,7 +77,7 @@ vec3 encoded(vec3 linear_colour) {
                 linear_colour.z <= 0.0031308 ? low.z : high.z);
 }
 
-// A pixel of a debug view, or of the unlit picture when there is none: what drew it (a meshlet, a phase), where it
+// A pixel of a debug view, or of the unlit picture: what drew it (a meshlet, a phase), where it
 // faces, how it moved, or how many times it was drawn over.
 vec4 debug_look(vec4 unlit, uint meshlet_number, bool late, vec3 normal, vec2 motion) {
     vec4 result = unlit;

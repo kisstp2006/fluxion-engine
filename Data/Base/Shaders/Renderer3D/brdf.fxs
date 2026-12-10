@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The physical lighting core every lit shading model shares: GGX with height-correlated Smith masking, round and drawn
+// out along a grain; the light one bounce loses given back from the table of what a surface reflects; Schlick's and
+// F82-tint Fresnel; Lambert; Zeltner's microfibre sheen; Belcour's thin film; and specular and horizon occlusion.
+// Included by the lit passes. Reads the table at slot 6: what a surface of a roughness reflects seen from an angle,
+// (scale, bias) of its colour at a glance (Karis's split sum) in red and green.
+
+texture2d reflectance : 6;
+
+const float pi = 3.14159265;
+const float inverse_pi = 0.31830989;
+// The smoothest a surface is let be: a half float's light holds the peak of GGX no narrower.
+const float least_roughness = 0.045;
+// The table's side: its cells are read at their middles.
+const float reflectance_side = 32.0;
+
+// GGX (Trowbridge-Reitz): how many microfacets face along the half vector, for alpha the roughness squared.
+float ggx(float n_h, float alpha) {
+    float alpha_squared = alpha * alpha;
+    float spread = (n_h * alpha_squared - n_h) * n_h + 1.0;
+    return alpha_squared / (pi * spread * spread);
+}
+
+// GGX lit by a light of some size, its angular radius in half vectors squared spread: the lobe widened by the light
+// in its middle, its tail kept where a point light's is, and its energy whole.
+float ggx_lit_by(float n_h, float alpha, float spread) {
+    float alpha_squared = alpha * alpha;
+    float widened = alpha_squared + spread;
+    float n_h_squared = n_h * n_h;
+    float across = n_h_squared * widened + (1.0 - n_h_squared);
+    return (alpha_squared + 2.0 * spread * widened * n_h_squared / across) / (pi * across * across);
+}
+
+// GGX drawn out: alpha_t along the grain, alpha_b across it, t_h and b_h the half vector's share along each.
+float ggx_anisotropic(float n_h, float t_h, float b_h, float alpha_t, float alpha_b) {
+    float product = alpha_t * alpha_b;
+    vec3 spread = vec3(alpha_b * t_h, alpha_t * b_h, product * n_h);
+    float ratio = product / dot(spread, spread);
+    return product * ratio * ratio * inverse_pi;
+}
+
+// Smith's masking and shadowing, height-correlated (Heitz 2014), over 4 n.l n.v: the visibility term.
+float smith_visibility(float n_v, float n_l, float alpha) {
+    float alpha_squared = alpha * alpha;
+    float toward_view = n_l * sqrt((n_v - alpha_squared * n_v) * n_v + alpha_squared);
+    float toward_light = n_v * sqrt((n_l - alpha_squared * n_l) * n_l + alpha_squared);
+    return 0.5 / max(toward_view + toward_light, 0.0000001);
+}
+
+// The same along a grain: each direction's share along it (t) and across it (b).
+float smith_visibility_anisotropic(float alpha_t, float alpha_b, float t_v, float b_v, float t_l, float b_l, float n_v, float n_l) {
+    float toward_view = n_l * length(vec3(alpha_t * t_v, alpha_b * b_v, n_v));
+    float toward_light = n_v * length(vec3(alpha_t * t_l, alpha_b * b_l, n_l));
+    return 0.5 / max(toward_view + toward_light, 0.0000001);
+}
+
+// Schlick's Fresnel: what is reflected seen at an angle whose cosine is u, from f0 face on toward f90 at a glance.
+vec3 schlick(vec3 f0, float f90, float u) {
+    float rest = clamp(1.0 - u, 0.0, 1.0);
+    float rest_squared = rest * rest;
+    return f0 + (vec3(f90) - f0) * (rest_squared * rest_squared * rest);
+}
+
+float schlick_scalar(float f0, float f90, float u) {
+    float rest = clamp(1.0 - u, 0.0, 1.0);
+    float rest_squared = rest * rest;
+    return f0 + (f90 - f0) * (rest_squared * rest_squared * rest);
+}
+
+// F82-tint's dip, at the cosine 1/7: (1 - 1/7)^5, and 1/7 (1 - 1/7)^6.
+const float dip_schlick = 0.462664462;
+const float dip_bend = 0.056656878;
+
+// F82-tint (Hoffman 2023, Kutz et al. 2021): Schlick's curve bent down near a glance so that at the cosine 1/7, where
+// a metal's reflectance dips, it is tint times Schlick's there. A tint of white is Schlick's.
+vec3 f82_tint(vec3 f0, vec3 tint, float u) {
+    vec3 at_dip = f0 + (vec3(1.0) - f0) * dip_schlick;
+    vec3 bend = at_dip * (vec3(1.0) - tint) / dip_bend;
+    float rest = clamp(1.0 - u, 0.0, 1.0);
+    float rest_fifth = rest * rest * rest * rest * rest;
+    return clamp(f0 + (vec3(1.0) - f0) * rest_fifth - bend * (u * rest_fifth * rest), vec3(0.0), vec3(1.0));
+}
+
+// How much a dielectric of index of refraction ior reflects face on, from air.
+float f0_of_ior(float ior) {
+    float ratio = (ior - 1.0) / (ior + 1.0);
+    return ratio * ratio;
+}
+
+// The table read at a roughness and the cosine n.v, at the middles of its cells.
+vec4 reflectance_at(float roughness, float n_v) {
+    vec2 table_place = vec2(clamp(n_v, 0.0, 1.0), clamp(roughness, 0.0, 1.0)) * ((reflectance_side - 1.0) / reflectance_side)
+        + vec2(0.5 / reflectance_side);
+    return sample_level(reflectance, table_place, 0.0);
+}
+
+// What one bounce of a surface reflects in all, toward the eye, of light from everywhere: f0 * scale + f90 * bias.
+vec3 single_scatter(vec4 table, vec3 f0, float f90) {
+    return f0 * table.x + vec3(f90) * table.y;
+}
+
+// What the bounces after the first give back (Fdez-Aguera 2019): the whole of what the surface reflects of light from
+// everywhere, given single, what one bounce reflects.
+vec3 every_bounce(vec4 table, vec3 f0, vec3 single) {
+    float one_bounce = table.x + table.y;
+    float lost = 1.0 - one_bounce;
+    vec3 average = f0 + (vec3(1.0) - f0) * 0.047619;
+    vec3 more = single * average / (vec3(1.0) - average * lost);
+    return single + more * lost;
+}
+
+// What a light's gloss is multiplied by so that a rough surface loses no light (Kulla and Conty, as Filament does).
+vec3 energy_compensation(vec4 table, vec3 f0) {
+    float one_bounce = max(table.x + table.y, 0.001);
+    return vec3(1.0) + f0 * (1.0 / one_bounce - 1.0);
+}
+
+// Lambert: what a surface scatters of a light, a unit of it, over pi.
+vec3 lambert(vec3 albedo) {
+    return albedo * inverse_pi;
+}
+
+// Sheen of microfibres (Zeltner, Burley and Chiang 2022), as Cycles draws it, from their fits for a roughness: how much
+// of the light from everywhere the fibres throw back, seen at n_v.
+float sheen_albedo(float n_v, float roughness) {
+    float spread = roughness * (0.0206607 + 1.58491 * roughness) / (0.0379424 + roughness * (1.32227 + roughness));
+    float centre = roughness * (-0.193854 + roughness * (-1.14885 + roughness * (1.7932 - 0.95943 * roughness * roughness)))
+        / (0.046391 + roughness);
+    float offset = roughness * (0.000654023 + (-0.0207818 + 0.119681 * roughness) * roughness) / (1.26264 + roughness * (-1.92021 + roughness));
+    float apart = (n_v - centre) / spread;
+    return clamp(exp(-0.5 * apart * apart) / (spread * 2.50662827) + offset, 0.0, 1.0);
+}
+
+// The sheen's lobe as a transformed cosine, seen at n_v: (scale 0 skew) (0 scale 0) (0 0 1) as (scale, skew), in the
+// frame whose x is the view along the surface.
+vec2 sheen_lobe(float n_v, float roughness) {
+    float scale = (2.58126 * n_v + 0.813703 * roughness) * roughness / (1.0 + 0.310327 * n_v * n_v + 2.60994 * n_v * roughness);
+    float skew = sqrt(max(1.0 - n_v, 0.0)) * (roughness - 1.0) * roughness * roughness * roughness
+        / (0.0000254053 + 1.71228 * n_v - 1.71506 * n_v * roughness + 1.34174 * roughness * roughness);
+    return vec2(scale, skew);
+}
+
+// Specular occlusion from ambient occlusion (Lagarde 2014): less of what is round a surface reaches its gloss in a
+// crease, the less the rougher.
+float specular_occlusion(float n_v, float occlusion, float roughness) {
+    return clamp(pow(n_v + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion, 0.0, 1.0);
+}
+
+// How much of the sphere two caps share (Oat and Sander 2007), over 2 pi, for the cosines of their half-angles and of
+// the angle between their middles.
+float caps_shared(float first_cosine, float second_cosine, float between_cosine) {
+    float first = acos(clamp(first_cosine, -1.0, 1.0));
+    float second = acos(clamp(second_cosine, -1.0, 1.0));
+    float between = acos(clamp(between_cosine, -1.0, 1.0));
+    float smaller_cap = 1.0 - max(first_cosine, second_cosine);
+    if (min(first, second) <= max(first, second) - between) {
+        return smaller_cap;
+    }
+    if (first + second <= between) {
+        return 0.0;
+    }
+    float difference = abs(first - second);
+    float overlap = 1.0 - clamp((between - difference) / max(first + second - difference, 0.0001), 0.0, 1.0);
+    return overlap * overlap * (3.0 - 2.0 * overlap) * smaller_cap;
+}
+
+// Specular occlusion from a bent normal (Jimenez et al. 2016): the share of the gloss's cone round the reflection r
+// that the cone open round bent holds, the open cone as wide as the occlusion leaves it.
+float specular_occlusion_bent(vec3 bent, vec3 r, float occlusion, float roughness) {
+    float open_cosine = sqrt(clamp(1.0 - occlusion, 0.0, 1.0));
+    float gloss_cosine = exp2(-3.321928 * roughness * roughness);
+    float shared_part = caps_shared(open_cosine, gloss_cosine, dot(bent, r)) / max(1.0 - gloss_cosine, 0.0001);
+    return mix(1.0, clamp(shared_part, 0.0, 1.0), smoothstep(0.01, 0.09, roughness));
+}
+
+// Horizon occlusion for a normal map: a reflection bent below the surface it lies on comes from inside it.
+float horizon_occlusion(vec3 r, vec3 geometric_normal) {
+    float horizon = clamp(1.0 + dot(r, geometric_normal), 0.0, 1.0);
+    return horizon * horizon;
+}
+
+// The interference of a film's light at an optical path difference in nanometres, through the colour matching
+// functions' Gaussian fits in Fourier space (Belcour and Barla 2017), in linear Rec. 709.
+vec3 film_sensitivity(float path, vec3 shift) {
+    float phase = 2.0 * pi * path * 0.000000001;
+    vec3 height = vec3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+    vec3 middle = vec3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+    vec3 spread = vec3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+    vec3 xyz = height * sqrt(2.0 * pi * spread) * cos(middle * phase + shift) * exp(-phase * phase * spread);
+    xyz.x = xyz.x + 9.7470e-14 * sqrt(2.0 * pi * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+    xyz = xyz / 1.0685e-7;
+    return vec3(dot(vec3(3.2404542, -1.5371385, -0.4985314), xyz), dot(vec3(-0.9692660, 1.8760108, 0.0415560), xyz),
+                dot(vec3(0.0556434, -0.2040259, 1.0572252), xyz));
+}
+
+// Belcour and Barla 2017: the Fresnel of a thin film of index film_ior and thickness nanometres over a base whose
+// face-on reflectance is base_f0, seen at cosine u from outside: what KHR_materials_iridescence asks.
+vec3 thin_film_fresnel(float outside_ior, float film_ior, float u, float thickness, vec3 base_f0) {
+    float film = mix(outside_ior, film_ior, smoothstep(0.0, 0.03, thickness));
+    float sin_inside_squared = (outside_ior / film) * (outside_ior / film) * (1.0 - u * u);
+    if (sin_inside_squared >= 1.0) {
+        return vec3(1.0);
+    }
+    float cos_inside = sqrt(1.0 - sin_inside_squared);
+    float top_ratio = (film - outside_ior) / (film + outside_ior);
+    float reflected_top = schlick_scalar(top_ratio * top_ratio, 1.0, u);
+    float through_top = 1.0 - reflected_top;
+    float top_phase = film < outside_ior ? pi : 0.0;
+    vec3 root_f0 = sqrt(clamp(base_f0, vec3(0.0), vec3(0.9999)));
+    vec3 base_ior = (vec3(1.0) + root_f0) / (vec3(1.0) - root_f0);
+    vec3 base_ratio = (base_ior - vec3(film)) / (base_ior + vec3(film));
+    vec3 reflected_base = schlick(base_ratio * base_ratio, 1.0, cos_inside);
+    vec3 base_phase = vec3(base_ior.x < film ? pi : 0.0, base_ior.y < film ? pi : 0.0, base_ior.z < film ? pi : 0.0);
+    float path = 2.0 * film * thickness * cos_inside;
+    vec3 phase = vec3(pi - top_phase) + base_phase;
+    vec3 both = clamp(reflected_top * reflected_base, vec3(0.00001), vec3(0.9999));
+    vec3 root_both = sqrt(both);
+    vec3 once_through = through_top * through_top * reflected_base / (vec3(1.0) - both);
+    vec3 result = vec3(reflected_top) + once_through;
+    vec3 order_weight = once_through - vec3(through_top);
+    for (int order = 1; order <= 2; order = order + 1) {
+        order_weight = order_weight * root_both;
+        result = result + order_weight * 2.0 * film_sensitivity(float(order) * path, float(order) * phase);
+    }
+    return max(result, vec3(0.0));
+}

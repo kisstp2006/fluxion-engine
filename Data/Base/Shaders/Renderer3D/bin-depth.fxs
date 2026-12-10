@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The depth bins: a thread for each, writing the first and last of the binned lights whose spheres reach into its
+// slice of the view (Drobot 2017). The lights are sorted by how far along the view they are, so each bin's lights are
+// few between its first and last; the tiles say which of them reach each part of the screen. A bin no light reaches
+// has its first past its last.
+#include "lighting.fxs"
+
+// Each binned light's sphere in the world: its middle and how far it reaches.
+readonly buffer vec4 light_spheres : 0;
+image2d rgba32f bins : 0;
+
+const float nowhere = 1000000000.0;
+
+compute(64) {
+    uint bin = global_id.x;
+    uint bin_count = uint(depth_grid.z);
+    if (bin < bin_count) {
+        float near_share = float(bin) / depth_grid.z;
+        float far_share = float(bin + 1u) / depth_grid.z;
+        float nearest = depth_grid.x + near_share * near_share / depth_grid.w;
+        float farthest = bin + 1u >= bin_count ? nowhere : depth_grid.x + far_share * far_share / depth_grid.w;
+        nearest = bin == 0u ? -nowhere : nearest;
+        float first = nowhere;
+        float last = -1.0;
+        for (uint light = 0u; light < binned_count; light = light + 1u) {
+            vec4 sphere = light_spheres[light];
+            float along = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w;
+            if (along + sphere.w >= nearest && along - sphere.w <= farthest) {
+                first = min(first, float(light));
+                last = max(last, float(light));
+            }
+        }
+        bins[ivec2(int(bin), 0)] = vec4(first, last, 0.0, 0.0);
+    }
+}

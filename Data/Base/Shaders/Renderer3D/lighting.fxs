@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What a frame's light is, at uniform slot 2: the camera as the bins and the screen's rays need it, the light from
+// everywhere, the tiles and depth bins the lights are sorted into, and how the camera exposes. Renderer3D's
+// LightingBlock writes it. Included by the lit passes, the binning, exposure, temporal and tone passes.
+
+uniform Lighting : 2 {
+    // The drawing camera's inverse view and projection, without jitter: from the screen back into the world.
+    mat4 inverse_view_projection;
+    // How far along the view a point is: dot(view_depth_row.xyz, point) + view_depth_row.w.
+    vec4 view_depth_row;
+    // The same for the camera of the frame before.
+    vec4 previous_view_depth_row;
+    // Where the eye is; w is 1 for an orthographic camera, whose eye is everywhere along forward.
+    vec4 eye_place;
+    // The camera's forward (xyz), and its near plane.
+    vec4 eye_forward;
+    // Light from everywhere, in nits (rgb), until the sky gives it.
+    vec4 ambient;
+    // Tiles across, tiles down, texels a tile, and pixels along a tile's side.
+    vec4 tile_grid;
+    // The depth bins: the nearest and farthest they hold, how many, and one over the depth between.
+    vec4 depth_grid;
+    // The exposure set by hand (how much a nit is worth once exposed; nought when automatic), the compensation in
+    // stops, and the least and most EV100 automatic exposure goes to.
+    vec4 exposure_settings;
+    // How fast exposure follows the light toward bright and toward dark (stops a second), the seconds since the last
+    // frame (nought: at once), and the metering (0 average, 1 centre-weighted, 2 spot).
+    vec4 adaptation;
+    // Local exposure: how much of the highlights' and the shadows' distance from the middle is kept (one: all), the
+    // detail kept, and the stops the grid spans.
+    vec4 local_exposure;
+    // Local exposure's grid: its cells across, down and deep, and the words it is counted in.
+    vec4 local_grid;
+    // The picture: the tone curve, the output (0 sRGB, 1 scRGB, 2 HDR10), the paper white in nits, the peak in nits.
+    vec4 picture_settings;
+    // The background (linear) shown where nothing is drawn.
+    vec4 background;
+    // Temporal antialiasing: the frames the view has held still and how many pass before its box opens (xy), how much
+    // of the new frame a settled history takes, and the frames gathered since the view was cut.
+    vec4 temporal;
+    uint directional_count;
+    uint binned_count;
+    uint light_flags;
+    uint lighting_frame;
+}
+
+// light_flags past the kinds of light lights.fxs names: whether local exposure is on.
+const uint lighting_local_exposure = 8u;
+// Pixels along a tile's side, and the pixels along a local exposure cell's side.
+const float tile_pixels = 16.0;
+const uint local_cell_pixels = 32u;
+// The pre-exposed light local exposure's grid starts at, in stops.
+const float local_least_stops = -12.0;
+
+// The exposure, written by the adapt pass after the frame is shaded: what the shading reads, the next frame's (x);
+// what the frame just shaded was drawn with (y), and the frame before it (z); and the EV100 metered (w).
+texture2d exposure_state : 9;
+
+// How much a nit is worth in the light the shading draws: as set by hand, or as the adapt pass left it in a state, which
+// runs after the shading.
+float exposure_of(vec4 state) {
+    return exposure_settings.x > 0.0 ? exposure_settings.x : state.x;
+}
+
+float frame_exposure() {
+    return exposure_of(texel_fetch(exposure_state, ivec2(0, 0), 0));
+}

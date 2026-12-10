@@ -24,7 +24,8 @@ public static class ModelMeshes3D
     public static ModelDrawing3D Prepare(ImportedModel model)
     {
         var pictures = new Picture?[model.Images.Count];
-        for (var image = 0; image < pictures.Length; image++) pictures[image] = PictureOf(model.Images[image], default);
+        var numbers = NumberImages(model);
+        for (var image = 0; image < pictures.Length; image++) pictures[image] = PictureOf(model.Images[image], default, numbers[image]);
         var meshes = new Mesh3D[model.Meshes.Count];
         for (var mesh = 0; mesh < meshes.Length; mesh++) meshes[mesh] = MeshOf(model.Meshes[mesh], []);
         return new ModelDrawing3D(pictures, meshes);
@@ -66,28 +67,91 @@ public static class ModelMeshes3D
         return made;
     }
 
-    /// <summary>A material of the importer's as the renderer's: unlit for now, whatever it asks.</summary>
+    /// <summary>Which of a model's images only its materials' numbers are read from (roughness, normals, occlusion):
+    /// those are kept linear, every other as sRGB.</summary>
+    private static bool[] NumberImages(ImportedModel model)
+    {
+        var numbers = new bool[model.Images.Count];
+        var colours = new bool[model.Images.Count];
+        foreach (var material in model.Materials)
+        {
+            ref readonly var pbr = ref material.Pbr;
+            Mark(colours, pbr.BaseColorTexture, pbr.EmissiveTexture, pbr.SpecularColorTexture, pbr.SheenColorTexture);
+            Mark(numbers, pbr.MetallicRoughnessTexture, pbr.NormalTexture, pbr.OcclusionTexture, pbr.SpecularTexture);
+            Mark(numbers, pbr.ClearcoatTexture, pbr.ClearcoatRoughnessTexture, pbr.ClearcoatNormalTexture, pbr.SheenRoughnessTexture);
+            Mark(numbers, pbr.TransmissionTexture, pbr.ThicknessTexture, pbr.IridescenceTexture, pbr.IridescenceThicknessTexture);
+            Mark(numbers, pbr.AnisotropyTexture, default, default, default);
+        }
+        for (var image = 0; image < numbers.Length; image++) numbers[image] &= !colours[image];
+        return numbers;
+
+        static void Mark(bool[] marks, in TextureRef first, in TextureRef second, in TextureRef third, in TextureRef fourth)
+        {
+            foreach (var texture in (ReadOnlySpan<TextureRef>)[first, second, third, fourth])
+                if (texture.Image >= 0 && texture.Image < marks.Length) marks[texture.Image] = true;
+        }
+    }
+
+    /// <summary>A material of the importer's as the renderer's, with every extension the renderer draws. Every picture
+    /// is read where the base colour's transform puts it.</summary>
     public static Material MaterialOf(ImportedModel model, ModelMaterial material, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources,
                                       string pictureName)
     {
         ref readonly var pbr = ref material.Pbr;
-        var picture = default(Handle<Picture>);
-        var texture = pbr.BaseColorTexture;
-        if (!texture.IsNone && texture.Image < pictures.Length && !pictures[texture.Image].IsNone)
-        {
-            var sampling = SamplingOf(texture.Sampler);
-            picture = pictures[texture.Image];
-            // A picture sampled otherwise than as it was first kept is kept again, sharing its levels.
-            if (resources.Get(picture) is { } kept && kept.Sampling != sampling)
-                picture = resources.Add($"{pictureName}/{texture.Image}/{(int)sampling}",
-                    new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
-        }
+        var extensions = pbr.Extensions;
+        var placing = pbr.BaseColorTexture.IsNone ? pbr.NormalTexture : pbr.BaseColorTexture;
+        var has = (MaterialExtensions extension) => (extensions & extension) != 0;
         return new Material
         {
-            Name = material.Name, Color = pbr.BaseColor, Picture = picture,
+            Name = material.Name, Color = pbr.BaseColor, Picture = PictureFor(pbr.BaseColorTexture, pictures, resources, pictureName),
             AlphaMode = pbr.AlphaMode == AlphaMode.Mask ? AlphaMode3D.Mask : AlphaMode3D.Opaque,
-            AlphaCutoff = pbr.AlphaCutoff, DoubleSided = pbr.DoubleSided != 0, Unlit = (pbr.Extensions & MaterialExtensions.Unlit) != 0,
+            AlphaCutoff = pbr.AlphaCutoff, DoubleSided = pbr.DoubleSided != 0, Unlit = has(MaterialExtensions.Unlit),
+            Metallic = pbr.Metallic, Roughness = pbr.Roughness,
+            MetalRoughPicture = PictureFor(pbr.MetallicRoughnessTexture, pictures, resources, pictureName),
+            NormalPicture = PictureFor(pbr.NormalTexture, pictures, resources, pictureName), NormalScale = pbr.NormalScale,
+            OcclusionPicture = PictureFor(pbr.OcclusionTexture, pictures, resources, pictureName), OcclusionStrength = pbr.OcclusionStrength,
+            Emission = pbr.Emissive * (pbr.EmissiveStrength > 0 ? pbr.EmissiveStrength : 1),
+            EmissionPicture = PictureFor(pbr.EmissiveTexture, pictures, resources, pictureName),
+            Ior = pbr.Ior > 0 ? pbr.Ior : 1.5f,
+            Specular = has(MaterialExtensions.Specular) ? pbr.Specular : 1,
+            SpecularColor = has(MaterialExtensions.Specular) ? pbr.SpecularColor : Vector3.One,
+            SpecularPicture = PictureFor(pbr.SpecularTexture, pictures, resources, pictureName),
+            SpecularColorPicture = PictureFor(pbr.SpecularColorTexture, pictures, resources, pictureName),
+            Clearcoat = has(MaterialExtensions.Clearcoat) ? pbr.Clearcoat : 0, ClearcoatRoughness = pbr.ClearcoatRoughness,
+            ClearcoatPicture = PictureFor(pbr.ClearcoatTexture, pictures, resources, pictureName),
+            ClearcoatRoughnessPicture = PictureFor(pbr.ClearcoatRoughnessTexture, pictures, resources, pictureName),
+            ClearcoatNormalPicture = PictureFor(pbr.ClearcoatNormalTexture, pictures, resources, pictureName),
+            SheenColor = has(MaterialExtensions.Sheen) ? pbr.SheenColor : Vector3.Zero, SheenRoughness = pbr.SheenRoughness,
+            SheenColorPicture = PictureFor(pbr.SheenColorTexture, pictures, resources, pictureName),
+            SheenRoughnessPicture = PictureFor(pbr.SheenRoughnessTexture, pictures, resources, pictureName),
+            Transmission = has(MaterialExtensions.Transmission) ? pbr.Transmission : 0,
+            TransmissionPicture = PictureFor(pbr.TransmissionTexture, pictures, resources, pictureName),
+            Thickness = has(MaterialExtensions.Volume) ? pbr.Thickness : 0, ThicknessPicture = PictureFor(pbr.ThicknessTexture, pictures, resources, pictureName),
+            AttenuationColor = has(MaterialExtensions.Volume) ? pbr.AttenuationColor : Vector3.One, AttenuationDistance = pbr.AttenuationDistance,
+            Iridescence = has(MaterialExtensions.Iridescence) ? pbr.Iridescence : 0, IridescenceIor = pbr.IridescenceIor > 0 ? pbr.IridescenceIor : 1.3f,
+            IridescenceThicknessMinimum = pbr.IridescenceThicknessMin, IridescenceThicknessMaximum = pbr.IridescenceThicknessMax,
+            IridescencePicture = PictureFor(pbr.IridescenceTexture, pictures, resources, pictureName),
+            IridescenceThicknessPicture = PictureFor(pbr.IridescenceThicknessTexture, pictures, resources, pictureName),
+            Anisotropy = has(MaterialExtensions.Anisotropy) ? pbr.Anisotropy : 0, AnisotropyRotation = pbr.AnisotropyRotation,
+            AnisotropyPicture = PictureFor(pbr.AnisotropyTexture, pictures, resources, pictureName),
+            Dispersion = has(MaterialExtensions.Dispersion) ? pbr.Dispersion : 0,
+            PictureOffset = placing.IsNone ? Vector2.Zero : placing.Offset,
+            PictureScale = placing.IsNone || placing.Scale == Vector2.Zero ? Vector2.One : placing.Scale,
+            PictureRotation = placing.IsNone ? 0 : placing.Rotation,
         };
+    }
+
+    /// <summary>A texture's picture as the material reads it; a picture sampled otherwise than as it was first kept is
+    /// kept again, sharing its levels.</summary>
+    private static Handle<Picture> PictureFor(in TextureRef texture, ReadOnlySpan<Handle<Picture>> pictures, ResourceManager resources, string pictureName)
+    {
+        if (texture.IsNone || texture.Image >= pictures.Length || pictures[texture.Image].IsNone) return default;
+        var sampling = SamplingOf(texture.Sampler);
+        var picture = pictures[texture.Image];
+        if (resources.Get(picture) is { } kept && kept.Sampling != sampling)
+            picture = resources.Add($"{pictureName}/{texture.Image}/{(int)sampling}",
+                new Picture(kept.Width, kept.Height, kept.Format, kept.Levels) { Name = kept.Name, Sampling = sampling, Source = kept.Source });
+        return picture;
     }
 
     private static PictureSampling SamplingOf(SamplerFlags flags)
@@ -99,17 +163,17 @@ public static class ModelMeshes3D
         return sampling;
     }
 
-    /// <summary>A picture of the importer's: its BC7 levels as they are, and a DDS picture's BC1, BC3 or BC4 ones, from
-    /// the first level that is whole blocks; its RGBA texels with levels made here; or none when it was neither decoded
-    /// nor compressed.</summary>
-    public static Picture? PictureOf(ModelImage image, PictureSampling sampling)
+    /// <summary>A picture of the importer's: its BC7 or BC5 levels as they are, and a DDS picture's BC1, BC3 or BC4
+    /// ones, from the first level that is whole blocks; its RGBA texels with levels made here, linear where only numbers
+    /// are read from it; or none when it was neither decoded nor compressed.</summary>
+    public static Picture? PictureOf(ModelImage image, PictureSampling sampling, bool numbers = false)
     {
         if (image.Width <= 0 || image.Height <= 0) return null;
         var source = image.Encoded.IsEmpty ? null : image.Encoded.ToArray();
         switch (image.Format)
         {
-            case TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb or TextureFormat.Bc3 or TextureFormat.Bc3Srgb
-                or TextureFormat.Bc4:
+            case TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc5 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb
+                or TextureFormat.Bc3 or TextureFormat.Bc3Srgb or TextureFormat.Bc4:
             {
                 // Kept from the first level that is whole blocks of four by four, as GPUs ask of a compressed texture.
                 var first = 0;
@@ -120,27 +184,22 @@ public static class ModelMeshes3D
                 for (var level = 0; level < levels.Length; level++) levels[level] = image.Mip(first + level).ToArray();
                 var format = image.Format switch
                 {
-                    TextureFormat.Bc7Srgb => Format.Bc7RgbaUnormSrgb,
-                    // A DDS picture's blocks, kept as they were written.
-                    TextureFormat.Bc1Srgb => Format.Bc1RgbaUnormSrgb,
-                    TextureFormat.Bc1 => Format.Bc1RgbaUnorm,
-                    TextureFormat.Bc3Srgb => Format.Bc3RgbaUnormSrgb,
-                    TextureFormat.Bc3 => Format.Bc3RgbaUnorm,
+                    TextureFormat.Bc5 => Format.Bc5RgUnorm,
                     TextureFormat.Bc4 => Format.Bc4RUnorm,
+                    // A DDS picture's blocks, kept as they were written.
+                    TextureFormat.Bc1Srgb when !numbers => Format.Bc1RgbaUnormSrgb,
+                    TextureFormat.Bc1 or TextureFormat.Bc1Srgb => Format.Bc1RgbaUnorm,
+                    TextureFormat.Bc3Srgb when !numbers => Format.Bc3RgbaUnormSrgb,
+                    TextureFormat.Bc3 or TextureFormat.Bc3Srgb => Format.Bc3RgbaUnorm,
+                    TextureFormat.Bc7Srgb when !numbers => Format.Bc7RgbaUnormSrgb,
                     _ => Format.Bc7RgbaUnorm,
                 };
                 return new Picture(width, height, format, levels) { Name = image.Name, Sampling = sampling, Source = source };
             }
-            case TextureFormat.Rgba8Srgb or TextureFormat.Rgba8:
-                return Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling) is var made
-                    ? new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling, Source = source }
-                    : null;
             default:
-                return image.Pixels.IsEmpty ? null
-                    : new Picture(image.Width, image.Height, Format.Rgba8UnormSrgb, Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray()).Levels)
-                    {
-                        Name = image.Name, Sampling = sampling, Source = source,
-                    };
+                if (image.Pixels.IsEmpty) return null;
+                var made = Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling, numbers);
+                return new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling, Source = source };
         }
     }
 }

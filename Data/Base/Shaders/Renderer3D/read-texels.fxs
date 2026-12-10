@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A colour texture's texels as they are, four floats each, row by row from the top: what a capture of the light reads
+// back, past the eight bits the rhi reads a texture back as.
+texture2d texels : 0;
+buffer vec4 floats : 0;
+
+compute(8, 8) {
+    ivec2 size = texture_size(texels, 0);
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < size.x && at.y < size.y) {
+        floats[at.y * size.x + at.x] = texel_fetch(texels, at, 0);
+    }
+}

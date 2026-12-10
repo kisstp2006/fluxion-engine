@@ -17,6 +17,7 @@
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.glb" Link="models/animated.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.fbx" Link="models/animated.fbx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/morphs.glb" Link="models/morphs.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="cycles-spheres.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>

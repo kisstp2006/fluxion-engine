@@ -21,12 +21,19 @@ public readonly record struct Renderer3DStats(
     int MeshletsTested, int MeshletsSeen, int OutsideFrustum, int FacingAway, int TooSmall, int Hidden,
     int Clusters, int Triangles, int Overflow, double CullingMilliseconds, double FrameMilliseconds);
 
+/// <summary>How the picture is written: eight bits a channel through sRGB's curve, or for an HDR screen, scRGB's linear
+/// half floats or HDR10's PQ in Rec. 2020, into a target of <see cref="Format.Rgba16Float"/> or
+/// <see cref="Format.Rgb10A2Unorm"/>.</summary>
+public enum Output3D : byte { Sdr, ScRgb, Hdr10 }
+
 /// <summary>Draws a 3D world. Each frame the instances that changed are written; bent meshes are bent on the compute
 /// queue; every instance is culled against the frustum and last frame's depth pyramid, the meshlets of those seen the
 /// same way and by the way they face and how small they are, and what is left is drawn into depth, normals and motion.
 /// The pyramid is built from that, what the first phase hid is culled again against it and drawn too, and the pyramid
-/// is built again for the next frame. Then the meshlets drawn are shaded unlit, or as a debug view. Both drawing paths
-/// cull with the same tests.</summary>
+/// is built again for the next frame. The lights are binned by depth and by tiles of the screen, the meshlets drawn are
+/// lit into half floats of exposed light (or drawn as a debug view), gathered over frames by temporal antialiasing,
+/// metered for the next frame's exposure, exposed locally and brought into the picture by a tone curve. Both drawing
+/// paths cull with the same tests.</summary>
 public sealed class SceneRenderer3D : RenderLayer, IDisposable
 {
     private const int UniformSlot = 256;
@@ -35,6 +42,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const int PassSlotCount = MeshletsSlot + MeshletSlots;
     private const int StagesPerPhase = 3;
     private const int UniformBytes = ViewBlock.Size + PassSlotCount * UniformSlot;
+    private const int LightingOffset = (UniformBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
+    private const int UniformBufferBytes = LightingOffset + LightingBlock.Size;
     private const uint GroupSize = 64, PyramidGroup = 8;
     private const uint AfterInstances = 0, AfterMeshlets = 1, AfterEmission = 2;
     private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14;
@@ -44,6 +53,25 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
+    private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
+    // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
+    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotReflectance = 6;
+    private const uint SlotAreaLobes = 7, SlotProfiles = 8, SlotExposure = 9;
+    private const uint DepthBins = 512, TilePixels = 16, LightsPerTileTexel = 64, LocalCellPixels = 32, LocalDepth = 16, HistogramBins = 256;
+    private const uint ImageGroup = 8, HistogramGroup = 16, BinGroup = 64, LocalBlurGroup = 4;
+    /// <summary>The pixels across and down each thread of the histogram counts.</summary>
+    private const uint HistogramPixels = 2;
+    /// <summary>The stops local exposure's grid spans, from 2^-12 of the exposed light up.</summary>
+    private const float LocalStops = 20;
+    /// <summary>The least of each new frame a settled history takes, and the frames counted at most.</summary>
+    private const float LeastCurrentShare = 0.1f;
+    private const int MostTemporalFrames = 1024;
+    /// <summary>The frames the view holds still before temporal antialiasing's box opens to every colour around, and
+    /// as many again to open it: by then the history keeps no trail of the move.</summary>
+    private const int StillFramesBeforeOpening = 8;
+    private const float StartingEv100 = 10;
+    /// <summary>The lighting block's flag past the kinds of light: local exposure is on.</summary>
+    private const uint LocalExposureFlag = 8;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -51,23 +79,39 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private static readonly DepthState Shading = new(true, false, Compare.Equal);
     private static readonly DepthState Everything = new(false, false);
 
-    private static readonly VertexAttribute[] ClusterAttributes =
-    [
-        new(0, VertexFormat.Float3, 0), new(1, VertexFormat.Float3, 12), new(2, VertexFormat.UInt, 24),
-        new(3, VertexFormat.Float2, 28), new(4, VertexFormat.UInt, 36), new(5, VertexFormat.UInt, 40),
-    ];
-    private const int PrepassAttributes = 3, MaskedAttributes = 5, ShadeAttributes = 6;
+    private static readonly VertexAttribute Place = new(0, VertexFormat.Float3, 0), PreviousPlace = new(1, VertexFormat.Float3, 12);
+    private static readonly VertexAttribute Normal = new(2, VertexFormat.UInt, 24), PicturePlace = new(3, VertexFormat.Float2, 28);
+    private static readonly VertexAttribute MaterialNumber = new(4, VertexFormat.UInt, 36), ClusterNumber = new(5, VertexFormat.UInt, 40);
+    private static readonly VertexAttribute Facing = new(6, VertexFormat.UInt, 44);
+    private static readonly VertexAttribute[] PrepassAttributes = [Place, PreviousPlace, Normal, Facing];
+    private static readonly VertexAttribute[] MaskedAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing];
+    private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, ClusterNumber, Facing];
 
     private readonly Device _device;
     private readonly ShaderLibrary3D _shaders;
     private readonly RenderGraph _graph;
     private readonly CommandList _clearOnly = new(4);
     private readonly Pipeline _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound;
-    private readonly Pipeline _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw;
-    private readonly Pipeline _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw;
-    private readonly Sampler _point;
-    private readonly GpuBuffer _uniforms, _counters, _arguments;
-    private readonly byte[] _uniformBytes = new byte[UniformBytes];
+    private readonly Pipeline _cullMeshlets, _emit, _prepass, _prepassMasked;
+    private readonly Pipeline _meshPrepass, _meshPrepassMasked;
+    private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal;
+    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels;
+    private Format _toneFormat;
+    private MaterialFeatures _shadeFeatures;
+    private readonly Sampler _point, _linear;
+    private readonly GpuBuffer _uniforms, _counters, _arguments, _histogramCounts;
+    private GpuBuffer _localCounts;
+    private readonly byte[] _uniformBytes = new byte[UniformBufferBytes];
+    private readonly LightList _lights;
+    private readonly LightingTables _tables;
+    private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2];
+    private readonly Texture _exposureState;
+    private Texture _localBlurred;
+    private uint _texelsPerTile = 1, _localWidth, _localHeight;
+    private int _parity, _temporalFrames, _stillFrames;
+    private Vector4 _previousViewRow;
+    private bool _temporalOn, _meteredOn, _meteredBefore;
+    private DebugView3D _debugView;
     private GpuBuffer _items, _retests, _clusters, _clusterVertices, _clusterIndices;
     private Texture _pyramid;
     private uint _pyramidWidth, _pyramidHeight, _pyramidLevels;
@@ -79,7 +123,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
+    private GraphResource _gLight, _gBins, _gTiles, _gSpheres;
+    private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2];
+    private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
+    private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass;
+    private readonly int[] _temporalPasses = new int[2];
 
     private RenderTarget _target;
     private Vector4 _background;
@@ -113,7 +162,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Scene = new GpuScene(_device, Pool, Materials, resources);
         _shaders = new ShaderLibrary3D(_device);
         _point = _device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
-        _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBytes, true, "3D view");
+        _linear = _device.CreateSampler(new SamplerDesc
+        {
+            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
+        });
+        _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
+        _lights = new LightList(_device, resources, Materials);
+        _tables = new LightingTables(_device);
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
         _cullInstances = _shaders.CreateCompute("cull-instances");
@@ -123,53 +178,98 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _pyramidNextTwo = _shaders.CreateCompute("hiz-reduce-two");
         _skin = _shaders.CreateCompute("skin");
         _bound = _shaders.CreateCompute("skin-bounds");
-        var bindless = Materials.Bindless;
+        _binDepth = _shaders.CreateCompute("bin-depth");
+        _binTiles = _shaders.CreateCompute("bin-tiles");
+        _histogram = _shaders.CreateCompute("histogram");
+        _adapt = _shaders.CreateCompute("adapt");
+        _localSplat = _shaders.CreateCompute("local-splat");
+        _localBlur = _shaders.CreateCompute("local-blur");
+        _temporal = _shaders.CreateCompute("taa");
         if (Path == GeometryPath3D.Compute)
         {
             _cullMeshlets = _shaders.CreateCompute("cull-meshlets");
             _emit = _shaders.CreateCompute("emit-clusters");
             _prepass = Raster("prepass", PrepassFormat, Prepass, default, PrepassAttributes);
-            _prepassMasked = Raster(bindless ? "prepass-masked" : "prepass-masked-array", PrepassFormat, Prepass, default, MaskedAttributes);
-            _shade = Raster(bindless ? "shade" : "shade-array", GraphicsDevice.ColorFormat, Shading, default, ShadeAttributes);
-            _overdraw = Raster(bindless ? "shade" : "shade-array", GraphicsDevice.ColorFormat, Everything, BlendState.Additive, ShadeAttributes);
+            _prepassMasked = Raster(Materials.Bindless ? "prepass-masked" : "prepass-masked-array", PrepassFormat, Prepass, default, MaskedAttributes);
         }
         else
         {
-            _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, 0);
-            _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, 0);
-            _meshShade = Raster("mesh-shade", GraphicsDevice.ColorFormat, Shading, default, 0);
-            _meshOverdraw = Raster("mesh-shade", GraphicsDevice.ColorFormat, Everything, BlendState.Additive, 0);
+            _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, []);
+            _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, []);
         }
+        MakeShading(Materials.Features & MaterialFeatures.Compiled);
         _graph = new RenderGraph(_device);
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Count * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
+        _histogramCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[HistogramBins], false, HistogramBins * sizeof(uint), "3D exposure histogram");
+        ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
+        _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
+            MemoryMarshal.AsBytes(starting), "3D exposure");
         Resize(1, 1);
         Size(0, 0, 0);
         Build();
     }
 
-    private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, int attributes)
+    private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
+                            bool depthTarget = true)
     {
-        var (shader, _) = _shaders.Create(name);
+        var (shader, _) = _shaders.Create(name, features);
         var pipeline = _device.CreatePipeline(new PipelineSetup
         {
             Shader = shader,
-            Attributes = ClusterAttributes[..attributes],
-            Buffers = attributes > 0 ? [new VertexBufferLayout(ClusterVertexStride)] : [],
+            Attributes = attributes,
+            Buffers = attributes.Length > 0 ? [new VertexBufferLayout(ClusterVertexStride)] : [],
             Depth = depth,
             Blend = blend,
             Cull = Cull.None,
             ColorFormats = [color],
-            DepthFormat = DepthFormat,
+            DepthFormat = depthTarget ? DepthFormat : Format.None,
             Label = name,
         });
         _device.Destroy(shader);
         return pipeline;
     }
 
+    /// <summary>The shading passes made again with the material extensions <paramref name="features"/> names compiled
+    /// in: once at first, and again when a material brings one they lack.</summary>
+    private void MakeShading(MaterialFeatures features)
+    {
+        _shadeFeatures = features;
+        var bits = (uint)features;
+        if (Path == GeometryPath3D.Compute)
+        {
+            var name = Materials.Bindless ? "shade" : "shade-array";
+            Replace(ref _shade, Raster(name, LightFormat, Shading, default, ShadeAttributes, bits));
+            Replace(ref _overdraw, Raster(name, LightFormat, Everything, BlendState.Additive, ShadeAttributes, bits));
+        }
+        else
+        {
+            Replace(ref _meshShade, Raster("mesh-shade", LightFormat, Shading, default, [], bits));
+            Replace(ref _meshOverdraw, Raster("mesh-shade", LightFormat, Everything, BlendState.Additive, [], bits));
+        }
+    }
+
+    private void Replace(ref Pipeline kept, Pipeline made)
+    {
+        if (!kept.IsNone) _device.Destroy(kept);
+        kept = made;
+    }
+
+    /// <summary>What a nit is worth at an EV100: one over the light that would just white out a sensor there
+    /// (Lagarde and de Rousiers 2014).</summary>
+    private static float Exposure(float ev100) => 1 / (1.2f * MathF.Pow(2, ev100));
+
     public override int Order => RenderOrder.World;
 
     public GeometryPath3D Path { get; }
+
+    /// <summary>How the picture is written; the target given must be of the format it asks.</summary>
+    public Output3D Output { get; set; }
+    /// <summary>The nits white paper is shown at on an HDR screen, and the brightest the screen shows.</summary>
+    public float PaperWhite { get; set; } = 200;
+    public float Peak { get; set; } = 1000;
+    /// <summary>Whether a camera that jitters has its frames gathered: on by default.</summary>
+    public bool TemporalAntialiasing { get; set; } = true;
 
     /// <summary>The world drawn: the one set, or else the one the game service says is running.</summary>
     public GameWorld? World
@@ -209,6 +309,27 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// back, eight bits a channel, the depth in red.</summary>
     internal void ReadPyramid(uint level, Span<byte> rgba) => _device.ReadTexture(_pyramid, rgba, new Subresource(level, 0));
 
+    /// <summary>A colour texture's texels as they are, four floats each, the top row first: half floats and ten-bit
+    /// ones too, which the rhi reads back only as eight bits. What an HDR capture reads.</summary>
+    public void ReadLinear(Texture texture, Span<float> into)
+    {
+        var info = _device.InfoOf(texture);
+        var count = info.Width * info.Height * 4;
+        if (into.Length < count) throw new ArgumentException($"{count} floats are needed, not {into.Length}", nameof(into));
+        if (_readTexels.IsNone) _readTexels = _shaders.CreateCompute("read-texels");
+        var floats = _device.CreateBuffer(BufferKind.Storage, count * sizeof(float), false, "3D texels read");
+        var list = new CommandList(capacity: 8);
+        list.Barrier(floats, Access.Storage);
+        list.SetPipeline(_readTexels);
+        list.SetTexture(0, texture, _point);
+        list.SetStorageBuffer(0, floats);
+        list.Dispatch((info.Width + ImageGroup - 1) / ImageGroup, (info.Height + ImageGroup - 1) / ImageGroup);
+        list.Barrier(floats, Access.Read);
+        _device.Submit(list);
+        _device.ReadBuffer(floats, 0, into[..(int)count]);
+        _device.Destroy(floats);
+    }
+
     /// <summary>The render graph's passes in the order they run.</summary>
     public IEnumerable<string> Passes => _graph.Order;
 
@@ -245,8 +366,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var world = World;
         Camera3D lens = default;
         Core.Spatial.Transform3D placed = default;
+        Entity cameraEntity = default;
         var scene = world is not null && world.TryGetModule<Scene3D>(out var found) ? found : null;
-        var hasCamera = scene is not null && scene.TryFindCamera(out _, out lens, out placed);
+        var hasCamera = scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
         _background = scene?.Background ?? new World3D().Background;
         if (world is null || scene is null || !hasCamera)
         {
@@ -259,6 +381,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var remade = Pool.Upload();
         remade |= Scene.Upload();
         Materials.Upload();
+        if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0) MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
         _itemsNeeded = ItemsNeeded();
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
@@ -266,17 +389,110 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame);
         scene.Seen = _camera;
         WriteView(scene);
+        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha);
+        Materials.WritePictures();
+        if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
+        SizeTiles((uint)_lights.BinnedCount);
+        _debugView = scene.DebugView;
+        var lit = _debugView == DebugView3D.None;
+        _temporalOn = lit && lens.Jitter && TemporalAntialiasing;
+        _meteredOn = lit;
+        if (!_temporalOn) _temporalFrames = 0;
+        if (_temporalOn) _parity ^= 1;
+        _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
+        WriteLighting(world, cameraEntity, lens);
+        var binned = _lights.BinnedCount > 0;
         _graph.SetEnabled(_scatterPass, Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, Scene.SkinJobs.Count > 0);
         _graph.SetEnabled(_boundPass, Scene.BoundsJobs.Count > 0);
+        _graph.SetEnabled(_binDepthPass, binned);
+        _graph.SetEnabled(_binTilesPass, binned);
         _graph.SetEnabled(_shadePass, scene.DebugView != DebugView3D.Overdraw);
         _graph.SetEnabled(_overdrawPass, scene.DebugView == DebugView3D.Overdraw);
+        _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
+        _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
+        _graph.SetEnabled(_histogramPass, _meteredOn);
+        _graph.SetEnabled(_localSplatPass, _meteredOn);
+        _graph.SetEnabled(_localBlurPass, _meteredOn);
+        _graph.SetEnabled(_adaptPass, _meteredOn);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _graph.Execute();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _pyramidHolds = true;
         _previousPlain = _camera.PlainViewProjection;
+        _previousViewRow = LightList.ViewDepthRow(_camera.View);
         _hasPrevious = true;
+        if (_temporalOn) _temporalFrames = Math.Min(_temporalFrames + 1, MostTemporalFrames);
+        _meteredBefore |= _meteredOn;
+    }
+
+    /// <summary>The tiles' texture as wide as the frame's binned lights need: four words of sixteen lights a texel.</summary>
+    private void SizeTiles(uint binned)
+    {
+        var texels = Math.Max((binned + LightsPerTileTexel - 1) / LightsPerTileTexel, 1);
+        if (texels <= _texelsPerTile) return;
+        _texelsPerTile = Math.Max(texels, _texelsPerTile * 2);
+        _graph.Resize(_gTiles, TilesDesc());
+    }
+
+    private TextureDesc TilesDesc() => new()
+    {
+        Width = TilesAcross * _texelsPerTile, Height = TilesDown, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
+    };
+
+    private uint TilesAcross => (_width + TilePixels - 1) / TilePixels;
+    private uint TilesDown => (_height + TilePixels - 1) / TilePixels;
+
+    /// <summary>The frame's light and how it is exposed and pictured, from the world's <see cref="Environment3D"/> and
+    /// <see cref="World3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
+    private void WriteLighting(GameWorld world, Entity cameraEntity, in Camera3D lens)
+    {
+        var environment = new Environment3D();
+        foreach (var chunk in world.Entities.Query<Environment3D>())
+            if (chunk.Length > 0)
+            {
+                environment = chunk.Column<Environment3D>(0)[0];
+                break;
+            }
+        var exposure = cameraEntity.TryGet<Exposure3D>(out var given) ? given.Value : new Exposure3D();
+        var manual = exposure.Mode switch
+        {
+            ExposureMode3D.Camera => Exposure(lens.Ev100 - exposure.Compensation),
+            ExposureMode3D.Fixed => Exposure(exposure.Ev100 - exposure.Compensation),
+            _ => 0f,
+        };
+        Matrix4x4.Invert(_camera.PlainViewProjection, out var inverse);
+        var viewRow = LightList.ViewDepthRow(_camera.View);
+        var near = MathF.Max(lens.Near, 1e-4f);
+        var far = Math.Clamp(_lights.Farthest, near * 2, MathF.Max(lens.Far, near * 2));
+        var ambient = Linear(environment.AmbientColor) * environment.AmbientIntensity;
+        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0);
+        var block = new LightingBlock
+        {
+            InverseViewProjection = inverse,
+            ViewDepthRow = viewRow,
+            PreviousViewDepthRow = _hasPrevious ? _previousViewRow : viewRow,
+            EyePlace = new Vector4(_camera.Eye, _camera.Orthographic ? 1 : 0),
+            EyeForward = new Vector4(_camera.Forward, near),
+            Ambient = new Vector4(ambient, 0),
+            TileGrid = new Vector4(TilesAcross, TilesDown, _texelsPerTile, TilePixels),
+            DepthGrid = new Vector4(near, far, DepthBins, 1 / (far - near)),
+            ExposureSettings = new Vector4(manual, exposure.Compensation, exposure.MinimumEv100, exposure.MaximumEv100),
+            Adaptation = new Vector4(exposure.AdaptToBright, exposure.AdaptToDark, _meteredBefore ? world.Time.UnscaledDelta : 0, (float)exposure.Metering),
+            LocalExposure = new Vector4(exposure.HighlightContrast, exposure.ShadowContrast, exposure.Detail, LocalStops),
+            LocalGrid = new Vector4(_localWidth, _localHeight, LocalDepth, _localWidth * _localHeight * LocalDepth * 2),
+            PictureSettings = new Vector4((float)environment.Tonemap, (float)Output, PaperWhite, MathF.Max(Peak, PaperWhite)),
+            Background = _background,
+            Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
+            DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
+        };
+        MemoryMarshal.Write(_uniformBytes.AsSpan(LightingOffset), in block);
+    }
+
+    private static Vector3 Linear(Core.Graphics.Color colour)
+    {
+        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
     }
 
     private void ClearOnly(in RenderTarget target)
@@ -346,10 +562,50 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Width = _pyramidWidth, Height = _pyramidHeight, MipLevels = _pyramidLevels, Format = PyramidFormat, Usage = Usage.Storage | Usage.Sampled,
         }, label: "3D depth pyramid");
         _pyramidHolds = false;
+        MakeHistory();
         if (!_built) return;
         _graph.Replace(_gPyramid, _pyramid);
         _graph.Resize(_gDepth, Attachment(DepthFormat));
         _graph.Resize(_gPrepass, Attachment(PrepassFormat));
+        _graph.Resize(_gLight, Attachment(LightFormat));
+        _graph.Resize(_gTiles, TilesDesc());
+        for (var at = 0; at < 2; at++)
+        {
+            _graph.Replace(_gHistory[at], _history[at]);
+            _graph.Replace(_gHistoryDepth[at], _historyDepth[at]);
+        }
+        _graph.Replace(_gLocalCounts, _localCounts);
+        _graph.Replace(_gLocalBlurred, _localBlurred);
+    }
+
+    /// <summary>What the frame keeps for the next at the picture's size: temporal antialiasing's histories and local
+    /// exposure's grid, started over.</summary>
+    private void MakeHistory()
+    {
+        for (var at = 0; at < 2; at++)
+        {
+            if (!_history[at].IsNone) _device.Destroy(_history[at]);
+            if (!_historyDepth[at].IsNone) _device.Destroy(_historyDepth[at]);
+            _history[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history");
+            _historyDepth[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _width, Height = _height, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history depth");
+        }
+        _temporalFrames = 0;
+        (_localWidth, _localHeight) = ((_width + LocalCellPixels - 1) / LocalCellPixels, (_height + LocalCellPixels - 1) / LocalCellPixels);
+        var words = _localWidth * _localHeight * LocalDepth * 2;
+        if (!_localCounts.IsNone) _device.Destroy(_localCounts);
+        _localCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[words], false, words * sizeof(uint), "3D local exposure counts");
+        if (!_localBlurred.IsNone) _device.Destroy(_localBlurred);
+        _localBlurred = _device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = _localWidth, Height = _localHeight, DepthOrLayers = LocalDepth, Format = Format.Rgba16Float,
+            Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D local exposure");
     }
 
     private TextureDesc Attachment(Format format) => new() { Width = _width, Height = _height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled };
@@ -418,6 +674,20 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gPyramid = graph.Import(_pyramid, "depth pyramid", storage: true);
         _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
         _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
+        _gLight = graph.Transient(Attachment(LightFormat), "light");
+        _gBins = graph.Transient(new TextureDesc { Width = DepthBins, Height = 1, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled },
+            "depth bins");
+        _gTiles = graph.Transient(TilesDesc(), "light tiles");
+        _gSpheres = graph.Import(_lights.Spheres, "light spheres");
+        for (var at = 0; at < 2; at++)
+        {
+            _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
+            _gHistoryDepth[at] = graph.Import(_historyDepth[at], $"gathered depth {at}", storage: true);
+        }
+        _gExposure = graph.Import(_exposureState, "exposure", storage: true);
+        _gHistogram = graph.Import(_histogramCounts, "exposure histogram");
+        _gLocalCounts = graph.Import(_localCounts, "local exposure counts");
+        _gLocalBlurred = graph.Import(_localBlurred, "local exposure", storage: true);
 
         graph.AddPass("reset", Reset).Writes(_gCounters);
         _scatterPass = graph.AddPass("changed instances", Scatter).Binds(_gChanged).Binds(_gTargets).Writes(_gInstances).Index;
@@ -459,22 +729,38 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             }
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
+        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
+        _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
         if (Path == GeometryPath3D.Compute)
         {
-            _shadePass = graph.AddPass("shade", list => ShadeCompute(list, _shade))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Draws(_gDepth).Index;
-            _overdrawPass = graph.AddPass("overdraw", list => ShadeCompute(list, _overdraw))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Draws(_gDepth).Index;
+            _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure)
+                .Draws(_gDepth).Draws(_gLight).Index;
+            _overdrawPass = graph.AddPass("overdraw", list => ShadeCompute(list, true))
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure)
+                .Draws(_gDepth).Draws(_gLight).Index;
         }
         else
         {
-            _shadePass = graph.AddPass("shade", list => ShadeMesh(list, _meshShade))
+            _shadePass = graph.AddPass("shade", list => ShadeMesh(list, false))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Draws(_gDepth).Index;
-            _overdrawPass = graph.AddPass("overdraw", list => ShadeMesh(list, _meshOverdraw))
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+            _overdrawPass = graph.AddPass("overdraw", list => ShadeMesh(list, true))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Draws(_gDepth).Index;
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         }
+        // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
+        // frame; one of them runs.
+        for (var written = 0; written < 2; written++)
+            _temporalPasses[written] = graph.AddPass("temporal antialiasing", Temporal)
+                .Reads(_gLight).Reads(_gDepth).Reads(_gPrepass).Reads(_gHistory[written ^ 1]).Reads(_gHistoryDepth[written ^ 1]).Reads(_gExposure)
+                .Writes(_gHistory[written]).Writes(_gHistoryDepth[written]).Index;
+        _histogramPass = graph.AddPass("exposure histogram", Histogram)
+            .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gExposure).Writes(_gHistogram).Index;
+        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gLocalCounts).Index;
+        _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
+        _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
+        graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gLocalBlurred);
         graph.Compile();
         _built = true;
     }
@@ -725,40 +1011,165 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (phase == GpuConstants.SecondPhase) list.Timestamp(MarkCulled);
     }
 
+    /// <summary>The frame's light, cleared to nothing drawn, over the prepass's depth.</summary>
     private PassDesc ShadeTarget()
     {
-        var pass = _target.Pass();
-        if (_target.Clear is not null) pass.Colors[0].ClearColor = Encoded(_background);
+        var pass = new PassDesc { ColorCount = 1 };
+        pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Clear, ClearColor = new Color4(0, 0, 0, 0) };
         pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
         return pass;
     }
 
-    private void ShadeCompute(CommandList list, Pipeline pipeline)
+    private void BindLighting(CommandList list) => list.SetUniformBuffer(SlotLighting, _uniforms, LightingOffset, LightingBlock.Size);
+
+    /// <summary>What the lit passes read besides the materials: the lights and their bins, the tables, the exposure.</summary>
+    private void BindLights(CommandList list)
+    {
+        BindLighting(list);
+        list.SetTexture(SlotLights, _lights.Texture, _point);
+        list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
+        list.SetTexture(SlotBins, _graph.TextureOf(_gBins), _point);
+        list.SetTexture(SlotReflectance, _tables.Reflectance, _linear);
+        list.SetTexture(SlotAreaLobes, _tables.AreaLobes, _linear);
+        list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+    }
+
+    private void ShadeCompute(CommandList list, bool overdraw)
     {
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(pipeline);
+        list.SetPipeline(overdraw ? _overdraw : _shade);
         BindView(list);
         BindPictures(list);
+        BindLights(list);
         list.SetVertexBuffer(0, _clusterVertices);
         list.SetIndexBuffer(_clusterIndices, IndexFormat.U32);
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.SolidKind));
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.MaskedKind));
         list.EndPass();
-        list.Timestamp(MarkShaded);
     }
 
-    private void ShadeMesh(CommandList list, Pipeline pipeline)
+    private void ShadeMesh(CommandList list, bool overdraw)
     {
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(pipeline);
+        list.SetPipeline(overdraw ? _meshOverdraw : _meshShade);
         BindView(list);
         BindMeshBuffers(list);
         list.SetStorageBuffer(5, _counters);
         list.SetStorageBuffer(7, _clusters);
         BindPictures(list);
+        BindLights(list);
         list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
+        list.EndPass();
+    }
+
+    private void BinByDepth(CommandList list)
+    {
+        list.SetPipeline(_binDepth);
+        BindLighting(list);
+        list.SetStorageBuffer(0, _lights.Spheres);
+        list.SetStorageTexture(0, _graph.TextureOf(_gBins));
+        list.Dispatch((DepthBins + BinGroup - 1) / BinGroup);
+    }
+
+    private void BinIntoTiles(CommandList list)
+    {
+        list.SetPipeline(_binTiles);
+        BindView(list);
+        BindLighting(list);
+        list.SetStorageBuffer(0, _lights.Spheres);
+        list.SetTexture(0, _pyramid, _point);
+        list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
+        list.Dispatch((TilesAcross * _texelsPerTile + ImageGroup - 1) / ImageGroup, (TilesDown + ImageGroup - 1) / ImageGroup);
+    }
+
+    private void Temporal(CommandList list)
+    {
+        list.SetPipeline(_temporal);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, _graph.TextureOf(_gLight), _point);
+        list.SetTexture(1, _graph.TextureOf(_gDepth), _point);
+        list.SetTexture(2, _graph.TextureOf(_gPrepass), _point);
+        list.SetTexture(3, _history[_parity ^ 1], _linear);
+        list.SetTexture(4, _historyDepth[_parity ^ 1], _point);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+        list.SetStorageTexture(0, _history[_parity]);
+        list.SetStorageTexture(1, _historyDepth[_parity]);
+        list.Dispatch((_width + ImageGroup - 1) / ImageGroup, (_height + ImageGroup - 1) / ImageGroup);
+    }
+
+    /// <summary>The frame's light as the passes after the shading read it: gathered, where temporal antialiasing ran.</summary>
+    private Texture FrameLight => _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
+
+    private void Histogram(CommandList list)
+    {
+        list.SetPipeline(_histogram);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, FrameLight, _point);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+        list.SetStorageBuffer(0, _histogramCounts);
+        const uint across = HistogramGroup * HistogramPixels;
+        list.Dispatch((_width + across - 1) / across, (_height + across - 1) / across);
+    }
+
+    private void LocalSplat(CommandList list)
+    {
+        list.SetPipeline(_localSplat);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, FrameLight, _point);
+        list.SetStorageBuffer(0, _localCounts);
+        list.Dispatch(_localWidth, _localHeight);
+    }
+
+    private void LocalBlur(CommandList list)
+    {
+        list.SetPipeline(_localBlur);
+        BindLighting(list);
+        list.SetStorageBuffer(0, _localCounts);
+        list.SetStorageTexture(0, _localBlurred);
+        list.Dispatch((_localWidth + LocalBlurGroup - 1) / LocalBlurGroup, (_localHeight + LocalBlurGroup - 1) / LocalBlurGroup,
+            (LocalDepth + LocalBlurGroup - 1) / LocalBlurGroup);
+    }
+
+    private void Adapt(CommandList list)
+    {
+        list.SetPipeline(_adapt);
+        BindLighting(list);
+        list.SetStorageBuffer(0, _histogramCounts);
+        list.SetStorageBuffer(1, _localCounts);
+        list.SetStorageTexture(0, _exposureState);
+        list.Dispatch(1);
+    }
+
+    /// <summary>The picture into the layer's target: the tone pass's pipeline is made for the target's format the first
+    /// time it is drawn into.</summary>
+    private void Tone(CommandList list)
+    {
+        var format = Output switch
+        {
+            Output3D.ScRgb => Format.Rgba16Float,
+            Output3D.Hdr10 => Format.Rgb10A2Unorm,
+            _ => !_target.Texture.IsNone ? _device.InfoOf(_target.Texture).Format : GraphicsDevice.ColorFormat,
+        };
+        if (_tone.IsNone || format != _toneFormat)
+        {
+            Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
+            _toneFormat = format;
+        }
+        list.BeginPass(_target.Pass());
+        list.SetViewport(new Viewport(0, 0, _width, _height));
+        list.SetPipeline(_tone);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, FrameLight, _point);
+        list.SetTexture(2, _tables.BlueNoise, _point);
+        list.SetTexture(3, _localBlurred, _linear);
+        list.Draw(3);
         list.EndPass();
         list.Timestamp(MarkShaded);
     }
@@ -796,14 +1207,21 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _tone, _readTexels,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
-        ReadOnlySpan<GpuBuffer> buffers = [_uniforms, _counters, _arguments, _items, _retests, _clusters, _clusterVertices, _clusterIndices];
+        ReadOnlySpan<GpuBuffer> buffers =
+            [_uniforms, _counters, _arguments, _items, _retests, _clusters, _clusterVertices, _clusterIndices, _histogramCounts, _localCounts];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        if (!_pyramid.IsNone) _device.Destroy(_pyramid);
+        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _exposureState, _localBlurred];
+        foreach (var texture in textures)
+            if (!texture.IsNone) _device.Destroy(texture);
+        _lights.Dispose();
+        _tables.Dispose();
         _device.Destroy(_point);
+        _device.Destroy(_linear);
         Scene.Dispose();
         Materials.Dispose();
         Pool.Dispose();

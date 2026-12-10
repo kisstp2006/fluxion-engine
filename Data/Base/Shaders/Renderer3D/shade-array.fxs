@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The compute path's shading: the clusters drawn again where the prepass left their depth, each pixel its material's
-// colour times its picture's (no light yet), or a debug view's: its pictures from the layers of one array, where
-// there is no table.
+// The compute path's shading as shade.fxs does it, its pictures from the layers of one array, where there is no table.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
 #include "look.fxs"
+#include "features.fxs"
+#include "brdf.fxs"
+#include "lighting.fxs"
+#include "lights.fxs"
 
 attribute vec3 place : 0;
 attribute vec3 previous_place : 1;
@@ -13,34 +15,51 @@ attribute uint normal_word : 2;
 attribute vec2 picture_place : 3;
 attribute uint material_number : 4;
 attribute uint cluster_number : 5;
+attribute uint facing_word : 6;
 
 texture2d_array pictures : 2;
 
+// A picture's number is its layer times eight, plus a sampler the array does without.
+vec4 picture_colour(float code, vec2 at) {
+    return sample(pictures, vec3(at, floor(code * 0.125)));
+}
+
+// Every layer is sRGB: a picture of numbers is read back to what was written.
+vec4 picture_numbers(float code, vec2 at) {
+    vec4 read = picture_colour(code, at);
+    return vec4(encoded(read.rgb), read.a);
+}
+
+vec4 picture_level(float code, vec2 at, float level) {
+    return sample_level(pictures, vec3(at, floor(code * 0.125)), level);
+}
+
 varying vec3 normal;
+varying vec3 surface_place;
 varying vec4 now_place;
 varying vec4 before_place;
 varying vec2 uv;
 varying int material;
 varying int cluster;
+// One where the instance is mirrored: its front faces wind the other way.
+varying int mirrored;
 
-const uint late_bit = 2147483648u;
+#include "shade-pixel.fxs"
 
 vertex {
     position = view_projection * vec4(place, 1.0);
+    surface_place = place;
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);
     normal = unfolded(normal_word);
     uv = picture_place;
     material = int(material_number);
     cluster = int(cluster_number);
+    mirrored = int(facing_word);
 }
 
 fragment {
-    uint chosen = uint(material);
-    vec4 details = material_details(chosen);
-    vec4 unlit = material_colour(chosen) * sample(pictures, vec3(uv, details.x));
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
-    uint number = uint(cluster);
-    vec4 shown = debug_look(vec4(unlit.rgb, 1.0), number & (late_bit - 1u), (number & late_bit) != 0u, normalize(normal), motion);
-    target = vec4(debug_view == view_overdraw ? shown.rgb : encoded(shown.rgb), 1.0);
+    bool back_face = mirrored != 0 ? front_facing : !front_facing;
+    target = shaded_pixel(surface_place, normal, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
 }
