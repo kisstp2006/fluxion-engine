@@ -12,6 +12,8 @@ namespace Fluxion.Renderer3D;
 public static class ModelMeshes3D
 {
     private const int JointsPerVertex = 4;
+    /// <summary>The texels a side of a compressed block.</summary>
+    private const int BlockSide = 4;
 
     /// <summary>The meshes of <paramref name="model"/>, in its order, kept in <paramref name="resources"/> as
     /// <c>name/mesh/i</c>, with their materials and pictures beside them.</summary>
@@ -97,20 +99,37 @@ public static class ModelMeshes3D
         return sampling;
     }
 
-    /// <summary>A picture of the importer's: its BC7 levels as they are, its RGBA texels with levels made here, or
-    /// none when it was neither decoded nor compressed.</summary>
+    /// <summary>A picture of the importer's: its BC7 levels as they are, and a DDS picture's BC1, BC3 or BC4 ones, from
+    /// the first level that is whole blocks; its RGBA texels with levels made here; or none when it was neither decoded
+    /// nor compressed.</summary>
     public static Picture? PictureOf(ModelImage image, PictureSampling sampling)
     {
         if (image.Width <= 0 || image.Height <= 0) return null;
         var source = image.Encoded.IsEmpty ? null : image.Encoded.ToArray();
         switch (image.Format)
         {
-            case TextureFormat.Bc7Srgb or TextureFormat.Bc7:
+            case TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb or TextureFormat.Bc3 or TextureFormat.Bc3Srgb
+                or TextureFormat.Bc4:
             {
-                var levels = new byte[Math.Max(image.MipCount, 1)][];
-                for (var level = 0; level < levels.Length; level++) levels[level] = image.Mip(level).ToArray();
-                var format = image.Format == TextureFormat.Bc7Srgb ? Format.Bc7RgbaUnormSrgb : Format.Bc7RgbaUnorm;
-                return new Picture(image.Width, image.Height, format, levels) { Name = image.Name, Sampling = sampling, Source = source };
+                // Kept from the first level that is whole blocks of four by four, as GPUs ask of a compressed texture.
+                var first = 0;
+                while (first < image.MipCount - 1 && (((image.Width >> first) | (image.Height >> first)) & (BlockSide - 1)) != 0) first++;
+                var (width, height) = (Math.Max(image.Width >> first, 1), Math.Max(image.Height >> first, 1));
+                if (((width | height) & (BlockSide - 1)) != 0) return null;
+                var levels = new byte[Math.Max(image.MipCount - first, 1)][];
+                for (var level = 0; level < levels.Length; level++) levels[level] = image.Mip(first + level).ToArray();
+                var format = image.Format switch
+                {
+                    TextureFormat.Bc7Srgb => Format.Bc7RgbaUnormSrgb,
+                    // A DDS picture's blocks, kept as they were written.
+                    TextureFormat.Bc1Srgb => Format.Bc1RgbaUnormSrgb,
+                    TextureFormat.Bc1 => Format.Bc1RgbaUnorm,
+                    TextureFormat.Bc3Srgb => Format.Bc3RgbaUnormSrgb,
+                    TextureFormat.Bc3 => Format.Bc3RgbaUnorm,
+                    TextureFormat.Bc4 => Format.Bc4RUnorm,
+                    _ => Format.Bc7RgbaUnorm,
+                };
+                return new Picture(width, height, format, levels) { Name = image.Name, Sampling = sampling, Source = source };
             }
             case TextureFormat.Rgba8Srgb or TextureFormat.Rgba8:
                 return Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling) is var made

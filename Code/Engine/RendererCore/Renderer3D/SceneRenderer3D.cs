@@ -218,6 +218,25 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Instances written to the GPU in the last frame: none for a still world.</summary>
     public int InstancesWritten => Scene.Written;
 
+    /// <summary>Bytes of the GPU the finer levels of unbent meshes may take, streamed a page at a time by the error each
+    /// frame asks for; nought, as it starts, keeps every mesh whole. Set before the first mesh is drawn: a mesh is kept
+    /// whole or streamed from the frame it is first drawn in.</summary>
+    public long GeometryBudget
+    {
+        get => Pool.Streaming.Budget;
+        set => Pool.Streaming.Budget = value;
+    }
+
+    /// <summary>Bytes of pages brought in a frame, after the first, which brings all it asks for.</summary>
+    public long GeometryPerFrame
+    {
+        get => Pool.Streaming.FrameBytes;
+        set => Pool.Streaming.FrameBytes = value;
+    }
+
+    /// <summary>What the last frame streamed of meshes' levels.</summary>
+    public GeometryStreaming3D GeometryStreaming => Pool.Streaming.Stats;
+
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
     {
         var started = Stopwatch.GetTimestamp();
@@ -236,6 +255,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         }
         if (target.Width != _width || target.Height != _height) Resize(target.Width, target.Height);
         Scene.Gather(world, world.Time.Alpha);
+        Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame), scene.LodErrorPixels, _height);
         var remade = Pool.Upload();
         remade |= Scene.Upload();
         Materials.Upload();

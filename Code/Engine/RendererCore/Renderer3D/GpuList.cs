@@ -76,6 +76,15 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     /// <summary>Forgets every item, keeping the room.</summary>
     public void Clear() => Count = 0;
 
+    /// <summary>Writes items to the GPU now where the buffer already has room for them, else with the rest of what
+    /// changed: for spans far apart, which <see cref="Upload"/> would write as one span from the first to the last.</summary>
+    public void WriteThrough(int from, int count)
+    {
+        if (count <= 0) return;
+        if (Buffer.IsNone || from + count > _gpuCapacity) Changed(from, count);
+        else device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, count));
+    }
+
     public void Set(int index, in T value)
     {
         _items[index] = value;

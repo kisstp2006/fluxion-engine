@@ -36,6 +36,12 @@ public struct Meshlet3D
     /// of it.</summary>
     public Vector4 ParentSphere;
     public float ParentError = float.MaxValue;
+    /// <summary>The group it is in and the group it was simplified from, among the mesh's: what a streamed mesh loads
+    /// and drops together. <see cref="NoGroup"/> where there is none: a level-nought meshlet's source, and both for
+    /// meshlets given by hand.</summary>
+    public int Group = NoGroup, Source = NoGroup;
+
+    public const int NoGroup = -1;
 }
 
 /// <summary>A mesh of the 3D world: its vertices, its triangles in surfaces of one material each, and the meshlets
@@ -133,6 +139,7 @@ public sealed class Mesh3D
                 Level = (int)meshlet.Level,
                 LodSphere = new Vector4(meshlet.LodCenter, meshlet.LodRadius), LodError = meshlet.LodError,
                 ParentSphere = new Vector4(meshlet.ParentCenter, meshlet.ParentRadius), ParentError = meshlet.ParentError,
+                Group = (int)meshlet.Group, Source = meshlet.Source == Meshlet.NoGroup ? Meshlet3D.NoGroup : (int)meshlet.Source,
             };
             for (var triangle = 0; triangle < meshlet.TriangleCount; triangle++)
             {

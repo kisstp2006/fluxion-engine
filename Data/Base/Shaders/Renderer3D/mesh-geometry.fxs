@@ -62,7 +62,7 @@ task(32) {
         if ((items[at].lanes & (1u << lane)) != 0u
             && level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
                 instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
-                instances[instance].flags, instances[instance].sphere)) {
+                instances[instance].flags, instances[instance].sphere, meshlets[meshlet].counts)) {
             uint flags = instances[instance].flags;
             vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
             vec3 apex = vec3(meshlets[meshlet].apex_x, meshlets[meshlet].apex_y, meshlets[meshlet].apex_z);

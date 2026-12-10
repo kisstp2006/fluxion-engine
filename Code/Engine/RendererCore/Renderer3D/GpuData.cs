@@ -169,6 +169,8 @@ internal static class GpuConstants
 {
     public const uint NoMaterial = uint.MaxValue, NoMorphs = uint.MaxValue, NoSkin = uint.MaxValue;
     public const uint MeshletNoCone = 1u << 16, MeshletDoubleSided = 1u << 17;
+    /// <summary>A streamed mesh's meshlet whose page is not on the GPU, and one whose finer meshlets' page is not.</summary>
+    public const uint MeshletAway = 1u << 18, MeshletFinerAway = 1u << 19;
     public const int MeshletVertexLimit = 64, MeshletTriangleLimit = 124, MeshletLanes = 32;
     public const uint DispatchWidth = 1024;
     public const uint FirstPhase = 0, SecondPhase = 1, SolidKind = 0, MaskedKind = 1;

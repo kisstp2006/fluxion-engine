@@ -32,13 +32,18 @@ bool error_shows(float error, float scale, float away) {
 // Whether a meshlet is the one of its overlap to draw: the group it is in would show simplified further, and the
 // group it was simplified from does not. Seen from the nearest point of each group's sphere, which holds those of the
 // groups it was made from, so that every finer group shows where a coarser one does; a bent instance's meshlets are
-// all seen from its own sphere, so that they agree however its bones move them.
+// all seen from its own sphere, so that they agree however its bones move them. Of a streamed mesh, a meshlet not on
+// the GPU is never drawn, and one whose finer meshlets are not is drawn however near.
 bool level_chosen(vec4 lod_sphere, float lod_error, vec4 parent_sphere, float parent_error,
-                  vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, vec4 instance_sphere) {
+                  vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, vec4 instance_sphere, uint counts) {
+    if ((counts & meshlet_away) != 0u) {
+        return false;
+    }
     bool bent = (flags & instance_bent) != 0u;
     vec4 lod_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, lod_sphere.xyz), lod_sphere.w * scale);
     vec4 parent_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, parent_sphere.xyz), parent_sphere.w * scale);
-    return error_shows(parent_error, scale, nearest_distance(parent_place)) && !error_shows(lod_error, scale, nearest_distance(lod_place));
+    return error_shows(parent_error, scale, nearest_distance(parent_place))
+        && ((counts & meshlet_finer_away) != 0u || !error_shows(lod_error, scale, nearest_distance(lod_place)));
 }
 
 // Whether every triangle of a meshlet faces away from the culling camera: its cone is in the world, its apex too.

@@ -6,11 +6,14 @@ namespace Fluxion.Renderer3D;
 /// <summary>Every mesh drawn, kept on the GPU in buffers shared by all: their vertices in one pool, their meshlets of
 /// every level of detail and the meshlets' vertex and triangle words, the meshes themselves and their levels, and for
 /// bent meshes their joints and weights, their morphs by vertex and the bones each meshlet hangs from. A mesh is added
-/// the first frame it is drawn in.</summary>
+/// the first frame it is drawn in. With a budget for streaming, an unbent mesh's finer levels come and go a page at a
+/// time: see <see cref="ClusterStreaming"/>.</summary>
 internal sealed class GeometryPool : IDisposable
 {
     private const int FirstVertices = 1 << 16, FirstMeshlets = 1 << 12, FirstMeshes = 64;
     private const float WeightScale = 65535;
+    /// <summary>The most vertices a meshlet's counts can say it has.</summary>
+    private const int MostMeshletVertices = 256;
 
     /// <summary>What the CPU keeps of a mesh on the GPU: where its parts are, and the spheres each joint's vertices are
     /// in, for a bent instance's bounds.</summary>
@@ -28,6 +31,17 @@ internal sealed class GeometryPool : IDisposable
         /// <summary>Whether its instances are bent: by bones, morphs or both.</summary>
         public bool Bendable => Mesh.Skinned || Mesh.MorphCount > 0;
         public int JointCount => JointSpheres.Length;
+        /// <summary>A streamed mesh's pages, one after another among <see cref="ClusterStreaming"/>'s; none for a mesh
+        /// kept whole.</summary>
+        public int FirstPage, PageCount;
+        /// <summary>A streamed mesh's: where each of its meshlets is among the pool's, where its levels start, each
+        /// level's least error, how many of each level's meshlets have their finer ones away, and the largest error of
+        /// its pages.</summary>
+        public int[] PlaceOfMeshlet = [];
+        public int FirstLevel;
+        public float[] LeastErrors = [];
+        public int[] FinerAway = [];
+        public float MostPageError;
     }
 
     public GeometryPool(Device device)
@@ -42,6 +56,7 @@ internal sealed class GeometryPool : IDisposable
         MorphDeltas = new(device, "3D morph deltas", 1);
         MeshletSkins = new(device, "3D meshlet bones", 1);
         MeshletBones = new(device, "3D meshlet bone list", 1);
+        Streaming = new ClusterStreaming(this);
     }
 
     public GpuList<GpuVertex> Vertices { get; }
@@ -55,6 +70,7 @@ internal sealed class GeometryPool : IDisposable
     public GpuList<GpuMeshletSkin> MeshletSkins { get; }
     public GpuList<uint> MeshletBones { get; }
     public List<Entry> Entries { get; } = [];
+    public ClusterStreaming Streaming { get; }
 
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place.</summary>
@@ -76,12 +92,17 @@ internal sealed class GeometryPool : IDisposable
         }
         var entry = new Entry { Mesh = mesh, Index = Entries.Count };
         var vertexCount = mesh.VertexCount;
-        entry.VertexBase = Vertices.Reserve(vertexCount);
+        // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
+        var streamed = Streaming.Takes(mesh);
+        int[]? keptPlace = null;
+        var keptCount = vertexCount;
+        if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
+        entry.VertexBase = Vertices.Reserve(keptCount);
         for (var vertex = 0; vertex < vertexCount; vertex++)
-            Vertices[entry.VertexBase + vertex] = new GpuVertex
-            {
-                Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex],
-            };
+        {
+            var place = keptPlace is null ? vertex : keptPlace[vertex];
+            if (place >= 0) Vertices[entry.VertexBase + place] = Vertex(mesh, vertex);
+        }
 
         var skinBase = GpuConstants.NoSkin;
         if (mesh.Skinned) skinBase = (uint)AddSkin(mesh);
@@ -100,6 +121,9 @@ internal sealed class GeometryPool : IDisposable
             (levels[level].LeastError, levelLow[level], levelHigh[level]) = (float.MaxValue, new Vector3(float.MaxValue), new Vector3(float.MinValue));
         var solid = 0;
         Span<bool> jointUsed = mesh.Skinned ? new bool[JointCount(mesh)] : default;
+        Span<uint> keptWords = stackalloc uint[MostMeshletVertices];
+        var finerAway = streamed ? new int[levelCount] : null;
+        if (streamed) entry.PlaceOfMeshlet = new int[meshlets.Length];
         foreach (var at in KindAndLevelOrder(meshlets, surfaceMasked, levelCount))
         {
             ref readonly var meshlet = ref meshlets[at];
@@ -120,11 +144,29 @@ internal sealed class GeometryPool : IDisposable
                 var (center, radius) = (new Vector3(sphere.X, sphere.Y, sphere.Z), new Vector3(sphere.W));
                 (levelLow[meshlet.Level], levelHigh[meshlet.Level]) = (Vector3.Min(levelLow[meshlet.Level], center - radius), Vector3.Max(levelHigh[meshlet.Level], center + radius));
             }
-            var vertexOffset = MeshletData.Add(meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount));
-            var triangleOffset = MeshletData.Add(meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
+            // A streamed mesh's meshlet in a page starts away, its words brought with the page; one simplified from a
+            // page starts with its finer meshlets away.
+            var away = streamed && meshlet.ParentError < float.MaxValue;
+            var fromPage = streamed && meshlet.Source != Meshlet3D.NoGroup;
+            if (streamed) entry.PlaceOfMeshlet[at] = Meshlets.Count;
+            if (fromPage) finerAway![meshlet.Level]++;
+            int vertexOffset = 0, triangleOffset = 0;
+            if (!away)
+            {
+                var words = meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount);
+                if (keptPlace is null) vertexOffset = MeshletData.Add(words);
+                else
+                {
+                    for (var word = 0; word < words.Length; word++) keptWords[word] = (uint)keptPlace[words[word]];
+                    vertexOffset = MeshletData.Add(keptWords[..words.Length]);
+                }
+                triangleOffset = MeshletData.Add(meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
+            }
             var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
             if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
             if (surfaceTwoSided[meshlet.Surface]) counts |= GpuConstants.MeshletDoubleSided;
+            if (away) counts |= GpuConstants.MeshletAway;
+            if (fromPage) counts |= GpuConstants.MeshletFinerAway;
             var skin = 0u;
             if (mesh.Skinned || mesh.MorphCount > 0)
                 skin = (uint)AddMeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed);
@@ -141,11 +183,18 @@ internal sealed class GeometryPool : IDisposable
         }
         entry.MeshletCount = Meshlets.Count - entry.FirstMeshlet;
         var firstLevel = Levels.Reserve(levelCount);
+        if (streamed) (entry.FirstLevel, entry.LeastErrors, entry.FinerAway) = (firstLevel, new float[levelCount], finerAway!);
         for (var level = 0; level < levelCount; level++)
         {
             // The box round the level's groups, and the sphere round the box.
             var (low, high) = (levelLow[level], levelHigh[level]);
             levels[level].Sphere = low.X > high.X ? Vector4.Zero : new Vector4((low + high) / 2, Vector3.Distance(low, high) / 2);
+            // A level with meshlets whose finer ones are away may be drawn however near.
+            if (streamed)
+            {
+                entry.LeastErrors[level] = levels[level].LeastError;
+                if (finerAway![level] > 0) levels[level].LeastError = 0;
+            }
             Levels[firstLevel + level] = levels[level];
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
@@ -159,8 +208,13 @@ internal sealed class GeometryPool : IDisposable
         });
         mesh.GpuIndex = entry.Index;
         Entries.Add(entry);
+        if (streamed) Streaming.Add(entry);
         return entry;
     }
+
+    /// <summary>A mesh's vertex as the GPU keeps it.</summary>
+    internal static GpuVertex Vertex(Mesh3D mesh, int vertex) =>
+        new() { Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex] };
 
     private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
 

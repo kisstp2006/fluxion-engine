@@ -159,6 +159,20 @@ internal sealed class GpuScene : IDisposable
         Settle();
     }
 
+    /// <summary>Hands <paramref name="streaming"/> each unbent instance of a streamed mesh that is drawn: what asks for
+    /// its pages.</summary>
+    internal void AskForPages(ClusterStreaming streaming)
+    {
+        for (var slot = 0; slot < Count; slot++)
+        {
+            ref readonly var kept = ref _slots[slot];
+            if (kept.Mesh < 0 || kept.Bent) continue;
+            var entry = _pool.Entries[kept.Mesh];
+            ref readonly var gpu = ref Instances[slot];
+            if (entry.PageCount > 0 && gpu.Layers != 0) streaming.Ask(entry, kept.World, gpu.Scale);
+        }
+    }
+
     /// <summary>Whether rows' bytes are as they were kept.</summary>
     private static bool Same<T>(ReadOnlySpan<T> now, ReadOnlySpan<T> kept, int from, int rows) where T : unmanaged =>
         MemoryMarshal.AsBytes(now.Slice(from, rows)).SequenceEqual(MemoryMarshal.AsBytes(kept.Slice(from, rows)));
