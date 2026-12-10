@@ -3,10 +3,18 @@
 // targets, and a still world writing nothing; then pictures on every device this machine has, along each path it
 // draws: a box where it should be, a wall hiding what is behind it, what is behind the camera never drawn, a picture's
 // cut-out, a mesh bent by bones and one by a morph, what a wall hid drawn in the same frame it moves away, the debug
-// views, and the two paths drawing the same picture. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent
-// and with an expression. With "bench" it times 100 000 instances instead; with "games FOLDER", every model there.
+// views, and the two paths drawing the same picture; and models through the Import and Animation plugins, a skinned one
+// as its skin stands at rest and as a clip bends it, a morphed one as its weights do, an animator told when its
+// model is on screen. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent and with an expression. With
+// "bench" it times 100 000 instances instead; with "games FOLDER", every model there.
 using System.Diagnostics;
 using System.Numerics;
+using Fluxion.Animation.Animators;
+using Fluxion.Animation.Clips;
+using Fluxion.Animation.Players;
+using Fluxion.Animation.Skeletons;
+using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
@@ -14,6 +22,7 @@ using Fluxion.Core.Spatial;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
 using Fluxion.Import;
+using Fluxion.Plugins.Import;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
@@ -159,6 +168,8 @@ foreach (var (name, open) in setups)
         {
             var picture = Pictures.Run(graphics, files, path, Check);
             Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: pictures as they should be");
+            AnimatedModels.Run(graphics, path, folder, Check);
+            Console.WriteLine($"{name}, {path}: models drawn as their skeletons and morphs pose them");
             if (computePicture is null) computePicture = picture;
             else Check(Pictures.Differing(computePicture, picture) < Width * Height / 200, "the two paths draw the same picture");
         }
@@ -417,6 +428,134 @@ static class Pictures
             check(!IsBackground(At(stage.Draw(), graphics.Width, stage.PixelOf(Vector3.Zero))), $"{path}: the culling view shows what was kept");
         }
         return first;
+    }
+}
+
+/// <summary>Models through the Import, Animation and 3D renderer plugins, as a game has them: a skinned glTF drawn as
+/// its skin stands at rest and as a clip bends it, a morphed one as its weights change, and an animator on
+/// a model told whether the model is on screen.</summary>
+static class AnimatedModels
+{
+    private const float QuarterSecond = 0.25f;
+    private const string Folder = "models";
+    private static readonly (string File, string Uid)[] Models =
+    [
+        ("animated.glb", "uid://5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c51"),
+        ("morphs.glb", "uid://5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c53"),
+    ];
+
+    private sealed class Empty : GameState;
+
+    public static void Run(GraphicsDevice graphics, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        var project = Path.Combine(folder, "project");
+        Directory.CreateDirectory(Path.Combine(project, Folder));
+        foreach (var (file, uid) in Models)
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, Folder, file), Path.Combine(project, Folder, file), overwrite: true);
+            File.WriteAllText(Path.Combine(project, Folder, file + ".uid"), uid);
+        }
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = project, UserRoot = Path.Combine(project, "user"),
+            Plugins = ["Animation", "Renderer3D", "Import"], FixedFrameSeconds = QuarterSecond,
+        });
+        application.SetState(new Empty());
+        var world = application.State!.World;
+        using var renderer = new SceneRenderer3D(graphics, application.Resources, path) { World = world };
+        var camera = world.Spawn(Transform3D.At(0, 0, 5), Camera3D.Perspective(MathF.PI / 3, 0.01f, 100));
+        Skinned(application, world, graphics, renderer, camera, Models[0].Uid, $"{path}: the glTF", check);
+        Morphed(application, world, graphics, renderer, camera, Models[1].Uid, $"{path}: the morphed glTF", check);
+    }
+
+    private static void Skinned(GameApplication application, GameWorld world, GraphicsDevice graphics, SceneRenderer3D renderer, Entity camera,
+                                string uid, string what, Action<bool, string> check)
+    {
+        var handle = application.Resources.Load<ModelResource>(AssetId.Parse(uid));
+        var model = application.Resources.Get(handle)!;
+        var root = ModelScenes.Spawn(world, model, "Character");
+        Frame(camera, model.Bounds);
+        world.Step();
+        var rest = Draw(graphics, renderer);
+        var deformations = world.ModuleOrAdd<Deformations3D>();
+        var bent = EntitiesWith<ModelSkin3D>(world);
+        check(bent.Count > 0 && Covered(rest) > rest.Length / 4 / 200, $"{what} is drawn, skinned ({bent.Count} meshes, {Covered(rest)} pixels)");
+        var handed = deformations.Find(bent[0])!.Revision;
+        world.Step();
+        check(deformations.Find(bent[0])!.Revision == handed, $"{what}: a pose that did not move is handed over once");
+        // Drawn as its mesh was made, it should look the same: at rest, a skin bends nothing.
+        foreach (var entity in bent) deformations.Remove(entity);
+        var unbent = Draw(graphics, renderer);
+        check(Pictures.Differing(rest, unbent) < rest.Length / 4 / 200, $"{what}: at rest its skin bends nothing ({Pictures.Differing(rest, unbent)} pixels differ)");
+        var library = application.Resources.Get(application.Resources.Load<AnimationLibrary>(model.AnimationsId))!;
+        root.Get<AnimationPlayer>().Play(library.Clips.First(clip => clip.Name.EndsWith("Wave", StringComparison.Ordinal)).Name);
+        world.Step();
+        world.Step();
+        var waving = Draw(graphics, renderer);
+        check(Pictures.Differing(rest, waving) > rest.Length / 4 / 200, $"{what}: a clip bends it ({Pictures.Differing(rest, waving)} pixels differ)");
+        // An animator on the model is on screen while the camera looks at it, and off once it looks away.
+        root.Add(Animator.Of(default));
+        world.Step();
+        check(root.Get<Animator>().Value.Visible && world.ModuleOrAdd<AnimatorWorld>().Viewer == camera.Get<Transform3D>().Value.Position,
+              $"{what}: its animator is on screen, seen from the camera");
+        camera.Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI);
+        Draw(graphics, renderer);
+        world.Step();
+        check(!root.Get<Animator>().Value.Visible, $"{what}: and off screen when the camera looks away");
+        camera.Get<Transform3D>().Value.Rotation = Quaternion.Identity;
+        root.Destroy();
+        world.Step();
+        application.Resources.Release(handle);
+    }
+
+    private static void Morphed(GameApplication application, GameWorld world, GraphicsDevice graphics, SceneRenderer3D renderer, Entity camera,
+                                string uid, string what, Action<bool, string> check)
+    {
+        var handle = application.Resources.Load<ModelResource>(AssetId.Parse(uid));
+        var model = application.Resources.Get(handle)!;
+        var root = ModelScenes.Spawn(world, model, "Morphed");
+        Frame(camera, model.Bounds);
+        world.Step();
+        var full = Draw(graphics, renderer);
+        var morphed = EntitiesWith<MorphWeights3D>(world);
+        check(morphed.Count > 0 && Covered(full) > full.Length / 4 / 200, $"{what} is drawn ({morphed.Count} meshes, {Covered(full)} pixels)");
+        // Its morphs start at full weight, as the model has them; at nought, the mesh is as it was made.
+        foreach (var entity in morphed) ((Span<float>)world.EntityOf(entity).Get<MorphWeights3D>().Value.Weights).Clear();
+        world.Step();
+        var none = Draw(graphics, renderer);
+        check(Pictures.Differing(full, none) > 0, $"{what}: its weights bend it ({Pictures.Differing(full, none)} pixels differ)");
+        root.Destroy();
+        world.Step();
+        application.Resources.Release(handle);
+    }
+
+    /// <summary>The camera back from the model far enough to see all of it, looking along -Z.</summary>
+    private static void Frame(Entity camera, Vector4 bounds)
+    {
+        var reach = Math.Max(bounds.W, 0.01f);
+        camera.Get<Transform3D>().Value.Position = new Vector3(bounds.X, bounds.Y, bounds.Z + reach * 2.5f);
+        camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, reach / 100, reach * 10);
+    }
+
+    private static byte[] Draw(GraphicsDevice graphics, SceneRenderer3D renderer)
+    {
+        graphics.DrawOnly(renderer);
+        return graphics.ReadPixels();
+    }
+
+    private static int Covered(byte[] picture)
+    {
+        var count = 0;
+        for (var at = 0; at < picture.Length; at += 4)
+            if (picture[at] > 60 || picture[at + 1] > 60 || picture[at + 2] > 60) count++;
+        return count;
+    }
+
+    private static List<Fluxion.Ecs.EntityId> EntitiesWith<T>(GameWorld world) where T : unmanaged
+    {
+        var found = new List<Fluxion.Ecs.EntityId>();
+        foreach (var chunk in world.Entities.Query<T>()) found.AddRange(chunk.Entities);
+        return found;
     }
 }
 

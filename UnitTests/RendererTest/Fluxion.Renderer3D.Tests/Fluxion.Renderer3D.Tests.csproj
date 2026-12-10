@@ -8,9 +8,14 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+    <ProjectReference Include="../../../Code/Engine/Animation/Fluxion.Animation.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.glb" Link="models/animated.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/morphs.glb" Link="models/morphs.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>

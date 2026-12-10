@@ -46,6 +46,14 @@ public sealed class Deformations3D : WorldModule
         return entry.Weights.AsSpan(0, count);
     }
 
+    /// <summary>The morph weights of <paramref name="entity"/>'s mesh set to <paramref name="weights"/>, and bent
+    /// again only if they are not what they were.</summary>
+    public void SetMorphWeights(EntityId entity, ReadOnlySpan<float> weights)
+    {
+        if (Find(entity) is { } held && held.WeightCount == weights.Length && weights.SequenceEqual(held.Weights.AsSpan(0, held.WeightCount))) return;
+        weights.CopyTo(MorphWeights(entity, weights.Length));
+    }
+
     /// <summary>The entity is drawn as its mesh was made again.</summary>
     public void Remove(EntityId entity)
     {

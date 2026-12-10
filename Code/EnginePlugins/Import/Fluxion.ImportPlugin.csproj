@@ -7,13 +7,14 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Import</RootNamespace>
-    <Description>Models brought into a project: glTF, VRM, VRM animations and FBX read by fluxion-import, with meshlets, cluster levels, toon data, BC pictures and an .anim library of their clips made at import, and each part kept by the asset database under the model's UUID.</Description>
+    <Description>Models brought into a project: glTF, VRM, VRM animations and FBX read by fluxion-import, with meshlets, cluster levels, toon data, BC pictures and an .anim library of their clips made at import, each part kept by the asset database under the model's UUID, and with the 3D renderer on, their meshes drawn and bent by their skeletons and morphs.</Description>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.Numerics" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../Engine/Animation/Fluxion.Animation.csproj" />
+    <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-import/Code/EnginePlugins/Import/Managed/Fluxion.Import/Fluxion.Import.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
