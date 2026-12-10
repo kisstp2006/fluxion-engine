@@ -3,8 +3,8 @@
 // targets, and a still world writing nothing; then pictures on every device this machine has, along each path it
 // draws: a box where it should be, a wall hiding what is behind it, what is behind the camera never drawn, a picture's
 // cut-out, a mesh bent by bones and one by a morph, what a wall hid drawn in the same frame it moves away, the debug
-// views, and the two paths drawing the same picture; and models through the Import and Animation plugins, a skinned one
-// as its skin stands at rest and as a clip bends it, a morphed one as its weights do, an animator told when its
+// views, and the two paths drawing the same picture; and models through the Import and Animation plugins, skinned ones
+// as their skins stand at rest and as a clip bends them, a morphed one as its weights do, an animator told when its
 // model is on screen. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent and with an expression. With
 // "bench" it times 100 000 instances instead; with "games FOLDER", every model there.
 using System.Diagnostics;
@@ -431,8 +431,8 @@ static class Pictures
     }
 }
 
-/// <summary>Models through the Import, Animation and 3D renderer plugins, as a game has them: a skinned glTF drawn as
-/// its skin stands at rest and as a clip bends it, a morphed one as its weights change, and an animator on
+/// <summary>Models through the Import, Animation and 3D renderer plugins, as a game has them: a skinned glTF and FBX
+/// drawn as their skins stand at rest and as a clip bends them, a morphed one as its weights change, and an animator on
 /// a model told whether the model is on screen.</summary>
 static class AnimatedModels
 {
@@ -441,6 +441,7 @@ static class AnimatedModels
     private static readonly (string File, string Uid)[] Models =
     [
         ("animated.glb", "uid://5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c51"),
+        ("animated.fbx", "uid://5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c52"),
         ("morphs.glb", "uid://5b1e7c2a-3d4f-4a6b-8c9d-0e1f2a3b4c53"),
     ];
 
@@ -465,7 +466,8 @@ static class AnimatedModels
         using var renderer = new SceneRenderer3D(graphics, application.Resources, path) { World = world };
         var camera = world.Spawn(Transform3D.At(0, 0, 5), Camera3D.Perspective(MathF.PI / 3, 0.01f, 100));
         Skinned(application, world, graphics, renderer, camera, Models[0].Uid, $"{path}: the glTF", check);
-        Morphed(application, world, graphics, renderer, camera, Models[1].Uid, $"{path}: the morphed glTF", check);
+        Skinned(application, world, graphics, renderer, camera, Models[1].Uid, $"{path}: the FBX", check);
+        Morphed(application, world, graphics, renderer, camera, Models[2].Uid, $"{path}: the morphed glTF", check);
     }
 
     private static void Skinned(GameApplication application, GameWorld world, GraphicsDevice graphics, SceneRenderer3D renderer, Entity camera,
