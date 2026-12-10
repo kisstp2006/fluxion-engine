@@ -18,8 +18,9 @@ public static class ModelImporter
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A model from its bytes; <paramref name="readBeside"/> reads a file it names - a <c>.gltf</c>'s
-    /// buffers and pictures, an FBX's textures - by the path it gives, or null for none.</summary>
-    public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null)
+    /// buffers and pictures, an FBX's textures - by the path it gives, or null for none; <paramref name="source"/>
+    /// names it in what is said of its clips.</summary>
+    public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null, string source = "model")
     {
         ArgumentNullException.ThrowIfNull(bytes);
         settings ??= new ModelImportSettings();
@@ -36,7 +37,7 @@ public static class ModelImporter
             Parallel.For(0, model.Images.Count, index => model.ProcessImage(index, ImageWork, settings.MaxImageSize));
             model.FinishToon();
             var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), HumanBonesOf(model, settings));
-            return new ModelResource(model, animations);
+            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source));
         }
         catch
         {

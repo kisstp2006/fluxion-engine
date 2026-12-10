@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Animation.Avatars;
+using Fluxion.Animation.Clips;
+using Fluxion.Animation.Humanoid;
+using Fluxion.Animation.Players;
+using Fluxion.Animation.Skeletons;
+using Fluxion.Core.Application;
+using Fluxion.Core.Plugins;
+using Fluxion.Core.Resources;
+using Fluxion.Core.World;
+
+namespace Fluxion.Animation;
+
+/// <summary>Clips played on entities, skeletons, morphs and avatars. Turned on by <c>"Animation"</c> in
+/// <c>plugins.enabled</c>; a world's <see cref="AnimationPlayers"/> plays them, its <see cref="SkeletonPoses"/> holds
+/// each skeleton's bones.</summary>
+[Plugin("Animation", Version = "1.0.0", MinimumEngine = "0.5",
+        Description = "Animation libraries of clips, blend spaces and masks, played, faded and layered on the job threads; skeletons, humanoid retargeting, VRM avatars and tweens.")]
+public sealed class AnimationPlugin : GamePlugin;
+
+/// <summary>Reads <c>.anim</c> files: what a player's library handle loads.</summary>
+public sealed class AnimationLibraryLoader : ResourceLoader<AnimationLibrary, AnimationLibrary>
+{
+    protected override AnimationLibrary Decode(byte[] bytes, string path) => AnimationFile.Read(bytes, path);
+
+    protected override AnimationLibrary Create(AnimationLibrary decoded, string path) => decoded;
+}
+
+/// <summary>What keeps a resource made in code, by an import or a test, and read from no file of its own: a morph set, a
+/// person's rig, an avatar's expressions.</summary>
+public sealed class MadeInCodeLoader<T> : ResourceLoader<T, T> where T : class
+{
+    protected override T Decode(byte[] bytes, string path) =>
+        throw new InvalidDataException($"{path}: a {typeof(T).Name} is made with its model, not read from a file of its own");
+
+    protected override T Create(T decoded, string path) => decoded;
+}
+
+/// <summary>Makes animation libraries and skeletons loadable, and gives each world's players and poses the resources
+/// they find them through.</summary>
+public sealed class AnimationResources : GameService
+{
+    private readonly GameApplication _application;
+
+    public AnimationResources(GameApplication application)
+    {
+        _application = application;
+        application.Resources.AddLoader(new AnimationLibraryLoader());
+        application.Resources.AddLoader(new SkeletonLoader());
+        application.Resources.AddLoader(new MadeInCodeLoader<MorphSet>());
+        application.Resources.AddLoader(new MadeInCodeLoader<HumanoidRig>());
+        application.Resources.AddLoader(new MadeInCodeLoader<ExpressionSet>());
+    }
+
+    protected override void WorldMade(GameWorld world)
+    {
+        world.ModuleOrAdd<SkeletonPoses>().Resources = _application.Resources;
+        world.ModuleOrAdd<AnimationPlayers>().Resources = _application.Resources;
+        world.ModuleOrAdd<AvatarWorld>().Resources = _application.Resources;
+    }
+}

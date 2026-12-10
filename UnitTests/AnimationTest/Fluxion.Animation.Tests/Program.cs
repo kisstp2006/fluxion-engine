@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Animation as a library: tracks sampled between their keys by their curves, .anim libraries read and written back,
+// tracks thinned, blend spaces weighed, a person's bones fitted to an avatar, an avatar's look, expressions and spring
+// bones. Then through a whole application with no window, a quarter of a second a frame: players that play, loop,
+// queue, seek, play backwards and fade, on properties, skeleton bones and morphs; blend spaces and layers with masks;
+// tweens; animated sprites; and, where the machine has them, a VRM avatar and an FBX character playing their own clips.
+using Fluxion.Animation.Tests;
+
+ClipTests.Run();
+PersonTests.Run();
+PlayerTests.Run();
+TweenTests.Run();
+SpriteTests.Run();
+ModelTests.Run();
+Console.WriteLine($"animation: {Checks.Count} checks passed");
+Apps.CleanUp();
