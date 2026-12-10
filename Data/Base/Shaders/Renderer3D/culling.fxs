@@ -23,6 +23,16 @@ float nearest_distance(vec4 sphere) {
     return max(distance(eye.xyz, sphere.xyz) - sphere.w, 0.0);
 }
 
+// How finely a seen meshlet's pictures are seen, as its material's word after the counters keeps it; nought for a
+// meshlet without pictures.
+uint material_rate(vec4 sphere, float uv_density, vec4 row_x, vec4 row_y, vec4 row_z, float scale) {
+    if (uv_density <= 0.0) {
+        return 0u;
+    }
+    float away = eye.w > 0.5 ? 1.0 : max(nearest_distance(vec4(placed(row_x, row_y, row_z, sphere.xyz), sphere.w * scale)), 1.0e-4);
+    return uint(clamp((rate_bias - log2(uv_density / scale * away)) * rate_steps, 1.0, 2.0 * rate_bias * rate_steps));
+}
+
 // Whether an error in a mesh's space, of an instance scaled by scale, shows on the screen seen from away: covers too
 // many pixels. An orthographic camera sees it the same from anywhere; no_coarser always shows.
 bool error_shows(float error, float scale, float away) {

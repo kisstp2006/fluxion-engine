@@ -72,7 +72,8 @@ if (mode == "games")
 }
 if (mode == "bistro")
 {
-    Bistro.Run(files, args[1], folder, args.Length > 2 ? [.. args[2].Split(',').Select(int.Parse)] : [Bistro.StatedMegabytes]);
+    Bistro.Run(files, args[1], folder, args.Length > 2 ? [.. args[2].Split(',').Select(int.Parse)] : [Bistro.StatedMegabytes],
+        args.Length > 3 ? int.Parse(args[3]) : Bistro.StatedTextureMegabytes);
     return;
 }
 
@@ -209,6 +210,8 @@ foreach (var (name, open) in setups)
                 Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels of detail far and near, no change of level showing");
                 StreamedLevels.Run(graphics, files, path, Check);
                 Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels streamed a page at a time, within a budget");
+                StreamedPictures.Run(graphics, files, path, Check);
+                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a picture's levels streamed as finely as the culling saw it, within a budget");
             }
             continue;
         }
@@ -229,6 +232,8 @@ foreach (var (name, open) in setups)
             Console.WriteLine($"{name}, {path}: a mesh's levels of detail far and near, no change of level showing");
             StreamedLevels.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: a mesh's levels streamed a page at a time, within a budget");
+            StreamedPictures.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: a picture's levels streamed as finely as the culling saw it, within a budget");
             var picture = Pictures.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: pictures as they should be");
             AnimatedModels.Run(graphics, path, folder, Check);

@@ -179,6 +179,8 @@ internal sealed class GeometryPool : IDisposable
                 Material = (uint)surfaceMaterials[meshlet.Surface], Skin = skin,
                 LodSphere = meshlet.LodSphere, ParentSphere = meshlet.ParentSphere,
                 LodError = meshlet.LodError, ParentError = meshlet.ParentError, Level = (uint)meshlet.Level,
+                UvDensity = UvDensity(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount),
+                    meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)),
             });
         }
         entry.MeshletCount = Meshlets.Count - entry.FirstMeshlet;
@@ -213,6 +215,26 @@ internal sealed class GeometryPool : IDisposable
     }
 
     /// <summary>A mesh's vertex as the GPU keeps it.</summary>
+    /// <summary>The UV a unit of a meshlet's surface spans, the root of their areas' ratio over its triangles; nought
+    /// where it has no area or no UV.</summary>
+    private static float UvDensity(Mesh3D mesh, ReadOnlySpan<uint> vertices, ReadOnlySpan<uint> triangles)
+    {
+        const int CornerBits = 8, CornerMask = 0xFF;
+        if (mesh.Uvs.Length < mesh.VertexCount) return 0;
+        double area = 0, uvArea = 0;
+        foreach (var triangle in triangles)
+        {
+            var first = (int)vertices[(int)(triangle & CornerMask)];
+            var second = (int)vertices[(int)(triangle >> CornerBits & CornerMask)];
+            var third = (int)vertices[(int)(triangle >> 2 * CornerBits & CornerMask)];
+            var corner = mesh.Positions[first];
+            area += Vector3.Cross(mesh.Positions[second] - corner, mesh.Positions[third] - corner).Length();
+            var (along, across) = (mesh.Uvs[second] - mesh.Uvs[first], mesh.Uvs[third] - mesh.Uvs[first]);
+            uvArea += MathF.Abs(along.X * across.Y - along.Y * across.X);
+        }
+        return area > 0 && uvArea > 0 ? (float)Math.Sqrt(uvArea / area) : 0;
+    }
+
     internal static GpuVertex Vertex(Mesh3D mesh, int vertex) =>
         new() { Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex] };
 

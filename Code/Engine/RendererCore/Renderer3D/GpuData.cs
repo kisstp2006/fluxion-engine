@@ -37,7 +37,8 @@ internal struct GpuMeshlet
     public Vector4 LodSphere, ParentSphere;
     public float LodError, ParentError;
     public uint Level;
-    private readonly uint _unused;
+    /// <summary>The UV a unit of its surface spans, on average; nought without pictures.</summary>
+    public float UvDensity;
 }
 
 /// <summary>A level of a mesh's meshlets: where its solid and its alpha-tested ones are, a sphere round every group
@@ -166,6 +167,8 @@ internal static class Counter
     public const int Retest = 4, Clusters = 5, ClustersFirstPhase = 6, ClusterVertices = 7, Indices = 8, IndicesFirstPhase = 10;
     public const int InstancesTested = 12, InstancesSeen = 13, InstancesSeenLate = 14, MeshletsTested = 15, MeshletsSeen = 16;
     public const int MeshletsDropped = 16, Triangles = 21, Overflow = 22, Count = 32;
+    /// <summary>After the counters, a word for each of the first materials: how finely the frame saw its pictures.</summary>
+    public const int MaterialRates = 4096, Words = Count + MaterialRates, ResetGroup = 32;
 }
 
 /// <summary>The indirect arguments' places, eight words each, as types.fxs names them.</summary>
