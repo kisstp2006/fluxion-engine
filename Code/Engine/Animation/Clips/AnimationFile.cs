@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Fluxion.Core.Diagnostics;
+
+namespace Fluxion.Animation.Clips;
+
+/// <summary>
+/// An <c>.anim</c> file: JSON of clips, blend spaces and masks.
+/// <code>
+/// { "fluxion_animation": 1,
+///   "animations": [ { "name": "open", "length": 0.3, "tracks": [
+///     { "target": "Panel", "property": "Sprite.tint.a", "keys": [ { "time": 0, "value": 0 }, { "time": 0.3, "value": 1, "ease": "quad_out" } ] } ] } ],
+///   "blend_spaces": [ { "name": "move", "axes": 2, "points": [ { "animation": "idle", "at": [0, 0] }, { "animation": "run", "at": [0, 4] } ] } ],
+///   "masks": [ { "name": "upper_body", "humanoid": ["spine"] } ] }
+/// </code>
+/// A key's value is a number, <c>[x, y]</c>, <c>[x, y, z]</c>, a colour as <c>[r, g, b, a]</c> or <c>"#rrggbbaa"</c>,
+/// a rotation as <c>{ "x", "y", "z", "w" }</c>, true or false, or a name. What makes no sense is passed over and said
+/// in the log; what holds its default is not written.
+/// </summary>
+public static class AnimationFile
+{
+    public const string Extension = ".anim";
+    public const string Header = "fluxion_animation";
+    public const int Version = 1;
+
+    private static readonly string[] LoopNames = ["none", "repeat", "ping_pong"];
+    private static readonly string[] UpdateNames = ["continuous", "discrete"];
+    private static readonly string[] Quarters = ["x", "y", "z", "w"];
+    private const int TwoAxes = 2;
+    private const int HexPairs = 2, ShortHexDigits = 3, ShortHexWithAlpha = 4, LongHexDigits = 6, LongHexWithAlpha = 8;
+    private const float ByteScale = 1f / 255;
+    private const int NibbleToByte = 17;
+
+    /// <summary>The library <paramref name="bytes"/> say; throws <see cref="InvalidDataException"/> for what is no
+    /// library, or one of a newer version.</summary>
+    public static AnimationLibrary Read(ReadOnlySpan<byte> bytes, string source)
+    {
+        using var document = JsonDocument.Parse(bytes.ToArray(), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(Header, out var version))
+            throw new InvalidDataException($"{source} is no animation library: it has no \"{Header}\"");
+        if (!version.TryGetInt32(out var number)) throw new InvalidDataException($"{source}: \"{Header}\" is no version");
+        if (number > Version) throw new InvalidDataException($"{source} is of a newer version, {number}, than {Version}");
+        var library = new AnimationLibrary(source);
+        foreach (var given in Items(root, "animations")) ReadClip(library, given);
+        foreach (var given in Items(root, "blend_spaces")) ReadSpace(library, given);
+        foreach (var given in Items(root, "masks")) ReadMask(library, given);
+        return library;
+    }
+
+    public static AnimationLibrary Read(string text, string source) => Read(Encoding.UTF8.GetBytes(text), source);
+
+    private static void ReadClip(AnimationLibrary library, JsonElement given)
+    {
+        if (Text(given, "name") is not { } name) return;
+        var clip = new AnimationClip(name)
+        {
+            Length = MathF.Max(Number(given, "length") ?? 1, 0),
+            Loop = (LoopMode)Math.Max(Array.IndexOf(LoopNames, Text(given, "loop") ?? ""), 0),
+        };
+        foreach (var trackJson in Items(given, "tracks"))
+        {
+            if (Text(trackJson, "property") is not { } property) continue;
+            var track = new AnimationTrack(Text(trackJson, "target") ?? "", property)
+            {
+                Bone = Text(trackJson, "bone") ?? "",
+                Morph = Text(trackJson, "morph") ?? "",
+                Humanoid = Text(trackJson, "humanoid") ?? "",
+                Expression = Text(trackJson, "expression") ?? "",
+                Update = (TrackUpdate)Math.Max(Array.IndexOf(UpdateNames, Text(trackJson, "update") ?? ""), 0),
+            };
+            foreach (var keyJson in Items(trackJson, "keys"))
+            {
+                if (!keyJson.TryGetProperty("value", out var valueJson) || ValueOf(valueJson) is not { } value)
+                {
+                    Log.Warning($"{library.Source}: a key of {name}'s {property} has no value that moves");
+                    continue;
+                }
+                track.Keys.Add(new AnimationKey(Number(keyJson, "time") ?? 0, value, Easing.Parse(Text(keyJson, "ease"))));
+            }
+            track.SortKeys();
+            clip.Tracks.Add(track);
+        }
+        library.Clips.Add(clip);
+    }
+
+    private static void ReadSpace(AnimationLibrary library, JsonElement given)
+    {
+        if (Text(given, "name") is not { } name) return;
+        var loop = Array.IndexOf(LoopNames, Text(given, "loop") ?? "");
+        var space = new BlendSpace(name)
+        {
+            Axes = given.TryGetProperty("axes", out var axes) && axes.TryGetInt32(out var count) && count >= TwoAxes ? TwoAxes : 1,
+            Loop = loop < 0 ? LoopMode.Repeat : (LoopMode)loop,
+        };
+        foreach (var point in Items(given, "points"))
+        {
+            if (Text(point, "animation") is not { } played) continue;
+            var at = Vector2.Zero;
+            if (point.TryGetProperty("at", out var place))
+            {
+                if (place.ValueKind == JsonValueKind.Number) at.X = place.GetSingle();
+                else if (place.ValueKind == JsonValueKind.Array)
+                {
+                    var index = 0;
+                    foreach (var part in place.EnumerateArray())
+                    {
+                        if (index == TwoAxes) break;
+                        at[index++] = part.ValueKind == JsonValueKind.Number ? part.GetSingle() : 0;
+                    }
+                }
+            }
+            space.Points.Add(new BlendPoint(played, at));
+        }
+        if (space.Points.Count > BlendSpace.MaxPoints)
+            Log.Warning($"{library.Source}: the blend space {name} has {space.Points.Count} points, and the first {BlendSpace.MaxPoints} are played");
+        library.BlendSpaces.Add(space);
+    }
+
+    private static void ReadMask(AnimationLibrary library, JsonElement given)
+    {
+        if (Text(given, "name") is not { } name) return;
+        var mask = new AnimationMask(name) { Below = !given.TryGetProperty("below", out var below) || below.ValueKind != JsonValueKind.False };
+        foreach (var bone in Items(given, "humanoid"))
+            if (bone.ValueKind == JsonValueKind.String) mask.Humanoid.Add(bone.GetString()!);
+        foreach (var target in Items(given, "targets"))
+            if (target.ValueKind == JsonValueKind.String) mask.Targets.Add(target.GetString()!);
+        foreach (var bone in Items(given, "bones"))
+            if (Text(bone, "bone") is { } boneName) mask.Bones.Add(new MaskBone(Text(bone, "target") ?? "", boneName));
+        library.Masks.Add(mask);
+    }
+
+    /// <summary>A key's value as a file writes it: a string is a colour when it reads as one and a name otherwise; two
+    /// numbers are a 2D vector, three a 3D one, four a colour; an object of x, y, z and w a rotation. Null for none of
+    /// these.</summary>
+    public static TrackValue? ValueOf(JsonElement given)
+    {
+        switch (given.ValueKind)
+        {
+            case JsonValueKind.Number:
+                return TrackValue.Of(given.GetSingle());
+            case JsonValueKind.True:
+            case JsonValueKind.False:
+                return TrackValue.Of(given.ValueKind == JsonValueKind.True);
+            case JsonValueKind.String:
+                var text = given.GetString()!;
+                return TryColor(text, out var color) ? TrackValue.OfColor(color) : TrackValue.OfName(text);
+            case JsonValueKind.Array:
+                var count = given.GetArrayLength();
+                if (count is < 2 or > 4) return null;
+                var numbers = Vector4.Zero;
+                var index = 0;
+                foreach (var part in given.EnumerateArray())
+                {
+                    if (part.ValueKind != JsonValueKind.Number) return null;
+                    numbers[index++] = part.GetSingle();
+                }
+                return count switch
+                {
+                    2 => TrackValue.Of(new Vector2(numbers.X, numbers.Y)),
+                    3 => TrackValue.Of(new Vector3(numbers.X, numbers.Y, numbers.Z)),
+                    _ => TrackValue.OfColor(numbers),
+                };
+            case JsonValueKind.Object:
+                var quarters = Vector4.Zero;
+                for (var at = 0; at < Quarters.Length; at++)
+                {
+                    if (!given.TryGetProperty(Quarters[at], out var part) || part.ValueKind != JsonValueKind.Number) return null;
+                    quarters[at] = part.GetSingle();
+                }
+                return TrackValue.Raw(ValueKind.Rotation, quarters);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>A colour as <c>#rgb</c>, <c>#rgba</c>, <c>#rrggbb</c> or <c>#rrggbbaa</c>, the <c>#</c> left out or
+    /// not; each channel its byte over 255.</summary>
+    public static bool TryColor(string text, out Vector4 color)
+    {
+        var digits = text.AsSpan().Trim(' ').TrimStart('#');
+        Span<byte> bytes = [0, 0, 0, byte.MaxValue];
+        color = default;
+        switch (digits.Length)
+        {
+            case ShortHexDigits:
+            case ShortHexWithAlpha:
+                for (var at = 0; at < digits.Length; at++)
+                {
+                    if (!byte.TryParse(digits.Slice(at, 1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var nibble)) return false;
+                    bytes[at] = (byte)(nibble * NibbleToByte);
+                }
+                break;
+            case LongHexDigits:
+            case LongHexWithAlpha:
+                for (var at = 0; at < digits.Length / HexPairs; at++)
+                    if (!byte.TryParse(digits.Slice(at * HexPairs, HexPairs), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[at])) return false;
+                break;
+            default:
+                return false;
+        }
+        color = new Vector4(bytes[0], bytes[1], bytes[2], bytes[3]) * ByteScale;
+        return true;
+    }
+
+    /// <summary>The library as its file's text.</summary>
+    public static string Write(AnimationLibrary library)
+    {
+        using var stream = new MemoryStream();
+        using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            json.WriteStartObject();
+            json.WriteNumber(Header, Version);
+            json.WriteStartArray("animations");
+            foreach (var clip in library.Clips) WriteClip(json, clip);
+            json.WriteEndArray();
+            if (library.BlendSpaces.Count > 0)
+            {
+                json.WriteStartArray("blend_spaces");
+                foreach (var space in library.BlendSpaces) WriteSpace(json, space);
+                json.WriteEndArray();
+            }
+            if (library.Masks.Count > 0)
+            {
+                json.WriteStartArray("masks");
+                foreach (var mask in library.Masks) WriteMask(json, mask);
+                json.WriteEndArray();
+            }
+            json.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
+    }
+
+    private static void WriteClip(Utf8JsonWriter json, AnimationClip clip)
+    {
+        json.WriteStartObject();
+        json.WriteString("name", clip.Name);
+        json.WriteNumber("length", clip.Length);
+        if (clip.Loop != LoopMode.None) json.WriteString("loop", LoopNames[(int)clip.Loop]);
+        json.WriteStartArray("tracks");
+        foreach (var track in clip.Tracks)
+        {
+            json.WriteStartObject();
+            json.WriteString("target", track.Target);
+            if (track.Bone.Length > 0) json.WriteString("bone", track.Bone);
+            if (track.Morph.Length > 0) json.WriteString("morph", track.Morph);
+            if (track.Humanoid.Length > 0) json.WriteString("humanoid", track.Humanoid);
+            if (track.Expression.Length > 0) json.WriteString("expression", track.Expression);
+            json.WriteString("property", track.Property);
+            if (track.Update != TrackUpdate.Continuous) json.WriteString("update", UpdateNames[(int)track.Update]);
+            json.WriteStartArray("keys");
+            foreach (var key in track.Keys)
+            {
+                json.WriteStartObject();
+                json.WriteNumber("time", key.Time);
+                json.WritePropertyName("value");
+                WriteValue(json, key.Value);
+                if (key.Ease != Ease.Linear) json.WriteString("ease", Easing.NameOf(key.Ease));
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    /// <summary>A value as <see cref="ValueOf"/> reads it back.</summary>
+    public static void WriteValue(Utf8JsonWriter json, in TrackValue value)
+    {
+        switch (value.Kind)
+        {
+            case ValueKind.Number:
+                json.WriteNumberValue(value.Number);
+                break;
+            case ValueKind.Flag:
+                json.WriteBooleanValue(value.Flag);
+                break;
+            case ValueKind.Name:
+                json.WriteStringValue(value.Name);
+                break;
+            case ValueKind.Rotation:
+                json.WriteStartObject();
+                for (var at = 0; at < Quarters.Length; at++) json.WriteNumber(Quarters[at], value.Data[at]);
+                json.WriteEndObject();
+                break;
+            default:
+                var parts = value.Kind switch { ValueKind.Vector2 => 2, ValueKind.Vector3 => 3, _ => 4 };
+                json.WriteStartArray();
+                for (var at = 0; at < parts; at++) json.WriteNumberValue(value.Data[at]);
+                json.WriteEndArray();
+                break;
+        }
+    }
+
+    private static void WriteSpace(Utf8JsonWriter json, BlendSpace space)
+    {
+        json.WriteStartObject();
+        json.WriteString("name", space.Name);
+        if (space.Axes >= TwoAxes) json.WriteNumber("axes", TwoAxes);
+        if (space.Loop != LoopMode.Repeat) json.WriteString("loop", LoopNames[(int)space.Loop]);
+        json.WriteStartArray("points");
+        foreach (var point in space.Points)
+        {
+            json.WriteStartObject();
+            json.WriteString("animation", point.Animation);
+            if (space.Axes >= TwoAxes)
+            {
+                json.WriteStartArray("at");
+                json.WriteNumberValue(point.At.X);
+                json.WriteNumberValue(point.At.Y);
+                json.WriteEndArray();
+            }
+            else json.WriteNumber("at", point.At.X);
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    private static void WriteMask(Utf8JsonWriter json, AnimationMask mask)
+    {
+        json.WriteStartObject();
+        json.WriteString("name", mask.Name);
+        WriteNames(json, "humanoid", mask.Humanoid);
+        if (mask.Bones.Count > 0)
+        {
+            json.WriteStartArray("bones");
+            foreach (var bone in mask.Bones)
+            {
+                json.WriteStartObject();
+                json.WriteString("target", bone.Target);
+                json.WriteString("bone", bone.Bone);
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+        }
+        WriteNames(json, "targets", mask.Targets);
+        if (!mask.Below) json.WriteBoolean("below", false);
+        json.WriteEndObject();
+    }
+
+    private static void WriteNames(Utf8JsonWriter json, string key, List<string> names)
+    {
+        if (names.Count == 0) return;
+        json.WriteStartArray(key);
+        foreach (var name in names) json.WriteStringValue(name);
+        json.WriteEndArray();
+    }
+
+    private static JsonElement.ArrayEnumerator Items(JsonElement owner, string key) =>
+        owner.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray() : default;
+
+    private static string? Text(JsonElement owner, string key) =>
+        owner.TryGetProperty(key, out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null;
+
+    private static float? Number(JsonElement owner, string key) =>
+        owner.TryGetProperty(key, out var number) && number.ValueKind == JsonValueKind.Number ? number.GetSingle() : null;
+}

@@ -6,11 +6,11 @@ namespace Fluxion.Plugins.Import;
 
 /// <summary>A model brought into the project: what fluxion-import read and made of it, and the parts the asset
 /// database keeps of it, each by an id made from the model's: <c>mesh/0</c>, <c>material/2</c>, <c>image/1</c>,
-/// <c>skeleton/0</c>, and <c>animations</c>, its clips as an <c>.anim</c> library - the same kind of asset as one
-/// keyed by hand.
+/// <c>skeleton/0</c>, <c>morphs/1</c>, an avatar's <c>rig</c> and <c>expressions</c>, and <c>animations</c>, its clips
+/// as an <c>.anim</c> library - the same kind of asset as one keyed by hand.
 /// <code>
 /// var robot = resources.Load&lt;ModelResource&gt;(GameAssets.Models.Robot);
-/// var clips = resources.Load&lt;TextResource&gt;(resources.Get(robot)!.AnimationsId);   // the .anim library
+/// var clips = resources.Load&lt;AnimationLibrary&gt;(resources.Get(robot)!.AnimationsId);   // the .anim library
 /// </code></summary>
 public sealed class ModelResource : IDisposable
 {
@@ -21,10 +21,11 @@ public sealed class ModelResource : IDisposable
     public const string AnimationsPart = "animations";
     private const char Separator = '/';
 
-    internal ModelResource(ImportedModel model, string? animations)
+    internal ModelResource(ImportedModel model, string? animations, ModelRig rig)
     {
         Model = model;
         Animations = animations;
+        Rig = rig;
     }
 
     /// <summary>The scene as it was read, with its meshlets, levels, toon data and compressed pictures.</summary>
@@ -32,6 +33,9 @@ public sealed class ModelResource : IDisposable
 
     /// <summary>Its clips as an <c>.anim</c> library's text; null for a model with no animations.</summary>
     public string? Animations { get; }
+
+    /// <summary>What it plays its animations with: its skeletons, morphs, person, expressions and clips.</summary>
+    public ModelRig Rig { get; }
 
     /// <summary>The model's own id; none until the asset database has given it one.</summary>
     public AssetId Id { get; internal set; }
@@ -57,6 +61,7 @@ public sealed class ModelResource : IDisposable
         for (var index = 0; index < Model.Images.Count; index++) yield return PartName(ImagePart, index);
         for (var index = 0; index < Model.Skins.Count; index++) yield return PartName(SkeletonPart, index);
         if (Animations is not null) yield return AnimationsPart;
+        foreach (var name in Rig.PartNames()) yield return name;
     }
 
     /// <summary>Gives every part an id under <paramref name="owner"/> in <paramref name="assets"/>.</summary>

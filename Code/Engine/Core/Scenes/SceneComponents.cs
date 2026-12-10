@@ -29,6 +29,14 @@ public abstract class SceneComponent(string name, Type type)
     /// <summary>Its fields a scene holds, a struct's as one; what an inspector lists.</summary>
     public IReadOnlyList<SceneField> Fields { get; init; } = [];
 
+    /// <summary>Its bytes as the world's schema lays them out, each field at its place: what an animation track finds
+    /// a field by. Null when the generator gave none.</summary>
+    public abstract SchemaType? Schema { get; }
+
+    /// <summary>Where the entity's component is, in place, or null when it has none: what an animation track writes a
+    /// field through, until the world's next change of what an entity has.</summary>
+    public abstract unsafe void* AddressOf(Ecs.World world, EntityId entity);
+
     internal abstract ushort IdIn(Ecs.World world);
     internal abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json, bool overriding);
     internal abstract void Write(SceneWriter writer, EntityId entity, bool disabled);
@@ -40,6 +48,14 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
 {
     private const string EnabledKey = "enabled";
     private readonly T _defaults = defaults;
+
+    public override SchemaType? Schema => ComponentSchemas.TryGet<T>(out _, out var schema) ? schema : null;
+
+    public override unsafe void* AddressOf(Ecs.World world, EntityId entity)
+    {
+        ref var found = ref world.Find<T>(entity);
+        return Unsafe.IsNullRef(ref found) ? null : Unsafe.AsPointer(ref found);
+    }
 
     internal override ushort IdIn(Ecs.World world) => world.Id<T>();
 

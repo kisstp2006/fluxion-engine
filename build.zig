@@ -260,6 +260,20 @@ pub fn build(b: *std.Build) void {
         compileWith(bench_3d, llvm);
         b.step("bench-3d", "Measure boxes falling, rays, a navigation bake, ways and walking agents, as the C# 3D world bench does").dependOn(&b.addRunArtifact(bench_3d).step);
 
+        // zig build bench-animation: what the C# animation bench measures,
+        // done by this engine: a thousand characters' blend spaces and layers.
+        const bench_animation = b.addExecutable(.{
+            .name = "animation-bench",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tools/Bench/animation_bench.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "fluxion_engine", .module = mod }},
+            }),
+        });
+        compileWith(bench_animation, llvm);
+        b.step("bench-animation", "Measure a thousand characters playing blend spaces with masked layers, as the C# animation bench does").dependOn(&b.addRunArtifact(bench_animation).step);
+
         // zig build bench-import -- [--summary <dir>] <model>...: what reading
         // a model costs this engine, to hold beside fluxion-import's bench.
         const bench_import = b.addExecutable(.{
