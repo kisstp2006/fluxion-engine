@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Culls the instances that cast shadows for each of a round's jobs, a thread an instance and a layer of groups a job:
+// the still round takes what stands still, the moving round what moves. The meshlets of those a job sees are handed
+// on as work items of 32 of its levels of detail, each item knowing its job.
+#include "types.fxs"
+#include "placing.fxs"
+#include "shadow-types.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Mesh meshes : 1;
+buffer uint counters : 2;
+buffer WorkItem items : 3;
+readonly buffer Level levels : 4;
+readonly buffer ShadowJob jobs : 5;
+// Offset to the moving slots, then one bit per instance, then the moving slots.
+readonly buffer uint moving : 6;
+
+#include "shadow-culling.fxs"
+
+const uint group_size = 64u;
+const uint lane_count = 32u;
+const uint all_lanes = 4294967295u;
+const float nearer = 0.999;
+const float farther = 1.001;
+
+compute(64) {
+    uint instance = (group_id.y * dispatch_width + group_id.x) * group_size + local_index;
+    uint job = first_job + group_id.z;
+    if (instance < shadow_instance_count) {
+        bool wanted = true;
+        if (round_number == moving_round) {
+            instance = moving[moving[0] + instance];
+        } else {
+            wanted = (moving[1u + instance / 32u] & (1u << (instance % 32u))) == 0u;
+        }
+        uint flags = instances[instance].flags;
+        wanted = wanted && (flags & instance_casts_shadow) != 0u && instances[instance].layers != 0u;
+        if (wanted) {
+            load_job(job);
+            vec4 sphere = instances[instance].sphere;
+            if (job_test(sphere) == seen) {
+                uint mesh = instances[instance].mesh_index;
+                bool own_material = instances[instance].material != no_material;
+                float scale = instances[instance].scale;
+                bool bent = (flags & instance_bent) != 0u;
+                uint first_level = meshes[mesh].first_level;
+                for (uint level = first_level; level < first_level + meshes[mesh].level_count; level += 1u) {
+                    vec4 around = vec4(placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+                        levels[level].sphere.xyz), levels[level].sphere.w * scale);
+                    float nearest = job_away(bent ? sphere : around) * nearer;
+                    float farthest = (job_light.w > 0.5 ? 1.0 : (bent ? job_away(sphere) : distance(job_light.xyz, around.xyz) + around.w)) * farther;
+                    if (job_error_shows(levels[level].most_parent_error, scale, nearest) && !job_error_shows(levels[level].least_error, scale, farthest)) {
+                        for (uint range = 0u; range < 2u; range += 1u) {
+                            uint count = range == 0u ? levels[level].solid_count : levels[level].masked_count;
+                            uint start = range == 0u ? levels[level].first_solid : levels[level].first_masked;
+                            uint kind = own_material ? ((flags & instance_masked) != 0u ? masked_kind : solid_kind) : range;
+                            uint runs = (count + lane_count - 1u) / lane_count;
+                            if (runs > 0u) {
+                                uint base = atomic_add(counters[round_base() + shadow_items_count], runs);
+                                atomic_add(counters[shadow_job_items + job * 2u + kind], runs);
+                                for (uint run = 0u; run < runs; run += 1u) {
+                                    uint slot = base + run;
+                                    if (slot < shadow_item_capacity) {
+                                        uint left = count - run * lane_count;
+                                        items[slot].instance = instance;
+                                        items[slot].first = start + run * lane_count;
+                                        items[slot].lanes = left >= lane_count ? all_lanes : (1u << left) - 1u;
+                                        items[slot].kind = kind | (job << job_shift);
+                                    } else {
+                                        counters[round_base() + shadow_overflow] = 1u;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

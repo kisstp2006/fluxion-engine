@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A piece of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over it.
+
+texture2d still_atlas : 0;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    frag_depth = texel_fetch(still_atlas, ivec2(frag_coord), 0).x;
+}

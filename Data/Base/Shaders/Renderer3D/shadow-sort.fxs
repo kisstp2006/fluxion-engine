@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's work items of a round put where their job and kind's run starts, a thread an item, so that one mesh
+// draw a job and kind takes them.
+#include "types.fxs"
+#include "shadow-types.fxs"
+
+readonly buffer WorkItem items : 0;
+buffer uint counters : 1;
+buffer WorkItem sorted_items : 2;
+
+compute(64) {
+    uint item = (group_id.y * dispatch_width + group_id.x) * 64u + local_index;
+    if (item < fewest(counters[round_base() + shadow_items_count], shadow_item_capacity)) {
+        uint job_kind = items[item].kind;
+        uint slot = atomic_add(counters[shadow_job_cursors + job_kind], 1u);
+        slot = slot + counters[shadow_job_offsets + job_kind];
+        if (slot < shadow_item_capacity) {
+            sorted_items[slot].instance = items[item].instance;
+            sorted_items[slot].first = items[item].first;
+            sorted_items[slot].lanes = items[item].lanes;
+            sorted_items[slot].kind = job_kind;
+        }
+    }
+}

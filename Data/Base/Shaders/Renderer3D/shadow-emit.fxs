@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's emission of a round's shadow clusters: a group of 64 a cluster. Its vertices are placed in the
+// world, with their place on the pictures and the material for what is alpha-tested; every triangle (both faces cast)
+// is written as indices where its job and kind's run of indices is, so one draw a job and kind draws them.
+#include "types.fxs"
+#include "placing.fxs"
+#include "shadow-types.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+readonly buffer Cluster clusters : 4;
+buffer uint counters : 5;
+buffer float shadow_vertices : 6;
+buffer uint shadow_indices : 7;
+
+// A shadow vertex's floats: where it is in the world, where on its pictures, and its material.
+const uint vertex_floats = 6u;
+
+shared uint vertex_base;
+shared uint index_base;
+
+compute(64) {
+    uint cluster = group_id.y * dispatch_width + group_id.x;
+    uint lane = local_index;
+    bool live = cluster < fewest(counters[round_base() + shadow_clusters_count], shadow_cluster_capacity);
+    uint instance = live ? clusters[cluster].instance : 0u;
+    uint meshlet = live ? clusters[cluster].meshlet : 0u;
+    uint job_kind = live ? clusters[cluster].flags : 0u;
+    uint counts = live ? meshlets[meshlet].counts : 0u;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    if (lane == 0u) {
+        vertex_base = atomic_add(counters[round_base() + shadow_vertices_count], vertex_count);
+        index_base = atomic_add(counters[shadow_job_cursors + job_kind], triangle_count * 3u);
+        atomic_add(counters[round_base() + shadow_triangles], triangle_count);
+    }
+    group_barrier();
+    bool room = vertex_base + vertex_count <= shadow_vertex_capacity;
+    if (live && room && lane < vertex_count) {
+        uint now = instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + lane];
+        vec3 place = placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z));
+        uint at = (vertex_base + lane) * vertex_floats;
+        shadow_vertices[at] = place.x;
+        shadow_vertices[at + 1u] = place.y;
+        shadow_vertices[at + 2u] = place.z;
+        shadow_vertices[at + 3u] = pool[now].u;
+        shadow_vertices[at + 4u] = pool[now].v;
+        shadow_vertices[at + 5u] = float(clusters[cluster].material);
+    }
+    if (live && lane == 0u && !room) {
+        counters[round_base() + shadow_overflow] = 1u;
+    }
+    // The job and kind's run was counted whole: where the vertices had no room its triangles are written as nothing.
+    uint start = counters[shadow_job_offsets + job_kind] + index_base;
+    for (uint corner_set = lane; live && corner_set < triangle_count; corner_set += 64u) {
+        uint at = start + corner_set * 3u;
+        if (at + 3u <= shadow_index_capacity) {
+            uint corners = room ? meshlet_data[meshlets[meshlet].triangle_offset + corner_set] : 0u;
+            uint base = room ? vertex_base : 0u;
+            shadow_indices[at] = base + (corners & 255u);
+            shadow_indices[at + 1u] = base + ((corners >> 8u) & 255u);
+            shadow_indices[at + 2u] = base + ((corners >> 16u) & 255u);
+        }
+    }
+}

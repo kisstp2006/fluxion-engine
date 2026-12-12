@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The shadow counters back to nought before the frame's shadows and its depth are counted, the nearest the camera saw
+// to as far as can be. Told the still round's uniform block: whether a list ran out stays until the lists are made
+// larger, and what the still round drew until it runs again, so a read back now and then misses neither.
+#include "types.fxs"
+#include "shadow-types.fxs"
+
+buffer uint counters : 0;
+
+compute(64) {
+    uint word = group_id.x * 64u + local_index;
+    if (word < shadow_counter_words) {
+        bool ran_out = word == shadow_overflow || word == shadow_round_words + shadow_overflow;
+        bool still_told = word >= shadow_meshlets_tested && word <= shadow_triangles;
+        bool kept = ran_out ? forget_overflow == 0u : still_told && job_count == 0u;
+        if (!kept) {
+            counters[word] = word == seen_nearest ? 4294967295u : 0u;
+        }
+    }
+}

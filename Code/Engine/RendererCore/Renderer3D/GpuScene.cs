@@ -89,12 +89,25 @@ internal sealed class GpuScene : IDisposable
     /// culling hands on.</summary>
     public long MeshletRuns { get; private set; }
 
+    /// <summary>A rise each time the slots are laid out again: what was kept by slot is stale.</summary>
+    internal int Layout { get; private set; }
+    /// <summary>The frame the instances were last gathered in.</summary>
+    internal long Frame => _frame;
+    /// <summary>Once the frame is gathered, the slots whose instance moved or came this frame, and those that bend.</summary>
+    internal List<int> MovedThisFrame => _movedLast;
+    /// <summary>The slots whose instance was shown, hidden, given another material or shadow this frame without moving.</summary>
+    internal List<int> RestyledThisFrame { get; } = [];
+    internal List<int> BentSlots => _bent;
+    /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
+    internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
+
     /// <summary>The frame's instances from <paramref name="world"/>, as they stand <paramref name="alpha"/> of the way
     /// through the fixed step.</summary>
     public void Gather(GameWorld world, float alpha)
     {
         _frame++;
         Written = 0;
+        RestyledThisFrame.Clear();
         SkinJobs.Clear();
         BoundsJobs.Clear();
         (_maxSkinChunks, _maxBoundsChunks) = (0, 0);
@@ -204,6 +217,7 @@ internal sealed class GpuScene : IDisposable
     {
         _world = world;
         _structure = world.Entities.Structure;
+        Layout++;
         var mirrorBytes = 0;
         var count = 0;
         foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
@@ -270,6 +284,7 @@ internal sealed class GpuScene : IDisposable
         {
             if (!kept.Waiting && mesh is null && !instance.Mesh.IsNone) _waiting.Add(slot);
             kept.Waiting = mesh is null && !instance.Mesh.IsNone;
+            if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
             gpu.Layers = 0;
             gpu.Mesh = 0;
             CountRuns(ref kept, 0);
@@ -284,12 +299,15 @@ internal sealed class GpuScene : IDisposable
         var matrix = placed.Matrix;
         var moved = kept.Mesh != entry.Index || matrix != kept.World;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
-        if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)) return;
+        var casts = instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0;
+        if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)
+            && (gpu.Flags & (uint)InstanceFlags.CastsShadow) == casts) return;
         if (moved)
         {
             kept.MovedFrame = _frame;
             _movedNow.Add(slot);
         }
+        else RestyledThisFrame.Add(slot);
         kept.World = matrix;
         kept.Mesh = entry.Index;
         Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
@@ -304,6 +322,7 @@ internal sealed class GpuScene : IDisposable
             if (material.AlphaMode == AlphaMode3D.Mask) flags |= InstanceFlags.Masked;
             if (material.DoubleSided) flags |= InstanceFlags.DoubleSided;
         }
+        if (instance.CastShadow) flags |= InstanceFlags.CastsShadow;
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.Layers : 0;
         var bent = entry.Bendable && deformations?.Find(entity) is not null;

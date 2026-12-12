@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// How lit a point is through a light's moment shadow map, for what has no surface of its own to filter over (fog)
+// or lets light through (what is drawn after the opaque passes): four moments of how far what casts is, read from the
+// moment atlas (texture 12, a quarter of the atlas's side) and turned into how much of it is nearer the light than the
+// point by Hamburger's four-moment shadow mapping (Peters and Klein 2015). Included after shadows.fxs.
+
+texture2d shadow_moments : 12;
+
+// The moments are drawn a little toward a half, so that a flat run of depth leaves the reckoning room.
+const float moment_bias = 0.00005;
+const float moment_texels_under = 4.0;
+
+// The moments at a place of a view's window, in its texels: the four moment texels round it, each wrapped round the
+// tile as the window is, mixed by hand so that no reading crosses where the window wraps.
+vec4 moments_at(uint view, vec2 window_place) {
+    vec4 tile = shadow_tiles[view];
+    float side = shadow_views[view].x / moment_texels_under;
+    vec2 place = clamp(window_place / moment_texels_under, vec2(0.5), vec2(side - 0.5)) - vec2(0.5);
+    vec2 part = fract(place);
+    vec2 base = place - part;
+    vec2 phase = tile.zw / moment_texels_under;
+    vec2 corner = tile.xy / moment_texels_under;
+    vec4 result = vec4(0.0);
+    for (int row = 0; row < 2; row += 1) {
+        for (int column = 0; column < 2; column += 1) {
+            vec2 held = min(base + vec2(float(column), float(row)), vec2(side - 1.0)) + vec2(0.5) + phase;
+            held = held - vec2(side) * floor(held / side);
+            vec4 taken = texel_fetch(shadow_moments, ivec2(corner + held), 0);
+            float weight = (column == 1 ? part.x : 1.0 - part.x) * (row == 1 ? part.y : 1.0 - part.y);
+            result = result + taken * weight;
+        }
+    }
+    return result;
+}
+
+// How lit something share of the way from the near to the far is, by the moments b of what casts round it.
+float moment_lit(vec4 moments, float share) {
+    vec4 b = mix(moments, vec4(0.5), moment_bias);
+    float first = share;
+    float l32_d22 = b.z - b.x * b.y;
+    float d22 = b.y - b.x * b.x;
+    float spread = b.w - b.y * b.y;
+    float d33_d22 = spread * d22 - l32_d22 * l32_d22;
+    float l32 = l32_d22 / d22;
+    vec3 c = vec3(1.0, first, first * first);
+    c.y = c.y - b.x;
+    c.z = c.z - b.y - l32 * c.y;
+    c.y = c.y / d22;
+    c.z = c.z * d22 / d33_d22;
+    c.y = c.y - l32 * c.z;
+    c.x = c.x - dot(c.yz, b.xy);
+    float half_p = 0.5 * c.y / c.z;
+    float q = c.x / c.z;
+    float root = sqrt(max(half_p * half_p - q, 0.0));
+    float second = -half_p - root;
+    float third = -half_p + root;
+    vec4 chosen = third < first ? vec4(second, first, 1.0, 1.0) : (second < first ? vec4(first, second, 0.0, 1.0) : vec4(0.0));
+    float quotient = (chosen.x * third - b.x * (chosen.x + third) + b.y) / ((third - chosen.y) * (first - second));
+    return 1.0 - clamp(chosen.z + chosen.w * quotient, 0.0, 1.0);
+}
+
+// How lit p is in a view, by its moments.
+float moment_shadow_of(uint view, bool perspective, vec3 p) {
+    vec4 at = shadow_lookups[view] * vec4(p, 1.0);
+    vec3 here = at.xyz / at.w;
+    vec4 info = shadow_views[view];
+    float share = clamp((shadow_distance(info, perspective, here.z) - info.z) / (info.w - info.z), 0.0, 1.0);
+    return moment_lit(moments_at(view, here.xy), share);
+}
+
+// How lit p is by a light, by its moments: a sun's sharpest cascade that holds p, a lamp's view or cube side, whichever
+// way l (toward the light) says.
+float moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
+    vec4 shadow = light_at(light, 7u);
+    float result = 1.0;
+    if ((light_flags & lights_have_shadows) != 0u && shadow.y > 0.5) {
+        uint first = uint(shadow.x + 0.5);
+        uint count = uint(shadow.y + 0.5);
+        if (sun) {
+            uint cascade = count;
+            for (uint index = 0u; index < count; index += 1u) {
+                vec4 at = shadow_lookups[first + index] * vec4(p, 1.0);
+                float side = shadow_views[first + index].x;
+                if (cascade == count && at.x > 2.0 && at.y > 2.0 && at.x < side - 2.0 && at.y < side - 2.0 && at.z > 0.0 && at.z < 1.0) {
+                    cascade = index;
+                }
+            }
+            if (cascade < count) {
+                result = moment_shadow_of(first + cascade, false, p);
+            }
+        } else {
+            uint view = first;
+            if (count > 1u) {
+                vec3 way = abs(l);
+                if (way.x >= way.y && way.x >= way.z) {
+                    view = view + (l.x < 0.0 ? 0u : 1u);
+                } else if (way.y >= way.z) {
+                    view = view + (l.y < 0.0 ? 2u : 3u);
+                } else {
+                    view = view + (l.z < 0.0 ? 4u : 5u);
+                }
+            }
+            result = moment_shadow_of(view, true, p);
+        }
+    }
+    return result;
+}

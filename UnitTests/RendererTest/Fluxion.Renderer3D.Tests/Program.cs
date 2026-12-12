@@ -5,10 +5,12 @@
 // cut-out, a mesh bent by bones and one by a morph, what a wall hid drawn in the same frame it moves away, the debug
 // views, and the two paths drawing the same picture; and models through the Import and Animation plugins, skinned ones
 // as their skins stand at rest and as a clip bends them, a morphed one as its weights do, an animator told when its
-// model is on screen. A model named by FLUXION_TEST_VRM, where it is set, is drawn bent and with an expression. With
-// "bench" it times 100 000 instances instead; with "games FOLDER", every model there; with "bistro FOLDER", Lumberyard
-// Bistro's exterior unpacked there, walked through with its meshes' levels streamed within the megabytes given after it,
-// as many budgets as are given apart by commas, and its pictures' levels within the megabytes given after those.
+// model is on screen; and shadows without acne or peter-panning. A model named by FLUXION_TEST_VRM, where it is set,
+// is drawn bent and with an expression. With "bench" it times 100 000 instances instead; with "games FOLDER", every
+// model there; with "bistro FOLDER", Lumberyard Bistro's exterior unpacked there, walked through with its meshes'
+// levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its
+// pictures' levels within the megabytes given after those. With "shadows [backend] [low]", the shadows alone, on the
+// first GPU or the low-power one.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -43,10 +45,10 @@ using var files = new GameFiles(folder, Path.Combine(folder, "user"));
 var mode = args.Length > 0 ? args[0] : "test";
 // "levels" checks the levels of detail alone, on every device.
 var levelsOnly = mode == "levels";
-if (mode == "rooms")
+if (mode is "rooms" or "shadow-bench")
 {
     // Match stress --frames 600 at 720p. Report means alongside the usual medians.
-    Bench.Run(files, args.Length > 1 ? args[1] : null, roomsOnly: true);
+    Bench.Run(files, args.Length > 1 ? args[1] : null, roomsOnly: true, profileShadows: mode == "shadow-bench");
     return;
 }
 if (mode == "materials")
@@ -79,7 +81,11 @@ if (mode == "cycles")
 {
     // The spheres against Cycles alone on the first GPU, each sphere's worst cell said and both pictures saved.
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: Fluxion.Rhi.Backend.D3D12);
-    Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), report: true);
+    Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) =>
+    {
+        if (!passed) Environment.ExitCode = 1;
+        Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+    }, report: true);
     return;
 }
 if (mode == "materialx")
@@ -136,6 +142,25 @@ if (mode == "matrix")
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
     DarkAndBright.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+if (mode == "shadows")
+{
+    // The shadows alone on the first GPU, or the low-power one after "low", through Direct3D 12 or the backend named,
+    // along each path it draws.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    var adapter = args.Length > 2 && args[2] == "low" ? Adapter.LowPower : Adapter.HighPerformance;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: adapter);
+    Console.WriteLine($"shadows on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    var failed = 0;
+    foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Shadows.Run(gpu, files, path, (passed, what) =>
+        {
+            failed += passed ? 0 : 1;
+            Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+        });
+    Environment.ExitCode = failed;
     return;
 }
 // "light" checks the lighting alone, on every device.
@@ -313,6 +338,8 @@ foreach (var (name, open) in setups)
                 Console.WriteLine($"{name}, {path}: the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles");
                 DarkAndBright.Run(graphics, files, path, folder, Check);
                 Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
+                Shadows.Run(graphics, files, path, Check);
+                Console.WriteLine($"{name}, {path}: shadows without acne or peter-panning, kept still, scrolled and moving");
             }
             if (lightOnly) continue;
             ClusterLevels.Run(graphics, files, path, Check);
@@ -895,7 +922,7 @@ static class Bench
     /// <summary>The lit rooms' lamp in each room and how far it reaches, as the Zig bench's, and their sun, in lux.</summary>
     private const float LampReach = 6, LampBelowCeiling = 0.3f, SunLux = 20_000;
 
-    public static void Run(GameFiles files, string? only, bool roomsOnly = false)
+    public static void Run(GameFiles files, string? only, bool roomsOnly = false, bool profileShadows = false)
     {
         foreach (var (name, backend, adapter) in (ReadOnlySpan<(string, Fluxion.Rhi.Backend, Adapter)>)
                  [("Direct3D 12", Fluxion.Rhi.Backend.D3D12, Adapter.HighPerformance), ("Vulkan", Fluxion.Rhi.Backend.Vulkan, Adapter.HighPerformance),
@@ -906,7 +933,7 @@ static class Bench
             if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var (width, height) in (ReadOnlySpan<(uint, uint)>)[(1920, 1080), (1280, 720)])
             {
-                if (roomsOnly && height != 720) continue;
+                if (roomsOnly && !profileShadows && height != 720) continue;
                 GraphicsDevice graphics;
                 try
                 {
@@ -924,10 +951,11 @@ static class Bench
                     {
                         var label = $"{name} ({graphics.Device.Info.Renderer}), {path}, {width}x{height}";
                         // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
-                        if (height == 1080) Grid(graphics, files, path, label);
-                        if (height == 1080) MaterialsBench.Run(graphics, files, path, label);
+                        if (!roomsOnly && height == 1080) Grid(graphics, files, path, label);
+                        if (!roomsOnly && height == 1080) MaterialsBench.Run(graphics, files, path, label);
                         if (!roomsOnly) StressRooms(graphics, files, path, label, lit: false);
-                        StressRooms(graphics, files, path, label, lit: true, matchZig: roomsOnly);
+                        var litFrame = StressRooms(graphics, files, path, label, lit: true, matchZig: roomsOnly);
+                        if (!roomsOnly || profileShadows) StressRooms(graphics, files, path, label, lit: true, shadowed: true, litFrame, matchZig: roomsOnly);
                     }
                 }
             }
@@ -960,16 +988,21 @@ static class Bench
     }
 
     /// <summary>The Zig stress bench's rooms, walked through as it walks them: drawn as geometry alone, or lit by its
-    /// lamp in each room and its sun (shadowless here) as a game would leave the renderer, with AgX, metered and local
-    /// exposure and temporal antialiasing.</summary>
-    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit, bool matchZig = false)
+    /// lamp in each room and its sun as a game would leave the renderer, with AgX, metered and local exposure and
+    /// temporal antialiasing; the sun casting its shadow, as the Zig bench's does, where <paramref name="shadowed"/>
+    /// says, its atlas and filter the Zig engine's defaults, and what that adds to <paramref name="litFrame"/>, the same
+    /// walk's frame lit alone. The GPU's frame, the median.</summary>
+    private static double StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit, bool shadowed = false,
+                                      double litFrame = 0, bool matchZig = false)
     {
         using var stage = new Stage(graphics, files, path);
         if (lit)
         {
             stage.Scene.DebugView = DebugView3D.None;
             stage.World.Spawn(new Environment3D());
-            stage.World.Spawn(Transform3D.At(0, 0, 0) with { Rotation = Quaternion.CreateFromYawPitchRoll(0.6f, -0.9f, 0) }, new DirectionalLight3D { Illuminance = SunLux });
+            var sun = stage.World.Spawn(Transform3D.At(0, 0, 0) with { Rotation = Quaternion.CreateFromYawPitchRoll(0.6f, -0.9f, 0) },
+                new DirectionalLight3D { Illuminance = SunLux });
+            if (shadowed) sun.Add(new Shadow3D());
             stage.Camera.Add(new Exposure3D());
         }
         var random = new Random(0x5713E55);
@@ -1031,13 +1064,20 @@ static class Bench
         }
         var (cpu, gpu, whole) = Measure(stage, _ => Walk(), matchZig);
         var stats = stage.Renderer.ReadStats();
-        var lighting = lit ? "-lit" : "";
+        var lighting = shadowed ? "-shadowed" : lit ? "-lit" : "";
         graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms{lighting}-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
-        if (lit)
+        if (shadowed)
+        {
+            var drawn = stage.Renderer.ShadowStatistics;
+            Console.WriteLine($"{label}, the Zig stress bench's rooms lit and shadowed: the frame {whole:F3} ms on the GPU, the shadows {whole - litFrame:F3} ms " +
+                $"of it, their passes and their reading; the CPU {cpu:F3} ms; {drawn.Views} shadow views, {drawn.MoverPieces} pieces of moving casters");
+        }
+        else if (lit)
             Console.WriteLine($"{label}, the Zig stress bench's rooms lit: the frame {whole:F3} ms on the GPU, culling, prepass and pyramid {gpu:F3} ms of it; the CPU {cpu:F3} ms");
         else
             Console.WriteLine($"{label}, the Zig stress bench's rooms: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
         Passes(stage);
+        return whole;
     }
 
     private static string Drawn(in Renderer3DStats stats) =>

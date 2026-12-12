@@ -136,24 +136,30 @@ static class Cycles
         var scene = Describe(width, height, light);
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scene)))[..16].ToLowerInvariant();
         var picture = Path.Combine(folder, "cycles", $"{name}-{key}.bin");
-        if (!File.Exists(picture))
+        long expected = (long)width * height * 4 * sizeof(float);
+        if (!File.Exists(picture) || new FileInfo(picture).Length != expected)
         {
             if (!File.Exists(Blender)) return null;
             Directory.CreateDirectory(Path.GetDirectoryName(picture)!);
-            var described = Path.ChangeExtension(picture, ".json");
+            // Concurrent JIT and AOT runs must never read a half-written frame.
+            var pending = Path.Combine(Path.GetDirectoryName(picture)!, $"{name}-{key}-{Guid.NewGuid():N}.bin");
+            var described = Path.ChangeExtension(pending, ".json");
             File.WriteAllText(described, scene);
             var script = Path.Combine(AppContext.BaseDirectory, "cycles-spheres.py");
             var started = Stopwatch.StartNew();
             using var blender = Process.Start(new ProcessStartInfo(Blender)
             {
-                ArgumentList = { "--background", "--factory-startup", "--python", script, "--", described, picture },
+                ArgumentList = { "--background", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", described, pending },
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
             })!;
             var said = blender.StandardOutput.ReadToEndAsync();
             var complained = blender.StandardError.ReadToEndAsync();
             blender.WaitForExit();
-            if (blender.ExitCode != 0 || !File.Exists(picture))
-                throw new Exception($"Cycles could not draw the {name} spheres: {complained.Result}\n{said.Result}");
+            if (blender.ExitCode != 0 || !File.Exists(pending) || new FileInfo(pending).Length != expected)
+                throw new Exception($"Cycles could not draw the {name} spheres (exit {blender.ExitCode}, input {described}): {complained.Result}\n{said.Result}");
+            File.Move(pending, picture, overwrite: true);
+            File.Delete(described);
+            File.Delete(pending + ".exr");
             Console.WriteLine($"Cycles drew the {name} spheres in {started.Elapsed.TotalSeconds:0} s");
         }
         var bytes = File.ReadAllBytes(picture);

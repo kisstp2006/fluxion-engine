@@ -17,8 +17,11 @@
 #include "openpbr.fxs"
 #include "surface.fxs"
 #include "custom-surfaces.fxs"
+#include "shadows.fxs"
 
 const float most_light = 60000.0;
+// How far a sun's contact shadow is let reach: it has no distance of its own.
+const float sun_distance = 1000000.0;
 // Specular antialiasing (Tokuyoshi and Kaplanyan 2019): the normal's spread over the pixel, scaled as theirs, widens
 // a lobe by at most this much of alpha squared.
 const float normal_spread_scale = 0.15915494;
@@ -205,6 +208,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
             result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
         }
         result = result * tint.rgb * terminator + behind;
+        if (terminator > 0.0) {
+            result = result * shadow_toward(index, true, p, face, toward, sun_distance);
+        }
     } else if (kind <= light_spot) {
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
@@ -257,6 +263,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                     result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
                 }
                 result = result * colour * terminator + behind;
+                if (terminator > 0.0) {
+                    result = result * shadow_toward(index, false, p, face, toward, reach_distance);
+                }
             }
         }
     } else if ((light_flags & lights_have_areas) != 0u) {
@@ -361,6 +370,8 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 result = result + vec3((0.04 * coat_table.x + coat_table.y) * coat.x * coat_seen * tint.w);
             }
             result = result * colour;
+            float middle_distance = sqrt(distance_squared);
+            result = result * shadow_toward(index, false, p, face, to_middle / max(middle_distance, 0.0001), middle_distance);
         }
     }
     return result;
@@ -436,6 +447,7 @@ bool runs_custom(uint flags) {
 }
 
 vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
+    begin_shadows(pixel);
     vec4 more = material_at(material, 15u);
     vec2 uv = material_uv(material, picture_place);
     // Every derivative before anything branches: a pixel's neighbours may take another way.

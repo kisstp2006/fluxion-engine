@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the shadow passes share: a job (a piece of a shadow view drawn this frame), the uniform block each round and
+// each job's draws are told through, and where the shadow counters and arguments keep what. ShadowRenderer3D's
+// GpuShadowJob and ShadowRoundBlock are laid out the same. Included after types.fxs by the shadow passes.
+
+// A piece of a shadow view drawn this frame: a tile of the atlas, or a strip of a sun's cascade that scrolled, or
+// where what moves casts into a tile.
+struct ShadowJob {
+    // The rows of the matrix from the world to the piece's clip space: a point's clip x is dot(clip_x, (point, 1)).
+    vec4 clip_x;
+    vec4 clip_y;
+    vec4 clip_z;
+    vec4 clip_w;
+    // Its frustum in the world: a point is inside where dot(plane.xyz, point) + plane.w >= 0.
+    vec4 plane_left;
+    vec4 plane_right;
+    vec4 plane_bottom;
+    vec4 plane_top;
+    vec4 plane_near;
+    vec4 plane_far;
+    // Where its light is (w nought), or the way a sun's goes (w one).
+    vec4 light;
+    // Where the piece is in the atlas: its left, top, width and height in texels.
+    vec4 piece;
+    // Texels a unit of error covers: a unit from a lamp, anywhere for a sun.
+    float detail;
+    uint view;
+    uint job_flags;
+    uint unused;
+}
+
+// What a round of the shadow passes and each job's draws are told, at uniform slot 1.
+uniform ShadowRound : 1 {
+    // The round's jobs: the still casters' first, then those that move.
+    uint first_job;
+    uint job_count;
+    uint round_number;
+    uint shadow_instance_count;
+    // How many of each the shadow lists hold.
+    uint shadow_item_capacity;
+    uint shadow_cluster_capacity;
+    uint shadow_vertex_capacity;
+    uint shadow_index_capacity;
+    // The still casters' coarse depth: its first level's size, its levels, and 1 while it holds them.
+    vec4 hiz;
+    // The job a draw draws, and the kind of its meshlets.
+    uint drawn_job;
+    uint drawn_kind;
+    // 1 where the mesh stage draws the casters, nought where the compute path writes their triangles.
+    uint mesh_path;
+    // 1 where the lists were made larger this frame: the reset forgets that they ran out.
+    uint forget_overflow;
+    // The drawn job's rows, as clip_x to clip_w.
+    vec4 drawn_x;
+    vec4 drawn_y;
+    vec4 drawn_z;
+    vec4 drawn_w;
+    // Only the frames requested by the CPU need the nearest and farthest depth.
+    uint measure_depth;
+}
+
+// The rounds: what stands still is drawn into the still atlas first; what moves, culled against it, after.
+const uint still_round = 0u;
+const uint moving_round = 1u;
+// The most jobs a frame has.
+const uint most_shadow_jobs = 1024u;
+// The shadow counters: eight words a round (its work items, clusters, vertices, whether a list ran out since the lists
+// were last made larger, then what culling did, which the still round keeps until it runs again); the nearest
+// and farthest the camera saw this frame, in 256ths of a unit along its view, for the processor to read back with the
+// rounds' words; then a word for each job and kind (job * 2 + kind) of each list: its work items, where they or its
+// indices start, how many of those were written, and (on the compute path) its indices.
+const uint shadow_round_words = 8u;
+const uint shadow_items_count = 0u;
+const uint shadow_clusters_count = 1u;
+const uint shadow_vertices_count = 2u;
+const uint shadow_overflow = 3u;
+const uint shadow_meshlets_tested = 4u;
+const uint shadow_meshlets_kept = 5u;
+const uint shadow_triangles = 6u;
+const uint seen_nearest = 16u;
+const uint seen_farthest = 17u;
+const uint shadow_read_back_words = 32u;
+const uint shadow_job_items = 32u;
+const uint shadow_job_offsets = 2080u;
+const uint shadow_job_cursors = 4128u;
+const uint shadow_job_indices = 6176u;
+const uint shadow_counter_words = 8224u;
+// The shadow arguments, eight words each: each round's dispatch over its work items and over its clusters (or its
+// sort), then each job and kind's draw.
+const uint shadow_arguments_items = 0u;
+const uint shadow_arguments_clusters = 1u;
+const uint shadow_arguments_draws = 4u;
+// Instance flags past types.fxs's: it casts a shadow.
+const uint instance_casts_shadow = 32u;
+// A cluster's or a work item's kind and job, as one word.
+const uint job_shift = 1u;
+
+// The smaller of two whole numbers: min is for floats on every target.
+uint fewest(uint a, uint b) {
+    return a < b ? a : b;
+}
+
+uint round_base() {
+    return round_number * shadow_round_words;
+}

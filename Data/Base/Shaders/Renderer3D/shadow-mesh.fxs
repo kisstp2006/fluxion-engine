@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's shadow casters of solid surfaces: culled and drawn by shadow-mesh-geometry.fxs, depth alone.
+#include "types.fxs"
+#include "placing.fxs"
+#include "shadow-types.fxs"
+#include "shadow-mesh-geometry.fxs"
+
+fragment {
+}

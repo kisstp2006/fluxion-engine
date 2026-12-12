@@ -160,6 +160,8 @@ internal enum InstanceFlags : uint
     Mirrored = 4,
     Masked = 8,
     DoubleSided = 16,
+    /// <summary>Its MeshInstance3D casts a shadow.</summary>
+    CastsShadow = 32,
 }
 
 /// <summary>The counters' places, as types.fxs names them.</summary>

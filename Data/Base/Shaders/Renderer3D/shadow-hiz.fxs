@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The still casters' coarse depth where the still atlas was drawn this frame: each texel the farthest of the eight by
+// eight under it (the least, as depth is reversed), a layer of groups for each piece drawn. The levels above it are
+// made by hiz-reduce.fxs.
+
+texture2d still_atlas : 0;
+image2d r32f coarse : 0;
+// Each piece's texels of the coarse depth: left, top, width, height.
+readonly buffer vec4 pieces : 0;
+
+const int texels_under = 8;
+
+compute(8, 8) {
+    vec4 piece = pieces[group_id.z];
+    if (float(global_id.x) < piece.z && float(global_id.y) < piece.w) {
+        ivec2 at = ivec2(piece.xy) + ivec2(global_id.xy);
+        ivec2 base = at * texels_under;
+        float farthest = 1.0;
+        for (int row = 0; row < texels_under; row += 1) {
+            for (int column = 0; column < texels_under; column += 1) {
+                farthest = min(farthest, texel_fetch(still_atlas, base + ivec2(column, row), 0).x);
+            }
+        }
+        coarse[at] = farthest;
+    }
+}
