@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light of the sky as the lit passes take it: the sky's environment (its roughness levels for what a surface mirrors,
+// its irradiance map for what scatters) read from the atlas at texture 0, and aerial perspective, the air's own
+// scattering and dimming between the camera and a surface. Included by lit.fxs; the passes that include it bind the sky
+// block (uniform 5) and the atlas.
+#include "sky.fxs"
+
+texture2d sky_atlas : 0;
+
+#include "sky-atlas-read.fxs"
+
+// How much of a body's light, coming from `toward`, the clouds let through to the point p: where its way crosses the middle
+// of their layer, how thick they are there (the atlas's coverage map, read with its edges wrapped), taken as the sky's
+// shadow strength says.
+float cloud_sunlight(vec3 p, vec3 toward) {
+    float through = 1.0;
+    if ((sky_flags & sky_has_clouds) != 0u && sky_cloud_wind.w > 0.0 && toward.y > 0.01 && p.y < sky_cloud_layer.x) {
+        float middle = (sky_cloud_layer.x + sky_cloud_layer.y) * 0.5;
+        vec2 where = (p.xz + toward.xz * ((middle - p.y) / toward.y) + sky_cloud_wind.xy) * (sky_cloud_wind.z * cloud_map_side) - vec2(0.5);
+        vec2 first = floor(where);
+        vec2 across = where - first;
+        ivec2 corner = ivec2(first);
+        int mask = int(cloud_map_side) - 1;
+        ivec2 origin = ivec2(int(cloud_map_origin_x), int(cloud_map_origin_y));
+        float near_row = mix(texel_fetch(sky_atlas, origin + ivec2(corner.x & mask, corner.y & mask), 0).r,
+                             texel_fetch(sky_atlas, origin + ivec2((corner.x + 1) & mask, corner.y & mask), 0).r, across.x);
+        float far_row = mix(texel_fetch(sky_atlas, origin + ivec2(corner.x & mask, (corner.y + 1) & mask), 0).r,
+                            texel_fetch(sky_atlas, origin + ivec2((corner.x + 1) & mask, (corner.y + 1) & mask), 0).r, across.x);
+        float cover = clamp((mix(near_row, far_row, across.y) - (1.0 - sky_cloud_layer.z)) / 0.32, 0.0, 1.0);
+        through = mix(1.0, exp(-cloud_column_depth(cover)), sky_cloud_wind.w);
+    }
+    return through;
+}

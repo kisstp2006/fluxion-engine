@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The clouds' noise, made once: a square of 256 texels that tiles. Its red is random values; its green the same moved by
+// (37, 239), which is the next layer of a volume, so that one read and a mix is a value noise in three dimensions; its blue
+// the clouds' coverage, a sum of noises that tile, made even so that a coverage of a half covers about half the sky. The
+// same coverage is written again, a hundred and twenty-eight across, into the atlas, where the surfaces under the clouds read
+// it to know what the clouds shade.
+#include "sky.fxs"
+
+image2d rgba16f noise_out : 0;
+image2d rgba16f sky_atlas_out : 1;
+
+const int noise_side = 256;
+const float coverage_spread = 0.14;
+
+uint noise_hash(uvec2 cell, uint salt) {
+    uint bits = cell.x * 1597334677u + cell.y * 3812015801u + salt * 2891336453u;
+    bits = (bits ^ (bits >> 16u)) * 2246822519u;
+    bits = (bits ^ (bits >> 13u)) * 3266489917u;
+    return bits ^ (bits >> 16u);
+}
+
+float noise_value(ivec2 cell) {
+    return float(noise_hash(uvec2(uint(cell.x & 255), uint(cell.y & 255)), 11u) >> 8u) / 16777216.0;
+}
+
+// A value noise that tiles over the square with `cells` cells across it.
+float tiling_noise(vec2 unit, int cells, uint salt) {
+    vec2 place = unit * float(cells);
+    ivec2 corner = ivec2(floor(place));
+    vec2 across = place - floor(place);
+    across = across * across * (vec2(3.0) - 2.0 * across);
+    float x0 = float(noise_hash(uvec2(uint(corner.x % cells), uint(corner.y % cells)), salt) >> 8u) / 16777216.0;
+    float x1 = float(noise_hash(uvec2(uint((corner.x + 1) % cells), uint(corner.y % cells)), salt) >> 8u) / 16777216.0;
+    float y0 = float(noise_hash(uvec2(uint(corner.x % cells), uint((corner.y + 1) % cells)), salt) >> 8u) / 16777216.0;
+    float y1 = float(noise_hash(uvec2(uint((corner.x + 1) % cells), uint((corner.y + 1) % cells)), salt) >> 8u) / 16777216.0;
+    return mix(mix(x0, x1, across.x), mix(y0, y1, across.x), across.y);
+}
+
+// The normal distribution's cumulative share, by a logistic curve: what makes a sum of noises even.
+float evened(float value) {
+    return 1.0 / (1.0 + exp(-1.702 * (value - 0.5) / coverage_spread));
+}
+
+float coverage_at(vec2 unit) {
+    float sum = tiling_noise(unit, 8, 21u) * 0.5 + tiling_noise(unit, 16, 22u) * 0.25 + tiling_noise(unit, 32, 23u) * 0.15 + tiling_noise(unit, 64, 24u) * 0.1;
+    return evened(sum);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < noise_side && at.y < noise_side) {
+        vec2 unit = (vec2(at) + vec2(0.5)) / float(noise_side);
+        float red = noise_value(at);
+        float green = noise_value(at + ivec2(37, 239));
+        noise_out[at] = vec4(red, green, coverage_at(unit), 1.0);
+    }
+    if (at.x < int(cloud_map_side) && at.y < int(cloud_map_side)) {
+        sky_atlas_out[at + ivec2(int(cloud_map_origin_x), int(cloud_map_origin_y))] = vec4(coverage_at((vec2(at) + vec2(0.5)) / cloud_map_side), 0.0, 0.0, 1.0);
+    }
+}

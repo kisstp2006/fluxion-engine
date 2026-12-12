@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Hillaire's atmosphere (2020): how the air of a planet, in kilometres from its middle, scatters and absorbs light by
+// how far up each part of it is, the phase functions, and how the lookups for it are laid out: the transmittance
+// lookup by how high a ray starts and how steeply it goes (Bruneton 2017), the multiple scattering lookup by how high
+// and how steeply the light is, the sky-view lookup by which way a view goes round the light and up. Included by the
+// passes that make those lookups and by those that read them (atmosphere-march.fxs adds the lookups themselves).
+#include "sky.fxs"
+
+// The lookups' sizes, in texels.
+const float transmittance_width = 256.0;
+const float transmittance_height = 64.0;
+const float multiscatter_side = 32.0;
+const float sky_view_width = 192.0;
+const float sky_view_height = 108.0;
+// Where the ozone layer peaks and how far its tent reaches to each side, in kilometres.
+const float ozone_peak = 25.0;
+const float ozone_half_width = 15.0;
+
+// A coordinate over a texture of size texels, kept between its first and last texel's middles, and back.
+float to_sub_uv(float unit, float size) {
+    return (unit + 0.5 / size) * (size / (size + 1.0));
+}
+
+float from_sub_uv(float sub, float size) {
+    return (sub - 0.5 / size) * (size / (size - 1.0));
+}
+
+// The air at a height over the planet's surface: Rayleigh's and Mie's scattering, and every way the light is lost.
+private vec3 medium_rayleigh;
+private vec3 medium_mie;
+private vec3 medium_extinction;
+
+void medium_at(float height) {
+    float above = max(height, 0.0);
+    float air = exp(-above * sky_rayleigh.w);
+    float haze = exp(-above * sky_mie_scattering.w);
+    float ozone = max(1.0 - abs(above - ozone_peak) / ozone_half_width, 0.0);
+    medium_rayleigh = sky_rayleigh.rgb * air;
+    medium_mie = sky_mie_scattering.rgb * haze;
+    medium_extinction = medium_rayleigh + sky_mie_extinction.rgb * haze + sky_ozone.rgb * ozone;
+}
+
+// The nearest place ahead where a ray from radius kilometres out, whose direction makes mu with the way up, meets a
+// sphere round the planet's middle of the radius given: nought away for none.
+float sphere_hit(float radius, float mu, float sphere) {
+    float discriminant = radius * radius * (mu * mu - 1.0) + sphere * sphere;
+    float result = -1.0;
+    if (discriminant >= 0.0) {
+        float root = sqrt(discriminant);
+        float first_hit = -radius * mu - root;
+        float second_hit = -radius * mu + root;
+        result = first_hit > 0.0 ? first_hit : (second_hit > 0.0 ? second_hit : -1.0);
+    }
+    return result;
+}
+
+float rayleigh_phase(float cosine) {
+    return 3.0 / (16.0 * sky_pi) * (1.0 + cosine * cosine);
+}
+
+// Henyey and Greenstein's phase, of the light going the way it does against the way it is seen along, cosine apart.
+float haze_phase(float cosine) {
+    float g = sky_mie_extinction.w;
+    float squared = g * g;
+    float denominator = 1.0 + squared - 2.0 * g * cosine;
+    return (1.0 - squared) / (4.0 * sky_pi * denominator * sqrt(denominator));
+}
+
+// --- The lookups' coordinates -----------------------------------------------
+
+// The transmittance lookup's: the way along it from a ray's start to the air's top, over what it could be at that
+// height, and how high the start is over what the planet shows of it.
+private float lookup_height;
+private float lookup_cosine;
+
+void transmittance_params_of(vec2 uv) {
+    float top = sky_planet.y;
+    float bottom = sky_planet.x;
+    float horizon = sqrt(max(top * top - bottom * bottom, 0.0));
+    float rho = horizon * uv.y;
+    lookup_height = sqrt(rho * rho + bottom * bottom);
+    float nearest = top - lookup_height;
+    float farthest = rho + horizon;
+    float ray_length = nearest + uv.x * (farthest - nearest);
+    lookup_cosine = ray_length == 0.0 ? 1.0 : clamp((horizon * horizon - rho * rho - ray_length * ray_length) / (2.0 * lookup_height * ray_length), -1.0, 1.0);
+}
+
+vec2 transmittance_uv(float height, float cosine) {
+    float top = sky_planet.y;
+    float bottom = sky_planet.x;
+    float horizon = sqrt(max(top * top - bottom * bottom, 0.0));
+    float rho = sqrt(max(height * height - bottom * bottom, 0.0));
+    float discriminant = height * height * (cosine * cosine - 1.0) + top * top;
+    float ray_length = max(-height * cosine + sqrt(max(discriminant, 0.0)), 0.0);
+    float nearest = top - height;
+    float farthest = rho + horizon;
+    return vec2((ray_length - nearest) / max(farthest - nearest, 0.000001), rho / horizon);
+}
+
+// The sky-view lookup's: how far up the view goes (the cosine from straight up) and how it lies round the light (the
+// cosine between them over the ground), from where in the lookup it is; the rows from the zenith to the horizon are
+// squeezed toward the horizon, and so are the columns toward the light.
+private float view_cosine;
+private float round_cosine;
+
+void sky_view_params_of(vec2 uv, float height) {
+    vec2 unit = vec2(from_sub_uv(uv.x, sky_view_width), from_sub_uv(uv.y, sky_view_height));
+    float bottom = sky_planet.x;
+    float horizon_cosine = sqrt(max(height * height - bottom * bottom, 0.0)) / height;
+    float beta = acos(horizon_cosine);
+    float zenith_to_horizon = sky_pi - beta;
+    if (unit.y < 0.5) {
+        float coordinate = 1.0 - 2.0 * unit.y;
+        view_cosine = cos(zenith_to_horizon * (1.0 - coordinate * coordinate));
+    } else {
+        float coordinate = unit.y * 2.0 - 1.0;
+        view_cosine = cos(zenith_to_horizon + beta * coordinate * coordinate);
+    }
+    round_cosine = -(unit.x * unit.x * 2.0 - 1.0);
+}
+
+vec2 sky_view_uv(bool meets_ground, float up_cosine, float around, float height) {
+    float bottom = sky_planet.x;
+    float horizon_cosine = sqrt(max(height * height - bottom * bottom, 0.0)) / height;
+    float beta = acos(horizon_cosine);
+    float zenith_to_horizon = sky_pi - beta;
+    vec2 unit = vec2(0.0);
+    if (!meets_ground) {
+        float coordinate = 1.0 - acos(clamp(up_cosine, -1.0, 1.0)) / zenith_to_horizon;
+        unit.y = (1.0 - sqrt(max(coordinate, 0.0))) * 0.5;
+    } else {
+        float coordinate = (acos(clamp(up_cosine, -1.0, 1.0)) - zenith_to_horizon) / beta;
+        unit.y = sqrt(max(coordinate, 0.0)) * 0.5 + 0.5;
+    }
+    unit.x = sqrt(clamp(-around * 0.5 + 0.5, 0.0, 1.0));
+    return vec2(to_sub_uv(unit.x, sky_view_width), to_sub_uv(unit.y, sky_view_height));
+}

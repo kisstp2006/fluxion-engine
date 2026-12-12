@@ -24,7 +24,8 @@ internal sealed class LightList : IDisposable
     private const int FirstCapacity = 64;
     private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
     private const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
-    public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16;
+    public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16, HasProbes = 64;
+    private const uint KindProbe = 6;
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -63,7 +64,7 @@ internal sealed class LightList : IDisposable
     public bool Remade { get; private set; }
 
     /// <summary>The lights of <paramref name="world"/> that light what <paramref name="camera"/> sees.</summary>
-    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha)
+    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, SkyRenderer3D? sky = null, ProbeRenderer3D? probes = null, bool shadowsEnabled = true)
     {
         DirectionalCount = 0;
         BinnedCount = 0;
@@ -83,13 +84,15 @@ internal sealed class LightList : IDisposable
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
                 ref readonly var light = ref lights[row];
                 var record = NextSun();
-                var colour = Linear(light.Color) * light.Illuminance;
+                // A sun or moon of the world's sky gives what the air lets through of its light.
+                var colour = Linear(light.Color) * light.Illuminance * (sky is null ? Vector3.One : sky.Tint(light, at.Forward));
                 Put(record, 1, at.Forward, KindSun);
                 Put(record, 2, colour, light.Specular);
                 Put(record, 3, Vector3.Zero, NoPicture);
                 record[3 * FloatsPerTexel + 2] = MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f);
-                Put(record, 5, Vector3.Zero, light.Volumetric);
-                if (!shadows.IsEmpty && shadows[row].Enabled)
+                // A sun or moon of the world's sky is shaded by its clouds: the shading reads this mark.
+                Put(record, 5, sky is { Active: true } && light.Body != CelestialBody3D.None ? Vector3.UnitX : Vector3.Zero, light.Volumetric);
+                if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     Ask(new ShadowRequest
                     {
                         Light = entities[row], Sun = true, Index = DirectionalCount - 1, Kind = KindSun, Place = at.Position, Forward = at.Forward,
@@ -113,7 +116,7 @@ internal sealed class LightList : IDisposable
                 var before = BinnedCount;
                 AddPointLike(at, KindPoint, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, light.Volumetric, viewRow);
-                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
             }
         }
@@ -138,7 +141,7 @@ internal sealed class LightList : IDisposable
                 var before = BinnedCount;
                 AddPointLike(at, KindSpot, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), light.Volumetric, viewRow);
-                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
             }
         }
@@ -156,11 +159,13 @@ internal sealed class LightList : IDisposable
                 if (fade <= 0 || light.Range <= 0) continue;
                 var before = BinnedCount;
                 AddArea(at, light, fade, viewRow);
-                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
                         light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
             }
         }
+        if (probes is not null)
+            foreach (var probe in probes.Ready) AddProbe(probe, viewRow);
     }
 
     /// <summary>The shadows the frame's lights ask for, in the order they were gathered.</summary>
@@ -234,6 +239,23 @@ internal sealed class LightList : IDisposable
         Put(record, 4, at.Right, CookieOf(cookie));
         Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation), volumetric);
         Put(record, 6, new Vector3(coneTangent, 0, 0), 0);
+    }
+
+    /// <summary>A reflection probe whose light is in the atlas: a binned light of a kind of its own, its box and slot in its texels
+    /// (probe-ambient.fxs lays them out), reaching as far as its box's corner.</summary>
+    private void AddProbe(in ProbeRecord probe, Vector4 viewRow)
+    {
+        var reach = probe.HalfSize.Length();
+        var record = NextBinned(probe.Middle, reach, viewRow);
+        if (record.IsEmpty) return;
+        Flags |= HasProbes;
+        Put(record, 0, probe.Middle, reach);
+        Put(record, 1, Vector3.Zero, KindProbe);
+        Put(record, 2, probe.CapturedFrom, probe.Slot);
+        Put(record, 3, probe.HalfSize, probe.BlendDistance);
+        Put(record, 4, new Vector3(probe.Intensity), probe.BendsToBox ? 1 : 0);
+        Put(record, 5, new Vector3(probe.Rank, 0, 0), 0);
+        Put(record, 6, Vector3.Zero, 0);
     }
 
     /// <summary>An area light: its face's nits from lumens spread evenly over it (π times its area), or as given.</summary>

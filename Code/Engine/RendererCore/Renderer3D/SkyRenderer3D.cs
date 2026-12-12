@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Runtime.InteropServices;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>The sky of the world's <see cref="Sky3D"/>, kept for the frames of a <see cref="SceneRenderer3D"/>: the
+/// atmosphere's lookups (made when the air changes), the sky-view lookup and aerial perspective (made each frame the
+/// sun or the camera moves), the sun and the moon as the lights that say they are, and the atlas that lights the lit
+/// passes. The renderer calls <see cref="Update"/> once a frame, then <see cref="Build"/>'s passes run, and the lit
+/// passes <see cref="Bind"/> what they read.</summary>
+internal sealed class SkyRenderer3D : IDisposable
+{
+    public const uint UniformSlot = 5, AtlasSlot = 0;
+    public const uint TransmittanceWidth = 256, TransmittanceHeight = 64, MultiscatterSide = 32, SkyViewWidth = 192, SkyViewHeight = 108;
+    public const uint AtlasWidth = 2048, AtlasHeight = 640, AerialSide = 32;
+    /// <summary>A block of the atlas as a probe's or the sky's holds its environment: the side of its level 0, its width and
+    /// height in texels (one and a half sides, one side), the levels of roughness it keeps and the roughness filter's samples.</summary>
+    public const uint SkyBlockSide = 128, ProbeBlockSide = 64, FilterSamples = 32, EnvironmentLevels = 6;
+    /// <summary>The atlas's probe slots: how many, how many a row and how wide each is (a block is one and a half of its side across).</summary>
+    public const uint ProbeSlots = 160, ProbeSlotsAcross = 20, ProbeSlotWidth = ProbeBlockSide * 3 / 2;
+    private const uint ImageGroup = 8, MultiscatterDirections = 64, JobStride = 256, MipLevels = 4, ScratchWidth = SkyBlockSide * 3 / 2;
+    private const float SunDiscDefaultRadius = 0.004675f;
+    /// <summary>The clouds' noise picture's side, how many cells of a cloud's width the coverage picture spans, and how many
+    /// of its tiles the wind's offset is kept within so that it never loses precision however long the game runs.</summary>
+    private const uint NoiseSide = 256;
+    /// <summary>How often the environment is made again when nothing it depends on changed, how many frames it is made on after a
+    /// change, and how far the eye's height (in kilometres) may move before that counts as a change.</summary>
+    private const int EnvironmentEveryFrames = 8, EnvironmentSettleFrames = 4;
+    private const float EnvironmentHeightStep = 0.005f;
+    private const double CoverageCells = 8, WindPeriodInTiles = 64;
+    /// <summary>How much light a cloud takes from a metre of its thickest part, per metre.</summary>
+    private const float CloudExtinction = 0.012f;
+    /// <summary>The share of a frame's clouds that replaces the history's, with a history and without.</summary>
+    private const float CloudGather = 0.125f, CloudFirstGather = 1;
+    /// <summary>The colour of the night sky's own glow (the upper air's green line mixed with starlight's grey), of a luminance of one.</summary>
+    private static readonly Vector3 AirglowColour = new(0.85f, 1.06f, 0.9f);
+
+    private readonly Device _device;
+    private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch;
+    private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _scratch, _noise;
+    private readonly Texture[] _clouds = new Texture[2];
+    private readonly GpuBuffer _uniform, _jobs;
+    private readonly Sampler _linear, _point, _repeat;
+    private SkyBlock _block;
+    private SkyBlock _lastAir;
+    private AtmosphereModel _model;
+    private bool _airChanged = true, _active, _cloudsOn, _noiseMade, _cloudHistory, _cloudsResized;
+    private uint _cloudWidth = 1, _cloudHeight = 1;
+    private int _cloudNow, _environmentAge = int.MaxValue, _settleFrames;
+    private SkyBlock _lastEnvironment;
+    private readonly GraphResource[] _gClouds = new GraphResource[2];
+    private readonly int[] _cloudPasses = new int[2];
+    private int _noisePass;
+    private GraphResource _gNoise;
+    private float _moonPhase = 1;
+    private int _transmittancePass, _multiscatterPass, _skyViewPass, _aerialPass, _capturePass, _mipsPass, _filterPass;
+    private GraphResource _gTransmittance, _gMultiscatter, _gSkyView, _gScratch;
+
+    /// <summary>Binds the frame's view block and its lighting block (the camera's rays among its numbers) at their uniform slots,
+    /// for the passes that march them: set by the renderer that owns it.</summary>
+    public Action<CommandList>? BindFrame;
+
+    /// <summary>The frame's depth, for the clouds' pass: set by the renderer that owns it.</summary>
+    public Func<Texture>? DepthOf;
+
+    public SkyRenderer3D(Device device, ShaderLibrary3D shaders)
+    {
+        _device = device;
+        _transmittance = shaders.CreateCompute("sky-transmittance");
+        _multiscatter = shaders.CreateCompute("sky-multiscatter");
+        _skyView = shaders.CreateCompute("sky-view");
+        _aerial = shaders.CreateCompute("sky-aerial");
+        _capture = shaders.CreateCompute("sky-env-capture");
+        _mips = shaders.CreateCompute("env-mips");
+        _filter = shaders.CreateCompute("env-filter");
+        _cloudNoiseMaker = shaders.CreateCompute("cloud-noise");
+        _cloudMarch = shaders.CreateCompute("cloud-march");
+        var (drawShader, _) = shaders.Create("sky-draw");
+        _draw = device.CreatePipeline(new PipelineSetup
+        {
+            Shader = drawShader, Attributes = [], Buffers = [], Depth = new DepthState(true, false, Compare.Equal), Cull = Cull.None,
+            ColorFormats = [Format.Rgba16Float], DepthFormat = Format.Depth32Float, Label = "sky",
+        });
+        device.Destroy(drawShader);
+        _linear = device.CreateSampler(new SamplerDesc
+        {
+            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
+        });
+        _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
+        _repeat = device.CreateSampler(new SamplerDesc
+        {
+            MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat,
+        });
+        _noise = Lookup(NoiseSide, NoiseSide, "3D cloud noise");
+        for (var at = 0; at < 2; at++) _clouds[at] = Lookup(1, 1, "3D clouds");
+        _transmittanceLut = Lookup(TransmittanceWidth, TransmittanceHeight, "3D sky transmittance");
+        _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
+        _skyViewLut = Lookup(SkyViewWidth, SkyViewHeight * 2, "3D sky view");
+        Atlas = Lookup(AtlasWidth, AtlasHeight, "3D sky atlas");
+        _scratch = Lookup(ScratchWidth, SkyBlockSide, "3D sky environment scratch");
+        _uniform = device.CreateBuffer(BufferKind.Uniform, SkyBlock.Size, true, "3D sky");
+        // Job 0 makes the sky's block; the next ones each a probe slot's, in the order the atlas lays them out.
+        _jobs = device.CreateBuffer(BufferKind.Uniform, JobStride * (1 + ProbeSlots), true, "3D sky jobs");
+        Span<Vector4> job = [new Vector4(0, 0, SkyBlockSide, FilterSamples)];
+        device.UpdateBuffer<Vector4>(_jobs, 0, job);
+        for (var slot = 0u; slot < ProbeSlots; slot++)
+        {
+            job[0] = new Vector4(slot % ProbeSlotsAcross * ProbeSlotWidth, SkyBlockSide + slot / ProbeSlotsAcross * ProbeBlockSide, ProbeBlockSide, FilterSamples);
+            device.UpdateBuffer<Vector4>(_jobs, (nuint)((1 + slot) * JobStride), job);
+        }
+    }
+
+    /// <summary>What the lit passes read the sky, the aerial perspective and the probes from: sky.fxs lays it out.</summary>
+    public Texture Atlas { get; }
+    public GraphResource AtlasResource { get; private set; }
+    /// <summary>The scratch map the environment is folded and blurred in, for what makes the same of a probe's capture.</summary>
+    public GraphResource ScratchResource => _gScratch;
+    internal Texture Scratch => _scratch;
+    /// <summary>What the sky's drawing reads.</summary>
+    public GraphResource SkyViewResource => _gSkyView;
+    public GraphResource CloudsResource(int index) => _gClouds[index];
+    public GraphResource TransmittanceResource => _gTransmittance;
+    /// <summary>The lookups, for the tests.</summary>
+    internal Texture TransmittanceLut => _transmittanceLut;
+    internal Texture MultiscatterLut => _multiscatterLut;
+    internal Texture SkyViewLut => _skyViewLut;
+    /// <summary>Whether the world has a sky this frame.</summary>
+    public bool Active => _active;
+    public AtmosphereModel Model => _model;
+    internal ref readonly SkyBlock Block => ref _block;
+
+    private Texture Lookup(uint width, uint height, string label) => _device.CreateTexture(new TextureDesc
+    {
+        Width = width, Height = height, Format = Format.Rgba16Float, Usage = Usage.Storage | Usage.Sampled,
+    }, label: label);
+
+    /// <summary>Finds the world's sky and the bodies in it, and says what the frame's passes have to make.</summary>
+    public void Update(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, long frame, double seconds, uint width, uint height)
+    {
+        Sky3D sky = default;
+        _active = _cloudsOn = false;
+        foreach (var chunk in world.Entities.Query<Sky3D>())
+            if (chunk.Length > 0)
+            {
+                sky = chunk.Column<Sky3D>(0)[0];
+                _active = true;
+                break;
+            }
+        if (!_active)
+        {
+            _environmentAge = int.MaxValue;
+            return;
+        }
+        _model = new AtmosphereModel(sky);
+        var eyeRadius = _model.Bottom + MathF.Max(camera.Eye.Y + sky.Altitude, 1) / 1000;
+        var block = new SkyBlock
+        {
+            Planet = new Vector4(_model.Bottom, _model.Top, eyeRadius, MathF.Max(sky.AerialRange, 1)),
+            Rayleigh = new Vector4(_model.Rayleigh, 1 / AtmosphereModel.RayleighScaleHeight),
+            MieScattering = new Vector4(_model.MieScattering, 1 / AtmosphereModel.MieScaleHeight),
+            MieExtinction = new Vector4(_model.MieExtinction, _model.MieAnisotropy),
+            OzoneAbsorption = new Vector4(_model.Ozone, 0),
+            GroundAlbedo = new Vector4(_model.GroundAlbedo, _model.GroundAlbedo, _model.GroundAlbedo, 0),
+            Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0), MathF.Max(sky.StarBrightness, 0)),
+            Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), 0, 0, 0),
+            Clock = new Vector4((float)(seconds % 86_400), 0, 0, 0),
+            Flags = SkyBlock.HasSky,
+            Frame = (uint)frame,
+        };
+        PlanClouds(ref block, sky, seconds, width, height);
+        Vector3 sunToward = Vector3.UnitY, moonToward = -Vector3.UnitY;
+        var (sunSeen, moonSeen) = (false, false);
+        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<DirectionalLight3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+            {
+                ref readonly var light = ref lights[row];
+                if (light.Body == CelestialBody3D.None || !transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
+                var toward = -at.Forward;
+                var lux = new Vector4(Linear(light.Color) * MathF.Max(light.Illuminance, 0), sky.SunDisc ? 1 : 0);
+                var radius = MathF.Max(light.AngularSize, 0) * 0.5f;
+                if (light.Body == CelestialBody3D.Sun && !sunSeen)
+                {
+                    (sunToward, sunSeen) = (toward, true);
+                    block.SunToward = new Vector4(toward, radius);
+                    block.SunLux = lux;
+                }
+                else if (light.Body == CelestialBody3D.Moon && !moonSeen)
+                {
+                    (moonToward, moonSeen) = (toward, true);
+                    block.MoonToward = new Vector4(toward, radius);
+                    block.MoonLux = new Vector4(new Vector3(lux.X, lux.Y, lux.Z), sky.MoonDisc ? 1 : 0);
+                }
+            }
+        }
+        var phased = moonSeen && sunSeen && sky.MoonPhaseFromSun;
+        _moonPhase = phased ? MoonPhase.Brightness(sunToward, moonToward) : 1;
+        block.MoonDisc = new Vector4(phased ? MoonDisc.MeanShading(sunToward, moonToward) : 0.5f, phased ? 1 : 0, 0, 0);
+        block.MoonLux = new Vector4(new Vector3(block.MoonLux.X, block.MoonLux.Y, block.MoonLux.Z) * _moonPhase, block.MoonLux.W);
+        _airChanged |= !AirIs(block);
+        _block = block;
+        _lastAir = block;
+    }
+
+    /// <summary>What reaches the camera of the light of a body of the sky: its colour and its light above the air, as the
+    /// air leaves it. White without a sky.</summary>
+    public Vector3 Tint(in DirectionalLight3D light, Vector3 forward)
+    {
+        if (!_active || light.Body == CelestialBody3D.None) return Vector3.One;
+        var eyeRadius = _block.Planet.Z;
+        return _model.BodyTransmittance(-forward, MathF.Max(light.AngularSize, 0) * 0.5f, eyeRadius) * (light.Body == CelestialBody3D.Moon ? _moonPhase : 1);
+    }
+
+    /// <summary>How finely each <see cref="CloudQuality3D"/> works the clouds out: the picture's side against the frame's, the
+    /// steps along a ray and the steps toward the light.</summary>
+    private static (float Scale, float Steps, float LightSteps) Quality(CloudQuality3D quality) => quality switch
+    {
+        CloudQuality3D.Low => (0.25f, 24, 3),
+        // Keep the 64 view steps and six light steps at high quality. The temporal
+        // resolve fills the gaps between rays in the smaller cloud buffer.
+        CloudQuality3D.High => (7f / 16, 64, 6),
+        _ => (1f / 3, 40, 4),
+    };
+
+    private static double Wrapped(double value, double period) => value - Math.Floor(value / period) * period;
+
+    /// <summary>Says what the clouds are this frame in the block: their layer, where the wind has taken them, how they are
+    /// marched, and the picture they are marched into (made again when its size changes).</summary>
+    private void PlanClouds(ref SkyBlock block, in Sky3D sky, double seconds, uint width, uint height)
+    {
+        _cloudsOn = sky.CloudCoverage > 0 && sky.CloudDensity > 0 && sky.CloudTop > sky.CloudBottom && width > 0 && height > 0;
+        if (!_cloudsOn) return;
+        var (scale, steps, lightSteps) = Quality(sky.CloudQuality);
+        var (pictureWidth, pictureHeight) = (Math.Max((uint)MathF.Round(width * scale), 1), Math.Max((uint)MathF.Round(height * scale), 1));
+        var resized = pictureWidth != _cloudWidth || pictureHeight != _cloudHeight;
+        if (resized) ResizeClouds(pictureWidth, pictureHeight);
+        else _cloudNow ^= 1;
+        var tile = Math.Max(sky.CloudScale, 1) * CoverageCells;
+        var travelled = Math.Max(sky.CloudWindSpeed, 0) * seconds;
+        var period = tile * WindPeriodInTiles;
+        var windX = Wrapped(Math.Cos(sky.CloudWindDirection) * travelled, period);
+        var windZ = Wrapped(-Math.Sin(sky.CloudWindDirection) * travelled, period);
+        block.CloudLayer = new Vector4(sky.CloudBottom - sky.Altitude, MathF.Max(sky.CloudTop, sky.CloudBottom + 1) - sky.Altitude,
+            Math.Clamp(sky.CloudCoverage, 0, 1), MathF.Max(sky.CloudDensity, 0) * CloudExtinction);
+        block.CloudWind = new Vector4((float)-windX, (float)-windZ, (float)(1 / tile), Math.Clamp(sky.CloudShadows, 0, 1));
+        block.CloudMarch = new Vector4(steps, lightSteps, MathF.Max(sky.CloudDistance, 100), _cloudHistory && !resized ? CloudGather : CloudFirstGather);
+        block.Clock = new Vector4(block.Clock.X, pictureWidth, pictureHeight, 0);
+        block.Flags |= SkyBlock.HasClouds;
+    }
+
+    private void ResizeClouds(uint width, uint height)
+    {
+        for (var at = 0; at < 2; at++)
+        {
+            _device.Destroy(_clouds[at]);
+            _clouds[at] = Lookup(width, height, "3D clouds");
+        }
+        (_cloudWidth, _cloudHeight, _cloudsResized, _cloudHistory) = (width, height, true, false);
+    }
+
+    private bool AirIs(in SkyBlock other) =>
+        other.Planet.X == _lastAir.Planet.X && other.Planet.Y == _lastAir.Planet.Y && other.Rayleigh == _lastAir.Rayleigh
+        && other.MieScattering == _lastAir.MieScattering && other.MieExtinction == _lastAir.MieExtinction && other.OzoneAbsorption == _lastAir.OzoneAbsorption
+        && other.GroundAlbedo == _lastAir.GroundAlbedo;
+
+    private static Vector3 Linear(Fluxion.Core.Graphics.Color colour)
+    {
+        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
+    }
+
+    /// <summary>The passes that make the sky's lookups and aerial perspective, in <paramref name="graph"/>.</summary>
+    public void Build(RenderGraph graph)
+    {
+        _gTransmittance = graph.Import(_transmittanceLut, "sky transmittance", storage: true);
+        _gMultiscatter = graph.Import(_multiscatterLut, "sky multiple scattering", storage: true);
+        _gSkyView = graph.Import(_skyViewLut, "sky view", storage: true);
+        AtlasResource = graph.Import(Atlas, "sky atlas", storage: true);
+        _gScratch = graph.Import(_scratch, "sky environment scratch", storage: true);
+        _transmittancePass = graph.AddPass("sky transmittance", Transmittance).Writes(_gTransmittance).Index;
+        _multiscatterPass = graph.AddPass("sky multiple scattering", Multiscatter).Reads(_gTransmittance).Writes(_gMultiscatter).Index;
+        _skyViewPass = graph.AddPass("sky view", SkyView).Reads(_gTransmittance).Reads(_gMultiscatter).Writes(_gSkyView).Index;
+        _aerialPass = graph.AddPass("aerial perspective", Aerial).Reads(_gTransmittance).Reads(_gMultiscatter).Writes(AtlasResource).Index;
+        _gNoise = graph.Import(_noise, "cloud noise", storage: true);
+        for (var at = 0; at < 2; at++) _gClouds[at] = graph.Import(_clouds[at], $"clouds {at}", storage: true);
+        _noisePass = graph.AddPass("cloud noise", CloudNoise).Writes(_gNoise).Writes(AtlasResource).Index;
+        _capturePass = graph.AddPass("sky environment", Capture).Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gNoise).Writes(_gScratch).Index;
+        _mipsPass = graph.AddPass("sky environment mips", Mips).Writes(_gScratch).Index;
+        _filterPass = graph.AddPass("sky environment filter", FilterEnvironment).Reads(_gScratch).Writes(AtlasResource).Index;
+    }
+
+    /// <summary>The passes that march the clouds, in <paramref name="graph"/>: after the frame's depth is drawn, which says where
+    /// there is sky to march them for, and before the sky is drawn.</summary>
+    public void BuildClouds(RenderGraph graph, GraphResource depth)
+    {
+        for (var at = 0; at < 2; at++)
+        {
+            var written = at;
+            _cloudPasses[at] = graph.AddPass("clouds", list => CloudMarch(list, written))
+                .Reads(_gSkyView).Reads(_gTransmittance).Reads(AtlasResource).Reads(_gNoise).Reads(_gClouds[at ^ 1]).Reads(depth).Writes(_gClouds[at]).Index;
+        }
+    }
+
+    /// <summary>Turns the passes on for a frame: the air's lookups only when the air changed, the environment's when it did or when
+    /// it is time to follow the clouds.</summary>
+    public void Enable(RenderGraph graph)
+    {
+        graph.SetEnabled(_transmittancePass, _active && _airChanged);
+        graph.SetEnabled(_multiscatterPass, _active && _airChanged);
+        graph.SetEnabled(_skyViewPass, _active);
+        graph.SetEnabled(_aerialPass, _active);
+        if (_cloudsResized)
+        {
+            for (var at = 0; at < 2; at++) graph.Replace(_gClouds[at], _clouds[at]);
+            _cloudsResized = false;
+        }
+        graph.SetEnabled(_noisePass, _active && _cloudsOn && !_noiseMade);
+        for (var at = 0; at < 2; at++) graph.SetEnabled(_cloudPasses[at], _active && _cloudsOn && at == _cloudNow);
+        if (_active && _cloudsOn) _noiseMade = true;
+        _cloudHistory = _active && _cloudsOn;
+        var environment = _active && RefreshEnvironment();
+        graph.SetEnabled(_capturePass, environment);
+        graph.SetEnabled(_mipsPass, environment);
+        graph.SetEnabled(_filterPass, environment);
+        if (_active) _airChanged = false;
+    }
+
+    /// <summary>Whether the environment map is made again this frame: when the air, the bodies, the eye's height or the clouds changed
+    /// (and for a few frames after, as the ground's bounce of the sky settles), and every so often to follow the wind.</summary>
+    private bool RefreshEnvironment()
+    {
+        var changed = _airChanged || !EnvironmentIs(_block);
+        if (changed || _environmentAge >= EnvironmentEveryFrames) _settleFrames = EnvironmentSettleFrames;
+        if (changed) _lastEnvironment = _block;
+        if (_settleFrames <= 0)
+        {
+            _environmentAge++;
+            return false;
+        }
+        (_settleFrames, _environmentAge) = (_settleFrames - 1, 0);
+        return true;
+    }
+
+    private bool EnvironmentIs(in SkyBlock other) =>
+        other.SunToward == _lastEnvironment.SunToward && other.SunLux == _lastEnvironment.SunLux && other.MoonToward == _lastEnvironment.MoonToward
+        && other.MoonLux == _lastEnvironment.MoonLux && other.Night == _lastEnvironment.Night && other.Galaxy == _lastEnvironment.Galaxy
+        && MathF.Abs(other.Planet.Z - _lastEnvironment.Planet.Z) < EnvironmentHeightStep && other.Flags == _lastEnvironment.Flags
+        && other.CloudLayer == _lastEnvironment.CloudLayer && other.CloudWind.Z == _lastEnvironment.CloudWind.Z && other.CloudWind.W == _lastEnvironment.CloudWind.W;
+
+    /// <summary>The sky's numbers to the GPU: before the frame's passes run.</summary>
+    public void Upload()
+    {
+        var block = _block;
+        _device.UpdateBuffer<SkyBlock>(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref block, 1));
+    }
+
+    /// <summary>What the lit passes read of the sky, at uniform slot 5 and texture slot 0.</summary>
+    public void Bind(CommandList list)
+    {
+        list.SetUniformBuffer(UniformSlot, _uniform, 0, SkyBlock.Size);
+        list.SetTexture(AtlasSlot, Atlas, _linear);
+    }
+
+    /// <summary>Draws the sky, over a pass's pixels nothing was drawn on: the caller has begun the pass and bound the view and
+    /// the lighting.</summary>
+    public void Draw(CommandList list)
+    {
+        list.SetPipeline(_draw);
+        BindUniform(list);
+        list.SetTexture(0, _skyViewLut, _linear);
+        list.SetTexture(1, _transmittanceLut, _linear);
+        list.SetTexture(2, Atlas, _linear);
+        list.SetTexture(3, _clouds[_cloudNow], _linear);
+        list.Draw(3);
+    }
+
+    private void BindUniform(CommandList list) => list.SetUniformBuffer(UniformSlot, _uniform, 0, SkyBlock.Size);
+
+    private void Transmittance(CommandList list)
+    {
+        list.SetPipeline(_transmittance);
+        BindUniform(list);
+        list.SetStorageTexture(0, _transmittanceLut);
+        list.Dispatch(TransmittanceWidth / ImageGroup, TransmittanceHeight / ImageGroup);
+    }
+
+    private void Multiscatter(CommandList list)
+    {
+        list.SetPipeline(_multiscatter);
+        BindUniform(list);
+        list.SetTexture(0, _transmittanceLut, _linear);
+        list.SetTexture(1, _transmittanceLut, _linear);
+        list.SetStorageTexture(0, _multiscatterLut);
+        list.Dispatch(MultiscatterSide, MultiscatterSide);
+    }
+
+    private void SkyView(CommandList list)
+    {
+        list.SetPipeline(_skyView);
+        BindUniform(list);
+        list.SetTexture(0, _transmittanceLut, _linear);
+        list.SetTexture(1, _multiscatterLut, _linear);
+        list.SetStorageTexture(0, _skyViewLut);
+        list.Dispatch(SkyViewWidth / ImageGroup, SkyViewHeight * 2 / ImageGroup);
+    }
+
+    private void Aerial(CommandList list)
+    {
+        list.SetPipeline(_aerial);
+        BindFrame!(list);
+        BindUniform(list);
+        list.SetTexture(0, _transmittanceLut, _linear);
+        list.SetTexture(1, _multiscatterLut, _linear);
+        list.SetStorageTexture(0, Atlas);
+        list.Dispatch(AerialSide / ImageGroup, AerialSide / ImageGroup);
+    }
+
+    private void Capture(CommandList list)
+    {
+        list.SetPipeline(_capture);
+        BindFrame!(list);
+        BindUniform(list);
+        list.SetTexture(0, _skyViewLut, _linear);
+        list.SetTexture(1, _transmittanceLut, _linear);
+        list.SetTexture(2, Atlas, _linear);
+        list.SetTexture(3, _noise, _repeat);
+        list.SetStorageTexture(0, _scratch);
+        list.Dispatch(SkyBlockSide / ImageGroup, SkyBlockSide / ImageGroup);
+    }
+
+    private void CloudNoise(CommandList list)
+    {
+        list.SetPipeline(_cloudNoiseMaker);
+        BindUniform(list);
+        list.SetStorageTexture(0, _noise);
+        list.SetStorageTexture(1, Atlas);
+        list.Dispatch(NoiseSide / ImageGroup, NoiseSide / ImageGroup);
+    }
+
+    /// <summary>Marches the clouds into picture <paramref name="written"/>, gathering them with the other's.</summary>
+    private void CloudMarch(CommandList list, int written)
+    {
+        list.SetPipeline(_cloudMarch);
+        BindFrame!(list);
+        BindUniform(list);
+        list.SetTexture(0, _skyViewLut, _linear);
+        list.SetTexture(1, _transmittanceLut, _linear);
+        list.SetTexture(2, Atlas, _linear);
+        list.SetTexture(3, _noise, _repeat);
+        list.SetTexture(4, _clouds[written ^ 1], _linear);
+        list.SetTexture(5, DepthOf!(), _point);
+        list.SetStorageTexture(0, _clouds[written]);
+        list.Dispatch((_cloudWidth + ImageGroup - 1) / ImageGroup, (_cloudHeight + ImageGroup - 1) / ImageGroup);
+    }
+
+    private void Mips(CommandList list) => MipsOf(list, 0, SkyBlockSide);
+
+    private void FilterEnvironment(CommandList list) => FilterInto(list, 0, SkyBlockSide, Atlas);
+
+    /// <summary>The scratch map's level 0 averaged down to its levels 1 to 4, for the job at <paramref name="job"/> (a slot of
+    /// the jobs buffer) whose level 0 is <paramref name="side"/> across.</summary>
+    internal void MipsOf(CommandList list, uint job, uint side)
+    {
+        list.SetPipeline(_mips);
+        list.SetUniformBuffer(1, _jobs, job * JobStride, JobStride);
+        list.SetStorageTexture(0, _scratch);
+        list.Dispatch(side / 2 / ImageGroup, side / 2 / ImageGroup, MipLevels);
+    }
+
+    /// <summary>The scratch map filtered into <paramref name="target"/>'s block of the job: its roughness levels and its irradiance.</summary>
+    internal void FilterInto(CommandList list, uint job, uint side, Texture target)
+    {
+        list.SetPipeline(_filter);
+        list.SetUniformBuffer(1, _jobs, job * JobStride, JobStride);
+        list.SetTexture(0, _scratch, _linear);
+        list.SetStorageTexture(0, target);
+        list.Dispatch(side / ImageGroup, side / ImageGroup, EnvironmentLevels);
+    }
+
+    public void Dispose()
+    {
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch]) _device.Destroy(pipeline);
+        foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _noise, _clouds[0], _clouds[1]]) _device.Destroy(texture);
+        _device.Destroy(_jobs);
+        _device.Destroy(_uniform);
+        _device.Destroy(_linear);
+        _device.Destroy(_point);
+        _device.Destroy(_repeat);
+    }
+}

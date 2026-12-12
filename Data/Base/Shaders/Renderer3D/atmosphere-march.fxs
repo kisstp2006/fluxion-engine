@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Marching a ray through the air for the light it scatters (Hillaire 2020, after Frostbite's integral over each
+// segment): the transmittance lookup at slot 0 gives how much of a light reaches each place, the multiple scattering
+// lookup at slot 1 the light scattered more than once there. Included after atmosphere.fxs.
+
+texture2d transmittance_lut : 0;
+texture2d multiscatter_lut : 1;
+
+const float uniform_phase = 0.0795774715;
+
+// The share of a light that gets from the air's top to a place radius kilometres from the planet's middle, when the
+// light is cosine from straight up there.
+vec3 transmittance_to_light(float radius, float cosine) {
+    return sample_level(transmittance_lut, transmittance_uv(radius, cosine), 0.0).rgb;
+}
+
+// The light scattered again and again at a place, for a unit of light, as the lookup says.
+vec3 multiscatter_at(float radius, float cosine) {
+    vec2 unit = clamp(vec2(cosine * 0.5 + 0.5, (radius - sky_planet.x) / (sky_planet.y - sky_planet.x)), vec2(0.0), vec2(1.0));
+    return sample_level(multiscatter_lut, vec2(to_sub_uv(unit.x, multiscatter_side), to_sub_uv(unit.y, multiscatter_side)), 0.0).rgb;
+}
+
+// What a light of the lux given (rgb), toward toward_light, makes of the air at place (medium_at already said what it
+// is there): the light scattered, per unit of path, toward the way dir looks from. With anisotropic false, the
+// scattering is every way alike, as the multiple scattering lookup's own is.
+vec3 scattered_at(vec3 place, float radius, vec3 dir, vec3 toward_light, vec3 lux, bool multiple, bool anisotropic) {
+    float light_cosine = dot(toward_light, place) / radius;
+    vec3 to_light = transmittance_to_light(radius, light_cosine);
+    float cosine = dot(toward_light, dir);
+    vec3 phased = anisotropic ? medium_mie * haze_phase(cosine) + medium_rayleigh * rayleigh_phase(cosine)
+                              : (medium_mie + medium_rayleigh) * uniform_phase;
+    float lit = sphere_hit(radius, light_cosine, sky_planet.x) >= 0.0 ? 0.0 : 1.0;
+    vec3 again = multiple ? multiscatter_at(radius, light_cosine) * (medium_mie + medium_rayleigh) : vec3(0.0);
+    return lux * (to_light * phased * lit + again);
+}
+
+// What a march found: the light scattered toward the start along the ray, how much of what is beyond gets through, and
+// the multiple scattering lookup's own measure of how much of a unit of light comes back, scattered, along it.
+private vec3 march_light;
+private vec3 march_through;
+private vec3 march_multi;
+
+// Marches from start (kilometres from the planet's middle, the planet's up along +y at the start) along dir, for the
+// light of lux toward toward_light, as far as t_limit kilometres or the planet or the air's top, in steps; adding the
+// light the ground gives back, lit by the same light, if the ray meets it.
+void march_sky(vec3 start, vec3 dir, vec3 toward_light, vec3 lux, float steps, float t_limit, bool ground, bool multiple, bool anisotropic) {
+    float radius = length(start);
+    float mu = dot(start, dir) / radius;
+    float ground_hit = sphere_hit(radius, mu, sky_planet.x);
+    float top_hit = sphere_hit(radius, mu, sky_planet.y);
+    float t_max = ground_hit > 0.0 ? ground_hit : max(top_hit, 0.0);
+    bool meets_ground = ground_hit > 0.0 && ground_hit <= t_limit;
+    t_max = min(t_max, t_limit);
+    vec3 light = vec3(0.0);
+    vec3 through = vec3(1.0);
+    vec3 multi = vec3(0.0);
+    [[dont_unroll]] for (float step_number = 0.0; step_number < steps; step_number = step_number + 1.0) {
+        // Segments grow with the square of how far along they are: the air is thick and its light changes fast near the start.
+        float t0 = step_number / steps;
+        float t1 = (step_number + 1.0) / steps;
+        t0 = t_max * t0 * t0;
+        t1 = t_max * t1 * t1;
+        float dt = t1 - t0;
+        float t = t0 + dt * 0.3;
+        vec3 place = start + dir * t;
+        float point_radius = length(place);
+        medium_at(point_radius - sky_planet.x);
+        vec3 extinction = max(medium_extinction, vec3(0.0000001));
+        vec3 segment = exp(-extinction * dt);
+        vec3 scattering = medium_rayleigh + medium_mie;
+        vec3 source = scattered_at(place, point_radius, dir, toward_light, lux, multiple, anisotropic);
+        light = light + through * ((source - source * segment) / extinction);
+        multi = multi + through * ((scattering - scattering * segment) / extinction);
+        through = through * segment;
+    }
+    if (meets_ground && ground_hit <= t_max + 0.00001) {
+        vec3 place = start + dir * ground_hit;
+        float point_radius = length(place);
+        float light_cosine = dot(toward_light, place) / point_radius;
+        vec3 to_light = transmittance_to_light(point_radius, light_cosine);
+        float facing = clamp(light_cosine, 0.0, 1.0);
+        light = light + through * lux * (to_light * facing * sky_ground.rgb * (1.0 / sky_pi));
+    }
+    march_light = light;
+    march_through = through;
+    march_multi = multi;
+}

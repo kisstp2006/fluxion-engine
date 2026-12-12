@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Aerial perspective (Hillaire 2020): for each of thirty-two by thirty-two columns of the view, the light the air
+// scatters toward the camera, and how much of what is beyond gets through, as far as each of thirty-two slices whose
+// distances grow with the square of their number, up to the range the sky says. A thread a column, marching through
+// all its slices, writing each into the atlas where the lit passes read it (sky.fxs lays it out). The sun's and the
+// moon's light both, from the transmittance and multiple scattering lookups at slots 0 and 1.
+#include "lighting.fxs"
+#include "atmosphere.fxs"
+#include "atmosphere-march.fxs"
+
+image2d rgba16f sky_atlas_out : 0;
+
+// Steps through each slice's distance.
+const float steps_a_slice = 4.0;
+
+// What one body's light scatters over a step of the march, adding to the light and the multiple scattering kept so far.
+vec3 body_step(vec3 place, float radius, vec3 dir, vec3 toward, vec3 lux) {
+    return lux.r + lux.g + lux.b > 0.0 ? scattered_at(place, radius, dir, toward, lux, true, true) : vec3(0.0);
+}
+
+compute(8, 8) {
+    ivec2 column = ivec2(global_id.xy);
+    if (column.x < int(aerial_side) && column.y < int(aerial_side)) {
+        vec2 unit = (vec2(column) + vec2(0.5)) / aerial_side;
+        vec4 ahead = inverse_view_projection * vec4(unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0, 0.5, 1.0);
+        vec3 dir = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+        vec3 start = vec3(0.0, sky_planet.z, 0.0);
+        float range = sky_planet.w;
+        float ground_hit = sphere_hit(sky_planet.z, dir.y, sky_planet.x);
+        vec3 light = vec3(0.0);
+        vec3 through = vec3(1.0);
+        float before = 0.0;
+        [[dont_unroll]] for (float slice = 0.0; slice < aerial_slices; slice = slice + 1.0) {
+            float slice_place = (slice + 0.5) / aerial_slices;
+            float reached = range * slice_place * slice_place;
+            if (ground_hit > 0.0) {
+                reached = min(reached, ground_hit);
+            }
+            float span = max(reached - before, 0.0);
+            float step_length = span / steps_a_slice;
+            [[dont_unroll]] for (float step_number = 0.0; step_number < steps_a_slice; step_number = step_number + 1.0) {
+                float t = before + (step_number + 0.5) * step_length;
+                vec3 place = start + dir * t;
+                float radius = length(place);
+                medium_at(radius - sky_planet.x);
+                vec3 extinction = max(medium_extinction, vec3(0.0000001));
+                vec3 segment = exp(-extinction * step_length);
+                vec3 source = body_step(place, radius, dir, sky_sun_toward.xyz, sky_sun_lux.rgb)
+                    + body_step(place, radius, dir, sky_moon_toward.xyz, sky_moon_lux.rgb);
+                light = light + through * ((source - source * segment) / extinction);
+                through = through * segment;
+            }
+            before = reached;
+            float mean_through = (through.r + through.g + through.b) / 3.0;
+            ivec2 where = ivec2(int(aerial_origin_x) + int(slice) * int(aerial_side) + column.x, int(aerial_origin_y) + column.y);
+            sky_atlas_out[where] = vec4(light, mean_through);
+        }
+    }
+}

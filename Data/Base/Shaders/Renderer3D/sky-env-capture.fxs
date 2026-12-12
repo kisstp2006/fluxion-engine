@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The sky's environment, first step: the light of the sky from every way, without the sun's and the moon's discs (they
+// are lights of their own), folded into an octahedral map, the scratch map's level 0. The sky-view lookup is at slot 0,
+// the transmittance lookup at slot 1, the sky's atlas of the frame before at slot 2 and the clouds' noise at slot 3.
+#include "lighting.fxs"
+#include "sky-sample.fxs"
+#include "octahedral.fxs"
+
+texture2d cloud_noise : 3;
+#include "cloud-shape.fxs"
+
+image2d rgba16f env_scratch : 0;
+
+const float most_environment_light = 60000.0;
+
+// What a body's light gives a cloud's flat top, over pi, as the air lets it reach the layer: in nits.
+vec3 body_on_cloud(vec3 toward, vec3 lux, float layer_radius) {
+    vec3 reaching = vec3(0.0);
+    if (lux.r + lux.g + lux.b > 0.0 && toward.y > 0.0) {
+        reaching = lux * sample_level(transmittance_lut, transmittance_uv(layer_radius, toward.y), 0.0).rgb * (toward.y / sky_pi);
+    }
+    return reaching;
+}
+
+// How much light a cloud of optical depth tau lets through, spread: the two-stream law for a cloud that throws light
+// mostly forward (0.85), as a share of what falls on its top.
+float cloud_diffuse_through(float optical_depth) {
+    return 1.0 / (1.0 + 0.1125 * optical_depth);
+}
+
+// The sky toward dir with the clouds' cover in it: seen from the middle of the map, the layer's coverage where the way meets
+// its middle, as opaque as its thickest says, its underside as bright as the light that falls on its top and gets through.
+vec3 with_clouds(vec3 dir, vec3 behind) {
+    vec3 result = behind;
+    if ((sky_flags & sky_has_clouds) != 0u && dir.y > 0.03) {
+        float middle = (sky_cloud_layer.x + sky_cloud_layer.y) * 0.5;
+        float along = (middle - eye_place.y) / dir.y;
+        float cover = cloud_cover(eye_place.xz + dir.xz * along);
+        float optical_depth = cloud_column_depth(cover);
+        float opacity = (1.0 - exp(-optical_depth)) * smoothstep(0.03, 0.15, dir.y);
+        float layer_radius = sky_planet.z + (middle - eye_place.y) * 0.001;
+        vec3 top = body_on_cloud(sky_sun_toward.xyz, sky_sun_lux.rgb, layer_radius) + body_on_cloud(sky_moon_toward.xyz, sky_moon_lux.rgb, layer_radius)
+            + clear_sky_ambient();
+        result = mix(behind, top * (0.9 * cloud_diffuse_through(optical_depth)), opacity);
+    }
+    return result;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    int side = int(sky_block_side);
+    if (at.x < side && at.y < side) {
+        vec3 dir = direction_of_octahedral((vec2(at) + vec2(0.5)) / sky_block_side);
+        env_scratch[at] = vec4(min(with_clouds(dir, sky_radiance(dir)), vec3(most_environment_light)), 1.0);
+    }
+}

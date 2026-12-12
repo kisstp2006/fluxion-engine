@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The night's own light: the stars as points with the brightness the real ones have (a star of magnitude m gives
+// 2.54e-6 * 10^(-0.4 m) lux), the Milky Way's band, and the glow of the upper air. In nits, before the air between them and
+// the camera takes its share. Included by the pass that draws the sky, after sky.fxs.
+
+// The stars lie on a ball of this many cells across a radian, one candidate to a cell of the shell, so that their directions
+// are as thick everywhere. The faintest star drawn is of this magnitude, and the stars brighter than magnitude m number
+// 10^(0.6 m + 0.05) over the whole sky, as the real ones do.
+const float star_ball_radius = 220.0;
+const float faintest_magnitude = 7.5;
+const float star_chance = 0.058;
+const float lux_of_magnitude_zero = 2.54e-6;
+const float log10_of_two = 0.30103;
+const float log2_of_ten = 3.321928;
+// How the stars brighter than a magnitude grow in number with it, as a power of ten.
+const float magnitude_growth = 0.6;
+
+// A hash of a cell and a salt, between nought and one.
+float star_hash(ivec3 cell, uint salt) {
+    uint bits = uint(cell.x + 8192) * 1597334677u + uint(cell.y + 8192) * 3812015801u + uint(cell.z + 8192) * 2891336453u + salt * 747796405u;
+    bits = (bits ^ (bits >> 16u)) * 2246822519u;
+    bits = (bits ^ (bits >> 13u)) * 3266489917u;
+    bits = bits ^ (bits >> 16u);
+    return float(bits >> 8u) / 16777216.0;
+}
+
+// A star's colour from its hash: orange to white to blue, of the light of one.
+vec3 star_colour(float temperature) {
+    vec3 cool = vec3(1.0, 0.72, 0.5);
+    vec3 white = vec3(1.0, 1.0, 1.0);
+    vec3 hot = vec3(0.68, 0.8, 1.0);
+    vec3 colour = temperature < 0.5 ? mix(cool, white, temperature * 2.0) : mix(white, hot, temperature * 2.0 - 1.0);
+    return colour / dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// The stars' light toward dir, for a pixel that covers footprint radians: each star a small gaussian of the pixel's width, so
+// that it holds its light as the picture moves.
+vec3 stars_at(vec3 dir, float footprint) {
+    float sigma = max(footprint * 0.5, 0.0000001);
+    float spread = 1.0 / (2.0 * sky_pi * sigma * sigma);
+    ivec3 middle = ivec3(floor(dir * star_ball_radius));
+    vec3 light = vec3(0.0);
+    for (int x = -1; x <= 1; x = x + 1) {
+        for (int y = -1; y <= 1; y = y + 1) {
+            for (int z = -1; z <= 1; z = z + 1) {
+                ivec3 cell = middle + ivec3(x, y, z);
+                float shell = length(vec3(cell) + vec3(0.5)) - star_ball_radius;
+                if (abs(shell) < 0.5 && star_hash(cell, 0u) < star_chance) {
+                    vec3 inside = vec3(star_hash(cell, 1u), star_hash(cell, 2u), star_hash(cell, 3u));
+                    vec3 star = normalize(vec3(cell) + inside);
+                    float magnitude = faintest_magnitude + log2(max(star_hash(cell, 4u), 0.000001)) * log10_of_two / magnitude_growth;
+                    float lux = lux_of_magnitude_zero * exp2(-0.4 * magnitude * log2_of_ten);
+                    float across = length(cross(dir, star));
+                    light = light + star_colour(star_hash(cell, 5u)) * (lux * spread * exp(-across * across / (2.0 * sigma * sigma)));
+                }
+            }
+        }
+    }
+    return light * sky_night.w;
+}
+
+// A smooth noise of a direction, between nought and one: a hash at the corners of a lattice, blended.
+float sky_noise(vec3 place) {
+    ivec3 corner = ivec3(floor(place));
+    vec3 fraction = place - floor(place);
+    vec3 weight = fraction * fraction * (vec3(3.0) - 2.0 * fraction);
+    float result = 0.0;
+    for (int x = 0; x <= 1; x = x + 1) {
+        for (int y = 0; y <= 1; y = y + 1) {
+            for (int z = 0; z <= 1; z = z + 1) {
+                float share = (x == 0 ? 1.0 - weight.x : weight.x) * (y == 0 ? 1.0 - weight.y : weight.y) * (z == 0 ? 1.0 - weight.z : weight.z);
+                result = result + share * star_hash(corner + ivec3(x, y, z), 6u);
+            }
+        }
+    }
+    return result;
+}
+
+// The Milky Way: a band round the galaxy's plane, brightest toward its middle, broken up by dust lanes. In nits.
+const vec3 galactic_pole = vec3(0.3, 0.88, 0.36);
+const vec3 galactic_centre = vec3(0.91, -0.16, -0.38);
+const float band_width = 0.2;
+const float milky_way_nits = 0.0015;
+
+vec3 milky_way_at(vec3 dir) {
+    float above = dot(dir, normalize(galactic_pole));
+    float band = exp(-above * above / (2.0 * band_width * band_width));
+    float centre = 0.35 + 0.65 * exp(dot(dir, normalize(galactic_centre)) * 2.0 - 2.0);
+    float clumps = 0.4 * sky_noise(dir * 6.0) + 0.3 * sky_noise(dir * 14.0) + 0.3 * sky_noise(dir * 33.0);
+    float lanes = 1.0 - 0.7 * smoothstep(0.55, 0.8, sky_noise(dir * 9.0 + vec3(3.0)));
+    return vec3(1.0, 0.93, 0.82) * (milky_way_nits * sky_galaxy.x * band * centre * (0.3 + clumps) * lanes);
+}
+
+// The glow of the upper air, which is seen through more of itself toward the horizon (van Rhijn): sky_night is its colour
+// at the zenith, in nits.
+vec3 airglow_at(float up) {
+    float ratio = sky_planet.x / (sky_planet.x + 90.0);
+    return sky_night.rgb / sqrt(1.0 - ratio * ratio * (1.0 - up * up));
+}

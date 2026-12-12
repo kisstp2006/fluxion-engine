@@ -144,23 +144,39 @@ if (mode == "matrix")
     DarkAndBright.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
     return;
 }
-if (mode == "shadows")
+if (mode == "sky-references")
 {
-    // The shadows alone on the first GPU, or the low-power one after "low", through Direct3D 12 or the backend named,
+    SkyCycles.PrepareReferences(Width, Height, folder);
+    return;
+}
+if (mode is "shadows" or "sky" or "probes")
+{
+    // The selected suite on the first GPU, or the low-power one after "low", through Direct3D 12 or the backend named,
     // along each path it draws.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     var adapter = args.Length > 2 && args[2] == "low" ? Adapter.LowPower : Adapter.HighPerformance;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: adapter);
-    Console.WriteLine($"shadows on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    Console.WriteLine($"{mode} on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
     var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     var failed = 0;
     foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-        Shadows.Run(gpu, files, path, (passed, what) =>
+    {
+        void Report(bool passed, string what)
         {
             failed += passed ? 0 : 1;
             Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
-        });
+        }
+        if (mode == "sky") SkyTests.Run(gpu, files, path, folder, Report);
+        else if (mode == "probes") SkyTests.Probes(gpu, files, path, folder, Report);
+        else Shadows.Run(gpu, files, path, Report);
+    }
     Environment.ExitCode = failed;
+    return;
+}
+if (mode == "skybench")
+{
+    // What the sky costs the first GPU at 1080p, through Direct3D 12 or the backend named.
+    SkyTests.Bench(files, args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12);
     return;
 }
 // "light" checks the lighting alone, on every device.
@@ -338,6 +354,7 @@ foreach (var (name, open) in setups)
                 Console.WriteLine($"{name}, {path}: the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles");
                 DarkAndBright.Run(graphics, files, path, folder, Check);
                 Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
+                SkyTests.Run(graphics, files, path, folder, Check);
                 Shadows.Run(graphics, files, path, Check);
                 Console.WriteLine($"{name}, {path}: shadows without acne or peter-panning, kept still, scrolled and moving");
             }

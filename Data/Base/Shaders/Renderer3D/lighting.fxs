@@ -46,8 +46,10 @@ uniform Lighting : 2 {
     uint lighting_frame;
 }
 
-// light_flags past the kinds of light lights.fxs names: whether local exposure is on.
+// light_flags past the kinds of light lights.fxs names: whether local exposure is on, and whether the world has a sky
+// (sky.fxs) to light the surfaces with and to put aerial perspective on them.
 const uint lighting_local_exposure = 8u;
+const uint lighting_has_sky = 32u;
 // Pixels along a tile's side, and the pixels along a local exposure cell's side.
 const float tile_pixels = 16.0;
 const uint local_cell_pixels = 32u;

@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+
+/// <summary>The sky: the atmosphere's lookups against the CPU's own integral of the same air, the sun and moon's light
+/// as the air leaves it, and the sky drawn against Blender Cycles' Sky Texture.</summary>
+static class SkyTests
+{
+    /// <summary>The light above the air of the sun, in lux, and of a full moon.</summary>
+    public const float SunLux = 128_000, MoonLux = 0.3f;
+    private const int Tolerated = 16;
+    /// <summary>The frames the sky bench lets the GPU's clock settle over, and the ones it times.</summary>
+    private const int TurnFrames = 30;
+    /// <summary>A turn of about a pixel and a half a frame, as radians of yaw a frame.</summary>
+    private const float TurnPerFrame = 0.016f;
+    private const int WarmFrames = 120, MeasuredFrames = 60, BenchRuns = 3;
+
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        Lookups(graphics, files, path, check);
+        Environment(graphics, files, path, check);
+        Pictures(graphics, files, path, folder, check);
+        Night(graphics, files, path, folder, check);
+        Clouds(graphics, files, path, folder, check);
+        Probes(graphics, files, path, folder, check);
+        Things(graphics, files, path, folder, check);
+        SkyCycles.Run(graphics, files, path, folder, check, report: true);
+    }
+
+    /// <summary>A ground, a mirror ball, a rough one and a white one, under the sky, from the side.</summary>
+    private static void Furnish(Stage stage)
+    {
+        Handle<Material> Surface(string name, Vector3 colour, float roughness, float metallic) =>
+            stage.Resources.Add(name, new Material { Name = name, Color = new Vector4(colour, 1), Roughness = roughness, Metallic = metallic });
+        stage.Place(stage.Mesh("ground", Mesh3D.Plane(400, Surface("ground", new Vector3(0.25f, 0.24f, 0.22f), 0.85f, 0))), Vector3.Zero);
+        stage.Place(stage.Mesh("mirror", Mesh3D.Sphere(0.5f, 48, 24, Surface("mirror", new Vector3(0.95f), 0.05f, 1))), new Vector3(-1.2f, 0.5f, -4));
+        stage.Place(stage.Mesh("rough", Mesh3D.Sphere(0.5f, 48, 24, Surface("rough", new Vector3(0.9f, 0.35f, 0.1f), 0.6f, 1))), new Vector3(0, 0.5f, -4));
+        stage.Place(stage.Mesh("white", Mesh3D.Sphere(0.5f, 48, 24, Surface("white", new Vector3(0.8f), 0.9f, 0))), new Vector3(1.2f, 0.5f, -4));
+        stage.Place(stage.Mesh("far", Mesh3D.Box(new Vector3(30, 60, 30), Surface("far", new Vector3(0.5f, 0.5f, 0.55f), 0.9f, 0))), new Vector3(0, 30, -9000));
+    }
+
+    private static void Things(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        foreach (var (name, elevation) in (ReadOnlySpan<(string, float)>)[("things-noon", 60), ("things-golden", 6)])
+        {
+            using var stage = Sky(graphics, files, path, elevation);
+            Furnish(stage);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 1.4f, 2) with { Rotation = Quaternion.CreateFromYawPitchRoll(0, -0.12f, 0) };
+            var picture = stage.Draw(8);
+            graphics.SaveCapture(Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
+            var brightest = 0;
+            for (var at = 0; at < picture.Length; at += 4) brightest = Math.Max(brightest, picture[at + 1]);
+            check(brightest > 40, $"{path} on {graphics.Device.Backend}: the {name} scene is lit ({brightest} of 255 at its brightest)");
+        }
+    }
+
+    /// <summary>The sky drawn, looking toward the sun and away from it, at noon, at golden hour and at night.</summary>
+    private static void Pictures(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        Directory.CreateDirectory(Path.Combine(folder, "sky"));
+        foreach (var (name, elevation, turn, tilt) in (ReadOnlySpan<(string, float, float, float)>)[("noon", 60, 0, 25), ("golden", 5, 0, 5), ("golden-away", 5, MathF.PI, 20), ("sunset-low", 1, 0, 0)])
+        {
+            using var stage = Sky(graphics, files, path, elevation);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = Quaternion.CreateFromYawPitchRoll(turn, tilt * MathF.PI / 180, 0) };
+            var picture = stage.Draw(6);
+            graphics.SaveCapture(Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
+            var brightest = 0;
+            for (var at = 0; at < picture.Length; at += 4) brightest = Math.Max(brightest, Math.Max(picture[at], Math.Max(picture[at + 1], picture[at + 2])));
+            check(brightest > 20, $"{path} on {graphics.Device.Backend}: the {name} sky is lit ({brightest} of 255 at its brightest)");
+        }
+    }
+
+    /// <summary>The night sky without a moon: the stars, as many as the real ones to a magnitude, as points far brighter than the glow
+    /// between them; the Milky Way along its band; and the air's glow brighter toward the horizon than overhead.</summary>
+    private static void Night(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        var what = $"{path} on {graphics.Device.Backend}";
+        var overhead = Vector3.Normalize(new Vector3(-0.2f, 0.9f, -0.5f));
+        var bare = Sky3D.Clear with { StarBrightness = 0, MilkyWay = 0 };
+        float[] Picture(Sky3D sky, Vector3 forward, string name)
+        {
+            using var stage = new Stage(graphics, files, path);
+            stage.Scene.DebugView = DebugView3D.None;
+            stage.World.Spawn(sky);
+            stage.Camera.Add(Exposure3D.At(-5));
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(forward) };
+            stage.Renderer.Output = Output3D.ScRgb;
+            var target = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "night");
+            try
+            {
+                var linear = stage.DrawInto(target, 6, 1);
+                SkyCycles.Save(linear, graphics.Width, graphics.Height, 0.01f, Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
+                return linear;
+            }
+            finally
+            {
+                graphics.Device.Destroy(target);
+            }
+        }
+
+        float Median(float[] picture)
+        {
+            var values = new float[picture.Length / 4];
+            for (var at = 0; at < values.Length; at++) values[at] = picture[at * 4] + picture[at * 4 + 1] + picture[at * 4 + 2];
+            Array.Sort(values);
+            return values[values.Length / 2] / 3;
+        }
+
+        float CentreMean(float[] picture)
+        {
+            var (sum, count) = (0f, 0);
+            for (var y = (int)graphics.Height * 2 / 5; y < (int)graphics.Height * 3 / 5; y++)
+                for (var x = (int)graphics.Width * 2 / 5; x < (int)graphics.Width * 3 / 5; x++, count++) sum += picture[(y * (int)graphics.Width + x) * 4 + 1];
+            return sum / count;
+        }
+
+        int PointsBrighterThan(float[] picture, float level)
+        {
+            var count = 0;
+            for (var at = 0; at < picture.Length; at += 4) count += picture[at + 1] > level ? 1 : 0;
+            return count;
+        }
+
+        var glow = Picture(bare, overhead, "night-glow");
+        var stars = Picture(Sky3D.Clear with { MilkyWay = 0 }, overhead, "night-stars");
+        var baseline = Median(glow);
+        check(baseline > 0, $"{what}: the night air glows ({baseline:0.#####} exposed)");
+        var brightestGlow = 0f;
+        for (var at = 1; at < glow.Length; at += 4) brightestGlow = MathF.Max(brightestGlow, glow[at]);
+        var (without, with) = (PointsBrighterThan(glow, brightestGlow * 1.5f), PointsBrighterThan(stars, brightestGlow * 1.5f));
+        check(without == 0 && with > 12, $"{what}: stars are points far brighter than the glow, {with} of them against {without} with none");
+
+        // Along the galaxy's plane the band is brighter than the glow alone.
+        var pole = Vector3.Normalize(new Vector3(0.3f, 0.88f, 0.36f));
+        var along = Vector3.Normalize(Vector3.Cross(pole, Vector3.UnitY));
+        var inPlane = Vector3.Normalize(along * 0.8f + Vector3.Cross(along, pole) * (Vector3.Cross(along, pole).Y > 0 ? 0.6f : -0.6f));
+        var band = Picture(Sky3D.Clear with { StarBrightness = 0 }, inPlane, "night-milky-way");
+        var bandless = Picture(bare, inPlane, "night-no-milky-way");
+        check(CentreMean(band) > CentreMean(bandless) * 1.2f, $"{what}: the Milky Way brightens its band ({CentreMean(band) / CentreMean(bandless):0.00} of the glow alone)");
+
+        // The stars of a camera that turned to look where it looks are as many as those of one that held still: temporal
+        // antialiasing carries the sky along with the turn.
+        float[] Turned(bool turning)
+        {
+            using var stage = new Stage(graphics, files, path);
+            stage.Scene.DebugView = DebugView3D.None;
+            stage.World.Spawn(Sky3D.Clear with { MilkyWay = 0 });
+            stage.Camera.Add(Exposure3D.At(-5));
+            stage.Camera.Get<Camera3D>().Value = stage.Lens with { Jitter = true };
+            stage.Renderer.Output = Output3D.ScRgb;
+            var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "night");
+            try
+            {
+                float[] last = [];
+                for (var frame = 0; frame < TurnFrames; frame++)
+                {
+                    var yaw = turning ? TurnPerFrame * (frame - TurnFrames + 1) : 0;
+                    stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(Vector3.Transform(overhead, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw))) };
+                    last = stage.DrawInto(texture, 1, 1);
+                }
+                return last;
+            }
+            finally
+            {
+                graphics.Device.Destroy(texture);
+            }
+        }
+
+        // The light the stars give over the glow: a smeared trail spreads it thin, and a lost star has none.
+        float StarLight(float[] picture)
+        {
+            var sum = 0f;
+            for (var at = 1; at < picture.Length; at += 4) sum += MathF.Max(picture[at] - brightestGlow * 1.5f, 0);
+            return sum;
+        }
+        var held = StarLight(Turned(false));
+        var turned = StarLight(Turned(true));
+        check(turned > held * 0.7f && turned < held * 1.5f, $"{what}: the stars hold while the camera turns ({turned / held * 100:0}% of the light a still camera sees)");
+
+        // The glow is seen through more of itself toward the horizon.
+        var low = Picture(bare, Vector3.Normalize(new Vector3(0, 0.05f, -1)), "night-glow-horizon");
+        check(Median(low) > baseline * 1.5f, $"{what}: the air's glow is brighter toward the horizon ({Median(low) / baseline:0.0} times overhead's)");
+    }
+
+    /// <summary>What the sky costs the GPU at 1080p: the median run by total time spent in the sky passes, for a clear sky and for the clouds
+    /// at each quality, with a ground in view so that the picture is lit as a game's is.</summary>
+    public static void Bench(GameFiles files, Backend backend)
+    {
+        using var graphics = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+        foreach (var (name, sky) in (ReadOnlySpan<(string, Sky3D)>)[
+            ("clear sky", Sky3D.Clear),
+            ("low clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Low }),
+            ("medium clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Medium }),
+            ("high clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.High }),
+            ("overcast, high", Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudQuality = CloudQuality3D.High })])
+        {
+            var runs = new List<(double Total, string Line)>();
+            for (var run = 0; run < BenchRuns; run++)
+            {
+                using var stage = Sky(graphics, files, GeometryPath3D.Compute, 35, sky);
+                Furnish(stage);
+                stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 1.4f, 2) with { Rotation = DarkAndBrightFacing(Vector3.Normalize(new Vector3(0, 0.25f, -1))) };
+                stage.Renderer.ProfilePasses = true;
+                var times = new Dictionary<string, List<double>>();
+                var whole = new List<double>();
+                for (var frame = 0; frame < WarmFrames + MeasuredFrames; frame++)
+                {
+                    graphics.DrawOnly(stage.Renderer);
+                    var stats = stage.Renderer.ReadStats();
+                    if (frame < WarmFrames) continue;
+                    whole.Add(stats.FrameMilliseconds);
+                    foreach (var (pass, milliseconds) in stage.Renderer.ReadPassTimings())
+                    {
+                        // A pass whose neighbours were skipped can read a mark from before it: not a time.
+                        if (milliseconds < 0 || milliseconds > 100) continue;
+                        if (!times.TryGetValue(pass, out var list)) times[pass] = list = [];
+                        list.Add(milliseconds);
+                    }
+                }
+                // A pass that is off on some frames counts as nothing on them: the mean over the frames timed.
+                double Mean(List<double> values) => values.Sum() / MeasuredFrames;
+                var skyPasses = times.Where(pass => pass.Key.StartsWith("sky") || pass.Key.StartsWith("aerial") || pass.Key.StartsWith("cloud")).ToList();
+                var total = skyPasses.Sum(pass => Mean(pass.Value));
+                if (total <= 0 || !double.IsFinite(total)) throw new InvalidOperationException("No valid GPU timings for the sky");
+                runs.Add((total, $"{backend}, {name}, sky passes {total:F3} ms, whole frame {whole.Average():F3} ms " +
+                    string.Join(", ", skyPasses.Select(pass => $"{pass.Key} {Mean(pass.Value):F3}"))));
+                stage.Renderer.ProfilePasses = false;
+                if (run == 0 && System.Environment.GetEnvironmentVariable("FLUXION_SKY_BENCH_PICTURES") is { Length: > 0 } pictures)
+                {
+                    Directory.CreateDirectory(pictures);
+                    graphics.SaveCapture(Path.Combine(pictures, $"{backend}-{name}.png"));
+                }
+            }
+            Console.WriteLine(runs.OrderBy(run => run.Total).ElementAt(BenchRuns / 2).Line);
+        }
+    }
+
+    /// <summary>The clouds: they cover part of the sky, hold still from frame to frame once the history gathers, are lit more
+    /// toward the sun than away from it, and take the light the sky gives the ground down with them when they cover it.</summary>
+    private static void Clouds(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        var what = $"{path} on {graphics.Device.Backend}";
+        var forward = Vector3.Normalize(new Vector3(0, 0.55f, -1));
+        var still = Sky3D.Clear with { CloudCoverage = 0.5f, CloudWindSpeed = 0 };
+
+        float[] Picture(Sky3D sky, float elevation, Vector3 facing, string name, int frames = 24, float strength = 0.6f)
+        {
+            using var stage = Sky(graphics, files, path, elevation, sky);
+            stage.Renderer.Output = Output3D.ScRgb;
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(facing) };
+            var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "clouds");
+            try
+            {
+                var result = stage.DrawInto(texture, frames, 1);
+                SkyCycles.Save(result, graphics.Width, graphics.Height, strength, Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
+                return result;
+            }
+            finally
+            {
+                graphics.Device.Destroy(texture);
+            }
+        }
+
+        float Luminance(float[] picture, int pixel) => picture[pixel * 4] * 0.2126f + picture[pixel * 4 + 1] * 0.7152f + picture[pixel * 4 + 2] * 0.0722f;
+
+        var clear = Picture(Sky3D.Clear, 45, forward, "clouds-clear");
+        var cloudy = Picture(still, 45, forward, "clouds-noon");
+        var (changed, total) = (0, clear.Length / 4);
+        for (var pixel = 0; pixel < total; pixel++)
+            if (MathF.Abs(Luminance(cloudy, pixel) - Luminance(clear, pixel)) > Luminance(clear, pixel) * 0.25f) changed++;
+        check(changed > total / 20 && changed < total * 19 / 20, $"{what}: clouds cover part of the sky ({changed * 100f / total:0}% of the picture differs from the clear sky's)");
+
+        // Still, once gathered: the next frame matches the last.
+        using (var stage = Sky(graphics, files, path, 45, still))
+        {
+            stage.Camera.Get<Camera3D>().Value = stage.Lens with { Jitter = true };
+            stage.Renderer.Output = Output3D.ScRgb;
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBrightFacing(forward) };
+            var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "clouds");
+            var first = stage.DrawInto(texture, 40, 1);
+            var second = stage.DrawInto(texture, 1, 1);
+            graphics.Device.Destroy(texture);
+            var (difference, mean) = (0.0, 0.0);
+            for (var pixel = 0; pixel < total; pixel++)
+            {
+                difference += MathF.Abs(Luminance(second, pixel) - Luminance(first, pixel));
+                mean += Luminance(first, pixel);
+            }
+            check(difference < mean * 0.03, $"{what}: the clouds hold still from frame to frame ({difference / mean * 100:0.0}% apart)");
+        }
+
+        // Toward the sun the clouds' edges shine; away from it they are dull.
+        var sunward = Picture(still, 25, Vector3.Normalize(new Vector3(0, 0.6f, -1)), "clouds-sunward");
+        var awayward = Picture(still, 25, Vector3.Normalize(new Vector3(0, 0.6f, 1)), "clouds-awayward");
+        var (sunBright, awayBright) = (0f, 0f);
+        for (var pixel = 0; pixel < total; pixel++) (sunBright, awayBright) = (MathF.Max(sunBright, Luminance(sunward, pixel)), MathF.Max(awayBright, Luminance(awayward, pixel)));
+        check(sunBright > awayBright * 1.5f, $"{what}: clouds are brighter toward the sun ({sunBright / awayBright:0.0} times as bright as away from it)");
+
+        // Under an overcast sky the ground is lit by what the clouds let through, not the whole sun.
+        float GroundLight(Sky3D sky, string name)
+        {
+            using var stage = Sky(graphics, files, path, 50, sky);
+            Furnish(stage);
+            stage.Renderer.Output = Output3D.ScRgb;
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 1.4f, 2) with { Rotation = DarkAndBrightFacing(Vector3.Normalize(new Vector3(0, -0.6f, -1))) };
+            var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "clouds");
+            var result = stage.DrawInto(texture, 30, 1);
+            graphics.Device.Destroy(texture);
+            SkyCycles.Save(result, graphics.Width, graphics.Height, 0.6f, Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
+            var sum = 0f;
+            for (var pixel = 0; pixel < total; pixel++) sum += Luminance(result, pixel);
+            return sum / total;
+        }
+
+        var open = GroundLight(Sky3D.Clear, "ground-open");
+        var covered = GroundLight(Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudWindSpeed = 0 }, "ground-overcast");
+        check(covered < open * 0.7f && covered > open * 0.03f, $"{what}: an overcast sky shades the ground ({covered / open:0.00} of the open sky's light, not dark)");
+    }
+
+    /// <summary>The room the probes see: a green box seen from inside, a red patch on its -x wall behind the camera, and a mirror ball
+    /// before the camera whose middle mirrors that patch.</summary>
+    private static readonly Vector3 RoomMiddle = new(0, 3, 0), RoomHalf = new(6, 3, 6), BallPlace = new(3, 1.2f, -2), CameraPlace = new(-1, 1.4f, -2);
+    private const float BallRadius = 0.8f;
+
+    /// <summary>A stage with the room, the ball and a camera looking at the ball, and the probes <paramref name="probes"/> makes.</summary>
+    private static Stage Room(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Func<Stage, IEnumerable<(Vector3 At, ReflectionProbe3D Probe)>> probes, out Entity ball)
+    {
+        var stage = Sky(graphics, files, path, 45);
+        stage.Renderer.Output = Output3D.ScRgb;
+        Handle<Material> Surface(string name, Vector3 colour, float roughness, float metallic, bool both = false) =>
+            stage.Resources.Add(name, new Material { Name = name, Color = new Vector4(colour, 1), Roughness = roughness, Metallic = metallic, DoubleSided = both });
+        stage.Place(stage.Mesh("room", Mesh3D.Box(RoomHalf * 2, Surface("room", new Vector3(0.1f, 0.7f, 0.1f), 0.9f, 0, both: true))), RoomMiddle);
+        stage.Place(stage.Mesh("patch", Mesh3D.Box(new Vector3(0.1f, 1.5f, 2), Surface("patch", new Vector3(0.8f, 0.05f, 0.05f), 0.9f, 0))), new Vector3(-5.95f, 1.3f, -2));
+        ball = stage.Place(stage.Mesh("ball", Mesh3D.Sphere(BallRadius, 64, 32, Surface("ball", new Vector3(0.95f), 0.02f, 1))), BallPlace);
+        var forward = BallPlace - CameraPlace;
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(CameraPlace) with { Rotation = DarkAndBrightFacing(forward) };
+        foreach (var (at, probe) in probes(stage)) stage.World.Spawn(Transform3D.At(at), probe);
+        return stage;
+    }
+
+    private static (Vector3, ReflectionProbe3D) RoomProbe(ProbeUpdate3D update = ProbeUpdate3D.Once, float intensity = 1, short priority = 0, bool box = true) =>
+        (RoomMiddle, new() { Extents = RoomHalf, CaptureOffset = new Vector3(0, -0.5f, 0), Update = update, Intensity = intensity, Priority = priority, BoxProjection = box, BlendDistance = 1 });
+
+    /// <summary>A probe of a small box round the ball.</summary>
+    private static (Vector3, ReflectionProbe3D) BallProbe(float intensity) =>
+        (BallPlace, new() { Extents = new Vector3(1.5f), CaptureOffset = new Vector3(0, 1, 0), Intensity = intensity, BlendDistance = 1 });
+
+    /// <summary>The mean colour of a window of pixels round <paramref name="at"/>.</summary>
+    private static Vector3 Mean(float[] picture, uint width, (int X, int Y) at, int reach = 2)
+    {
+        var (sum, count) = (Vector3.Zero, 0);
+        for (var y = at.Y - reach; y <= at.Y + reach; y++)
+            for (var x = at.X - reach; x <= at.X + reach; x++)
+            {
+                var pixel = (int)(y * width + x) * 4;
+                sum += new Vector3(picture[pixel], picture[pixel + 1], picture[pixel + 2]);
+                count++;
+            }
+        return sum / count;
+    }
+
+    public static void Probes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        var texture = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled }, label: "probes");
+        try
+        {
+            ProbeChecks(graphics, files, path, folder, check, texture);
+        }
+        finally
+        {
+            graphics.Device.Destroy(texture);
+        }
+    }
+
+    private static void ProbeChecks(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, Texture texture)
+    {
+        var what = $"{path} on {graphics.Device.Backend}";
+        float Brightness(Vector3 colour) => colour.X * 0.2126f + colour.Y * 0.7152f + colour.Z * 0.0722f;
+        // How green a colour is: the green over the stronger of the other two.
+        float Greenness(Vector3 colour) => colour.Y / MathF.Max(MathF.Max(colour.X, colour.Z), 1e-6f);
+
+        (Vector3 Top, Vector3 Centre) Seen(Func<Stage, IEnumerable<(Vector3, ReflectionProbe3D)>> probes, int frames, string name)
+        {
+            using var stage = Room(graphics, files, path, probes, out _);
+            var picture = stage.DrawInto(texture, frames, 1);
+            SkyCycles.Save(picture, graphics.Width, graphics.Height, 0.6f, Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-probes-{name}.png"));
+            // The ball's upper part mirrors the ceiling and walls; its middle the wall behind the camera, with the patch.
+            var (top, centre) = (stage.PixelOf(BallPlace + new Vector3(0, 0.6f * BallRadius, 0)), stage.PixelOf(BallPlace));
+            return (Mean(picture, graphics.Width, top), Mean(picture, graphics.Width, centre, 1));
+        }
+
+        if (System.Environment.GetEnvironmentVariable("FLUXION_PROBE_DEBUG") == "1")
+        {
+            using var stage = Room(graphics, files, path, _ => [RoomProbe()], out _);
+            stage.DrawInto(texture, 4, 1);
+            var strip = Read(stage, stage.Renderer.Probes!.Strip);
+            var stripWidth = (int)(ProbeRenderer3D.FaceSide * 6);
+            for (var face = 0; face < 6; face++)
+            {
+                var (x, y) = ((int)ProbeRenderer3D.FaceSide * face + 64, 64);
+                var at = (y * stripWidth + x) * 4;
+                Console.WriteLine($"face {face}: {strip[at]:0.0} {strip[at + 1]:0.0} {strip[at + 2]:0.0} {strip[at + 3]:0.0}");
+            }
+            var scratch = Read(stage, stage.Renderer.Sky.Scratch);
+            var scratchWidth = (int)(SkyRenderer3D.SkyBlockSide * 3 / 2);
+            foreach (var (x, y) in new[] { (10, 10), (32, 32), (50, 20), (20, 50) })
+            {
+                var at = (y * scratchWidth + x) * 4;
+                Console.WriteLine($"scratch {x},{y}: {scratch[at]:0.0} {scratch[at + 1]:0.0} {scratch[at + 2]:0.0}");
+            }
+            var atlas = Read(stage, stage.Renderer.Sky.Atlas);
+            var atlasWidth = 2048;
+            foreach (var (x, y) in new[] { (10, 138), (32, 160), (50, 150), (20, 180) })
+            {
+                var at = (y * atlasWidth + x) * 4;
+                Console.WriteLine($"atlas {x},{y}: {atlas[at]:0.0} {atlas[at + 1]:0.0} {atlas[at + 2]:0.0}");
+            }
+        }
+
+        IEnumerable<(Vector3, ReflectionProbe3D)> None(Stage stage) => [];
+        IEnumerable<(Vector3, ReflectionProbe3D)> One(Stage stage) => [RoomProbe()];
+
+        var without = Seen(None, 8, "none");
+        var with = Seen(One, 8, "once");
+        check(Greenness(with.Top) > 2.5f && Greenness(without.Top) < 1.5f,
+            $"{what}: a probe shows the room in the mirror ball where the sky stood in ({Greenness(without.Top):0.0} green without it, {Greenness(with.Top):0.0} with)");
+
+        // The ball's middle mirrors the patch on the wall behind the camera, where the reflection is bent to the box.
+        var bent = Seen(One, 8, "bent");
+        var straight = Seen(_ => [RoomProbe(box: false)], 8, "straight");
+        float Redness(Vector3 colour) => colour.X / MathF.Max(MathF.Max(colour.Y, colour.Z), 1e-6f);
+        check(Redness(bent.Centre) > 0.8f && Redness(bent.Centre) > Redness(straight.Centre) * 3, $"{what}: bending reflections to the box puts the patch on the wall where it stands ({Redness(bent.Centre):0.0} red bent to the box, {Redness(straight.Centre):0.0} not)");
+
+        // A probe whose box does not hold the ball leaves it to the sky.
+        var away = Seen(_ => [(new Vector3(100, 3, 0), RoomProbe().Item2)], 8, "away");
+        check(MathF.Abs(Brightness(away.Top) - Brightness(without.Top)) < Brightness(without.Top) * 0.02f && Greenness(away.Top) < 1.5f,
+            $"{what}: a probe's box that is elsewhere changes nothing ({Brightness(away.Top) / Brightness(without.Top):0.00} of the light without it)");
+
+        // A probe of no strength darkens the ball; the higher priority and the smaller box take the ball from the other.
+        var dark = Seen(_ => [RoomProbe(intensity: 0)], 8, "dark");
+        check(Brightness(dark.Top) < Brightness(with.Top) * 0.05f, $"{what}: a probe's intensity scales its light ({Brightness(dark.Top) / Brightness(with.Top):0.000} of the light at none)");
+        var higher = Seen(_ => [RoomProbe(), RoomProbe(intensity: 0, priority: 1)], 8, "priority");
+        var lower = Seen(_ => [RoomProbe(), RoomProbe(intensity: 0, priority: -1)], 8, "unlikely");
+        check(Brightness(higher.Top) < Brightness(with.Top) * 0.1f && Brightness(lower.Top) > Brightness(with.Top) * 0.8f,
+            $"{what}: of two probes the one of the higher priority weighs more ({Brightness(higher.Top) / Brightness(with.Top):0.00} of one probe's light with a dark one above, {Brightness(lower.Top) / Brightness(with.Top):0.00} with it below)");
+        var smaller = Seen(_ => [RoomProbe(), BallProbe(0)], 8, "smaller");
+        check(Brightness(smaller.Top) < Brightness(with.Top) * 0.2f, $"{what}: of two probes of one priority the smaller box weighs more ({Brightness(smaller.Top) / Brightness(with.Top):0.00} of one probe's light)");
+
+        // The probe can omit live shadows without changing those of the main camera.
+        using (var stage = Sky(graphics, files, path, 35))
+        {
+            Furnish(stage);
+            Body(stage, CelestialBody3D.Moon, 0.3f, 60, 0.009f).Add(new Shadow3D());
+            var probe = stage.World.Spawn(Transform3D.At(0, 1, 0), new ReflectionProbe3D { Shadows = false });
+            stage.Draw(2);
+            check(stage.Renderer.Probes!.ShadowViews == 0 && stage.Renderer.ShadowStatistics.Views == 4,
+                $"{what}: the probe can skip shadows independently of the camera");
+            probe.Get<ReflectionProbe3D>().Value.Shadows = true;
+            stage.Renderer.CaptureProbesAgain();
+            stage.Draw(2);
+            check(stage.Renderer.Probes.ShadowViews == 4 && stage.Renderer.ShadowStatistics.Views == 4,
+                $"{what}: recapturing a probe honours its shadow setting");
+        }
+
+        // A realtime probe takes a face a frame: the sky stands in until its six are in.
+        var early = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 3, "realtime-early");
+        var late = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 12, "realtime-late");
+        check(Greenness(early.Top) < 1.5f && Greenness(late.Top) > 2.5f, $"{what}: a realtime probe gathers over frames ({Greenness(early.Top):0.0} green after three, {Greenness(late.Top):0.0} after twelve)");
+    }
+
+    /// <summary>A stage with the Earth's clear sky, the sun <paramref name="elevation"/> degrees up toward -z, and the
+    /// camera two metres up, looking along -z.</summary>
+    public static Stage Sky(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, float elevation, Sky3D? sky = null, float? frameSeconds = null)
+    {
+        var stage = new Stage(graphics, files, path, frameSeconds);
+        stage.Scene.DebugView = DebugView3D.None;
+        stage.World.Spawn(sky ?? Sky3D.Clear);
+        Body(stage, CelestialBody3D.Sun, SunLux, elevation, 0.00935f);
+        stage.Camera.Add(Exposure3D.At(12));
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 0);
+        return stage;
+    }
+
+    /// <summary>A directional light that is the sun or the moon, <paramref name="elevation"/> degrees over the horizon
+    /// and <paramref name="azimuth"/> round from -z toward +x.</summary>
+    public static Entity Body(Stage stage, CelestialBody3D body, float lux, float elevation, float angularSize, float azimuth = 0, Vector3? colour = null)
+    {
+        var (up, round) = (elevation * MathF.PI / 180, azimuth * MathF.PI / 180);
+        var toward = new Vector3(MathF.Sin(round) * MathF.Cos(up), MathF.Sin(up), -MathF.Cos(round) * MathF.Cos(up));
+        var tint = colour ?? Vector3.One;
+        return stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBrightFacing(-toward) },
+            new DirectionalLight3D { Illuminance = lux, Color = new Color(tint.X, tint.Y, tint.Z), AngularSize = angularSize, Body = body });
+    }
+
+    private static Quaternion DarkAndBrightFacing(Vector3 forward) =>
+        Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, Vector3.Normalize(forward), MathF.Abs(Vector3.Normalize(forward).Y) > 0.99f ? Vector3.UnitZ : Vector3.UnitY));
+
+    internal static float[] Read(Stage stage, Texture texture)
+    {
+        var info = stage.Graphics.Device.InfoOf(texture);
+        // What the frame's last pass left in storage is read as it is: nothing draws on, so the graph's idea of it stays.
+        var barrier = new CommandList(capacity: 4);
+        barrier.Barrier(texture, Access.Read);
+        stage.Graphics.Device.Submit(barrier);
+        var floats = new float[info.Width * info.Height * 4];
+        stage.Renderer.ReadLinear(texture, floats);
+        return floats;
+    }
+
+    /// <summary>The transmittance lookup's coordinates back to a height and a steepness, as sky.fxs's own do it.</summary>
+    private static (float Height, float Cosine) TransmittanceParams(AtmosphereModel air, float x, float y)
+    {
+        var horizon = MathF.Sqrt(air.Top * air.Top - air.Bottom * air.Bottom);
+        var rho = horizon * y;
+        var height = MathF.Sqrt(rho * rho + air.Bottom * air.Bottom);
+        var least = air.Top - height;
+        var most = rho + horizon;
+        var length = least + x * (most - least);
+        var cosine = length == 0 ? 1 : Math.Clamp((horizon * horizon - rho * rho - length * length) / (2 * height * length), -1, 1);
+        return (height, cosine);
+    }
+
+    /// <summary>The mean of a block's level over the sphere, a texel weighted by how much of it the octahedral map gives it,
+    /// as a luminance.</summary>
+    private static float MeanLuminance(float[] atlas, int cornerX, int cornerY, int side)
+    {
+        var (total, weights) = (0.0, 0.0);
+        for (var row = 0; row < side; row++)
+            for (var column = 0; column < side; column++)
+            {
+                var across = new Vector2((column + 0.5f) / side * 2 - 1, (row + 0.5f) / side * 2 - 1);
+                var height = 1 - MathF.Abs(across.X) - MathF.Abs(across.Y);
+                var planar = height < 0 ? new Vector2(MathF.CopySign(1 - MathF.Abs(across.Y), across.X), MathF.CopySign(1 - MathF.Abs(across.X), across.Y)) : across;
+                var farOut = new Vector3(planar.X, height, planar.Y).Length();
+                var weight = 1.0 / (farOut * farOut * farOut);
+                var at = ((cornerY + row) * (int)SkyRenderer3D.AtlasWidth + cornerX + column) * 4;
+                total += weight * (0.2126 * atlas[at] + 0.7152 * atlas[at + 1] + 0.0722 * atlas[at + 2]);
+                weights += weight;
+            }
+        return (float)(total / weights);
+    }
+
+    /// <summary>The sky's environment: every roughness level holds as much light as the sky does (a lobe only moves it), and the
+    /// irradiance map's mean is the sky's, since a surface facing each way is lit with what its half of the sky gives.</summary>
+    private static void Environment(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Sky(graphics, files, path, 25);
+        stage.Draw(2);
+        var atlas = Read(stage, stage.Renderer.Sky.Atlas);
+        var what = $"{path} on {graphics.Device.Backend}";
+        const int side = (int)SkyRenderer3D.SkyBlockSide;
+        var corners = new (int X, int Y, int Side)[]
+        {
+            (0, 0, side), (side, 0, side / 2), (side, side / 2, side / 4), (side + side / 4, side / 2, side / 8), (side + side / 4, side / 2 + side / 8, side / 16),
+            (side + side * 3 / 8, side / 2, side / 8),
+        };
+        var means = corners.Select(corner => MeanLuminance(atlas, corner.X, corner.Y, corner.Side)).ToArray();
+        check(means[0] > 1, $"{what}: the sky's environment holds light ({means[0]:0.0} nits)");
+        for (var level = 1; level < means.Length; level++)
+        {
+            var kept = means[level] / means[0];
+            check(kept is > 0.85f and < 1.15f, $"{what}: the environment's {(level == 5 ? "irradiance map" : $"roughness level {level}")} keeps the sky's light ({kept:0.000} of it)");
+        }
+        check(atlas.All(float.IsFinite), $"{what}: the atlas is finite");
+    }
+
+    private static void Lookups(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Sky(graphics, files, path, 30);
+        stage.Draw(2);
+        var sky = stage.Renderer.Sky;
+        var air = sky.Model;
+        var what = $"{path} on {graphics.Device.Backend}";
+        // The transmittance lookup: every texel the CPU's own integral of the air agrees with, where the ray leaves the planet.
+        var transmittance = Read(stage, sky.TransmittanceLut);
+        var (compared, worst) = (0, 0f);
+        for (var y = 2; y < 64; y += 7)
+            for (var x = 3; x < 256; x += 17)
+            {
+                var (height, cosine) = TransmittanceParams(air, (x + 0.5f) / 256, (y + 0.5f) / 64);
+                var expected = air.TransmittanceToTop(height, cosine);
+                if (expected == Vector3.Zero) continue;
+                var at = (y * 256 + x) * 4;
+                var found = new Vector3(transmittance[at], transmittance[at + 1], transmittance[at + 2]);
+                worst = MathF.Max(worst, MathF.Max(MathF.Abs(found.X - expected.X) / MathF.Max(expected.X, 0.01f),
+                    MathF.Max(MathF.Abs(found.Y - expected.Y) / MathF.Max(expected.Y, 0.01f), MathF.Abs(found.Z - expected.Z) / MathF.Max(expected.Z, 0.01f))));
+                compared++;
+            }
+        check(compared > Tolerated && worst < 0.03f, $"{what}: the transmittance lookup is the air's own integral ({compared} texels, worst {worst:0.0000} off)");
+        // Up through the whole air from the ground, blue is let through least and red most (about a tenth lost to red).
+        var overhead = new Vector3(transmittance[0], transmittance[1], transmittance[2]);
+        var zenith = air.TransmittanceToTop(air.Bottom, 1);
+        check(zenith.X > zenith.Y && zenith.Y > zenith.Z && zenith.X is > 0.8f and < 1, $"{what}: straight up, red gets through most ({zenith.X:0.000} {zenith.Y:0.000} {zenith.Z:0.000})");
+        _ = overhead;
+        var multiple = Read(stage, sky.MultiscatterLut);
+        check(multiple.All(float.IsFinite) && multiple.Where((_, at) => at % 4 < 3).All(value => value >= 0 && value < 1),
+            $"{what}: the multiple scattering lookup is finite and between nothing and the light that came in");
+        var view = Read(stage, sky.SkyViewLut);
+        check(view.All(float.IsFinite) && view.Where((_, at) => at % 4 < 3).Max() > 100, $"{what}: the sky-view lookup holds the sky's light in nits");
+        var moon = view.Skip(192 * 108 * 4).Where((_, at) => at % 4 < 3).Max();
+        check(moon == 0, $"{what}: no moon, none of its rows lit");
+    }
+}

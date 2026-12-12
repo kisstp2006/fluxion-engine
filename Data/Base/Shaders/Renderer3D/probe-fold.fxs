@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A reflection probe's six faces folded into its octahedral map, the scratch map's level 0, in nits: each texel looks along
+// its way, finds the face that way points at, and reads the strip there, kept inside the face so that the next face's
+// light does not bleed in (the faces see a texel past their sides, which the reading reaches). The faces' matrices and sizes
+// are the job's (uniform slot 1); texture slot 0 is the strip and storage slot 0 the scratch map.
+#include "octahedral.fxs"
+
+uniform ProbeFold : 1 {
+    // The six faces' view-projection matrices' rows, four a face: a way d is at (rows 0, 1, 2 times d) over (row 3 of w).
+    vec4 fold_rows[24];
+    // The face's side and the octahedral map's.
+    vec4 fold_sides;
+}
+
+texture2d face_strip : 0;
+image2d rgba16f env_scratch : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    float side = fold_sides.y;
+    if (at.x < int(side) && at.y < int(side)) {
+        vec3 way = direction_of_octahedral((vec2(at) + vec2(0.5)) / side);
+        vec3 magnitude = abs(way);
+        float face = 0.0;
+        if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
+            face = way.x > 0.0 ? 0.0 : 1.0;
+        } else if (magnitude.y >= magnitude.z) {
+            face = way.y > 0.0 ? 2.0 : 3.0;
+        } else {
+            face = way.z > 0.0 ? 4.0 : 5.0;
+        }
+        uint first_row = uint(face) * 4u;
+        vec4 projected = fold_rows[first_row] * way.x + fold_rows[first_row + 1u] * way.y + fold_rows[first_row + 2u] * way.z;
+        vec2 uv = vec2(projected.x / projected.w * 0.5 + 0.5, 0.5 - projected.y / projected.w * 0.5);
+        float face_side = fold_sides.x;
+        vec2 inside = clamp(uv * face_side, vec2(0.5), vec2(face_side - 0.5));
+        vec3 light = sample_level(face_strip, (vec2(face * face_side, 0.0) + inside) / vec2(face_side * 6.0, face_side), 0.0).rgb;
+        env_scratch[at] = vec4(light, 1.0);
+    }
+}

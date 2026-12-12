@@ -27,6 +27,10 @@ public struct DirectionalLight3D
     public float Specular = 1;
     /// <summary>How much dust in the air it shows, for the volumetric passes still to come: nought for none.</summary>
     public float Volumetric;
+    /// <summary>What it is in the world's <see cref="Sky3D"/>: the sun or the moon, drawn there as a disc, its
+    /// <see cref="Illuminance"/> the light above the air (about 128 000 lux for the sun, 0.3 for a full moon) and its
+    /// <see cref="Color"/> the colour of that light, the air giving it the rest.</summary>
+    public CelestialBody3D Body;
 
     public DirectionalLight3D() { }
 

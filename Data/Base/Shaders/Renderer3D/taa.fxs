@@ -26,6 +26,19 @@ const float far_away = 1000000000.0;
 // A box in YCoCg reaches past the colours that can be squeezed: what is clamped into it is kept to them, at most a
 // hundred thousand times the light the picture is exposed for.
 const float most_squeezed = 0.99999;
+// How far off a way of the sky is taken to be when it is moved by the camera's turn: far enough that the eye's own move is
+// nothing against it.
+const float sky_distance = 10000.0;
+
+// Where the sky's way through a pixel (uv is its place on the picture) was on last frame's picture, as a move: the sky has no
+// surface to carry a motion, so it is the camera's turn alone that moves it.
+vec2 sky_motion(vec2 uv) {
+    vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
+    vec3 way = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+    vec4 then = previous_view_projection * vec4(eye_place.xyz + way * sky_distance, 1.0);
+    return then.w > 0.0001 ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
+}
+
 // The group's pixels and a ring of one round them, each its colour in squeezed YCoCg and its depth: read once each,
 // for the nine pixels whose neighbourhoods take it.
 const uint group_side = 8u;
@@ -130,6 +143,10 @@ compute(8, 8) {
         vec3 spread = sqrt(max(square / 9.0 - mean * mean, vec3(0.0)));
         vec2 motion = texel_fetch(motions, nearest_at, 0).zw;
         vec2 pixel = vec2(at) + vec2(0.5);
+        // Where nothing was drawn, only sky: it turns with the camera.
+        if ((light_flags & lighting_has_sky) != 0u && nearest <= 0.0 && eye_place.w < 0.5) {
+            motion = sky_motion(pixel * screen.zw);
+        }
         vec2 before_uv = pixel * screen.zw - motion;
         float depth_here = texel_fetch(depth, at, 0).x;
         float along = view_depth_at(pixel, depth_here, view_depth_row);

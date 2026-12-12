@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A reflection probe's capture, copied out: the frame's light, exposed (nits times the capture's fixed exposure), as nits
+// into one face of the strip of faces, six squares side by side. The face, its side and one over the exposure are the job's
+// (uniform slot 1). Texture slot 0 is the frame's light and storage slot 0 the strip.
+uniform ProbeCopy : 1 {
+    vec4 probe_face;
+}
+
+texture2d frame_light : 0;
+image2d rgba16f face_strip : 0;
+
+const float most_probe_light = 60000.0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    int side = int(probe_face.y);
+    if (at.x < side && at.y < side) {
+        vec3 nits = min(texel_fetch(frame_light, at, 0).rgb * probe_face.z, vec3(most_probe_light));
+        face_strip[at + ivec2(int(probe_face.x) * side, 0)] = vec4(nits, 1.0);
+    }
+}

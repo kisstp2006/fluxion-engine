@@ -26,12 +26,15 @@ const uint light_spot = 2u;
 const uint light_rectangle = 3u;
 const uint light_disc = 4u;
 const uint light_tube = 5u;
+// A reflection probe is a binned light of a kind of its own (probe-ambient.fxs lays its texels out).
+const uint light_probe = 6u;
 // Which kinds of light a frame has, as the lighting block's light_flags says: what the shading leaves out without.
 const uint lights_have_areas = 1u;
 const uint lights_have_profiles = 2u;
 const uint lights_have_cookies = 4u;
 // 8 is lighting.fxs's local exposure; and whether a light of the frame casts a shadow (shadows.fxs).
 const uint lights_have_shadows = 16u;
+const uint lights_have_probes = 64u;
 // The table of gloss transforms: its side, and the smoothest roughness it holds.
 const float area_lobe_side = 20.0;
 const float area_lobe_least_roughness = 0.045;

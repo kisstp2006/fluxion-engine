@@ -81,7 +81,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const int StillFramesBeforeOpening = 8;
     private const float StartingEv100 = 10;
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on.</summary>
-    private const uint LocalExposureFlag = 8;
+    private const uint LocalExposureFlag = 8, SkyFlag = 32;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -143,6 +143,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly LightList _lights;
     private readonly LightingTables _tables;
     private readonly ShadowRenderer3D _shadows;
+    private readonly SkyRenderer3D _sky;
+    private readonly ProbeRenderer3D? _probes;
+    /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
+    private readonly SceneRenderer3D? _owner;
+    private int _tonePass, _probeCopyPass;
     private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2];
     private readonly Texture _exposureState;
     private Texture _localBlurred;
@@ -166,6 +171,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
+    private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _subsurfaceBackPass;
     private int _colourPyramidPass, _colourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
     private readonly int[] _temporalPasses = new int[2];
@@ -188,6 +194,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>A renderer drawing with <paramref name="graphics"/>, its meshes, materials and pictures from
     /// <paramref name="resources"/>, along <paramref name="path"/> or, for none, the fastest the GPU has.</summary>
     public SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path = null)
+        : this(graphics, resources, path, owner: null) { }
+
+    /// <summary>A renderer that draws the faces of reflection probes for <paramref name="owner"/>'s <see cref="ProbeRenderer3D"/>: it draws
+    /// the owner's meshes, materials and pictures where they stand (the owner has gathered and uploaded them this frame), reads no
+    /// probes and keeps none of its own.</summary>
+    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner)
     {
         _device = graphics.Device;
         var features = _device.Caps.Features;
@@ -197,9 +209,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Path = path ?? (meshShaders ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute);
         if (Path == GeometryPath3D.MeshShaders && !meshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");
         Resources3D.MakeKeepable(resources);
-        Pool = new GeometryPool(_device);
-        Materials = new MaterialTable(_device, resources);
-        Scene = new GpuScene(_device, Pool, Materials, resources);
+        _owner = owner;
+        Pool = owner?.Pool ?? new GeometryPool(_device);
+        Materials = owner?.Materials ?? new MaterialTable(_device, resources);
+        Scene = owner?.Scene ?? new GpuScene(_device, Pool, Materials, resources);
         _shaders = new ShaderLibrary3D(_device);
         _point = _device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
         _linear = _device.CreateSampler(new SamplerDesc
@@ -214,6 +227,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
         _lights = new LightList(_device, resources, Materials);
         _tables = new LightingTables(_device);
+        _sky = new SkyRenderer3D(_device, _shaders) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
         _cullInstances = _shaders.CreateCompute("cull-instances");
@@ -377,6 +392,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     internal GeometryPool Pool { get; }
     internal MaterialTable Materials { get; }
     internal GpuScene Scene { get; }
+    internal SkyRenderer3D Sky => _sky;
+    internal ProbeRenderer3D? Probes => _probes;
+
+    /// <summary>The reflection probes captured again from the start: for light that changed, which a probe that is captured once
+    /// would not see.</summary>
+    public void CaptureProbesAgain() => _probes?.CaptureAgain();
+
+    /// <summary>How a capturing renderer draws a probe's face, in place of the world's camera: set by the probes' renderer.</summary>
+    internal ProbeCapture3D? Capture { get; set; }
 
     /// <summary>The CPU's time over the last frame drawn: gathering the scene, writing what changed and recording and
     /// handing over the passes.</summary>
@@ -476,7 +500,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Core.Spatial.Transform3D placed = default;
         Entity cameraEntity = default;
         var scene = world is not null && world.TryGetModule<Scene3D>(out var found) ? found : null;
-        var hasCamera = scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
+        var capturing = Capture;
+        var hasCamera = capturing is not null ? scene is not null : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
+        if (capturing is not null) (lens, placed) = (capturing.Lens, capturing.Placed);
         _background = scene?.Background ?? new World3D().Background;
         if (world is null || scene is null || !hasCamera)
         {
@@ -484,11 +510,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             return;
         }
         if (target.Width != _width || target.Height != _height) Resize(target.Width, target.Height);
-        Scene.Gather(world, world.Time.Alpha);
-        Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame), scene.LodErrorPixels, _height);
-        var remade = Pool.Upload();
-        remade |= Scene.Upload();
-        Materials.Upload();
+        // A capture draws what its owner has gathered and uploaded, from a view the last frame did not see.
+        var remade = capturing is not null;
+        if (capturing is null)
+        {
+            Scene.Gather(world, world.Time.Alpha);
+            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame), scene.LodErrorPixels, _height);
+            remade = Pool.Upload();
+            remade |= Scene.Upload();
+            Materials.Upload();
+        }
+        else (_hasPrevious, _pyramidHolds) = (false, false);
         if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
             (_transparent.IsNone && Pool.AfterIndices.Count > 0))
             MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
@@ -497,26 +529,28 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (remade) Reimport();
         _viewLayers = lens.CullMask;
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame);
-        scene.Seen = _camera;
+        if (capturing is null) scene.Seen = _camera;
         WriteView(scene);
-        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha);
+        _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
+        _probes?.Update(world, scene.Transforms, world.Time.Alpha);
+        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
         _lights.Upload();
-        Materials.WritePictures();
+        if (capturing is null) Materials.WritePictures();
         if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
         SizeTiles((uint)_lights.BinnedCount);
         _debugView = scene.DebugView;
         var lit = _debugView == DebugView3D.None;
         _temporalOn = lit && lens.Jitter && TemporalAntialiasing;
-        _meteredOn = lit;
+        _meteredOn = lit && capturing is null;
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
         WriteLighting(world, cameraEntity, lens);
         var binned = _lights.BinnedCount > 0;
-        _graph.SetEnabled(_scatterPass, Scene.Instances.ScatteredCount > 0);
-        _graph.SetEnabled(_skinPass, Scene.SkinJobs.Count > 0);
-        _graph.SetEnabled(_boundPass, Scene.BoundsJobs.Count > 0);
+        _graph.SetEnabled(_scatterPass, capturing is null && Scene.Instances.ScatteredCount > 0);
+        _graph.SetEnabled(_skinPass, capturing is null && Scene.SkinJobs.Count > 0);
+        _graph.SetEnabled(_boundPass, capturing is null && Scene.BoundsJobs.Count > 0);
         _graph.SetEnabled(_binDepthPass, binned);
         _graph.SetEnabled(_binTilesPass, binned);
         _graph.SetEnabled(_shadePass, scene.DebugView != DebugView3D.Overdraw);
@@ -535,6 +569,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_revealPass, weighted);
         _graph.SetEnabled(_compositePass, weighted);
         _graph.SetEnabled(_transparentPass, _after.SortedCount > 0);
+        _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
+        _graph.SetEnabled(_tonePass, capturing is null);
+        _graph.SetEnabled(_probeCopyPass, capturing is not null);
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
         _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
         _graph.SetEnabled(_histogramPass, _meteredOn);
@@ -543,8 +580,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_adaptPass, _meteredOn);
         _shadows.SetEnabled(_graph);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
+        _sky.Enable(_graph);
+        _probes?.Enable(_graph);
+        _sky.Upload();
         _graph.Execute();
-        Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
+        if (capturing is null) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _pyramidHolds = true;
@@ -553,6 +593,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _hasPrevious = true;
         if (_temporalOn) _temporalFrames = Math.Min(_temporalFrames + 1, MostTemporalFrames);
         _meteredBefore |= _meteredOn;
+        _probes?.FrameDone();
+        _probes?.Capture(graphics, world);
     }
 
     /// <summary>The tiles' texture as wide as the frame's binned lights need: four words of sixteen lights a texel.</summary>
@@ -583,7 +625,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
                 environment = chunk.Column<Environment3D>(0)[0];
                 break;
             }
-        var exposure = cameraEntity.TryGet<Exposure3D>(out var given) ? given.Value : new Exposure3D();
+        var exposure = Capture is { } capturing ? Exposure3D.At(capturing.Ev100) : cameraEntity.TryGet<Exposure3D>(out var given) ? given.Value : new Exposure3D();
         var manual = exposure.Mode switch
         {
             ExposureMode3D.Camera => Exposure(lens.Ev100 - exposure.Compensation),
@@ -594,8 +636,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var viewRow = LightList.ViewDepthRow(_camera.View);
         var near = MathF.Max(lens.Near, 1e-4f);
         var far = Math.Clamp(_lights.Farthest, near * 2, MathF.Max(lens.Far, near * 2));
-        var ambient = Linear(environment.AmbientColor) * environment.AmbientIntensity;
-        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0);
+        // The world's sky lights what the ambient colour would: with one there is no stand-in.
+        var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
+        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0);
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
@@ -835,6 +878,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             "depth bins");
         _gTiles = graph.Transient(TilesDesc(), "light tiles");
         _gSpheres = graph.Import(_lights.Spheres, "light spheres");
+        _sky.Build(graph);
+        _probes?.Build(graph);
         for (var at = 0; at < 2; at++)
         {
             _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
@@ -891,21 +936,24 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure)
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
             _overdrawPass = graph.AddPass("overdraw", list => ShadeCompute(list, true))
-                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure)
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
         }
         else
         {
             _shadePass = graph.AddPass("shade", list => ShadeMesh(list, false))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
             _overdrawPass = graph.AddPass("overdraw", list => ShadeMesh(list, true))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
-                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
+        _sky.BuildClouds(graph, _gDepth);
+        _skyDrawPass = graph.AddPass("sky", DrawSky)
+            .Reads(_sky.SkyViewResource).Reads(_sky.TransmittanceResource).Reads(_sky.AtlasResource).Reads(_sky.CloudsResource(0)).Reads(_sky.CloudsResource(1)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _subsurfacePass = graph.AddPass("subsurface", Subsurface).Reads(_gLight).Reads(_gDepth)
             .Writes(_gScattered).Writes(_gSubsurfaceDraws).Writes(_gSubsurfaceTiles).Index;
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
@@ -914,17 +962,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
         _accumulatePass = graph.AddPass("weighted transparency", list => DrawAfter(list, TransparentDraws3D.Mode.Accumulate))
-            .Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gAccumulated).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gAccumulated).Index;
         _revealPass = graph.AddPass("weighted revealage", list => DrawAfter(list, TransparentDraws3D.Mode.Reveal))
-            .Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gRevealed).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gRevealed).Index;
         _compositePass = graph.AddPass("weighted composite", Composite).Reads(_gAccumulated).Reads(_gRevealed).Draws(_gLight).Index;
         _transparentPass = graph.AddPass("transparent", list => DrawAfter(list, TransparentDraws3D.Mode.Sorted))
-            .Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
+        // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
+        _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
         // frame; one of them runs.
         for (var written = 0; written < 2; written++)
@@ -936,7 +986,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gLocalCounts).Index;
         _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
-        graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gLocalBlurred);
+        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gLocalBlurred).Index;
         graph.Compile();
         _built = true;
     }
@@ -1210,6 +1260,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
         list.SetTexture(SlotExposure, _exposureState, _point);
         _shadows.Bind(list);
+        _sky.Bind(list);
     }
 
     private void ShadeCompute(CommandList list, bool overdraw)
@@ -1239,6 +1290,21 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         BindPictures(list);
         BindLights(list);
         list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
+        list.EndPass();
+    }
+
+    /// <summary>The sky over the pixels nothing was shaded on.</summary>
+    private void DrawSky(CommandList list)
+    {
+        var pass = new PassDesc { ColorCount = 1 };
+        pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Keep };
+        pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
+        list.BeginPass(pass);
+        list.SetViewport(new Viewport(0, 0, _width, _height));
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+        _sky.Draw(list);
         list.EndPass();
     }
 
@@ -1515,10 +1581,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _lights.Dispose();
         _shadows.Dispose();
         _tables.Dispose();
+        _probes?.Dispose();
+        _sky.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);
         _after.Dispose();
+        if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();
         Pool.Dispose();

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Reflection probes as the lit passes take them: each probe whose box holds the surface gives its light, its roughness levels
+// looked up as the surface's reflection is bent to the box (Lagarde and Zanuttini 2012) and its irradiance map for what
+// scatters, and fades in over its blend distance from the box's sides. Probes of a higher priority and smaller boxes weigh
+// more where boxes overlap (a probe's `rank`), so the blend does not depend on the order the bins give them in; what no
+// probe covers is left for the sky. A probe is a binned light of kind light_probe, eight texels as the lights' (lights.fxs):
+//   0  its box's middle (xyz), the reach that bins it
+//   2  where it saw from (xyz), its slot in the atlas
+//   3  its box's half size (xyz), how far in its edge fades
+//   4  its intensity (xyz), 1 if it bends reflections to its box
+//   5  its rank
+// Included by lit.fxs after sky-ambient.fxs, which brings the atlas and its reading.
+private vec3 probe_diffuse_sum;
+private vec3 probe_specular_sum;
+private vec3 probe_coat_sum;
+private float probe_weight;
+private float probe_open;
+
+void probes_start() {
+    probe_diffuse_sum = vec3(0.0);
+    probe_specular_sum = vec3(0.0);
+    probe_coat_sum = vec3(0.0);
+    probe_weight = 0.0;
+    probe_open = 1.0;
+}
+
+// Where in the atlas a probe's block is, as its slot says.
+ivec2 probe_block_corner(uint slot) {
+    return ivec2(int((slot % uint(probe_slots_across)) * uint(probe_slot_width)), int(uint(probe_region_y) + (slot / uint(probe_slots_across)) * uint(probe_slot_height)));
+}
+
+// The way a probe saw what a surface at p reflects along `way`: bent to its box when it bends, else the way itself.
+vec3 probe_lookup(vec3 way, vec3 p, vec4 middle, vec4 captured, vec4 box, vec4 look) {
+    vec3 result = way;
+    if (look.w > 0.5) {
+        vec3 inverse_way = vec3(1.0) / (way + vec3(0.000001));
+        vec3 low = (middle.xyz - box.xyz - p) * inverse_way;
+        vec3 high = (middle.xyz + box.xyz - p) * inverse_way;
+        vec3 far_side = max(low, high);
+        float along = min(far_side.x, min(far_side.y, far_side.z));
+        result = normalize(p + way * max(along, 0.0) - captured.xyz);
+    }
+    return result;
+}
+
+// Takes what the probe `index` gives a surface at p with the normal n, reflecting `mirrored` (and the coat's `coated`, when it
+// has one), if its box holds p.
+void probe_take(uint index, vec3 p, vec3 n, vec3 mirrored, vec3 coated, float roughness, float coat_roughness, bool has_coat) {
+    vec4 middle = light_at(index, 0u);
+    vec4 box = light_at(index, 3u);
+    vec3 inside = abs(p - middle.xyz);
+    vec3 room = box.xyz - inside;
+    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, 0.0001), 0.0, 1.0);
+    if (fade > 0.0) {
+        vec4 captured = light_at(index, 2u);
+        vec4 look = light_at(index, 4u);
+        float weight = fade * light_at(index, 5u).x;
+        ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
+        int side = int(probe_block_side);
+        probe_specular_sum = probe_specular_sum + environment_specular(corner, side, probe_lookup(mirrored, p, middle, captured, box, look), roughness) * (look.xyz * weight);
+        probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);
+        if (has_coat) {
+            probe_coat_sum = probe_coat_sum + environment_specular(corner, side, probe_lookup(coated, p, middle, captured, box, look), coat_roughness) * (look.xyz * weight);
+        }
+        probe_weight = probe_weight + weight;
+        probe_open = probe_open * (1.0 - fade);
+    }
+}

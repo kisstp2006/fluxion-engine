@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Octahedral maps (Engelhardt and Dachsbacher 2008): every direction a place in a square, +y its middle and -y its
+// corners, and how a bilinear read of one wraps over its edges; and where each of a block's levels lies in sky.fxs's
+// atlas. The sky's environment and the reflection probes are such maps.
+
+// How much of the sphere a texel of a map covers, as one over the cube of how far its place on the octahedron is from
+// the middle: set by direction_of_octahedral.
+private float octahedral_texel_size;
+
+// Where a direction falls on a map, from nought to one across.
+vec2 octahedral_of(vec3 dir) {
+    vec3 on_octahedron = dir / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+    vec2 across = vec2(on_octahedron.x, on_octahedron.z);
+    if (on_octahedron.y < 0.0) {
+        vec2 folded = vec2(1.0) - vec2(abs(across.y), abs(across.x));
+        across = vec2(across.x >= 0.0 ? folded.x : -folded.x, across.y >= 0.0 ? folded.y : -folded.y);
+    }
+    return across * 0.5 + vec2(0.5);
+}
+
+// The direction a place of the map is, and (in octahedral_texel_size) how much of the sphere a texel there covers.
+vec3 direction_of_octahedral(vec2 uv) {
+    vec2 across = uv * 2.0 - vec2(1.0);
+    float height = 1.0 - abs(across.x) - abs(across.y);
+    vec2 planar = across;
+    if (height < 0.0) {
+        vec2 folded = vec2(1.0) - vec2(abs(across.y), abs(across.x));
+        planar = vec2(across.x >= 0.0 ? folded.x : -folded.x, across.y >= 0.0 ? folded.y : -folded.y);
+    }
+    vec3 on_octahedron = vec3(planar.x, height, planar.y);
+    float far_out = length(on_octahedron);
+    octahedral_texel_size = 1.0 / (far_out * far_out * far_out);
+    return on_octahedron / far_out;
+}
+
+// A texel past the edge of a map of the side given: what the map holds there, folded over the edge.
+ivec2 octahedral_wrap(ivec2 texel, int side) {
+    ivec2 wrapped = texel;
+    if (wrapped.x < 0) {
+        wrapped = ivec2(-1 - wrapped.x, side - 1 - wrapped.y);
+    } else if (wrapped.x >= side) {
+        wrapped = ivec2(2 * side - 1 - wrapped.x, side - 1 - wrapped.y);
+    }
+    if (wrapped.y < 0) {
+        wrapped = ivec2(side - 1 - wrapped.x, -1 - wrapped.y);
+    } else if (wrapped.y >= side) {
+        wrapped = ivec2(side - 1 - wrapped.x, 2 * side - 1 - wrapped.y);
+    }
+    return wrapped;
+}
+
+// The four texels a bilinear read at a place of a map of this side takes, wrapped, and their weights.
+private ivec2 bilinear_first;
+private ivec2 bilinear_second;
+private ivec2 bilinear_third;
+private ivec2 bilinear_fourth;
+private vec4 bilinear_weights;
+
+void bilinear_setup(vec2 uv, int side) {
+    vec2 grid = uv * float(side) - vec2(0.5);
+    vec2 corner = floor(grid);
+    vec2 fraction = grid - corner;
+    ivec2 base = ivec2(corner);
+    bilinear_first = octahedral_wrap(base, side);
+    bilinear_second = octahedral_wrap(base + ivec2(1, 0), side);
+    bilinear_third = octahedral_wrap(base + ivec2(0, 1), side);
+    bilinear_fourth = octahedral_wrap(base + ivec2(1, 1), side);
+    bilinear_weights = vec4((1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y);
+}
+
+// Where a block's level is in the atlas, from the block's corner, and its side. Levels 0 to 4 are the roughness levels
+// (nought, a quarter, a half, three quarters, one) and 5 is the irradiance map.
+private ivec2 level_origin;
+private int level_side;
+
+void level_of(int block_side, int level) {
+    int shift = level == 5 ? 3 : level;
+    level_side = block_side >> shift;
+    ivec2 origin = ivec2(0, 0);
+    if (level >= 1) {
+        origin = ivec2(block_side + (level >= 3 ? block_side / 4 : 0), level == 1 ? 0 : block_side / 2 + (level == 4 ? block_side / 8 : 0));
+    }
+    if (level == 5) {
+        origin = ivec2(block_side + block_side * 3 / 8, block_side / 2);
+    }
+    level_origin = origin;
+}

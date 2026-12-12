@@ -705,7 +705,7 @@ vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness, vec3 around) {
 
 // The light from everywhere, around, on the surface: what it mirrors as much as specular_left leaves it, what it lets
 // through, what its coat mirrors, and what it scatters as much as occlusion leaves it, under its coat and fuzz.
-vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, float occlusion, float specular_left) {
+vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, vec3 glossy, vec3 coated, float occlusion, float specular_left) {
     vec3 albedo = open_albedo;
     float metallic = open_metallic;
     float n_v = open_lobe.x;
@@ -719,7 +719,7 @@ vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, float occlusion, float 
         }
         mirror = mirror + metal * (vec3(1.0) + at_view * open_kept_by) * metallic;
     }
-    vec3 under = mirror * around * specular_left;
+    vec3 under = mirror * glossy * specular_left;
     if (open_transmit.w > 0.0) {
         under = under + open_transmitted(here, n, v, open_lobe.y, around) * (open_transmit.w * (1.0 - metallic) * open_not_mirrored);
     }
@@ -733,7 +733,7 @@ vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, float occlusion, float 
         vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
         vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
         float coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
-        over = around * (open_coat.w * coat_whole * specular_left);
+        over = coated * (open_coat.w * coat_whole * specular_left);
     }
     if (open_fuzz.w > 0.0) {
         float fuzz = open_fuzz.w * clamp(open_fuzz_albedo(n_v, open_fuzz_film.x), 0.0, 1.0);

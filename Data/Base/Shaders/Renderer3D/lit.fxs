@@ -19,9 +19,17 @@
 #include "custom-surfaces.fxs"
 #include "shadows.fxs"
 
+#include "sky-ambient.fxs"
+#include "probe-ambient.fxs"
+
 const float most_light = 60000.0;
 // How far a sun's contact shadow is let reach: it has no distance of its own.
 const float sun_distance = 1000000.0;
+// How far toward the normal the light a rough surface mirrors is taken from (Lagarde and de Rousiers 2014): the
+// mirror direction for a smooth one, the normal for a rough.
+float mirror_lean(float alpha) {
+    return (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha);
+}
 // Specular antialiasing (Tokuyoshi and Kaplanyan 2019): the normal's spread over the pixel, scaled as theirs, widens
 // a lobe by at most this much of alpha squared.
 const float normal_spread_scale = 0.15915494;
@@ -210,6 +218,10 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         result = result * tint.rgb * terminator + behind;
         if (terminator > 0.0) {
             result = result * shadow_toward(index, true, p, face, toward, sun_distance);
+        }
+        // A body of the sky is shaded by the clouds between it and the point.
+        if (light_at(index, 5u).x > 0.5) {
+            result = result * cloud_sunlight(p, toward);
         }
     } else if (kind <= light_spot) {
         vec3 to_middle = placed.xyz - p;
@@ -684,6 +696,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         }
         vec4 surface = vec4(alpha, f90, base_left, roughness);
         vec3 light = vec3(0.0);
+        probes_start();
         [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
             light = light + light_response(sun, here, n, v, face, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat, coat_normal, sheen, grain,
                                            grain_tangent, film, transmitted);
@@ -707,8 +720,13 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
                     [[dont_unroll]] while (bits != 0u) {
                         uint bit = lowest_bit(bits);
                         bits = bits & (bits - 1u);
-                        light = light + light_response(directional_count + low + bit, here, n, v, face, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
-                                                       coat_normal, sheen, grain, grain_tangent, film, transmitted);
+                        uint binned = directional_count + low + bit;
+                        if ((light_flags & lights_have_probes) != 0u && light_at(binned, 1u).w > 5.5) {
+                            probe_take(binned, here, n, reflect(-v, n), reflect(-v, coat_normal), roughness, coat.z, compiled(material_clearcoat) && coat.x > 0.0);
+                        } else {
+                            light = light + light_response(binned, here, n, v, face, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
+                                                           coat_normal, sheen, grain, grain_tangent, film, transmitted);
+                        }
                     }
                 }
             }
@@ -722,29 +740,59 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             specular_left = specular_occlusion_bent(bent, reflected, occlusion, roughness);
         }
         specular_left = specular_left * horizon_occlusion(reflected, face);
-        vec3 around = ambient.rgb;
-        vec3 surrounding = (diffuse_colour * occlusion + reflected_in_all * specular_left) * base_left;
+        // The light from everywhere is the sky's where the world has one: its irradiance for what scatters, its roughness
+        // levels, looked up where the lobe is, for what mirrors.
+        vec3 around_diffuse = ambient.rgb;
+        vec3 around_specular = ambient.rgb;
+        vec3 around_coat = ambient.rgb;
+        bool has_sky = (light_flags & lighting_has_sky) != 0u;
+        if (has_sky) {
+            ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
+            int sky_side = int(sky_block_side);
+            float mirror_alpha = roughness * roughness;
+            around_diffuse = environment_diffuse(sky_corner, sky_side, n);
+            around_specular = environment_specular(sky_corner, sky_side, normalize(mix(n, reflected, mirror_lean(mirror_alpha))), roughness);
+            if (compiled(material_clearcoat) && coat.x > 0.0) {
+                around_coat = environment_specular(sky_corner, sky_side, reflect(-v, coat_normal), coat.z);
+            }
+        }
+        // Where a probe's box holds the surface, its light stands in for the sky's, as far as its box and blend say.
+        if ((light_flags & lights_have_probes) != 0u && probe_open < 1.0) {
+            float covered = 1.0 - probe_open;
+            float share = 1.0 / max(probe_weight, 0.000001);
+            around_diffuse = mix(around_diffuse, probe_diffuse_sum * share, covered);
+            around_specular = mix(around_specular, probe_specular_sum * share, covered);
+            around_coat = mix(around_coat, probe_coat_sum * share, covered);
+        }
+        vec3 surrounding_diffuse = diffuse_colour * (occlusion * base_left);
+        vec3 surrounding_mirror = reflected_in_all * (specular_left * base_left);
         if (compiled(material_sheen)) {
-            surrounding = surrounding + sheen.rgb * occlusion;
+            surrounding_diffuse = surrounding_diffuse + sheen.rgb * occlusion;
         }
+        vec3 indirect_light = surrounding_diffuse * around_diffuse + surrounding_mirror * around_specular;
         if (compiled(material_clearcoat)) {
-            surrounding = surrounding + vec3(coat_single * specular_left);
+            indirect_light = indirect_light + vec3(coat_single * specular_left) * around_coat;
         }
-        vec3 around_light = surrounding * around;
         if (compiled(material_transmission) && transmission > 0.0) {
             float dispersion = compiled(material_dispersion) ? material_at(material, 13u).w : 0.0;
-            around_light = around_light + transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
+            indirect_light = indirect_light + transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
         }
         if (compiled(material_subsurface) || compiled(material_translucent)) {
-            scattered_light = scattered_light + scatter_colour * around * occlusion;
-            around_light = around_light + translucency.rgb * around * occlusion;
+            scattered_light = scattered_light + scatter_colour * around_diffuse * occlusion;
+            indirect_light = indirect_light + translucency.rgb * around_diffuse * occlusion;
         }
         if (open_drawn != 0u) {
-            around_light = open_around(here, n, v, around, occlusion, specular_left) + translucency.rgb * around * occlusion;
+            indirect_light = open_around(here, n, v, around_diffuse, around_specular, around_coat, occlusion, specular_left) + translucency.rgb * around_diffuse * occlusion;
             emitted = emitted * open_emission_kept(n_v);
         }
         scattered_light = clamp(scattered_light * exposure, vec3(0.0), vec3(most_light));
-        result = vec4((light + around_light + emitted) * exposure, 1.0);
+        vec3 seen = light + indirect_light + emitted;
+        // The air between the surface and the camera dims it and adds its own scattering.
+        if (has_sky && eye_place.w < 0.5 && sky_planet.w > 0.0) {
+            aerial_perspective(pixel * screen.zw, length(here - eye_place.xyz) * 0.001);
+            seen = seen * aerial_through + aerial_light;
+        }
+        result = vec4(seen * exposure, 1.0);
     }
     vec3 shown = clamp(result.rgb, vec3(0.0), vec3(most_light));
     // A number gone wrong on the way is drawn black rather than spread by the passes after.
