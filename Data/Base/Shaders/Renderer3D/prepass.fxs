@@ -22,7 +22,7 @@ vertex {
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);
     normal = unfolded(normal_word);
-    mirrored = int(facing_word);
+    mirrored = int(facing_word & 1u);
 }
 
 fragment {

@@ -55,6 +55,8 @@ internal sealed class GpuScene : IDisposable
     private readonly List<int> _waiting = [];
     private readonly List<int> _movedLast = [], _movedNow = [];
     private readonly List<int> _bent = [];
+    // One bit per slot. Visit transparent instances in slot order without reading every transform.
+    private ulong[] _after = [];
     private ulong _structure = ulong.MaxValue;
     private GameWorld? _world;
     private long _frame;
@@ -173,6 +175,20 @@ internal sealed class GpuScene : IDisposable
         }
     }
 
+    /// <summary>Hands <paramref name="draws"/> each instance whose mesh has surfaces drawn after the opaque ones.</summary>
+    internal void OfferDrawnAfter(TransparentDraws3D draws)
+    {
+        for (var word = 0; word < _after.Length; word++)
+        {
+            for (var bits = _after[word]; bits != 0; bits &= bits - 1)
+            {
+                var slot = word * 64 + BitOperations.TrailingZeroCount(bits);
+                ref readonly var kept = ref _slots[slot];
+                draws.Offer(_pool.Entries[kept.Mesh].After, kept.World, Instances[slot]);
+            }
+        }
+    }
+
     /// <summary>Whether rows' bytes are as they were kept.</summary>
     private static bool Same<T>(ReadOnlySpan<T> now, ReadOnlySpan<T> kept, int from, int rows) where T : unmanaged =>
         MemoryMarshal.AsBytes(now.Slice(from, rows)).SequenceEqual(MemoryMarshal.AsBytes(kept.Slice(from, rows)));
@@ -220,6 +236,7 @@ internal sealed class GpuScene : IDisposable
             }
         }
         _slots = slots;
+        _after = new ulong[(count + 63) / 64];
         _everyFrame.Clear();
         _waiting.Clear();
         _movedLast.Clear();
@@ -261,6 +278,9 @@ internal sealed class GpuScene : IDisposable
         }
         kept.Waiting = false;
         var entry = _pool.Add(mesh, _materials);
+        var bit = 1UL << (slot & 63);
+        if (entry.After.Length != 0) _after[slot >> 6] |= bit;
+        else _after[slot >> 6] &= ~bit;
         var matrix = placed.Matrix;
         var moved = kept.Mesh != entry.Index || matrix != kept.World;
         var previous = kept.Mesh < 0 ? matrix : kept.World;

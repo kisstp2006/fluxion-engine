@@ -12,7 +12,9 @@ internal sealed class ShaderLibrary3D(Device device)
 {
     private const string Prefix = "Fluxion.Renderer3D.";
     private const string IncludeMark = "#include \"";
-    private const string FeaturesFile = "features.fxs";
+    private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs";
+    /// <summary>The material texel a custom surface shader's numbers start at (look.fxs).</summary>
+    private const int SurfaceValuesTexel = 48;
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
 
@@ -21,10 +23,11 @@ internal sealed class ShaderLibrary3D(Device device)
     public Backend Backend => device.Backend;
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
-    /// only the material extensions <paramref name="features"/> names compiled in.</summary>
-    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures)
+    /// only the material extensions <paramref name="features"/> names compiled in, and the custom surface shaders
+    /// <paramref name="surfaces"/> writes (<see cref="Surfaces"/>).</summary>
+    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null)
     {
-        var module = Compile(name, features);
+        var module = Compile(name, features, surfaces);
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
         var shader = device.CreateShader(new ShaderSources
         {
@@ -46,9 +49,21 @@ internal sealed class ShaderLibrary3D(Device device)
         return pipeline;
     }
 
-    private CompiledShader Compile(string name, uint features)
+    /// <summary>The custom surface shaders <paramref name="surfaces"/> as custom-surfaces.fxs says them: each a
+    /// function, and which runs for a material's number.</summary>
+    public static string Surfaces(IReadOnlyList<SurfaceShader3D> surfaces)
     {
-        var key = (device.Backend, features == AllFeatures ? name : $"{name}/{features}");
+        var text = new StringBuilder();
+        for (var index = 0; index < surfaces.Count; index++) text.Append(surfaces[index].Function(index + 1, SurfaceValuesTexel));
+        text.Append("\nvoid custom_surface(uint number) {\n");
+        for (var index = 0; index < surfaces.Count; index++)
+            text.Append(index == 0 ? "    " : " else ").Append($"if (number == {index + 1}u) {{\n        custom_surface_{index + 1}();\n    }}");
+        return text.Append("\n}\n").ToString();
+    }
+
+    private CompiledShader Compile(string name, uint features, string? surfaces)
+    {
+        var key = (device.Backend, features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces));
         if (Compiled.TryGetValue(key, out var kept)) return kept;
         var target = device.Backend switch
         {
@@ -57,7 +72,7 @@ internal sealed class ShaderLibrary3D(Device device)
             Backend.Vulkan => ShaderTargets.SpirvVulkan,
             _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {device.Backend}"),
         };
-        var source = Source(name + ".fxs", features);
+        var source = Source(name + ".fxs", features, surfaces);
         var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = target });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
         return Compiled[key] = compiled;
@@ -65,20 +80,25 @@ internal sealed class ShaderLibrary3D(Device device)
 
     /// <summary>An embedded shader's text with its includes in place, features.fxs said as <paramref name="features"/>
     /// names.</summary>
-    public static string Source(string file, uint features = AllFeatures)
+    public static string Source(string file, uint features = AllFeatures, string? surfaces = null)
     {
         var text = new StringBuilder();
         var included = new HashSet<string>(StringComparer.Ordinal);
-        Append(text, file, included, features);
+        Append(text, file, included, features, surfaces);
         return text.ToString();
     }
 
-    private static void Append(StringBuilder text, string file, HashSet<string> included, uint features)
+    private static void Append(StringBuilder text, string file, HashSet<string> included, uint features, string? surfaces)
     {
         if (!included.Add(file)) return;
         if (file == FeaturesFile && features != AllFeatures)
         {
             text.Append($"const uint material_features = {features}u;\n");
+            return;
+        }
+        if (file == SurfacesFile && surfaces is not null)
+        {
+            text.Append(surfaces);
             return;
         }
         using var stream = typeof(ShaderLibrary3D).Assembly.GetManifestResourceStream(Prefix + file)
@@ -88,7 +108,7 @@ internal sealed class ShaderLibrary3D(Device device)
         {
             if (line.StartsWith(IncludeMark, StringComparison.Ordinal))
             {
-                Append(text, line[IncludeMark.Length..line.LastIndexOf('"')], included, features);
+                Append(text, line[IncludeMark.Length..line.LastIndexOf('"')], included, features, surfaces);
             }
             else text.Append(line).Append('\n');
         }

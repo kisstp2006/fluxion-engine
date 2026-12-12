@@ -24,18 +24,33 @@ internal enum MaterialFeatures : uint
     NormalMap = 2048,
     OcclusionMap = 4096,
     BentNormals = 8192,
+    OpenPbr = 16384,
+    Subsurface = 32768,
+    /// <summary>Diffuse light let through a thin surface.</summary>
+    Translucent = 65536,
+    Blend = 131072,
+    WeightedBlend = 262144,
+    /// <summary>A custom surface shader's.</summary>
+    Custom = 524288,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
-    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy,
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | Subsurface | Translucent | Custom,
 }
 
-/// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials sixteen
-/// texels each in a texture of floats (look.fxs lists them), the pictures in a bindless table where the device has
+/// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
+/// each in a texture of floats (look.fxs lists them), the pictures in a bindless table where the device has
 /// one, or else as the layers of one array, each its picture made 256 texels across. A picture after the base one is
 /// one number, its place times eight plus its sampler, or -1. Material 0 and picture 0 are white.</summary>
 internal sealed class MaterialTable : IDisposable
 {
-    public const int MaterialsPerRow = 256;
-    private const int TexelsPerMaterial = 16, FloatsPerTexel = 4;
+    public const int MaterialsPerRow = 128;
+    private const int TexelsPerMaterial = 64, FloatsPerTexel = 4;
+    /// <summary>Where OpenPBR's picture codes start, four to a texel, each its picture's code times four plus its
+    /// channel.</summary>
+    private const int OpenPbrMapsTexel = 30, ChannelsPerCode = 4;
+    /// <summary>The texel saying which custom surface shader a material runs, and the first of its numbers.</summary>
+    private const int SurfaceTexel = 47, SurfaceValuesTexel = 48;
+    /// <summary>The first micrometre of a thin film, in the nanometres the shaders take.</summary>
+    private const float NanometresPerMicrometre = 1000;
     private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
     private const int LayerSide = 256;
     private const int SamplerKinds = 8;
@@ -58,6 +73,8 @@ internal sealed class MaterialTable : IDisposable
     private int _layersWritten;
     private readonly int _tableSize;
     private readonly Stack<int> _freePlaces = new();
+    /// <summary>The subsurface profile slot of each material that has one, by its place.</summary>
+    private readonly Dictionary<int, int> _profileSlots = [];
     /// <summary>The material being written, whose pictures are told to the streaming; NotWriting otherwise.</summary>
     private int _writing = NotWriting;
 
@@ -104,6 +121,15 @@ internal sealed class MaterialTable : IDisposable
     public PictureStreaming Streaming { get; }
     /// <summary>Every extension a material of the table has: what the lit passes are compiled with.</summary>
     public MaterialFeatures Features { get; private set; }
+    /// <summary>The subsurface profiles: for each slot a material with subsurface scattering took, how far light goes
+    /// under it in metres for red, green and blue, and how reactive it is for temporal antialiasing.</summary>
+    public List<Vector4> Profiles { get; } = [];
+    /// <summary>Counts up when a profile is added or changed.</summary>
+    public int ProfilesRevision { get; private set; }
+    /// <summary>The custom surface shaders the materials have run, each numbered by its place here and one, and how
+    /// many times the list has grown.</summary>
+    public List<SurfaceShader3D> Surfaces { get; } = [];
+    public int SurfacesRevision { get; private set; }
 
     /// <summary>A material's place, adding it the first time; the default for none or one not loaded.</summary>
     public (int Index, Material Material) Resolve(Handle<Material> handle)
@@ -274,9 +300,21 @@ internal sealed class MaterialTable : IDisposable
         if (material.Iridescence > 0) features |= MaterialFeatures.Iridescence;
         if (material.Anisotropy != 0) features |= MaterialFeatures.Anisotropy;
         if (material.Dispersion != 0) features |= MaterialFeatures.Dispersion;
+        if (material.OpenPbr is { } open)
+        {
+            features |= MaterialFeatures.OpenPbr;
+            if (open.TransmissionWeight > 0) features |= MaterialFeatures.Transmission;
+            if (open.SubsurfaceWeight > 0 && !open.GeometryThinWalled) features |= MaterialFeatures.Subsurface;
+            if (open.SubsurfaceWeight > 0 && open.GeometryThinWalled) features |= MaterialFeatures.Translucent;
+        }
+        if (material.Subsurface > 0) features |= MaterialFeatures.Subsurface;
+        if (material.DiffuseTransmission > 0) features |= MaterialFeatures.Translucent;
+        if (material.AlphaMode == AlphaMode3D.Blend)
+            features |= material.Transparency == Transparency3D.WeightedBlended ? MaterialFeatures.WeightedBlend : MaterialFeatures.Blend;
         if (!material.NormalPicture.IsNone) features |= MaterialFeatures.NormalMap;
         if (!material.OcclusionPicture.IsNone) features |= MaterialFeatures.OcclusionMap;
         if (!material.BentNormalPicture.IsNone) features |= MaterialFeatures.BentNormals;
+        if (material.Surface is { Problem: null }) features |= MaterialFeatures.Custom;
         return features;
     }
 
@@ -307,8 +345,115 @@ internal sealed class MaterialTable : IDisposable
         Put(texels, 13, material.Anisotropy, material.AnisotropyRotation, PictureCode(material.AnisotropyPicture), material.Dispersion);
         Put(texels, 14, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
         Put(texels, 15, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), 0);
+        WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
+        if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
+        WriteSurface(texels, material, (features & MaterialFeatures.Custom) != 0);
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
+    }
+
+    /// <summary>Texels 16 to 19 and 37: the subsurface weight, picture and profile slot and which model draws it; the
+    /// subsurface colour (or less than nought for the base colour) and how a blend is laid; diffuse transmission; how
+    /// far light goes under the surface and how thick it is for light from behind.</summary>
+    private void WriteScattering(Span<float> texels, int index, Material material, bool scatters)
+    {
+        var open = material.OpenPbr;
+        var slot = -1f;
+        var radius = Vector3.Max(open is null ? material.SubsurfaceRadius : open.SubsurfaceRadius * open.SubsurfaceRadiusScale, new Vector3(1e-6f));
+        if (scatters) slot = ProfileSlot(index, new Vector4(radius, material.Reactive));
+        Put(texels, 37, radius.X, radius.Y, radius.Z, MathF.Max(material.Thickness, 0));
+        var weight = open is null ? material.Subsurface : open.SubsurfaceWeight;
+        var colour = open is null ? new Vector3(-1) : open.SubsurfaceColor;
+        Put(texels, 16, weight, PictureCode(material.SubsurfacePicture), slot, open is null ? 0 : 1);
+        Put(texels, 17, colour.X, colour.Y, colour.Z, (float)material.Transparency);
+        var through = material.DiffuseTransmissionColor;
+        var translucent = open is { GeometryThinWalled: true } ? open.SubsurfaceWeight * 0.5f : material.DiffuseTransmission;
+        Put(texels, 18, translucent, through.X, through.Y, through.Z);
+        Put(texels, 19, PictureCode(material.DiffuseTransmissionPicture), PictureCode(material.DiffuseTransmissionColorPicture), -1, 0);
+    }
+
+    /// <summary>The subsurface profile slot the material at <paramref name="index"/> keeps, taken the first time.</summary>
+    private int ProfileSlot(int index, Vector4 profile)
+    {
+        if (!_profileSlots.TryGetValue(index, out var slot))
+        {
+            slot = Profiles.Count;
+            Profiles.Add(profile);
+            _profileSlots[index] = slot;
+            ProfilesRevision++;
+        }
+        else if (Profiles[slot] != profile)
+        {
+            Profiles[slot] = profile;
+            ProfilesRevision++;
+        }
+        return slot;
+    }
+
+    /// <summary>Texels 47 to 63: which custom surface shader the material runs (nought: none) and whether it writes the
+    /// normal map's texel; the shader's numbers, the material's own or else the shader's defaults, whole numbers
+    /// rounded.</summary>
+    private void WriteSurface(Span<float> texels, Material material, bool runs)
+    {
+        if (!runs || material.Surface is not { } surface)
+        {
+            Put(texels, SurfaceTexel, 0, 0, 0, 0);
+            return;
+        }
+        var number = Surfaces.IndexOf(surface) + 1;
+        if (number == 0)
+        {
+            Surfaces.Add(surface);
+            SurfacesRevision++;
+            number = Surfaces.Count;
+        }
+        Put(texels, SurfaceTexel, number, surface.WritesNormalMap ? 1 : 0, 0, 0);
+        for (var index = 0; index < surface.Values.Count; index++)
+        {
+            var value = surface.Values[index];
+            var given = material.SurfaceValues.TryGetValue(value.Name, out var set) ? set : value.Default;
+            if (value.Kind is SurfaceValueKind.Int or SurfaceValueKind.Uint) given = new Vector4(MathF.Round(given.X), 0, 0, 0);
+            Put(texels, SurfaceValuesTexel + index, given.X, given.Y, given.Z, given.W);
+        }
+    }
+
+    /// <summary>Texels 20 to 36: OpenPBR's numbers, a few worked out once here, and its pictures' codes.</summary>
+    private void WriteOpenPbr(Span<float> texels, Material material, OpenPbrSurface open)
+    {
+        var coatWeight = Math.Clamp(open.CoatWeight, 0, 1);
+        var coatIor = MathF.Max(open.CoatIor, 1);
+        var (specular, coat, fuzz) = (open.SpecularColor, open.CoatColor, open.FuzzColor);
+        var (through, scatter) = (open.TransmissionColor, open.TransmissionScatter);
+        Put(texels, 20, Math.Clamp(open.BaseWeight, 0, 1), Math.Clamp(open.BaseDiffuseRoughness, 0, 1), MathF.Max(open.SpecularWeight, 0),
+            Math.Clamp(open.SpecularRoughnessAnisotropy, 0, 1));
+        Put(texels, 21, specular.X, specular.Y, specular.Z, coatWeight);
+        Put(texels, 22, coat.X, coat.Y, coat.Z, Math.Clamp(open.CoatRoughness, 0, 1));
+        Put(texels, 23, Math.Clamp(open.CoatRoughnessAnisotropy, 0, 1), coatIor, Math.Clamp(open.CoatDarkening, 0, 1), CoatInternalReflection(coatIor));
+        Put(texels, 24, fuzz.X, fuzz.Y, fuzz.Z, Math.Clamp(open.FuzzWeight, 0, 1));
+        Put(texels, 25, Math.Clamp(open.FuzzRoughness, 0.01f, 1), Math.Clamp(open.ThinFilmWeight, 0, 1), MathF.Max(open.ThinFilmThickness, 0) * NanometresPerMicrometre,
+            MathF.Max(open.ThinFilmIor, 1));
+        Put(texels, 26, through.X, through.Y, through.Z, Math.Clamp(open.TransmissionWeight, 0, 1));
+        Put(texels, 27, MathF.Max(open.TransmissionDepth, 0), Math.Clamp(open.TransmissionDispersionScale, 0, 1),
+            MathF.Max(open.TransmissionDispersionAbbeNumber, 1), Math.Clamp(open.TransmissionScatterAnisotropy, -1, 1));
+        Put(texels, 28, scatter.X, scatter.Y, scatter.Z, open.GeometryThinWalled ? 1 : 0);
+        Put(texels, 29, open.GeometryTangentRotation, Math.Clamp(open.SubsurfaceScatterAnisotropy, -1, 1), 0, 0);
+        var codes = texels.Slice(OpenPbrMapsTexel * FloatsPerTexel, (OpenPbrSurface.MapCount + ChannelsPerCode - 1) / ChannelsPerCode * FloatsPerTexel);
+        codes.Fill(NoPicture);
+        for (var input = 0; input < OpenPbrSurface.MapCount; input++)
+        {
+            var map = open.Maps[input];
+            if (map.IsNone) continue;
+            var code = PictureCode(map.Picture);
+            if (code >= 0) codes[input] = code * ChannelsPerCode + (int)map.Channel;
+        }
+    }
+
+    /// <summary>How much of what leaves the base comes back from inside the coat (OpenPBR's internal diffuse reflection
+    /// coefficient), as MaterialX estimates it: one less what the coat lets through face on over its IOR squared.</summary>
+    private static float CoatInternalReflection(float coatIor)
+    {
+        var reflects = (coatIor - 1) / (coatIor + 1);
+        return 1 - (1 - reflects * reflects) / (coatIor * coatIor);
     }
 
     private static void Put(Span<float> texels, int texel, float x, float y, float z, float w)

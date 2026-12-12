@@ -35,6 +35,7 @@ vec4 picture_level(float code, vec2 at, float level) {
 }
 
 varying vec3 normal;
+varying vec3 smooth_grain;
 varying vec3 surface_place;
 varying vec4 now_place;
 varying vec4 before_place;
@@ -52,14 +53,15 @@ vertex {
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);
     normal = unfolded(normal_word);
+    smooth_grain = vertex_tangent(facing_word);
     uv = picture_place;
     material = int(material_number);
     cluster = int(cluster_number);
-    mirrored = int(facing_word);
+    mirrored = int(facing_word & 1u);
 }
 
 fragment {
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
-    target = shaded_pixel(surface_place, normal, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
+    target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
 }

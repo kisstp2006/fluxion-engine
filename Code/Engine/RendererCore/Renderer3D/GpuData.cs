@@ -58,6 +58,7 @@ internal struct GpuVertex
     public Vector3 Position;
     public uint Normal;
     public Vector2 Uv;
+    public uint Tangent;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -135,11 +136,11 @@ internal struct FrustumPlanes { private Vector4 _first; }
 [StructLayout(LayoutKind.Sequential)]
 internal struct LightingBlock
 {
-    public const int Size = 304;
+    public const int Size = 320;
 
     public Matrix4x4 InverseViewProjection;
     public Vector4 ViewDepthRow, PreviousViewDepthRow, EyePlace, EyeForward, Ambient, TileGrid, DepthGrid;
-    public Vector4 ExposureSettings, Adaptation, LocalExposure, LocalGrid, PictureSettings, Background, Temporal;
+    public Vector4 ExposureSettings, Adaptation, LocalExposure, LocalGrid, PictureSettings, Background, Temporal, Clock;
     public uint DirectionalCount, BinnedCount, LightFlags, LightingFrame;
 }
 

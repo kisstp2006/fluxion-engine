@@ -9,6 +9,20 @@ public enum AlphaMode3D : byte
     Opaque,
     /// <summary>Drawn where its alpha is at least <see cref="Material.AlphaCutoff"/>, and not at all elsewhere.</summary>
     Mask,
+    /// <summary>Laid over what is behind it by its alpha, after the solid surfaces are drawn, as
+    /// <see cref="Material.Transparency"/> says.</summary>
+    Blend,
+}
+
+/// <summary>How the surfaces of blended materials are put together where they lie over each other.</summary>
+public enum Transparency3D : byte
+{
+    /// <summary>One after another from the farthest to the nearest, each mesh's back faces before its front ones.</summary>
+    Sorted,
+    /// <summary>Weighted blended order-independent transparency (McGuire and Bavoil 2013): in no order, so nothing
+    /// pops as the view turns, at the cost of an average where many lie over each other. For particles and foliage
+    /// cards.</summary>
+    WeightedBlended,
 }
 
 /// <summary>How a surface looks, as glTF 2.0's metal and roughness and its Khronos extensions say: its colour and its
@@ -16,7 +30,13 @@ public enum AlphaMode3D : byte
 /// transmission and volume, specular, iridescence and anisotropy where it has them; whether it is alpha-tested, shows
 /// both faces or is drawn unlit. Each picture after the first is read at the same place, moved, turned and scaled as
 /// <see cref="PictureOffset"/>, <see cref="PictureRotation"/> and <see cref="PictureScale"/> say; a picture of numbers
-/// (roughness, normals) is kept linear. What an extension needs is drawn only while some material uses it.</summary>
+/// (roughness, normals) is kept linear. What an extension needs is drawn only while some material uses it. With an
+/// <see cref="OpenPbr"/> it is drawn by OpenPBR 1.1 instead, its colour, metalness, roughness, index of refraction,
+/// normal map, emission and alpha being OpenPBR's base colour, base metalness, specular roughness, specular IOR,
+/// geometry normal, emission and geometry opacity. Light under the surface (<see cref="Subsurface"/>) is scattered on
+/// the screen by Burley's normalized diffusion in either model. Blended, transmitting and refracting surfaces are drawn
+/// after the solid ones, over a blurred picture of them. A <see cref="Surface"/> shader changes what the rest says
+/// before it is lit.</summary>
 public sealed class Material
 {
     public string Name { get; init; } = "material";
@@ -87,8 +107,40 @@ public sealed class Material
     public float Anisotropy { get; set; }
     public float AnisotropyRotation { get; set; }
     public Handle<Picture> AnisotropyPicture { get; set; }
-    /// <summary>KHR_materials_dispersion, kept for refraction to come.</summary>
+    /// <summary>KHR_materials_dispersion: how much refraction splits light into its colours, as 20 over the Abbe
+    /// number.</summary>
     public float Dispersion { get; set; }
+
+    /// <summary>How a <see cref="AlphaMode3D.Blend"/> material is laid over what is behind it.</summary>
+    public Transparency3D Transparency { get; set; }
+
+    /// <summary>How much of the diffuse light goes under the surface and comes out further round it (skin, wax,
+    /// marble), from nought to one, times the red of <see cref="SubsurfacePicture"/>. It comes out the base colour,
+    /// or an OpenPBR material's subsurface colour.</summary>
+    public float Subsurface { get; set; }
+    /// <summary>How far light goes under the surface before it comes out, in metres, for red, green and blue: the mean
+    /// free path of Burley's normalized diffusion. Skin's by default.</summary>
+    public Vector3 SubsurfaceRadius { get; set; } = SkinRadius;
+    public Handle<Picture> SubsurfacePicture { get; set; }
+
+    /// <summary>KHR_materials_diffuse_transmission: how much of the diffuse light goes through a thin surface and out
+    /// of its other side (leaves, paper, a lampshade), and the colour it takes, times their pictures' alpha and
+    /// colour. With <see cref="Subsurface"/> and a <see cref="Thickness"/>, light from behind comes through as far as
+    /// the scattering lets it, as through an ear.</summary>
+    public float DiffuseTransmission { get; set; }
+    public Vector3 DiffuseTransmissionColor { get; set; } = Vector3.One;
+    public Handle<Picture> DiffuseTransmissionPicture { get; set; }
+    public Handle<Picture> DiffuseTransmissionColorPicture { get; set; }
+
+    /// <summary>The layers of OpenPBR 1.1 past the common ones; none for glTF's metal and roughness.</summary>
+    public OpenPbrSurface? OpenPbr { get; set; }
+
+    /// <summary>A custom surface shader run on what the rest says, before it is lit; drawn plain where it has a
+    /// <see cref="SurfaceShader3D.Problem"/>.</summary>
+    public SurfaceShader3D? Surface { get; set; }
+    /// <summary>The surface shader's own numbers this material gives, by name, over the shader's defaults: a number in
+    /// x, a vector in as many as it has.</summary>
+    public Dictionary<string, Vector4> SurfaceValues { get; init; } = new(StringComparer.Ordinal);
 
     public Vector2 PictureOffset { get; set; }
     public Vector2 PictureScale { get; set; } = Vector2.One;
@@ -104,6 +156,14 @@ public sealed class Material
 
     /// <summary>Its new colour, picture or flags are written to the GPU before the next frame.</summary>
     public void Changed() => Revision++;
+
+    /// <summary>Skin's mean free path in metres for red, green and blue (Christensen and Burley 2015, from Jensen et
+    /// al.'s measured skin).</summary>
+    public static readonly Vector3 SkinRadius = new(0.00367f, 0.00137f, 0.00068f);
+
+    /// <summary>Whether it is drawn after the solid surfaces, over the picture of them: blended, or letting light
+    /// through and bending it.</summary>
+    internal bool DrawnAfter => AlphaMode == AlphaMode3D.Blend || Transmission > 0 || OpenPbr is { TransmissionWeight: > 0 };
 }
 
 /// <summary>How a picture is read: smooth or by the nearest texel, and repeated or clamped at its edges.</summary>

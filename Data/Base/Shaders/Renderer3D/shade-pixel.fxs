@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // A shading pass's pixel, the same on the compute and mesh paths: lit, or the colour a debug view gives it. Lit, it is
 // the light toward the eye, exposed, and alpha one plus how reactive the surface is; a debug view's colour is already
-// as the screen shows it (linear), and the tone pass passes it on. Included after lit.fxs's own includes and the pass's
-// picture functions.
+// as the screen shows it (linear), and the tone pass passes it on; light under a surface whose material spreads it is
+// left on a checkerboard for the subsurface pass (lit.fxs's subsurface_split). Included after lit.fxs's own includes
+// and the pass's picture functions.
 #include "lit.fxs"
 
 const uint late_bit = 2147483648u;
 // The light count view's scale: this many lights is red.
 const float most_lights_shown = 32.0;
+
+// What is behind a solid surface is not drawn yet: the light from everywhere comes through it instead.
+vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
+    return ambient.rgb;
+}
 
 // Blue through green and yellow to red, as level goes from nought to one.
 vec3 heat(float level) {
@@ -15,10 +21,10 @@ vec3 heat(float level) {
     return clamp(vec3(scaled - 2.0, 2.0 - abs(scaled - 2.0), 2.0 - scaled), vec3(0.0), vec3(1.0));
 }
 
-vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
+vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
     if (debug_view == view_lit || debug_view == view_exposure) {
-        result = lit_pixel(here, vertex_normal, picture_place, chosen, back_face, pixel);
+        result = subsurface_split(lit_pixel(here, vertex_normal, axis_u, picture_place, chosen, back_face, pixel), pixel);
         if (debug_view == view_exposure) {
             // How far each pixel is from the middle grey exposure aims at, a colour a stop.
             float luminance = dot(result.rgb, vec3(0.2126, 0.7152, 0.0722));
