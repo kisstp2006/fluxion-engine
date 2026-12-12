@@ -24,10 +24,12 @@ internal sealed class ShaderLibrary3D(Device device)
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
     /// only the material extensions <paramref name="features"/> names compiled in, and the custom surface shaders
-    /// <paramref name="surfaces"/> writes (<see cref="Surfaces"/>).</summary>
-    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null)
+    /// <paramref name="surfaces"/> writes (<see cref="Surfaces"/>); one that draws depth alone where
+    /// <paramref name="depthOnly"/> says.</summary>
+    public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null,
+                                                                     bool depthOnly = false)
     {
-        var module = Compile(name, features, surfaces);
+        var module = Compile(name, features, surfaces, depthOnly);
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
         var shader = device.CreateShader(new ShaderSources
         {
@@ -61,9 +63,10 @@ internal sealed class ShaderLibrary3D(Device device)
         return text.Append("\n}\n").ToString();
     }
 
-    private CompiledShader Compile(string name, uint features, string? surfaces)
+    private CompiledShader Compile(string name, uint features, string? surfaces, bool depthOnly)
     {
-        var key = (device.Backend, features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces));
+        var key = (device.Backend, (features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces))
+                                   + (depthOnly ? "/depth" : ""));
         if (Compiled.TryGetValue(key, out var kept)) return kept;
         var target = device.Backend switch
         {
@@ -73,7 +76,7 @@ internal sealed class ShaderLibrary3D(Device device)
             _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {device.Backend}"),
         };
         var source = Source(name + ".fxs", features, surfaces);
-        var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = target });
+        var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = target, DepthOnly = depthOnly });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
         return Compiled[key] = compiled;
     }

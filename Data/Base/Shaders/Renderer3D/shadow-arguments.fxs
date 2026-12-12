@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's dispatch over a round's work items, for its meshlet culling: a group of 32 an item.
+#include "types.fxs"
+#include "shadow-types.fxs"
+
+buffer uint counters : 0;
+buffer uint arguments : 1;
+
+compute(1) {
+    uint items = fewest(counters[round_base() + shadow_items_count], shadow_item_capacity);
+    uint place = (round_number * 2u + shadow_arguments_items) * arguments_stride;
+    arguments[place] = fewest(items, dispatch_width);
+    arguments[place + 1u] = (items + dispatch_width - 1u) / dispatch_width;
+    arguments[place + 2u] = 1u;
+}

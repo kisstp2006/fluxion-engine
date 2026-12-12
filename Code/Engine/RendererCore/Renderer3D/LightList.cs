@@ -5,6 +5,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -23,7 +24,7 @@ internal sealed class LightList : IDisposable
     private const int FirstCapacity = 64;
     private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
     private const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
-    public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4;
+    public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16;
 
     private readonly Device _device;
     private readonly ResourceManager _resources;
@@ -36,7 +37,8 @@ internal sealed class LightList : IDisposable
     private Vector4[] _sortedSpheres = new Vector4[FirstCapacity];
     private float[] _depths = new float[FirstCapacity];
     private int[] _order = new int[FirstCapacity];
-    private int _rows, _sphereCapacity = FirstCapacity;
+    private ShadowRequest[] _requests = new ShadowRequest[16];
+    private int _rows, _sphereCapacity = FirstCapacity, _requestCount;
     private bool _warned;
 
     public LightList(Device device, ResourceManager resources, MaterialTable materials)
@@ -68,11 +70,13 @@ internal sealed class LightList : IDisposable
         Flags = 0;
         Farthest = 0;
         Remade = false;
+        _requestCount = 0;
         var viewRow = ViewDepthRow(camera.View);
         foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var lights = chunk.Column<DirectionalLight3D>(1);
+            var shadows = chunk.Optional<Shadow3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < lights.Length; row++)
             {
@@ -85,12 +89,19 @@ internal sealed class LightList : IDisposable
                 Put(record, 3, Vector3.Zero, NoPicture);
                 record[3 * FloatsPerTexel + 2] = MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f);
                 Put(record, 5, Vector3.Zero, light.Volumetric);
+                if (!shadows.IsEmpty && shadows[row].Enabled)
+                    Ask(new ShadowRequest
+                    {
+                        Light = entities[row], Sun = true, Index = DirectionalCount - 1, Kind = KindSun, Place = at.Position, Forward = at.Forward,
+                        AngularSize = light.AngularSize, Settings = shadows[row],
+                    });
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, PointLight3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var lights = chunk.Column<PointLight3D>(1);
+            var shadows = chunk.Optional<Shadow3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < lights.Length; row++)
             {
@@ -99,14 +110,18 @@ internal sealed class LightList : IDisposable
                 var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
                 if (fade <= 0 || light.Range <= 0) continue;
                 var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
+                var before = BinnedCount;
                 AddPointLike(at, KindPoint, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, light.Volumetric, viewRow);
+                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                    AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var lights = chunk.Column<SpotLight3D>(1);
+            var shadows = chunk.Optional<Shadow3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < lights.Length; row++)
             {
@@ -120,14 +135,18 @@ internal sealed class LightList : IDisposable
                 var outer = MathF.Cos(angle);
                 var softening = (1 - outer) * Math.Clamp(light.Blend, 0, 1);
                 var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
+                var before = BinnedCount;
                 AddPointLike(at, KindSpot, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), light.Volumetric, viewRow);
+                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                    AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
             }
         }
         foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var lights = chunk.Column<AreaLight3D>(1);
+            var shadows = chunk.Optional<Shadow3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < lights.Length; row++)
             {
@@ -135,10 +154,36 @@ internal sealed class LightList : IDisposable
                 ref readonly var light = ref lights[row];
                 var fade = Fade(light.DistanceFade, light.DistanceFadeBegin, light.DistanceFadeLength, at.Position, camera.Eye);
                 if (fade <= 0 || light.Range <= 0) continue;
+                var before = BinnedCount;
                 AddArea(at, light, fade, viewRow);
+                if (BinnedCount > before && !shadows.IsEmpty && shadows[row].Enabled)
+                    AskLamp(entities[row], before, light.Shape switch { AreaShape3D.Disc => KindDisc, AreaShape3D.Tube => KindTube, _ => KindRectangle }, at,
+                        light.Range, 0.5f * MathF.Max(light.Width, light.Height), 0, shadows[row]);
             }
         }
-        Upload();
+    }
+
+    /// <summary>The shadows the frame's lights ask for, in the order they were gathered.</summary>
+    internal ReadOnlySpan<ShadowRequest> ShadowRequests => _requests.AsSpan(0, _requestCount);
+
+    /// <summary>A light's record before the lights are sorted, a sun's or a binned light's, by the index it was gathered
+    /// with: where its shadow is written before <see cref="Upload"/>.</summary>
+    internal Span<float> Record(bool sun, int index) => (sun ? _suns : _binned).AsSpan(index * FloatsPerLight, FloatsPerLight);
+
+    /// <summary>A light of the frame casts a shadow.</summary>
+    internal void MarkShadows() => Flags |= HasShadows;
+
+    private void AskLamp(EntityId light, int index, uint kind, in Transform3D at, float range, float radius, float coneTangent, in Shadow3D settings) =>
+        Ask(new ShadowRequest
+        {
+            Light = light, Index = index, Kind = kind, Place = at.Position, Forward = at.Forward, Range = range, Radius = radius,
+            ConeTangent = coneTangent, Settings = settings,
+        });
+
+    private void Ask(in ShadowRequest request)
+    {
+        if (_requestCount == _requests.Length) Array.Resize(ref _requests, _requests.Length * 2);
+        _requests[_requestCount++] = request;
     }
 
     /// <summary>How far along the view a point is, as a row: dot(row.xyz, point) + row.w. The view looks down -z.</summary>
@@ -260,8 +305,9 @@ internal sealed class LightList : IDisposable
         return record;
     }
 
-    /// <summary>The suns, then the binned lights nearest first, into the texture; their spheres into the buffer.</summary>
-    private void Upload()
+    /// <summary>The suns, then the binned lights nearest first, into the texture; their spheres into the buffer: once
+    /// the frame's shadows are written into their records.</summary>
+    internal void Upload()
     {
         var total = DirectionalCount + BinnedCount;
         Array.Sort(_depths, _order, 0, BinnedCount);

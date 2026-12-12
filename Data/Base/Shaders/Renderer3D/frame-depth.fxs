@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The frame's depth copied into a texture the lit passes can read while they draw over the depth, for contact shadows
+// and for how far light goes through what is drawn after; and the nearest and farthest the camera saw, which the
+// sun's cascades are fitted to a frame or two later.
+#include "types.fxs"
+#include "view.fxs"
+#include "lighting.fxs"
+#include "shadow-types.fxs"
+
+texture2d depth : 0;
+image2d r32f frame_depth : 0;
+buffer uint counters : 0;
+
+// The most a distance is counted to, in 256ths of a unit.
+const float farthest_counted = 4000000000.0;
+
+shared uint group_nearest;
+shared uint group_farthest;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    bool inside = float(at.x) < screen.x && float(at.y) < screen.y;
+    float depth_value = 0.0;
+    if (inside) {
+        depth_value = texel_fetch(depth, at, 0).x;
+        frame_depth[at] = depth_value;
+    }
+    if (measure_depth != 0u) {
+        if (local_index == 0u) {
+            group_nearest = 4294967295u;
+            group_farthest = 0u;
+        }
+        group_barrier();
+
+        if (depth_value > 0.0) {
+            vec2 ndc = (vec2(at) + vec2(0.5)) * screen.zw * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+            vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+            float along = dot(world.xyz / world.w - eye_place.xyz, eye_forward.xyz);
+            uint counted = uint(clamp(along * 256.0, 0.0, farthest_counted));
+            atomic_min(group_nearest, counted);
+            atomic_max(group_farthest, counted);
+        }
+        group_barrier();
+        if (local_index == 0u && group_farthest >= group_nearest) {
+            atomic_min(counters[seen_nearest], group_nearest);
+            atomic_max(counters[seen_farthest], group_farthest);
+        }
+    }
+}

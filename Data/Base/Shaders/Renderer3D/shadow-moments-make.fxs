@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The moment atlas where the atlas was drawn this frame: each texel, a quarter of the atlas's side, the first four
+// powers of how far from its light the four by four texels under it are (nought at the view's near, one at its far),
+// averaged, for what reads a shadow through itself (shadow-moments.fxs): fog and what lets light through. A layer of
+// groups for each piece drawn.
+#include "types.fxs"
+
+texture2d shadow_atlas : 0;
+image2d rgba32f moments : 0;
+// Each piece two: its moment texels (left, top, width, height); its view's near, far, and one where it is perspective.
+readonly buffer vec4 pieces : 0;
+
+const int texels_under = 4;
+
+compute(8, 8) {
+    vec4 piece = pieces[group_id.z * 2u];
+    vec4 info = pieces[group_id.z * 2u + 1u];
+    if (float(global_id.x) < piece.z && float(global_id.y) < piece.w) {
+        ivec2 at = ivec2(piece.xy) + ivec2(global_id.xy);
+        vec4 sum = vec4(0.0);
+        for (int row = 0; row < texels_under; row += 1) {
+            for (int column = 0; column < texels_under; column += 1) {
+                float drawn = texel_fetch(shadow_atlas, at * texels_under + ivec2(column, row), 0).x;
+                float away = info.z > 0.5 ? info.x * info.y / max(drawn * (info.y - info.x) + info.x, 0.000001) : info.y - drawn * (info.y - info.x);
+                float share = clamp((away - info.x) / (info.y - info.x), 0.0, 1.0);
+                float squared = share * share;
+                sum = sum + vec4(share, squared, squared * share, squared * squared);
+            }
+        }
+        moments[at] = sum / float(texels_under * texels_under);
+    }
+}

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's shadow casters of solid surfaces: the emitted vertices, placed in the world already, drawn
+// through the job's matrix into its piece of the atlas, depth alone and both faces.
+#include "types.fxs"
+#include "shadow-types.fxs"
+
+attribute vec3 place : 0;
+
+vertex {
+    position = vec4(dot(drawn_x, vec4(place, 1.0)), dot(drawn_y, vec4(place, 1.0)), dot(drawn_z, vec4(place, 1.0)), dot(drawn_w, vec4(place, 1.0)));
+}
+
+fragment {
+}

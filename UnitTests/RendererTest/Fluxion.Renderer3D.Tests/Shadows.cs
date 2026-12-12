@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Renderer3D;
+
+/// <summary>Shadows: each scene drawn without and then with them, the lit surfaces checked to be as lit as before (no
+/// acne) and the shadows checked to be where they fall, touching what casts them (no peter-panning): a box under the sun
+/// at noon and by moonlight; a low lamp grazing a bumpy wall, dim and bright; a spot over a ball; a point light's cube
+/// round four boxes; a box moving and then standing still; the camera sliding so the sun's cascades scroll; and the
+/// moments the fog and what lets light through read.</summary>
+static class Shadows
+{
+    /// <summary>How far a lit pixel may be from the same without shadows, and the most a shadow may let through.</summary>
+    private const float LitTolerance = 0.04f, GrazingTolerance = 0.1f, Shadowed = 0.15f, AtTheFoot = 0.35f;
+    /// <summary>Frames while every caster still counts as moving, and enough after for them to stand still.</summary>
+    private const int FirstFrames = 3, StillFrames = ShadowCastersStill + 10, ShadowCastersStill = 30;
+    private const float Aimed = 0.5f, Grey = 0.8f;
+    /// <summary>Where the camera looks at the sun's box from: above its shadow, which falls toward it, so that nothing
+    /// stands between.</summary>
+    private static readonly Vector3 SunCamera = new(-3, 5, 4), SunTarget = new(-0.8f, 0, 0);
+
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        foreach (var (name, lux) in (ReadOnlySpan<(string, float)>)[("noon", 100_000f), ("moonlight", 0.3f)])
+        {
+            SunOnBox(graphics, files, path, check, name, lux, ShadowFilter3D.Soft);
+            SunOnBox(graphics, files, path, check, name, lux, ShadowFilter3D.Hard);
+        }
+        SunOnBox(graphics, files, path, check, "noon", 100_000, ShadowFilter3D.Moments);
+        foreach (var (name, lumens) in (ReadOnlySpan<(string, float)>)[("dim", 20f), ("bright", 20_000f)]) LowLamp(graphics, files, path, check, name, lumens);
+        Spot(graphics, files, path, check);
+        Cube(graphics, files, path, check);
+        LampBudget(graphics, files, path, check);
+        Contact(graphics, files, path, check);
+        Moving(graphics, files, path, check);
+        Scrolling(graphics, files, path, check);
+    }
+
+    /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,
+    /// exposed so that <paramref name="nits"/> shows half white.</summary>
+    private static Stage Lit(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Vector3 from, Vector3 at, float nits)
+    {
+        var stage = Lighting.Lit(graphics, files, path, out _);
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(from) with { Rotation = DarkAndBright.Facing(at - from) };
+        stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(nits / (Aimed * 1.2f)));
+        return stage;
+    }
+
+    private static void Capture(Stage stage, GeometryPath3D path, string name, byte[] picture)
+    {
+        if (Environment.GetEnvironmentVariable("FLUXION_SHADOW_PICTURES") is not { Length: > 0 } folder) return;
+        Directory.CreateDirectory(folder);
+        var graphics = stage.Graphics;
+        File.WriteAllBytes(Path.Combine(folder, $"{graphics.Device.Backend}-{path}-{name}.png"),
+            Fluxion.Image.Image.EncodePng(picture, (int)graphics.Width, (int)graphics.Height));
+    }
+
+    // One lamp more than the default budget. Each spotlight owns exactly one view.
+    private static void LampBudget(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
+        Ground(stage);
+        for (var i = 0; i < 65; i++)
+        {
+            var lamp = stage.World.Spawn(Transform3D.At((i % 8 - 3.5f) * 0.4f, 1, (i / 8 - 4) * 0.4f)
+                with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, new SpotLight3D { Intensity = 10, Range = 2, Angle = 0.5f });
+            lamp.Add(new Shadow3D());
+        }
+        stage.Draw(FirstFrames);
+        check(stage.Renderer.ShadowStatistics.Views == 64, $"{path}, 65 spotlights share 64 shadow views");
+        stage.Renderer.MostShadowedLights = 8;
+        stage.Draw(FirstFrames);
+        check(stage.Renderer.ShadowStatistics.Views == 8, $"{path}, reducing the shadow budget releases the other views");
+    }
+
+    // Only the screen-space ray can see this low lip as a caster. Its shadow must
+    // start at its foot and end before the far sample on the same flat surface.
+    private static void Contact(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        using var stage = Lit(graphics, files, path, new Vector3(-0.2f, 0.9f, 0.25f), Vector3.Zero, lux * Grey / MathF.PI);
+        Ground(stage);
+        var lip = Box(stage, new Vector3(0.2f, 0.07f, 0.4f), new Vector3(0.1f, 0.035f, 0));
+        lip.Get<MeshInstance3D>().Value.CastShadow = false;
+        var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0)));
+        sun.Add(new Shadow3D { ContactLength = 0 });
+        var off = stage.Draw(FirstFrames);
+        sun.Get<Shadow3D>().Value.ContactLength = 0.15f;
+        var on = stage.Draw(FirstFrames);
+        Capture(stage, path, "contact-off", off);
+        Capture(stage, path, "contact-on", on);
+        check(At(stage, off, new Vector3(-0.03f, 0, 0)) > 0.1f, $"{path}: the contact test starts with a lit floor");
+        Compare(stage, off, on, [new(-0.18f, 0, 0), new(-0.03f, 0, 0.3f)], LitTolerance,
+            [new(-0.03f, 0, 0)], Shadowed, $"{path}, contact shadow alone", check);
+    }
+
+    private static Entity Ground(Stage stage) =>
+        stage.Place(stage.Mesh("ground", Mesh3D.Plane(20, Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1)))), Vector3.Zero);
+
+    private static Entity Box(Stage stage, Vector3 size, Vector3 at, string name = "box") =>
+        stage.Place(stage.Mesh(name, Mesh3D.Box(size, Lighting.Matte(stage, "white", Vector4.One))), at);
+
+    /// <summary>The light at each point, a few pixels round it, as the picture shows it.</summary>
+    private static float At(Stage stage, byte[] picture, Vector3 point) =>
+        Lighting.Around(picture, stage.Graphics.Width, stage.PixelOf(point), 1);
+
+    /// <summary>Whether each lit point is as lit as without shadows, and each shadowed one no more lit than so much of it.</summary>
+    private static void Compare(Stage stage, byte[] without, byte[] with, ReadOnlySpan<Vector3> lit, float tolerance, ReadOnlySpan<Vector3> dark,
+                                float most, string what, Action<bool, string> check)
+    {
+        var worstLit = 0f;
+        foreach (var point in lit)
+        {
+            var (before, after) = (At(stage, without, point), At(stage, with, point));
+            worstLit = MathF.Max(worstLit, MathF.Abs(after - before) / MathF.Max(before, 1e-4f));
+        }
+        check(worstLit <= tolerance, $"{what}: the lit surfaces as lit as without shadows (worst {worstLit:P1} off)");
+        var worstDark = 0f;
+        foreach (var point in dark) worstDark = MathF.Max(worstDark, At(stage, with, point) / MathF.Max(At(stage, without, point), 1e-4f));
+        check(worstDark <= most, $"{what}: the shadows where they fall ({worstDark:P0} of the light let through at most)");
+    }
+
+    private static Entity Sun(Stage stage, float lux, Vector3 way) =>
+        stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(way) }, new DirectionalLight3D { Illuminance = lux });
+
+    /// <summary>A box a metre across on the ground, the sun 45 degrees up toward +x: its shadow a metre long toward -x.</summary>
+    private static void SunOnBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string name, float lux,
+                                 ShadowFilter3D filter)
+    {
+        var way = Vector3.Normalize(new Vector3(-1, -1, 0));
+        var nits = lux * MathF.Sqrt(0.5f) * Grey / MathF.PI;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, nits);
+        stage.Renderer.ShadowFilter = filter;
+        Ground(stage);
+        Box(stage, Vector3.One, new Vector3(0, 0.5f, 0));
+        var sun = Sun(stage, lux, way);
+        var without = stage.Draw(FirstFrames);
+        sun.Add(new Shadow3D());
+        Vector3[] lit = [new(-2.5f, 0, 0), new(-1, 0, 1.5f), new(0, 0, 2), new(2, 0, 1.5f), new(-1.5f, 0, -1.5f), new(-0.6f, 0, 0.8f)];
+        // Hard and soft edges touch the box; moments are soft by their nature, a texel or two off it.
+        Vector3[] dark = filter == ShadowFilter3D.Moments ? [new(-1, 0, 0), new(-1, 0, 0.3f)] : [new(-1, 0, 0), new(-0.7f, 0, -0.3f), new(-1.3f, 0, 0.3f)];
+        var what = $"{path}, sun at {name}, {filter}";
+        Capture(stage, path, $"{name}-{filter}-off", without);
+        foreach (var (frames, when) in (ReadOnlySpan<(int, string)>)[(FirstFrames, "moving"), (StillFrames, "still")])
+        {
+            var with = stage.Draw(frames);
+            Compare(stage, without, with, lit, LitTolerance, dark, Shadowed, $"{what}, casters {when}", check);
+            Capture(stage, path, $"{name}-{filter}-{when}", with);
+            if (filter == ShadowFilter3D.Moments) continue;
+            var foot = At(stage, with, new Vector3(-0.53f, 0, 0)) / MathF.Max(At(stage, without, new Vector3(-0.53f, 0, 0)), 1e-4f);
+            check(foot <= AtTheFoot, $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 3 cm from it)");
+        }
+        if (name == "noon" && filter == ShadowFilter3D.Hard)
+        {
+            // The atlas is cached. Switching filters must still populate the moment texture.
+            stage.Renderer.ShadowFilter = ShadowFilter3D.Moments;
+            Compare(stage, without, stage.Draw(1), lit, LitTolerance, [new(-1, 0, 0)], Shadowed, $"{what}, switched to moments", check);
+        }
+        // Draw reads pixels after the last submission, but the renderer polls its
+        // asynchronous counters at the start of the next frame. Give a pending
+        // pre-cache readback time to retire and a fresh sample time to arrive.
+        for (var attempt = 0; attempt < 3 && stage.Renderer.ShadowStatistics.StillKept == 0; attempt++)
+        {
+            stage.Draw(FirstFrames * 3);
+            stage.Draw(1);
+        }
+        var statistics = stage.Renderer.ShadowStatistics;
+        check(statistics.Views == 4 && statistics.StillKept > 0, $"{what}: four cascades drawn, {statistics.StillKept} meshlets of still casters kept");
+    }
+
+    /// <summary>A lamp ten centimetres off a wall and a metre and a half from three small boxes on it, its light grazing the
+    /// wall: the flat wall as lit as without shadows, each box's shadow long behind it and starting at its foot.</summary>
+    private static void LowLamp(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string name, float lumens)
+    {
+        var lamp = new Vector3(-1.5f, 0, 0.2f);
+        // The wall at the boxes: the lamp's candela over the distance squared, at the grazing angle's cosine.
+        var candela = lumens / (4 * MathF.PI);
+        var nits = candela / (1.5f * 1.5f) * (0.2f / 1.5f) * Grey / MathF.PI;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, nits);
+        var wallMaterial = Lighting.Matte(stage, "wall", new Vector4(Grey, Grey, Grey, 1));
+        stage.Place(stage.Mesh("wall", Mesh3D.Plane(8, wallMaterial)), Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2));
+        foreach (var at in (ReadOnlySpan<Vector3>)[new(0, 0, 0.05f), new(0.4f, 0.5f, 0.05f), new(-0.3f, -0.5f, 0.05f)])
+            Box(stage, new Vector3(0.1f), at, "bump");
+        var light = stage.World.Spawn(Transform3D.At(lamp), new PointLight3D { Intensity = lumens, Range = 6, Radius = 0.01f });
+        var without = stage.Draw(FirstFrames);
+        light.Add(new Shadow3D());
+        Vector3[] lit = [new(-0.8f, 0, 0), new(-0.5f, 0.3f, 0), new(-0.6f, -0.25f, 0), new(0.5f, 0.25f, 0), new(1, -0.3f, 0), new(0.8f, 0.8f, 0)];
+        // Each box's shadow along the lamp's rays past it, until a ray over its top reaches the wall.
+        Vector3[] dark = [new(0.3f, 0, 0), new(0.6f, 0, 0), new(0.7f, 0.579f, 0), new(0, -0.625f, 0)];
+        var what = $"{path}, low lamp on a bumpy wall, {name}";
+        Capture(stage, path, $"wall-{name}-off", without);
+        foreach (var (frames, when) in (ReadOnlySpan<(int, string)>)[(FirstFrames, "moving"), (StillFrames, "still")])
+        {
+            var with = stage.Draw(frames);
+            Capture(stage, path, $"wall-{name}-{when}", with);
+            Compare(stage, without, with, lit, GrazingTolerance, dark, Shadowed, $"{what}, casters {when}", check);
+            var foot = At(stage, with, new Vector3(0.09f, 0, 0)) / MathF.Max(At(stage, without, new Vector3(0.09f, 0, 0)), 1e-4f);
+            check(foot <= AtTheFoot, $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 4 cm from it)");
+        }
+    }
+
+    /// <summary>A spot three metres up looking down past a ball a metre up: under the ball dark, round it lit.</summary>
+    private static void Spot(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var candela = 2000f / (4 * MathF.PI);
+        using var stage = Lit(graphics, files, path, new Vector3(0, 4, 4), Vector3.Zero, candela / 9 * Grey / MathF.PI);
+        Ground(stage);
+        stage.Place(stage.Mesh("ball", Mesh3D.Sphere(0.3f, 32, 16, Lighting.Matte(stage, "white", Vector4.One))), new Vector3(0, 1, 0));
+        var spot = stage.World.Spawn(Transform3D.At(0, 3, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+            new SpotLight3D { Intensity = 2000, Range = 10, Angle = 0.8f, Blend = 0.1f });
+        var without = stage.Draw(FirstFrames);
+        spot.Add(new Shadow3D());
+        var with = stage.Draw(StillFrames);
+        Capture(stage, path, "spot", with);
+        Compare(stage, without, with, [new(1, 0, 0), new(-1, 0, 0.5f), new(0.6f, 0, -1)], LitTolerance, [new(0, 0, 0), new(0.15f, 0, 0.1f)], Shadowed,
+            $"{path}, a spot over a ball", check);
+    }
+
+    /// <summary>A point light a metre up among four boxes: a shadow behind each, the cube's every side used.</summary>
+    private static void Cube(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var candela = 2000f / (4 * MathF.PI);
+        using var stage = Lit(graphics, files, path, new Vector3(0.3f, 7, 0.5f), Vector3.Zero, candela / 4 * Grey / MathF.PI);
+        Ground(stage);
+        foreach (var at in (ReadOnlySpan<Vector3>)[new(1, 0.25f, 0), new(-1, 0.25f, 0), new(0, 0.25f, 1), new(0, 0.25f, -1)])
+            Box(stage, new Vector3(0.5f), at);
+        var light = stage.World.Spawn(Transform3D.At(0, 1, 0), new PointLight3D { Intensity = 2000, Range = 8, Radius = 0.02f });
+        var without = stage.Draw(FirstFrames);
+        light.Add(new Shadow3D());
+        var with = stage.Draw(StillFrames);
+        Capture(stage, path, "light", with);
+        Compare(stage, without, with, [new(0.6f, 0, 0.6f), new(-0.6f, 0, -0.6f), new(1.5f, 0, 1.5f), new(-1.2f, 0, 1.4f)], LitTolerance,
+            [new(1.8f, 0, 0), new(-1.8f, 0, 0), new(0, 0, 1.8f), new(0, 0, -1.8f)], Shadowed, $"{path}, a point light among four boxes", check);
+    }
+
+    /// <summary>A box sliding along under the sun, then standing: its shadow where it is, none where it was.</summary>
+    private static void Moving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        var box = Box(stage, Vector3.One, new Vector3(0, 0.5f, -1.5f));
+        Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0))).Add(new Shadow3D());
+        stage.Draw(StillFrames);
+        var started = stage.Draw(1);
+        for (var step = 1; step <= 30; step++)
+        {
+            box.Get<Transform3D>().Value = Transform3D.At(0, 0.5f, -1.5f + step * 0.1f);
+            stage.Draw(1);
+        }
+        var moved = stage.Draw(1);
+        var stood = stage.Draw(StillFrames);
+        foreach (var (picture, when) in (ReadOnlySpan<(byte[], string)>)[(moved, "moving"), (stood, "standing again")])
+        {
+            var (now, before) = (At(stage, picture, new Vector3(-1, 0, 1.5f)), At(stage, picture, new Vector3(-1, 0, -1.5f)));
+            var lit = At(stage, started, new Vector3(-1, 0, 1.5f));
+            check(now <= lit * Shadowed && before >= At(stage, started, new Vector3(-2.5f, 0, -1.5f)) * (1 - LitTolerance),
+                $"{path}, a box {when}: its shadow where it is ({now / lit:P0} let through), none where it was");
+        }
+        // Standing still, then told to cast none: its cached shadow is drawn again without it.
+        box.Get<MeshInstance3D>().Value.CastShadow = false;
+        var gone = stage.Draw(FirstFrames);
+        var (shadowless, open) = (At(stage, gone, new Vector3(-1, 0, 1.5f)), At(stage, started, new Vector3(-1, 0, 1.5f)));
+        check(shadowless >= open * (1 - LitTolerance), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
+    }
+
+    /// <summary>The camera sliding sideways over a box under the sun: the cascades scroll and draw only what comes in,
+    /// and the shadow stays as it was.</summary>
+    private static void Scrolling(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        Box(stage, Vector3.One, new Vector3(0, 0.5f, 0));
+        var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0)));
+        var without = stage.Draw(FirstFrames);
+        sun.Add(new Shadow3D());
+        stage.Draw(StillFrames);
+        for (var step = 0; step < 20; step++)
+        {
+            var eye = SunCamera + new Vector3(MathF.Sin(step * 0.3f) * 3, 0, 0);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(SunTarget - eye) };
+            stage.Draw(1);
+        }
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(SunCamera) with { Rotation = DarkAndBright.Facing(SunTarget - SunCamera) };
+        var with = stage.Draw(1);
+        Compare(stage, without, with, [new(-2.5f, 0, 0), new(-1, 0, 1.5f), new(0, 0, 2), new(-1.5f, 0, -1.5f)], LitTolerance,
+            [new(-1, 0, 0), new(-0.7f, 0, -0.3f)], Shadowed, $"{path}, cascades scrolled", check);
+    }
+}

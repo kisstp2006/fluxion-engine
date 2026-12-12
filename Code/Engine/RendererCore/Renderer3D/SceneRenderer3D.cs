@@ -142,6 +142,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly byte[] _uniformBytes = new byte[UniformBufferBytes];
     private readonly LightList _lights;
     private readonly LightingTables _tables;
+    private readonly ShadowRenderer3D _shadows;
     private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2];
     private readonly Texture _exposureState;
     private Texture _localBlurred;
@@ -247,6 +248,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, _tables, BindView, BindLighting, DefaultShadowAtlas);
         _graph = new RenderGraph(_device);
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
@@ -342,6 +344,27 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     public float Peak { get; set; } = 1000;
     /// <summary>Whether a camera that jitters has its frames gathered: on by default.</summary>
     public bool TemporalAntialiasing { get; set; } = true;
+
+    private const int DefaultShadowAtlas = 4096, LeastShadowAtlas = 512, MostShadowAtlas = 16384;
+
+    /// <summary>The shadow atlas's side in texels, a power of two: every shadowed light's views share it.</summary>
+    public int ShadowAtlasSize
+    {
+        get => _shadows.AtlasSide;
+        set => _shadows.ResizeAtlas((int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, LeastShadowAtlas, MostShadowAtlas)));
+    }
+
+    /// <summary>How the lit passes filter a shadow's edge.</summary>
+    public ShadowFilter3D ShadowFilter { get => _shadows.ShadowFilter; set => _shadows.ShadowFilter = value; }
+
+    /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
+    public int MostShadowedLights { get => _shadows.MostShadowedLights; set => _shadows.MostShadowedLights = Math.Max(value, 0); }
+
+    /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
+    public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
+
+    /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept.</summary>
+    public bool ShadowMomentsWanted { get => _shadows.MomentsWanted; set => _shadows.MomentsWanted = value; }
 
     /// <summary>The world drawn: the one set, or else the one the game service says is running.</summary>
     public GameWorld? World
@@ -477,6 +500,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         scene.Seen = _camera;
         WriteView(scene);
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha);
+        _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
+        _lights.Upload();
         Materials.WritePictures();
         if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
         SizeTiles((uint)_lights.BinnedCount);
@@ -516,9 +541,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_localSplatPass, _meteredOn);
         _graph.SetEnabled(_localBlurPass, _meteredOn);
         _graph.SetEnabled(_adaptPass, _meteredOn);
+        _shadows.SetEnabled(_graph);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _graph.Execute();
         Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
+        _shadows.AfterFrame();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _pyramidHolds = true;
         _previousPlain = _camera.PlainViewProjection;
@@ -656,6 +683,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private void Resize(uint width, uint height)
     {
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
+        _shadows.Resize(_width, _height);
         _pyramidWidth = Math.Max((_width + 1) / 2, 1);
         _pyramidHeight = Math.Max((_height + 1) / 2, 1);
         _pyramidLevels = (uint)BitOperations.Log2(Math.Max(_pyramidWidth, _pyramidHeight)) + 1;
@@ -857,6 +885,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             }
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
+        _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
         _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
         _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
         if (Path == GeometryPath3D.Compute)
@@ -891,6 +920,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _compositePass = graph.AddPass("weighted composite", Composite).Reads(_gAccumulated).Reads(_gRevealed).Draws(_gLight).Index;
         _transparentPass = graph.AddPass("transparent", list => DrawAfter(list, TransparentDraws3D.Mode.Sorted))
             .Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
         // frame; one of them runs.
         for (var written = 0; written < 2; written++)
@@ -1175,6 +1209,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(SlotAreaLobes, _tables.AreaLobes, _linear);
         list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
         list.SetTexture(SlotExposure, _exposureState, _point);
+        _shadows.Bind(list);
     }
 
     private void ShadeCompute(CommandList list, bool overdraw)
@@ -1478,6 +1513,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();
+        _shadows.Dispose();
         _tables.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);

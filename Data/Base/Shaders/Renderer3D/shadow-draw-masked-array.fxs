@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's shadow casters of alpha-tested surfaces, as shadow-draw-masked.fxs draws them, their pictures
+// from the layers of one array, where there is no table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "shadow-types.fxs"
+
+attribute vec3 place : 0;
+attribute vec2 picture_place : 1;
+attribute float material_number : 2;
+
+texture2d_array pictures : 2;
+
+varying vec2 uv;
+varying int material;
+
+vertex {
+    position = vec4(dot(drawn_x, vec4(place, 1.0)), dot(drawn_y, vec4(place, 1.0)), dot(drawn_z, vec4(place, 1.0)), dot(drawn_w, vec4(place, 1.0)));
+    uv = picture_place;
+    material = int(material_number + 0.5);
+}
+
+fragment {
+    uint chosen = uint(material);
+    vec4 details = material_details(chosen);
+    float alpha = material_colour(chosen).a * sample(pictures, vec3(uv, details.x)).a;
+    if (alpha < details.z) {
+        discard;
+    }
+}

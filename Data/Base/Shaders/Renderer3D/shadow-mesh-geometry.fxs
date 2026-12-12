@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The mesh path's shadow casters of one job and kind: a task group of 32 for each of its work items, a thread for
+// each meshlet, choosing its level and testing it as the compute path's culling does; the mesh stage places each kept
+// meshlet's vertices through the job's matrix, every triangle kept, as both faces cast. Included after types.fxs,
+// placing.fxs and shadow-types.fxs by the shadow mesh passes, which add their fragment stage.
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer uint meshlet_data : 2;
+readonly buffer Vertex pool : 3;
+readonly buffer WorkItem sorted_items : 4;
+buffer uint counters : 5;
+readonly buffer vec4 bounds : 6;
+readonly buffer ShadowJob jobs : 7;
+
+#include "shadow-culling.fxs"
+
+varying vec2 uv;
+varying int material;
+
+// The meshlets kept, then their instance.
+payload uint chosen[33];
+
+const uint payload_instance = 32u;
+
+shared uint kept_count;
+shared uint tested_count;
+
+task(32) {
+    uint job_kind = drawn_job * 2u + drawn_kind;
+    uint group = group_id.y * dispatch_width + group_id.x;
+    uint lane = local_index;
+    if (lane == 0u) {
+        kept_count = 0u;
+        tested_count = 0u;
+    }
+    group_barrier();
+    uint offset = counters[shadow_job_offsets + job_kind];
+    uint held = shadow_item_capacity > offset ? fewest(counters[shadow_job_items + job_kind], shadow_item_capacity - offset) : 0u;
+    bool kept = false;
+    uint kept_slot = 0u;
+    uint instance = 0u;
+    uint meshlet = 0u;
+    if (group < held) {
+        uint item = offset + group;
+        instance = sorted_items[item].instance;
+        meshlet = sorted_items[item].first + lane;
+        uint flags = instances[instance].flags;
+        if ((sorted_items[item].lanes & (1u << lane)) != 0u) {
+            load_job(drawn_job);
+            if (job_level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
+                    instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
+                    flags, instances[instance].sphere, meshlets[meshlet].counts)) {
+                vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+                atomic_add(tested_count, 1u);
+                if (job_meshlet_verdict(sphere, instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+                        instances[instance].scale) == seen) {
+                    kept = true;
+                    kept_slot = atomic_add(kept_count, 1u);
+                }
+            }
+        }
+    }
+    group_barrier();
+    if (lane == 0u) {
+        chosen[payload_instance] = instance;
+        if (tested_count != 0u) {
+            atomic_add(counters[round_base() + shadow_meshlets_tested], tested_count);
+            atomic_add(counters[round_base() + shadow_meshlets_kept], kept_count);
+        }
+    }
+    if (kept) {
+        chosen[kept_slot] = meshlet;
+    }
+    dispatch_mesh(kept_count, 1u, 1u);
+}
+
+mesh(32) triangles(64, 124) {
+    uint meshlet = chosen[group_id.x];
+    uint instance = chosen[payload_instance];
+    uint counts = meshlets[meshlet].counts;
+    uint vertex_count = counts & 255u;
+    uint triangle_count = (counts >> 8u) & 255u;
+    uint drawn_material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+    set_mesh_outputs(vertex_count, triangle_count);
+    for (uint corner = local_index; corner < vertex_count; corner += 32u) {
+        uint now = instances[instance].vertex_base + meshlet_data[meshlets[meshlet].vertex_offset + corner];
+        vec4 whole = vec4(placed(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+            vec3(pool[now].x, pool[now].y, pool[now].z)), 1.0);
+        position[corner] = vec4(dot(drawn_x, whole), dot(drawn_y, whole), dot(drawn_z, whole), dot(drawn_w, whole));
+        uv[corner] = vec2(pool[now].u, pool[now].v);
+        material[corner] = int(drawn_material);
+    }
+    for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
+        uint corners = meshlet_data[meshlets[meshlet].triangle_offset + corner_set];
+        indices[corner_set] = uvec3(corners & 255u, (corners >> 8u) & 255u, (corners >> 16u) & 255u);
+        cull_primitive[corner_set] = false;
+    }
+}

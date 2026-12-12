@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The compute path's meshlet culling for a round's shadow jobs: a group of 32 for each work item, a thread for each
+// meshlet. Those of the level the job's texels want that the job sees become clusters, each counting its triangles'
+// indices to its job and kind, for the layout to place and the emission to write.
+#include "types.fxs"
+#include "placing.fxs"
+#include "shadow-types.fxs"
+
+readonly buffer Instance instances : 0;
+readonly buffer Meshlet meshlets : 1;
+readonly buffer WorkItem items : 2;
+buffer uint counters : 3;
+buffer Cluster clusters : 4;
+readonly buffer vec4 bounds : 5;
+readonly buffer ShadowJob jobs : 6;
+
+#include "shadow-culling.fxs"
+
+shared uint kept_count;
+shared uint kept_base;
+shared uint tested_count;
+
+compute(32) {
+    uint item = group_id.y * dispatch_width + group_id.x;
+    uint lane = local_index;
+    if (lane == 0u) {
+        kept_count = 0u;
+        tested_count = 0u;
+    }
+    group_barrier();
+    bool kept = false;
+    uint kept_slot = 0u;
+    uint instance = 0u;
+    uint meshlet = 0u;
+    uint material = 0u;
+    uint job_kind = 0u;
+    if (item < fewest(counters[round_base() + shadow_items_count], shadow_item_capacity)) {
+        instance = items[item].instance;
+        meshlet = items[item].first + lane;
+        job_kind = items[item].kind;
+        uint flags = instances[instance].flags;
+        if ((items[item].lanes & (1u << lane)) != 0u) {
+            load_job(job_kind >> job_shift);
+            if (job_level_chosen(meshlets[meshlet].lod_sphere, meshlets[meshlet].lod_error, meshlets[meshlet].parent_sphere, meshlets[meshlet].parent_error,
+                    instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, instances[instance].scale,
+                    flags, instances[instance].sphere, meshlets[meshlet].counts)) {
+                vec4 sphere = (flags & instance_bent) != 0u ? bounds[instances[instance].bounds_base + meshlet] : meshlets[meshlet].sphere;
+                atomic_add(tested_count, 1u);
+                if (job_meshlet_verdict(sphere, instances[instance].world_x, instances[instance].world_y, instances[instance].world_z,
+                        instances[instance].scale) == seen) {
+                    kept = true;
+                    kept_slot = atomic_add(kept_count, 1u);
+                    material = instances[instance].material != no_material ? instances[instance].material : meshlets[meshlet].material;
+                }
+            }
+        }
+    }
+    group_barrier();
+    if (lane == 0u) {
+        kept_base = atomic_add(counters[round_base() + shadow_clusters_count], kept_count);
+        if (tested_count != 0u) {
+            atomic_add(counters[round_base() + shadow_meshlets_tested], tested_count);
+            atomic_add(counters[round_base() + shadow_meshlets_kept], kept_count);
+        }
+    }
+    group_barrier();
+    if (kept) {
+        uint at = kept_base + kept_slot;
+        if (at < shadow_cluster_capacity) {
+            clusters[at].instance = instance;
+            clusters[at].meshlet = meshlet;
+            clusters[at].material = material;
+            clusters[at].flags = job_kind;
+            atomic_add(counters[shadow_job_indices + job_kind], ((meshlets[meshlet].counts >> 8u) & 255u) * 3u);
+        } else {
+            counters[round_base() + shadow_overflow] = 1u;
+        }
+    }
+}

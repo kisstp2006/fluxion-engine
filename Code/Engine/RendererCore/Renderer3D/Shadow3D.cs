@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Ecs;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>How the lit passes filter a shadow's edge: two by two texels smoothed (sharp), a disc as wide as the
+/// light's size makes it where it falls (percentage closer soft shadows), or by the moments the fog and what lets light
+/// through read (soft, and never a bias to tune).</summary>
+public enum ShadowFilter3D : byte { Hard, Soft, Moments }
+
+/// <summary>Beside a light, the shadow it casts: of everything a <see cref="MeshInstance3D"/> with
+/// <c>CastShadow</c> draws, from the light's place, its own size softening the shadow as it falls further from what
+/// casts it. A sun's shadow reaches <see cref="MaxDistance"/> from the camera in <see cref="Cascades"/> views, each
+/// twice as far as the last; a point or area light's is a cube's six views, a spot's one.</summary>
+[Component(Name = "Shadow3D", SnakeCaseFields = true)]
+public struct Shadow3D
+{
+    /// <summary>Whether it casts a shadow at all.</summary>
+    public bool Enabled = true;
+    /// <summary>How far a surface's point is moved toward the light before it is compared, in the shadow's texels.</summary>
+    public float Bias = 1;
+    /// <summary>How far it is moved along a surface that leans from the light, in texels: what keeps a grazing light
+    /// off its own surface.</summary>
+    public float NormalBias = 1.5f;
+    /// <summary>How wide the edge is at least, in texels, however near what casts it is.</summary>
+    public float Blur = 1;
+    /// <summary>A sun's views, one to four: more keep the shadow sharp further away.</summary>
+    public int Cascades = 4;
+    /// <summary>How far from the camera a sun's shadow reaches, in metres.</summary>
+    public float MaxDistance = 150;
+    /// <summary>How long a short ray toward the light through the frame's depth is, in metres, for the contact
+    /// shadows the atlas is too coarse for: nought for none.</summary>
+    public float ContactLength = 0.1f;
+
+    public Shadow3D() { }
+}

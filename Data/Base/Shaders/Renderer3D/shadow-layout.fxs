@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Lays a round's jobs out one after another, each kind of each: on the mesh path its work items, for the sort to put
+// each where its job's start and a mesh draw of them to take; on the compute path its triangles' indices, for the
+// emission to write and an indexed draw of them to take. Then the dispatch of the sort, or of the emission.
+#include "types.fxs"
+#include "shadow-types.fxs"
+
+buffer uint counters : 0;
+buffer uint arguments : 1;
+
+const uint group_size = 256u;
+
+shared uint sums[256];
+
+// What a job and kind holds: its work items on the mesh path, its indices on the compute path.
+uint count_of(uint entry) {
+    return mesh_path != 0u ? counters[shadow_job_items + entry] : counters[shadow_job_indices + entry];
+}
+
+compute(256) {
+    uint entries = job_count * 2u;
+    uint first = first_job * 2u;
+    uint share = (entries + group_size - 1u) / group_size;
+    uint begin = fewest(local_index * share, entries);
+    uint end = fewest(begin + share, entries);
+    uint sum = 0u;
+    for (uint entry = begin; entry < end; entry += 1u) {
+        sum += count_of(first + entry);
+    }
+    sums[local_index] = sum;
+    group_barrier();
+    if (local_index == 0u) {
+        uint running = 0u;
+        for (uint at = 0u; at < group_size; at += 1u) {
+            uint held = sums[at];
+            sums[at] = running;
+            running += held;
+        }
+    }
+    group_barrier();
+    uint capacity = mesh_path != 0u ? shadow_item_capacity : shadow_index_capacity;
+    uint offset = sums[local_index];
+    for (uint entry = begin; entry < end; entry += 1u) {
+        uint at = first + entry;
+        uint count = count_of(at);
+        uint start = fewest(offset, capacity);
+        uint kept = fewest(count, capacity - start);
+        counters[shadow_job_offsets + at] = start;
+        uint place = (shadow_arguments_draws + at) * arguments_stride;
+        if (mesh_path != 0u) {
+            arguments[place] = fewest(kept, dispatch_width);
+            arguments[place + 1u] = (kept + dispatch_width - 1u) / dispatch_width;
+            arguments[place + 2u] = 1u;
+        } else {
+            arguments[place] = kept;
+            arguments[place + 1u] = 1u;
+            arguments[place + 2u] = start;
+            arguments[place + 3u] = 0u;
+            arguments[place + 4u] = 0u;
+        }
+        offset += count;
+    }
+    if (local_index == 0u) {
+        uint place = (round_number * 2u + shadow_arguments_clusters) * arguments_stride;
+        uint groups = 0u;
+        if (mesh_path != 0u) {
+            groups = (fewest(counters[round_base() + shadow_items_count], shadow_item_capacity) + 63u) / 64u;
+        } else {
+            groups = fewest(counters[round_base() + shadow_clusters_count], shadow_cluster_capacity);
+        }
+        arguments[place] = fewest(groups, dispatch_width);
+        arguments[place + 1u] = (groups + dispatch_width - 1u) / dispatch_width;
+        arguments[place + 2u] = 1u;
+    }
+}

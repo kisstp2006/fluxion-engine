@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The tests the shadow passes cull with, the instance pass's, the meshlet pass's and the task stage's alike: a sphere
+// against a job's frustum, against the texels of its piece, and (for what moves) against the coarse depth of what
+// stands still; and the levels of detail by the texels an error covers from the light. Included after types.fxs,
+// placing.fxs and shadow-types.fxs, by a shader that has declared its jobs as `jobs`; it calls load_job first.
+
+// The still casters' coarse depth: the farthest under each texel of an eighth of the atlas, a level less each half.
+texture2d shadow_hiz : 0;
+
+const float shadow_hiz_texels = 8.0;
+
+// The job culled for, as load_job read it.
+private vec4 job_clip_x;
+private vec4 job_clip_y;
+private vec4 job_clip_z;
+private vec4 job_clip_w;
+private vec4 job_plane_left;
+private vec4 job_plane_right;
+private vec4 job_plane_bottom;
+private vec4 job_plane_top;
+private vec4 job_plane_near;
+private vec4 job_plane_far;
+private vec4 job_light;
+private vec4 job_piece;
+private float job_detail;
+
+void load_job(uint job) {
+    job_clip_x = jobs[job].clip_x;
+    job_clip_y = jobs[job].clip_y;
+    job_clip_z = jobs[job].clip_z;
+    job_clip_w = jobs[job].clip_w;
+    job_plane_left = jobs[job].plane_left;
+    job_plane_right = jobs[job].plane_right;
+    job_plane_bottom = jobs[job].plane_bottom;
+    job_plane_top = jobs[job].plane_top;
+    job_plane_near = jobs[job].plane_near;
+    job_plane_far = jobs[job].plane_far;
+    job_light = jobs[job].light;
+    job_piece = jobs[job].piece;
+    job_detail = jobs[job].detail;
+}
+
+bool job_holds(vec4 sphere) {
+    float reach = -sphere.w;
+    return dot(job_plane_left.xyz, sphere.xyz) + job_plane_left.w >= reach && dot(job_plane_right.xyz, sphere.xyz) + job_plane_right.w >= reach
+        && dot(job_plane_bottom.xyz, sphere.xyz) + job_plane_bottom.w >= reach && dot(job_plane_top.xyz, sphere.xyz) + job_plane_top.w >= reach
+        && dot(job_plane_near.xyz, sphere.xyz) + job_plane_near.w >= reach && dot(job_plane_far.xyz, sphere.xyz) + job_plane_far.w >= reach;
+}
+
+vec4 job_clip(vec3 place) {
+    vec4 whole = vec4(place, 1.0);
+    return vec4(dot(job_clip_x, whole), dot(job_clip_y, whole), dot(job_clip_z, whole), dot(job_clip_w, whole));
+}
+
+// How far from a lamp a sphere's nearest point is; one for a sun, whose texels are as large everywhere.
+float job_away(vec4 sphere) {
+    return job_light.w > 0.5 ? 1.0 : max(distance(job_light.xyz, sphere.xyz) - sphere.w, 0.0);
+}
+
+// Whether an error in a mesh's space, scaled by scale, covers more than a texel seen from away.
+bool job_error_shows(float error, float scale, float away) {
+    return error >= no_coarser || error * scale * job_detail > away;
+}
+
+// culling.fxs's level_chosen, the texels of the job's view in place of the camera's pixels.
+bool job_level_chosen(vec4 lod_sphere, float lod_error, vec4 parent_sphere, float parent_error,
+                      vec4 row_x, vec4 row_y, vec4 row_z, float scale, uint flags, vec4 instance_sphere, uint counts) {
+    if ((counts & meshlet_away) != 0u) {
+        return false;
+    }
+    bool bent = (flags & instance_bent) != 0u;
+    vec4 lod_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, lod_sphere.xyz), lod_sphere.w * scale);
+    vec4 parent_place = bent ? instance_sphere : vec4(placed(row_x, row_y, row_z, parent_sphere.xyz), parent_sphere.w * scale);
+    return job_error_shows(parent_error, scale, job_away(parent_place))
+        && ((counts & meshlet_finer_away) != 0u || !job_error_shows(lod_error, scale, job_away(lod_place)));
+}
+
+// A sphere seen by the job: outside its frustum, too small to cover a texel's middle, hidden behind what stands still
+// (in the round of what moves), or seen.
+uint job_test(vec4 sphere) {
+    if (!job_holds(sphere)) {
+        return outside_frustum;
+    }
+    vec3 low = sphere.xyz - vec3(sphere.w);
+    vec3 high = sphere.xyz + vec3(sphere.w);
+    vec2 box_low = vec2(1.0e9);
+    vec2 box_high = vec2(-1.0e9);
+    // Depth is reversed, as the camera's: the nearest the light is the largest.
+    float nearest = 0.0;
+    bool behind = false;
+    for (uint corner = 0u; corner < 8u; corner += 1u) {
+        vec4 clip_place = job_clip(vec3((corner & 1u) != 0u ? high.x : low.x, (corner & 2u) != 0u ? high.y : low.y,
+            (corner & 4u) != 0u ? high.z : low.z));
+        if (clip_place.w <= 0.000001) {
+            behind = true;
+        } else {
+            vec3 projected = clip_place.xyz / clip_place.w;
+            box_low = min(box_low, projected.xy);
+            box_high = max(box_high, projected.xy);
+            nearest = max(nearest, projected.z);
+        }
+    }
+    uint result = seen;
+    if (!behind) {
+        vec2 first = vec2(box_low.x * 0.5 + 0.5, 0.5 - box_high.y * 0.5) * job_piece.zw;
+        vec2 last = vec2(box_high.x * 0.5 + 0.5, 0.5 - box_low.y * 0.5) * job_piece.zw;
+        if (floor(first.x + 0.5) == floor(last.x + 0.5) || floor(first.y + 0.5) == floor(last.y + 0.5)) {
+            result = too_small;
+        } else if (round_number == moving_round && hiz.w > 0.5 && nearest < 1.0) {
+            // Into the coarse depth's texels: the piece's place in the atlas, an eighth as fine.
+            first = (clamp(first, vec2(0.0), job_piece.zw) + job_piece.xy) / shadow_hiz_texels;
+            last = (clamp(last, vec2(0.0), job_piece.zw) + job_piece.xy) / shadow_hiz_texels;
+            float across = max(max(last.x - first.x, last.y - first.y), 1.0);
+            float level = min(ceil(log2(across)), hiz.z - 1.0);
+            float size = exp2(level);
+            float width = max(ceil(hiz.x / size), 1.0) - 1.0;
+            float height = max(ceil(hiz.y / size), 1.0) - 1.0;
+            int left = int(min(floor(first.x / size), width));
+            int top = int(min(floor(first.y / size), height));
+            int right = int(min(floor(last.x / size), width));
+            int bottom = int(min(floor(last.y / size), height));
+            int lod = int(level);
+            float farthest = min(min(texel_fetch(shadow_hiz, ivec2(left, top), lod).x, texel_fetch(shadow_hiz, ivec2(right, top), lod).x),
+                                 min(texel_fetch(shadow_hiz, ivec2(left, bottom), lod).x, texel_fetch(shadow_hiz, ivec2(right, bottom), lod).x));
+            if (nearest < farthest) {
+                result = hidden;
+            }
+        }
+    }
+    return result;
+}
+
+// A meshlet's verdict, its sphere as the buffers hold it. Both faces cast, so no cone is asked.
+uint job_meshlet_verdict(vec4 sphere, vec4 row_x, vec4 row_y, vec4 row_z, float scale) {
+    return job_test(vec4(placed(row_x, row_y, row_z, sphere.xyz), sphere.w * scale));
+}
