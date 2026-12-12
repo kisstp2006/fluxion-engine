@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The PBR fast path: glTF 2.0's metal and roughness with the Khronos extensions (clearcoat, sheen, transmission without
-// refraction, volume, ior, specular, iridescence, anisotropy, emissive_strength, dispersion), lit by the suns, by every
+// The PBR fast path: glTF 2.0's metal and roughness with the Khronos extensions (clearcoat, sheen, transmission, volume,
+// ior, specular, iridescence, anisotropy, emissive_strength, dispersion), lit by the suns, by every
 // binned light that reaches the pixel and by the light from everywhere, and exposed. Each extension is compiled in only
-// where features.fxs says a material of the frame has it. Included after brdf.fxs, lighting.fxs, lights.fxs, look.fxs
-// and features.fxs by a shading pass that has defined, for a picture's number and a place on it:
+// where features.fxs says a material of the frame has it. A material with OpenPBR's layers is drawn by openpbr.fxs
+// instead, lit by the same lights. Light that goes under a surface to come out further round it (subsurface scattering)
+// is gathered apart, for subsurface_split to leave to the subsurface pass; light let through a thin surface comes from
+// behind it. A material with a custom surface shader (custom-surfaces.fxs) has it change what its material says before
+// any of that, in either model or unlit. Included after brdf.fxs, lighting.fxs, lights.fxs, look.fxs and features.fxs by a shading pass that has
+// defined, for a picture's number and a place on it:
 //   picture_colour(code, uv)   its colour, linear, at the pixel's own level;
 //   picture_numbers(code, uv)  its numbers as they were written (normals, roughness), at the pixel's own level;
-//   picture_level(code, uv, level)  its colour at a level said, for what is read inside a loop.
+//   picture_level(code, uv, level)  its colour at a level said, for what is read inside a loop;
+// and, for a ray leaving here inside a surface that lets light through, depth on along it (or as far as what is behind
+// when below nought) and blurred as much as roughness says:
+//   light_behind(here, ray, depth, roughness)  the light, not exposed, that comes from behind along it.
+#include "openpbr.fxs"
+#include "surface.fxs"
+#include "custom-surfaces.fxs"
 
 const float most_light = 60000.0;
 // Specular antialiasing (Tokuyoshi and Kaplanyan 2019): the normal's spread over the pixel, scaled as theirs, widens
@@ -15,6 +25,22 @@ const float normal_spread_scale = 0.15915494;
 const float most_normal_spread = 0.18;
 // The smoothest the sheen's fibres are let be: their fit holds no further.
 const float least_sheen_roughness = 0.01;
+// The alpha a pixel of a surface whose light the subsurface pass spreads has, plus its profile's slot.
+const float subsurface_alpha = 16.0;
+
+// The light, exposed, that goes under the pixel's surface to come out further round it; whether the subsurface pass
+// spreads it on the screen, by the profile in subsurface_slot, or it is drawn where it went in; the colour it comes out
+// for glTF's surface, times its weight; and how far each colour goes under it (metres).
+private vec3 scattered_light;
+// How much of what is behind the pixel's surface it hides, for the passes that blend it over what is behind.
+private float surface_opacity;
+private uint spreads_on_screen;
+private float subsurface_slot;
+private vec3 scatter_colour;
+private vec3 scatter_radius;
+// Diffuse light let through from behind: through a thin sheet, its colour times its amount (rgb); through a surface
+// light scatters under, how thick it is (w, nought for none).
+private vec4 translucency;
 
 bool compiled(uint feature) {
     return (material_features & feature) != 0u;
@@ -125,6 +151,19 @@ vec3 through_response(vec3 n, vec3 v, vec3 l, float n_v, float alpha, vec3 trans
     return result;
 }
 
+// Light of a unit times colour from l, behind the surface: through a thin sheet as Lambert's from its other side, and
+// through a surface light scatters under as much as Burley's profile lets through its thickness (Christensen and
+// Burley 2015), gathered with what scatters.
+vec3 light_through(vec3 n, vec3 l, vec3 colour) {
+    float behind = max(-dot(n, l), 0.0) * inverse_pi;
+    if (compiled(material_subsurface) && translucency.w > 0.0) {
+        vec3 depth = vec3(translucency.w) / max(scatter_radius, vec3(0.000001));
+        vec3 through = 0.25 * (exp(-depth) + 3.0 * exp(-depth / 3.0));
+        scattered_light = scattered_light + scatter_colour * through * colour * behind;
+    }
+    return translucency.rgb * colour * behind;
+}
+
 // One light's light leaving p toward the eye: the surface is n and v, the geometric normal face, its diffuse colour,
 // f0, (alpha, f90, what of the base is left under its coat and sheen, roughness widened by the pixel) in surface, how
 // far the normal spreads over the pixel, the gloss's compensation, the coat (factor, alpha, roughness widened by the
@@ -147,6 +186,13 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         float n_l = clamp(dot(n, toward), 0.0, 1.0);
         // A normal map tilted toward the sun on a face turned away from it is not lit.
         float terminator = smoothstep(-0.05, 0.05, dot(face, toward));
+        vec3 behind = compiled(material_translucent) ? light_through(n, toward, tint.rgb) : vec3(0.0);
+        if (compiled(material_openpbr) && open_drawn != 0u) {
+            return open_shine(n, v, toward, n_l, spread, tint.w, tint.rgb * terminator) + behind;
+        }
+        if (compiled(material_subsurface)) {
+            scattered_light = scattered_light + scatter_colour * (inverse_pi * n_l * surface.z * terminator) * tint.rgb;
+        }
         vec3 under = diffuse_colour * (inverse_pi * n_l) + gloss_response(n, v, toward, n_v, f0, surface.y, surface.x, spread, compensation, grain, grain_tangent, film) * tint.w;
         result = under * surface.z;
         if (compiled(material_sheen)) {
@@ -158,7 +204,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         if (compiled(material_transmission)) {
             result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
         }
-        result = result * tint.rgb * terminator;
+        result = result * tint.rgb * terminator + behind;
     } else if (kind <= light_spot) {
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
@@ -191,6 +237,13 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 float diffuse_share = shape.z > 0.0 ? sphere_illuminance(n_l, sin_squared) / (pi * sin_squared) : clamp(n_l, 0.0, 1.0);
                 float spread = 0.25 * sin_squared + pixel_spread;
                 float terminator = smoothstep(-0.05, 0.05, dot(face, toward));
+                vec3 behind = compiled(material_translucent) ? light_through(n, toward, colour) : vec3(0.0);
+                if (compiled(material_openpbr) && open_drawn != 0u) {
+                    return open_shine(n, v, toward, diffuse_share, spread, tint.w, colour * terminator) + behind;
+                }
+                if (compiled(material_subsurface)) {
+                    scattered_light = scattered_light + scatter_colour * (inverse_pi * diffuse_share * surface.z * terminator) * colour;
+                }
                 vec3 under = diffuse_colour * (inverse_pi * diffuse_share)
                     + gloss_response(n, v, toward, n_v, f0, surface.y, surface.x, spread, compensation, grain, grain_tangent, film) * tint.w;
                 result = under * surface.z;
@@ -203,7 +256,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 if (compiled(material_transmission)) {
                     result = result + through_response(n, v, toward, n_v, surface.x, transmitted);
                 }
-                result = result * colour * terminator;
+                result = result * colour * terminator + behind;
             }
         }
     } else if ((light_flags & lights_have_areas) != 0u) {
@@ -257,6 +310,12 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 vec3 hit = reflected * max(ray_length, 0.0) - to_middle;
                 vec2 cookie_spot = clamp(vec2(dot(hit, across) / max(dot(across, across), 0.000001), dot(hit, along) / max(dot(along, along), 0.000001)), vec2(-1.0), vec2(1.0));
                 colour = colour * picture_level(sides.w, vec2(0.5) + cookie_spot * vec2(0.5, -0.5), 4.0 * sqrt(surface.w)).rgb;
+            }
+            if (compiled(material_openpbr) && open_drawn != 0u) {
+                return open_area(kind, to_middle, across, along, n, v, x_axis, y_axis, scattered, tint.w, colour);
+            }
+            if (compiled(material_subsurface)) {
+                scattered_light = scattered_light + scatter_colour * (scattered * surface.z) * colour;
             }
             vec4 table = reflectance_at(surface.w, n_v);
             vec3 mirror = single_scatter(table, f0, surface.y) * compensation;
@@ -350,7 +409,33 @@ vec2 material_uv(uint material, vec2 picture_place) {
 // the world, smooth_normal its normal as the vertices give it, back_face whether the pixel shows its back, pixel where
 // it is on the screen. Alpha is one, something drawn here, plus how much temporal antialiasing should trust this frame
 // over the ones before.
-vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
+// A material's custom surface shader run on what the material says here: what it leaves is in surface.fxs's values.
+void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 base, float metallic, float roughness, vec3 emitted,
+                vec3 normal_texel, float occlusion) {
+    ALBEDO = base.rgb;
+    ALPHA = base.a;
+    METALLIC = metallic;
+    ROUGHNESS = roughness;
+    EMISSION = emitted;
+    NORMAL_MAP = normal_texel;
+    AO = occlusion;
+    UV = uv;
+    COLOR = vec4(1.0);
+    WORLD_POSITION = here;
+    WORLD_NORMAL = n;
+    WORLD_TANGENT = tangent;
+    CAMERA_POSITION = eye_place.xyz;
+    TIME = clock.x;
+    custom_material = material;
+    custom_surface(uint(material_at(material, 47u).x + 0.5));
+}
+
+// Whether a material runs a custom surface shader.
+bool runs_custom(uint flags) {
+    return compiled(material_custom) && (flags & material_custom) != 0u;
+}
+
+vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
     vec4 more = material_at(material, 15u);
     vec2 uv = material_uv(material, picture_place);
     // Every derivative before anything branches: a pixel's neighbours may take another way.
@@ -367,7 +452,21 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
     uint flags = uint(details.w + 0.5);
     float exposure = frame_exposure();
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
+    open_drawn = 0u;
+    spreads_on_screen = 0u;
+    scattered_light = vec3(0.0);
+    scatter_colour = vec3(0.0);
+    scatter_radius = vec3(0.0);
+    subsurface_slot = 0.0;
+    translucency = vec4(0.0);
+    surface_opacity = base.a;
+    bool custom = runs_custom(flags);
     if ((flags & material_unlit) != 0u) {
+        if (custom) {
+            custom_run(material, uv, here, normalize(smooth_normal), vec3(0.0), base, 0.0, 1.0, vec3(0.0), vec3(0.5, 0.5, 1.0), 1.0);
+            base = vec4(ALBEDO, ALPHA);
+            surface_opacity = ALPHA;
+        }
         result = vec4(base.rgb, 1.0);
     } else {
         vec4 metal_rough = material_at(material, 2u);
@@ -383,7 +482,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
         // 2013), with no tangents kept.
         vec3 tangent = vec3(0.0);
         vec3 bitangent = vec3(0.0);
-        bool needs_frame = metal_rough.w >= 0.0 || compiled(material_anisotropy) || compiled(material_clearcoat);
+        bool needs_frame = metal_rough.w >= 0.0 || compiled(material_anisotropy) || compiled(material_clearcoat) || compiled(material_openpbr) || custom;
         if (needs_frame) {
             vec3 cross_y = cross(place_y, n);
             vec3 cross_x = cross(n, place_x);
@@ -393,7 +492,34 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
             tangent = tangent * frame_scale;
             bitangent = bitangent * frame_scale;
         }
-        if (metal_rough.w >= 0.0) {
+        vec4 metal_rough_map = numbers_or(metal_rough.z, uv, vec4(1.0));
+        float metallic = clamp(metal_rough.x * metal_rough_map.b, 0.0, 1.0);
+        float roughness = clamp(metal_rough.y * metal_rough_map.g, least_roughness, 1.0);
+        if (compiled(material_openpbr) && (flags & material_openpbr) != 0u) {
+            vec4 open_times = open_read(material, uv);
+            base = vec4(base.rgb * open_times.x, base.a * open_times.w);
+            surface_opacity = base.a;
+            roughness = clamp(roughness * open_times.y, least_roughness, 1.0);
+            metallic = clamp(metallic * open_times.z, 0.0, 1.0);
+        }
+        float occlusion = 1.0;
+        if (surface_maps.z >= 0.0) {
+            occlusion = 1.0 + surface_maps.y * (picture_numbers(surface_maps.z, uv).r - 1.0);
+        }
+        vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
+        if (custom) {
+            vec3 normal_texel = metal_rough.w >= 0.0 ? picture_numbers(metal_rough.w, uv).xyz : vec3(0.5, 0.5, 1.0);
+            custom_run(material, uv, here, n, tangent, base, metallic, roughness, emitted, normal_texel, occlusion);
+            base = vec4(ALBEDO, ALPHA);
+            surface_opacity = ALPHA;
+            metallic = clamp(METALLIC, 0.0, 1.0);
+            roughness = clamp(ROUGHNESS, least_roughness, 1.0);
+            emitted = EMISSION;
+            occlusion = clamp(AO, 0.0, 1.0);
+            if (metal_rough.w >= 0.0 || material_at(material, 47u).y > 0.5) {
+                n = mapped_normal(NORMAL_MAP, surface_maps.x, tangent, bitangent, n);
+            }
+        } else if (metal_rough.w >= 0.0) {
             n = mapped_normal(picture_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
         }
         // A normal map tilts some pixels past the edge of what the eye sees: brought back to face it.
@@ -402,9 +528,6 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
             n = normalize(n + v * (0.0001 - facing));
         }
         float n_v = clamp(dot(n, v), 0.0001, 1.0);
-        vec4 metal_rough_map = numbers_or(metal_rough.z, uv, vec4(1.0));
-        float metallic = clamp(metal_rough.x * metal_rough_map.b, 0.0, 1.0);
-        float roughness = clamp(metal_rough.y * metal_rough_map.g, least_roughness, 1.0);
         float alpha = roughness * roughness;
         // A highlight smaller than a pixel is spread over it rather than flickering as the pixel crosses it: the
         // lights' lobes as a light as large as the normal's spread over the pixel would widen them, their tails kept;
@@ -412,11 +535,17 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
         // gathers the pixel as well, but its few places cannot hold a highlight much smaller than the space between them.
         float pixel_spread = min(2.0 * normal_spread_scale * (dot(normal_x, normal_x) + dot(normal_y, normal_y)), most_normal_spread);
         roughness = sqrt(sqrt(min(alpha * alpha + pixel_spread, 1.0)));
-        float occlusion = 1.0;
-        if (surface_maps.z >= 0.0) {
-            occlusion = 1.0 + surface_maps.y * (picture_numbers(surface_maps.z, uv).r - 1.0);
-        }
         float ior = emission.w;
+        // Keep the derivative frame for normal maps and for the UV chart's handedness.
+        vec3 grain_axis = axis_u - vertex_normal * dot(vertex_normal, axis_u);
+        if (dot(grain_axis, grain_axis) > 0.000001 && dot(tangent, tangent) > 0.000001) {
+            tangent = normalize(grain_axis) * (dot(tangent, grain_axis) < 0.0 ? -1.0 : 1.0);
+            vec3 other = cross(vertex_normal, tangent);
+            bitangent = dot(other, bitangent) < 0.0 ? -other : other;
+        }
+        if (open_drawn != 0u) {
+            open_view(material, uv, n, v, vertex_normal, tangent, bitangent, base.rgb, roughness, metallic, ior);
+        }
         float specular_weight = 1.0;
         vec3 specular_colour = vec3(1.0);
         if (compiled(material_specular)) {
@@ -447,6 +576,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
         // What is not metal scatters, but for what transmission lets through and what the gloss took first.
         float transmission = 0.0;
         vec3 transmitted = vec3(0.0);
+        float through_depth = 0.0;
         if (compiled(material_transmission)) {
             vec4 sheen_maps = material_at(material, 9u);
             transmission = sheen_maps.z * numbers_or(sheen_maps.w, uv, vec4(1.0)).r;
@@ -458,10 +588,35 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
                 if (attenuation.w > 0.0 && thickness > 0.0) {
                     transmitted = transmitted * pow(max(attenuation.rgb, vec3(0.0001)), vec3(thickness / attenuation.w));
                 }
+                through_depth = max(thickness, 0.0);
             }
             transmitted = transmitted * (vec3(1.0) - reflected_in_all);
         }
         vec3 diffuse_colour = base.rgb * ((1.0 - metallic) * (1.0 - transmission)) * (vec3(1.0) - reflected_in_all);
+        // What goes under the surface, to come out further round it, and what a thin one lets through from behind.
+        if (compiled(material_subsurface) || compiled(material_translucent)) {
+            vec4 subsurface = material_at(material, 16u);
+            vec4 subsurface_tint = material_at(material, 17u);
+            vec4 reach = material_at(material, 37u);
+            float weight = subsurface.x * numbers_or(subsurface.y, uv, vec4(1.0)).r;
+            scatter_radius = reach.rgb;
+            subsurface_slot = subsurface.z;
+            spreads_on_screen = compiled(material_subsurface) && subsurface.z >= 0.0 && weight > 0.0 ? 1u : 0u;
+            translucency.w = spreads_on_screen != 0u ? reach.w : 0.0;
+            vec4 through = material_at(material, 18u);
+            vec4 through_maps = material_at(material, 19u);
+            float through_amount = through.x * numbers_or(through_maps.x, uv, vec4(1.0)).a;
+            vec3 through_colour = through.yzw * colour_or(through_maps.y, uv, vec4(1.0)).rgb;
+            if (open_drawn != 0u) {
+                scatter_colour = open_sub.rgb * (open_sub.w * (1.0 - metallic) * (1.0 - open_transmit.w));
+                translucency.rgb = open_sub.rgb * (through_amount * (1.0 - metallic) * (1.0 - open_transmit.w));
+            } else {
+                vec3 kept = (vec3(1.0) - reflected_in_all) * ((1.0 - metallic) * (1.0 - transmission));
+                scatter_colour = (subsurface_tint.x < 0.0 ? base.rgb : subsurface_tint.rgb) * kept * weight;
+                translucency.rgb = through_colour * kept * through_amount;
+                diffuse_colour = diffuse_colour * ((1.0 - weight) * (1.0 - through_amount));
+            }
+        }
         // Anisotropy: the grain's way across the surface and its two roughnesses (KHR_materials_anisotropy).
         vec4 grain = vec4(alpha, alpha, 0.0, 0.0);
         vec3 grain_tangent = vec3(0.0);
@@ -556,15 +711,28 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
         }
         specular_left = specular_left * horizon_occlusion(reflected, face);
         vec3 around = ambient.rgb;
-        vec3 surrounding = (diffuse_colour * occlusion + reflected_in_all * specular_left) * base_left + transmitted * occlusion;
+        vec3 surrounding = (diffuse_colour * occlusion + reflected_in_all * specular_left) * base_left;
         if (compiled(material_sheen)) {
             surrounding = surrounding + sheen.rgb * occlusion;
         }
         if (compiled(material_clearcoat)) {
             surrounding = surrounding + vec3(coat_single * specular_left);
         }
-        vec3 emitted = emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb;
-        result = vec4((light + surrounding * around + emitted) * exposure, 1.0);
+        vec3 around_light = surrounding * around;
+        if (compiled(material_transmission) && transmission > 0.0) {
+            float dispersion = compiled(material_dispersion) ? material_at(material, 13u).w : 0.0;
+            around_light = around_light + transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
+        }
+        if (compiled(material_subsurface) || compiled(material_translucent)) {
+            scattered_light = scattered_light + scatter_colour * around * occlusion;
+            around_light = around_light + translucency.rgb * around * occlusion;
+        }
+        if (open_drawn != 0u) {
+            around_light = open_around(here, n, v, around, occlusion, specular_left) + translucency.rgb * around * occlusion;
+            emitted = emitted * open_emission_kept(n_v);
+        }
+        scattered_light = clamp(scattered_light * exposure, vec3(0.0), vec3(most_light));
+        result = vec4((light + around_light + emitted) * exposure, 1.0);
     }
     vec3 shown = clamp(result.rgb, vec3(0.0), vec3(most_light));
     // A number gone wrong on the way is drawn black rather than spread by the passes after.
@@ -572,4 +740,44 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec2 picture_place, uint material,
         shown = vec3(0.0);
     }
     return vec4(shown, 1.0 + clamp(more.y, 0.0, 1.0));
+}
+
+// A ray going in at a surface of normal n bent as the ratio of the IORs says (Snell), or mirrored where none gets
+// through.
+vec3 refracted(vec3 incident, vec3 n, float ratio) {
+    float cosine = dot(n, incident);
+    float left = 1.0 - ratio * ratio * (1.0 - cosine * cosine);
+    return left < 0.0 ? reflect(incident, n) : incident * ratio - n * (ratio * cosine + sqrt(left));
+}
+
+// What comes through a surface that lets light through from behind it, not exposed: straight through a thin one, bent
+// by its IOR through one with a thickness, each colour by its own IOR where the material disperses light (glTF's
+// dispersion: the IORs spread by (ior - 1) * 0.025 * dispersion either side), blurred as its roughness is widened by
+// how far its IOR is from one's (as Khronos's sample viewer does).
+vec3 seen_through(vec3 here, vec3 n, vec3 v, float roughness, float ior, float depth, float dispersion) {
+    float blur = roughness * clamp(ior * 2.0 - 2.0, 0.0, 1.0);
+    vec3 result = vec3(0.0);
+    if (depth <= 0.0) {
+        result = light_behind(here, -v, 0.0, blur);
+    } else if (dispersion > 0.0) {
+        float spread = (ior - 1.0) * 0.025 * dispersion;
+        result = vec3(light_behind(here, refracted(-v, n, 1.0 / max(ior - spread, 1.0)), depth, blur).r,
+                      light_behind(here, refracted(-v, n, 1.0 / ior), depth, blur).g,
+                      light_behind(here, refracted(-v, n, 1.0 / (ior + spread)), depth, blur).b);
+    } else {
+        result = light_behind(here, refracted(-v, n, 1.0 / max(ior, 1.0)), depth, blur);
+    }
+    return result;
+}
+
+// A lit pixel as the opaque passes leave it: where its light under the surface is spread on the screen, the pixels of
+// one parity of a checkerboard keep that light and the others the rest, alpha the profile's slot past
+// subsurface_alpha, for the subsurface pass to put together again.
+vec4 subsurface_split(vec4 lit, vec2 pixel) {
+    vec4 result = vec4(lit.rgb + scattered_light, lit.a);
+    if (compiled(material_subsurface) && spreads_on_screen != 0u) {
+        bool keeps_scattered = ((int(pixel.x) + int(pixel.y)) & 1) == 0;
+        result = vec4(keeps_scattered ? scattered_light : lit.rgb, subsurface_alpha + subsurface_slot);
+    }
+    return result;
 }

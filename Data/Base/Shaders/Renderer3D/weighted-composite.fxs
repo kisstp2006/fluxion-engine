@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Weighted blended transparency's last step (McGuire and Bavoil 2013): the light the weighted surfaces added up,
+// over their weights, covering as much of what is behind as all of them together hide, drawn over the frame's light
+// the way a sorted surface is (transparent-draw.fxs).
+
+texture2d accumulated : 0;
+texture2d revealed : 1;
+
+const float least_weight_sum = 0.00001;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec4 sum = texel_fetch(accumulated, at, 0);
+    float covered = 1.0 - clamp(texel_fetch(revealed, at, 0).r, 0.0, 1.0);
+    if (covered <= 0.0) {
+        discard;
+    }
+    target = vec4(sum.rgb / max(sum.a, least_weight_sum) * covered, covered);
+}

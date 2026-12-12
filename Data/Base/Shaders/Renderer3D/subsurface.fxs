@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Subsurface scattering on the screen: the light that went under a surface comes out further round it, as Burley's
+// normalized diffusion says (Christensen and Burley 2015), gathered over the screen as Golubev (2018) does. The shading
+// left a surface whose light scatters on a checkerboard: the pixels of even parity its light under the surface, the
+// others the rest, alpha subsurface_alpha plus its profile's slot (lit.fxs). Each such pixel gathers the light under
+// the surface from the even pixels round it, as far as its profile's reach in metres is on the screen, at radii drawn
+// as the profile falls off and turned by the golden angle, a turn of its own a pixel and a frame, and kept to the same
+// profile and near the same depth; the rest it takes from itself or from the odd pixels beside it. Only the tiles of
+// eight by eight pixels with such a pixel are worked on: each is listed, with the count of them in the indirect draw
+// subsurface-back.fxs puts them back into the light by, alpha one plus the profile's reactivity, for temporal
+// antialiasing to gather. Each frame's draw has its own of two places, the frame's parity, and the pass clears the
+// other's count for the next frame.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d frame_light : 0;
+texture2d depth : 1;
+// Each profile a texel: the mean free path of red, green and blue in metres, and how reactive its surface is.
+texture2d profiles : 2;
+image2d rgba16f scattered : 0;
+// Two draws' arguments, a frame's each: corners a tile, tiles, first corner, first tile.
+buffer uint tile_draws : 0;
+// The tiles worked on, each its column and its row times 65536.
+buffer uint tiles : 1;
+
+const float subsurface_alpha = 16.0;
+const uint samples = 12u;
+// The first quarter of the samples are drawn from the profile's near exponential, the rest from its far one, three
+// times as long, as much of the profile as each holds.
+const uint near_samples = 3u;
+const uint corners_a_tile = 6u;
+const uint tile_side = 8u;
+const uint words_a_draw = 4u;
+const float golden_angle = 2.39996323;
+const float tau = 6.28318531;
+// Burley's shape over the mean free path, for an albedo of about skin's (their scaling for the search light).
+const float shape_over_path = 0.5;
+// How far a sample's depth may be from the pixel's, in reaches, before it no longer counts.
+const float depth_reaches = 2.0;
+// The farthest a sample is let land from its pixel, in pixels.
+const float farthest_pixels = 64.0;
+
+// Whether the group's tile has a pixel whose light is spread.
+shared uint tile_spreads[1];
+
+// A point in the world from where a pixel's middle is in the world at depth nought (start), how that moves a pixel
+// across and down and with depth, the pixels it is from that one and the depth there.
+vec3 world_from(vec4 start, vec4 across, vec4 down, vec4 deeper, vec2 offset, float depth_value) {
+    vec4 world = start + across * offset.x + down * offset.y + deeper * depth_value;
+    return world.xyz / world.w;
+}
+
+// The profile's share of the light at a radius, per colour, over 2 pi r: (e^(-r/d) + e^(-r/3d)) / 4d.
+vec3 profile_at(float radius, vec3 shape) {
+    return (exp(-vec3(radius) / shape) + exp(-vec3(radius) / (3.0 * shape))) / (4.0 * shape);
+}
+
+// The texel kept to the picture.
+ivec2 on_screen(ivec2 texel) {
+    return ivec2(clamp(vec2(texel), vec2(0.0), screen.xy - vec2(1.0)));
+}
+
+// Interleaved gradient noise (Jimenez 2014): a number from nought to one that changes from pixel to pixel and frame to
+// frame without a pattern the eye picks up.
+float noise_at(vec2 pixel) {
+    vec2 moved = pixel + vec2(5.588238 * float(frame_index % 64u));
+    return fract(52.9829189 * fract(dot(moved, vec2(0.06711056, 0.00583715))));
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    bool inside = at.x < int(screen.x) && at.y < int(screen.y);
+    uint slot = frame_index & 1u;
+    if (global_id.x == 0u && global_id.y == 0u) {
+        tile_draws[slot * words_a_draw] = corners_a_tile;
+        tile_draws[(slot ^ 1u) * words_a_draw + 1u] = 0u;
+    }
+    if (local_index == 0u) {
+        tile_spreads[0] = 0u;
+    }
+    group_barrier();
+    vec4 here = inside ? texel_fetch(frame_light, at, 0) : vec4(0.0);
+    if (here.a >= subsurface_alpha) {
+        atomic_or(tile_spreads[0], 1u);
+    }
+    group_barrier();
+    if (tile_spreads[0] != 0u) {
+        if (local_index == 0u) {
+            uint place = atomic_add(tile_draws[slot * words_a_draw + 1u], 1u);
+            tiles[place] = group_id.x | (group_id.y << 16u);
+        }
+        vec4 result = vec4(0.0);
+        if (here.a >= subsurface_alpha) {
+            vec2 middle = vec2(at) + vec2(0.5);
+            vec2 ndc = vec2(middle.x * screen.z * 2.0 - 1.0, 1.0 - middle.y * screen.w * 2.0);
+            vec4 start = inverse_view_projection * vec4(ndc, 0.0, 1.0);
+            vec4 across = inverse_view_projection * vec4(2.0 * screen.z, 0.0, 0.0, 0.0);
+            vec4 down = inverse_view_projection * vec4(0.0, -2.0 * screen.w, 0.0, 0.0);
+            vec4 deeper = inverse_view_projection * vec4(0.0, 0.0, 1.0, 0.0);
+            float depth_value = texel_fetch(depth, at, 0).r;
+            vec3 place = world_from(start, across, down, deeper, vec2(0.0), depth_value);
+            float metres_per_pixel = max(length(world_from(start, across, down, deeper, vec2(1.0, 0.0), depth_value) - place), 0.0000001);
+            float view_depth = dot(view_depth_row.xyz, place) + view_depth_row.w;
+            vec4 profile = texel_fetch(profiles, ivec2(int(here.a - subsurface_alpha + 0.5), 0), 0);
+            vec3 shape = max(profile.rgb * shape_over_path, vec3(0.0000001));
+            float reach = max(shape.r, max(shape.g, shape.b));
+            bool keeps_scattered = ((at.x + at.y) & 1) == 0;
+            // The rest: this pixel's own, or the odd pixels' beside it of the same profile.
+            vec3 rest = here.rgb;
+            if (keeps_scattered) {
+                vec3 sum = vec3(0.0);
+                float count = 0.0;
+                for (int side = 0; side < 4; side = side + 1) {
+                    ivec2 aside = side == 0 ? ivec2(1, 0) : (side == 1 ? ivec2(-1, 0) : (side == 2 ? ivec2(0, 1) : ivec2(0, -1)));
+                    vec4 other = texel_fetch(frame_light, on_screen(at + aside), 0);
+                    if (abs(other.a - here.a) < 0.5) {
+                        sum = sum + other.rgb;
+                        count = count + 1.0;
+                    }
+                }
+                rest = count > 0.0 ? sum / count : vec3(0.0);
+            }
+            // The light under the surface, gathered.
+            float turn = noise_at(middle) * tau;
+            vec3 gathered = vec3(0.0);
+            vec3 weights = vec3(0.0);
+            [[dont_unroll]] for (uint sample_number = 0u; sample_number < samples; sample_number = sample_number + 1u) {
+                bool near_one = sample_number < near_samples;
+                float stratum = near_one ? (float(sample_number) + 0.5) / float(near_samples)
+                                         : (float(sample_number - near_samples) + 0.5) / float(samples - near_samples);
+                float radius = -log(1.0 - stratum * 0.995) * (near_one ? reach : 3.0 * reach);
+                float density = 0.25 / reach * exp(-radius / reach) + 0.25 / reach * exp(-radius / (3.0 * reach));
+                float angle = turn + float(sample_number) * golden_angle;
+                vec2 offset = vec2(cos(angle), sin(angle)) * min(radius / metres_per_pixel, farthest_pixels);
+                ivec2 texel = ivec2(floor(middle + offset));
+                // Only the even pixels keep what is under the surface: an odd one gives its neighbour along x.
+                if (((texel.x + texel.y) & 1) != 0) {
+                    texel.x = texel.x + (offset.x >= 0.0 ? -1 : 1);
+                }
+                texel = on_screen(texel);
+                vec4 sample_light = texel_fetch(frame_light, texel, 0);
+                if (abs(sample_light.a - here.a) < 0.5) {
+                    vec3 sample_place = world_from(start, across, down, deeper, vec2(texel - at), texel_fetch(depth, texel, 0).r);
+                    float apart = (dot(view_depth_row.xyz, sample_place) + view_depth_row.w - view_depth) / (depth_reaches * reach);
+                    vec3 weight = profile_at(length(sample_place - place), shape) / max(density, 0.0000001) * exp(-apart * apart);
+                    gathered = gathered + sample_light.rgb * weight;
+                    weights = weights + weight;
+                }
+            }
+            vec3 under = vec3(0.0);
+            if (weights.r + weights.g + weights.b > 0.0) {
+                under = gathered / max(weights, vec3(0.0000001));
+            } else if (keeps_scattered) {
+                under = here.rgb;
+            }
+            result = vec4(rest + under, 1.0 + clamp(profile.w, 0.0, 1.0));
+        }
+        if (inside) {
+            scattered[at] = result;
+        }
+    }
+}

@@ -104,7 +104,7 @@ public static class ModelMeshes3D
         return new Material
         {
             Name = material.Name, Color = pbr.BaseColor, Picture = PictureFor(pbr.BaseColorTexture, pictures, resources, pictureName),
-            AlphaMode = pbr.AlphaMode == AlphaMode.Mask ? AlphaMode3D.Mask : AlphaMode3D.Opaque,
+            AlphaMode = pbr.AlphaMode switch { AlphaMode.Mask => AlphaMode3D.Mask, AlphaMode.Blend => AlphaMode3D.Blend, _ => AlphaMode3D.Opaque },
             AlphaCutoff = pbr.AlphaCutoff, DoubleSided = pbr.DoubleSided != 0, Unlit = has(MaterialExtensions.Unlit),
             Metallic = pbr.Metallic, Roughness = pbr.Roughness,
             MetalRoughPicture = PictureFor(pbr.MetallicRoughnessTexture, pictures, resources, pictureName),

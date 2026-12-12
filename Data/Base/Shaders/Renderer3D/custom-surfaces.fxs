@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The custom surface shaders the frame's materials use, each a function of surface.fxs's values, and which one a
+// material's number runs. Renderer3D's ShaderLibrary3D puts in this file's place one written from the .shader3d files
+// the materials name; as it is here, there are none.
+
+void custom_surface(uint number) {
+}

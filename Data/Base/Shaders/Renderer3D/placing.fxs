@@ -40,6 +40,15 @@ uint packed_normal(vec3 normal) {
     return uint(flat_place.x) | (uint(flat_place.y) << 16u);
 }
 
+// Zero means the mesh uses the derivative frame. Keep bit zero for instance facing.
+vec3 vertex_tangent(uint word) {
+    return word > 1u ? unfolded(word) : vec3(0.0);
+}
+
+uint tangent_word(vec3 axis) {
+    return dot(axis, axis) > 1e-16 ? (packed_normal(axis) & 4294967294u) | 2u : 0u;
+}
+
 // A colour that tells one number from its neighbours, for the debug views.
 vec3 colour_of(uint number) {
     uint mixed = number * 2654435761u;

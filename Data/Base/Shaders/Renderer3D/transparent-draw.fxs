@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The surfaces drawn after the opaque ones, the same with a picture table or an array (transparent.fxs,
+// transparent-array.fxs): each draw a surface of an instance, the pool's vertices drawn by its corners' indices and
+// placed by its instance's rows, lit as the opaque ones are (lit.fxs) and blended over what is behind. What a pixel writes, as its draw's
+// mode says:
+//   sorted      its light times its opacity, and its opacity, over the frame's light, the farthest drawn first;
+//   accumulate  the same weighted by how near it is (McGuire and Bavoil 2013), added up in any order;
+//   reveal      its opacity, what it hides of what is behind, multiplied in.
+// Alpha adds up over what is drawn: over an opaque pixel it goes past one by the opacity in front, which temporal
+// antialiasing reads as how reactive the pixel is. What is behind a surface that lets light through is read from the
+// colour pyramid: the opaque frame's light at half its size blurred level by level, the nearest depth in its alpha.
+// Included after the picture functions by a pass that includes types.fxs, view.fxs, placing.fxs, look.fxs,
+// features.fxs, brdf.fxs, lighting.fxs and lights.fxs.
+
+// A vertex of the pool (types.fxs's Vertex).
+attribute vec3 place : 0;
+attribute uint normal_word : 1;
+attribute vec2 picture_place : 2;
+attribute uint grain_word : 3;
+
+texture2d colour_pyramid : 14;
+
+uniform TransparentDraw : 4 {
+    // The instance's rows: its place in the world.
+    vec4 draw_world_x;
+    vec4 draw_world_y;
+    vec4 draw_world_z;
+    uint draw_material;
+    // Bit 0: both faces are drawn; bit 1: the instance is mirrored, its front faces wound the other way; the bits
+    // above: the mode.
+    uint draw_flags;
+    uint draw_unused_first;
+    uint draw_unused_second;
+}
+
+const uint draw_double_sided = 1u;
+const uint draw_mirrored = 2u;
+const uint draw_mode_shift = 2u;
+const uint mode_sorted = 0u;
+const uint mode_accumulate = 1u;
+const uint mode_reveal = 2u;
+// The levels the colour pyramid has at most (SceneRenderer3D.ColourPyramidLevels); its first is at half the picture's
+// size.
+const float colour_pyramid_levels = 7.0;
+// The farthest a ray is followed through a surface whose depth is unsaid toward what is behind it, in metres; and how
+// far what is behind is taken to be where nothing was drawn.
+const float farthest_through = 2.0;
+const float far_through = 1000.0;
+// Weighted blending's weight by how far along the view a pixel is (McGuire and Bavoil 2013, their equation 9).
+const float weight_near = 5.0;
+const float weight_far = 200.0;
+const float least_weight = 0.01;
+const float most_weight = 3000.0;
+
+varying vec3 normal;
+varying vec3 smooth_grain;
+varying vec3 surface_place;
+varying vec2 uv;
+
+#include "lit.fxs"
+
+// Where a place in the world is on the screen, from nought to one across and down.
+vec2 screen_spot(vec3 place) {
+    vec4 on_screen = view_projection * vec4(place, 1.0);
+    return clamp((on_screen.xy / max(on_screen.w, 0.000001)) * vec2(0.5, -0.5) + vec2(0.5), vec2(0.0), vec2(1.0));
+}
+
+// The light from behind along a ray leaving here: from the colour pyramid where the ray comes out, depth on along it
+// (or on to what is behind when the depth is unsaid), at the level its roughness blurs it to.
+vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
+    float travel = depth;
+    if (depth < 0.0) {
+        vec2 spot = screen_spot(here);
+        float behind = far_through;
+        float depth_behind = sample_level(colour_pyramid, spot, 0.0).a;
+        if (depth_behind > 0.0) {
+            vec4 world = inverse_view_projection * vec4(spot.x * 2.0 - 1.0, 1.0 - spot.y * 2.0, depth_behind, 1.0);
+            behind = dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+        }
+        float here_along = dot(view_depth_row.xyz, here) + view_depth_row.w;
+        float ray_along = max(dot(view_depth_row.xyz, ray), 0.05);
+        travel = clamp((behind - here_along) / ray_along, 0.0, farthest_through);
+    }
+    float level = clamp(log2(screen.x) * roughness - 1.0, 0.0, colour_pyramid_levels - 1.0);
+    return sample_level(colour_pyramid, screen_spot(here + ray * travel), level).rgb / max(frame_exposure(), 0.0000000001);
+}
+
+// How much of what is behind a material hides at a place on its pictures.
+float opacity_at(uint material, vec2 picture_place, vec3 here, vec3 smooth_normal) {
+    vec2 at = material_uv(material, picture_place);
+    vec4 details = material_details(material);
+    vec4 base = material_colour(material) * picture_colour(details.x * 8.0 + details.y, at);
+    uint flags = uint(details.w + 0.5);
+    if (compiled(material_openpbr) && (flags & material_openpbr) != 0u) {
+        base = vec4(base.rgb, base.a * open_read(material, at).w);
+    }
+    if (runs_custom(flags)) {
+        custom_run(material, at, here, normalize(smooth_normal), vec3(0.0), base, 0.0, 1.0, vec3(0.0), vec3(0.5, 0.5, 1.0), 1.0);
+        base = vec4(base.rgb, ALPHA);
+    }
+    return clamp(base.a, 0.0, 1.0);
+}
+
+vertex {
+    vec3 world_place = placed(draw_world_x, draw_world_y, draw_world_z, place);
+    position = view_projection * vec4(world_place, 1.0);
+    surface_place = world_place;
+    normal = turned(draw_world_x, draw_world_y, draw_world_z, unfolded(normal_word));
+    smooth_grain = turned(draw_world_x, draw_world_y, draw_world_z, vertex_tangent(grain_word));
+    uv = picture_place;
+}
+
+fragment {
+    bool back_face = (draw_flags & draw_mirrored) != 0u ? front_facing : !front_facing;
+    uint mode = draw_flags >> draw_mode_shift;
+    vec4 result = vec4(0.0);
+    if (mode == mode_reveal) {
+        result = vec4(opacity_at(draw_material, uv, surface_place, normal));
+    } else {
+        vec4 lit = lit_pixel(surface_place, normal, smooth_grain, uv, draw_material, back_face, frag_coord);
+        float opacity = clamp(surface_opacity, 0.0, 1.0);
+        vec3 light = (lit.rgb + scattered_light) * opacity;
+        result = vec4(light, opacity);
+        if (mode == mode_accumulate) {
+            float along = abs(dot(view_depth_row.xyz, surface_place) + view_depth_row.w);
+            float near_part = along / weight_near;
+            float far_part = along / weight_far;
+            float weight = clamp(10.0 / (0.00001 + near_part * near_part + far_part * far_part * far_part * far_part * far_part * far_part),
+                least_weight, most_weight);
+            result = vec4(light, opacity) * weight;
+        }
+    }
+    if (back_face && (draw_flags & draw_double_sided) == 0u) {
+        discard;
+    }
+    target = result;
+}

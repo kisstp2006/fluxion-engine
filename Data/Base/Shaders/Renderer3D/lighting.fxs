@@ -38,6 +38,8 @@ uniform Lighting : 2 {
     // Temporal antialiasing: the frames the view has held still and how many pass before its box opens (xy), how much
     // of the new frame a settled history takes, and the frames gathered since the view was cut.
     vec4 temporal;
+    // The seconds the world has run, begun again each hour so that a float keeps them to the millisecond (x); unused.
+    vec4 clock;
     uint directional_count;
     uint binned_count;
     uint light_flags;

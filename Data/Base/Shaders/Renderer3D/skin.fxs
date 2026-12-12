@@ -23,6 +23,7 @@ compute(64) {
         uint source = jobs[job].source_base + mesh_vertex;
         vec3 place = vec3(pool[source].x, pool[source].y, pool[source].z);
         vec3 normal = unfolded(pool[source].normal);
+        vec3 grain_axis = vertex_tangent(pool[source].tangent);
         uint morph_base = jobs[job].morph_base;
         if (morph_base != no_morphs) {
             uint first = morph_ranges[morph_base + mesh_vertex].first;
@@ -56,12 +57,14 @@ compute(64) {
                 + bones[third_bone].z * third_weight + bones[fourth_bone].z * fourth_weight;
             place = placed(row_x, row_y, row_z, place);
             normal = turned(row_x, row_y, row_z, normal);
+            grain_axis = turned(row_x, row_y, row_z, grain_axis);
         }
         uint target_at = jobs[job].target_base + mesh_vertex;
         pool[target_at].x = place.x;
         pool[target_at].y = place.y;
         pool[target_at].z = place.z;
         pool[target_at].normal = packed_normal(normalize(normal));
+        pool[target_at].tangent = tangent_word(grain_axis);
         pool[target_at].u = pool[source].u;
         pool[target_at].v = pool[source].v;
     }

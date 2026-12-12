@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The colour pyramid's first level, at half the picture's size: the opaque frame's light over each two by two pixels,
+// the light from everywhere where nothing was drawn, and in alpha the nearest of their depths as the depth buffer has
+// them (reversed: the largest), for the surfaces drawn after to read what is behind them from. Its other levels are the GPU's own mips of it.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d frame_light : 0;
+texture2d depth : 1;
+image2d rgba16f first_level : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(first_level);
+    if (at.x < size.x && at.y < size.y) {
+        vec3 light = vec3(0.0);
+        float nearest = 0.0;
+        vec3 around = ambient.rgb * frame_exposure();
+        for (int corner = 0; corner < 4; corner = corner + 1) {
+            ivec2 pixel = ivec2(clamp(vec2(at * 2 + ivec2(corner & 1, corner >> 1)), vec2(0.0), screen.xy - vec2(1.0)));
+            vec4 lit = texel_fetch(frame_light, pixel, 0);
+            light = light + lit.rgb + around * (1.0 - clamp(lit.a, 0.0, 1.0));
+            nearest = max(nearest, texel_fetch(depth, pixel, 0).r);
+        }
+        first_level[at] = vec4(light * 0.25, nearest);
+    }
+}

@@ -69,7 +69,11 @@ compute(64) {
         cluster_vertices[at].v = pool[now].v;
         cluster_vertices[at].material = clusters[cluster].material;
         cluster_vertices[at].cluster = cluster | (phase == second_phase ? last_bit : 0u);
-        cluster_vertices[at].mirrored = (flags & instance_mirrored) != 0u ? 1u : 0u;
+        uint grain = pool[now].tangent;
+        if (grain != 0u) {
+            grain = tangent_word(turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(grain)));
+        }
+        cluster_vertices[at].tangent_facing = grain | ((flags & instance_mirrored) != 0u ? 1u : 0u);
         screen_places[lane] = view_projection * vec4(place, 1.0);
     }
     group_barrier();

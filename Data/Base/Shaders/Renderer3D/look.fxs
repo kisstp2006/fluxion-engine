@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The materials, sixteen texels each in a texture of floats, and the colours each debug view gives a pixel. Included
+// The materials, 64 texels each in a texture of floats, and the colours each debug view gives a pixel. Included
 // after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests. Renderer3D's MaterialTable
 // writes the texels in this order:
 //   0  base colour (linear) and alpha
@@ -18,12 +18,31 @@
 //  13  anisotropy strength, rotation, anisotropy picture, dispersion
 //  14  the pictures' offset (xy) and scale (zw)
 //  15  their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, unused
+//  16  subsurface weight, its picture, its profile slot (-1: none), the model (0 PBR, 1 OpenPBR)
+//  17  subsurface colour (rgb; below nought: the base colour), how a blend is laid (0 sorted, 1 weighted)
+//  18  diffuse transmission, its colour (rgb)
+//  19  diffuse transmission picture, its colour picture, unused, unused
+//  20  OpenPBR: base weight, base diffuse roughness, specular weight, specular roughness anisotropy
+//  21  specular colour (rgb), coat weight
+//  22  coat colour (rgb), coat roughness
+//  23  coat roughness anisotropy, coat IOR, coat darkening, what the coat reflects back inside it
+//  24  fuzz colour (rgb), fuzz weight
+//  25  fuzz roughness, thin film weight, its thickness (nanometres), its IOR
+//  26  transmission colour (rgb), transmission weight
+//  27  transmission depth, dispersion scale, Abbe number, scatter anisotropy
+//  28  transmission scatter (rgb), thin walled
+//  29  tangent rotation, subsurface scatter anisotropy, unused, unused
+//  30-36  OpenPBR's pictures, four a texel, in the order of OpenPbrInput: each its picture times four plus its channel
+//  37  how far light goes under the surface for red, green and blue (metres), how thick it is for light from behind
+//  47  the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, unused,
+//      unused
+//  48-63  the custom surface shader's own numbers, each a texel
 // A picture after the first is one number, its place times eight plus its sampler; -1 for none.
 
 texture2d materials : 1;
 
-const uint texels_per_material = 16u;
-const uint materials_per_row = 256u;
+const uint texels_per_material = 64u;
+const uint materials_per_row = 128u;
 const uint view_lit = 0u;
 const uint view_meshlets = 1u;
 const uint view_culling = 2u;
@@ -51,6 +70,15 @@ const uint material_dispersion = 1024u;
 const uint material_normal_map = 2048u;
 const uint material_occlusion_map = 4096u;
 const uint material_bent_normals = 8192u;
+// Drawn by OpenPBR; with light scattered under its surface; letting diffuse light through a thin surface; blended,
+// sorted or weighted.
+const uint material_openpbr = 16384u;
+const uint material_subsurface = 32768u;
+const uint material_translucent = 65536u;
+const uint material_blend = 131072u;
+const uint material_weighted_blend = 262144u;
+// Running a custom surface shader (custom-surfaces.fxs).
+const uint material_custom = 524288u;
 
 ivec2 material_texel(uint material, uint texel) {
     return ivec2(int((material % materials_per_row) * texels_per_material + texel), int(material / materials_per_row));

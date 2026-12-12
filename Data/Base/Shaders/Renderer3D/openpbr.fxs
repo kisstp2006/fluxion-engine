@@ -1,0 +1,747 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// OpenPBR Surface 1.1, its slabs layered by albedo scaling as the specification says:
+//   surface    = layer(coated base, fuzz, fuzz weight)
+//   coated     = layer(substrate, coat, coat weight)
+//   substrate  = mix(dielectric, metal, base metalness)
+//   dielectric = mix(opaque, translucent, transmission weight)
+//   opaque     = mix(glossy-diffuse, subsurface, subsurface weight)
+// The diffuse is EON (Portsmouth, Kutz and Hill 2024), the metal F82-tint (Kutz 2021), the gloss and the coat GGX, the
+// fuzz Zeltner, Burley and Chiang's LTC (2022), the thin film the Airy sum by polarization as MaterialX has it, folded
+// into the Fresnel factors; what a whole lobe gives back is MaterialX's own fit; coat darkening and roughening are the
+// specification's. Light under the surface is added to lit.fxs's scattered_light, for the subsurface pass to spread
+// on the screen, and what transmission lets through is read through the pass's light_behind. Included by lit.fxs, which calls
+// open_read and open_view once a pixel and open_shine, open_area and open_around for its lights; reads the material's
+// texels 16 to 36 (look.fxs).
+
+// The smoothest a lobe is let be.
+const float open_least_roughness = 0.045;
+// Where F82-tint's dip is: the cosine one seventh.
+const float open_dip_cosine = 0.14285714;
+// How far a transmitting surface is from what is behind it when it says nothing of it: the pass reads its depth.
+const float open_depth_unsaid = -1.0;
+
+// Whether the pixel's material is drawn by OpenPBR, and its base colour and metalness there.
+private uint open_drawn;
+private vec3 open_albedo;
+private float open_metallic;
+// Its numbers times its pictures at this pixel:
+//   open_base        diffuse roughness, specular anisotropy, what the dielectric mirrors face on, thin walled
+//   open_specular    specular colour (rgb), weight
+//   open_coat        coat colour (rgb), weight
+//   open_coat_gloss  coat roughness, its anisotropy, what it mirrors face on, its IOR
+//   open_coat_dark   coat darkening, what the coat reflects back inside it, unused, and the ratio of IORs that
+//                    mirrors what open_base.z says
+//   open_fuzz        fuzz colour (rgb), weight
+//   open_fuzz_film   fuzz roughness, thin film weight, its thickness in nanometres, its IOR
+//   open_transmit    transmission colour (rgb), weight
+//   open_medium      transmission depth, dispersion scale, Abbe number, scatter anisotropy
+//   open_scatter     transmission scatter (rgb)
+//   open_sub         subsurface colour (rgb), weight
+private vec4 open_base;
+private vec4 open_specular;
+private vec4 open_coat;
+private vec4 open_coat_gloss;
+private vec4 open_coat_dark;
+private vec4 open_fuzz;
+private vec4 open_fuzz_film;
+private vec4 open_transmit;
+private vec4 open_medium;
+private vec3 open_scatter;
+private vec4 open_sub;
+// The coat's normal, the geometry's unless a picture says otherwise, and the ways the gloss and the coat are drawn out
+// along (none where they are not).
+private vec3 open_coat_normal;
+private vec3 open_along;
+private vec3 open_coat_along;
+// What every light's lobe has alike, seen from here (open_view): n.v, the roughness under the coat, the lobe's mean
+// width and Fresnel's factor; its two widths and what the whole lobe gives back; what the dielectric's whole lobe
+// mirrors, how much more its bounces give per what it mirrors, and what it leaves to scatter.
+private vec4 open_lobe;
+private vec4 open_lobe_whole;
+private vec3 open_whole;
+private float open_kept_by;
+private float open_not_mirrored;
+
+// A number's picture: its code is the picture's number times four plus the channel read; one where there is none.
+float open_mapped(float code, vec2 uv) {
+    float result = 1.0;
+    if (code >= 0.0) {
+        float picture = floor(code * 0.25);
+        float channel = code - picture * 4.0;
+        vec4 texel = picture_numbers(picture, uv);
+        result = channel < 0.5 ? texel.r : (channel < 1.5 ? texel.g : (channel < 2.5 ? texel.b : texel.a));
+    }
+    return result;
+}
+
+vec3 open_mapped_colour(float code, vec2 uv) {
+    vec3 result = vec3(1.0);
+    if (code >= 0.0) {
+        result = picture_colour(floor(code * 0.25), uv).rgb;
+    }
+    return result;
+}
+
+// Which way a picture says, on the surface, from its red and green as a normal map's.
+vec2 open_mapped_way(float code, vec2 uv, vec2 otherwise) {
+    vec2 result = otherwise;
+    if (code >= 0.0) {
+        vec2 way = picture_numbers(floor(code * 0.25), uv).rg * 2.0 - vec2(1.0);
+        if (dot(way, way) > 0.0001) {
+            result = normalize(way);
+        }
+    }
+    return result;
+}
+
+// The material's numbers times their pictures, kept for the lights; what the base colour, the specular roughness,
+// the metalness and the alpha are times.
+vec4 open_read(uint material, vec2 uv) {
+    vec4 base_values = material_at(material, 20u);
+    vec4 specular = material_at(material, 21u);
+    vec4 coat = material_at(material, 22u);
+    vec4 coat_more = material_at(material, 23u);
+    vec4 fuzz = material_at(material, 24u);
+    vec4 fuzz_film = material_at(material, 25u);
+    vec4 transmit = material_at(material, 26u);
+    vec4 scatter = material_at(material, 28u);
+    vec4 subsurface = material_at(material, 16u);
+    vec4 subsurface_colour = material_at(material, 17u);
+    // The pictures' codes in OpenPbrInput's order, four a texel.
+    vec4 maps_base = material_at(material, 30u);
+    vec4 maps_specular = material_at(material, 31u);
+    vec4 maps_coat = material_at(material, 32u);
+    vec4 maps_fuzz = material_at(material, 33u);
+    vec4 maps_film = material_at(material, 34u);
+    vec4 maps_colours = material_at(material, 35u);
+    open_drawn = 1u;
+    open_base = vec4(base_values.y * open_mapped(maps_base.z, uv), base_values.w * open_mapped(maps_specular.y, uv), 0.0, scatter.w);
+    open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * open_mapped(maps_base.w, uv));
+    open_coat = vec4(coat.rgb * open_mapped_colour(maps_colours.y, uv), clamp(specular.w * open_mapped(maps_coat.y, uv), 0.0, 1.0));
+    float coat_reflects = (coat_more.y - 1.0) / (coat_more.y + 1.0);
+    open_coat_gloss = vec4(coat.w * open_mapped(maps_coat.z, uv), coat_more.x * open_mapped(maps_coat.w, uv), coat_reflects * coat_reflects, coat_more.y);
+    open_coat_dark = vec4(coat_more.z * open_mapped(maps_fuzz.x, uv), coat_more.w, 1.0, 1.0);
+    open_fuzz = vec4(fuzz.rgb * open_mapped_colour(maps_colours.z, uv), fuzz.w * open_mapped(maps_fuzz.y, uv));
+    open_fuzz_film = vec4(max(fuzz_film.x * open_mapped(maps_fuzz.z, uv), 0.01), fuzz_film.y * open_mapped(maps_fuzz.w, uv),
+                          fuzz_film.z * open_mapped(maps_film.x, uv), fuzz_film.w);
+    if (open_fuzz_film.z <= 0.0) {
+        open_fuzz_film.y = 0.0;
+    }
+    open_transmit = vec4(transmit.rgb * open_mapped_colour(maps_film.w, uv), transmit.w * open_mapped(maps_specular.z, uv));
+    open_medium = material_at(material, 27u);
+    open_scatter = scatter.rgb;
+    open_sub = vec4(subsurface_colour.rgb * open_mapped_colour(maps_colours.x, uv), subsurface.x * open_mapped(maps_specular.w, uv));
+    return vec4(base_values.x * open_mapped(maps_base.x, uv), open_mapped(maps_specular.x, uv), open_mapped(maps_base.y, uv),
+                open_mapped(maps_film.y, uv));
+}
+
+float open_fifth(float x) {
+    float squared = x * x;
+    return squared * squared * x;
+}
+
+// Fresnel's factor of a dielectric of IOR ratio eta, as it is.
+float open_fresnel(float cosine, float eta) {
+    float g_squared = eta * eta + cosine * cosine - 1.0;
+    float result = 1.0;
+    if (g_squared >= 0.0) {
+        float g = sqrt(g_squared);
+        float first = (g - cosine) / (g + cosine);
+        float second = ((g + cosine) * cosine - 1.0) / ((g - cosine) * cosine + 1.0);
+        result = 0.5 * first * first * (1.0 + second * second);
+    }
+    return result;
+}
+
+// What GGX of width alpha gives back of all light round it, seen n_v from straight on: the scale of what it mirrors
+// face on and what is added at its edge. MaterialX's rational fit to its Monte Carlo data.
+vec2 open_lobe_albedo(float n_v, float alpha) {
+    float n_v_squared = n_v * n_v;
+    float alpha_squared = alpha * alpha;
+    vec4 fit = vec4(0.1003, 0.9345, 1.0, 1.0) + vec4(-0.6303, -2.323, -1.765, 0.2281) * n_v + vec4(9.748, 2.229, 8.263, 15.94) * alpha
+        + vec4(-2.038, -3.748, 11.53, -55.83) * (n_v * alpha) + vec4(29.34, 1.424, 28.96, 13.08) * n_v_squared
+        + vec4(-8.245, -0.7684, -7.507, 41.26) * alpha_squared + vec4(-26.44, 1.436, -36.11, 54.9) * (n_v_squared * alpha)
+        + vec4(19.99, 0.2913, 15.86, 300.2) * (n_v * alpha_squared) + vec4(-5.448, 0.6286, 33.37, -285.1) * (n_v_squared * alpha_squared);
+    return clamp(vec2(fit.x / fit.z, fit.y / fit.w), vec2(0.0), vec2(1.0));
+}
+
+// What the whole lobe of a dielectric gives back: one that mirrors nothing face on mirrors nothing at its edge either.
+float open_dielectric_whole(float f0, vec2 albedo_fit) {
+    return f0 * albedo_fit.x + albedo_fit.y * clamp(f0 * 50.0, 0.0, 1.0);
+}
+
+// What one bounce loses, given back as more bounces come out in fresnel.
+vec3 open_kept(vec2 albedo_fit, vec3 fresnel) {
+    float one = max(albedo_fit.x + albedo_fit.y, 0.05);
+    return vec3(1.0) + fresnel * ((1.0 - one) / one);
+}
+
+// The base's roughness as much as a rough coat over it spreads it: the specification's coat roughening.
+float open_roughened(float roughness) {
+    float result = roughness;
+    if (open_coat.w > 0.0) {
+        float base_squared = roughness * roughness;
+        float coat_squared = open_coat_gloss.x * open_coat_gloss.x;
+        result = mix(roughness, sqrt(sqrt(min(1.0, base_squared * base_squared + 2.0 * coat_squared * coat_squared))), open_coat.w);
+    }
+    return result;
+}
+
+// The two widths of a lobe of a roughness: what keeps alpha squared on the mean (the specification's alpha_t, alpha_b).
+vec2 open_alphas(float roughness, float anisotropy) {
+    float alpha = max(roughness, open_least_roughness);
+    alpha = alpha * alpha;
+    vec2 result = vec2(alpha);
+    if (anisotropy > 0.0) {
+        float rest = 1.0 - anisotropy;
+        float long_way = alpha * sqrt(2.0 / (1.0 + rest * rest));
+        result = vec2(long_way, rest * long_way);
+    }
+    return result;
+}
+
+// GGX of those widths, drawn out along a way across the surface when they differ, widened by a light of some size.
+float open_ggx(vec3 n, vec3 h, vec2 alphas, vec3 way, float spread) {
+    float n_h = clamp(dot(n, h), 0.0, 1.0);
+    float result = 0.0;
+    if (alphas.x - alphas.y > 0.00001 && dot(way, way) > 0.001) {
+        vec3 along = normalize(way - n * dot(n, way));
+        vec3 across = cross(n, along);
+        vec2 widened = sqrt(alphas * alphas + vec2(spread));
+        result = ggx_anisotropic(n_h, dot(along, h), dot(across, h), widened.x, widened.y);
+    } else {
+        result = ggx_lit_by(n_h, sqrt(alphas.x * alphas.y), spread);
+    }
+    return result;
+}
+
+// Smith's height-correlated masking over four n.v n.l, of a lobe of mean width alpha.
+float open_visible(float n_v, float n_l, float alpha) {
+    float alpha_squared = alpha * alpha;
+    float at_light = sqrt(alpha_squared + (1.0 - alpha_squared) * n_l * n_l);
+    float at_view = sqrt(alpha_squared + (1.0 - alpha_squared) * n_v * n_v);
+    return 0.5 / max(at_light * n_v + at_view * n_l, 0.0001);
+}
+
+// The metal's Fresnel: F82-tint, its edge tinted by the specular colour.
+vec3 open_metal_alone(vec3 colour, float cosine) {
+    vec3 tint = open_specular.rgb;
+    vec3 schlick_curve = colour + (vec3(1.0) - colour) * open_fifth(1.0 - cosine);
+    vec3 result = schlick_curve;
+    if (tint.r + tint.g + tint.b < 3.0) {
+        vec3 at_dip = colour + (vec3(1.0) - colour) * open_fifth(1.0 - open_dip_cosine);
+        float over = 1.0 - cosine;
+        float dip_over = 1.0 - open_dip_cosine;
+        float bend = cosine * over * open_fifth(over) / (open_dip_cosine * dip_over * open_fifth(dip_over));
+        result = max(schlick_curve - (at_dip - tint * at_dip) * bend, vec3(0.0));
+    }
+    return result;
+}
+
+vec3 open_metal(vec3 colour, float cosine) {
+    return open_metal_alone(colour, cosine) * open_specular.w;
+}
+
+// What the whole lobe of the metal gives back seen n_v from straight on: its colour's and its edge's shares, the edge
+// bent as F82 bends it there.
+vec3 open_metal_whole(vec3 colour, float n_v, vec2 albedo_fit, vec3 at_view) {
+    vec3 schlick_curve = colour + (vec3(1.0) - colour) * open_fifth(1.0 - n_v);
+    return (colour * albedo_fit.x + vec3(albedo_fit.y)) * (at_view / max(schlick_curve, vec3(0.0001)));
+}
+
+// Belcour and Barla's fit of what a film's path difference gives, in XYZ.
+vec3 open_film_sensitivity(float path, vec3 shift) {
+    float phase = 2.0 * pi * path * 0.000000001;
+    vec3 value = vec3(0.00000000000054856, 0.00000000000044201, 0.00000000000052481);
+    vec3 centre = vec3(1681000.0, 1795300.0, 2208400.0);
+    vec3 spread = vec3(4327800000.0, 9304600000.0, 6612100000.0);
+    vec3 xyz = value * sqrt(spread * (2.0 * pi)) * cos(centre * phase + shift) * exp(-spread * (phase * phase));
+    xyz.x = xyz.x + 0.000000000000097470 * sqrt(2.0 * pi * 4528200000.0) * cos(2239900.0 * phase + shift.x) * exp(-4528200000.0 * phase * phase);
+    return xyz / 0.00000010685;
+}
+
+// The sum of the beams of one polarization: what the film's face reflects, what is under it, the turn they take
+// between them, in XYZ.
+vec3 open_film_beams(float face, vec3 under, vec3 turn, float path) {
+    float through = 1.0 - face;
+    vec3 between = sqrt(max(under * face, vec3(0.0)));
+    vec3 kept = under * (through * through) / (vec3(1.0) - under * face);
+    vec3 beam = (kept - vec3(through)) * between;
+    vec3 sum = vec3(face) + kept + beam * open_film_sensitivity(path, turn) * 2.0;
+    beam = beam * between;
+    return sum + beam * open_film_sensitivity(2.0 * path, turn * 2.0) * 2.0;
+}
+
+// Fresnel's factor as it is, for each polarization.
+vec2 open_fresnel_polarized(float cosine, float eta) {
+    float cosine_squared = clamp(cosine, 0.0, 1.0) * clamp(cosine, 0.0, 1.0);
+    float sine_squared = 1.0 - cosine_squared;
+    float inner = max(eta * eta - sine_squared, 0.0);
+    float sum = inner + cosine_squared;
+    float twice = 2.0 * sqrt(inner) * clamp(cosine, 0.0, 1.0);
+    float perpendicular = (sum - twice) / (sum + twice);
+    float other = cosine_squared * inner + sine_squared * sine_squared;
+    float other_twice = twice * sine_squared;
+    return vec2(perpendicular * (other - other_twice) / (other + other_twice), perpendicular);
+}
+
+vec3 open_from_xyz(vec3 xyz) {
+    return clamp(vec3(2.3706743 * xyz.x - 0.9000405 * xyz.y - 0.4706338 * xyz.z, -0.5138850 * xyz.x + 1.4253036 * xyz.y + 0.0885814 * xyz.z,
+                      0.0052982 * xyz.x - 0.0146949 * xyz.y + 1.0093968 * xyz.z), vec3(0.0), vec3(1.0));
+}
+
+// What the dielectric mirrors at a cosine under its film: the Airy sum as MaterialX has it, by polarization.
+vec3 open_film_dielectric(float cosine) {
+    float film = open_fuzz_film.w;
+    float eta = open_coat_dark.w;
+    float inside_squared = 1.0 - (1.0 - cosine * cosine) / (film * film);
+    vec3 result = vec3(1.0);
+    if (inside_squared > 0.0) {
+        float inside = sqrt(inside_squared);
+        vec2 face = open_fresnel_polarized(cosine, film);
+        vec2 under = open_fresnel_polarized(inside, eta / film);
+        float first = cosine < 1.0 / sqrt(1.0 + film * film) ? 0.0 : pi;
+        float past = eta * eta - film * film * (1.0 - inside_squared);
+        float turn_parallel = eta * eta * eta * eta * inside_squared - film * film * max(past, 0.0) > 0.0 ? 0.0 : pi;
+        float turn_perpendicular = max(past, 0.0) - film * film * inside_squared > 0.0 ? 0.0 : pi;
+        float path = 2.0 * film * inside * open_fuzz_film.z;
+        result = open_from_xyz((open_film_beams(face.x, vec3(under.x), vec3(turn_parallel + first), path)
+                                + open_film_beams(face.y, vec3(under.y), vec3(turn_perpendicular + pi), path)) * 0.5);
+    }
+    return result;
+}
+
+// What the metal mirrors at a cosine under its film, its colour's IOR real as MaterialX takes it. Each polarization
+// meets the metal's whole reflectance: MaterialX 1.39 gives each half of it, which halves a metal under a film.
+vec3 open_film_metal(float cosine, vec3 colour) {
+    float film = open_fuzz_film.w;
+    float inside_squared = 1.0 - (1.0 - cosine * cosine) / (film * film);
+    vec3 result = vec3(1.0);
+    if (inside_squared > 0.0) {
+        float inside = sqrt(inside_squared);
+        vec2 face = open_fresnel_polarized(cosine, film);
+        vec3 under = open_metal_alone(colour, inside);
+        vec3 root = sqrt(clamp(colour, vec3(0.01), vec3(0.99)));
+        vec3 ior = (vec3(1.0) + root) / (vec3(1.0) - root);
+        vec3 turn = vec3(ior.x < film ? pi : 0.0, ior.y < film ? pi : 0.0, ior.z < film ? pi : 0.0);
+        float first = cosine < 1.0 / sqrt(1.0 + film * film) ? 0.0 : pi;
+        float path = 2.0 * film * inside * open_fuzz_film.z;
+        result = open_from_xyz((open_film_beams(face.x, under, turn + vec3(first), path) + open_film_beams(face.y, under, turn + vec3(pi), path)) * 0.5);
+    }
+    return result;
+}
+
+// What a whole lobe with a film gives back: between what the film mirrors from here, for a smooth one, and a rough
+// one's average.
+vec3 open_film_dielectric_whole(float n_v, vec2 albedo_fit, float alpha) {
+    return mix(open_film_dielectric(n_v), open_film_dielectric(1.0) * albedo_fit.x + vec3(albedo_fit.y), sqrt(alpha));
+}
+
+vec3 open_film_metal_whole(float n_v, vec3 colour, vec2 albedo_fit, float alpha) {
+    return mix(open_film_metal(n_v, colour), open_film_metal(1.0, colour) * albedo_fit.x + vec3(albedo_fit.y), sqrt(alpha));
+}
+
+float open_fujii_albedo(float cosine, float roughness) {
+    float scale = 1.0 / (1.0 + 0.28779 * roughness);
+    float sine = sqrt(max(1.0 - cosine * cosine, 0.0));
+    float shape = sine * (acos(clamp(cosine, -1.0, 1.0)) - sine * cosine)
+        + 2.0 * (sine / max(cosine, 0.0001) * (1.0 - sine * sine * sine) - sine) / 3.0;
+    return scale + roughness * scale * shape * inverse_pi;
+}
+
+// What EON's diffuse gives back of a colour, lit from l, times pi: Lambert's colour where it is not rough.
+vec3 open_diffuse(vec3 colour, float n_v, float n_l, float l_v, float roughness) {
+    vec3 result = colour;
+    if (roughness > 0.0) {
+        float between = l_v - n_l * n_v;
+        float over = between > 0.0 ? between / max(max(n_l, n_v), 0.0001) : between;
+        float scale = 1.0 / (1.0 + 0.28779 * roughness);
+        vec3 single = colour * (scale * (1.0 + roughness * over));
+        float mean = scale * (1.0 + 0.07250 * roughness);
+        vec3 many = colour * colour * mean / (vec3(1.0) - colour * max(1.0 - mean, 0.0));
+        result = single + many * (max(1.0 - open_fujii_albedo(n_v, roughness), 0.0001) * max(1.0 - open_fujii_albedo(n_l, roughness), 0.0001)
+                                  / max(1.0 - mean, 0.0001));
+    }
+    return result;
+}
+
+// What the diffuse gives back of all light round it, seen n_v from straight on.
+vec3 open_diffuse_whole(vec3 colour, float n_v, float roughness) {
+    vec3 result = colour;
+    if (roughness > 0.0) {
+        float scale = 1.0 / (1.0 + 0.28779 * roughness);
+        float mean = scale * (1.0 + 0.07250 * roughness);
+        vec3 many = colour * colour * mean / (vec3(1.0) - colour * max(1.0 - mean, 0.0));
+        result = mix(many, colour, clamp(open_fujii_albedo(n_v, roughness), 0.0, 1.0));
+    }
+    return result;
+}
+
+// How much of the light the fuzz's hairs throw back, seen at a cosine: Zeltner's fit.
+float open_fuzz_albedo(float cosine, float roughness) {
+    float width = roughness * (0.0206607 + 1.58491 * roughness) / (0.0379424 + roughness * (1.32227 + roughness));
+    float middle = roughness * (-0.193854 + roughness * (-1.14885 + roughness * (1.7932 - 0.95943 * roughness * roughness))) / (0.046391 + roughness);
+    float floor_value = roughness * (0.000654023 + (-0.0207818 + 0.119681 * roughness) * roughness) / (1.26264 + roughness * (-1.92021 + roughness));
+    float spread = (cosine - middle) / width;
+    return exp(-0.5 * spread * spread) / (width * 2.50662827) + floor_value;
+}
+
+float open_fuzz_scale(float cosine, float roughness) {
+    return (2.58126 * cosine + 0.813703 * roughness) * roughness / (1.0 + 0.310327 * cosine * cosine + 2.60994 * cosine * roughness);
+}
+
+float open_fuzz_lean(float cosine, float roughness) {
+    return sqrt(1.0 - cosine) * (roughness - 1.0) * roughness * roughness * roughness
+        / (0.0000254053 + 1.71228 * cosine - 1.71506 * cosine * roughness + 1.34174 * roughness * roughness);
+}
+
+// The frame a surface is seen in about n: x the view along it.
+vec3 open_view_across(vec3 n, vec3 v) {
+    vec3 flat_view = v - n * dot(n, v);
+    float flat_length = length(flat_view);
+    return flat_length > 0.0001 ? flat_view / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+}
+
+// The fuzz's lobe times n.l, its albedo left out: the LTC's, seen at v, from l.
+float open_fuzz_lobe(vec3 n, vec3 v, vec3 l, float n_v, float roughness) {
+    vec3 x_axis = open_view_across(n, v);
+    float scale = open_fuzz_scale(n_v, roughness);
+    float lean = open_fuzz_lean(n_v, roughness);
+    float n_l = dot(l, n);
+    vec3 turned = vec3(scale * dot(l, x_axis) + lean * n_l, scale * dot(l, cross(n, x_axis)), n_l);
+    float stretch = scale / max(dot(turned, turned), 0.000001);
+    return max(turned.z, 0.0) * inverse_pi * stretch * stretch;
+}
+
+// What the dielectric under a coat scatters, as much subsurface as it has: its colour, the darkening reads.
+vec3 open_scatter_colour(vec3 albedo) {
+    return mix(albedo, open_sub.rgb, open_sub.w);
+}
+
+// What the coat does to what is under it, seen at n_v: as its coverage says, its colour, what it mirrors away, and the
+// light bouncing inside it that the base takes (the specification's coat darkening, by MaterialX's estimate of what
+// the base gives back).
+vec3 open_under_coat(vec3 albedo, float metallic, float n_v) {
+    float weight = open_coat.w;
+    vec3 result = vec3(1.0);
+    if (weight > 0.0) {
+        vec2 alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
+        vec2 albedo_fit = open_lobe_albedo(n_v, sqrt(alphas.x * alphas.y));
+        float mirrored = (open_coat_gloss.z * albedo_fit.x + albedo_fit.y) * open_kept(albedo_fit, vec3(open_fresnel(n_v, open_coat_gloss.w))).x;
+        float inside_reflected = open_coat_dark.y;
+        vec3 under = mix(open_scatter_colour(albedo), albedo * open_specular.w, metallic);
+        vec3 dark = vec3(1.0 - inside_reflected) / max(vec3(1.0) - under * inside_reflected, vec3(0.0001));
+        dark = mix(vec3(1.0), dark, weight * open_coat_dark.x);
+        result = mix(vec3(1.0), open_coat.rgb, weight) * (1.0 - weight * clamp(mirrored, 0.0, 1.0)) * dark;
+    }
+    return result;
+}
+
+// What of the light the surface gives off comes through its coat, seen at n_v.
+vec3 open_emission_kept(float n_v) {
+    float through = (1.0 - open_coat_gloss.z) * (1.0 - open_fifth(1.0 - clamp(n_v, 0.0, 1.0)));
+    return mix(vec3(1.0), open_coat.rgb * through, open_coat.w);
+}
+
+// A way across the surface turned by the material's rotation, in the frame of the tangent and the bitangent (which
+// points against the pictures' v).
+vec3 open_turned_way(vec2 way, float turn, vec3 tangent, vec3 bitangent) {
+    float turn_cos = cos(turn);
+    float turn_sin = sin(turn);
+    return tangent * (way.x * turn_cos - way.y * turn_sin) - bitangent * (way.y * turn_cos + way.x * turn_sin);
+}
+
+// What every light has alike, once a pixel: the dielectric's Fresnel by its ratio of IORs under as much coat as there
+// is (modulated_ior), the coat's normal, the ways anisotropy draws the lobes out, and the lobe seen from here.
+void open_view(uint material, vec2 uv, vec3 n, vec3 v, vec3 vertex_normal, vec3 tangent, vec3 bitangent, vec3 albedo, float roughness,
+               float metallic, float ior) {
+    open_albedo = albedo;
+    open_metallic = metallic;
+    float ratio = mix(ior, ior / max(open_coat_gloss.w, 0.01), open_coat.w);
+    float reflects = (1.0 - ratio) / (1.0 + ratio);
+    float f0 = clamp(reflects * reflects * open_specular.w, 0.0, 1.0);
+    float root = min(sqrt(f0), 0.999);
+    float side = ratio < 1.0 ? -1.0 : 1.0;
+    open_base.z = f0;
+    open_coat_dark.w = (1.0 + side * root) / (1.0 - side * root);
+    open_coat_normal = vertex_normal;
+    open_along = vec3(0.0);
+    open_coat_along = vec3(0.0);
+    bool grained = open_base.y > 0.0 || open_coat_gloss.y > 0.0;
+    if ((open_coat.w > 0.0 || grained) && dot(tangent, tangent) > 0.001) {
+        vec4 maps_colours = material_at(material, 35u);
+        if (maps_colours.w >= 0.0) {
+            open_coat_normal = mapped_normal(picture_numbers(floor(maps_colours.w * 0.25), uv).xyz, 1.0, tangent, bitangent, vertex_normal);
+        }
+        if (grained) {
+            vec4 maps_ways = material_at(material, 36u);
+            float turn = material_at(material, 29u).x;
+            vec2 way = open_mapped_way(maps_ways.x, uv, vec2(1.0, 0.0));
+            open_along = open_turned_way(way, turn, tangent, bitangent);
+            open_coat_along = open_turned_way(open_mapped_way(maps_ways.y, uv, way), turn, tangent, bitangent);
+        }
+    }
+    float n_v = clamp(dot(n, v), 0.0001, 1.0);
+    float rough = open_roughened(roughness);
+    vec2 alphas = open_alphas(rough, open_base.y);
+    float mean = sqrt(alphas.x * alphas.y);
+    vec2 albedo_fit = open_lobe_albedo(n_v, mean);
+    float one = max(albedo_fit.x + albedo_fit.y, 0.05);
+    open_kept_by = (1.0 - one) / one;
+    open_lobe_whole = vec4(alphas, albedo_fit);
+    open_lobe = vec4(n_v, rough, mean, 0.0);
+    open_whole = vec3(0.0);
+    open_not_mirrored = 0.0;
+    if (metallic < 1.0) {
+        open_lobe.w = open_fresnel(n_v, open_coat_dark.w);
+        open_whole = vec3(open_dielectric_whole(open_base.z, albedo_fit));
+        if (open_fuzz_film.y > 0.0) {
+            open_whole = mix(open_whole, open_film_dielectric_whole(n_v, albedo_fit, mean), open_fuzz_film.y);
+        }
+        open_not_mirrored = max(1.0 - dot(open_whole, vec3(1.0 / 3.0)) * (1.0 + open_lobe.w * open_kept_by), 0.0);
+    }
+}
+
+// The light that leaves toward the eye of a light, a unit of it times colour, from l: n_l what the diffuse gets of it
+// (a round light's share), spread how much its size widens the lobes, gloss its share for what mirrors. What goes
+// under the surface to come out further round it is added to scattered_light instead.
+vec3 open_shine(vec3 n, vec3 v, vec3 l, float n_l, float spread, float gloss, vec3 colour) {
+    vec3 albedo = open_albedo;
+    float metallic = open_metallic;
+    float signed_gloss = dot(n, l);
+    float coat_signed = dot(open_coat_normal, l);
+    vec3 result = vec3(0.0);
+    if (n_l > 0.0 || signed_gloss > 0.0 || (open_coat.w > 0.0 && coat_signed > 0.0)) {
+        float gloss_n_l = max(signed_gloss, 0.0001);
+        vec3 h = normalize(v + l);
+        float n_v = open_lobe.x;
+        float h_v = clamp(dot(h, v), 0.0, 1.0);
+        float mean = open_lobe.z;
+        float shape = signed_gloss > 0.0 ? open_ggx(n, h, open_lobe_whole.xy, open_along, spread) * open_visible(n_v, gloss_n_l, mean) * (gloss * gloss_n_l) : 0.0;
+        float film = open_fuzz_film.y;
+        vec3 under = vec3(0.0);
+        float scattered_share = 0.0;
+        if (metallic < 1.0) {
+            vec3 dielectric = vec3(open_fresnel(h_v, open_coat_dark.w));
+            if (film > 0.0) {
+                dielectric = mix(dielectric, open_film_dielectric(h_v), film);
+            }
+            scattered_share = n_l * inverse_pi * (1.0 - open_transmit.w) * open_not_mirrored * (1.0 - metallic);
+            vec3 scattered = open_diffuse(albedo, n_v, n_l, dot(l, v), open_base.x) * (scattered_share * (1.0 - open_sub.w));
+            under = open_specular.rgb * dielectric * (vec3(1.0) + dielectric * open_kept_by) * (shape * (1.0 - metallic)) + scattered;
+        }
+        if (metallic > 0.0) {
+            vec3 metal = open_metal(albedo, h_v);
+            if (film > 0.0) {
+                metal = mix(metal, open_film_metal(h_v, albedo) * open_specular.w, film);
+            }
+            under = under + metal * (vec3(1.0) + metal * open_kept_by) * (shape * metallic);
+        }
+        vec3 layers = vec3(1.0);
+        vec3 over = vec3(0.0);
+        if (open_coat.w > 0.0) {
+            float coat_v = max(dot(open_coat_normal, v), 0.0001);
+            layers = open_under_coat(albedo, metallic, coat_v);
+            if (coat_signed > 0.0) {
+                float coat_n_l = max(coat_signed, 0.0001);
+                vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
+                float coat_mean = sqrt(coat_alphas.x * coat_alphas.y);
+                float coat_fresnel = open_fresnel(h_v, open_coat_gloss.w);
+                vec3 coat_kept = open_kept(open_lobe_albedo(coat_v, coat_mean), vec3(coat_fresnel));
+                over = coat_kept * (open_coat.w * coat_fresnel * open_ggx(open_coat_normal, h, coat_alphas, open_coat_along, spread)
+                                    * open_visible(coat_v, coat_n_l, coat_mean) * gloss * coat_n_l);
+            }
+        }
+        if (open_fuzz.w > 0.0) {
+            float fuzz_albedo = clamp(open_fuzz_albedo(n_v, open_fuzz_film.x), 0.0, 1.0);
+            float kept = 1.0 - open_fuzz.w * fuzz_albedo;
+            layers = layers * kept;
+            over = over * kept + open_fuzz.rgb * (open_fuzz.w * fuzz_albedo * open_fuzz_lobe(n, v, l, n_v, open_fuzz_film.x));
+        }
+        result = (under * layers + over) * colour;
+        scattered_light = scattered_light + open_sub.rgb * (open_sub.w * scattered_share) * layers * colour;
+    }
+    return result;
+}
+
+// What an area light seen as kind, its middle at to_middle and its half sides across and along, gives toward the eye:
+// each lobe sees it through its own transform, the diffuse as Lambert's does (scattered, from lit.fxs) scaled by what
+// its roughness leaves of it seen from here, the coat and the fuzz through theirs.
+float area_seen(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 x_axis, vec3 y_axis, vec3 z_axis) {
+    float result = 0.0;
+    if (kind == light_disc) {
+        result = octagon_seen(to_middle, across, along, x_axis, y_axis, z_axis);
+    } else {
+        vec3 c0 = to_middle - across - along;
+        vec3 c1 = to_middle + across - along;
+        vec3 c2 = to_middle + across + along;
+        vec3 c3 = to_middle - across + along;
+        result = quad_seen(c0, c1, c2, c3, x_axis, y_axis, z_axis);
+        if (kind == light_tube) {
+            result = max(result, quad_seen(c3, c2, c1, c0, x_axis, y_axis, z_axis));
+        }
+    }
+    return result;
+}
+
+// One row of a lobe's transform drawn out along a grain: g the grain in the lobe's space, by how much along it and
+// against it.
+vec3 open_drawn_x(vec3 x_row, vec3 y_row, vec2 grain, vec2 by) {
+    return x_row + (x_row * grain.x + y_row * grain.y) * (grain.x * by.x) - (y_row * grain.x - x_row * grain.y) * (grain.y * by.y);
+}
+
+vec3 open_drawn_y(vec3 x_row, vec3 y_row, vec2 grain, vec2 by) {
+    return y_row + (x_row * grain.x + y_row * grain.y) * (grain.y * by.x) + (y_row * grain.x - x_row * grain.y) * (grain.x * by.y);
+}
+
+vec3 open_area(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 n, vec3 v, vec3 x_axis, vec3 y_axis, float scattered, float gloss,
+               vec3 colour) {
+    vec3 albedo = open_albedo;
+    float metallic = open_metallic;
+    float n_v = open_lobe.x;
+    float rough = open_lobe.y;
+    vec2 alphas = open_lobe_whole.xy;
+    vec2 albedo_fit = open_lobe_whole.zw;
+    vec3 dielectric = open_whole * (1.0 + open_lobe.w * open_kept_by);
+    vec3 metal = vec3(0.0);
+    if (metallic > 0.0) {
+        vec3 at_view = open_metal(albedo, n_v);
+        metal = open_metal_whole(albedo, n_v, albedo_fit, at_view);
+        if (open_fuzz_film.y > 0.0) {
+            metal = mix(metal, open_film_metal_whole(n_v, albedo, albedo_fit, open_lobe.z) * open_specular.w, open_fuzz_film.y);
+        }
+        metal = metal * (vec3(1.0) + at_view * open_kept_by);
+    }
+    float scattered_share = scattered * (1.0 - open_transmit.w) * open_not_mirrored * (1.0 - metallic);
+    vec3 diffuse_light = open_diffuse_whole(albedo, n_v, open_base.x) * (scattered_share * (1.0 - open_sub.w));
+    vec4 lobe = area_lobe(rough, n_v);
+    vec3 lobe_x = x_axis * lobe.x + n * lobe.y;
+    vec3 lobe_y = y_axis * lobe.z;
+    vec3 lobe_z = x_axis * lobe.w + n;
+    if (open_base.y > 0.0 && dot(open_along, open_along) > 0.001) {
+        vec3 grain = normalize(open_along - n * dot(n, open_along));
+        vec2 in_lobe = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
+        float mean_alpha = max(rough, open_least_roughness) * max(rough, open_least_roughness);
+        vec2 by = vec2(mean_alpha) / max(alphas, vec2(0.0001)) - vec2(1.0);
+        vec3 drawn_x = open_drawn_x(lobe_x, lobe_y, in_lobe, by);
+        lobe_y = open_drawn_y(lobe_x, lobe_y, in_lobe, by);
+        lobe_x = drawn_x;
+    }
+    float shone = gloss * area_seen(kind, to_middle, across, along, lobe_x, lobe_y, lobe_z);
+    vec3 under = open_specular.rgb * dielectric * (shone * (1.0 - metallic)) + metal * (shone * metallic) + diffuse_light;
+    vec3 layers = vec3(1.0);
+    vec3 over = vec3(0.0);
+    if (open_coat.w > 0.0) {
+        vec3 coat_n = open_coat_normal;
+        float coat_v = clamp(dot(coat_n, v), 0.0001, 1.0);
+        layers = open_under_coat(albedo, metallic, coat_v);
+        vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
+        vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
+        float coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
+        vec3 coat_side = open_view_across(coat_n, v);
+        vec3 coat_other = cross(coat_n, coat_side);
+        vec4 coat_lobe = area_lobe(open_coat_gloss.x, coat_v);
+        vec3 coat_x = coat_side * coat_lobe.x + coat_n * coat_lobe.y;
+        vec3 coat_y = coat_other * coat_lobe.z;
+        if (open_coat_gloss.y > 0.0 && dot(open_coat_along, open_coat_along) > 0.001) {
+            vec3 coat_grain = normalize(open_coat_along - coat_n * dot(coat_n, open_coat_along));
+            vec2 in_lobe = normalize(vec2(dot(coat_x, coat_grain), dot(coat_y, coat_grain)));
+            float mean_alpha = max(open_coat_gloss.x, open_least_roughness) * max(open_coat_gloss.x, open_least_roughness);
+            vec2 by = vec2(mean_alpha) / max(coat_alphas, vec2(0.0001)) - vec2(1.0);
+            vec3 drawn_x = open_drawn_x(coat_x, coat_y, in_lobe, by);
+            coat_y = open_drawn_y(coat_x, coat_y, in_lobe, by);
+            coat_x = drawn_x;
+        }
+        over = vec3(open_coat.w * coat_whole * gloss * area_seen(kind, to_middle, across, along, coat_x, coat_y, coat_side * coat_lobe.w + coat_n));
+    }
+    if (open_fuzz.w > 0.0) {
+        float fuzz_rough = open_fuzz_film.x;
+        float fuzz_albedo = clamp(open_fuzz_albedo(n_v, fuzz_rough), 0.0, 1.0);
+        float scale = open_fuzz_scale(n_v, fuzz_rough);
+        float lean = open_fuzz_lean(n_v, fuzz_rough);
+        float fuzz_seen = area_seen(kind, to_middle, across, along, x_axis * scale + n * lean, y_axis * scale, n);
+        float kept = 1.0 - open_fuzz.w * fuzz_albedo;
+        layers = layers * kept;
+        over = over * kept + open_fuzz.rgb * (open_fuzz.w * fuzz_albedo * fuzz_seen);
+    }
+    vec3 result = (under * layers + over) * colour;
+    vec3 under_surface = open_sub.rgb * (open_sub.w * scattered_share) * layers * colour;
+    scattered_light = scattered_light + under_surface;
+    return result;
+}
+
+// What is behind it, read along a ray bent by an IOR, going depth on (or as far as what is behind, unsaid).
+vec3 open_seen_behind(vec3 here, vec3 n, vec3 v, float ior, float depth, float roughness) {
+    float ratio = 1.0 / max(ior, 0.01);
+    float cosine = dot(n, v);
+    float inside = 1.0 - ratio * ratio * (1.0 - cosine * cosine);
+    vec3 ray = inside > 0.0 ? -v * ratio + n * (ratio * cosine - sqrt(inside)) : -v;
+    return light_behind(here, ray, depth, roughness);
+}
+
+// The light that comes through it: bent as its IOR says unless it is a thin sheet, split by its Abbe number, blurred
+// as much as it is rough, coloured by the way through it, and what scatters in the medium added.
+vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness, vec3 around) {
+    bool thin = open_base.w > 0.5;
+    float ior = open_coat_dark.w;
+    vec3 seen = vec3(0.0);
+    if (open_medium.y > 0.0 && !thin) {
+        float spread = open_medium.y * (ior - 1.0) / max(open_medium.z, 1.0);
+        seen.r = open_seen_behind(here, n, v, ior - spread * 0.5, open_depth_unsaid, roughness).r;
+        seen.g = open_seen_behind(here, n, v, ior, open_depth_unsaid, roughness).g;
+        seen.b = open_seen_behind(here, n, v, ior + spread * 0.5, open_depth_unsaid, roughness).b;
+    } else {
+        seen = open_seen_behind(here, n, v, thin ? 1.0 : ior, thin ? 0.0 : open_depth_unsaid, roughness);
+    }
+    vec3 tint = open_transmit.rgb;
+    if (open_medium.x > 0.0 && !thin) {
+        // Beer's law, along the slant of the ray through the depth it says.
+        float cosine = max(dot(n, v), 0.05);
+        tint = pow(max(tint, vec3(0.0001)), vec3(1.0 / sqrt(max(1.0 - (1.0 - cosine * cosine) / (ior * ior), 0.01))));
+    }
+    float forward = 1.0 + open_medium.w * dot(n, v) * 0.5;
+    return seen * tint + open_scatter * around * forward;
+}
+
+// The light from everywhere, around, on the surface: what it mirrors as much as specular_left leaves it, what it lets
+// through, what its coat mirrors, and what it scatters as much as occlusion leaves it, under its coat and fuzz.
+vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, float occlusion, float specular_left) {
+    vec3 albedo = open_albedo;
+    float metallic = open_metallic;
+    float n_v = open_lobe.x;
+    vec2 albedo_fit = open_lobe_whole.zw;
+    vec3 mirror = open_specular.rgb * open_whole * ((1.0 + open_lobe.w * open_kept_by) * (1.0 - metallic));
+    if (metallic > 0.0) {
+        vec3 at_view = open_metal(albedo, n_v);
+        vec3 metal = open_metal_whole(albedo, n_v, albedo_fit, at_view);
+        if (open_fuzz_film.y > 0.0) {
+            metal = mix(metal, open_film_metal_whole(n_v, albedo, albedo_fit, open_lobe.z) * open_specular.w, open_fuzz_film.y);
+        }
+        mirror = mirror + metal * (vec3(1.0) + at_view * open_kept_by) * metallic;
+    }
+    vec3 under = mirror * around * specular_left;
+    if (open_transmit.w > 0.0) {
+        under = under + open_transmitted(here, n, v, open_lobe.y, around) * (open_transmit.w * (1.0 - metallic) * open_not_mirrored);
+    }
+    float scattered_share = (1.0 - metallic) * (1.0 - open_transmit.w) * open_not_mirrored * occlusion;
+    under = under + open_diffuse_whole(albedo, n_v, open_base.x) * around * (scattered_share * (1.0 - open_sub.w));
+    vec3 layers = vec3(1.0);
+    vec3 over = vec3(0.0);
+    if (open_coat.w > 0.0) {
+        float coat_v = max(dot(open_coat_normal, v), 0.0001);
+        layers = open_under_coat(albedo, metallic, coat_v);
+        vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
+        vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
+        float coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
+        over = around * (open_coat.w * coat_whole * specular_left);
+    }
+    if (open_fuzz.w > 0.0) {
+        float fuzz = open_fuzz.w * clamp(open_fuzz_albedo(n_v, open_fuzz_film.x), 0.0, 1.0);
+        layers = layers * (1.0 - fuzz);
+        over = over * (1.0 - fuzz) + open_fuzz.rgb * around * (fuzz * occlusion);
+    }
+    vec3 result = under * layers + over;
+    vec3 under_surface = open_sub.rgb * around * (open_sub.w * scattered_share) * layers;
+    scattered_light = scattered_light + under_surface;
+    return result;
+}

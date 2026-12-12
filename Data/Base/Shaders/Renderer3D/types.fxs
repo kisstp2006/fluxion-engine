@@ -101,6 +101,7 @@ struct Vertex {
     uint normal;
     float u;
     float v;
+    uint tangent;
 }
 
 // A run of up to 32 meshlets of one instance, and which of them are still to be tested.
@@ -134,8 +135,8 @@ struct ClusterVertex {
     uint material;
     // The cluster's number | phase << 31.
     uint cluster;
-    // One where its instance is mirrored, so that its pixels can tell which face they show.
-    uint mirrored;
+    // The folded tangent with the low bit reserved for mirrored instances.
+    uint tangent_facing;
 }
 
 // One instance's vertices to bend this frame: its morphs first, then its bones.

@@ -42,11 +42,20 @@ internal sealed class GeometryPool : IDisposable
         public float[] LeastErrors = [];
         public int[] FinerAway = [];
         public float MostPageError;
+        /// <summary>Its surfaces drawn after the opaque ones, which have no meshlets.</summary>
+        public AfterSurface[] After = [];
     }
+
+    /// <summary>A surface drawn after the opaque ones, from its triangles' corners among <see cref="AfterIndices"/>:
+    /// where they start and how many, its material's place, the middle of its corners in the mesh's space, what it is
+    /// sorted by, whether it is drawn with weighted blending rather than sorted, whether it shows what is behind it bent,
+    /// and whether both its faces are drawn.</summary>
+    internal readonly record struct AfterSurface(int FirstIndex, int IndexCount, uint Material, Vector3 Middle, bool Weighted, bool Refracts,
+                                                 bool DoubleSided);
 
     public GeometryPool(Device device)
     {
-        Vertices = new(device, "3D vertices", FirstVertices);
+        Vertices = new(device, "3D vertices", FirstVertices, BufferKind.Vertex);
         Meshlets = new(device, "3D meshlets", FirstMeshlets);
         MeshletData = new(device, "3D meshlet words", FirstMeshlets * 64);
         Meshes = new(device, "3D meshes", FirstMeshes);
@@ -56,6 +65,7 @@ internal sealed class GeometryPool : IDisposable
         MorphDeltas = new(device, "3D morph deltas", 1);
         MeshletSkins = new(device, "3D meshlet bones", 1);
         MeshletBones = new(device, "3D meshlet bone list", 1);
+        AfterIndices = new(device, "3D corners drawn after", 1, BufferKind.Index);
         Streaming = new ClusterStreaming(this);
     }
 
@@ -69,11 +79,15 @@ internal sealed class GeometryPool : IDisposable
     public GpuList<GpuMorphDelta> MorphDeltas { get; }
     public GpuList<GpuMeshletSkin> MeshletSkins { get; }
     public GpuList<uint> MeshletBones { get; }
+    /// <summary>The corners of the triangles of the surfaces drawn after the opaque ones, each its vertex's number in its
+    /// mesh.</summary>
+    public GpuList<uint> AfterIndices { get; }
     public List<Entry> Entries { get; } = [];
     public ClusterStreaming Streaming { get; }
 
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
-    /// each kind finest level first, each with its material's place.</summary>
+    /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of
+    /// corners instead, and the mesh then kept whole.</summary>
     public Entry Add(Mesh3D mesh, MaterialTable materials)
     {
         if (mesh.GpuIndex >= 0) return Entries[mesh.GpuIndex];
@@ -83,17 +97,22 @@ internal sealed class GeometryPool : IDisposable
         var surfaceMaterials = new int[mesh.Surfaces.Length];
         var surfaceMasked = new bool[mesh.Surfaces.Length];
         var surfaceTwoSided = new bool[mesh.Surfaces.Length];
+        var surfaceAfter = new bool[mesh.Surfaces.Length];
+        var anyAfter = false;
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
             var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
             surfaceMaterials[surface] = index;
             surfaceMasked[surface] = material.AlphaMode == AlphaMode3D.Mask;
             surfaceTwoSided[surface] = material.DoubleSided;
+            surfaceAfter[surface] = material.DrawnAfter;
+            anyAfter |= material.DrawnAfter;
+            if (material.OpenPbr is not null || material.Anisotropy != 0) mesh.PrepareTangents();
         }
         var entry = new Entry { Mesh = mesh, Index = Entries.Count };
         var vertexCount = mesh.VertexCount;
         // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
-        var streamed = Streaming.Takes(mesh);
+        var streamed = !anyAfter && Streaming.Takes(mesh);
         int[]? keptPlace = null;
         var keptCount = vertexCount;
         if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
@@ -127,6 +146,7 @@ internal sealed class GeometryPool : IDisposable
         foreach (var at in KindAndLevelOrder(meshlets, surfaceMasked, levelCount))
         {
             ref readonly var meshlet = ref meshlets[at];
+            if (surfaceAfter[meshlet.Surface]) continue;
             ref var level = ref levels[meshlet.Level];
             if (surfaceMasked[meshlet.Surface])
             {
@@ -201,6 +221,7 @@ internal sealed class GeometryPool : IDisposable
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
+        if (anyAfter) entry.After = AfterSurfaces(mesh, surfaceAfter, surfaceMaterials, materials);
         Meshes.Add(new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
@@ -214,7 +235,26 @@ internal sealed class GeometryPool : IDisposable
         return entry;
     }
 
-    /// <summary>A mesh's vertex as the GPU keeps it.</summary>
+    /// <summary>The surfaces of <paramref name="mesh"/> drawn after the opaque ones, their corners added to
+    /// <see cref="AfterIndices"/>.</summary>
+    private AfterSurface[] AfterSurfaces(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials)
+    {
+        var after = new List<AfterSurface>();
+        for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
+        {
+            if (!surfaceAfter[surface]) continue;
+            var (firstIndex, indexCount, handle) = mesh.Surfaces[surface];
+            var corners = mesh.Indices.AsSpan(firstIndex, indexCount);
+            var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
+            foreach (var corner in corners) (low, high) = (Vector3.Min(low, mesh.Positions[corner]), Vector3.Max(high, mesh.Positions[corner]));
+            var material = materials.Resolve(handle).Material;
+            var refracts = material.Transmission > 0 || material.OpenPbr is { TransmissionWeight: > 0 };
+            after.Add(new AfterSurface(AfterIndices.Add(corners), indexCount, (uint)surfaceMaterials[surface], (low + high) / 2,
+                material.Transparency == Transparency3D.WeightedBlended, refracts, material.DoubleSided));
+        }
+        return [.. after];
+    }
+
     /// <summary>The UV a unit of a meshlet's surface spans, the root of their areas' ratio over its triangles; nought
     /// where it has no area or no UV.</summary>
     private static float UvDensity(Mesh3D mesh, ReadOnlySpan<uint> vertices, ReadOnlySpan<uint> triangles)
@@ -236,7 +276,7 @@ internal sealed class GeometryPool : IDisposable
     }
 
     internal static GpuVertex Vertex(Mesh3D mesh, int vertex) =>
-        new() { Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex] };
+        new() { Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex], Tangent = mesh.Tangents?[vertex] ?? 0 };
 
     private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
 
@@ -384,6 +424,7 @@ internal sealed class GeometryPool : IDisposable
         remade |= MorphDeltas.Upload();
         remade |= MeshletSkins.Upload();
         remade |= MeshletBones.Upload();
+        remade |= AfterIndices.Upload();
         return remade;
     }
 
@@ -399,5 +440,6 @@ internal sealed class GeometryPool : IDisposable
         MorphDeltas.Dispose();
         MeshletSkins.Dispose();
         MeshletBones.Dispose();
+        AfterIndices.Dispose();
     }
 }

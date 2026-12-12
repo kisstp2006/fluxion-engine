@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light subsurface.fxs spread under the surfaces put back into the frame's light: a square over each tile it
+// listed, an instance a tile, drawn into the light where it wrote a pixel's, the light being a target the shading
+// draws into and not an image a pass can write.
+#include "view.fxs"
+
+texture2d scattered : 0;
+// The tile, its column and its row times 65536: one an instance.
+attribute uint tile : 0;
+
+const float tile_side = 8.0;
+
+vertex {
+    uint corner = uint(vertex_index);
+    // Two triangles: corners 0, 1, 2 and 2, 1, 3 of the square.
+    uint square_corner = corner < 3u ? corner : (corner == 3u ? 2u : (corner == 4u ? 1u : 3u));
+    vec2 pixel = (vec2(float(tile & 65535u), float(tile >> 16u)) + vec2(float(square_corner & 1u), float(square_corner >> 1u))) * tile_side;
+    position = vec4(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0, 0.0, 1.0);
+}
+
+fragment {
+    vec4 spread = texel_fetch(scattered, ivec2(frag_coord), 0);
+    if (spread.a <= 0.0) {
+        discard;
+    }
+    target = spread;
+}

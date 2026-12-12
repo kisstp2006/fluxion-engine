@@ -43,6 +43,33 @@ using var files = new GameFiles(folder, Path.Combine(folder, "user"));
 var mode = args.Length > 0 ? args[0] : "test";
 // "levels" checks the levels of detail alone, on every device.
 var levelsOnly = mode == "levels";
+if (mode == "rooms")
+{
+    // Match stress --frames 600 at 720p. Report means alongside the usual medians.
+    Bench.Run(files, args.Length > 1 ? args[1] : null, roomsOnly: true);
+    return;
+}
+if (mode == "materials")
+{
+    MaterialXImport.Run(files, folder, Check);
+    SurfaceShaders.Reading(Check);
+    var backend = args.Length > 1 ? Enum.Parse<Fluxion.Rhi.Backend>(args[1], true) : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && backend != Fluxion.Rhi.Backend.D3D11;
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is not { Length: > 0 } avatar || !File.Exists(avatar))
+        throw new InvalidOperationException("Set FLUXION_TEST_VRM to the skin test model.");
+    if (!File.Exists(MaterialXSpheres.Python) || !File.Exists(Cycles.Blender))
+        throw new InvalidOperationException("The materials suite needs Blender and MaterialX.");
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+    {
+        Transparency.Run(gpu, files, path, Check);
+        SurfaceShaders.Run(gpu, files, path, Check);
+        MaterialXSpheres.Run(gpu, files, path, folder, Check);
+        Skin.Run(gpu, files, path, avatar, folder, Check);
+        Console.WriteLine($"{backend} {path}: {checks} cumulative materials checks passed");
+    }
+    return;
+}
 if (mode == "bench")
 {
     Bench.Run(files, args.Length > 1 ? args[1] : null);
@@ -53,6 +80,54 @@ if (mode == "cycles")
     // The spheres against Cycles alone on the first GPU, each sphere's worst cell said and both pictures saved.
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: Fluxion.Rhi.Backend.D3D12);
     Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), report: true);
+    return;
+}
+if (mode == "materialx")
+{
+    // The OpenPBR spheres against MaterialX and Cycles, each sphere's cells and pictures saved.
+    var backend = args.Length > 1 ? Enum.Parse<Fluxion.Rhi.Backend>(args[1], true) : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    MaterialXSpheres.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), report: true);
+    return;
+}
+if (mode == "transparency")
+{
+    // What is drawn after the opaque surfaces and what goes under them alone, on the first GPU through Direct3D 12 or
+    // the backend named, on each path it has.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Transparency.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+if (mode == "surfaces")
+{
+    // Custom surface shaders alone: read, then drawn on the first GPU through Direct3D 12 or the backend named, on each
+    // path it has.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    Action<bool, string> said = (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+    SurfaceShaders.Reading(said);
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        SurfaceShaders.Run(gpu, files, path, said);
+    return;
+}
+if (mode == "skin")
+{
+    // The avatar's skin alone, as FLUXION_TEST_VRM names it, on the first GPU through Direct3D 12 or the backend named;
+    // its pictures in the tests' folder, for a person to look at.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is not { Length: > 0 } avatarFile || !File.Exists(avatarFile))
+    {
+        Console.WriteLine("skin: FLUXION_TEST_VRM names no model");
+        return;
+    }
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Skin.Run(gpu, files, path, avatarFile, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
     return;
 }
 if (mode == "matrix")
@@ -134,6 +209,12 @@ if (!lightOnly)
     Check(finest == sphere.Indices.Length / 3 && finestTriangles.SetEquals(meshTriangles), "the finest meshlets hold every triangle, wound as the mesh winds it");
     Check(levels >= 3 && ordered, $"a ball made in code is simplified into coarser levels, each error no smaller than the one before ({levels} levels)");
 }
+
+// ---- MaterialX -----------------------------------------------------------------------------------
+
+// MaterialX documents read into materials, with no GPU.
+if (!lightOnly) MaterialXImport.Run(files, folder, Check);
+if (!lightOnly) SurfaceShaders.Reading(Check);
 
 // ---- The render graph --------------------------------------------------------------------------
 
@@ -219,11 +300,17 @@ foreach (var (name, open) in setups)
         {
             Lighting.Run(graphics, files, path, Check);
             Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: light in physical units, binned, toned, exposed and gathered as it should be");
+            Transparency.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be");
+            SurfaceShaders.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: custom surface shaders drawn as their materials and their own numbers say");
             // The spheres and the matrix are for the GPUs; WARP would take minutes over them.
             if (!graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal))
             {
                 Cycles.Run(graphics, files, path, folder, Check);
                 Console.WriteLine($"{name}, {path}: the material spheres within {Cycles.Tolerance:P0} of Cycles, {Cycles.AreaTolerance:P0} under a rectangle");
+                MaterialXSpheres.Run(graphics, files, path, folder, Check);
+                Console.WriteLine($"{name}, {path}: the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles");
                 DarkAndBright.Run(graphics, files, path, folder, Check);
                 Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
             }
@@ -246,6 +333,8 @@ foreach (var (name, open) in setups)
             {
                 Models.Run(graphics, files, path, model, Path.Combine(folder, $"avatar-{graphics.Device.Backend}-{path}.png"), Check);
                 Console.WriteLine($"{name}, {path}: the avatar drawn bent and with an expression");
+                Skin.Run(graphics, files, path, model, folder, Check);
+                Console.WriteLine($"{name}, {path}: the avatar's skin lit through in a dark room and in sun");
             }
     }
 }
@@ -671,6 +760,8 @@ static class Models
         public readonly List<Vector3> Middles = [];
         public readonly List<(Entity Entity, Matrix4x4[] RestBones)> Skinned = [];
         public readonly List<(Entity Entity, int Count)> Morphed = [];
+        /// <summary>The model's meshes, as the resources keep them.</summary>
+        public Handle<Mesh3D>[] Meshes = [];
     }
 
     /// <summary>Every mesh of <paramref name="model"/> in the stage's world where its nodes put it, the skinned ones
@@ -678,6 +769,7 @@ static class Models
     public static void Spawn(Stage stage, ImportedModel model, string name, Spawned into)
     {
         var meshes = ModelMeshes3D.Add(model, stage.Resources, name);
+        into.Meshes = meshes;
         var nodes = model.Nodes;
         var globals = new Matrix4x4[nodes.Count];
         for (var node = 0; node < nodes.Count; node++) globals[node] = Global(model, node);
@@ -781,7 +873,8 @@ static class Models
         return count == 0 ? 0 : (float)(sum / count);
     }
 
-    private static Matrix4x4 Global(ImportedModel model, int node)
+    /// <summary>Where a node of <paramref name="model"/> stands in the model's own space.</summary>
+    public static Matrix4x4 Global(ImportedModel model, int node)
     {
         var matrix = model.Nodes[node].LocalMatrix;
         for (var above = model.Nodes[node].Parent; above >= 0; above = model.Nodes[above].Parent) matrix *= model.Nodes[above].LocalMatrix;
@@ -802,16 +895,18 @@ static class Bench
     /// <summary>The lit rooms' lamp in each room and how far it reaches, as the Zig bench's, and their sun, in lux.</summary>
     private const float LampReach = 6, LampBelowCeiling = 0.3f, SunLux = 20_000;
 
-    public static void Run(GameFiles files, string? only)
+    public static void Run(GameFiles files, string? only, bool roomsOnly = false)
     {
         foreach (var (name, backend, adapter) in (ReadOnlySpan<(string, Fluxion.Rhi.Backend, Adapter)>)
                  [("Direct3D 12", Fluxion.Rhi.Backend.D3D12, Adapter.HighPerformance), ("Vulkan", Fluxion.Rhi.Backend.Vulkan, Adapter.HighPerformance),
                   ("Direct3D 11", Fluxion.Rhi.Backend.D3D11, Adapter.HighPerformance), ("Direct3D 12 low power", Fluxion.Rhi.Backend.D3D12, Adapter.LowPower),
                   ("Vulkan low power", Fluxion.Rhi.Backend.Vulkan, Adapter.LowPower)])
         {
+            if (roomsOnly && adapter != Adapter.HighPerformance) continue;
             if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var (width, height) in (ReadOnlySpan<(uint, uint)>)[(1920, 1080), (1280, 720)])
             {
+                if (roomsOnly && height != 720) continue;
                 GraphicsDevice graphics;
                 try
                 {
@@ -830,8 +925,9 @@ static class Bench
                         var label = $"{name} ({graphics.Device.Info.Renderer}), {path}, {width}x{height}";
                         // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
                         if (height == 1080) Grid(graphics, files, path, label);
-                        StressRooms(graphics, files, path, label, lit: false);
-                        StressRooms(graphics, files, path, label, lit: true);
+                        if (height == 1080) MaterialsBench.Run(graphics, files, path, label);
+                        if (!roomsOnly) StressRooms(graphics, files, path, label, lit: false);
+                        StressRooms(graphics, files, path, label, lit: true, matchZig: roomsOnly);
                     }
                 }
             }
@@ -866,7 +962,7 @@ static class Bench
     /// <summary>The Zig stress bench's rooms, walked through as it walks them: drawn as geometry alone, or lit by its
     /// lamp in each room and its sun (shadowless here) as a game would leave the renderer, with AgX, metered and local
     /// exposure and temporal antialiasing.</summary>
-    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit)
+    private static void StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit, bool matchZig = false)
     {
         using var stage = new Stage(graphics, files, path);
         if (lit)
@@ -928,12 +1024,12 @@ static class Bench
             eye.LookAt(eye.Position + new Vector3(MathF.Cos(turn), -0.05f, MathF.Sin(turn)), Vector3.UnitY);
             foreach (var spun in balls) spun.Get<Transform3D>().Value.RotateY(0.5f / FramesPerSecond);
         }
-        for (var frame = 0; frame < Warmup; frame++)
+        for (var frame = 0; frame < (matchZig ? 10 : Warmup); frame++)
         {
             Walk();
             stage.Draw();
         }
-        var (cpu, gpu, whole) = Measure(stage, _ => Walk());
+        var (cpu, gpu, whole) = Measure(stage, _ => Walk(), matchZig);
         var stats = stage.Renderer.ReadStats();
         var lighting = lit ? "-lit" : "";
         graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms{lighting}-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
@@ -951,12 +1047,13 @@ static class Bench
     /// <summary>The medians of the CPU's time over the renderer's frame, the GPU's over culling, the prepass and the
     /// pyramid, and the GPU's over the whole frame, each frame read back: the GPU done before the next begins, so the
     /// CPU's time has none of its waiting for the GPU.</summary>
-    private static (double CpuMilliseconds, double GpuMilliseconds, double FrameMilliseconds) Measure(Stage stage, Action<int> move)
+    private static (double CpuMilliseconds, double GpuMilliseconds, double FrameMilliseconds) Measure(Stage stage, Action<int> move, bool matchZig = false)
     {
-        var cpu = new List<double>(Timed);
-        var gpu = new List<double>(Timed);
-        var whole = new List<double>(Timed);
-        for (var frame = 0; frame < Timed; frame++)
+        var frames = matchZig ? 590 : Timed;
+        var cpu = new List<double>(frames);
+        var gpu = new List<double>(frames);
+        var whole = new List<double>(frames);
+        for (var frame = 0; frame < frames; frame++)
         {
             move(frame);
             stage.Graphics.DrawOnly(stage.Renderer);
@@ -965,6 +1062,8 @@ static class Bench
             if (stats.CullingMilliseconds > 0) gpu.Add(stats.CullingMilliseconds);
             if (stats.FrameMilliseconds > 0) whole.Add(stats.FrameMilliseconds);
         }
+        if (matchZig)
+            Console.WriteLine($"Mean over {cpu.Count} CPU and {whole.Count} GPU samples: CPU {cpu.Average():F3} ms, GPU {whole.Average():F3} ms");
         return (Median(cpu), Median(gpu), Median(whole));
     }
 

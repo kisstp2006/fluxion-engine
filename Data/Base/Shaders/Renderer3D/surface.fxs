@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What a custom surface shader (a .shader3d file, Renderer3D's SurfaceShader3D) reads and writes: the surface, filled
+// from its material before it runs and read back by the shading after; where the pixel is; and the colour helper the
+// Zig engine's shaders call. Included by lit.fxs before custom-surfaces.fxs, and on one line by SurfaceShader3D where
+// it checks a file alone, so nothing here may be a comment past the start of a line.
+
+// The surface: its colour (linear), alpha, metalness, roughness, emission in nits, its normal map's texel in the
+// surface's frame (nought to one, a flat one blue), and its occlusion.
+private vec3 ALBEDO;
+private float ALPHA;
+private float METALLIC;
+private float ROUGHNESS;
+private vec3 EMISSION;
+private vec3 NORMAL_MAP;
+private float AO;
+// Where it is: the material's picture place, the vertex colour (white: meshes keep none), the place, normal and
+// tangent in the world, the eye in the world, and the seconds the world has run.
+private vec2 UV;
+private vec4 COLOR;
+private vec3 WORLD_POSITION;
+private vec3 WORLD_NORMAL;
+private vec3 WORLD_TANGENT;
+private vec3 CAMERA_POSITION;
+private float TIME;
+// The material whose parameters the shader reads.
+private uint custom_material;
+
+// An sRGB colour as linear light.
+vec3 toLinear(vec3 encoded_colour) {
+    vec3 low = encoded_colour / 12.92;
+    vec3 high = pow((encoded_colour + vec3(0.055)) / 1.055, vec3(2.4));
+    return mix(low, high, step(vec3(0.04045), encoded_colour));
+}

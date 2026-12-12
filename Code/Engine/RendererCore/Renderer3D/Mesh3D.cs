@@ -81,6 +81,38 @@ public sealed class Mesh3D
     public int MorphCount => Morphs?.Length ?? 0;
     public int VertexCount => Positions.Length;
 
+    internal uint[]? Tangents { get; private set; }
+
+    // Average each chart's U direction at shared vertices before interpolation. A triangle's
+    // own UV gradient leaves discontinuities in narrow anisotropic highlights.
+    internal void PrepareTangents()
+    {
+        if (Tangents is not null) return;
+        var sums = new Vector3[VertexCount];
+        for (var at = 0; at + 2 < Indices.Length; at += 3)
+        {
+            var a = Indices[at];
+            var b = Indices[at + 1];
+            var c = Indices[at + 2];
+            var ab = Uvs[b] - Uvs[a];
+            var ac = Uvs[c] - Uvs[a];
+            var det = ab.X * ac.Y - ab.Y * ac.X;
+            if (MathF.Abs(det) < 1e-12f) continue;
+            var along = ((Positions[b] - Positions[a]) * ac.Y - (Positions[c] - Positions[a]) * ab.Y) / det;
+            sums[a] += along;
+            sums[b] += along;
+            sums[c] += along;
+        }
+        var words = new uint[VertexCount];
+        for (var i = 0; i < words.Length; i++)
+        {
+            var n = Normals[i];
+            var t = sums[i] - n * Vector3.Dot(n, sums[i]);
+            if (t.LengthSquared() > 1e-16f) words[i] = GeometryPool.PackedNormal(t) | 2u;
+        }
+        Tangents = words;
+    }
+
     private Meshlet3D[]? _meshlets;
     private uint[]? _meshletVertices, _meshletTriangles;
 
