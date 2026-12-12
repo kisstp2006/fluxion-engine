@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What an environment job is, at uniform slot 1: the sky's own block or one of a probe's, each made by the same passes.
+
+uniform EnvJob : 1 {
+    // The atlas corner of the block the job writes (xy), the side of its level 0 (z), the roughness filter's samples (w).
+    vec4 env_job;
+}

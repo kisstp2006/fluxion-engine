@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An environment's second step: the scratch map's level 0 averaged down to levels 1 to 4 (each texel a box of the one
+// map's, each texel weighted by how much of the sphere it covers), the sources the roughness filter reads at the width
+// of each sample. One thread a texel of the level its group's z asks for. At uniform slot 1, env_job: the map's side
+// (x), as the sky's block or a probe's.
+#include "octahedral.fxs"
+#include "env-job.fxs"
+
+image2d rgba16f env_scratch : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    int level = int(global_id.z) + 1;
+    int block_side = int(env_job.z);
+    level_of(block_side, level);
+    if (at.x < level_side && at.y < level_side) {
+        int box = 1 << level;
+        vec3 total = vec3(0.0);
+        float weights = 0.0;
+        ivec2 first = at * box;
+        [[dont_unroll]] for (int row = 0; row < box; row = row + 1) {
+            [[dont_unroll]] for (int column = 0; column < box; column = column + 1) {
+                ivec2 source = first + ivec2(column, row);
+                direction_of_octahedral((vec2(source) + vec2(0.5)) / float(block_side));
+                float weight = octahedral_texel_size;
+                total = total + env_scratch[source].rgb * weight;
+                weights = weights + weight;
+            }
+        }
+        env_scratch[level_origin + at] = vec4(total / weights, 1.0);
+    }
+}

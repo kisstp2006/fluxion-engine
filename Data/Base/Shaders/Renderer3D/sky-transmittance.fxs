@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The transmittance lookup (Bruneton 2017): how much of the light going a way from a height gets to the air's top, a
+// thread a texel, written when the air changes.
+#include "atmosphere.fxs"
+
+image2d rgba16f transmittance_out : 0;
+
+const float transmittance_steps = 48.0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(transmittance_width) && at.y < int(transmittance_height)) {
+        transmittance_params_of((vec2(at) + vec2(0.5)) / vec2(transmittance_width, transmittance_height));
+        float radius = lookup_height;
+        float mu = lookup_cosine;
+        float ray_length = max(-radius * mu + sqrt(max(radius * radius * (mu * mu - 1.0) + sky_planet.y * sky_planet.y, 0.0)), 0.0);
+        vec3 depth = vec3(0.0);
+        float step_length = ray_length / transmittance_steps;
+        [[dont_unroll]] for (float step_number = 0.0; step_number < transmittance_steps; step_number = step_number + 1.0) {
+            float along = (step_number + 0.5) * step_length;
+            float height = sqrt(along * along + 2.0 * radius * mu * along + radius * radius) - sky_planet.x;
+            medium_at(height);
+            depth = depth + medium_extinction * step_length;
+        }
+        transmittance_out[at] = vec4(exp(-depth), 1.0);
+    }
+}

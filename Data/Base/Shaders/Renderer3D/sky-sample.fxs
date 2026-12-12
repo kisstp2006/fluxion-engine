@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The sky's light along a direction, from the sky-view lookup (slot 0) and the transmittance lookup (slot 1): what the
+// air scatters toward the camera of the sun's light and of the moon's, the ground's bounce of the sky's own light (from
+// the atlas at slot 2), and the night's own glow. Included by the passes that draw the sky and the ones that fold it
+// into a map.
+#include "sky.fxs"
+#include "atmosphere.fxs"
+#include "sky-stars.fxs"
+
+texture2d sky_view_lut : 0;
+texture2d transmittance_lut : 1;
+texture2d sky_atlas : 2;
+
+// How much of the light of the air's top gets to the camera along a view whose cosine from straight up is given.
+vec3 transmittance_from_camera(float cosine) {
+    return sample_level(transmittance_lut, transmittance_uv(sky_planet.z, cosine), 0.0).rgb;
+}
+
+// The light the air scatters toward the camera along dir from one body's light, the sky-view lookup's rows for body
+// row (nought the sun, one the moon).
+vec3 scattered_sky(float body_row, vec3 toward, vec3 dir, bool meets_ground) {
+    vec2 view_flat = vec2(dir.x, dir.z);
+    vec2 light_flat = vec2(toward.x, toward.z);
+    float view_length = length(view_flat);
+    float light_length = length(light_flat);
+    view_flat = view_length > 0.00001 ? view_flat / view_length : vec2(1.0, 0.0);
+    light_flat = light_length > 0.00001 ? light_flat / light_length : vec2(1.0, 0.0);
+    vec2 uv = sky_view_uv(meets_ground, dir.y, dot(view_flat, light_flat), sky_planet.z);
+    return sample_level(sky_view_lut, vec2(uv.x, (uv.y + body_row) / 2.0), 0.0).rgb;
+}
+
+// The sky's own light, given back by the ground below the horizon, which the sky-view lookup's rows (the bodies' light
+// alone) leave out: the ground's albedo times what a surface facing up is lit with, read from the irradiance map's
+// straight-up texel as the frame before left it.
+vec3 sky_light_up() {
+    vec2 up_texel = vec2(sky_block_side * 1.4375, sky_block_side * 0.5625);
+    return sample_level(sky_atlas, up_texel / vec2(atlas_width, atlas_height), 0.0).rgb;
+}
+
+vec3 ground_bounce(bool meets_ground) {
+    return meets_ground ? sky_ground.rgb * sky_light_up() : vec3(0.0);
+}
+
+// Everything the sky gives toward dir but the discs and the stars: the air lit by the sun and by the moon, the ground's
+// bounce of the sky, and the night's glow.
+vec3 sky_radiance(vec3 dir) {
+    bool meets_ground = sphere_hit(sky_planet.z, dir.y, sky_planet.x) > 0.0;
+    return scattered_sky(0.0, sky_sun_toward.xyz, dir, meets_ground) + scattered_sky(1.0, sky_moon_toward.xyz, dir, meets_ground)
+        + ground_bounce(meets_ground) + (meets_ground ? vec3(0.0) : airglow_at(dir.y));
+}
+
+// The clear sky's light on a surface facing up, over pi, in nits: its radiance averaged over the sky above as a cosine takes
+// it, from nine ways (the zenith, four round at fifty degrees up and four round at fifteen, turned to the sun's side), each
+// standing for the share of the sky's light its ring brings. What the tops of the clouds are lit with.
+const float ambient_zenith_share = 0.117;
+const float ambient_middle_share = 0.158;
+const float ambient_low_share = 0.0625;
+const float ambient_middle_height = 0.766;
+const float ambient_low_height = 0.259;
+
+vec3 clear_sky_ambient() {
+    vec2 sun_flat = vec2(sky_sun_toward.x, sky_sun_toward.z);
+    float flat_length = length(sun_flat);
+    sun_flat = flat_length > 0.00001 ? sun_flat / flat_length : vec2(1.0, 0.0);
+    vec2 side_flat = vec2(-sun_flat.y, sun_flat.x);
+    vec3 total = sky_radiance(vec3(0.0, 1.0, 0.0)) * ambient_zenith_share;
+    float middle_flat = sqrt(1.0 - ambient_middle_height * ambient_middle_height);
+    float low_flat = sqrt(1.0 - ambient_low_height * ambient_low_height);
+    total = total + (sky_radiance(vec3(sun_flat.x * middle_flat, ambient_middle_height, sun_flat.y * middle_flat))
+        + sky_radiance(vec3(-sun_flat.x * middle_flat, ambient_middle_height, -sun_flat.y * middle_flat))
+        + sky_radiance(vec3(side_flat.x * middle_flat, ambient_middle_height, side_flat.y * middle_flat))
+        + sky_radiance(vec3(-side_flat.x * middle_flat, ambient_middle_height, -side_flat.y * middle_flat))) * ambient_middle_share;
+    total = total + (sky_radiance(vec3(sun_flat.x * low_flat, ambient_low_height, sun_flat.y * low_flat))
+        + sky_radiance(vec3(-sun_flat.x * low_flat, ambient_low_height, -sun_flat.y * low_flat))
+        + sky_radiance(vec3(side_flat.x * low_flat, ambient_low_height, side_flat.y * low_flat))
+        + sky_radiance(vec3(-side_flat.x * low_flat, ambient_low_height, -side_flat.y * low_flat))) * ambient_low_share;
+    return total;
+}

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the sky is, at uniform slot 5: the planet and its air as Hillaire's atmosphere (2020) has them, the sun and the
+// moon, the night's air and stars, the clouds, and the frame. Renderer3D's SkyBlock writes it. Included by every shader
+// that draws the sky, marches the air or reads what they made.
+
+uniform Sky : 5 {
+    // The planet's radius, the air's top, the camera's distance from the planet's middle, and how far aerial perspective
+    // reaches, in kilometres.
+    vec4 sky_planet;
+    // Per kilometre at sea level: Rayleigh's scattering and one over its scale height (w); Mie's scattering and one over
+    // its scale height; its extinction and its anisotropy (w); the ozone's absorption.
+    vec4 sky_rayleigh;
+    vec4 sky_mie_scattering;
+    vec4 sky_mie_extinction;
+    vec4 sky_ozone;
+    // The ground's albedo (rgb).
+    vec4 sky_ground;
+    // The sun and the moon: the way to each (xyz) and its angular radius (w); the light each gives above the air in lux
+    // (rgb) and whether its disc is drawn (w).
+    vec4 sky_sun_toward;
+    vec4 sky_sun_lux;
+    vec4 sky_moon_toward;
+    vec4 sky_moon_lux;
+    // The moon's disc: what its phase's shading averages to over it (x).
+    vec4 sky_moon_disc;
+    // The night's air in nits (rgb), how bright its stars are (w); the Milky Way's strength (x).
+    vec4 sky_night;
+    vec4 sky_galaxy;
+    // The clouds' layer: bottom and top in metres up the world's y axis, coverage, how much light a metre of the thickest
+    // takes; their wind's offset in metres (xy), one over the coverage picture's width (z), the shadows' strength; steps
+    // along a ray, steps toward the light, how far they are marched in metres, the share of a frame that replaces the
+    // history.
+    vec4 sky_cloud_layer;
+    vec4 sky_cloud_wind;
+    vec4 sky_cloud_march;
+    // The time in seconds, and the cloud picture's width and height in texels.
+    vec4 sky_clock;
+    uint sky_flags;
+    uint sky_frame;
+    uint sky_reserved_x;
+    uint sky_reserved_y;
+}
+
+const uint sky_has_sky = 1u;
+const uint sky_sun_drawn = 2u;
+const uint sky_moon_drawn = 4u;
+const uint sky_has_clouds = 8u;
+
+const float sky_pi = 3.14159265;
+
+// The atlas the lit passes read the sky and the probes from, in texels. It is 2048 across: the sky's own block at the
+// corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side; and below them the probes'
+// blocks, each a slot of its own.
+//
+// A block holds a map of the light round a point, octahedral (Engelhardt and Dachsbacher's folding, +y its pole), its
+// roughness levels each half as wide as the one before, and a small map of what a surface facing each way is lit with:
+//   level 0 at the block's corner, level 1 right of it, level 2 under level 1, levels 3 and 4 right of level 2, and
+//   the irradiance map under them. A block is one and a half of its side across and its side down.
+const float atlas_width = 2048.0;
+const float atlas_height = 640.0;
+const float sky_block_side = 128.0;
+const float probe_block_side = 64.0;
+const float sky_block_origin_x = 0.0;
+const float sky_block_origin_y = 0.0;
+const float aerial_origin_x = 192.0;
+const float aerial_origin_y = 0.0;
+const float aerial_side = 32.0;
+const float aerial_slices = 32.0;
+// The clouds' coverage over a stretch of the ground, 128 across, for what the clouds shade (cloud-noise.fxs makes it).
+const float cloud_map_origin_x = 1216.0;
+const float cloud_map_origin_y = 0.0;
+const float cloud_map_side = 128.0;
+const float probe_region_y = 128.0;
+const float probe_slot_width = 96.0;
+const float probe_slot_height = 64.0;
+const float probe_slots_across = 20.0;
+const float roughness_levels = 5.0;
+
+// How much light a column of cloud takes from a beam through it, as an optical depth: its coverage's square times what a
+// metre of the thickest takes, over the layer's thickness, scaled to the density the layer has on average.
+float cloud_column_depth(float cover) {
+    return cover * cover * sky_cloud_layer.w * (sky_cloud_layer.y - sky_cloud_layer.x) * 0.6;
+}

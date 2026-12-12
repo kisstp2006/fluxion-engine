@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The sky, drawn over what the frame's geometry left of it, in exposed light: the air's scattering of the sun's and the
+// moon's light read from the sky-view lookup, the sun's disc and the moon's as the air lets their light through, and the
+// night's own glow. Drawn where the depth is nought, which is where nothing was.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "sky-sample.fxs"
+
+// The clouds, as cloud-march.fxs made them: light (rgb) and how much of what is behind them is seen through (a), at part of
+// the picture's size.
+texture2d cloud_picture : 3;
+
+const float most_sky_light = 60000.0;
+// How high the sun may stand and the stars still be drawn: their light is nothing against the day sky's, which the draw
+// would only spend its time on.
+const float night_glare_sun_height = 0.1;
+// How much darker the sun's limb is than its middle (a linear law, Neckel and Labs 1994's red-green-blue mean).
+const float limb_darkening = 0.6;
+
+// How much of a disc of angular radius `radius` toward `toward` the pixel's footprint covers.
+float disc_coverage(vec3 dir, vec3 toward, float radius, float footprint) {
+    float sine = length(cross(dir, toward));
+    float angle = dot(dir, toward) > 0.0 ? asin(clamp(sine, 0.0, 1.0)) : sky_pi;
+    return clamp((radius - angle) / max(footprint, 0.0000001) + 0.5, 0.0, 1.0);
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    // The jitter the frame draws with, as how far it moves a point on the screen: this pixel's ray is where it samples.
+    vec4 plain = motion_view_projection * vec4(eye_place.xyz + eye_forward.xyz * 16.0, 1.0);
+    vec4 moved = view_projection * vec4(eye_place.xyz + eye_forward.xyz * 16.0, 1.0);
+    vec2 jitter = moved.xy / moved.w - plain.xy / plain.w;
+    vec2 ndc = vec2(frag_coord.x * screen.z * 2.0 - 1.0, 1.0 - frag_coord.y * screen.w * 2.0) - jitter;
+    vec4 ahead = inverse_view_projection * vec4(ndc, 0.5, 1.0);
+    vec3 dir = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+    float footprint = max(length(ddx(dir)), length(ddy(dir)));
+    bool meets_ground = sphere_hit(sky_planet.z, dir.y, sky_planet.x) > 0.0;
+    vec3 radiance = scattered_sky(0.0, sky_sun_toward.xyz, dir, meets_ground) + scattered_sky(1.0, sky_moon_toward.xyz, dir, meets_ground)
+        + ground_bounce(meets_ground) + (meets_ground ? vec3(0.0) : airglow_at(dir.y));
+    if (!meets_ground) {
+        vec3 to_eye = transmittance_from_camera(dir.y);
+        // The night's: the stars and the Milky Way, which a sun above the horizon's glare hides.
+        if (sky_sun_toward.y < night_glare_sun_height) {
+            vec3 night_light = sky_galaxy.x > 0.0 ? milky_way_at(dir) : vec3(0.0);
+            night_light = sky_night.w > 0.0 ? night_light + stars_at(dir, footprint) : night_light;
+            radiance = radiance + to_eye * night_light;
+        }
+        if (sky_sun_lux.w > 0.5) {
+            float radius = max(sky_sun_toward.w, 0.00001);
+            float covered = disc_coverage(dir, sky_sun_toward.xyz, radius, footprint);
+            if (covered > 0.0) {
+                float across = clamp(length(cross(dir, sky_sun_toward.xyz)) / radius, 0.0, 1.0);
+                float darkening = (1.0 - limb_darkening * (1.0 - sqrt(1.0 - across * across))) / (1.0 - limb_darkening / 3.0);
+                radiance = radiance + sky_sun_lux.rgb * (to_eye * darkening * covered / (sky_pi * radius * radius));
+            }
+        }
+        if (sky_moon_lux.w > 0.5) {
+            float radius = max(sky_moon_toward.w, 0.00001);
+            float covered = disc_coverage(dir, sky_moon_toward.xyz, radius, footprint);
+            if (covered > 0.0) {
+                // Lommel and Seeliger's law over a ball, lit from the sun's way, as its mean over the disc says.
+                vec3 toward = sky_moon_toward.xyz;
+                vec3 right = normalize(cross(toward, vec3(0.0, 1.0, 0.0)));
+                vec3 up = cross(right, toward);
+                vec2 on_disc = vec2(dot(dir - toward, right), dot(dir - toward, up)) / radius;
+                float depth = sqrt(max(1.0 - dot(on_disc, on_disc), 0.0));
+                vec3 normal = right * on_disc.x + up * on_disc.y - toward * depth;
+                float incoming = dot(normal, sky_sun_toward.xyz);
+                float shading = sky_moon_disc.y > 0.5 ? (incoming > 0.0 ? incoming / (incoming + depth + 0.0001) : 0.0) : 0.5;
+                radiance = radiance + sky_moon_lux.rgb * (to_eye * shading * covered / (sky_pi * radius * radius * max(sky_moon_disc.x, 0.0001)));
+            }
+        }
+    }
+    if (!meets_ground && (sky_flags & sky_has_clouds) != 0u) {
+        vec4 cloud = sample_level(cloud_picture, frag_coord.xy * screen.zw, 0.0);
+        radiance = radiance * max(cloud.a, 0.0) + cloud.rgb;
+    }
+    target = vec4(min(radiance * frame_exposure(), vec3(most_sky_light)), 1.0);
+}

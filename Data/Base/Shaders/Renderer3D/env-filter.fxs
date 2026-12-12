@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An environment's last step: the scratch map's light filtered into the atlas block, level by level (the group's z):
+// level 0 as it is, levels 1 to 4 the light a GGX lobe of roughness a quarter, a half, three quarters and one gathers
+// (importance sampled, each sample read from the scratch level its lobe's width asks for, Krivanek and Colbert 2008),
+// and level 5 the irradiance, what a surface facing each way is lit with over pi. The scratch map is at slot 0.
+#include "octahedral.fxs"
+#include "env-job.fxs"
+
+texture2d env_source : 0;
+image2d rgba16f env_out : 0;
+
+const float filter_pi = 3.14159265;
+const float last_mip = 4.0;
+// How much wider than a sample's own width a source texel is let be, in levels.
+const float filter_blur_bias = 1.0;
+
+float radical_inverse(uint bits) {
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 1431655765u) << 1u) | ((bits & 2863311530u) >> 1u);
+    bits = ((bits & 858993459u) << 2u) | ((bits & 3435973836u) >> 2u);
+    bits = ((bits & 252645135u) << 4u) | ((bits & 4042322160u) >> 4u);
+    bits = ((bits & 16711935u) << 8u) | ((bits & 4278255360u) >> 8u);
+    return float(bits) * 2.3283064365386963e-10;
+}
+
+// The scratch map's level, read bilinearly toward dir.
+vec3 source_level(vec3 dir, int level) {
+    level_of(int(env_job.z), level);
+    ivec2 corner = level_origin;
+    bilinear_setup(octahedral_of(dir), level_side);
+    return texel_fetch(env_source, corner + bilinear_first, 0).rgb * bilinear_weights.x
+         + texel_fetch(env_source, corner + bilinear_second, 0).rgb * bilinear_weights.y
+         + texel_fetch(env_source, corner + bilinear_third, 0).rgb * bilinear_weights.z
+         + texel_fetch(env_source, corner + bilinear_fourth, 0).rgb * bilinear_weights.w;
+}
+
+// The scratch map between two of its levels.
+vec3 source_between(vec3 dir, float lod) {
+    float low = min(floor(lod), last_mip - 1.0);
+    vec3 result = source_level(dir, int(low));
+    float above = lod - low;
+    if (above > 0.0) {
+        result = mix(result, source_level(dir, int(low) + 1), above);
+    }
+    return result;
+}
+
+// What a GGX lobe of the roughness given, facing n, gathers.
+vec3 prefiltered(vec3 n, float roughness) {
+    float alpha = roughness * roughness;
+    float alpha_squared = alpha * alpha;
+    vec3 up = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangent = normalize(cross(up, n));
+    vec3 bitangent = cross(n, tangent);
+    float base_side = env_job.z;
+    float texel_angle = 4.0 * filter_pi / (base_side * base_side);
+    vec3 total = vec3(0.0);
+    float weight = 0.0;
+    [[dont_unroll]] for (float sample_number = 0.0; sample_number < env_job.w; sample_number = sample_number + 1.0) {
+        float turn = 2.0 * filter_pi * (sample_number + 0.5) / env_job.w;
+        float along = radical_inverse(uint(sample_number));
+        float cos_theta = sqrt((1.0 - along) / (1.0 + (alpha_squared - 1.0) * along));
+        float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+        vec3 half_way = tangent * (sin_theta * cos(turn)) + bitangent * (sin_theta * sin(turn)) + n * cos_theta;
+        vec3 toward = half_way * (2.0 * cos_theta) - n;
+        float n_l = dot(n, toward);
+        if (n_l > 0.0) {
+            float spread = cos_theta * cos_theta * (alpha_squared - 1.0) + 1.0;
+            float density = alpha_squared / (filter_pi * spread * spread);
+            float pdf = density * 0.25;
+            float sample_angle = 1.0 / (env_job.w * pdf);
+            float lod = clamp(0.5 * log2(sample_angle / texel_angle) + filter_blur_bias, 0.0, last_mip);
+            total = total + source_between(toward, lod) * n_l;
+            weight = weight + n_l;
+        }
+    }
+    return total / max(weight, 0.0001);
+}
+
+// What a surface facing n is lit with over pi, from the scratch map's third level.
+vec3 irradiance(vec3 n) {
+    int block_side = int(env_job.z);
+    level_of(block_side, 3);
+    ivec2 corner = level_origin;
+    int side = level_side;
+    vec3 total = vec3(0.0);
+    float weights = 0.0;
+    [[dont_unroll]] for (int row = 0; row < side; row = row + 1) {
+        [[dont_unroll]] for (int column = 0; column < side; column = column + 1) {
+            vec3 dir = direction_of_octahedral((vec2(float(column), float(row)) + vec2(0.5)) / float(side));
+            float weight = octahedral_texel_size;
+            total = total + texel_fetch(env_source, corner + ivec2(column, row), 0).rgb * (max(dot(n, dir), 0.0) * weight);
+            weights = weights + weight;
+        }
+    }
+    return total * (4.0 / weights);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    int level = int(global_id.z);
+    int block_side = int(env_job.z);
+    level_of(block_side, level);
+    int side = level_side;
+    ivec2 corner = level_origin;
+    if (at.x < side && at.y < side) {
+        vec3 result = vec3(0.0);
+        if (level == 0) {
+            result = texel_fetch(env_source, at, 0).rgb;
+        } else {
+            vec3 n = direction_of_octahedral((vec2(at) + vec2(0.5)) / float(side));
+            result = level == 5 ? irradiance(n) : prefiltered(n, float(level) * 0.25);
+        }
+        env_out[ivec2(int(env_job.x), int(env_job.y)) + corner + at] = vec4(result, 1.0);
+    }
+}

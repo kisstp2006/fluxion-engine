@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Reading the sky's atlas: the environment's roughness levels and irradiance map, and aerial perspective's strips. The
+// includer declares the atlas as `texture2d sky_atlas : <slot>;` first. Included by sky-ambient.fxs and the passes that
+// bind the atlas at another slot.
+#include "sky.fxs"
+#include "octahedral.fxs"
+
+// What an octahedral map of the atlas, at the corner given, holds toward dir.
+vec3 atlas_read(ivec2 corner, int side, vec3 dir) {
+    bilinear_setup(octahedral_of(dir), side);
+    return texel_fetch(sky_atlas, corner + bilinear_first, 0).rgb * bilinear_weights.x
+         + texel_fetch(sky_atlas, corner + bilinear_second, 0).rgb * bilinear_weights.y
+         + texel_fetch(sky_atlas, corner + bilinear_third, 0).rgb * bilinear_weights.z
+         + texel_fetch(sky_atlas, corner + bilinear_fourth, 0).rgb * bilinear_weights.w;
+}
+
+// The light a block of the atlas gives a surface that mirrors dir with the roughness given, in nits: its levels
+// blended where the roughness lies between two.
+vec3 environment_specular(ivec2 block, int block_side, vec3 dir, float roughness) {
+    float level = clamp(roughness * 4.0, 0.0, 4.0);
+    float low = min(floor(level), 3.0);
+    level_of(block_side, int(low));
+    vec3 result = atlas_read(block + level_origin, level_side, dir);
+    float above = level - low;
+    if (above > 0.0) {
+        level_of(block_side, int(low) + 1);
+        result = mix(result, atlas_read(block + level_origin, level_side, dir), above);
+    }
+    return result;
+}
+
+// What a block's irradiance map gives a surface facing n: the light it takes in over pi, in nits.
+vec3 environment_diffuse(ivec2 block, int block_side, vec3 n) {
+    level_of(block_side, 5);
+    return atlas_read(block + level_origin, level_side, n);
+}
+
+// The air between the camera and a point `distance` kilometres off along the view through the pixel's place on the
+// screen (uv): the light it scatters toward the camera, in nits (aerial_light), and how much of what lies behind it gets
+// through (aerial_through). The strips are the sky.fxs's: slice s holds what the air has done by sky_planet.w times
+// ((s + 0.5) / 32) squared kilometres.
+private vec3 aerial_light;
+private float aerial_through;
+
+void aerial_perspective(vec2 uv, float kilometres) {
+    float depth_slice = sqrt(min(kilometres / sky_planet.w, 1.0)) * aerial_slices;
+    vec2 inside = clamp(uv * aerial_side, vec2(0.5), vec2(aerial_side - 0.5));
+    float between = depth_slice - 0.5;
+    float low = clamp(floor(between), 0.0, aerial_slices - 1.0);
+    float high = min(low + 1.0, aerial_slices - 1.0);
+    float across = clamp(between - low, 0.0, 1.0);
+    vec2 atlas_size = vec2(atlas_width, atlas_height);
+    vec4 first = sample_level(sky_atlas, (vec2(aerial_origin_x + low * aerial_side, aerial_origin_y) + inside) / atlas_size, 0.0);
+    vec4 second = sample_level(sky_atlas, (vec2(aerial_origin_x + high * aerial_side, aerial_origin_y) + inside) / atlas_size, 0.0);
+    // Nothing yet at the camera's own place: the first half slice fades in.
+    vec4 result = mix(vec4(0.0, 0.0, 0.0, 1.0), mix(first, second, across), clamp(depth_slice * 2.0, 0.0, 1.0));
+    aerial_light = result.rgb;
+    aerial_through = result.a;
+}

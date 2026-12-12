@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The sky-view lookup (Hillaire 2020): the light the air scatters toward the camera from every way it can look, by how
+// steeply up and how far round from the light, a thread a texel. The sun's rows come first and the moon's under them,
+// each against its own body's way, so that both light the sky at once. In nits, from the lights' lux: a clear day's
+// sky and the night's moonlit one fit one half float. The transmittance lookup is at slot 0 and the multiple scattering
+// one at slot 1.
+#include "atmosphere.fxs"
+#include "atmosphere-march.fxs"
+
+image2d rgba16f sky_view_out : 0;
+
+const float sky_view_steps = 30.0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    int rows = int(sky_view_height);
+    if (at.x < int(sky_view_width) && at.y < rows * 2) {
+        bool for_moon = at.y >= rows;
+        int row = for_moon ? at.y - rows : at.y;
+        vec4 toward = for_moon ? sky_moon_toward : sky_sun_toward;
+        vec3 lux = for_moon ? sky_moon_lux.rgb : sky_sun_lux.rgb;
+        vec3 result = vec3(0.0);
+        if (lux.r + lux.g + lux.b > 0.0) {
+            float height = sky_planet.z;
+            sky_view_params_of((vec2(float(at.x), float(row)) + vec2(0.5)) / vec2(sky_view_width, sky_view_height), height);
+            float sine = sqrt(max(1.0 - view_cosine * view_cosine, 0.0));
+            // The lookup's own frame: the light in the plane x and y, along x as far as it is not straight up.
+            vec3 toward_light = vec3(sqrt(max(1.0 - toward.y * toward.y, 0.0)), toward.y, 0.0);
+            vec3 dir = vec3(sine * round_cosine, view_cosine, sine * sqrt(max(1.0 - round_cosine * round_cosine, 0.0)));
+            march_sky(vec3(0.0, height, 0.0), dir, toward_light, lux, sky_view_steps, 1000000.0, true, true, true);
+            result = march_light;
+        }
+        sky_view_out[at] = vec4(result, 1.0);
+    }
+}
