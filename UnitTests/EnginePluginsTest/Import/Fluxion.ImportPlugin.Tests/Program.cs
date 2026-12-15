@@ -46,7 +46,9 @@ var arm = File.ReadAllBytes(Path.Combine(data, "skinned.glb"));
     foreach (var mesh in model.Model.Meshes)
     {
         var triangles = 0;
-        foreach (var meshlet in mesh.Meshlets) triangles += (int)meshlet.TriangleCount;
+        // Meshlets lists every level of detail, the finest first; the finest alone covers the mesh once.
+        foreach (var meshlet in mesh.Meshlets)
+            if (meshlet.Level == 0) triangles += (int)meshlet.TriangleCount;
         Check(triangles * 3 == mesh.Indices.Length && mesh.OutlineNormals.Length == mesh.VertexCount,
               $"{mesh.Name}: meshlets and outline normals made at import");
     }
