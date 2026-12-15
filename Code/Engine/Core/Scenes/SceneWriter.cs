@@ -133,7 +133,7 @@ public sealed class SceneWriter
 
     private bool Writable(Script script)
     {
-        if (script.Stopped) return false;
+        if (script.Stopped || script.FromLegacyScene) return false;
         if (script.ScriptType.CanCreate) return true;
         if (_notMade.Add(script.ScriptType))
             Diagnostics.Log.Warning($"{script.ScriptType.Name} is not saved in the scene: each of its constructors takes arguments, and one with none, private if need be, lets a scene make it");

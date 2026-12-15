@@ -41,6 +41,8 @@ public sealed class GameApplicationOptions
     /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather
     /// than the window, and with no window on the CPU, so a capture is the same picture on any machine.</summary>
     public string? CapturePath { get; set; }
+    /// <summary>Requests a software device for a capture without a window. Set false for a hardware measurement.</summary>
+    public bool SoftwareCapture { get; set; } = true;
     /// <summary>Plugins on besides those the project file turns on, by their folders.</summary>
     public IReadOnlyList<string> Plugins { get; set; } = [];
     /// <summary>Whether the game has a console window with its log; null leaves it to the saved setting and to how
@@ -194,7 +196,9 @@ public class GameApplication : IDisposable
             }
             // With no window, the null interface runs every layer and draws nothing, as a headless Zig app does.
             else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
-            else if (options.CapturePath is not null) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height);
+            else if (options.CapturePath is not null)
+                Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, software: options.SoftwareCapture,
+                    backend: options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : options.GraphicsBackend);
             if (Graphics is not null)
             {
                 Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");

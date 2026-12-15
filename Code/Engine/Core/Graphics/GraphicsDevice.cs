@@ -29,6 +29,9 @@ public abstract class RenderLayer
     /// <summary>Where it is drawn among the others, lower first.</summary>
     public virtual int Order => RenderOrder.World;
 
+    /// <summary>Whether this layer draws to the frame target and consumes its clear.</summary>
+    public virtual bool WritesTarget => true;
+
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
 
@@ -161,7 +164,7 @@ public sealed class GraphicsDevice : IDisposable
         foreach (var layer in _layers)
         {
             layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, clear));
-            clear = null;
+            if (layer.WritesTarget) clear = null;
         }
         if (clear is not null)
         {

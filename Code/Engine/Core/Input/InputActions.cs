@@ -50,6 +50,8 @@ internal struct ActionState
     public float Strength, StrengthOffKeys;
     /// <summary>What <see cref="InputAction.Press"/> holds it at, or nought.</summary>
     public float Forced;
+    /// <summary>Whether an on-screen touch button holds it, apart from keys and <see cref="InputAction.Press"/>.</summary>
+    public bool TouchHeld;
 }
 
 /// <summary>One of the game's actions: <c>jump</c>, <c>move_left</c>, <c>pause</c>. It is down while any of its
@@ -162,6 +164,14 @@ public sealed class InputAction : IScriptHandle<InputAction>
     [ScriptApi] public void Release()
     {
         State.Forced = 0;
+        _input?.Evaluate(this);
+    }
+
+    /// <summary>Holds the touch-control input independently of keys and programmatic presses.</summary>
+    public void SetTouchHeld(bool held)
+    {
+        if (State.TouchHeld == held) return;
+        State.TouchHeld = held;
         _input?.Evaluate(this);
     }
 

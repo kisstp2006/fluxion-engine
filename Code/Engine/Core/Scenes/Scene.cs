@@ -70,6 +70,8 @@ public static class Scene
     internal const string InstanceKey = "instance";
     internal const string RemovedKey = "removed";
     internal const string ScriptsKey = "scripts";
+    /// <summary>A legacy scene's component naming a <c>.flux</c> script asset, read through <see cref="SceneScriptSources"/>.</summary>
+    internal const string LegacyScriptKey = "Script";
     internal const string ScriptTypeKey = "type";
     internal const string PauseKey = "pause";
 

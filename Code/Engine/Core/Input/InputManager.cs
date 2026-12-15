@@ -211,8 +211,9 @@ public sealed class InputManager
             if (binding.Kind != InputBindingKind.Key) strengthOffKeys = Larger(strengthOffKeys, bindingStrength);
         }
         ref var state = ref action.State;
-        strength = Larger(strength, state.Forced);
-        strengthOffKeys = Larger(strengthOffKeys, state.Forced);
+        var forced = state.TouchHeld ? 1 : state.Forced;
+        strength = Larger(strength, forced);
+        strengthOffKeys = Larger(strengthOffKeys, forced);
 
         var wasDown = state.Down;
         var isDown = strength > 0;

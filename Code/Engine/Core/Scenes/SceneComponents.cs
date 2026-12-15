@@ -82,7 +82,8 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
                 json.Read();
                 on = reader.Boolean(ref json, EnabledKey);
             }
-            else if (!read(reader, ref json, ref value)) json.Skip();
+            else if (!read(reader, ref json, ref value) &&
+                     !(SceneComponentMembers<T>.Read?.Invoke(reader, entity, ref json) ?? false)) json.Skip();
         }
         if (held) world.FindEvenDisabled<T>(entity) = value;
         else world.Add(entity, value);
@@ -96,6 +97,7 @@ internal sealed class SceneComponent<T>(string name, T defaults, SceneFieldsRead
         if (disabled) json.WriteBoolean(EnabledKey, false);
         ref var value = ref writer.World.Entities.FindEvenDisabled<T>(entity);
         write(writer, in value, in _defaults);
+        SceneComponentMembers<T>.Write?.Invoke(writer, entity);
         json.WriteEndObject();
     }
 

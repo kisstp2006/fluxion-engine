@@ -39,6 +39,7 @@ public abstract class Script
     /// <summary>When it was added, for <see cref="OnStop"/>s in the order the scripts were added.</summary>
     internal long Order;
     internal bool Started;
+    internal bool FromLegacyScene;
 
     // What a hook's walk asks of each script, in one byte it reads once: whether it is taken off, switched off, or on
     // an entity that was not active when the walk last looked (asked again only when the world's structure has

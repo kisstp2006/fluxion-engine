@@ -144,6 +144,9 @@ public sealed class Mouse : IScriptCurrent<Mouse>
         Wheel = Vector2.Zero;
     }
 
+    /// <summary>Takes this frame's wheel from the game: what the interface scrolled with is not the game's too.</summary>
+    public void TakeWheel() => Wheel = Vector2.Zero;
+
     internal void ForgetFrameEdges() => _pressed = _released = _double = 0;
 
     internal void ForgetFixedEdges() => _fixedPressed = _fixedReleased = 0;

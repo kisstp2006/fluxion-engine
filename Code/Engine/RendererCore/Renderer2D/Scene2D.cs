@@ -29,7 +29,11 @@ public sealed class Scene2D : WorldModule
 
     /// <summary>The active camera with the highest priority, placed where it is in the world; false for none, and the
     /// world is then drawn in pixels from the top left.</summary>
-    public bool TryFindCamera(out Entity camera, out Camera2D lens, out Transform2D placed)
+    public bool TryFindCamera(out Entity camera, out Camera2D lens, out Transform2D placed) =>
+        TryFindCamera(default, out camera, out lens, out placed);
+
+    /// <summary>The camera belonging to a particular 2D world, or to the main world for none.</summary>
+    public bool TryFindCamera(Entity worldRoot, out Entity camera, out Camera2D lens, out Transform2D placed)
     {
         camera = default;
         lens = default;
@@ -44,6 +48,7 @@ public sealed class Scene2D : WorldModule
             {
                 ref readonly var candidate = ref cameras[row];
                 if (!candidate.Active || (found && candidate.Priority <= lens.Priority)) continue;
+                if (World2DOwnership.Of(World.EntityOf(entities[row])) != worldRoot) continue;
                 if (!_transforms.TryResolve(entities[row], places[row], 1, out var at)) continue;
                 (camera, lens, placed, found) = (World.EntityOf(entities[row]), candidate, at, true);
             }
@@ -54,6 +59,9 @@ public sealed class Scene2D : WorldModule
     /// <summary>What the world's camera sees on a picture <paramref name="width"/> by <paramref name="height"/>.</summary>
     public View2D ViewOn(float width, float height) =>
         TryFindCamera(out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height) : View2D.Screen(width, height);
+
+    public View2D ViewOn(Entity worldRoot, float width, float height) =>
+        TryFindCamera(worldRoot, out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height) : View2D.Screen(width, height);
 
     /// <summary>What the world's camera sees on its picture.</summary>
     public View2D View => ViewOn(Width, Height);
