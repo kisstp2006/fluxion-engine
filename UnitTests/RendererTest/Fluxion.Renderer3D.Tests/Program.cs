@@ -383,6 +383,10 @@ foreach (var (name, open) in setups)
     }
 }
 
+// ---- OpenGL and OpenGL ES, which cannot draw it ---------------------------------------------------
+
+OpenGlRefusal.Run(Check);
+
 Console.WriteLine($"Renderer3D: {checks} checks passed");
 
 /// <summary>A world with a camera, drawn by a renderer of its own.</summary>

@@ -204,7 +204,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _device = graphics.Device;
         var features = _device.Caps.Features;
         if ((features & (Features.Compute | Features.Indirect)) != (Features.Compute | Features.Indirect))
-            throw new NotSupportedException("the 3D renderer needs compute shaders and indirect draws");
+            throw new NotSupportedException($"the 3D renderer needs compute shaders and indirect draws, which {_device.Backend} does not have");
         var meshShaders = (features & Features.MeshShaders) != 0 && _device.Backend != Backend.D3D11;
         Path = path ?? (meshShaders ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute);
         if (Path == GeometryPath3D.MeshShaders && !meshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");

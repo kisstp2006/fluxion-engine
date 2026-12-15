@@ -35,7 +35,7 @@ public sealed class GameApplicationOptions
     public string? ProgramRoot { get; set; }
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
     public int? FrameLimit { get; set; }
-    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL; Auto picks. None, with no window, draws
+    /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL 3.3 core or OpenGL ES 3.0 (the window is made with that context; the 3D renderer needs compute and does not run on them); Auto picks. None, with no window, draws
     /// nothing and still runs every layer: for benches.</summary>
     public Fluxion.Rhi.Backend GraphicsBackend { get; set; } = Fluxion.Rhi.Backend.Auto;
     /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather
@@ -56,7 +56,7 @@ public sealed class GameApplicationOptions
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
-    /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl</c> say what to draw, <c>--project FOLDER</c> and
+    /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl|gles</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
     /// window, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes. Anything else is the game's own.</summary>
@@ -185,14 +185,18 @@ public class GameApplication : IDisposable
             Context = Context.Create(options.Backend);
             if (Context.Backend != Backend.None)
             {
+                var drawsThroughGl = GlContext.IsGlBackend(options.GraphicsBackend);
                 Window = Context.CreateWindow(new WindowOptions
                 {
                     Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable,
+                    Gl = drawsThroughGl ? GlContext.ConfigFor(options.GraphicsBackend) : null,
                 });
                 var window = Window.Value;
                 var (width, height) = window.FramebufferSize;
                 using (Log.Group("Graphics device"))
-                    Graphics = GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
+                    Graphics = drawsThroughGl
+                        ? GraphicsDevice.ForGlWindow(window, width, height, options.GraphicsBackend, capture: options.CapturePath is not null)
+                        : GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
             }
             // With no window, the null interface runs every layer and draws nothing, as a headless Zig app does.
             else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
