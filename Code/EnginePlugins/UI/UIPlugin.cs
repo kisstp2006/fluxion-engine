@@ -10,6 +10,7 @@ using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.World;
 using Fluxion.Platform;
+using Fluxion.Renderer2D;
 using Fluxion.RendererCore.UI;
 using FontFace = Fluxion.RendererCore.Fonts.Font;
 using Event = Fluxion.Platform.Event;
@@ -34,13 +35,22 @@ public sealed class UISettings
     public string Theme = "";
 }
 
+[ProjectSettings("gui", Label = "Legacy game interface")]
+public sealed class LegacyUISettings
+{
+    public string Theme = "";
+    public string Font = "";
+    public float Scale = 1;
+}
+
 /// <summary>A world's interface: <see cref="Ui"/> is open for the frame from before the world's systems run until it
 /// is drawn, so any system lays out what it shows.</summary>
 public sealed class Interface : WorldModule
 {
     internal UserInterface? Service;
+    internal ControlTree? Controls;
 
-    protected override void Initialize() { }
+    protected override void Initialize() => Controls = new ControlTree(World);
 
     /// <summary>What the frame's layout is declared on; null when the plugin is not on.</summary>
     public Ui? Ui => Service?.Ui;
@@ -59,47 +69,86 @@ public sealed class UserInterface : GameService
 {
     private const float FallbackFrameSeconds = 1f / 60;
     private const string WindowsSystemFont = "C:/Windows/Fonts/segoeui.ttf";
+    private const string WindowsEmojiFont = "C:/Windows/Fonts/seguiemj.ttf";
+    /// <summary>How far one line of the system's wheel setting scrolls, in the interface's own lengths: at the usual
+    /// three lines a notch, forty pixels.</summary>
+    private const float PixelsPerLine = 40f / 3f;
+    /// <summary>How much of the window a notch scrolls when the system scrolls a page at a time: all of it less an
+    /// eighth, so a line of what showed still shows.</summary>
+    private const float PageFraction = 0.875f;
 
     private readonly GameApplication _application;
     private readonly UISettings _settings;
     private readonly PlatformEventHandler _listener;
     private readonly Layer _layer;
+    private readonly WorldLayer _worldLayer;
+    private WorldInterfaces? _worldInterfaces;
+    // Made once with the world interfaces: a method group turned into a delegate every frame is garbage every frame.
+    private Func<Fluxion.Ecs.EntityId, InterfaceAssets.Picture?>? _viewPicture;
     private InterfaceRenderer? _renderer;
-    private FontFace? _face;
-    private GCHandle _faceHandle;
+    private InterfaceAssets? _assets;
+    private readonly SceneThemes _themes;
+    private readonly string _themePath;
     private bool _frameOpen;
     private double _time;
+    private float _seconds, _scale = 1;
+    private Vector2 _extent;
+    private ControlTree? _activeControls;
+    private byte _cursor;
     private readonly byte[] _typed = new byte[8];
 
-    public UserInterface(GameApplication application, UISettings settings)
+    public UserInterface(GameApplication application, UISettings settings, LegacyUISettings legacy)
     {
         _application = application;
         _settings = settings;
+        if (_settings.Font.Length == 0) _settings.Font = legacy.Font;
+        if (_settings.Scale == 1) _settings.Scale = legacy.Scale;
+        _themePath = _settings.Theme.Length > 0 ? _settings.Theme : legacy.Theme;
+        _themes = new SceneThemes(application.Files, _themePath);
         _listener = OnEvent;
         _layer = new Layer(this);
+        _worldLayer = new WorldLayer(this);
         Ui = new Ui();
     }
 
     public Ui Ui { get; }
 
+    internal Ui? LayoutOf(Entity entity) => World2DOwnership.Of(entity).IsNone ? Ui : _worldInterfaces?.LayoutOf(entity);
+
     /// <summary>How many draws the last frame's interface took.</summary>
     public int DrawCalls => _renderer?.DrawCalls ?? 0;
 
+    /// <summary>Draws custom interface commands in order, preserving the surrounding UI and its clip.</summary>
+    public InterfaceRenderer.CustomDraw? CustomDraw
+    {
+        get => _renderer?.DrawCustom;
+        set
+        {
+            if (_renderer is not null) _renderer.DrawCustom = value;
+        }
+    }
+
     protected override unsafe void Start()
     {
-        _face = LoadFace();
-        if (_face is not null)
+        var primary = LoadFace();
+        if (primary is not null)
         {
-            _faceHandle = GCHandle.Alloc(_face);
-            Ui.SetMeasurer(&Measure, &LineHeight, (void*)GCHandle.ToIntPtr(_faceHandle));
+            _assets = new InterfaceAssets(_application.Files, primary);
+            if (OperatingSystem.IsWindows() && File.Exists(WindowsEmojiFont)) _assets.AddFallback(WindowsEmojiFont);
+            Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
             {
-                _renderer = new InterfaceRenderer(graphics, _face);
+                _renderer = new InterfaceRenderer(graphics, primary);
+                _assets.Attach(graphics.Device, _renderer.Batcher);
+                _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, _themes);
+                _viewPicture = _worldInterfaces.PictureOf;
+                graphics.AddLayer(_worldLayer);
                 graphics.AddLayer(_layer);
             }
         }
-        if (_settings.Theme.Length > 0 && _application.Files.Exists(_settings.Theme) && Ui.ApplyTheme(_application.Files.ReadBytes(_settings.Theme), out var problem) != 0)
-            Log.Warning($"the theme {_settings.Theme} was not taken: {problem}");
+        if (_themePath.Length > 0 && _application.Files.TryReadBytes(_themePath, out var theme) &&
+            !SceneThemes.IsSceneTheme(theme) && Ui.ApplyTheme(theme, out var problem) != 0)
+            Log.Warning($"the theme {_themePath} was not taken: {problem}");
         _application.AddEventListener(_listener);
     }
 
@@ -123,20 +172,95 @@ public sealed class UserInterface : GameService
     {
         // A frame laid out and never drawn - a hidden window, no GPU - is ended before the next.
         if (_frameOpen) Ui.End();
-        var seconds = _application.LastFrameSeconds > 0 ? (float)_application.LastFrameSeconds : FallbackFrameSeconds;
+        var seconds = _seconds = _application.LastFrameSeconds > 0 ? (float)_application.LastFrameSeconds : FallbackFrameSeconds;
         _time += seconds;
         Ui.Tick(seconds);
-        var mouse = _application.Input.Mouse;
-        var scale = _settings.Scale > 0 ? _settings.Scale : 1;
-        Ui.SetPointer(mouse.Position.X / scale, mouse.Position.Y / scale, (mouse.Held & MouseButtons.Left) != 0);
-        if (mouse.Wheel != Vector2.Zero) Ui.ScrollHovered(mouse.Wheel.X, mouse.Wheel.Y);
-        var (width, height) = SurfaceSize();
-        Ui.Begin(Surface.Of(width / scale, height / scale, scale));
-        _frameOpen = true;
-        // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
         var input = _application.Input;
+        var mouse = input.Mouse;
+        var scale = _settings.Scale > 0 ? _settings.Scale : 1;
+        var (width, height) = SurfaceSize();
+        var surface = Surface.Of(width, height, scale);
+        if (_application.Window is { } window)
+        {
+            var display = window.ContentScale;
+            scale *= Math.Max(display.X, 0.1f);
+            var safe = window.SafeArea;
+            surface.SafeArea = new Padding { Left = (ushort)Math.Min(safe.Left, ushort.MaxValue),
+                Top = (ushort)Math.Min(safe.Top, ushort.MaxValue), Right = (ushort)Math.Min(safe.Right, ushort.MaxValue),
+                Bottom = (ushort)Math.Min(safe.Bottom, ushort.MaxValue) };
+        }
+        surface.Scale = _scale = scale;
+        _extent = new(width / scale, height / scale);
+        var controls = _application.State?.World is { } world && world.TryGetModule<Interface>(out var layer) ? layer.Controls : null;
+        if (controls != _activeControls)
+        {
+            Ui.ClearFocus();
+            _activeControls?.ReleaseTouchActions();
+            _activeControls = controls;
+        }
+        var pointer = mouse.Position;
+        var down = mouse.IsDown(MouseButton.Left);
+        var fromTouch = false;
+        foreach (ref readonly var point in input.Touch.Points)
+        {
+            if (!point.IsMouse) continue;
+            (pointer, down, fromTouch) = (point.Position, point.IsDown, true);
+            break;
+        }
+        // A locked pointer steers the game, and one outside the window with no button held is nowhere: neither
+        // points at anything in the interface.
+        if (!fromTouch && (mouse.Locked || !mouse.Inside && !down)) (pointer, down) = (new Vector2(-1, -1), false);
+        var modifiers = input.Keyboard.Mods;
+        Ui.SetShift((modifiers & Mods.Shift) != 0);
+        Ui.SetControl((modifiers & Mods.Control) != 0);
+        Ui.SetTouch(fromTouch);
+        Ui.SetPointer(pointer.X, pointer.Y, down);
+        if (mouse.Wheel != Vector2.Zero && (modifiers & Mods.Control) == 0) Scroll(mouse, modifiers, height, scale);
+        _activeControls?.ProcessTouch(Ui);
+        Navigate();
+        Ui.Begin(surface);
+        _frameOpen = true;
+        _activeControls?.Process(Ui, seconds);
+        _worldInterfaces?.Update(seconds, Ui);
+        if (_activeControls is not null) _activeControls.ViewPicture = _viewPicture;
+        // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
         input.PointerHandled |= Ui.WantsPointer();
         input.KeyboardHandled |= Ui.WantsKeyboard();
+    }
+
+    /// <summary>Scrolls what is under the pointer by this frame's wheel, a distance from the system's lines or pages a
+    /// notch, and takes the wheel from the game once something scrolled. The wheel counts up as positive and a scroll
+    /// moves the content: a turn towards the reader goes on down, or to the right with Shift. A wheel turned with Ctrl
+    /// held is left for whoever zooms.</summary>
+    private void Scroll(Mouse mouse, Mods modifiers, float height, float scale)
+    {
+        var distance = WheelScroll(mouse.Wheel, modifiers, _application.Context.ScrollLines, scale, height);
+        if (Ui.ScrollHovered(distance.X, distance.Y)) mouse.TakeWheel();
+    }
+
+    /// <summary>How far the content moves for <paramref name="wheel"/>'s notches, in pixels across and down.</summary>
+    internal static Vector2 WheelScroll(Vector2 wheel, Mods modifiers, ScrollLines lines, float scale, float height)
+    {
+        var notches = (modifiers & Mods.Shift) != 0 && wheel.X == 0 ? new Vector2(-wheel.Y, 0) : wheel;
+        var line = PixelsPerLine * scale;
+        var across = notches.X * lines.X * line;
+        var up = lines.Page ? notches.Y * height * PageFraction : notches.Y * lines.Y * line;
+        return new Vector2(across, -up);
+    }
+
+    private void Navigate()
+    {
+        _application.Input.UpdateActions();
+        var actions = _application.Input.Actions;
+        if (actions.Find("ui_cancel")?.JustPressed == true) Ui.PressEscape();
+        if (!Ui.Navigable() || Ui.HoldsEveryKey()) return;
+        var editing = Ui.WantsKeyboard();
+        bool Active(string name) => actions.Find(name) is { } action &&
+            (editing ? action.StrengthOffKeys > 0 : action.IsDown);
+        var way = Active("ui_left") ? Way.LeftWay : Active("ui_right") ? Way.RightWay :
+            Active("ui_up") ? Way.Up : Active("ui_down") ? Way.Down : Way.NoWay;
+        Ui.HoldNavigation((byte)way);
+        Ui.SetActivate(Active("ui_accept"));
     }
 
     private (float Width, float Height) SurfaceSize()
@@ -158,6 +282,13 @@ public sealed class UserInterface : GameService
                 Ui.TypeText(_typed.AsSpan(0, length));
                 return true;
             }
+            case EventKind.Key when happened.Key.Key == Key.Tab && happened.Key.Action != KeyAction.Release
+                                    && !Ui.HoldsEveryKey():
+                return Ui.Navigate((byte)((happened.Key.Mods & Mods.Shift) != 0 ? Way.Previous : Way.Next));
+            case EventKind.TextDone when Ui.WantsKeyboard():
+                if (happened.TextDone.Submitted) Ui.SubmitFocused();
+                Ui.ClearFocus();
+                return true;
             case EventKind.Key when Ui.WantsKeyboard() && happened.Key.Action != KeyAction.Release:
                 return Edit(happened.Key.Key, happened.Key.Mods);
             default:
@@ -165,10 +296,25 @@ public sealed class UserInterface : GameService
         }
     }
 
-    private bool Edit(Key key, Mods mods)
+    private unsafe bool Edit(Key key, Mods mods)
     {
         var shift = (mods & Mods.Shift) != 0;
         var word = (mods & Mods.Control) != 0;
+        if (word && key is Key.C or Key.X or Key.V)
+        {
+            if (key == Key.V)
+            {
+                var paste = Encoding.UTF8.GetBytes(_application.Context.ClipboardText);
+                fixed (byte* bytes = paste)
+                    Ui.TextAction(new EditAction { Kind = EditKind.Paste, Text = new Str(bytes, (nuint)paste.Length) });
+            }
+            else
+            {
+                var selected = Ui.TextAction(new EditAction { Kind = (byte)(key == Key.C ? EditKind.Copy : EditKind.Cut) });
+                if (selected.Len > 0) _application.Context.ClipboardText = selected.ToString();
+            }
+            return true;
+        }
         EditAction action = key switch
         {
             Key.Backspace => new EditAction { Kind = (byte)(word ? EditKind.BackspaceWord : EditKind.Backspace) },
@@ -195,47 +341,77 @@ public sealed class UserInterface : GameService
     private void Render(in RenderTarget target)
     {
         if (!_frameOpen || _renderer is null) return;
-        var commands = Ui.End();
+        _activeControls?.Draw(Ui, _extent, _scale, _seconds, _assets, _themes);
         _frameOpen = false;
+        var commands = Ui.End();
+        _assets?.Upload();
         _renderer.Draw(commands, target, _time);
+        if (_application.Window is { } window)
+        {
+            var cursor = Ui.Cursor();
+            if (_cursor != cursor)
+            {
+                window.CursorShape = cursor == Cursor.None ? Fluxion.Platform.CursorShape.Arrow : (Fluxion.Platform.CursorShape)(cursor - 1);
+                _cursor = cursor;
+            }
+            var editing = Ui.FocusedEdit(out _);
+            if (window.TextInput != editing) window.TextInput = editing;
+            if (editing && Ui.Caret(out var caret))
+                window.SetTextInputArea((int)caret.X, (int)caret.Y, (uint)Math.Max(caret.Width, 1), (uint)Math.Max(caret.Height, 1));
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe Fluxion.RendererCore.UI.Size Measure(void* context, byte* text, nuint length, TextStyle* style)
+    internal static unsafe Fluxion.RendererCore.UI.Size Measure(void* context, byte* text, nuint length, TextStyle* style)
     {
-        var face = (FontFace)GCHandle.FromIntPtr((nint)context).Target!;
+        var assets = (InterfaceAssets)GCHandle.FromIntPtr((nint)context).Target!;
+        var face = assets.Face(style->Font);
         var scale = face.ScaleFor(style->FontSize);
-        var width = face.Measure(scale, new ReadOnlySpan<byte>(text, (int)length));
+        var width = assets.Measure(style->Font, style->FontSize, new ReadOnlySpan<byte>(text, (int)length));
         // Spaced letters take their spacing once after every character, as the renderer draws them.
         if (style->LetterSpacing != 0) width += style->LetterSpacing * Encoding.UTF8.GetCharCount(text, (int)length);
         return new Fluxion.RendererCore.UI.Size { Width = width, Height = face.LineHeight(scale) };
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe float LineHeight(void* context, TextStyle* style)
+    internal static unsafe float LineHeight(void* context, TextStyle* style)
     {
-        var face = (FontFace)GCHandle.FromIntPtr((nint)context).Target!;
+        var assets = (InterfaceAssets)GCHandle.FromIntPtr((nint)context).Target!;
+        var face = assets.Face(style->Font);
         return face.LineHeight(face.ScaleFor(style->FontSize));
     }
 
     protected override void Stop()
     {
         _application.RemoveEventListener(_listener);
-        if (_renderer is not null) _application.Graphics?.RemoveLayer(_layer);
+        _activeControls?.ReleaseTouchActions();
+        if (_renderer is not null)
+        {
+            _application.Graphics?.RemoveLayer(_worldLayer);
+            _application.Graphics?.RemoveLayer(_layer);
+        }
     }
 
     protected override void Dispose(bool disposing)
     {
         if (!disposing) return;
+        _worldInterfaces?.Dispose();
         _renderer?.Dispose();
         Ui.Dispose();
-        if (_faceHandle.IsAllocated) _faceHandle.Free();
-        _face?.Dispose();
+        _assets?.Dispose();
     }
 
     private sealed class Layer(UserInterface ui) : RenderLayer
     {
         public override int Order => RenderOrder.Interface;
         public override void Render(GraphicsDevice graphics, in RenderTarget target) => ui.Render(target);
+    }
+
+    private sealed class WorldLayer(UserInterface ui) : RenderLayer
+    {
+        public override int Order => RenderOrder.World - 1;
+        public override bool WritesTarget => false;
+        public override void Render(GraphicsDevice graphics, in RenderTarget target) =>
+            ui._worldInterfaces?.Render(ui._seconds, ui._time, ui.Ui);
     }
 }

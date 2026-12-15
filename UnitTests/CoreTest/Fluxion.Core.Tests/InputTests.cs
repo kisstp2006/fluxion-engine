@@ -56,6 +56,8 @@ internal static partial class Program
         Check(input.Mouse.Position == new Vector2(120, 120) && input.Mouse.Delta == new Vector2(22, 20), "a locked pointer only moves");
         input.Apply(new Event { Kind = EventKind.Scroll, Scroll = new ScrollData { Y = -1 } });
         Check(input.Mouse.Wheel == new Vector2(0, -1), "the wheel");
+        input.Mouse.TakeWheel();
+        Check(input.Mouse.Wheel == Vector2.Zero, "what the interface scrolled with is taken from the game");
 
         input.BeginFrame();
         input.Apply(new Event { Kind = EventKind.Focus, State = new StateData { Value = false } });

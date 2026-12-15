@@ -301,6 +301,9 @@ public sealed class SceneReader
                 case Scene.ScriptsKey:
                     ReadScripts(entity, ref json, instance);
                     continue;
+                case Scene.LegacyScriptKey:
+                    if (ReadMigratedScript(entity, ref json, instance)) continue;
+                    break;
                 case Scene.RemovedKey when instance:
                     if (json.TokenType != JsonTokenType.StartArray) throw Wrong(Scene.RemovedKey, "the components its scene gives it that it has not, which is a list of names");
                     while (NextItem(ref json)) SceneComponents.Find(Text(ref json, Scene.RemovedKey))?.Remove(World.Entities, entity);
@@ -321,6 +324,30 @@ public sealed class SceneReader
             else World.ModuleOrAdd<SceneKept>().Keep(entity, name.ToString(), RawText(ref json));
         }
         if (!on) tree.SetEnabled(entity, false);
+    }
+
+    private bool ReadMigratedScript(EntityId entity, ref Utf8JsonReader json, bool instance)
+    {
+        if (!World.TryGetModule<SceneScriptSources>(out var sources)) return false;
+        if (instance && World.TryGetModule<Scripts>(out var scripts) && scripts.ListOn(entity) is { } inherited)
+            foreach (var script in inherited)
+                if (script.FromLegacyScene) scripts.Remove(script);
+
+        if (json.TokenType != JsonTokenType.StartObject) return false;
+        var source = json;
+        if (!Find(ref source, "source"u8) || source.TokenType != JsonTokenType.String ||
+            sources.Find(source.GetString()!) is not { } create) return false;
+
+        using var settings = JsonDocument.ParseValue(ref json);
+        var saved = settings.RootElement;
+        var migrated = create(saved);
+        migrated.FromLegacyScene = true;
+        if (saved.TryGetProperty(Scene.EnabledKey, out var enabled) && enabled.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            migrated.Enabled = enabled.GetBoolean();
+        new GameEntity(World, entity).AddScript(migrated);
+        // Keep the source path and settings usable by a subsequent load, and by the legacy runtime.
+        World.ModuleOrAdd<SceneKept>().Keep(entity, Scene.LegacyScriptKey, saved.GetRawText());
+        return true;
     }
 
     /// <summary>The entity's scripts, each made, given its fields and put on it; on an instance's root, given over

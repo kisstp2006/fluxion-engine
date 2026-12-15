@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Fluxion.Interface.Tests</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <Import Project="../../../../Fluxion.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+  </ItemGroup>
+</Project>

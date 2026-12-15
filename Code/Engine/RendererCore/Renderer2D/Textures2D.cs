@@ -48,7 +48,7 @@ public sealed class Textures2D : IDisposable
         public Texture Gpu;
         public Sampler Sampler;
         public uint Width, Height;
-        public bool Live;
+        public bool Live, External;
     }
 
     private readonly Device? _device;
@@ -88,12 +88,31 @@ public sealed class Textures2D : IDisposable
         return FromPixels((uint)picture.Width, (uint)picture.Height, picture.Pixels, filter, wrap, path);
     }
 
+    /// <summary>Makes an existing render texture available to sprites without taking ownership of it.</summary>
+    public TextureId Attach(Texture texture, uint width, uint height, TextureFilter filter = TextureFilter.Linear)
+    {
+        if (_device is null || texture.IsNone || width == 0 || height == 0) throw new ArgumentException("a live texture and size are required");
+        uint index;
+        if (_free.Count > 0) index = _free.Pop();
+        else
+        {
+            if (_count == _entries.Length) Array.Resize(ref _entries, _count * 2);
+            index = (uint)_count++;
+        }
+        _entries[index] = new Entry
+        {
+            Gpu = texture, Width = width, Height = height, Live = true, External = true,
+            Sampler = SamplerFor(filter, TextureWrap.Clamp),
+        };
+        return new(index);
+    }
+
     /// <summary>Lets the texture go; its id draws as the white texel until it is given to another.</summary>
     public void Release(TextureId texture)
     {
         if (texture.IsNone || texture.Index >= _count || !_entries[texture.Index].Live) return;
         ref var entry = ref _entries[texture.Index];
-        if (_device is not null) _device.Destroy(entry.Gpu);
+        if (_device is not null && !entry.External) _device.Destroy(entry.Gpu);
         entry = default;
         _free.Push(texture.Index);
     }
@@ -156,7 +175,7 @@ public sealed class Textures2D : IDisposable
     {
         if (_device is null) return;
         for (var index = 0; index < _count; index++)
-            if (_entries[index].Live) _device.Destroy(_entries[index].Gpu);
+            if (_entries[index].Live && !_entries[index].External) _device.Destroy(_entries[index].Gpu);
         foreach (var sampler in _samplers) _device.Destroy(sampler);
         _count = 0;
     }

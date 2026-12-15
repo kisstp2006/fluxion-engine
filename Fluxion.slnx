@@ -36,6 +36,7 @@
     <Project Path="UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests/Fluxion.Navigation.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests/Fluxion.Physics3DPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests/Fluxion.ScriptingPlugin.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests/Fluxion.Interface.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer2D.Tests/Fluxion.Renderer2D.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer3D.Tests/Fluxion.Renderer3D.Tests.csproj" />
   </Folder>
