@@ -36,6 +36,7 @@ using var application = new TestApp(new GameApplicationOptions
     Backend = Backend.None, Width = args.Length > 1 ? 1280u : 480u, Height = args.Length > 1 ? 720u : 270u,
     ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
     CapturePath = picture, FixedFrameSeconds = 1f / 60, ShowConsole = false,
+    GraphicsBackend = Enum.Parse<Fluxion.Rhi.Backend>(Environment.GetEnvironmentVariable("FLUXION_TEST_BACKEND") ?? "Auto", ignoreCase: true),
 });
 var game = new Menu(args.Length > 1);
 application.SetState(game);

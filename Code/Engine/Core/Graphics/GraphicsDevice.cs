@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Configuration;
+using Fluxion.Platform;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 using RhiBackend = Fluxion.Rhi.Backend;
@@ -60,18 +61,22 @@ public sealed class GraphicsDevice : IDisposable
 
     private readonly List<RenderLayer> _layers = [];
     private readonly CommandList _clearOnly = new(capacity: 4);
+    private readonly GlContext? _glContext;
     private Surface _surface;
     private Texture _offscreen;
     private bool _sorted = true;
 
-    private GraphicsDevice(Device device, uint width, uint height)
+    private GraphicsDevice(Device device, uint width, uint height, GlContext? glContext = null)
     {
         Device = device;
+        _glContext = glContext;
         Width = Math.Max(width, 1);
         Height = Math.Max(height, 1);
         _syncChanged = _ =>
         {
-            if (!_surface.IsNone) Device.SetPresentMode(_surface, PresentModeNow);
+            if (_surface.IsNone) return;
+            Device.SetPresentMode(_surface, PresentModeNow);
+            _glContext?.SetVerticalSync(VerticalSync.Value);
         };
         VerticalSync.Changed += _syncChanged;
     }
@@ -112,11 +117,43 @@ public sealed class GraphicsDevice : IDisposable
         return graphics;
     }
 
+    /// <summary>A device drawing into <paramref name="window"/> through the OpenGL or OpenGL ES context the window was
+    /// made with (<see cref="GlContext.ConfigFor"/>), as <paramref name="backend"/> says. Neither has compute or
+    /// indirect draws: the 2D layers, the interface and debug drawing run on them, the 3D renderer says it cannot.</summary>
+    public static GraphicsDevice ForGlWindow(Window window, uint width, uint height, RhiBackend backend, bool capture = false) =>
+        OpenGl(GlContext.Of(window), backend, width, height, capture);
+
+    private static GraphicsDevice OpenGl(GlContext context, RhiBackend backend, uint width, uint height, bool capture)
+    {
+        if (!GlContext.IsGlBackend(backend)) throw new ArgumentException($"{backend} does not draw through an OpenGL context", nameof(backend));
+        Device? device = null;
+        try
+        {
+            device = Device.Open(new DeviceDesc { Backend = backend, GlHooks = context.Pointer, ShaderCache = ShaderCache.Hooks });
+            var graphics = new GraphicsDevice(device, width, height, context);
+            if (capture) graphics.MakeOffscreen();
+            else
+            {
+                // The device's own surface is the context's default framebuffer, which the window swaps.
+                graphics._surface = device.CreateSurface(new SurfaceDesc { Width = graphics.Width, Height = graphics.Height, PresentMode = PresentModeNow });
+                context.SetVerticalSync(VerticalSync.Value);
+            }
+            return graphics;
+        }
+        catch
+        {
+            device?.Dispose();
+            context.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>A device with no window, drawing into a texture: on the CPU when <paramref name="software"/>, the same
     /// picture on any machine; else on <paramref name="adapter"/> where there are two.</summary>
     public static GraphicsDevice Offscreen(uint width, uint height, bool software = true, RhiBackend backend = RhiBackend.D3D11,
                                            Adapter adapter = Adapter.HighPerformance)
     {
+        if (GlContext.IsGlBackend(backend)) return OpenGl(GlContext.Hidden(backend, width, height), backend, width, height, capture: true);
         var graphics = new GraphicsDevice(Device.Open(new DeviceDesc { Backend = backend, Software = software, Adapter = adapter, ShaderCache = ShaderCache.Hooks }),
                                           width, height);
         graphics.MakeOffscreen();
@@ -235,5 +272,6 @@ public sealed class GraphicsDevice : IDisposable
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
         if (!_surface.IsNone) Device.Destroy(_surface);
         Device.Dispose();
+        _glContext?.Dispose();
     }
 }

@@ -29,6 +29,7 @@ var options = new GameApplicationOptions
 {
     Backend = Fluxion.Platform.Backend.None, CapturePath = capture, FrameLimit = 4, Width = Width, Height = Height,
     ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["ImmediateUI", "Animation"],
+    GraphicsBackend = Enum.Parse<Fluxion.Rhi.Backend>(Environment.GetEnvironmentVariable("FLUXION_TEST_BACKEND") ?? "Auto", ignoreCase: true),
 };
 var said = new IntCVar("test_said", 0, "What the test set from the console");
 try
