@@ -54,7 +54,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
-    private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
+    private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
     private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotTables = 6;
     private const uint SlotMeshDecals = 7, SlotProfiles = 8, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
@@ -81,7 +81,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const int StillFramesBeforeOpening = 8;
     private const float StartingEv100 = 10;
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on.</summary>
-    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256;
+    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -156,7 +156,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
     private readonly SceneRenderer3D? _owner;
     private int _tonePass, _probeCopyPass;
-    private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2];
+    private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2], _historyToon = new Texture[2];
     private readonly Texture _exposureState;
     private Texture _localBlurred;
     private uint _texelsPerTile = 1, _decalTexelsPerTile = 1, _localWidth, _localHeight;
@@ -181,7 +181,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
     private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gDecalSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
-    private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2];
+    private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
     private int _skyDrawPass;
@@ -713,7 +713,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // The world's sky lights what the ambient colour would: with one there is no stand-in.
         var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
         var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
-            | (_characterDecals.Used ? StampsFlag : 0);
+            | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0);
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
@@ -838,6 +838,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             _graph.Replace(_gHistory[at], _history[at]);
             _graph.Replace(_gHistoryDepth[at], _historyDepth[at]);
+            _graph.Replace(_gHistoryToon[at], _historyToon[at]);
         }
         _graph.Replace(_gLocalCounts, _localCounts);
         _graph.Replace(_gLocalBlurred, _localBlurred);
@@ -851,6 +852,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             if (!_history[at].IsNone) _device.Destroy(_history[at]);
             if (!_historyDepth[at].IsNone) _device.Destroy(_historyDepth[at]);
+            if (!_historyToon[at].IsNone) _device.Destroy(_historyToon[at]);
             _history[at] = _device.CreateTexture(new TextureDesc
             {
                 Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
@@ -859,6 +861,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             {
                 Width = _width, Height = _height, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
             }, label: "3D history depth");
+            _historyToon[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _width, Height = _height, Format = HistoryToonFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history toon share");
         }
         _temporalFrames = 0;
         (_localWidth, _localHeight) = ((_width + LocalCellPixels - 1) / LocalCellPixels, (_height + LocalCellPixels - 1) / LocalCellPixels);
@@ -970,6 +976,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
             _gHistoryDepth[at] = graph.Import(_historyDepth[at], $"gathered depth {at}", storage: true);
+            _gHistoryToon[at] = graph.Import(_historyToon[at], $"gathered toon share {at}", storage: true);
         }
         _gExposure = graph.Import(_exposureState, "exposure", storage: true);
         _gHistogram = graph.Import(_histogramCounts, "exposure histogram");
@@ -1085,14 +1092,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // frame; one of them runs.
         for (var written = 0; written < 2; written++)
             _temporalPasses[written] = graph.AddPass("temporal antialiasing", Temporal)
-                .Reads(_gLight).Reads(_gDepth).Reads(_gPrepass).Reads(_gHistory[written ^ 1]).Reads(_gHistoryDepth[written ^ 1]).Reads(_gExposure)
-                .Writes(_gHistory[written]).Writes(_gHistoryDepth[written]).Index;
+                .Reads(_gLight).Reads(_gDepth).Reads(_gPrepass).Reads(_gHistory[written ^ 1]).Reads(_gHistoryDepth[written ^ 1]).Reads(_gHistoryToon[written ^ 1]).Reads(_gExposure)
+                .Writes(_gHistory[written]).Writes(_gHistoryDepth[written]).Writes(_gHistoryToon[written]).Index;
         _histogramPass = graph.AddPass("exposure histogram", Histogram)
             .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gExposure).Writes(_gHistogram).Index;
         _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gLocalCounts).Index;
         _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
-        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gLocalBlurred).Index;
+        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred).Index;
         graph.Compile();
         _built = true;
     }
@@ -1511,9 +1518,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(2, _graph.TextureOf(_gPrepass), _point);
         list.SetTexture(3, _history[_parity ^ 1], _linear);
         list.SetTexture(4, _historyDepth[_parity ^ 1], _point);
+        list.SetTexture(5, _historyToon[_parity ^ 1], _linear);
         list.SetTexture(SlotExposure, _exposureState, _point);
         list.SetStorageTexture(0, _history[_parity]);
         list.SetStorageTexture(1, _historyDepth[_parity]);
+        list.SetStorageTexture(2, _historyToon[_parity]);
         list.Dispatch((_width + ImageGroup - 1) / ImageGroup, (_height + ImageGroup - 1) / ImageGroup);
     }
 
@@ -1700,6 +1709,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(0, FrameLight, _point);
         list.SetTexture(2, _tables.BlueNoise, _point);
         list.SetTexture(3, _localBlurred, _linear);
+        list.SetTexture(4, _historyToon[_parity], _point);
         _toon.BindBlock(list);
         list.Draw(3);
         list.EndPass();
@@ -1749,7 +1759,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _exposureState, _localBlurred, _profiles, _colourPyramid];
+        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();

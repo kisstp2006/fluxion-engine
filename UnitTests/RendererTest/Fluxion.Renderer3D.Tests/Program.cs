@@ -873,6 +873,8 @@ static class Models
         public readonly List<(Entity Entity, int Count)> Morphed = [];
         /// <summary>The model's meshes, as the resources keep them.</summary>
         public Handle<Mesh3D>[] Meshes = [];
+        /// <summary>The instances spawned of them.</summary>
+        public readonly List<Entity> Entities = [];
     }
 
     /// <summary>Every mesh of <paramref name="model"/> in the stage's world where its nodes put it, the skinned ones
@@ -893,6 +895,7 @@ static class Models
             var world = skin >= 0 ? Matrix4x4.Identity : globals[node];
             Matrix4x4.Decompose(world, out var scale, out var rotation, out var translation);
             var entity = stage.World.Spawn(new Transform3D { Position = translation, Rotation = rotation, Scale = scale }, MeshInstance3D.Of(meshes[nodes[node].Mesh]));
+            into.Entities.Add(entity);
             if (skin >= 0 && mesh.Skinned)
             {
                 var joints = model.Skins[skin].Joints;

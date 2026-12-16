@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The picture: the frame's light, local exposure's grid sliced where each pixel's light falls (Unreal's bilateral
-// local exposure), a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; a toon
-// surface's its own where the toon settings give one), the
+// local exposure), a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon
+// surfaces' own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps
+// apart so that the jitter does not switch the curve of a pixel on a toon surface's edge), the
 // background where little was drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white
 // in nits, each with triangular blue noise added before it is quantised. A debug view's colours pass straight through.
 #include "types.fxs"
@@ -14,6 +15,7 @@
 texture2d frame_light : 0;
 texture2d blue_noise : 2;
 texture3d local_blurred : 3;
+texture2d toon_shares : 4;
 
 const uint curve_agx = 0u;
 const uint curve_neutral = 1u;
@@ -140,10 +142,11 @@ vertex {
 fragment {
     ivec2 at = ivec2(frag_coord);
     vec4 light = texel_fetch(frame_light, at, 0);
-    // A toon surface's pixel takes the toon tone curve where one is set.
-    float toon = toon_of_alpha(light.a);
-    float coverage = clamp(light.a - toon_alpha * toon, 0.0, 1.0);
-    uint curve = toon > 0.5 && toon_settings.z >= 0.0 ? uint(toon_settings.z + 0.5) : uint(picture_settings.x + 0.5);
+    // A toon surface's pixel is marked past its coverage, until temporal antialiasing keeps its share apart.
+    float mark = toon_of_alpha(light.a);
+    float coverage = clamp(light.a - toon_alpha * mark, 0.0, 1.0);
+    float toon = (light_flags & lighting_temporal) != 0u ? texel_fetch(toon_shares, at, 0).x : mark;
+    toon = toon_settings.z >= 0.0 ? toon : 0.0;
     uint output_kind = uint(picture_settings.y + 0.5);
     float white = picture_settings.z;
     float headroom = output_kind == 0u ? 1.0 : max(picture_settings.w / white, 1.0);
@@ -153,7 +156,12 @@ fragment {
         if ((light_flags & lighting_local_exposure) != 0u) {
             colour = locally_exposed(colour, frag_coord);
         }
-        colour = toned(colour / headroom, curve) * headroom;
+        vec3 exposed = colour / headroom;
+        colour = toon < 1.0 ? toned(exposed, uint(picture_settings.x + 0.5)) : vec3(0.0);
+        if (toon > 0.0) {
+            colour = mix(colour, toned(exposed, uint(toon_settings.z + 0.5)), toon);
+        }
+        colour = colour * headroom;
     }
     // The overdraw view's layers are counted in steps as the screen shows them, over the background.
     colour = raw ? colour : mix(background.rgb, colour, coverage);
