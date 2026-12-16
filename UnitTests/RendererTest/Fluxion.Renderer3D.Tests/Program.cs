@@ -13,7 +13,8 @@
 // first GPU or the low-power one. With "decals [backend]", the decals alone; with "toon [backend] [part]", the toon
 // surfaces alone, or one part of them; with "toonbench [backend]", the toon passes timed alone; with "toonlook
 // [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it; with "fog [backend] [low]
-// [part]", the fog alone, on the low-power GPU after "low", or one part of it.
+// [part]", the fog alone, on the low-power GPU after "low", or one part of it. With "quick", every group on the first
+// GPU of each backend along its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -34,20 +35,13 @@ using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
 const uint Width = 256, Height = 192;
-var checks = 0;
-void Check(bool condition, string what)
-{
-    if (!condition) throw new Exception("check failed: " + what);
-    checks++;
-}
+var mode = args.Length > 0 ? args[0] : "test";
+var run = new TestRun(mode);
+void Check(bool condition, string what) => run.Check(condition, what);
 
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests");
 Directory.CreateDirectory(folder);
 using var files = new GameFiles(folder, Path.Combine(folder, "user"));
-
-var mode = args.Length > 0 ? args[0] : "test";
-// "levels" checks the levels of detail alone, on every device.
-var levelsOnly = mode == "levels";
 if (mode is "rooms" or "shadow-bench")
 {
     // Match stress --frames 600 at 720p. Report means alongside the usual medians.
@@ -71,7 +65,7 @@ if (mode == "materials")
         SurfaceShaders.Run(gpu, files, path, Check);
         MaterialXSpheres.Run(gpu, files, path, folder, Check);
         Skin.Run(gpu, files, path, avatar, folder, Check);
-        Console.WriteLine($"{backend} {path}: {checks} cumulative materials checks passed");
+        Console.WriteLine($"{backend} {path}: {run.Checks} cumulative materials checks passed");
     }
     return;
 }
@@ -84,11 +78,7 @@ if (mode == "cycles")
 {
     // The spheres against Cycles alone on the first GPU, each sphere's worst cell said and both pictures saved.
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: Fluxion.Rhi.Backend.D3D12);
-    Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) =>
-    {
-        if (!passed) Environment.ExitCode = 1;
-        Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
-    }, report: true);
+    Cycles.Run(gpu, files, GeometryPath3D.Compute, folder, run.Say, report: true);
     return;
 }
 if (mode == "materialx")
@@ -96,7 +86,7 @@ if (mode == "materialx")
     // The OpenPBR spheres against MaterialX and Cycles, each sphere's cells and pictures saved.
     var backend = args.Length > 1 ? Enum.Parse<Fluxion.Rhi.Backend>(args[1], true) : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
-    MaterialXSpheres.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), report: true);
+    MaterialXSpheres.Run(gpu, files, GeometryPath3D.Compute, folder, run.Say, report: true);
     return;
 }
 if (mode == "transparency")
@@ -107,7 +97,7 @@ if (mode == "transparency")
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-        Transparency.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+        Transparency.Run(gpu, files, path, run.Say);
     return;
 }
 if (mode == "decals")
@@ -120,7 +110,7 @@ if (mode == "decals")
     Console.WriteLine($"decals on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-        Decals.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+        Decals.Run(gpu, files, path, run.Say);
     return;
 }
 if (mode == "fog")
@@ -133,14 +123,8 @@ if (mode == "fog")
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: low ? Adapter.LowPower : Adapter.HighPerformance);
     Console.WriteLine($"fog on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
-    var failed = 0;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-        Fog.Run(gpu, files, path, (passed, what) =>
-        {
-            failed += passed ? 0 : 1;
-            Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
-        }, part);
-    Environment.ExitCode = failed;
+        Fog.Run(gpu, files, path, run.Say, part);
     return;
 }
 if (mode == "toon")
@@ -151,9 +135,9 @@ if (mode == "toon")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
     {
-        Toon.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), args.Length > 2 ? args[2] : null);
+        Toon.Run(gpu, files, path, run.Say, args.Length > 2 ? args[2] : null);
         if (args.Length <= 2 || args[2].Equals("avatar", StringComparison.OrdinalIgnoreCase))
-            ToonAvatar.Run(gpu, path, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+            ToonAvatar.Run(gpu, path, folder, run.Say);
     }
     return;
 }
@@ -181,7 +165,7 @@ if (mode == "surfaces")
     // Custom surface shaders alone: read, then drawn on the first GPU through Direct3D 12 or the backend named, on each
     // path it has.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
-    Action<bool, string> said = (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+    Action<bool, string> said = run.Say;
     SurfaceShaders.Reading(said);
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
@@ -202,7 +186,7 @@ if (mode == "skin")
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-        Skin.Run(gpu, files, path, avatarFile, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+        Skin.Run(gpu, files, path, avatarFile, folder, run.Say);
     return;
 }
 if (mode == "matrix")
@@ -210,7 +194,7 @@ if (mode == "matrix")
     // The dark and bright matrix alone on the first GPU, through Direct3D 12 or the backend named, every check said.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
-    DarkAndBright.Run(gpu, files, GeometryPath3D.Compute, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    DarkAndBright.Run(gpu, files, GeometryPath3D.Compute, folder, run.Say);
     return;
 }
 if (mode == "sky-references")
@@ -233,7 +217,7 @@ if (mode is "shadows" or "sky" or "probes")
         void Report(bool passed, string what)
         {
             failed += passed ? 0 : 1;
-            Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+            run.Say(passed, what);
         }
         if (mode == "sky") SkyTests.Run(gpu, files, path, folder, Report);
         else if (mode == "probes") SkyTests.Probes(gpu, files, path, folder, Report);
@@ -248,8 +232,6 @@ if (mode == "skybench")
     SkyTests.Bench(files, args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12);
     return;
 }
-// "light" checks the lighting alone, on every device.
-var lightOnly = mode == "light";
 if (mode == "games")
 {
     Games.Run(files, args[1], folder);
@@ -264,6 +246,8 @@ if (mode == "bistro")
 
 // ---- Cameras -----------------------------------------------------------------------------------
 
+var remembered = new RememberedShaders(run);
+run.Run("cameras", TestRun.NoDevice, "cameras with depth reversed, their frusta and their jitter", () =>
 {
     var lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 100);
     var view = CameraView3D.From(lens, Transform3D.At(0, 0, 5), Width, Height, 1);
@@ -288,11 +272,11 @@ if (mode == "bistro")
     var moved = Vector4.Transform(Vector4.UnitW, jittered.ViewProjection) - Vector4.Transform(Vector4.UnitW, jittered.PlainViewProjection);
     Check(jittered.Jitter != Vector2.Zero && MathF.Abs(moved.X / 5 * Width / 2 - jittered.Jitter.X) < 1e-3f, "jitter moves the picture by a part of a pixel");
     Check(MathF.Abs(CameraView3D.Halton(1, 2) - 0.5f) < 1e-6f && MathF.Abs(CameraView3D.Halton(2, 3) - 2f / 3) < 1e-6f, "the Halton sequence");
-}
+});
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
-if (!lightOnly)
+run.Run("meshlets", TestRun.NoDevice, "a mesh cut into meshlets and simplified into coarser levels", () =>
 {
     var sphere = Mesh3D.Sphere(1, 48, 24);
     // Each triangle by its corners, turned to start at the least, so that it keeps its winding.
@@ -318,18 +302,19 @@ if (!lightOnly)
     }
     Check(finest == sphere.Indices.Length / 3 && finestTriangles.SetEquals(meshTriangles), "the finest meshlets hold every triangle, wound as the mesh winds it");
     Check(levels >= 3 && ordered, $"a ball made in code is simplified into coarser levels, each error no smaller than the one before ({levels} levels)");
-}
+});
 
 // ---- MaterialX -----------------------------------------------------------------------------------
 
 // MaterialX documents read into materials, with no GPU.
-if (!lightOnly) MaterialXImport.Run(files, folder, Check);
-if (!lightOnly) SurfaceShaders.Reading(Check);
+run.Run("materialx-import", TestRun.NoDevice, "MaterialX documents read into materials", () => MaterialXImport.Run(files, folder, Check));
+run.Run("surface-reading", TestRun.NoDevice, "custom surface shaders read", () => SurfaceShaders.Reading(Check));
 
 // ---- The render graph --------------------------------------------------------------------------
 
-using (var warp = GraphicsDevice.Offscreen(Width, Height))
+run.Run("graph", "Direct3D 11 WARP", "the render graph orders its passes and shares their targets", () =>
 {
+    using var warp = GraphicsDevice.Offscreen(Width, Height);
     var device = warp.Device;
     var graph = new RenderGraph(device);
     var buffer = device.CreateBuffer(BufferKind.Storage, 256, false, "graph test");
@@ -353,26 +338,36 @@ using (var warp = GraphicsDevice.Offscreen(Width, Height))
     Check(order.Count == 5, "every pass runs");
     graph.Dispose();
     device.Destroy(buffer);
-}
+});
 
 // ---- Pictures on every device ------------------------------------------------------------------
 
 var hardware = Environment.GetEnvironmentVariable("FLUXION_TEST_GPU") != "0";
-var setups = new List<(string Name, Func<GraphicsDevice> Open)> { ("Direct3D 11 WARP", () => GraphicsDevice.Offscreen(Width, Height)) };
+var onlySetup = Environment.GetEnvironmentVariable("FLUXION_TEST_ONLY");
+var setups = new List<(string Name, Fluxion.Rhi.Backend Backend, Func<GraphicsDevice> Open)>();
+// The quick tier leaves out WARP, the low-power GPUs and the mesh-shader paths, which the full one takes.
+if (!run.Quick || !hardware) setups.Add(("Direct3D 11 WARP", Fluxion.Rhi.Backend.D3D11, () => GraphicsDevice.Offscreen(Width, Height)));
 if (hardware)
 {
     foreach (var backend in (Fluxion.Rhi.Backend[])[Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan, Fluxion.Rhi.Backend.D3D11])
-        foreach (var adapter in (Adapter[])[Adapter.HighPerformance, Adapter.LowPower])
+        foreach (var adapter in run.Quick ? [Adapter.HighPerformance] : (Adapter[])[Adapter.HighPerformance, Adapter.LowPower])
         {
             var (which, kind) = (backend, adapter);
-            setups.Add(($"{which} {kind}", () => GraphicsDevice.Offscreen(Width, Height, software: false, backend: which, adapter: kind)));
+            setups.Add(($"{which} {kind}", which, () => GraphicsDevice.Offscreen(Width, Height, software: false, backend: which, adapter: kind)));
         }
 }
+setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
+string[] deviceGroups =
+[
+    "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "sky", "shadows",
+    "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+];
+if (!run.WantsAny(deviceGroups)) setups.Clear();
+if (setups.Count > 0) remembered.CompileAhead(setups.Select(setup => setup.Backend).ToHashSet());
+var testModel = Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model) ? model : null;
 var seenRenderers = new HashSet<string>();
-var onlySetup = Environment.GetEnvironmentVariable("FLUXION_TEST_ONLY");
-foreach (var (name, open) in setups)
+foreach (var (name, _, open) in setups)
 {
-    if (onlySetup is { Length: > 0 } && !name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase)) continue;
     GraphicsDevice graphics;
     try
     {
@@ -391,79 +386,66 @@ foreach (var (name, open) in setups)
             Console.WriteLine($"{name}: the same GPU as before, {graphics.Device.Info.Renderer}");
             continue;
         }
+        Console.WriteLine($"{name}: {graphics.Device.Info.Renderer}");
         var meshShaders = (graphics.Device.Caps.Features & Features.MeshShaders) != 0 && graphics.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+        GeometryPath3D[] paths = meshShaders && !run.Quick ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : [GeometryPath3D.Compute];
+        // The spheres, the matrix, the sky and the shadows are for the GPUs; WARP would take minutes over them.
+        var software = graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal);
         byte[]? computePicture = null;
-        if (levelsOnly)
+        foreach (var path in paths)
         {
-            foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+            var place = $"{name}, {path}";
+            run.Run("lighting", place, "light in physical units, binned, toned, exposed and gathered as it should be", () => Lighting.Run(graphics, files, path, Check));
+            run.Run("transparency", place, "blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be",
+                    () => Transparency.Run(graphics, files, path, Check));
+            run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
+            run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
+            run.Run("toon", place, "toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say", () =>
             {
-                ClusterLevels.Run(graphics, files, path, Check);
-                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels of detail far and near, no change of level showing");
-                StreamedLevels.Run(graphics, files, path, Check);
-                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a mesh's levels streamed a page at a time, within a budget");
-                StreamedPictures.Run(graphics, files, path, Check);
-                Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: a picture's levels streamed as finely as the culling saw it, within a budget");
+                Toon.Run(graphics, files, path, Check);
+                ToonAvatar.Run(graphics, path, folder, Check);
+            });
+            if (!software)
+            {
+                run.Run("spheres", place, $"the material spheres within {Cycles.Tolerance:P0} of Cycles, {Cycles.AreaTolerance:P0} under a rectangle",
+                        () => Cycles.Run(graphics, files, path, folder, Check));
+                run.Run("openpbr", place, $"the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles",
+                        () => MaterialXSpheres.Run(graphics, files, path, folder, Check));
+                run.Run("matrix", place, "the dark and bright scenes without NaNs, fireflies, banding, flicker or trails", () => DarkAndBright.Run(graphics, files, path, folder, Check));
+                run.Run("fog", place, "fog, its volumes and the lights' dust as reckoned in closed form, over glass and toon, without flicker or trails",
+                        () => Fog.Run(graphics, files, path, Check));
+                run.Run("sky", place, "the sky's lookups, its sun and moon, and the sky drawn as Cycles draws it", () => SkyTests.Run(graphics, files, path, folder, Check));
+                run.Run("shadows", place, "shadows without acne or peter-panning, kept still, scrolled and moving", () => Shadows.Run(graphics, files, path, Check));
             }
-            continue;
+            run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
+            run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
+            run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",
+                    () => StreamedPictures.Run(graphics, files, path, Check));
+            run.Run("pictures", place, "pictures as they should be", () =>
+            {
+                var picture = Pictures.Run(graphics, files, path, Check);
+                if (computePicture is null) computePicture = picture;
+                else Check(Limit.Below(Pictures.Differing(computePicture, picture), Width * Height / 200), "the two paths draw the same picture");
+            });
+            run.Run("models", place, "models drawn as their skeletons and morphs pose them", () => AnimatedModels.Run(graphics, path, folder, Check));
         }
-        foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        if (testModel is null) continue;
+        foreach (var path in paths)
         {
-            Lighting.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name} ({graphics.Device.Info.Renderer}), {path}: light in physical units, binned, toned, exposed and gathered as it should be");
-            Transparency.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be");
-            SurfaceShaders.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: custom surface shaders drawn as their materials and their own numbers say");
-            Decals.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: box and mesh decals laid on every channel, in their order, faded and thousands at once");
-            Toon.Run(graphics, files, path, Check);
-            ToonAvatar.Run(graphics, path, folder, Check);
-            Console.WriteLine($"{name}, {path}: toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say");
-            // The spheres and the matrix are for the GPUs; WARP would take minutes over them.
-            if (!graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal))
-            {
-                Cycles.Run(graphics, files, path, folder, Check);
-                Console.WriteLine($"{name}, {path}: the material spheres within {Cycles.Tolerance:P0} of Cycles, {Cycles.AreaTolerance:P0} under a rectangle");
-                MaterialXSpheres.Run(graphics, files, path, folder, Check);
-                Console.WriteLine($"{name}, {path}: the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles");
-                DarkAndBright.Run(graphics, files, path, folder, Check);
-                Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
-                Fog.Run(graphics, files, path, Check);
-                Console.WriteLine($"{name}, {path}: fog, its volumes and the lights' dust as reckoned in closed form, over glass and toon, without flicker or trails");
-                SkyTests.Run(graphics, files, path, folder, Check);
-                Shadows.Run(graphics, files, path, Check);
-                Console.WriteLine($"{name}, {path}: shadows without acne or peter-panning, kept still, scrolled and moving");
-            }
-            if (lightOnly) continue;
-            ClusterLevels.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: a mesh's levels of detail far and near, no change of level showing");
-            StreamedLevels.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: a mesh's levels streamed a page at a time, within a budget");
-            StreamedPictures.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: a picture's levels streamed as finely as the culling saw it, within a budget");
-            var picture = Pictures.Run(graphics, files, path, Check);
-            Console.WriteLine($"{name}, {path}: pictures as they should be");
-            AnimatedModels.Run(graphics, path, folder, Check);
-            Console.WriteLine($"{name}, {path}: models drawn as their skeletons and morphs pose them");
-            if (computePicture is null) computePicture = picture;
-            else Check(Pictures.Differing(computePicture, picture) < Width * Height / 200, "the two paths draw the same picture");
+            var place = $"{name}, {path}";
+            run.Run("avatar", place, "the avatar drawn bent and with an expression",
+                    () => Models.Run(graphics, files, path, testModel, Path.Combine(folder, $"avatar-{graphics.Device.Backend}-{path}.png"), Check));
+            run.Run("skin", place, "the avatar's skin lit through in a dark room and in sun", () => Skin.Run(graphics, files, path, testModel, folder, Check));
         }
-        if (!lightOnly && Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model))
-            foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
-            {
-                Models.Run(graphics, files, path, model, Path.Combine(folder, $"avatar-{graphics.Device.Backend}-{path}.png"), Check);
-                Console.WriteLine($"{name}, {path}: the avatar drawn bent and with an expression");
-                Skin.Run(graphics, files, path, model, folder, Check);
-                Console.WriteLine($"{name}, {path}: the avatar's skin lit through in a dark room and in sun");
-            }
     }
 }
 
 // ---- OpenGL and OpenGL ES, which cannot draw it ---------------------------------------------------
 
-OpenGlRefusal.Run(Check);
+run.Run("opengl", TestRun.NoDevice, "OpenGL and OpenGL ES refuse to draw it", () => OpenGlRefusal.Run(Check));
 
-Console.WriteLine($"Renderer3D: {checks} checks passed");
+remembered.Write();
+Environment.ExitCode = run.Finish();
 
 /// <summary>A world with a camera, drawn by a renderer of its own.</summary>
 sealed class Stage : IDisposable
@@ -752,7 +734,7 @@ static class Pictures
             var colours = new HashSet<(int, int, int)>();
             for (var y = -1f; y <= 1; y += 0.25f)
                 for (var x = -1f; x <= 1; x += 0.25f) colours.Add(At(picture, graphics.Width, stage.PixelOf(new Vector3(x, y, 1))));
-            check(colours.Count > 6, $"{path}: the meshlet view gives each meshlet a colour ({colours.Count})");
+            check(Limit.Above(colours.Count, 6), $"{path}: the meshlet view gives each meshlet a colour ({colours.Count})");
             stage.Scene.DebugView = DebugView3D.Overdraw;
             var layers = stage.Draw();
             check(!IsBackground(At(layers, graphics.Width, stage.PixelOf(Vector3.Zero))), $"{path}: the overdraw view counts the ball's layers");
@@ -814,20 +796,20 @@ static class AnimatedModels
         var rest = Draw(graphics, renderer);
         var deformations = world.ModuleOrAdd<Deformations3D>();
         var bent = EntitiesWith<ModelSkin3D>(world);
-        check(bent.Count > 0 && Covered(rest) > rest.Length / 4 / 200, $"{what} is drawn, skinned ({bent.Count} meshes, {Covered(rest)} pixels)");
+        check(bent.Count > 0 && Limit.Above(Covered(rest), rest.Length / 4 / 200), $"{what} is drawn, skinned ({bent.Count} meshes, {Covered(rest)} pixels)");
         var handed = deformations.Find(bent[0])!.Revision;
         world.Step();
         check(deformations.Find(bent[0])!.Revision == handed, $"{what}: a pose that did not move is handed over once");
         // Drawn as its mesh was made, it should look the same: at rest, a skin bends nothing.
         foreach (var entity in bent) deformations.Remove(entity);
         var unbent = Draw(graphics, renderer);
-        check(Pictures.Differing(rest, unbent) < rest.Length / 4 / 200, $"{what}: at rest its skin bends nothing ({Pictures.Differing(rest, unbent)} pixels differ)");
+        check(Limit.Below(Pictures.Differing(rest, unbent), rest.Length / 4 / 200), $"{what}: at rest its skin bends nothing ({Pictures.Differing(rest, unbent)} pixels differ)");
         var library = application.Resources.Get(application.Resources.Load<AnimationLibrary>(model.AnimationsId))!;
         root.Get<AnimationPlayer>().Play(library.Clips.First(clip => clip.Name.EndsWith("Wave", StringComparison.Ordinal)).Name);
         world.Step();
         world.Step();
         var waving = Draw(graphics, renderer);
-        check(Pictures.Differing(rest, waving) > rest.Length / 4 / 200, $"{what}: a clip bends it ({Pictures.Differing(rest, waving)} pixels differ)");
+        check(Limit.Above(Pictures.Differing(rest, waving), rest.Length / 4 / 200), $"{what}: a clip bends it ({Pictures.Differing(rest, waving)} pixels differ)");
         // An animator on the model is on screen while the camera looks at it, and off once it looks away.
         root.Add(Animator.Of(default));
         world.Step();
@@ -853,7 +835,7 @@ static class AnimatedModels
         world.Step();
         var full = Draw(graphics, renderer);
         var morphed = EntitiesWith<MorphWeights3D>(world);
-        check(morphed.Count > 0 && Covered(full) > full.Length / 4 / 200, $"{what} is drawn ({morphed.Count} meshes, {Covered(full)} pixels)");
+        check(morphed.Count > 0 && Limit.Above(Covered(full), full.Length / 4 / 200), $"{what} is drawn ({morphed.Count} meshes, {Covered(full)} pixels)");
         // Its morphs start at full weight, as the model has them; at nought, the mesh is as it was made.
         foreach (var entity in morphed) ((Span<float>)world.EntityOf(entity).Get<MorphWeights3D>().Value.Weights).Clear();
         world.Step();
@@ -990,7 +972,7 @@ static class Models
         for (var at = 0; at < picture.Length; at += 4)
             if (picture[at] > 60 || picture[at + 1] > 60 || picture[at + 2] > 60) drawn++;
         var stats = stage.Renderer.ReadStats();
-        check(drawn > picture.Length / 4 / 100 && stats.Overflow == 0, $"{path}: the avatar covers the picture ({drawn} pixels, {stats})");
+        check(Limit.Above(drawn, picture.Length / 4 / 100) && stats.Overflow == 0, $"{path}: the avatar covers the picture ({drawn} pixels, {stats})");
         // Every bone a fifth of the model across to the right: the figure goes with them, and with it its bounds.
         var shift = Matrix4x4.CreateTranslation(reach * 0.4f, 0, 0);
         foreach (var (entity, rest) in skinned)
@@ -999,7 +981,7 @@ static class Models
             for (var joint = 0; joint < rest.Length; joint++) bones[joint] = rest[joint] * shift;
         }
         var moved = stage.Draw();
-        check(Middle(moved, graphics.Width) - Middle(picture, graphics.Width) > graphics.Width / 20f, $"{path}: bones carry the avatar ({Middle(picture, graphics.Width)} to {Middle(moved, graphics.Width)})");
+        check(Limit.Above(Middle(moved, graphics.Width) - Middle(picture, graphics.Width), graphics.Width / 20f), $"{path}: bones carry the avatar ({Middle(picture, graphics.Width)} to {Middle(moved, graphics.Width)})");
         foreach (var (entity, rest) in skinned) rest.CopyTo(stage.Deformations.Bones(entity.Id, rest.Length));
         foreach (var (entity, count) in morphed) stage.Deformations.MorphWeights(entity.Id, count).Clear();
         var plain = stage.Draw();

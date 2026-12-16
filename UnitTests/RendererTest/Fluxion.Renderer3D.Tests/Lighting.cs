@@ -94,7 +94,7 @@ static class Lighting
         return sum / count;
     }
 
-    private static bool Close(float measured, float expected, float tolerance = Tolerance) => MathF.Abs(measured - expected) <= MathF.Abs(expected) * tolerance;
+    private static bool Close(float measured, float expected, float tolerance = Tolerance) => Limit.AtMost(MathF.Abs(measured - expected), MathF.Abs(expected) * tolerance);
 
     /// <summary>Each kind of light, alone in front of a grey wall, against the illuminance it should give the wall's
     /// middle: the wall then sends Grey times that over pi nits toward the eye.</summary>
@@ -161,7 +161,7 @@ static class Lighting
             for (var at = 0; at < Many; at++)
                 lights.Add(stage.World.Spawn(Transform3D.At(0, 0, 1), new PointLight3D { Intensity = Candela, Unit = LightUnit3D.Candela, Range = FarAway }));
             var many = stage.Draw(2);
-            check(Close(Around(many, graphics.Width, middle), Around(single, graphics.Width, middle)) && Pictures.Differing(single, many) < graphics.Width * graphics.Height / 200,
+            check(Close(Around(many, graphics.Width, middle), Around(single, graphics.Width, middle)) && Limit.Below(Pictures.Differing(single, many), graphics.Width * graphics.Height / 200),
                   $"{path}: a hundred lights in one place light the wall as one a hundred times as bright ({Around(many, graphics.Width, middle)}, {Around(single, graphics.Width, middle)})");
             foreach (var light in lights) light.Destroy();
         }
@@ -182,9 +182,9 @@ static class Lighting
             var under = places.Select(place => Around(picture, graphics.Width, stage.PixelOf(place), 0)).ToList();
             var between = places.Select(place => Around(picture, graphics.Width, stage.PixelOf(place + new Vector3(0.5f, 0, 0.5f)), 0)).ToList();
             var typical = under.Order().ElementAt(under.Count / 2);
-            var lost = under.Count(value => !Close(value, typical, 0.1f));
+            var lost = under.Count(value => !Limit.NotChecked(Close(value, typical, 0.1f)));
             var leaked = between.Count(value => value > typical * 0.02f);
-            check(typical > 0.1f && lost == 0 && leaked == 0,
+            check(Limit.Above(typical, 0.1f) && lost == 0 && leaked == 0,
                   $"{path}: {places.Count} lights over a floor each light their own square alike and nothing between ({typical}, {lost} unlike, {leaked} between)");
         }
     }
@@ -232,11 +232,11 @@ static class Lighting
             var rising = true;
             for (var at = 1; at < shown.Length; at++) rising &= shown[at] > shown[at - 1] || shown[at] >= 254.5f;
             var said = string.Join(", ", shown.Select(value => value.ToString("0.#")));
-            check(rising && shown[1] is > 60 and < 160, $"{path}: {curve} rises, middle grey in the middle ({said})");
-            if (curve == Tonemap3D.Clip) check(shown[2] >= 253 && shown[3] >= 254.5f, $"{path}: clipping makes white of white ({said})");
-            else check(shown[3] < 254, $"{path}: {curve} brings four times white under white ({said})");
+            check(rising && Limit.Above(shown[1], 60) && Limit.Below(shown[1], 160), $"{path}: {curve} rises, middle grey in the middle ({said})");
+            if (curve == Tonemap3D.Clip) check(Limit.AtLeast(shown[2], 253) && Limit.AtLeast(shown[3], 254.5f), $"{path}: clipping makes white of white ({said})");
+            else check(Limit.Below(shown[3], 254), $"{path}: {curve} brings four times white under white ({said})");
             if (curve == Tonemap3D.Neutral)
-                check(MathF.Abs(shown[1] - Encoded(0.18f - 0.04f) * 255) < 4, $"{path}: PBR Neutral keeps middle grey, less its toe ({said})");
+                check(Limit.Below(MathF.Abs(shown[1] - Encoded(0.18f - 0.04f) * 255), 4), $"{path}: PBR Neutral keeps middle grey, less its toe ({said})");
         }
     }
 
@@ -312,7 +312,7 @@ static class Lighting
         for (var y = middle.Y - Half; y < middle.Y + Half; y++)
             for (var x = middle.X - Half; x < middle.X + Half; x++) values.Add(picture[(y * (int)graphics.Width + x) * 4 + 1]);
         var mean = MeanByte(picture, graphics.Width, middle, Half);
-        check(values.Count >= 2 && MathF.Abs(mean - Between) < 0.35f, $"{path}: the dither spreads {Between} over {values.Count} values, averaging {mean}");
+        check(values.Count >= 2 && Limit.Below(MathF.Abs(mean - Between), 0.35f), $"{path}: the dither spreads {Between} over {values.Count} values, averaging {mean}");
     }
 
     /// <summary>With the camera jittered: a still picture settles and stays still; a box moving over a wall leaves no
@@ -342,7 +342,7 @@ static class Lighting
             most = Math.Max(most, difference);
             if (difference > 6) moved++;
         }
-        check(moved < first.Length / 200, $"{path}: a still picture gathered stays still ({moved} values moved, at most {most})");
+        check(Limit.Below(moved, first.Length / 200), $"{path}: a still picture gathered stays still ({moved} values moved, at most {most})");
         byte[] now = [];
         for (var frame = 0; frame < 12; frame++)
         {
@@ -350,12 +350,12 @@ static class Lighting
             now = gathered.Draw();
         }
         var trail = Pictures.Differing(now, without);
-        check(trail < graphics.Width * graphics.Height * 3 / 200, $"{path}: a moving box leaves no trail ({trail} pixels unlike the picture drawn plain)");
+        check(Limit.Below(trail, graphics.Width * graphics.Height * 3 / 200), $"{path}: a moving box leaves no trail ({trail} pixels unlike the picture drawn plain)");
         gatheredCover.Get<MeshInstance3D>().Value.Visible = true;
         gathered.Draw(16);
         gatheredCover.Get<MeshInstance3D>().Value.Visible = false;
         var revealed = Pictures.Differing(gathered.Draw(), uncovered);
-        check(revealed < graphics.Width * graphics.Height * 3 / 200, $"{path}: what a wall hid shows the frame it goes ({revealed} pixels unlike)");
+        check(Limit.Below(revealed, graphics.Width * graphics.Height * 3 / 200), $"{path}: what a wall hid shows the frame it goes ({revealed} pixels unlike)");
 
         Stage Scene(bool jitter, out Entity box, out Entity cover)
         {
@@ -407,7 +407,7 @@ static class Lighting
         var brightened = 1 - MathF.Log2(Glowing(1000, 10) / MeteredAverage);
         Glowing(1000, 150);
         var darkened = 1 + MathF.Log2(Glowing(500, 10) / MeteredAverage);
-        check(brightened > 0.45f && brightened < 0.75f && darkened > 0.15f && darkened < 0.4f,
+        check(Limit.Above(brightened, 0.45f) && Limit.Below(brightened, 0.75f) && Limit.Above(darkened, 0.15f) && Limit.Below(darkened, 0.4f),
               $"{path}: the meter follows a brightening at three stops a second and a darkening at one ({brightened}, {darkened} of a stop in a third of a second)");
     }
 

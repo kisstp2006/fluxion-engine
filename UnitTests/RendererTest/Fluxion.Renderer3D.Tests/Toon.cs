@@ -111,12 +111,8 @@ static class Toon
         return sum / count;
     }
 
-    private static bool Close(Vector3 measured, Vector3 expected, float share = Share)
-    {
-        var apart = Vector3.Abs(measured - expected);
-        var allowed = Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least));
-        return apart.X <= allowed.X && apart.Y <= allowed.Y && apart.Z <= allowed.Z;
-    }
+    private static bool Close(Vector3 measured, Vector3 expected, float share = Share) =>
+        Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least)));
 
     private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 
@@ -299,7 +295,7 @@ static class Toon
             var away = Around(stage, picture, new Vector3(-2.5f, 1.5f, -1));
             if (toonWall)
             {
-                check(beside.X < grey.X * 0.5f, $"{path}: toon, a line on the toon wall beside the ball ({Said(beside)})");
+                check(Limit.Below(beside.X, grey.X * 0.5f), $"{path}: toon, a line on the toon wall beside the ball ({Said(beside)})");
                 check(Close(away, grey), $"{path}: toon, none on the wall away from it ({Said(away)})");
             }
             else check(Close(beside, grey, 0.1f), $"{path}: toon, none on a wall OpenPBR draws ({Said(beside)})");
@@ -462,8 +458,8 @@ static class Toon
             brightest = MathF.Max(brightest, picture[at]);
             bluest = MathF.Max(bluest, picture[at + 2] - picture[at]);
         }
-        check(brightest > 0.8f, $"{path}: toon, hair's highlight brighter than its lit colour ({brightest:0.00})");
-        check(bluest > 0.5f, $"{path}: toon, hair's angel ring ({bluest:0.00})");
+        check(Limit.Above(brightest, 0.8f), $"{path}: toon, hair's highlight brighter than its lit colour ({brightest:0.00})");
+        check(Limit.Above(bluest, 0.5f), $"{path}: toon, hair's angel ring ({bluest:0.00})");
     }
 
     /// <summary>The toon tone curve on an eight-bit screen: balls of an anime cast's paints (skin, dark hair, a red, a
@@ -532,7 +528,7 @@ static class Toon
         var place = new Vector3(-0.8f, -0.8f, 0);
         var before = Around(stage, Draw(stage, 4), place);
         var after = Around(stage, Draw(stage, 4), place);
-        var swapped = (Close(before, Red, 0.1f) && Close(after, Blue, 0.1f)) || (Close(before, Blue, 0.1f) && Close(after, Red, 0.1f));
+        var swapped = Limit.NotChecked((Close(before, Red, 0.1f) && Close(after, Blue, 0.1f)) || (Close(before, Blue, 0.1f) && Close(after, Red, 0.1f)));
         check(swapped, $"{path}: toon, a picture scrolled half across in a second ({Said(before)} then {Said(after)})");
     }
 }

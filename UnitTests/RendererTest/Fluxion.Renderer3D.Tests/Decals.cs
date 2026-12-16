@@ -109,12 +109,8 @@ static class Decals
         return sum / count;
     }
 
-    private static bool Close(Vector3 measured, Vector3 expected, float share = Share)
-    {
-        var apart = Vector3.Abs(measured - expected);
-        var allowed = Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least));
-        return apart.X <= allowed.X && apart.Y <= allowed.Y && apart.Z <= allowed.Z;
-    }
+    private static bool Close(Vector3 measured, Vector3 expected, float share = Share) =>
+        Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least)));
 
     private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 
@@ -186,7 +182,7 @@ static class Decals
         var wall = Around(stage, picture, new Vector3(1.5f, 0, 0));
         var middle = Around(stage, picture, Vector3.Zero);
         var expected = wall * (64 / 255f);
-        check(wall.Y > 0.05f && Close(middle, expected, 0.1f), $"{path}: a decal's occlusion keeps out light from everywhere: {Said(expected)} ({Said(middle)})");
+        check(Limit.Above(wall.Y, 0.05f) && Close(middle, expected, 0.1f), $"{path}: a decal's occlusion keeps out light from everywhere: {Said(expected)} ({Said(middle)})");
     }
 
     /// <summary>The sun behind the camera mirrored straight back into it: a decal of smooth metal shines far brighter than
@@ -196,10 +192,10 @@ static class Decals
         using var stage = WallStage(graphics, files, path);
         var decal = Lay(stage, new Decal { Color = Opaque(Red, 0), Metallic = 1, MetallicBlend = 1, Roughness = 0.2f, RoughnessBlend = 1 });
         var smooth = Around(stage, Draw(stage), Vector3.Zero);
-        check(smooth.Y > WallGrey * 4, $"{path}: a smooth metal decal mirrors the sun ({Said(smooth)})");
+        check(Limit.Above(smooth.Y, WallGrey * 4), $"{path}: a smooth metal decal mirrors the sun ({Said(smooth)})");
         decal.Get<Decal>().Value.RoughnessBlend = 0;
         var rough = Around(stage, Draw(stage), Vector3.Zero);
-        check(rough.Y < WallGrey * 0.9f, $"{path}: a metal decal on a rough wall loses its diffuse light ({Said(rough)})");
+        check(Limit.Below(rough.Y, WallGrey * 0.9f), $"{path}: a metal decal on a rough wall loses its diffuse light ({Said(rough)})");
     }
 
     /// <summary>A normal map tilting the wall sixty degrees from the sun: half the light under the decal.</summary>
@@ -278,7 +274,7 @@ static class Decals
                 var place = new Vector3((column - Across / 2 + 0.5f) * Step, (row - Down / 2 + 0.5f) * Step, 0);
                 var measured = Around(stage, picture, place, 0);
                 var expected = (row + column) % 2 == 0 ? Red : Blue;
-                if (Close(measured, expected, 0.1f)) right++;
+                if (Limit.NotChecked(Close(measured, expected, 0.1f))) right++;
                 else if (wrong.Length == 0) wrong = $" (row {row}, column {column}: {Said(measured)})";
             }
         var tested = ((Down - 8 + 4) / 5) * ((Across - 20 + 6) / 7);
@@ -335,7 +331,7 @@ static class Decals
         var metal = stage.Resources.Add("smooth metal", new Material { Name = "smooth metal", Color = new Vector4(Red, 1), Metallic = 1, Roughness = 0.2f });
         LayMesh(stage, metal, colorBlend: 0);
         var middle = Around(stage, Draw(stage), Vector3.Zero);
-        check(middle.Y > WallGrey * 4 && MathF.Abs(middle.X - middle.Y) < middle.Y * 0.05f,
+        check(Limit.Above(middle.Y, WallGrey * 4) && Limit.Below(MathF.Abs(middle.X - middle.Y), middle.Y * 0.05f),
             $"{path}: a smooth metal mesh decal mirrors the sun in the wall's grey ({Said(middle)})");
     }
 
@@ -503,13 +499,13 @@ static class Decals
         stage.World.Spawn(new Transform3D { Position = chest, Rotation = facing, Scale = Vector3.One },
             new Decal { Color = Opaque(Red), Size = new Vector3(0.12f, 0.12f, 0.3f), Targets = DecalTargets3D.Characters });
         var stamped = Around(stage, Draw(stage), chest);
-        check(stamped.X > stamped.Y * 2 && stamped.X > stamped.Z * 2 && Vector3.Distance(stamped, plain) > 0.05f,
+        check(Limit.Above(stamped.X, stamped.Y * 2) && Limit.Above(stamped.X, stamped.Z * 2) && Limit.Above(Vector3.Distance(stamped, plain), 0.05f),
             $"{path}: a decal for characters is stamped red on the avatar's chest ({Said(plain)} to {Said(stamped)})");
         // Lit from behind, the chest takes a toon material's shade colour: the stamp is laid on that too.
         sun.Get<Transform3D>().Value.Rotation = DarkAndBright.Facing(front);
         var shaded = Around(stage, Draw(stage, 3), chest);
         sun.Get<Transform3D>().Value.Rotation = looking;
-        check(shaded.X > shaded.Y * 2 && shaded.X > shaded.Z * 2,
+        check(Limit.Above(shaded.X, shaded.Y * 2) && Limit.Above(shaded.X, shaded.Z * 2),
             $"{path}: and stays red where the avatar is lit from behind, in its shade ({Said(shaded)})");
         // Each stride bends the joints under the spine about it, and those under each upper leg about that: the stamp
         // is where the chest is bent to.
@@ -531,7 +527,7 @@ static class Decals
             }
             var bent = Vector3.Transform(chest, bend);
             var carried = Around(stage, Draw(stage), bent);
-            check(carried.X > carried.Y * 2 && carried.X > carried.Z * 2,
+            check(Limit.Above(carried.X, carried.Y * 2) && Limit.Above(carried.X, carried.Z * 2),
                 $"{path}: and stays on the chest as it runs, leaning {lean:0.00} rad ({Said(carried)})");
         }
     }

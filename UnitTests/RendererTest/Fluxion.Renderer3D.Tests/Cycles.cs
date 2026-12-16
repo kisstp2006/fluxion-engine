@@ -135,7 +135,7 @@ static class Cycles
     {
         var scene = Describe(width, height, light);
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scene)))[..16].ToLowerInvariant();
-        var picture = Path.Combine(folder, "cycles", $"{name}-{key}.bin");
+        var picture = Path.Combine(References.Folder, "cycles", $"{name}-{key}.bin");
         long expected = (long)width * height * 4 * sizeof(float);
         if (!File.Exists(picture) || new FileInfo(picture).Length != expected)
         {
@@ -219,7 +219,7 @@ static class Cycles
                 Console.WriteLine($"  {group.Key}: " + string.Join("  ", group.Select(cell => $"{cell.Ours:0.###}/{cell.Cycles:0.###}")));
         }
         foreach (var (ball, error) in worst)
-            check(error <= allowed, $"{what}: the {ball} sphere's cells are within {allowed:P0} of Cycles' (at worst {error:P1})");
+            check(Limit.AtMost(error, allowed), $"{what}: the {ball} sphere's cells are within {allowed:P0} of Cycles' (at worst {error:P1})");
 
         Vector2 Pixel(Vector3 place)
         {

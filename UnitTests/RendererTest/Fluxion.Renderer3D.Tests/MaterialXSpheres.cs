@@ -76,7 +76,7 @@ static class MaterialXSpheres
             if (sphere.Name == "anisotropic metal")
             {
                 var ripple = HighlightRipple(ours);
-                check(ripple < 1.3, $"{path}: smooth anisotropic highlight ({ripple:F3} levels RMS)");
+                check(Limit.Below(ripple, 1.3), $"{path}: smooth anisotropic highlight ({ripple:F3} levels RMS)");
             }
             if (report) Save(ours, Path.Combine(folder, "materialx", $"{sphere.Name}-ours.png"));
             if (materialX is not null && MaterialXExceptions.TryGetValue(sphere.Name, out var why))
@@ -204,24 +204,28 @@ static class MaterialXSpheres
         var script = arguments.FirstOrDefault(argument => argument.EndsWith(".py", StringComparison.Ordinal)) is { } file && File.Exists(file)
             ? File.ReadAllText(file) : "";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scene + script)))[..16].ToLowerInvariant();
-        var picture = Path.Combine(folder, "materialx", by == "materialx" ? $"spheres-{key}.bin" : $"spheres-{by}-{key}.bin");
+        var picture = Path.Combine(References.Folder, "materialx", by == "materialx" ? $"spheres-{key}.bin" : $"spheres-{by}-{key}.bin");
         if (!File.Exists(picture))
         {
             if (!File.Exists(program)) return null;
             Directory.CreateDirectory(Path.GetDirectoryName(picture)!);
-            var described = Path.ChangeExtension(picture, ".json");
+            // Runs side by side must never read a half-written picture.
+            var pending = $"{picture}.{Guid.NewGuid():N}.part";
+            var described = Path.ChangeExtension(pending, ".json");
             File.WriteAllText(described, scene);
             var started = Stopwatch.StartNew();
             var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
             foreach (var argument in arguments) start.ArgumentList.Add(argument);
             start.ArgumentList.Add(described);
-            start.ArgumentList.Add(picture);
+            start.ArgumentList.Add(pending);
             using var drawing = Process.Start(start)!;
             var said = drawing.StandardOutput.ReadToEndAsync();
             var complained = drawing.StandardError.ReadToEndAsync();
             drawing.WaitForExit();
-            if (drawing.ExitCode != 0 || !File.Exists(picture))
+            if (drawing.ExitCode != 0 || !File.Exists(pending))
                 throw new Exception($"{by} could not draw the OpenPBR spheres: {complained.Result}\n{said.Result}");
+            File.Move(described, Path.ChangeExtension(picture, ".json"), overwrite: true);
+            File.Move(pending, picture, overwrite: true);
             Console.WriteLine($"{by} drew the OpenPBR spheres in {started.Elapsed.TotalSeconds:0} s");
         }
         return MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(picture)).ToArray();
@@ -284,7 +288,7 @@ static class MaterialXSpheres
         var worst = cells.Max(cell => MathF.Abs(cell.Ours - cell.Theirs) / MathF.Max(cell.Theirs, brightest * Darkest));
         if (report)
             Console.WriteLine($"{what}, against {whose}: at worst {worst:P1}  " + string.Join("  ", cells.Select(cell => $"{cell.Ours:0.####}/{cell.Theirs:0.####}")));
-        check(worst <= tolerance, $"{what}: the sphere's cells are within {tolerance:P0} of {whose} (at worst {worst:P1})");
+        check(Limit.AtMost(worst, tolerance), $"{what}: the sphere's cells are within {tolerance:P0} of {whose} (at worst {worst:P1})");
 
         Vector2 Pixel(Vector3 place)
         {

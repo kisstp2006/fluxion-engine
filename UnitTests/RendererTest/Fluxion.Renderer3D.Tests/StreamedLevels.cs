@@ -46,8 +46,8 @@ static class StreamedLevels
             pages = streamed.Renderer.GeometryStreaming.Pages;
         }
         check(pages > 0 && loaded > 0, $"{path}: streamed balls' {pages} pages come as one is neared: {loaded} brought");
-        check(worst <= SameDrawing, $"{path}: and where none they need is missing they are drawn as the whole balls are ({worst} pixels differ at worst, {missedSteps} of {2 * Steps + 1} steps missing pages)");
-        check(missedSteps * 4 <= Steps, $"{path}: at {FrameBytes >> 10} KB a frame few steps miss a page: {missedSteps}");
+        check(Limit.AtMost(worst, SameDrawing), $"{path}: and where none they need is missing they are drawn as the whole balls are ({worst} pixels differ at worst, {missedSteps} of {2 * Steps + 1} steps missing pages)");
+        check(Limit.AtMost(missedSteps * 4, Steps), $"{path}: at {FrameBytes >> 10} KB a frame few steps miss a page: {missedSteps}");
 
         // A budget that holds one ball near and the other far, but not both near.
         var budget = most + most / 4;
@@ -62,8 +62,8 @@ static class StreamedLevels
             over = Math.Max(over, other.Stats.KeptBytes - budget);
             dropped += other.Stats.Dropped;
         }
-        check(over <= 0 && dropped > 0, $"{path}: with {budget >> 10} KB it keeps within it ({over} bytes over at worst) and drops the first ball's pages for the second's: {dropped}");
-        check(other.Stats.Missing == 0 && Pictures.Differing(other.Picture, wholeOther) <= SameDrawing,
+        check(Limit.AtMost(over, 0) && dropped > 0, $"{path}: with {budget >> 10} KB it keeps within it ({over} bytes over at worst) and drops the first ball's pages for the second's: {dropped}");
+        check(other.Stats.Missing == 0 && Limit.AtMost(Pictures.Differing(other.Picture, wholeOther), SameDrawing),
               $"{path}: and draws the second ball near as the whole one is ({other.Stats.Missing} pages missing)");
     }
 

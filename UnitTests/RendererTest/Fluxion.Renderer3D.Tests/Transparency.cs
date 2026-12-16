@@ -84,12 +84,8 @@ static class Transparency
         return sum / count;
     }
 
-    private static bool Close(Vector3 measured, Vector3 expected, float share = Share)
-    {
-        var apart = Vector3.Abs(measured - expected);
-        var allowed = Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least));
-        return apart.X <= allowed.X && apart.Y <= allowed.Y && apart.Z <= allowed.Z;
-    }
+    private static bool Close(Vector3 measured, Vector3 expected, float share = Share) =>
+        Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least)));
 
     /// <summary>A colour with opacity over what is behind.</summary>
     private static Vector3 Over(Vector3 colour, Vector3 behind, float opacity = Opacity) => colour * opacity + behind * (1 - opacity);
@@ -160,7 +156,7 @@ static class Transparency
             camera.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -across * 0.05f);
             var picture = Draw(stage, 1);
             var crossing = Around(picture, graphics.Width, stage.PixelOf(new Vector3(0, 0.1f, 0.3f)), 1);
-            if (!Close(crossing, expected)) (rightOrder, worst) = (false, crossing);
+            if (!Limit.NotChecked(Close(crossing, expected))) (rightOrder, worst) = (false, crossing);
             if (before is { } last && Vector3.Distance(last, crossing) > 0.03f) steady = false;
             before = crossing;
         }
@@ -240,7 +236,7 @@ static class Transparency
             return sharpest;
         }
         var (smooth, rough) = (SharpestStep(0.02f), SharpestStep(0.6f));
-        check(smooth > 0.3f && rough < smooth * 0.4f,
+        check(Limit.Above(smooth, 0.3f) && Limit.Below(rough, smooth * 0.4f),
             $"{path}: rough glass blurs what is behind it: the sharpest step through it {rough:0.###} against {smooth:0.###} through smooth glass");
     }
 
@@ -270,15 +266,15 @@ static class Transparency
         var (spread, spreadPastAt, lit) = Ball(1);
         var (plainSum, spreadSum) = (0.0, 0.0);
         for (var at = 0; at < plain.Length; at += 4) (plainSum, spreadSum) = (plainSum + plain[at + 1], spreadSum + spread[at + 1]);
-        check(Math.Abs(spreadSum - plainSum) <= plainSum * 0.08,
+        check(Limit.AtMost(Math.Abs(spreadSum - plainSum), plainSum * 0.08),
             $"{path}: light under a surface is spread, not made or lost: {spreadSum:0.#} against {plainSum:0.#} without");
         var (plainPast, spreadPast) = (Around(plain, graphics.Width, plainPastAt, 1).Y, Around(spread, graphics.Width, spreadPastAt, 1).Y);
-        check(spreadPast > plainPast + 0.001f, $"{path}: light under the surface reaches past where the sun stops: {spreadPast:0.####} against {plainPast:0.####}");
+        check(Limit.Above(spreadPast, plainPast + 0.001f), $"{path}: light under the surface reaches past where the sun stops: {spreadPast:0.####} against {plainPast:0.####}");
         var (worst, mean) = (0f, Around(spread, graphics.Width, lit, 2).Y);
         for (var y = lit.Y - 2; y <= lit.Y + 2; y++)
             for (var x = lit.X - 2; x < lit.X + 2; x++)
                 worst = MathF.Max(worst, MathF.Abs(spread[(y * (int)graphics.Width + x) * 4 + 1] - spread[(y * (int)graphics.Width + x + 1) * 4 + 1]));
-        check(worst < mean * 0.1f, $"{path}: no checkerboard is left where the spread light is put back: neighbours differ by {worst:0.####} at most of {mean:0.###}");
+        check(Limit.Below(worst, mean * 0.1f), $"{path}: no checkerboard is left where the spread light is put back: neighbours differ by {worst:0.####} at most of {mean:0.###}");
     }
 
     /// <summary>A thin leaf lit only from behind: as much of the sun as it lets through comes out of its front, a Lambert
