@@ -115,9 +115,9 @@ static class DarkAndBright
             var toon = Covered(character, Draw, graphics.Width, graphics.Height, stage);
             var toonCount = toon.Count(covered => covered);
             var (trail, toonTrail) = Trailing(soon, later, graphics.Width, target.IsNone, toon);
-            check(trail < graphics.Width * graphics.Height * MostTrailing,
+            check(Limit.Below(trail, graphics.Width * graphics.Height * MostTrailing),
                   $"{what}: a moving camera leaves no trail ({trail} pixels past the toon character unlike three frames after it stops)");
-            check(toonTrail < toonCount * MostTrailingOnToon,
+            check(Limit.Below(toonTrail, toonCount * MostTrailingOnToon),
                   $"{what}: a moving camera leaves no trail on the toon character ({toonTrail} of its {toonCount} pixels unlike three frames after it stops)");
         }
         finally
@@ -227,7 +227,7 @@ static class DarkAndBright
             if (runLength > 0) (runs, runPixels) = (runs + 1, runPixels + runLength);
         }
         var meanRun = runs == 0 ? 0 : (float)runPixels / runs;
-        check(gradient < 200 || meanRun <= LongestMeanRun, $"{what}: smooth gradients are dithered, not banded (runs of {meanRun:0.00} over {gradient} pixels)");
+        check(gradient < 200 || Limit.AtMost(meanRun, LongestMeanRun), $"{what}: smooth gradients are dithered, not banded (runs of {meanRun:0.00} over {gradient} pixels)");
         var (moved, crushed, clipped, covered) = (0, 0, 0, 0);
         for (var at = 0; at < picture.Length; at += 4)
         {
@@ -237,8 +237,8 @@ static class DarkAndBright
             if (brightest <= 2) crushed++;
             if (picture[at] >= 253 && picture[at + 1] >= 253 && picture[at + 2] >= 253) clipped++;
         }
-        check(moved < covered / 200, $"{what}: a still picture stays still ({moved} pixels moved)");
-        check(crushed <= covered * MostCrushed && clipped <= covered * MostClipped,
+        check(Limit.Below(moved, covered / 200), $"{what}: a still picture stays still ({moved} pixels moved)");
+        check(Limit.AtMost(crushed, covered * MostCrushed) && Limit.AtMost(clipped, covered * MostClipped),
               $"{what}: {100f * crushed / covered:0.0}% crushed to black and {100f * clipped / covered:0.0}% clipped to white");
     }
 
@@ -252,7 +252,7 @@ static class DarkAndBright
         var high = sorted[(int)(sorted.Length * 0.995f)];
         var brightest = sorted[^1];
         check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
-        check(brightest <= MathF.Max(high, 1e-3f) * FireflyRatio, $"{what}: no fireflies (the brightest {brightest}, the 99.5th percentile {high})");
+        check(Limit.AtMost(brightest, MathF.Max(high, 1e-3f) * FireflyRatio), $"{what}: no fireflies (the brightest {brightest}, the 99.5th percentile {high})");
     }
 
     private static void Look(Stage stage, Vector3 from, Vector3 at)

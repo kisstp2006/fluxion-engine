@@ -118,12 +118,12 @@ static class Skin
         graphics.SaveCapture(Path.Combine(folder, "skin", $"{graphics.Device.Backend}-{path}-{scene.Name}-spread.png"));
         var width = (int)graphics.Width;
         var (plainMean, spreadMean) = (Mean(plain), Mean(spread));
-        check(MathF.Abs(spreadMean - plainMean) <= plainMean * EnergyShare,
+        check(Limit.AtMost(MathF.Abs(spreadMean - plainMean), plainMean * EnergyShare),
             $"{what}: light spread under the skin is neither made nor lost: a mean of {spreadMean:0.00} against {plainMean:0.00}");
         var (plainEdges, spreadEdges) = (Edges(plain, skin, width), Edges(spread, skin, width));
-        check(spreadEdges < plainEdges, $"{what}: the spread light softens the skin: red changes by {spreadEdges:0.000} a pixel against {plainEdges:0.000}");
+        check(Limit.Below(spreadEdges, plainEdges), $"{what}: the spread light softens the skin: red changes by {spreadEdges:0.000} a pixel against {plainEdges:0.000}");
         var (plainChecker, spreadChecker) = (Checker(plain, skin, width), Checker(spread, skin, width));
-        check(spreadChecker <= plainChecker + CheckerLevels, $"{what}: no checkerboard is left: {spreadChecker:0.000} against {plainChecker:0.000}");
+        check(Limit.AtMost(spreadChecker, plainChecker + CheckerLevels), $"{what}: no checkerboard is left: {spreadChecker:0.000} against {plainChecker:0.000}");
     }
 
     /// <summary>The pixels of skin, a pixel in from its edges so that what borders it is left out: those the metallic

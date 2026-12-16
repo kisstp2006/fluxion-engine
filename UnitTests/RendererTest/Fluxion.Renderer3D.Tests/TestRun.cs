@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+/// <summary>One run of the suite, in groups. FLUXION_TEST_GROUPS names the groups it runs, apart by commas, or a set of
+/// them (<see cref="Sets"/>); otherwise the mode's. The quick tier runs them on the first GPU of each backend along its
+/// compute path alone; the full one on every device and path. Each group says how long it took and how many checks it
+/// made, and the run ends with a table of seconds by group and device. A group stops at its first failed check, which
+/// says the numbers it compared (<see cref="Limit"/>); the run goes on with the next group and fails at the end, listing
+/// the failures and the checks that passed near their limits.</summary>
+sealed class TestRun
+{
+    /// <summary>Every group, in the order a run takes them.</summary>
+    public static readonly string[] Groups =
+    [
+        "cameras", "meshlets", "materialx-import", "surface-reading", "graph",
+        "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows",
+        "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
+    ];
+
+    /// <summary>Groups by the names of the modes that ran them before groups had names: "light", the lighting and what
+    /// draws with it; "levels", the levels of detail.</summary>
+    public static readonly Dictionary<string, string[]> Sets = new()
+    {
+        ["light"] = ["cameras", "graph", "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "opengl"],
+        ["levels"] = ["cameras", "meshlets", "materialx-import", "surface-reading", "graph", "cluster-levels", "streamed-levels", "streamed-pictures", "opengl"],
+    };
+
+    /// <summary>Where a group needs no device.</summary>
+    public const string NoDevice = "no GPU";
+
+    /// <summary>The least width of a column of seconds.</summary>
+    private const int CellWidth = 6;
+
+    private readonly HashSet<string> _wanted;
+    /// <summary>Each group's time on each place, as its column says the place.</summary>
+    private readonly List<(string Group, string Place, double Seconds, bool Failed)> _times = [];
+    private readonly List<string> _near = [], _failures = [];
+    private readonly long _started = Stopwatch.GetTimestamp();
+    private string _place = NoDevice;
+
+    public TestRun(string mode)
+    {
+        Quick = mode == "quick";
+        var named = Environment.GetEnvironmentVariable("FLUXION_TEST_GROUPS") is { Length: > 0 } groups
+            ? groups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : Sets.TryGetValue(mode, out var set) ? set : Groups;
+        _wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in named)
+        {
+            if (Sets.TryGetValue(name, out var members)) _wanted.UnionWith(members);
+            else if (Groups.Contains(name, StringComparer.OrdinalIgnoreCase)) _wanted.Add(name);
+            else throw new ArgumentException($"FLUXION_TEST_GROUPS: no group {name}; the groups are {string.Join(", ", Groups)}, and the sets {string.Join(", ", Sets.Keys)}");
+        }
+    }
+
+    /// <summary>The quick tier: the first GPU of each backend, along its compute path.</summary>
+    public bool Quick { get; }
+
+    /// <summary>The checks passed so far.</summary>
+    public int Checks { get; private set; }
+
+    /// <summary>The group running now, if any.</summary>
+    public string? Group { get; private set; }
+
+    public bool Wants(string group) => _wanted.Contains(group);
+
+    public bool WantsAny(IEnumerable<string> groups) => groups.Any(Wants);
+
+    /// <summary>Runs <paramref name="body"/> as <paramref name="group"/> on <paramref name="place"/> where the run wants
+    /// that group: timed, and said when done as <paramref name="what"/> says it, or as failed.</summary>
+    public void Run(string group, string place, string what, Action body)
+    {
+        if (!Wants(group)) return;
+        (Group, _place) = (group, place);
+        Limit.Take(out _);
+        var (checks, started) = (Checks, Stopwatch.GetTimestamp());
+        string? failed = null;
+        try
+        {
+            body();
+        }
+        catch (CheckFailed failure)
+        {
+            failed = failure.Message;
+        }
+        catch (Exception failure)
+        {
+            failed = failure.ToString();
+        }
+        var seconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
+        _times.Add((group, Short(place), seconds, failed is not null));
+        Group = null;
+        if (failed is null)
+        {
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{place}: {what} ({seconds:0.0} s, {Checks - checks} checks)"));
+            return;
+        }
+        _failures.Add($"{place}, {group}: {failed}");
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"FAIL  {place}, {group}, after {seconds:0.0} s: {failed}"));
+    }
+
+    /// <summary>A check in a group: a failure ends the group, saying what was compared.</summary>
+    public void Check(bool passed, string what)
+    {
+        var compared = Limit.Take(out var near);
+        if (!passed) throw new CheckFailed(what + compared);
+        Checks++;
+        if (near) _near.Add($"{_place}, {Group}: {what}{compared}");
+    }
+
+    /// <summary>A check said as it is made, for the modes that run one part alone and say every check: "ok", "near"
+    /// or "FAIL", with what was compared; a failure fails the run.</summary>
+    public void Say(bool passed, string what)
+    {
+        var compared = Limit.Take(out var near);
+        if (!passed) Environment.ExitCode = 1;
+        Console.WriteLine((passed ? near ? "near  " : "ok    " : "FAIL  ") + what + compared);
+    }
+
+    /// <summary>The table of seconds by group and device, the checks near their limits and the failures; the exit code.</summary>
+    public int Finish()
+    {
+        var places = _times.Select(time => time.Place).Distinct().ToList();
+        var groups = Groups.Where(group => _times.Any(time => time.Group == group)).ToList();
+        var widths = places.Select(label => Math.Max(label.Length, CellWidth) + 2).ToList();
+        var groupWidth = Math.Max(groups.DefaultIfEmpty("").Max(group => group.Length), "total".Length) + 2;
+        var table = new StringBuilder("\nSeconds by group and device:\n");
+        table.Append("".PadRight(groupWidth));
+        for (var at = 0; at < places.Count; at++) table.Append(places[at].PadLeft(widths[at]));
+        table.Append("total".PadLeft(CellWidth + 2)).Append('\n');
+        foreach (var group in groups)
+        {
+            table.Append(group.PadRight(groupWidth));
+            for (var at = 0; at < places.Count; at++)
+            {
+                var cells = _times.Where(time => time.Group == group && time.Place == places[at]).ToList();
+                var cell = cells.Count == 0 ? "" : cells.Any(time => time.Failed) ? "FAIL" : Seconds(cells.Sum(time => time.Seconds));
+                table.Append(cell.PadLeft(widths[at]));
+            }
+            table.Append(Seconds(_times.Where(time => time.Group == group).Sum(time => time.Seconds)).PadLeft(CellWidth + 2)).Append('\n');
+        }
+        table.Append("total".PadRight(groupWidth));
+        for (var at = 0; at < places.Count; at++)
+            table.Append(Seconds(_times.Where(time => time.Place == places[at]).Sum(time => time.Seconds)).PadLeft(widths[at]));
+        table.Append(Seconds(_times.Sum(time => time.Seconds)).PadLeft(CellWidth + 2)).Append('\n');
+        Console.Write(table.ToString());
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The run took {Stopwatch.GetElapsedTime(_started).TotalSeconds:0.0} s."));
+        if (_near.Count > 0)
+        {
+            Console.WriteLine($"\nPassed within {Limit.NearShare:P0} of their limits:");
+            foreach (var near in _near) Console.WriteLine("  " + near);
+        }
+        if (_failures.Count == 0)
+        {
+            Console.WriteLine($"Renderer3D: {Checks} checks passed");
+            return 0;
+        }
+        Console.WriteLine("\nFailed:");
+        foreach (var failure in _failures) Console.WriteLine("  " + failure);
+        Console.WriteLine($"Renderer3D: FAILED in {_failures.Count} groups, with {Checks} good checks");
+        return 1;
+    }
+
+    private static string Seconds(double seconds) => seconds.ToString("0.0", CultureInfo.InvariantCulture);
+
+    /// <summary>A device and path as a column of the table says it: "D3D12 HP", "Vulkan LP mesh", "WARP".</summary>
+    private static string Short(string place) =>
+        place.Replace("Direct3D 11 WARP", "WARP").Replace("HighPerformance", "HP").Replace("LowPower", "LP")
+             .Replace(", Compute", "").Replace(", MeshShaders", " mesh");
+}
+
+/// <summary>A check that failed, its group ending there.</summary>
+sealed class CheckFailed(string what) : Exception("check failed: " + what);

@@ -94,7 +94,7 @@ static class Shadows
         var on = stage.Draw(FirstFrames);
         Capture(stage, path, "contact-off", off);
         Capture(stage, path, "contact-on", on);
-        check(At(stage, off, new Vector3(-0.03f, 0, 0)) > 0.1f, $"{path}: the contact test starts with a lit floor");
+        check(Limit.Above(At(stage, off, new Vector3(-0.03f, 0, 0)), 0.1f), $"{path}: the contact test starts with a lit floor");
         Compare(stage, off, on, [new(-0.18f, 0, 0), new(-0.03f, 0, 0.3f)], LitTolerance,
             [new(-0.03f, 0, 0)], Shadowed, $"{path}, contact shadow alone", check);
     }
@@ -120,7 +120,7 @@ static class Shadows
         var drawn = stage.Draw(FirstFrames);
         // The kept half, x from 0 to 1, falls on the ground from -1 to 0; the cut one would from -2 to -1.
         var (kept, cut) = (At(stage, drawn, new Vector3(-0.3f, 0, 0)), At(stage, drawn, new Vector3(-1.5f, 0, 0)));
-        check(kept <= cut * Shadowed, $"{path}, a card cut out where its texture transform puts the cut: its shadow is of what is kept ({kept / cut:P0} let through)");
+        check(Limit.AtMost(kept, cut * Shadowed), $"{path}, a card cut out where its texture transform puts the cut: its shadow is of what is kept ({kept / cut:P0} let through)");
     }
 
     private static Entity Ground(Stage stage) =>
@@ -143,10 +143,10 @@ static class Shadows
             var (before, after) = (At(stage, without, point), At(stage, with, point));
             worstLit = MathF.Max(worstLit, MathF.Abs(after - before) / MathF.Max(before, 1e-4f));
         }
-        check(worstLit <= tolerance, $"{what}: the lit surfaces as lit as without shadows (worst {worstLit:P1} off)");
+        check(Limit.AtMost(worstLit, tolerance), $"{what}: the lit surfaces as lit as without shadows (worst {worstLit:P1} off)");
         var worstDark = 0f;
         foreach (var point in dark) worstDark = MathF.Max(worstDark, At(stage, with, point) / MathF.Max(At(stage, without, point), 1e-4f));
-        check(worstDark <= most, $"{what}: the shadows where they fall ({worstDark:P0} of the light let through at most)");
+        check(Limit.AtMost(worstDark, most), $"{what}: the shadows where they fall ({worstDark:P0} of the light let through at most)");
     }
 
     private static Entity Sun(Stage stage, float lux, Vector3 way) =>
@@ -177,7 +177,7 @@ static class Shadows
             Capture(stage, path, $"{name}-{filter}-{when}", with);
             if (filter == ShadowFilter3D.Moments) continue;
             var foot = At(stage, with, new Vector3(-0.53f, 0, 0)) / MathF.Max(At(stage, without, new Vector3(-0.53f, 0, 0)), 1e-4f);
-            check(foot <= AtTheFoot, $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 3 cm from it)");
+            check(Limit.AtMost(foot, AtTheFoot), $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 3 cm from it)");
         }
         if (name == "noon" && filter == ShadowFilter3D.Hard)
         {
@@ -224,7 +224,7 @@ static class Shadows
             Capture(stage, path, $"wall-{name}-{when}", with);
             Compare(stage, without, with, lit, GrazingTolerance, dark, Shadowed, $"{what}, casters {when}", check);
             var foot = At(stage, with, new Vector3(0.09f, 0, 0)) / MathF.Max(At(stage, without, new Vector3(0.09f, 0, 0)), 1e-4f);
-            check(foot <= AtTheFoot, $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 4 cm from it)");
+            check(Limit.AtMost(foot, AtTheFoot), $"{what}, casters {when}: the shadow starts at the box's foot ({foot:P0} let through 4 cm from it)");
         }
     }
 
@@ -283,14 +283,14 @@ static class Shadows
         {
             var (now, before) = (At(stage, picture, new Vector3(-1, 0, 1.5f)), At(stage, picture, new Vector3(-1, 0, -1.5f)));
             var lit = At(stage, started, new Vector3(-1, 0, 1.5f));
-            check(now <= lit * Shadowed && before >= At(stage, started, new Vector3(-2.5f, 0, -1.5f)) * (1 - LitTolerance),
+            check(Limit.AtMost(now, lit * Shadowed) && Limit.AtLeast(before, At(stage, started, new Vector3(-2.5f, 0, -1.5f)) * (1 - LitTolerance)),
                 $"{path}, a box {when}: its shadow where it is ({now / lit:P0} let through), none where it was");
         }
         // Standing still, then told to cast none: its cached shadow is drawn again without it.
         box.Get<MeshInstance3D>().Value.CastShadow = false;
         var gone = stage.Draw(FirstFrames);
         var (shadowless, open) = (At(stage, gone, new Vector3(-1, 0, 1.5f)), At(stage, started, new Vector3(-1, 0, 1.5f)));
-        check(shadowless >= open * (1 - LitTolerance), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
+        check(Limit.AtLeast(shadowless, open * (1 - LitTolerance)), $"{path}, a still box told to cast no shadow: none left ({shadowless / open:P0} let through)");
     }
 
     /// <summary>The camera sliding sideways over a box under the sun: the cascades scroll and draw only what comes in,

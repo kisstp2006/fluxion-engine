@@ -56,7 +56,7 @@ static class SkyTests
             graphics.SaveCapture(Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
             var brightest = 0;
             for (var at = 0; at < picture.Length; at += 4) brightest = Math.Max(brightest, picture[at + 1]);
-            check(brightest > 40, $"{path} on {graphics.Device.Backend}: the {name} scene is lit ({brightest} of 255 at its brightest)");
+            check(Limit.Above(brightest, 40), $"{path} on {graphics.Device.Backend}: the {name} scene is lit ({brightest} of 255 at its brightest)");
         }
     }
 
@@ -72,7 +72,7 @@ static class SkyTests
             graphics.SaveCapture(Path.Combine(folder, "sky", $"{graphics.Device.Backend}-{path}-{name}.png"));
             var brightest = 0;
             for (var at = 0; at < picture.Length; at += 4) brightest = Math.Max(brightest, Math.Max(picture[at], Math.Max(picture[at + 1], picture[at + 2])));
-            check(brightest > 20, $"{path} on {graphics.Device.Backend}: the {name} sky is lit ({brightest} of 255 at its brightest)");
+            check(Limit.Above(brightest, 20), $"{path} on {graphics.Device.Backend}: the {name} sky is lit ({brightest} of 255 at its brightest)");
         }
     }
 
@@ -134,7 +134,7 @@ static class SkyTests
         var brightestGlow = 0f;
         for (var at = 1; at < glow.Length; at += 4) brightestGlow = MathF.Max(brightestGlow, glow[at]);
         var (without, with) = (PointsBrighterThan(glow, brightestGlow * 1.5f), PointsBrighterThan(stars, brightestGlow * 1.5f));
-        check(without == 0 && with > 12, $"{what}: stars are points far brighter than the glow, {with} of them against {without} with none");
+        check(without == 0 && Limit.Above(with, 12), $"{what}: stars are points far brighter than the glow, {with} of them against {without} with none");
 
         // Along the galaxy's plane the band is brighter than the glow alone.
         var pole = Vector3.Normalize(new Vector3(0.3f, 0.88f, 0.36f));
@@ -142,7 +142,7 @@ static class SkyTests
         var inPlane = Vector3.Normalize(along * 0.8f + Vector3.Cross(along, pole) * (Vector3.Cross(along, pole).Y > 0 ? 0.6f : -0.6f));
         var band = Picture(Sky3D.Clear with { StarBrightness = 0 }, inPlane, "night-milky-way");
         var bandless = Picture(bare, inPlane, "night-no-milky-way");
-        check(CentreMean(band) > CentreMean(bandless) * 1.2f, $"{what}: the Milky Way brightens its band ({CentreMean(band) / CentreMean(bandless):0.00} of the glow alone)");
+        check(Limit.Above(CentreMean(band), CentreMean(bandless) * 1.2f), $"{what}: the Milky Way brightens its band ({CentreMean(band) / CentreMean(bandless):0.00} of the glow alone)");
 
         // The stars of a camera that turned to look where it looks are as many as those of one that held still: temporal
         // antialiasing carries the sky along with the turn.
@@ -181,11 +181,11 @@ static class SkyTests
         }
         var held = StarLight(Turned(false));
         var turned = StarLight(Turned(true));
-        check(turned > held * 0.7f && turned < held * 1.5f, $"{what}: the stars hold while the camera turns ({turned / held * 100:0}% of the light a still camera sees)");
+        check(Limit.Above(turned, held * 0.7f) && Limit.Below(turned, held * 1.5f), $"{what}: the stars hold while the camera turns ({turned / held * 100:0}% of the light a still camera sees)");
 
         // The glow is seen through more of itself toward the horizon.
         var low = Picture(bare, Vector3.Normalize(new Vector3(0, 0.05f, -1)), "night-glow-horizon");
-        check(Median(low) > baseline * 1.5f, $"{what}: the air's glow is brighter toward the horizon ({Median(low) / baseline:0.0} times overhead's)");
+        check(Limit.Above(Median(low), baseline * 1.5f), $"{what}: the air's glow is brighter toward the horizon ({Median(low) / baseline:0.0} times overhead's)");
     }
 
     /// <summary>What the sky costs the GPU at 1080p: the median run by total time spent in the sky passes, for a clear sky and for the clouds
@@ -312,7 +312,7 @@ static class SkyTests
         var (changed, total) = (0, clear.Length / 4);
         for (var pixel = 0; pixel < total; pixel++)
             if (MathF.Abs(Luminance(cloudy, pixel) - Luminance(clear, pixel)) > Luminance(clear, pixel) * 0.25f) changed++;
-        check(changed > total / 20 && changed < total * 19 / 20, $"{what}: clouds cover part of the sky ({changed * 100f / total:0}% of the picture differs from the clear sky's)");
+        check(Limit.Above(changed, total / 20) && Limit.Below(changed, total * 19 / 20), $"{what}: clouds cover part of the sky ({changed * 100f / total:0}% of the picture differs from the clear sky's)");
 
         // Still, once gathered: the next frame matches the last.
         using (var stage = Sky(graphics, files, path, 45, still))
@@ -330,7 +330,7 @@ static class SkyTests
                 difference += MathF.Abs(Luminance(second, pixel) - Luminance(first, pixel));
                 mean += Luminance(first, pixel);
             }
-            check(difference < mean * 0.03, $"{what}: the clouds hold still from frame to frame ({difference / mean * 100:0.0}% apart)");
+            check(Limit.Below(difference, mean * 0.03), $"{what}: the clouds hold still from frame to frame ({difference / mean * 100:0.0}% apart)");
         }
 
         // Toward the sun the clouds' edges shine; away from it they are dull.
@@ -338,7 +338,7 @@ static class SkyTests
         var awayward = Picture(still, 25, Vector3.Normalize(new Vector3(0, 0.6f, 1)), "clouds-awayward");
         var (sunBright, awayBright) = (0f, 0f);
         for (var pixel = 0; pixel < total; pixel++) (sunBright, awayBright) = (MathF.Max(sunBright, Luminance(sunward, pixel)), MathF.Max(awayBright, Luminance(awayward, pixel)));
-        check(sunBright > awayBright * 1.5f, $"{what}: clouds are brighter toward the sun ({sunBright / awayBright:0.0} times as bright as away from it)");
+        check(Limit.Above(sunBright, awayBright * 1.5f), $"{what}: clouds are brighter toward the sun ({sunBright / awayBright:0.0} times as bright as away from it)");
 
         // Under an overcast sky the ground is lit by what the clouds let through, not the whole sun.
         float GroundLight(Sky3D sky, string name)
@@ -358,7 +358,7 @@ static class SkyTests
 
         var open = GroundLight(Sky3D.Clear, "ground-open");
         var covered = GroundLight(Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudWindSpeed = 0 }, "ground-overcast");
-        check(covered < open * 0.7f && covered > open * 0.03f, $"{what}: an overcast sky shades the ground ({covered / open:0.00} of the open sky's light, not dark)");
+        check(Limit.Below(covered, open * 0.7f) && Limit.Above(covered, open * 0.03f), $"{what}: an overcast sky shades the ground ({covered / open:0.00} of the open sky's light, not dark)");
     }
 
     /// <summary>The room the probes see: a green box seen from inside, a red patch on its -x wall behind the camera, and a mirror ball
@@ -466,29 +466,29 @@ static class SkyTests
 
         var without = Seen(None, 8, "none");
         var with = Seen(One, 8, "once");
-        check(Greenness(with.Top) > 2.5f && Greenness(without.Top) < 1.5f,
+        check(Limit.Above(Greenness(with.Top), 2.5f) && Limit.Below(Greenness(without.Top), 1.5f),
             $"{what}: a probe shows the room in the mirror ball where the sky stood in ({Greenness(without.Top):0.0} green without it, {Greenness(with.Top):0.0} with)");
 
         // The ball's middle mirrors the patch on the wall behind the camera, where the reflection is bent to the box.
         var bent = Seen(One, 8, "bent");
         var straight = Seen(_ => [RoomProbe(box: false)], 8, "straight");
         float Redness(Vector3 colour) => colour.X / MathF.Max(MathF.Max(colour.Y, colour.Z), 1e-6f);
-        check(Redness(bent.Centre) > 0.8f && Redness(bent.Centre) > Redness(straight.Centre) * 3, $"{what}: bending reflections to the box puts the patch on the wall where it stands ({Redness(bent.Centre):0.0} red bent to the box, {Redness(straight.Centre):0.0} not)");
+        check(Limit.Above(Redness(bent.Centre), 0.8f) && Limit.Above(Redness(bent.Centre), Redness(straight.Centre) * 3), $"{what}: bending reflections to the box puts the patch on the wall where it stands ({Redness(bent.Centre):0.0} red bent to the box, {Redness(straight.Centre):0.0} not)");
 
         // A probe whose box does not hold the ball leaves it to the sky.
         var away = Seen(_ => [(new Vector3(100, 3, 0), RoomProbe().Item2)], 8, "away");
-        check(MathF.Abs(Brightness(away.Top) - Brightness(without.Top)) < Brightness(without.Top) * 0.02f && Greenness(away.Top) < 1.5f,
+        check(Limit.Below(MathF.Abs(Brightness(away.Top) - Brightness(without.Top)), Brightness(without.Top) * 0.02f) && Limit.Below(Greenness(away.Top), 1.5f),
             $"{what}: a probe's box that is elsewhere changes nothing ({Brightness(away.Top) / Brightness(without.Top):0.00} of the light without it)");
 
         // A probe of no strength darkens the ball; the higher priority and the smaller box take the ball from the other.
         var dark = Seen(_ => [RoomProbe(intensity: 0)], 8, "dark");
-        check(Brightness(dark.Top) < Brightness(with.Top) * 0.05f, $"{what}: a probe's intensity scales its light ({Brightness(dark.Top) / Brightness(with.Top):0.000} of the light at none)");
+        check(Limit.Below(Brightness(dark.Top), Brightness(with.Top) * 0.05f), $"{what}: a probe's intensity scales its light ({Brightness(dark.Top) / Brightness(with.Top):0.000} of the light at none)");
         var higher = Seen(_ => [RoomProbe(), RoomProbe(intensity: 0, priority: 1)], 8, "priority");
         var lower = Seen(_ => [RoomProbe(), RoomProbe(intensity: 0, priority: -1)], 8, "unlikely");
-        check(Brightness(higher.Top) < Brightness(with.Top) * 0.1f && Brightness(lower.Top) > Brightness(with.Top) * 0.8f,
+        check(Limit.Below(Brightness(higher.Top), Brightness(with.Top) * 0.1f) && Limit.Above(Brightness(lower.Top), Brightness(with.Top) * 0.8f),
             $"{what}: of two probes the one of the higher priority weighs more ({Brightness(higher.Top) / Brightness(with.Top):0.00} of one probe's light with a dark one above, {Brightness(lower.Top) / Brightness(with.Top):0.00} with it below)");
         var smaller = Seen(_ => [RoomProbe(), BallProbe(0)], 8, "smaller");
-        check(Brightness(smaller.Top) < Brightness(with.Top) * 0.2f, $"{what}: of two probes of one priority the smaller box weighs more ({Brightness(smaller.Top) / Brightness(with.Top):0.00} of one probe's light)");
+        check(Limit.Below(Brightness(smaller.Top), Brightness(with.Top) * 0.2f), $"{what}: of two probes of one priority the smaller box weighs more ({Brightness(smaller.Top) / Brightness(with.Top):0.00} of one probe's light)");
 
         // The probe can omit live shadows without changing those of the main camera.
         using (var stage = Sky(graphics, files, path, 35))
@@ -509,7 +509,7 @@ static class SkyTests
         // A realtime probe takes a face a frame: the sky stands in until its six are in.
         var early = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 3, "realtime-early");
         var late = Seen(_ => [RoomProbe(ProbeUpdate3D.Realtime)], 12, "realtime-late");
-        check(Greenness(early.Top) < 1.5f && Greenness(late.Top) > 2.5f, $"{what}: a realtime probe gathers over frames ({Greenness(early.Top):0.0} green after three, {Greenness(late.Top):0.0} after twelve)");
+        check(Limit.Below(Greenness(early.Top), 1.5f) && Limit.Above(Greenness(late.Top), 2.5f), $"{what}: a realtime probe gathers over frames ({Greenness(early.Top):0.0} green after three, {Greenness(late.Top):0.0} after twelve)");
     }
 
     /// <summary>A stage with the Earth's clear sky, the sun <paramref name="elevation"/> degrees up toward -z, and the
@@ -599,11 +599,11 @@ static class SkyTests
             (side + side * 3 / 8, side / 2, side / 8),
         };
         var means = corners.Select(corner => MeanLuminance(atlas, corner.X, corner.Y, corner.Side)).ToArray();
-        check(means[0] > 1, $"{what}: the sky's environment holds light ({means[0]:0.0} nits)");
+        check(Limit.Above(means[0], 1), $"{what}: the sky's environment holds light ({means[0]:0.0} nits)");
         for (var level = 1; level < means.Length; level++)
         {
             var kept = means[level] / means[0];
-            check(kept is > 0.85f and < 1.15f, $"{what}: the environment's {(level == 5 ? "irradiance map" : $"roughness level {level}")} keeps the sky's light ({kept:0.000} of it)");
+            check(Limit.Above(kept, 0.85f) && Limit.Below(kept, 1.15f), $"{what}: the environment's {(level == 5 ? "irradiance map" : $"roughness level {level}")} keeps the sky's light ({kept:0.000} of it)");
         }
         check(atlas.All(float.IsFinite), $"{what}: the atlas is finite");
     }
@@ -630,11 +630,11 @@ static class SkyTests
                     MathF.Max(MathF.Abs(found.Y - expected.Y) / MathF.Max(expected.Y, 0.01f), MathF.Abs(found.Z - expected.Z) / MathF.Max(expected.Z, 0.01f))));
                 compared++;
             }
-        check(compared > Tolerated && worst < 0.03f, $"{what}: the transmittance lookup is the air's own integral ({compared} texels, worst {worst:0.0000} off)");
+        check(Limit.Above(compared, Tolerated) && Limit.Below(worst, 0.03f), $"{what}: the transmittance lookup is the air's own integral ({compared} texels, worst {worst:0.0000} off)");
         // Up through the whole air from the ground, blue is let through least and red most (about a tenth lost to red).
         var overhead = new Vector3(transmittance[0], transmittance[1], transmittance[2]);
         var zenith = air.TransmittanceToTop(air.Bottom, 1);
-        check(zenith.X > zenith.Y && zenith.Y > zenith.Z && zenith.X is > 0.8f and < 1, $"{what}: straight up, red gets through most ({zenith.X:0.000} {zenith.Y:0.000} {zenith.Z:0.000})");
+        check(zenith.X > zenith.Y && zenith.Y > zenith.Z && Limit.Above(zenith.X, 0.8f) && Limit.Below(zenith.X, 1), $"{what}: straight up, red gets through most ({zenith.X:0.000} {zenith.Y:0.000} {zenith.Z:0.000})");
         _ = overhead;
         var multiple = Read(stage, sky.MultiscatterLut);
         check(multiple.All(float.IsFinite) && multiple.Where((_, at) => at % 4 < 3).All(value => value >= 0 && value < 1),

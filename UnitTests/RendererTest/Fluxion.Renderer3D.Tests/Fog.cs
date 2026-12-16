@@ -111,12 +111,8 @@ static class Fog
 
     private static (int X, int Y) Middle(Stage stage) => ((int)stage.Graphics.Width / 2, (int)stage.Graphics.Height / 2);
 
-    private static bool Close(Vector3 measured, Vector3 expected, float share = Share)
-    {
-        var apart = Vector3.Abs(measured - expected);
-        var allowed = Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least));
-        return apart.X <= allowed.X && apart.Y <= allowed.Y && apart.Z <= allowed.Z;
-    }
+    private static bool Close(Vector3 measured, Vector3 expected, float share = Share) =>
+        Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * share, new Vector3(Least)));
 
     private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 
@@ -265,7 +261,7 @@ static class Fog
             return At(stage, Draw(stage), stage.PixelOf(new Vector3(1.8f, 1.8f, 0)), 1).Y - WallLight;
         }
         var (box, ellipsoid) = (FogAt(FogShape3D.Box), FogAt(FogShape3D.Ellipsoid));
-        check(box > 0.2f && ellipsoid < box * 0.2f, $"{path}: an ellipsoid of fog leaves its box's corners clear ({ellipsoid:0.###} against the box's {box:0.###})");
+        check(Limit.Above(box, 0.2f) && Limit.Below(ellipsoid, box * 0.2f), $"{path}: an ellipsoid of fog leaves its box's corners clear ({ellipsoid:0.###} against the box's {box:0.###})");
     }
 
     /// <summary>Clumped fog varies across its box and drifts with its wind.</summary>
@@ -290,8 +286,8 @@ static class Fog
                 apart += Math.Abs(first[index] - later[index]);
             }
         var spread = Math.Sqrt(Math.Max(squares / count - sum * sum / count / count, 0)) / (sum / count);
-        check(spread > 0.05, $"{path}: clumped fog varies across its box ({spread:0.###} of its mean)");
-        check(apart / count > 0.01, $"{path}: its clumps drift with its wind ({apart / count:0.###} apart half a second on)");
+        check(Limit.Above(spread, 0.05), $"{path}: clumped fog varies across its box ({spread:0.###} of its mean)");
+        check(Limit.Above(apart / count, 0.01), $"{path}: its clumps drift with its wind ({apart / count:0.###} apart half a second on)");
     }
 
     /// <summary>A sun of pi lux overhead, its dust lit across the view: what a metre throws toward the eye is 0.02 of its
@@ -338,7 +334,7 @@ static class Fog
         var height = (int)stage.Graphics.Height;
         var under = At(stage, picture, ((int)stage.Graphics.Width / 4, height * 3 / 4)).Y;
         var beside = At(stage, picture, ((int)stage.Graphics.Width * 3 / 4, height * 3 / 4)).Y;
-        check(beside > 0.05f && under < beside * 0.5f, $"{path}: the roof's shadow darkens the dust under it ({under:0.###} under, {beside:0.###} beside)");
+        check(Limit.Above(beside, 0.05f) && Limit.Below(under, beside * 0.5f), $"{path}: the roof's shadow darkens the dust under it ({under:0.###} under, {beside:0.###} beside)");
     }
 
     // --- What must not go wrong ----------------------------------------------------
@@ -362,7 +358,7 @@ static class Fog
                 sum += picture[at + 1];
             }
             var mean = sum / (picture.Length / 4);
-            check(brightest < 60000 && brightest < mean * 64, $"{path}: a lamp {offset} m in front of the eye makes no firefly (brightest {brightest:0.##}, mean {mean:0.##})");
+            check(Limit.Below(brightest, 60000) && Limit.Below(brightest, mean * 64), $"{path}: a lamp {offset} m in front of the eye makes no firefly (brightest {brightest:0.##}, mean {mean:0.##})");
         }
     }
 
@@ -385,7 +381,7 @@ static class Fog
             return sum / (picture.Length / 4);
         }
         var (none, few, many) = (Mean(0), Mean(10), Mean(600));
-        check(many - none > (few - none) * 20, $"{path}: 600 lamps add to the fog's light as many times as they are ({many - none:0.###} against 10's {few - none:0.###})");
+        check(Limit.Above(many - none, (few - none) * 20), $"{path}: 600 lamps add to the fog's light as many times as they are ({many - none:0.###} against 10's {few - none:0.###})");
     }
 
     /// <summary>A pane of half opacity halfway to the wall, darker than the fog's light: fogged on the way to it by even fog
@@ -441,7 +437,7 @@ static class Fog
         var through = MathF.Exp(-Density * 5);
         var expected = clear * through + new Vector3(Ambient * (1 - through));
         var seen = Seen(true);
-        check(clear.Y > Least && Close(seen, expected), $"{path}: a toon wall in fog {Said(seen)}, {Said(expected)} wanted (clear {Said(clear)})");
+        check(Limit.Above(clear.Y, Least) && Close(seen, expected), $"{path}: a toon wall in fog {Said(seen)}, {Said(expected)} wanted (clear {Said(clear)})");
     }
 
     // --- Over frames ------------------------------------------------------------------
@@ -493,7 +489,7 @@ static class Fog
             most = MathF.Max(most, Apart(now, before));
             before = now;
         }
-        check(most < 0.005f, $"{path}: the foggy night held still flickers by no more than half a percent a frame ({100 * most:0.###}%)");
+        check(Limit.Below(most, 0.005f), $"{path}: the foggy night held still flickers by no more than half a percent a frame ({100 * most:0.###}%)");
     }
 
     /// <summary>A view moved into, a few frames on, against the same view settled: the frames gathered leave no trail.</summary>
@@ -521,7 +517,7 @@ static class Fog
         var start = new Vector3(-0.6f, 0.5f, 4);
         var trail = Trail(() => Night(graphics, files, path, start), (stage, frame) =>
             stage.Camera.Get<Transform3D>().Value.Position = start + new Vector3(0.06f * (frame + 1), 0, 0), 20, 1);
-        check(trail < 0.06f, $"{path}: a camera moving through the foggy night leaves no trail ({100 * trail:0.##}% from the settled view)");
+        check(Limit.Below(trail, 0.06f), $"{path}: a camera moving through the foggy night leaves no trail ({100 * trail:0.##}% from the settled view)");
     }
 
     private static void MovingLamp(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -535,7 +531,7 @@ static class Fog
                 places[1].Position = new Vector3(0.1f, 2.4f, -4.5f) + new Vector3(0.08f * (frame + 1), 0, 0);
             }
         }, 20, 1);
-        check(trail < 0.06f, $"{path}: a lamp moving through the foggy night leaves no trail ({100 * trail:0.##}% from the settled view)");
+        check(Limit.Below(trail, 0.06f), $"{path}: a lamp moving through the foggy night leaves no trail ({100 * trail:0.##}% from the settled view)");
     }
 
     private static void MovingBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -551,7 +547,7 @@ static class Fog
                     if (MathF.Abs(places[row].Position.Y - start.Y) < 0.01f) places[row].Position = start + new Vector3(0.08f * (frame + 1), 0, 0);
             }
         }, 20, 1);
-        check(trail < 0.06f, $"{path}: a box moving through the lamps' light in fog leaves no trail ({100 * trail:0.##}% from the settled view)");
+        check(Limit.Below(trail, 0.06f), $"{path}: a box moving through the lamps' light in fog leaves no trail ({100 * trail:0.##}% from the settled view)");
     }
 
     /// <summary>A flashlight in the hand of a camera turning through a dusty room: its beam trails less behind it when it
@@ -579,6 +575,6 @@ static class Fog
             }, 12, 1);
         }
         var (slow, fast) = (Swung(false), Swung(true));
-        check(fast < slow && fast < 0.08f, $"{path}: a flashlight swung through dust trails less as fast moving ({100 * fast:0.##}% against {100 * slow:0.##}%)");
+        check(Limit.Below(fast, slow) && Limit.Below(fast, 0.08f), $"{path}: a flashlight swung through dust trails less as fast moving ({100 * fast:0.##}% against {100 * slow:0.##}%)");
     }
 }

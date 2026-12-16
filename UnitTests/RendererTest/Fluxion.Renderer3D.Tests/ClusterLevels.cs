@@ -24,9 +24,9 @@ static class ClusterLevels
         stage.Place(stage.Mesh("ball", ball), Vector3.Zero);
         var (near, middle, finest) = (Drawn(stage, Near, 1).Stats, Drawn(stage, Middle, 1).Stats, Drawn(stage, Middle, FinestOnly).Stats);
         // Meshlets kept, which both paths count.
-        check(middle.MeshletsSeen > 0 && middle.MeshletsSeen * 4 < finest.MeshletsSeen,
+        check(middle.MeshletsSeen > 0 && Limit.Below(middle.MeshletsSeen * 4, finest.MeshletsSeen),
               $"{path}: a ball {Middle} away is drawn from coarser meshlets of its {levels} levels: {middle.MeshletsSeen}, not {finest.MeshletsSeen}");
-        check(near.MeshletsSeen > middle.MeshletsSeen, $"{path}: and near from finer ones: {near.MeshletsSeen}, against {middle.MeshletsSeen} {Middle} away");
+        check(Limit.Above(near.MeshletsSeen, middle.MeshletsSeen), $"{path}: and near from finer ones: {near.MeshletsSeen}, against {middle.MeshletsSeen} {Middle} away");
         var (worst, worstRing, worstAt) = (0, 0, 0f);
         for (var step = 0; step <= Steps; step++)
         {
@@ -38,7 +38,7 @@ static class ClusterLevels
             var differing = Pictures.Differing(cut, whole);
             if (differing * worstRing >= worst * ring) (worst, worstRing, worstAt) = (differing, ring, distance);
         }
-        check(worst <= worstRing, $"{path}: at every distance its outline is the finest level's to within a pixel (at worst {worst} pixels of a ring of {worstRing}, {worstAt:F1} away)");
+        check(Limit.AtMost(worst, worstRing), $"{path}: at every distance its outline is the finest level's to within a pixel (at worst {worst} pixels of a ring of {worstRing}, {worstAt:F1} away)");
     }
 
     /// <summary>The ball seen from <paramref name="distance"/> away, its levels chosen for an error of

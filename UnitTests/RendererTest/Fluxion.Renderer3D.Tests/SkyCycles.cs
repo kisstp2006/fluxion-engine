@@ -103,7 +103,7 @@ static class SkyCycles
             var what = $"{path}, {sky.Name} sky";
             if (report) Console.WriteLine($"{what}: the sky's irradiance on the ground, ours {skyIrradiance}, Cycles' {reference.Sky}");
             var worstChannel = MathF.Max(MathF.Abs(skyIrradiance.X / reference.Sky.X - 1), MathF.Max(MathF.Abs(skyIrradiance.Y / reference.Sky.Y - 1), MathF.Abs(skyIrradiance.Z / reference.Sky.Z - 1)));
-            check(worstChannel <= ColourTolerance, $"{what}: the light the sky gives the ground is within {ColourTolerance:P0} of Cycles' in each colour (at worst {worstChannel:P1})");
+            check(Limit.AtMost(worstChannel, ColourTolerance), $"{what}: the light the sky gives the ground is within {ColourTolerance:P0} of Cycles' in each colour (at worst {worstChannel:P1})");
             Compare(width, height, ours, reference.Picture, what, check, report);
             if (!report) continue;
             Save(ours, width, height, sky.Strength, Path.Combine(folder, "cycles", $"sky-{sky.Name}-ours.png"));
@@ -195,7 +195,7 @@ static class SkyCycles
     {
         var scene = Describe(width, height, sky);
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scene)))[..16].ToLowerInvariant();
-        var picture = Path.Combine(folder, "cycles", $"sky-{sky.Name}-{key}.bin");
+        var picture = Path.Combine(References.Folder, "cycles", $"sky-{sky.Name}-{key}.bin");
         var expected = (long)width * height * 4 * sizeof(float);
         if (!File.Exists(picture) || new FileInfo(picture).Length != expected || !File.Exists(picture + ".json"))
         {
@@ -273,7 +273,7 @@ static class SkyCycles
                 Console.WriteLine($"  {group.Group}: " + string.Join("  ", group.Cells.Select(cell => $"{cell.Ours:0.####}/{cell.Cycles:0.####}")));
         }
         foreach (var (group, error, _) in groups)
-            check(error <= Tolerance, $"{what}: the {group} is within {Tolerance:P0} of Cycles' (at worst {error:P1})");
+            check(Limit.AtMost(error, Tolerance), $"{what}: the {group} is within {Tolerance:P0} of Cycles' (at worst {error:P1})");
 
         Vector2 Pixel(Vector3 place)
         {

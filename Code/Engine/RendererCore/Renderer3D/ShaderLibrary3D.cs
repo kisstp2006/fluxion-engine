@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Collections.Concurrent;
 using System.Text;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -9,7 +10,8 @@ namespace Fluxion.Renderer3D;
 /// backend once each in the process, whichever renderer asks first: HLSL 5.0 for Direct3D 11, DXIL for Direct3D 12,
 /// SPIR-V for Vulkan. A line <c>#include "types.fxs"</c> puts that embedded file in its place, once a shader. Direct3D 11
 /// compiles HLSL as it makes each shader, slowly, and DXC takes a second or more over a large one; both keep what they
-/// made in the device's shader cache, and <see cref="Prepare"/> compiles several ahead on every core.</summary>
+/// made in the device's shader cache, and <see cref="Prepare"/> compiles several ahead on every core;
+/// <see cref="CompileAhead"/> does so before any device opens, for what <see cref="Asked"/> said an earlier run used.</summary>
 internal sealed class ShaderLibrary3D(Device device)
 {
     private const string Prefix = "Fluxion.Renderer3D.";
@@ -20,12 +22,17 @@ internal sealed class ShaderLibrary3D(Device device)
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Backend, string), CompiledShader> Compiled = new();
+    private static readonly ConcurrentDictionary<(Backend, string), CompiledShader> Compiled = new();
 
     public Backend Backend => device.Backend;
 
     /// <summary>A shader as <see cref="Create"/> is asked for it.</summary>
     public readonly record struct Variant(string Name, uint Features = AllFeatures, string? Surfaces = null, bool DepthOnly = false);
+
+    /// <summary>Told of every shader a library is asked for, with the backend it is for, whether it was compiled
+    /// already or not; from any thread. A tool remembers what a run used, to hand it to <see cref="CompileAhead"/> in the
+    /// next.</summary>
+    public static event Action<Backend, Variant>? Asked;
 
     /// <summary>The shaders <paramref name="variants"/> compiled ahead, on as many cores, where compiling them is slow:
     /// for Direct3D 12, each with DXC, kept in the process for <see cref="Create"/>; for Direct3D 11, which compiles HLSL
@@ -34,30 +41,50 @@ internal sealed class ShaderLibrary3D(Device device)
     public void Prepare(params ReadOnlySpan<Variant> variants)
     {
         if (device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
-        var wanted = variants.ToArray();
-        var modules = new CompiledShader?[wanted.Length];
-        // What fails here fails again, and is said, when the shader is made.
-        Parallel.For(0, wanted.Length, index =>
+        var wanted = new (Backend, Variant)[variants.Length];
+        for (var index = 0; index < variants.Length; index++)
         {
-            var variant = wanted[index];
+            Asked?.Invoke(device.Backend, variants[index]);
+            wanted[index] = (device.Backend, variants[index]);
+        }
+        CompileAll(wanted, device.ShaderCache, device.PrecompileHlsl);
+    }
+
+    /// <summary>The shaders <paramref name="wanted"/> names compiled before a device asks for them, on every core: for
+    /// Direct3D 12, with DXC, kept in the process; for Direct3D 11, every HLSL stage's bytecode in the shader cache
+    /// <paramref name="cache"/> (fluxion-rhi's hooks), where the devices opened with it look it up. Vulkan's SPIR-V is
+    /// written as fast as it is asked for.</summary>
+    public static void CompileAhead(nint cache, IReadOnlyList<(Backend Backend, Variant Variant)> wanted) =>
+        CompileAll(wanted, cache, (target, text) => Fluxion.Rhi.Rhi.PrecompileHlsl(cache, target, text));
+
+    private static void CompileAll(IReadOnlyList<(Backend Backend, Variant Variant)> wanted, nint cache, Func<string, string, Result> precompileHlsl)
+    {
+        var modules = new CompiledShader?[wanted.Count];
+        // What fails here fails again, and is said, when the shader is made.
+        Parallel.For(0, wanted.Count, index =>
+        {
+            var (backend, variant) = wanted[index];
+            if (backend is not (Backend.D3D11 or Backend.D3D12)) return;
             try
             {
-                modules[index] = Compile(variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+                modules[index] = Compile(backend, cache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
             }
             catch (ShaderException)
             {
             }
         });
-        if (device.Backend != Backend.D3D11) return;
-        var stages = new List<(string Target, string Text)>();
-        foreach (var module in modules)
+        var stages = new HashSet<(string Target, string Text)>();
+        for (var index = 0; index < modules.Length; index++)
         {
-            if (module?[ShaderTarget.Hlsl50] is not { } hlsl) continue;
+            if (wanted[index].Backend != Backend.D3D11 || modules[index]?[ShaderTarget.Hlsl50] is not { } hlsl) continue;
             if (hlsl.VertexText is { } vertex) stages.Add((HlslTarget.Vertex, vertex));
             if (hlsl.FragmentText is { } fragment) stages.Add((HlslTarget.Fragment, fragment));
             if (hlsl.Text(ShaderStage.Compute) is { } compute) stages.Add((HlslTarget.Compute, compute));
         }
-        Parallel.ForEach(stages, stage => device.PrecompileHlsl(stage.Target, stage.Text));
+        // FXC's time grows faster than a stage's length: the longest first, a core taking one stage at a time, so that no
+        // long one is left to the end.
+        var longestFirst = stages.OrderByDescending(stage => stage.Text.Length).ToArray();
+        Parallel.ForEach(Partitioner.Create(longestFirst, EnumerablePartitionerOptions.NoBuffering), stage => precompileHlsl(stage.Target, stage.Text));
     }
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
@@ -67,7 +94,8 @@ internal sealed class ShaderLibrary3D(Device device)
     public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null,
                                                                      bool depthOnly = false)
     {
-        var module = Compile(name, features, surfaces, depthOnly);
+        Asked?.Invoke(device.Backend, new Variant(name, features, surfaces, depthOnly));
+        var module = Compile(device.Backend, device.ShaderCache, name, features, surfaces, depthOnly);
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
         var shader = device.CreateShader(new ShaderSources
         {
@@ -101,21 +129,21 @@ internal sealed class ShaderLibrary3D(Device device)
         return text.Append("\n}\n").ToString();
     }
 
-    private CompiledShader Compile(string name, uint features, string? surfaces, bool depthOnly)
+    private static CompiledShader Compile(Backend backend, nint cache, string name, uint features, string? surfaces, bool depthOnly)
     {
-        var key = (device.Backend, (features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces))
-                                   + (depthOnly ? "/depth" : ""));
+        var key = (backend, (features == AllFeatures ? name : $"{name}/{features}" + (surfaces is null ? "" : "/" + surfaces))
+                            + (depthOnly ? "/depth" : ""));
         if (Compiled.TryGetValue(key, out var kept)) return kept;
-        var target = device.Backend switch
+        var target = backend switch
         {
             Backend.D3D11 => ShaderTargets.Hlsl50,
             Backend.D3D12 => ShaderTargets.Dxil,
             Backend.Vulkan => ShaderTargets.SpirvVulkan,
-            _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {device.Backend}"),
+            _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {backend}"),
         };
         var source = Source(name + ".fxs", features, surfaces);
         var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source,
-                                                                     new ShaderOptions { Targets = target, DepthOnly = depthOnly, DxilCache = device.ShaderCache });
+                                                                     new ShaderOptions { Targets = target, DepthOnly = depthOnly, DxilCache = cache });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
         return Compiled[key] = compiled;
     }

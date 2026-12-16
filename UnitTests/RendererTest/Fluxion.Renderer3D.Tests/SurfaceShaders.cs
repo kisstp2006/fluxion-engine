@@ -156,12 +156,8 @@ static class SurfaceShaders
         return sum / count;
     }
 
-    private static bool Close(Vector3 measured, Vector3 expected)
-    {
-        var apart = Vector3.Abs(measured - expected);
-        var allowed = Vector3.Max(Vector3.Abs(expected) * Share, new Vector3(Least));
-        return apart.X <= allowed.X && apart.Y <= allowed.Y && apart.Z <= allowed.Z;
-    }
+    private static bool Close(Vector3 measured, Vector3 expected) =>
+        Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * Share, new Vector3(Least)));
 
     private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 

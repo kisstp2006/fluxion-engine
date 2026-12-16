@@ -32,13 +32,13 @@ static class StreamedPictures
             check(far.Pictures == 0, $"{path}: no picture is streamed without a picture table ({far})");
             return;
         }
-        check(far.Pictures == 1 && far.KeptBytes * Finer < far.WholeBytes && far.Missing == 0,
+        check(far.Pictures == 1 && Limit.Below(far.KeptBytes * Finer, far.WholeBytes) && far.Missing == 0,
             $"{path}: a picture far away keeps only its coarsest levels ({far})");
         var (picture, near) = Seen(streamed, Near);
-        check(near.KeptBytes > far.KeptBytes * Finer && near.KeptBytes <= Budget && near.Missing == 0,
+        check(Limit.Above(near.KeptBytes, far.KeptBytes * Finer) && Limit.AtMost(near.KeptBytes, Budget) && near.Missing == 0,
             $"{path}: a picture near is made finer within the budget ({near})");
         var differing = Pictures.Differing(picture, whole);
-        check(differing <= SameDrawing, $"{path}: a streamed picture near is drawn as the whole one ({differing} pixels differ)");
+        check(Limit.AtMost(differing, SameDrawing), $"{path}: a streamed picture near is drawn as the whole one ({differing} pixels differ)");
     }
 
     /// <summary>A board with a checked picture of 1024 texels a side, its levels streamed within
