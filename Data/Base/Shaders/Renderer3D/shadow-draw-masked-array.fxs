@@ -25,7 +25,7 @@ vertex {
 fragment {
     uint chosen = uint(material);
     vec4 details = material_details(chosen);
-    float alpha = material_colour(chosen).a * sample(pictures, vec3(uv, details.x)).a;
+    float alpha = material_colour(chosen).a * sample(pictures, vec3(material_uv(chosen, uv), details.x)).a;
     if (alpha < details.z) {
         discard;
     }

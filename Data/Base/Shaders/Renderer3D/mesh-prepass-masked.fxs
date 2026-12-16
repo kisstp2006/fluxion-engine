@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The mesh path's prepass of alpha-tested surfaces, leaving out the pixels whose alpha is under their material's
-// cutoff: their pictures from the table.
+// The mesh path's prepass of alpha-tested surfaces, leaving out the pixels whose alpha, read where the material's
+// texture transform puts it, is under their material's cutoff: their pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "pass.fxs"
@@ -15,7 +15,7 @@ sampler samplers[];
 fragment {
     uint drawn_material = uint(material);
     vec4 details = material_details(drawn_material);
-    float alpha = material_colour(drawn_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), uv).a;
+    float alpha = material_colour(drawn_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(drawn_material, uv)).a;
     if (alpha < details.z) {
         discard;
     }

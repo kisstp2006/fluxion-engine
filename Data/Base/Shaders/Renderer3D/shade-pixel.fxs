@@ -39,7 +39,7 @@ bool cut_out(uint chosen, vec2 picture_place) {
     vec4 details = material_details(chosen);
     bool cut = false;
     if (details.z > 0.0) {
-        cut = material_colour(chosen).a * picture_colour(details.x * 8.0 + details.y, picture_place).a < details.z;
+        cut = material_colour(chosen).a * picture_colour(details.x * 8.0 + details.y, material_uv(chosen, picture_place)).a < details.z;
     }
     return cut;
 }
