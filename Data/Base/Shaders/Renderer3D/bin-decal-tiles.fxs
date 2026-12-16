@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The box decals' half of the light tiles, under the lights' rows (decals.fxs reads it): a group of threads for each
+// tile. The tile's first texel holds the first and last decal its words may have bits for, those of the first and last
+// group of sixty-four (decal-bounds.fxs) whose tiles take the tile in and that reach no farther in than the farthest
+// depth the pyramid holds under it; a first past the last for none. Then a texel for each group from the first to the
+// last, a bit for each of its decals that does the same, sixteen to a word and four words to a texel. The texels past
+// the last are left as they were: nothing reads them, so most of the half is not written at all.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "decal-bounds.fxs"
+
+readonly buffer vec4 decal_bounds : 0;
+readonly buffer vec4 decal_groups : 1;
+texture2d pyramid_levels : 0;
+image2d rgba32f tiles : 0;
+
+#include "tile-depth.fxs"
+
+// The tile's first group with bits and one past its last, as the lanes find them; first the count, past nought, while
+// none is found.
+shared uint first_group;
+shared uint past_group;
+
+const uint lanes = 64u;
+
+bool meets(vec4 bounds, vec2 tile, float farthest) {
+    return covers(bounds, tile) && bounds.z <= farthest;
+}
+
+// The sixteen decals from first on of count that meet the tile, a bit each.
+float decal_word(uint first, uint count, vec2 tile, float farthest) {
+    uint bits = 0u;
+    for (uint bit = 0u; bit < 16u; bit = bit + 1u) {
+        uint at = first + bit;
+        if (at < count && meets(decal_bounds[at], tile, farthest)) {
+            bits = bits | (1u << bit);
+        }
+    }
+    return float(bits);
+}
+
+compute(64) {
+    uint tile_x = group_id.x;
+    uint tile_y = group_id.y;
+    uint lane = local_index;
+    uint decal_count = uint(decal_grid.x);
+    uint group_count = (decal_count + decals_per_group - 1u) / decals_per_group;
+    if (lane == 0u) {
+        first_group = group_count;
+        past_group = 0u;
+    }
+    group_barrier();
+    vec2 tile = vec2(float(tile_x), float(tile_y));
+    float farthest = farthest_under(tile_x, tile_y, tile_corners(tile_x, tile_y));
+    // Each lane's groups come in order: its first is the first it finds, its last the last.
+    uint lane_first = group_count;
+    uint lane_past = 0u;
+    for (uint group = lane; group < group_count; group = group + lanes) {
+        if (meets(decal_groups[group], tile, farthest)) {
+            lane_first = lane_first == group_count ? group : lane_first;
+            lane_past = group + 1u;
+        }
+    }
+    atomic_min(first_group, lane_first);
+    atomic_max(past_group, lane_past);
+    group_barrier();
+    uint first = first_group;
+    uint past = past_group;
+    ivec2 at = ivec2(int(tile_x * uint(decal_grid.z)), int(tile_y + uint(tile_grid.y)));
+    if (lane == 0u) {
+        tiles[at] = first < past ? vec4(float(first * decals_per_group), float(past * decals_per_group - 1u), 0.0, 0.0) : vec4(1.0, 0.0, 0.0, 0.0);
+    }
+    for (uint group = first + lane; group < past; group = group + lanes) {
+        vec4 words = vec4(0.0);
+        if (meets(decal_groups[group], tile, farthest)) {
+            uint begin = group * decals_per_group;
+            words = vec4(decal_word(begin, decal_count, tile, farthest), decal_word(begin + 16u, decal_count, tile, farthest),
+                         decal_word(begin + 32u, decal_count, tile, farthest), decal_word(begin + 48u, decal_count, tile, farthest));
+        }
+        tiles[at + ivec2(1 + int(group), 0)] = words;
+    }
+}

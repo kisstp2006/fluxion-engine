@@ -112,9 +112,12 @@ if (mode == "transparency")
 }
 if (mode == "decals")
 {
-    // Decals alone, on the first GPU through Direct3D 12 or the backend named, on each path it has.
+    // Decals alone, on the first GPU, or the low-power one after "low", through Direct3D 12 or the backend named, on
+    // each path it has.
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
-    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var adapter = args.Length > 2 && args[2] == "low" ? Adapter.LowPower : Adapter.HighPerformance;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: adapter);
+    Console.WriteLine($"decals on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         Decals.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
@@ -1035,6 +1038,11 @@ static class Models
 static class Bench
 {
     private const int Side = 100, Layers = 10, Warmup = 20, Timed = 200;
+    /// <summary>The frames each pass's time is the median of, after the frames let settle first.</summary>
+    private const int PassesSettling = 4, PassesTimed = 31;
+    /// <summary>The frames drawn back to back for each timed one, its last: the GPU kept busy, so its clock is up as a
+    /// game's would be, not dropping while a frame is read back.</summary>
+    private const int PassesBackToBack = 12;
     private const int Rooms = 12, CratesPerRoom = 40, ShelvesPerRoom = 5, BitsPerRoom = 100;
     private const float Room = 8, WallHeight = 3, WallThickness = 0.2f, Doorway = 1.4f, FramesPerSecond = 60;
     /// <summary>The lit rooms' lamp in each room and how far it reaches, as the Zig bench's, and their sun, in lux.</summary>
@@ -1235,18 +1243,33 @@ static class Bench
         return values[values.Count / 2];
     }
 
-    /// <summary>With FLUXION_BENCH_PASSES=1, the GPU's time over each pass of a frame.</summary>
+    /// <summary>With FLUXION_BENCH_PASSES=1, the GPU's time over each pass: the median of its times over frames of the
+    /// last view, each the last of several drawn back to back, and the least of them, which neither a clock slowed
+    /// down nor another program's work on the GPU can have added to.</summary>
     private static void Passes(Stage stage)
     {
         if (Environment.GetEnvironmentVariable("FLUXION_BENCH_PASSES") != "1") return;
         stage.Renderer.ProfilePasses = true;
+        var times = new Dictionary<string, List<double>>();
+        var passes = new List<string>();
         // A device's timings are a frame's when read after each frame.
-        for (var frame = 0; frame < 4; frame++)
+        for (var frame = 0; frame < PassesSettling + PassesTimed; frame++)
         {
-            stage.Draw();
+            stage.Draw(PassesBackToBack);
             stage.Renderer.ReadStats();
+            var timings = stage.Renderer.ReadPassTimings();
+            if (frame < PassesSettling) continue;
+            foreach (var (pass, milliseconds) in timings)
+            {
+                if (!times.TryGetValue(pass, out var each))
+                {
+                    times[pass] = each = new List<double>(PassesTimed);
+                    passes.Add(pass);
+                }
+                each.Add(milliseconds);
+            }
         }
-        foreach (var (pass, milliseconds) in stage.Renderer.ReadPassTimings()) Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
+        foreach (var pass in passes) Console.WriteLine($"    {pass}: {Median(times[pass]):F3} ms (least {times[pass].Min():F3})");
         stage.Renderer.ProfilePasses = false;
     }
 }

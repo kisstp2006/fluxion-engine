@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The visible box decals' bounds, for the binning passes (decal-bounds.fxs): a thread for each decal and a group for
+// each sixty-four. A decal's are the tiles its box's eight corners cover on the screen and how far along the view they
+// reach; a group's are its decals' together. The decals are sorted by how far along the view they are, so a group's lie
+// near each other in depth, and the binning tests a group's bounds before its decals': most tiles and depth bins meet
+// few of the groups. Each box is read from its record in the lights texture, where decals.fxs reads it: the frame's
+// order in the row decal_grid.w, four a texel, names each one's record, whose first three texels take the world into
+// the box's -1 to 1.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "decal-bounds.fxs"
+
+texture2d lights : 0;
+buffer vec4 decal_bounds : 0;
+buffer vec4 decal_groups : 1;
+
+// Each lane's first and last tiles, and its nearest and farthest, for the group's first lane to join.
+shared vec4 lane_tiles[64];
+shared vec4 lane_reach[64];
+
+// The records' layout, as decals.fxs reads it.
+const uint texels_per_decal = 8u;
+const uint decals_per_row = 512u;
+const uint decal_order_per_texel = 4u;
+const uint decal_order_per_row = 16384u;
+// The tiles reach a pixel past their edges, for the jitter (as bin-tiles.fxs's do).
+const float tile_margin = 1.0;
+// A corner nearer the eye's plane than this, in the projection's w, puts the box over the whole screen.
+const float least_w = 0.00001;
+const float nowhere = 1000000000.0;
+
+vec4 record_texel(uint slot, uint texel) {
+    int row = int(decal_grid.y) + int(slot / decals_per_row);
+    return texel_fetch(lights, ivec2(int((slot % decals_per_row) * texels_per_decal + texel), row), 0);
+}
+
+uint record_of(uint at) {
+    uint within = at % decal_order_per_row;
+    vec4 texel = texel_fetch(lights, ivec2(int(within / decal_order_per_texel), int(decal_grid.w) + int(at / decal_order_per_row)), 0);
+    uint lane = within % decal_order_per_texel;
+    float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
+    return uint(chosen + 0.5);
+}
+
+// The first and last tile, along an axis of tile_count tiles, that the pixels from low to high reach.
+vec2 tiles_between(float low, float high, float tile_count) {
+    return vec2(max(floor((low - tile_margin) / tile_pixels), 0.0), min(floor((high + tile_margin) / tile_pixels), tile_count - 1.0));
+}
+
+vec4 packed_bounds(vec4 tiles, vec2 reach) {
+    return vec4(tiles.x * tile_span + tiles.z, tiles.y * tile_span + tiles.w, reach.x, reach.y);
+}
+
+compute(64) {
+    uint lane = local_index;
+    uint decal = group_id.x * decals_per_group + lane;
+    uint decal_count = uint(decal_grid.x);
+    // The first tile across and down, then the last: none, past none.
+    vec4 tiles = vec4(tile_span - 1.0, tile_span - 1.0, 0.0, 0.0);
+    vec2 reach = vec2(nowhere, -nowhere);
+    if (decal < decal_count) {
+        uint slot = record_of(decal);
+        vec4 row_x = record_texel(slot, 0u);
+        vec4 row_y = record_texel(slot, 1u);
+        vec4 row_z = record_texel(slot, 2u);
+        // The box's half axes in the world, the inverse's columns, and its middle, where the box's place is nought.
+        vec3 half_x = cross(row_y.xyz, row_z.xyz);
+        vec3 half_y = cross(row_z.xyz, row_x.xyz);
+        vec3 half_z = cross(row_x.xyz, row_y.xyz);
+        float scale = 1.0 / dot(row_x.xyz, half_x);
+        half_x = half_x * scale;
+        half_y = half_y * scale;
+        half_z = half_z * scale;
+        vec3 middle = -(half_x * row_x.w + half_y * row_y.w + half_z * row_z.w);
+        float along = dot(view_depth_row.xyz, middle) + view_depth_row.w;
+        float depth_reach = abs(dot(view_depth_row.xyz, half_x)) + abs(dot(view_depth_row.xyz, half_y)) + abs(dot(view_depth_row.xyz, half_z));
+        reach = vec2(along - depth_reach, along + depth_reach);
+        // The corners on the screen, the jitter-free projection being linear before its divide.
+        vec4 clip_middle = motion_view_projection * vec4(middle, 1.0);
+        vec4 clip_x = motion_view_projection * vec4(half_x, 0.0);
+        vec4 clip_y = motion_view_projection * vec4(half_y, 0.0);
+        vec4 clip_z = motion_view_projection * vec4(half_z, 0.0);
+        vec2 least = vec2(nowhere);
+        vec2 most = vec2(-nowhere);
+        bool behind = false;
+        for (uint corner = 0u; corner < 8u; corner = corner + 1u) {
+            float side_x = (corner & 1u) != 0u ? 1.0 : -1.0;
+            float side_y = (corner & 2u) != 0u ? 1.0 : -1.0;
+            float side_z = (corner & 4u) != 0u ? 1.0 : -1.0;
+            vec4 projected = clip_middle + clip_x * side_x + clip_y * side_y + clip_z * side_z;
+            behind = behind || projected.w < least_w;
+            vec2 ndc = projected.xy / max(projected.w, least_w);
+            least = min(least, ndc);
+            most = max(most, ndc);
+        }
+        tiles = vec4(0.0, 0.0, tile_grid.xy - vec2(1.0));
+        if (!behind) {
+            // From -1 to 1 into pixels: across from the left, down from the top.
+            vec2 across = tiles_between((least.x * 0.5 + 0.5) * screen.x, (most.x * 0.5 + 0.5) * screen.x, tile_grid.x);
+            vec2 down = tiles_between((0.5 - most.y * 0.5) * screen.y, (0.5 - least.y * 0.5) * screen.y, tile_grid.y);
+            tiles = vec4(across.x, down.x, across.y, down.y);
+        }
+        decal_bounds[decal] = packed_bounds(tiles, reach);
+    }
+    lane_tiles[lane] = tiles;
+    lane_reach[lane] = vec4(reach, 0.0, 0.0);
+    group_barrier();
+    if (lane == 0u) {
+        vec4 joined = vec4(tile_span - 1.0, tile_span - 1.0, 0.0, 0.0);
+        vec2 joined_reach = vec2(nowhere, -nowhere);
+        for (uint other = 0u; other < decals_per_group; other = other + 1u) {
+            vec4 its = lane_tiles[other];
+            if (its.x <= its.z && its.y <= its.w) {
+                joined = vec4(min(joined.xy, its.xy), max(joined.zw, its.zw));
+            }
+            joined_reach = vec2(min(joined_reach.x, lane_reach[other].x), max(joined_reach.y, lane_reach[other].y));
+        }
+        decal_groups[group_id.x] = packed_bounds(joined, joined_reach);
+    }
+}

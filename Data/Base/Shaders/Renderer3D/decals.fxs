@@ -11,11 +11,12 @@
 //   6    its emission (rgb, nits), how much of the surface's emission it replaces
 //   7    how much of the roughness, the metal and the occlusion it replaces, the texels across its picture
 // Every blend is already faded. The frame's visible decals, nearest first, are their records' places, four a texel, in
-// the row decal_grid.w; their bits are in the tiles' second half, decal_grid.z texels a tile, and their first and last
-// in each depth bin's z and w. Under the box decals are the mesh decals, drawn into the decal buffer before the frame is
-// shaded (mesh-decal-draw.fxs lays its layers out), where the lighting block's light flags say the frame has them: the
-// pass defines mesh_decal_layer(at, layer) for its layers, the buffer at slot 7 in the opaque passes, none where it has
-// no buffer. A bent mesh takes neither: its decals are stamped where they fall on its pictures, into a sheet of three
+// the row decal_grid.w; their bits are in the tiles' second half, decal_grid.z texels a tile (bin-decal-tiles.fxs): the
+// first and last decal a tile has bits for in its first, then its words; and their first and last in each depth bin's
+// z and w. Under the box decals are the mesh decals, drawn into the decal buffer before the frame is shaded
+// (mesh-decal-draw.fxs lays its layers out), where the lighting block's light flags say the frame has them: the pass
+// defines mesh_decal_layer(at, layer) for its layers, the buffer at slot 7 in the opaque passes, none where it has no
+// buffer. A bent mesh takes neither: its decals are stamped where they fall on its pictures, into a sheet of three
 // layers for each of its materials (decal-stamp-draw.fxs lays them out) in the array at slot 15, and its material word
 // names its sheets' slot (types.fxs). The row after the order lists each slot's sheets: in its sixteen texels, how
 // many it has, then each one's material and sheet. The rows after that are each sheet's stamps' fades, four a texel,
@@ -66,9 +67,9 @@ uint decal_in_order(uint at) {
     return uint(chosen + 0.5);
 }
 
-// One of a tile's sixteen-decal words, from the tiles' second half.
+// One of a tile's sixteen-decal words, from the tiles' second half, past the tile's first texel.
 uint decal_tile_word(ivec2 tile, uint word) {
-    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z) + int(word / 4u), tile.y + int(tile_grid.y)), 0);
+    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z) + 1 + int(word / 4u), tile.y + int(tile_grid.y)), 0);
     uint lane = word % 4u;
     float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
     return uint(chosen + 0.5);
@@ -241,10 +242,13 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
     if (laid && decal_grid.x > 0.5) {
         float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
         vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
+        // The bin's decals that the tile has bits for.
+        vec4 held = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z), tile.y + int(tile_grid.y)), 0);
+        range.zw = vec2(max(range.z, held.x), min(range.w, held.y));
         if (range.z <= range.w) {
             uint first = uint(range.z + 0.5);
             uint last = uint(range.w + 0.5);
-            ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
             vec4 keys = vec4(-1.0);
             vec4 slots = vec4(0.0);
             for (uint word_at = first / bit_lanes; word_at <= last / bit_lanes; word_at = word_at + 1u) {
