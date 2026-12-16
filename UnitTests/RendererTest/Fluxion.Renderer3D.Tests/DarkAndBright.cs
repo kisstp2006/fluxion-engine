@@ -10,11 +10,11 @@ using Fluxion.Import;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
-/// <summary>The dark and bright matrix: a figure (the model FLUXION_TEST_VRM names, where it is set) in nine scenes from
-/// noon to a candle in a black room, each exposed automatically, gathered with the camera jittered, and written both
-/// for an eight-bit screen and as scRGB. In each: no NaN or infinity and no pixel far brighter than the scene; smooth
-/// gradients dithered rather than banded; a still picture still; no trail behind a moving camera or light; and how much
-/// is crushed to black or clipped to white, measured.</summary>
+/// <summary>The dark and bright matrix: a figure (the model FLUXION_TEST_VRM names, where it is set) in ten scenes from
+/// noon to a candle in a black room, two of them with lamps' and a flashlight's beams in fog, each exposed automatically,
+/// gathered with the camera jittered, and written both for an eight-bit screen and as scRGB. In each: no NaN or infinity
+/// and no pixel far brighter than the scene; smooth gradients dithered rather than banded; a still picture still; no
+/// trail behind a moving camera or light; and how much is crushed to black or clipped to white, measured.</summary>
 static class DarkAndBright
 {
     private const float FrameSeconds = 1f / 30;
@@ -41,7 +41,8 @@ static class DarkAndBright
     /// <summary>The rooms' lights: a flashlight's and a candle's lumens, and a window of nits, so many metres across.</summary>
     private const float FlashlightLumens = 300, CandleLumens = 12, WindowNits = 20_000, WindowSide = 1.5f;
 
-    private sealed record Scene(string Name, Action<Stage> Build, float Ambient, Vector3 AmbientColour, Vector4 Background, bool Room = false, bool Street = false);
+    private sealed record Scene(string Name, Action<Stage> Build, float Ambient, Vector3 AmbientColour, Vector4 Background, bool Room = false, bool Street = false,
+                                float Fog = 0);
 
     private static readonly Scene[] Scenes =
     [
@@ -54,7 +55,8 @@ static class DarkAndBright
         new("black room and a candle", Candle, Bounce(CandleLumens), new Vector3(1, 0.6f, 0.25f), new Vector4(0, 0, 0, 1), Room: true),
         // A side of a window: a Lambertian emitter sends pi times its nits a square metre.
         new("dark interior, bright window", Window, Bounce(MathF.PI * WindowNits * WindowSide * WindowSide), Vector3.One, new Vector4(0, 0, 0, 1), Room: true),
-        new("foggy night", Lamps, 0.05f, new Vector3(0.6f, 0.65f, 0.7f), new Vector4(0.02f, 0.022f, 0.025f, 1), Street: true),
+        new("foggy night", FoggyLamps, 0.05f, new Vector3(0.6f, 0.65f, 0.7f), new Vector4(0.02f, 0.022f, 0.025f, 1), Street: true, Fog: 0.04f),
+        new("dusty room and a flashlight", DustyFlashlight, Bounce(FlashlightLumens), Vector3.One, new Vector4(0, 0, 0, 1), Room: true, Fog: 0.02f),
     ];
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
@@ -71,7 +73,11 @@ static class DarkAndBright
     {
         using var stage = new Stage(graphics, files, path, FrameSeconds);
         stage.Scene.DebugView = DebugView3D.None;
-        stage.World.Spawn(new Environment3D { AmbientIntensity = scene.Ambient, AmbientColor = new Color(scene.AmbientColour.X, scene.AmbientColour.Y, scene.AmbientColour.Z) });
+        stage.World.Spawn(new Environment3D
+        {
+            AmbientIntensity = scene.Ambient, AmbientColor = new Color(scene.AmbientColour.X, scene.AmbientColour.Y, scene.AmbientColour.Z),
+            Fog = scene.Fog > 0, FogDensity = scene.Fog,
+        });
         stage.World.Spawn(new World3D { Background = scene.Background });
         stage.Camera.Add(new Exposure3D { AdaptToBright = 6, AdaptToDark = 6 });
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, 0.05f, 200) with { Jitter = true };
@@ -320,6 +326,23 @@ static class DarkAndBright
             foreach (var side in (float[])[-3, 3])
                 stage.World.Spawn(Transform3D.At(side, 4, at * 7 + 2), new PointLight3D { Intensity = 8000, Color = new Color(1, 0.75f, 0.45f), Range = 25, Radius = 0.15f });
     }
+
+    /// <summary>The street's lamps showing their light in the fog, two of them casting shadows through it.</summary>
+    private static void FoggyLamps(Stage stage)
+    {
+        for (var at = -3; at <= 1; at++)
+            foreach (var side in (float[])[-3, 3])
+            {
+                var lamp = stage.World.Spawn(Transform3D.At(side, 4, at * 7 + 2),
+                    new PointLight3D { Intensity = 8000, Color = new Color(1, 0.75f, 0.45f), Range = 25, Radius = 0.15f, Volumetric = 1 });
+                if (at >= 0) lamp.Add(new Shadow3D());
+            }
+    }
+
+    /// <summary>The flashlight with its beam in the room's dust, marked as moving fast as one in a hand does.</summary>
+    private static void DustyFlashlight(Stage stage) =>
+        stage.World.Spawn(Transform3D.At(0.6f, 1.4f, 3) with { Rotation = Facing(new Vector3(-0.6f, -0.3f, -3)) },
+            new SpotLight3D { Intensity = FlashlightLumens, Angle = 0.35f, Blend = 0.3f, Range = 20, Radius = 0.03f, Volumetric = 2, FastMoving = true });
 
     private static void Flashlight(Stage stage) =>
         stage.World.Spawn(Transform3D.At(0.6f, 1.4f, 3) with { Rotation = Facing(new Vector3(-0.6f, -0.3f, -3)) },

@@ -193,29 +193,43 @@ static class SkyTests
     public static void Bench(GameFiles files, Backend backend)
     {
         using var graphics = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
-        foreach (var (name, sky) in (ReadOnlySpan<(string, Sky3D)>)[
-            ("clear sky", Sky3D.Clear),
-            ("low clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Low }),
-            ("medium clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Medium }),
-            ("high clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.High }),
-            ("overcast, high", Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudQuality = CloudQuality3D.High })])
+        var (medium, high) = (Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Medium }, Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.High });
+        foreach (var (name, sky, fog) in (ReadOnlySpan<(string, Sky3D, bool)>)[
+            ("clear sky", Sky3D.Clear, false),
+            ("low clouds", Sky3D.Clear with { CloudCoverage = 0.5f, CloudQuality = CloudQuality3D.Low }, false),
+            ("medium clouds", medium, false),
+            ("high clouds", high, false),
+            ("overcast, high", Sky3D.Clear with { CloudCoverage = 1, CloudDensity = 3, CloudQuality = CloudQuality3D.High }, false),
+            ("clear sky, fog", Sky3D.Clear, true),
+            ("medium clouds, fog", medium, true),
+            ("high clouds, fog", high, true)])
         {
             var runs = new List<(double Total, string Line)>();
             for (var run = 0; run < BenchRuns; run++)
             {
                 using var stage = Sky(graphics, files, GeometryPath3D.Compute, 35, sky);
                 Furnish(stage);
+                if (fog) Fogged(stage);
                 stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 1.4f, 2) with { Rotation = DarkAndBrightFacing(Vector3.Normalize(new Vector3(0, 0.25f, -1))) };
                 stage.Renderer.ProfilePasses = true;
                 var times = new Dictionary<string, List<double>>();
                 var whole = new List<double>();
+                var (named, steady) = ("", 0);
                 for (var frame = 0; frame < WarmFrames + MeasuredFrames; frame++)
                 {
                     graphics.DrawOnly(stage.Renderer);
                     var stats = stage.Renderer.ReadStats();
+                    var timings = stage.Renderer.ReadPassTimings();
+                    // The marks read are an earlier frame's, named by this one's passes: right only where both ran
+                    // the same passes, as on the frames between the sky's environment updates.
+                    var names = string.Join("|", timings.Select(timing => timing.Pass));
+                    var same = names == named;
+                    named = names;
                     if (frame < WarmFrames) continue;
                     whole.Add(stats.FrameMilliseconds);
-                    foreach (var (pass, milliseconds) in stage.Renderer.ReadPassTimings())
+                    if (!same) continue;
+                    steady++;
+                    foreach (var (pass, milliseconds) in timings)
                     {
                         // A pass whose neighbours were skipped can read a mark from before it: not a time.
                         if (milliseconds < 0 || milliseconds > 100) continue;
@@ -224,8 +238,9 @@ static class SkyTests
                     }
                 }
                 // A pass that is off on some frames counts as nothing on them: the mean over the frames timed.
-                double Mean(List<double> values) => values.Sum() / MeasuredFrames;
-                var skyPasses = times.Where(pass => pass.Key.StartsWith("sky") || pass.Key.StartsWith("aerial") || pass.Key.StartsWith("cloud")).ToList();
+                double Mean(List<double> values) => values.Sum() / Math.Max(steady, 1);
+                var skyPasses = times.Where(pass => pass.Key.StartsWith("sky") || pass.Key.StartsWith("aerial") || pass.Key.StartsWith("cloud")
+                                                    || pass.Key.StartsWith("fog")).ToList();
                 var total = skyPasses.Sum(pass => Mean(pass.Value));
                 if (total <= 0 || !double.IsFinite(total)) throw new InvalidOperationException("No valid GPU timings for the sky");
                 runs.Add((total, $"{backend}, {name}, sky passes {total:F3} ms, whole frame {whole.Average():F3} ms " +
@@ -238,6 +253,29 @@ static class SkyTests
                 }
             }
             Console.WriteLine(runs.OrderBy(run => run.Total).ElementAt(BenchRuns / 2).Line);
+        }
+    }
+
+    /// <summary>The bench's fog: thicker low down, four clumped volumes, the sun's dust through its shadows, and eight lamps'
+    /// dust, two of them shadowed.</summary>
+    private static void Fogged(Stage stage)
+    {
+        stage.World.Spawn(new Environment3D { Fog = true, FogDensity = 0.01f, FogHeight = 2, FogHeightDensity = 0.05f });
+        var suns = new List<Fluxion.Ecs.EntityId>();
+        foreach (var chunk in stage.World.Entities.Query<DirectionalLight3D>()) suns.AddRange(chunk.Entities.ToArray());
+        foreach (var id in suns)
+        {
+            var sun = stage.World.EntityOf(id);
+            sun.Get<DirectionalLight3D>().Value.Volumetric = 0.5f;
+            sun.Add(new Shadow3D());
+        }
+        for (var at = 0; at < 4; at++)
+            stage.World.Spawn(Transform3D.At(at * 6 - 9, 1.5f, -12), new FogVolume { Size = new Vector3(5, 3, 5), Density = 0.3f, NoiseStrength = 0.6f, Wind = new Vector3(0.5f, 0, 0) });
+        for (var at = 0; at < 8; at++)
+        {
+            var lamp = stage.World.Spawn(Transform3D.At(at % 2 == 0 ? -4 : 4, 4, -3 - at * 3),
+                new PointLight3D { Intensity = 4000, Color = new Color(1, 0.8f, 0.6f), Range = 15, Radius = 0.1f, Volumetric = 1 });
+            if (at < 2) lamp.Add(new Shadow3D());
         }
     }
 

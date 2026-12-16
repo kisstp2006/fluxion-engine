@@ -2,7 +2,9 @@
 // How lit a point is through a light's moment shadow map, for what has no surface of its own to filter over (fog)
 // or lets light through (what is drawn after the opaque passes): four moments of how far what casts is, read from the
 // moment atlas (texture 12, a quarter of the atlas's side) and turned into how much of it is nearer the light than the
-// point by Hamburger's four-moment shadow mapping (Peters and Klein 2015). Included after shadows.fxs.
+// point by Hamburger's four-moment shadow mapping (Peters and Klein 2015). Included after brdf.fxs, lighting.fxs and
+// lights.fxs, by shadows.fxs and by what reads only the moments (fog.fxs).
+#include "shadow-views.fxs"
 
 texture2d shadow_moments : 12;
 

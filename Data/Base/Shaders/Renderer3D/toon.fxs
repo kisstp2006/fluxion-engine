@@ -496,11 +496,6 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
         float band = smoothstep(0.5 - least_toon_step, 0.5 + least_toon_step, pow(sqrt(max(1.0 - along * along, 0.0)), toon_ring.w)) * toon_control.x;
         shown = shown + toon_ring.rgb * band * mix(vec3(1.0), rim_light * (exposure * kept), rim_values.w);
     }
-    // The air between, as on any surface.
-    if ((light_flags & lighting_has_sky) != 0u && eye_place.w < 0.5 && sky_planet.w > 0.0) {
-        aerial_perspective(pixel * screen.zw, length(here - eye_place.xyz) * 0.001);
-        shown = shown * aerial_through + aerial_light * exposure;
-    }
     // Inner lines the control map paints, where its blue is dark.
     shown = mix(lines.rgb, shown, smoothstep(0.35, 0.65, toon_control.z));
     vec3 result = clamp(shown, vec3(0.0), vec3(most_light));

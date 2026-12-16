@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// How far the fog's cells are seen: for each cell of the grid, how far along the view the farthest surface drawn under
+// it and the cells round it is, from the depth pyramid (each of its texels the farthest of what is under it). The fog
+// is worked out no further than that, and a little past for the reading between cells, so the cells hidden behind
+// walls cost nothing. Where nothing was drawn, or the pyramid holds no frame, the cells are seen to the end.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "fog.fxs"
+
+texture2d pyramid_levels : 0;
+image2d r32f fog_reach : 0;
+
+// The pyramid's level whose texels are a cell: its first is half the picture's size.
+const int fog_reach_level = 2;
+const float fog_unreached = 1000000000.0;
+
+compute(8, 8) {
+    ivec2 cell = ivec2(global_id.xy);
+    if (cell.x < int(fog_grid.x) && cell.y < int(fog_grid.y)) {
+        float reach = fog_unreached;
+        if (pyramid.w > 0.5 && int(pyramid.z) > fog_reach_level) {
+            ivec2 last = texture_size(pyramid_levels, fog_reach_level) - ivec2(1);
+            float deepest = 1.0;
+            for (int dy = -1; dy <= 1; dy = dy + 1) {
+                for (int dx = -1; dx <= 1; dx = dx + 1) {
+                    ivec2 under = ivec2(clamp(vec2(cell + ivec2(dx, dy)), vec2(0.0), vec2(last)));
+                    deepest = min(deepest, texel_fetch(pyramid_levels, under, fog_reach_level).x);
+                }
+            }
+            // Depth is reversed: nought is nothing drawn, as far as the sky.
+            if (deepest > 0.0) {
+                vec2 pixel = (vec2(cell) + vec2(0.5)) * fog_grid.w;
+                vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+                vec4 world = inverse_view_projection * vec4(ndc, deepest, 1.0);
+                reach = dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+            }
+        }
+        fog_reach[cell] = reach;
+    }
+}

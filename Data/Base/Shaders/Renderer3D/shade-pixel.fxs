@@ -15,6 +15,8 @@ const uint cluster_bits = 16777215u;
 
 // The toon atlas: the characters' own shadows (toon.fxs).
 texture2d toon_atlas : 14;
+// The decal buffer: the mesh decals' layers (decals.fxs).
+texture2d_array mesh_decals : 7;
 // The light count view's scale: this many lights is red.
 const float most_lights_shown = 32.0;
 
@@ -25,6 +27,10 @@ vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
 
 float toon_atlas_depth(ivec2 texel) {
     return texel_fetch(toon_atlas, texel, 0).r;
+}
+
+vec4 mesh_decal_layer(vec2 at, float layer) {
+    return sample_level(mesh_decals, vec3(at, layer), 0.0);
 }
 
 // Blue through green and yellow to red, as level goes from nought to one.

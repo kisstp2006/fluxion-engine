@@ -152,6 +152,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly LightingTables _tables;
     private readonly ShadowRenderer3D _shadows;
     private readonly SkyRenderer3D _sky;
+    private readonly FogRenderer3D _fog;
     private readonly ProbeRenderer3D? _probes;
     /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
     private readonly SceneRenderer3D? _owner;
@@ -249,6 +250,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _bindPictures = BindPictures;
         _tables = new LightingTables(_device);
         _sky = new SkyRenderer3D(_device, _shaders) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _fog = new FogRenderer3D(_device, _shaders, LightFormat)
+        {
+            BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
+            DepthOf = () => _graph!.TextureOf(_gDepth), PyramidOf = () => _graph!.TextureOf(_gPyramid), LightOf = () => _graph!.TextureOf(_gLight),
+        };
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
@@ -411,8 +417,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
     public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
 
-    /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept.</summary>
-    public bool ShadowMomentsWanted { get => _shadows.MomentsWanted; set => _shadows.MomentsWanted = value; }
+    /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept. The
+    /// fog keeps them while it is worked out in its grid, whatever this says.</summary>
+    public bool ShadowMomentsWanted { get; set; }
 
     /// <summary>The world drawn: the one set, or else the one the game service says is running.</summary>
     public GameWorld? World
@@ -577,6 +584,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
         if (_owner is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
+        _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, _owner is not null,
+            _frame, _width, _height);
+        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn;
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
@@ -647,8 +657,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.SetEnabled(_graph);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _sky.Enable(_graph);
+        _fog.Enable(_graph);
         _probes?.Enable(_graph);
         _sky.Upload();
+        _fog.Upload();
         _graph.Execute();
         if (capturing is null) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
@@ -1028,6 +1040,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
         _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
+        _fog.Build(graph, _gPyramid, pass =>
+        {
+            pass.Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);
+            _shadows.ReadBy(pass);
+        });
         _toonShadowPass = graph.AddPass("toon own shadows", ToonShadows).Reads(_gPool).Reads(_gAfterIndices).Draws(_gToonAtlas).Index;
         _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
         _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
@@ -1070,6 +1087,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             .Writes(_gScattered).Writes(_gSubsurfaceDraws).Writes(_gSubsurfaceTiles).Index;
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
             .Draws(_gLight).Index;
+        _fog.BuildApply(graph, _gLight, _gDepth, pass => pass.Reads(_gExposure).Reads(_sky.AtlasResource));
         _colourPyramidPass = graph.AddPass("colour pyramid", ColourPyramid).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
@@ -1086,6 +1104,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
+        foreach (var pass in (ReadOnlySpan<int>)[_accumulatePass, _revealPass, _transparentPass]) _fog.ReadBy(new RenderGraph.PassBuilder(graph, pass));
         // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
         _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
@@ -1379,7 +1398,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private void BindLighting(CommandList list) => list.SetUniformBuffer(SlotLighting, _uniforms, LightingOffset, LightingBlock.Size);
 
     /// <summary>What the lit passes read besides the materials: the lights and their bins, the tables, the exposure,
-    /// and for the <paramref name="opaque"/> ones the frame's mesh decals.</summary>
+    /// for the <paramref name="opaque"/> ones the frame's mesh decals, and for the others the fog.</summary>
     private void BindLights(CommandList list, bool opaque = true)
     {
         BindLighting(list);
@@ -1387,13 +1406,33 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
         list.SetTexture(SlotBins, _graph.TextureOf(_gBins), _point);
         list.SetTexture(SlotTables, _tables.Tables, _linear);
-        list.SetTexture(SlotMeshDecals, opaque && _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
+        if (opaque) list.SetTexture(SlotMeshDecals, _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
         list.SetTexture(SlotSheets, opaque ? _characterDecals.Sheets : _characterDecals.Untouched1x1, _linear);
         list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
         list.SetTexture(SlotExposure, _exposureState, _point);
         _shadows.Bind(list);
         _sky.Bind(list);
         _toon.Bind(list, _point);
+        if (!opaque) _fog.BindTransparent(list);
+    }
+
+    /// <summary>What the fog's cells are lit with: the lights, their spheres, the tables, the profiles, the exposure, the
+    /// shadows and the sky.</summary>
+    private void BindFogLights(CommandList list)
+    {
+        list.SetStorageBuffer(0, _lights.Spheres);
+        list.SetTexture(SlotLights, _lights.Texture, _point);
+        list.SetTexture(SlotTables, _tables.Tables, _linear);
+        list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
+        BindAir(list);
+        _shadows.Bind(list);
+    }
+
+    /// <summary>What the fog's integration and its drawing read besides the grid: the exposure and the sky.</summary>
+    private void BindAir(CommandList list)
+    {
+        list.SetTexture(SlotExposure, _exposureState, _point);
+        _sky.Bind(list);
     }
 
     private void ShadeCompute(CommandList list, bool overdraw)
@@ -1770,6 +1809,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _tables.Dispose();
         _probes?.Dispose();
         _sky.Dispose();
+        _fog.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);

@@ -5,14 +5,15 @@
 // cut-out, a mesh bent by bones and one by a morph, what a wall hid drawn in the same frame it moves away, the debug
 // views, and the two paths drawing the same picture; and models through the Import and Animation plugins, skinned ones
 // as their skins stand at rest and as a clip bends them, a morphed one as its weights do, an animator told when its
-// model is on screen; and shadows without acne or peter-panning. A model named by FLUXION_TEST_VRM, where it is set,
+// model is on screen; shadows without acne or peter-panning; and the fog. A model named by FLUXION_TEST_VRM, where it is set,
 // is drawn bent and with an expression. With "bench" it times 100 000 instances instead; with "games FOLDER", every
 // model there; with "bistro FOLDER", Lumberyard Bistro's exterior unpacked there, walked through with its meshes'
 // levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its
 // pictures' levels within the megabytes given after those. With "shadows [backend] [low]", the shadows alone, on the
 // first GPU or the low-power one. With "decals [backend]", the decals alone; with "toon [backend] [part]", the toon
 // surfaces alone, or one part of them; with "toonbench [backend]", the toon passes timed alone; with "toonlook
-// [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it.
+// [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it; with "fog [backend] [low]
+// [part]", the fog alone, on the low-power GPU after "low", or one part of it.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -117,6 +118,26 @@ if (mode == "decals")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         Decals.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+if (mode == "fog")
+{
+    // The fog alone, on the first GPU (the low-power one after "low") through Direct3D 12 or the backend named, on each
+    // path it has, or the one part named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    var low = args.Length > 2 && args[2] == "low";
+    var part = args.Length > (low ? 3 : 2) ? args[low ? 3 : 2] : null;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: low ? Adapter.LowPower : Adapter.HighPerformance);
+    Console.WriteLine($"fog on {gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    var failed = 0;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Fog.Run(gpu, files, path, (passed, what) =>
+        {
+            failed += passed ? 0 : 1;
+            Console.WriteLine((passed ? "ok    " : "FAIL  ") + what);
+        }, part);
+    Environment.ExitCode = failed;
     return;
 }
 if (mode == "toon")
@@ -404,6 +425,8 @@ foreach (var (name, open) in setups)
                 Console.WriteLine($"{name}, {path}: the OpenPBR spheres within {MaterialXSpheres.Tolerance:P0} of MaterialX and {MaterialXSpheres.CyclesTolerance:P0} of Cycles");
                 DarkAndBright.Run(graphics, files, path, folder, Check);
                 Console.WriteLine($"{name}, {path}: the dark and bright scenes without NaNs, fireflies, banding, flicker or trails");
+                Fog.Run(graphics, files, path, Check);
+                Console.WriteLine($"{name}, {path}: fog, its volumes and the lights' dust as reckoned in closed form, over glass and toon, without flicker or trails");
                 SkyTests.Run(graphics, files, path, folder, Check);
                 Shadows.Run(graphics, files, path, Check);
                 Console.WriteLine($"{name}, {path}: shadows without acne or peter-panning, kept still, scrolled and moving");

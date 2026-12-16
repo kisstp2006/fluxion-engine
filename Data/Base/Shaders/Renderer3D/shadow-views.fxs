@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The shadow views as anything that reads a shadow asks for them, with or without the atlas: the Shadows block at
+// uniform slot 3 (ShadowRenderer3D writes it), the blue noise in the lighting tables (brdf.fxs) that turns the
+// readings, and how far from its light a depth drawn into a view is. Included by shadows.fxs and shadow-moments.fxs,
+// after brdf.fxs.
+
+uniform Shadows : 3 {
+    // Each view: from the world to its window's texels (xy, from the top left) and the depth drawn (z), over w.
+    mat4 shadow_lookups[400];
+    // Each view: its tile's left and top in the atlas, and how far round the window is wrapped in it, in texels.
+    vec4 shadow_tiles[400];
+    // Each view: its tile's side in texels; a texel's width in the world (a lamp's, a unit away); its near and far.
+    vec4 shadow_views[400];
+    // One over the atlas's side, its side, nought, and the filter (0 hard, 1 soft, 2 by moments).
+    vec4 shadow_atlas;
+    // One where frames are gathered (the readings turn each frame), and the frame's turn.
+    vec4 shadow_frame;
+    // The camera's depth from its projection's (row-vector) M33 and M43, and one for an orthographic camera.
+    vec4 contact_depth;
+}
+
+const int shadow_noise_side = 64;
+const int shadow_noise_top = 32;
+
+float shadow_noise_at(ivec2 at) {
+    return texel_fetch(lighting_tables, ivec2(at.x, at.y + shadow_noise_top), 0).x;
+}
+
+// How far from its light a depth drawn into a view is: depth is reversed, one at the near.
+float shadow_distance(vec4 info, bool perspective, float depth_value) {
+    return perspective ? info.z * info.w / max(depth_value * (info.w - info.z) + info.z, 0.000001) : info.w - depth_value * (info.w - info.z);
+}

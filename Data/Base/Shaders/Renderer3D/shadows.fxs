@@ -11,29 +11,13 @@
 // A view's window is the part of the world its tile holds: a lamp's is its tile; a sun's cascade scrolls with the
 // camera, its tile holding the window wrapped round, so only what comes into it is drawn again.
 
-uniform Shadows : 3 {
-    // Each view: from the world to its window's texels (xy, from the top left) and the depth drawn (z), over w.
-    mat4 shadow_lookups[400];
-    // Each view: its tile's left and top in the atlas, and how far round the window is wrapped in it, in texels.
-    vec4 shadow_tiles[400];
-    // Each view: its tile's side in texels; a texel's width in the world (a lamp's, a unit away); its near and far.
-    vec4 shadow_views[400];
-    // One over the atlas's side, its side, nought, and the filter (0 hard, 1 soft, 2 by moments).
-    vec4 shadow_atlas;
-    // One where frames are gathered (the readings turn each frame), and the frame's turn.
-    vec4 shadow_frame;
-    // The camera's depth from its projection's (row-vector) M33 and M43, and one for an orthographic camera.
-    vec4 contact_depth;
-}
+#include "shadow-views.fxs"
 
 // Every shadow's depth, compared with; the same read as it is; the frame's depth. The moment atlas is texture 12
 // (shadow-moments.fxs); the blue noise is in the lighting tables (brdf.fxs), under the reflectance.
 texture2d_shadow shadow_atlas_compared : 10;
 texture2d shadow_atlas_depths : 11;
 texture2d frame_depth : 13;
-
-const int shadow_noise_side = 64;
-const int shadow_noise_top = 32;
 
 const float hard_filter = 0.0;
 const float moments_filter = 2.0;
@@ -67,10 +51,6 @@ private float shadow_choice;
 // The way the first place of the pixel's spirals points: its turn's cosine and sine.
 private vec2 shadow_way;
 
-float shadow_noise_at(ivec2 at) {
-    return texel_fetch(lighting_tables, ivec2(at.x, at.y + shadow_noise_top), 0).x;
-}
-
 void begin_shadows(vec2 pixel) {
     shadow_turn = 0.0;
     shadow_choice = 0.5;
@@ -95,11 +75,6 @@ vec2 shadow_place(uint view, vec2 window_place) {
     vec2 held = clamp(window_place, vec2(0.5), vec2(side - 0.5)) + tile.zw;
     held = vec2(held.x >= side ? held.x - side : held.x, held.y >= side ? held.y - side : held.y);
     return (tile.xy + clamp(held, vec2(0.5), vec2(side - 0.5))) * shadow_atlas.x;
-}
-
-// How far from its light a depth drawn into a view is: depth is reversed, one at the near.
-float shadow_distance(vec4 info, bool perspective, float depth_value) {
-    return perspective ? info.z * info.w / max(depth_value * (info.w - info.z) + info.z, 0.000001) : info.w - depth_value * (info.w - info.z);
 }
 
 float shadow_compare(uint view, vec2 window_place, float reference) {

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The fog's cells integrated along the view (fog.fxs) in full floats: a group eight columns of cells, each column cut
+// into eight runs of slices, a thread a run. Each slice adds what its cell gives off on the way through it, dimmed by
+// all before it, and takes away what it hides (Hillaire 2015's integration over a cell of even fog), and where the
+// world has a sky, the air's own scattering and dimming over the same stretch (aerial perspective, from the sky's
+// strips). A run is first integrated from its own start; the runs before it then say what reaches its start, and how
+// much shows through, so that each cell keeps what the way from the eye to its far side gives off, exposed (rgb), and
+// how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "sky.fxs"
+#include "fog.fxs"
+
+texture2d sky_atlas : 0;
+
+#include "sky-atlas-read.fxs"
+
+texture3d fog_now : 4;
+image3d rgba16f fog_integrated : 0;
+
+// Less than this hides so little that a cell's light is its length times what a metre gives off.
+const float fog_thin = 0.00001;
+const float fog_least_through = 0.000001;
+const int fog_runs = 8;
+
+// Each thread's run: its slices as integrated from the run's start, then the whole run's.
+shared vec4 fog_run_slices[512];
+shared vec4 fog_run_whole[64];
+
+compute(8, 8) {
+    ivec2 cell = ivec2(int(group_id.x) * 8 + int(local_id.x), int(group_id.y));
+    int run = int(local_id.y);
+    int lane = int(local_index);
+    int run_slices = int(fog_grid.z) / fog_runs;
+    int first = run * run_slices;
+    bool inside = cell.x < int(fog_grid.x) && cell.y < int(fog_grid.y);
+    vec3 light = vec3(0.0);
+    float through = 1.0;
+    if (inside) {
+        vec2 pixel = (vec2(cell) + vec2(0.5)) * fog_grid.w;
+        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+        vec4 near_world = inverse_view_projection * vec4(ndc, 1.0, 1.0);
+        vec4 deep_world = inverse_view_projection * vec4(ndc, 0.5, 1.0);
+        vec3 ray = normalize(deep_world.xyz / deep_world.w - near_world.xyz / near_world.w);
+        float metres_per_along = 1.0 / max(dot(ray, eye_forward.xyz), 0.0001);
+        bool air = (light_flags & lighting_has_sky) != 0u && sky_planet.w > 0.0;
+        vec2 uv = min(pixel * screen.zw, vec2(1.0));
+        float exposure = frame_exposure();
+        float slices = fog_grid.z;
+        float before = fog_slice_depth(fog_slices, float(first) / slices);
+        // The air from the eye to the run's start.
+        vec3 air_light = vec3(0.0);
+        float air_through = 1.0;
+        if (air && run > 0) {
+            aerial_perspective(uv, before * metres_per_along * 0.001);
+            air_light = aerial_light;
+            air_through = aerial_through;
+        }
+        [[dont_unroll]] for (int stride = 0; stride < run_slices; stride = stride + 1) {
+            int slice = first + stride;
+            float after = fog_slice_depth(fog_slices, float(slice + 1) / slices);
+            float metres = (after - before) * metres_per_along;
+            vec4 made = texel_fetch(fog_now, ivec3(cell.x, cell.y, slice), 0);
+            if (made.w >= 0.0) {
+                float kept = exp(-made.w * metres);
+                vec3 given = made.w > fog_thin ? made.rgb * ((1.0 - kept) / made.w) : made.rgb * metres;
+                light = light + given * through;
+                through = through * kept;
+            }
+            if (air) {
+                aerial_perspective(uv, after * metres_per_along * 0.001);
+                float share = 1.0 / max(air_through, fog_least_through);
+                light = light + max(aerial_light - air_light, vec3(0.0)) * (share * exposure * through);
+                through = through * clamp(aerial_through * share, 0.0, 1.0);
+                air_light = aerial_light;
+                air_through = aerial_through;
+            }
+            fog_run_slices[stride * 64 + lane] = vec4(light, through);
+            before = after;
+        }
+    }
+    fog_run_whole[lane] = vec4(light, through);
+    group_barrier();
+
+    if (inside) {
+        // What reaches the run's start from the eye, through the runs before it in the column.
+        vec3 reaching = vec3(0.0);
+        float shows = 1.0;
+        for (int earlier = 0; earlier < run; earlier = earlier + 1) {
+            vec4 whole = fog_run_whole[earlier * 8 + int(local_id.x)];
+            reaching = reaching + whole.rgb * shows;
+            shows = shows * whole.a;
+        }
+        for (int stride = 0; stride < run_slices; stride = stride + 1) {
+            vec4 own = fog_run_slices[stride * 64 + lane];
+            fog_integrated[ivec3(cell.x, cell.y, first + stride)] = vec4(min(reaching + own.rgb * shows, vec3(fog_most_light)), shows * own.a);
+        }
+    }
+}

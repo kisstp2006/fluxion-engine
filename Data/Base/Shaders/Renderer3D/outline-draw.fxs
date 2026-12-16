@@ -23,6 +23,11 @@ float toon_atlas_depth(ivec2 texel) {
     return texel_fetch(toon_atlas, texel, 0).r;
 }
 
+// An outline lays no decals.
+vec4 mesh_decal_layer(vec2 at, float layer) {
+    return vec4(0.0, 0.0, 0.0, 1.0);
+}
+
 vertex {
     vec3 world_place = placed(draw_world_x, draw_world_y, draw_world_z, place);
     vec3 way = outline_way(outline_word, normal_word, draw_world_x, draw_world_y, draw_world_z);

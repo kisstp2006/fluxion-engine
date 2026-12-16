@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The fog and the air on the way from the eye to a point, as the fog's pass lays them over the opaque frame
+// (fog-apply.fxs) and the transparent passes over what they draw (transparent-draw.fxs). Within the fog's grid the
+// integrated cells are read (fog-integrate.fxs), with a cubic B-spline between them (Sigg and Hadwiger 2005: eight
+// filtered reads) so that their edges do not show; past it the fog everywhere is reckoned whole, its thickening below
+// its height in closed form and lit by the light from everywhere and the suns unshadowed, and the air's from the sky's
+// strips. An orthographic camera, whose rays share no eye, and a frame with no grid reckon all of it so. What the way
+// gives off, exposed, is left in fog_seen_light, and how much of what is behind it still shows in fog_seen_through.
+// Included after fog.fxs, sky.fxs, lighting.fxs and the sky's strips' reads, by a pass that has the integrated grid
+// as fog_integrated.
+
+private vec3 fog_seen_light;
+private float fog_seen_through;
+
+// The integrated grid at place (its texels' centres at (i + 0.5) / size), between texels by a cubic B-spline.
+vec4 fog_cubic(vec3 place) {
+    vec3 size = fog_grid.xyz;
+    vec3 coordinate = place * size - vec3(0.5);
+    vec3 index = floor(coordinate);
+    vec3 f = coordinate - index;
+    vec3 g = vec3(1.0) - f;
+    vec3 w0 = g * g * g / 6.0;
+    vec3 w1 = (3.0 * f * f * f - 6.0 * f * f + vec3(4.0)) / 6.0;
+    vec3 w3 = f * f * f / 6.0;
+    vec3 w2 = vec3(1.0) - w0 - w1 - w3;
+    vec3 low_weight = w0 + w1;
+    vec3 high_weight = w2 + w3;
+    vec3 low = (index - vec3(0.5) + w1 / low_weight) / size;
+    vec3 high = (index + vec3(1.5) + w3 / high_weight) / size;
+    vec4 near_slices = mix(mix(sample_level(fog_integrated, vec3(high.x, high.y, low.z), 0.0), sample_level(fog_integrated, vec3(low.x, high.y, low.z), 0.0), low_weight.x),
+                           mix(sample_level(fog_integrated, vec3(high.x, low.y, low.z), 0.0), sample_level(fog_integrated, vec3(low.x, low.y, low.z), 0.0), low_weight.x), low_weight.y);
+    vec4 far_slices = mix(mix(sample_level(fog_integrated, vec3(high.x, high.y, high.z), 0.0), sample_level(fog_integrated, vec3(low.x, high.y, high.z), 0.0), low_weight.x),
+                          mix(sample_level(fog_integrated, vec3(high.x, low.y, high.z), 0.0), sample_level(fog_integrated, vec3(low.x, low.y, high.z), 0.0), low_weight.x), low_weight.y);
+    return mix(far_slices, near_slices, low_weight.z);
+}
+
+// The way that starts at start and runs metres along ray to the point seen at pixel, along ahead of the eye; one past
+// everything drawn when beyond is set.
+void fog_seen(vec2 pixel, vec3 start, vec3 ray, float metres, float along, bool beyond, bool orthographic) {
+    float exposure = frame_exposure();
+    // Within the grid.
+    vec4 grid = vec4(0.0, 0.0, 0.0, 1.0);
+    float grid_metres = 0.0;
+    if ((fog_flags & fog_has_grid) != 0u && !orthographic) {
+        float inside = min(along, fog_slices.y);
+        float into = fog_slice_share(fog_slices, inside) * fog_grid.z;
+        vec4 read = fog_cubic(vec3(pixel / (fog_grid.xy * fog_grid.w), (max(into, 1.0) - 0.5) / fog_grid.z));
+        grid = mix(vec4(0.0, 0.0, 0.0, 1.0), read, clamp(into, 0.0, 1.0));
+        grid_metres = inside / max(dot(ray, eye_forward.xyz), 0.0001);
+    }
+    // Past it.
+    vec3 light = vec3(0.0);
+    float through = 1.0;
+    float rest = metres - grid_metres;
+    bool air = (light_flags & lighting_has_sky) != 0u;
+    if ((fog_flags & fog_has_height) != 0u && rest > 0.0) {
+        vec3 arriving = fog_ambient.rgb;
+        if (air) {
+            ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
+            int sky_side = int(sky_block_side);
+            arriving = (environment_diffuse(sky_corner, sky_side, vec3(0.0, 1.0, 0.0)) + environment_diffuse(sky_corner, sky_side, vec3(0.0, -1.0, 0.0))) * 0.5;
+        }
+        for (uint sun = 0u; sun < fog_sun_count; sun = sun + 1u) {
+            vec4 toward = fog_suns[int(sun * 2u)];
+            arriving = arriving + fog_suns[int(sun * 2u + 1u)].rgb * fog_phase(dot(toward.xyz, ray), fog_height.w);
+        }
+        through = exp(-fog_height_depth(start + ray * grid_metres, ray, rest));
+        light = fog_albedo.rgb * arriving * ((1.0 - through) * exposure);
+    }
+    // Where nothing was drawn the sky already holds the air.
+    if (air && !beyond && !orthographic && sky_planet.w > 0.0 && rest > 0.0) {
+        vec2 uv = pixel * screen.zw;
+        aerial_perspective(uv, grid_metres * 0.001);
+        vec3 near_light = aerial_light;
+        float near_through = aerial_through;
+        aerial_perspective(uv, metres * 0.001);
+        float share = 1.0 / max(near_through, 0.000001);
+        light = light + max(aerial_light - near_light, vec3(0.0)) * (share * exposure * through);
+        through = through * clamp(aerial_through * share, 0.0, 1.0);
+    }
+    fog_seen_light = min(grid.rgb + light * grid.a, vec3(fog_most_light));
+    fog_seen_through = grid.a * through;
+    // A number gone wrong is no fog rather than a stain.
+    if (!(fog_seen_light.r + fog_seen_light.g + fog_seen_light.b + fog_seen_through >= 0.0)) {
+        fog_seen_light = vec3(0.0);
+        fog_seen_through = 1.0;
+    }
+}
+
+// The way from the eye to a surface at here, seen at pixel.
+void fog_seen_at(vec3 here, vec2 pixel) {
+    float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
+    if (eye_place.w > 0.5) {
+        fog_seen(pixel, here - eye_forward.xyz * along, eye_forward.xyz, along, along, false, true);
+    } else {
+        vec3 way = here - eye_place.xyz;
+        float metres = length(way);
+        fog_seen(pixel, eye_place.xyz, way / max(metres, 0.000001), metres, along, false, false);
+    }
+}

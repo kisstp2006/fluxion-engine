@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The fog and the air over what the opaque passes drew (fog-read.fxs), drawn over the frame's light: its colour what
+// the way to the surface gives off, its alpha how much of the surface still shows (the blend keeps the frame's alpha).
+// Where nothing was drawn the fog's way runs on to fog_sky_metres; where there is no sky either, a second draw lays the
+// fog as a layer of its own over the backdrop.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "sky.fxs"
+#include "fog.fxs"
+
+texture2d sky_atlas : 0;
+
+#include "sky-atlas-read.fxs"
+
+texture2d depth : 1;
+texture3d fog_integrated : 4;
+
+// How far the fog runs where nothing was drawn.
+const float fog_sky_metres = 100000.0;
+
+#include "fog-read.fxs"
+
+vec3 fog_unprojected(vec2 ndc, float depth_value) {
+    vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+    return world.xyz / world.w;
+}
+
+// Which of the two draws this is, at uniform slot 1: one for the draw over the backdrop, where nothing was drawn and there
+// is no sky, which lays the fog as a layer of its own light covering as much of the backdrop as it hides (the tone pass
+// lays the background under it); nought for the draw over everything else.
+uniform FogDraw : 1 {
+    uint fog_backdrop_draw;
+    uint fog_draw_unused_first;
+    uint fog_draw_unused_second;
+    uint fog_draw_unused_third;
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    float depth_value = texel_fetch(depth, at, 0).x;
+    bool sky_pixel = depth_value <= 0.0;
+    bool backdrop = sky_pixel && (light_flags & lighting_has_sky) == 0u;
+    if (backdrop != (fog_backdrop_draw != 0u)) {
+        discard;
+    }
+    vec2 pixel = vec2(at) + vec2(0.5);
+    vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+    vec3 near_point = fog_unprojected(ndc, 1.0);
+    bool orthographic = eye_place.w > 0.5;
+    vec3 start = orthographic ? near_point : eye_place.xyz;
+    vec3 ray = orthographic ? eye_forward.xyz : normalize(fog_unprojected(ndc, 0.5) - near_point);
+    vec3 surface = fog_unprojected(ndc, max(depth_value, 0.0000001));
+    float metres = sky_pixel ? fog_sky_metres : max(dot(surface - start, ray), 0.0);
+    float along = sky_pixel ? fog_sky_metres : dot(view_depth_row.xyz, surface) + view_depth_row.w;
+    fog_seen(pixel, start, ray, metres, along, sky_pixel, orthographic);
+    vec3 given = fog_seen_light;
+    float shows = fog_seen_through;
+    // Over the backdrop, the layer covers what the fog hides, and at least as much as its light is bright where a light's
+    // dust adds light and hides nothing: over a black backdrop it shows its light as it is.
+    float covers = clamp(max(1.0 - shows, fog_luminance(given)), 0.0, 1.0);
+    target = backdrop ? vec4(given / max(covers, 0.000001), covers) : vec4(given, shows);
+}
