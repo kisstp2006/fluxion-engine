@@ -107,17 +107,14 @@ vec3 horizon_cut(vec3 over, vec3 under) {
     return normalize(over * (-under.z) + under * over.z);
 }
 
-// What an edge gives of itself over the horizon, in a space whose z is up.
+// What an edge gives of itself over the horizon, in a space whose z is up: from its first end, or where it comes up
+// over the horizon, to its last end, or where it goes under.
 float edge_over(vec3 from_corner, vec3 to_corner) {
-    float result = 0.0;
-    if (from_corner.z > 0.0 && to_corner.z > 0.0) {
-        result = edge_flow(from_corner, to_corner).z;
-    } else if (from_corner.z > 0.0) {
-        result = edge_flow(from_corner, horizon_cut(from_corner, to_corner)).z;
-    } else if (to_corner.z > 0.0) {
-        result = edge_flow(horizon_cut(to_corner, from_corner), to_corner).z;
-    }
-    return result;
+    bool from_over = from_corner.z > 0.0;
+    bool to_over = to_corner.z > 0.0;
+    vec3 start = from_over ? from_corner : horizon_cut(to_corner, from_corner);
+    vec3 end = to_over ? to_corner : horizon_cut(from_corner, to_corner);
+    return from_over || to_over ? edge_flow(start, end).z : 0.0;
 }
 
 // How a lobe whose rows are x, y and z sees the quadrilateral c0 to c3 from here, as a share of the whole cosine
@@ -182,6 +179,25 @@ float octagon_seen(vec3 middle, vec3 right, vec3 up, vec3 x, vec3 y, vec3 z) {
     return max((strength * strength + flow.z) / (strength + 1.0), 0.0);
 }
 
+// What an area light seen as kind, its middle at to_middle and its half sides across and along, gives a lobe whose
+// rows are x, y and z: a disc through its octagon, a rectangle through its quadrilateral, a tube through its
+// quadrilateral from whichever side sees more. The far side is the same corners wound the other way, along turned
+// round; both sides are taken in one loop, so that the quadrilateral is written once.
+float area_seen(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 x, vec3 y, vec3 z) {
+    float result = 0.0;
+    if (kind == light_disc) {
+        result = octagon_seen(to_middle, across, along, x, y, z);
+    } else {
+        uint sides = kind == light_tube ? 2u : 1u;
+        [[dont_unroll]] for (uint side = 0u; side < sides; side += 1u) {
+            vec3 turned = side == 0u ? along : -along;
+            float seen = quad_seen(to_middle - across - turned, to_middle + across - turned, to_middle + across + turned, to_middle - across + turned, x, y, z);
+            result = side == 0u ? seen : max(result, seen);
+        }
+    }
+    return result;
+}
+
 // The gloss transform for a roughness, seen n.v from straight on: (a 0 b) (0 c 0) (d 0 1) as (a, b, c, d), read
 // between the table's cells.
 vec4 area_lobe(float roughness, float n_v) {
@@ -211,4 +227,67 @@ uint tile_word(ivec2 tile, uint word) {
 uint lowest_bit(uint word) {
     uint lowest = word & (0u - word);
     return uint(log2(float(lowest)) + 0.5);
+}
+
+// The walk over the lights that reach a pixel: the suns, then the lights binned in its tile and depth slice, a word of
+// the tile's bits at a time, lowest bit first. light_walk_start begins it at p and pixel; while light_walk_going,
+// each light_walk_step takes one step and gives the light it came to, or no_light where the step read a word. A pass
+// takes its lights in one loop round one call that lights a pixel, so that the compiler writes that call once.
+const uint no_light = 4294967295u;
+private uint walked_suns;
+private uint walk_word;
+private uint walk_last_word;
+private uint walk_first;
+private uint walk_last;
+private uint walk_low;
+private uint walk_bits;
+private ivec2 walk_tile;
+
+void light_walk_start(vec3 p, vec2 pixel) {
+    walked_suns = 0u;
+    walk_low = 0u;
+    walk_bits = 0u;
+    walk_first = 1u;
+    walk_last = 0u;
+    walk_tile = ivec2(0);
+    if (binned_count > 0u) {
+        float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
+        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        if (range.x <= range.y) {
+            walk_first = uint(range.x + 0.5);
+            walk_last = uint(range.y + 0.5);
+            walk_tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
+        }
+    }
+    // No word is left to read where no light is binned here: the first word is past the last.
+    walk_word = walk_first <= walk_last ? walk_first / bit_lanes : 1u;
+    walk_last_word = walk_first <= walk_last ? walk_last / bit_lanes : 0u;
+}
+
+bool light_walk_going() {
+    return walked_suns < directional_count || walk_bits != 0u || walk_word <= walk_last_word;
+}
+
+uint light_walk_step() {
+    uint light = no_light;
+    if (walked_suns < directional_count) {
+        light = walked_suns;
+        walked_suns = walked_suns + 1u;
+    } else if (walk_bits == 0u) {
+        walk_low = walk_word * bit_lanes;
+        uint bits = tile_word(walk_tile, walk_word);
+        if (walk_first > walk_low) {
+            bits = bits & ((65535u << (walk_first - walk_low)) & 65535u);
+        }
+        if (walk_last < walk_low + bit_lanes - 1u) {
+            bits = bits & ((2u << (walk_last - walk_low)) - 1u);
+        }
+        walk_bits = bits;
+        walk_word = walk_word + 1u;
+    } else {
+        uint bit = lowest_bit(walk_bits);
+        walk_bits = walk_bits & (walk_bits - 1u);
+        light = directional_count + walk_low + bit;
+    }
+    return light;
 }

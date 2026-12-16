@@ -222,60 +222,51 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
     return result;
 }
 
-// How lit p is by sun light: by the sharpest cascade whose window holds p with room for the filter round it,
-// the next mixed in toward its edge (one or the other at each pixel, where frames are gathered), fading out toward
-// how far it shadows.
-float sun_shadow(uint light, vec3 p, vec3 normal, vec3 l) {
-    vec4 shadow = light_at(light, 7u);
-    float result = 1.0;
-    if (shadow.y > 0.5) {
-        vec4 soft = light_at(light, 6u);
-        float along = dot(p - eye_place.xyz, eye_forward.xyz);
-        if (along < soft.x) {
-            uint first = uint(shadow.x + 0.5);
-            uint count = uint(shadow.y + 0.5);
-            float margin = soft.y + shadow.w + 4.0;
-            uint cascade = count;
-            float edge = 0.0;
-            for (uint index = 0u; index < count; index += 1u) {
-                if (cascade == count) {
-                    vec4 at = shadow_lookups[first + index] * vec4(p, 1.0);
-                    float side = shadow_views[first + index].x;
-                    if (at.x > margin && at.y > margin && at.x < side - margin && at.y < side - margin && at.z > 0.0 && at.z < 1.0) {
-                        cascade = index;
-                        vec2 off = abs(at.xy - vec2(side * 0.5)) / (side * 0.5 - margin);
-                        edge = max(off.x, off.y);
-                    }
-                }
-            }
-            if (cascade < count) {
-                float toward = cascade + 1u < count && edge > cascade_blend ? (edge - cascade_blend) / (1.0 - cascade_blend) : 0.0;
-                if (shadow_frame.x > 0.5 && toward > 0.0) {
-                    if (shadow_choice < toward) {
-                        cascade = cascade + 1u;
-                    }
-                    toward = 0.0;
-                }
-                vec4 how = vec4(shadow.z, shadow.w, soft.y, soft.z);
-                result = shadow_of(first + cascade, false, p, normal, l, how);
-                if (toward > 0.0) {
-                    result = mix(result, shadow_of(first + cascade + 1u, false, p, normal, l, how), toward);
-                }
-                result = mix(result, 1.0, smoothstep(soft.x * sun_fade, soft.x, along));
-            }
-        }
-    }
-    return result;
-}
-
-// How lit p is by lamp light, which is l from it: through its one view, or the side of its cube p is on.
-float lamp_shadow(uint light, vec3 p, vec3 normal, vec3 l) {
+// How lit p is in the shadow map of a light that is l from it. A sun reads the sharpest cascade whose window holds p
+// with room for the filter round it, the next mixed in toward its edge (one or the other at each pixel, where frames
+// are gathered), fading out toward how far it shadows. A lamp reads the face of its cube that looks toward p, or its
+// one view. The views are read in one loop, so that the filter is written once.
+float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
     vec4 shadow = light_at(light, 7u);
     float result = 1.0;
     if (shadow.y > 0.5) {
         vec4 soft = light_at(light, 6u);
         uint view = uint(shadow.x + 0.5);
-        if (shadow.y > 1.5) {
+        uint views = 1u;
+        float toward = 0.0;
+        float fade = 0.0;
+        if (sun) {
+            float along = dot(p - eye_place.xyz, eye_forward.xyz);
+            uint count = uint(shadow.y + 0.5);
+            uint cascade = count;
+            if (along < soft.x) {
+                float margin = soft.y + shadow.w + 4.0;
+                float edge = 0.0;
+                for (uint index = 0u; index < count; index += 1u) {
+                    if (cascade == count) {
+                        vec4 at = shadow_lookups[view + index] * vec4(p, 1.0);
+                        float side = shadow_views[view + index].x;
+                        if (at.x > margin && at.y > margin && at.x < side - margin && at.y < side - margin && at.z > 0.0 && at.z < 1.0) {
+                            cascade = index;
+                            vec2 off = abs(at.xy - vec2(side * 0.5)) / (side * 0.5 - margin);
+                            edge = max(off.x, off.y);
+                        }
+                    }
+                }
+                if (cascade < count) {
+                    toward = cascade + 1u < count && edge > cascade_blend ? (edge - cascade_blend) / (1.0 - cascade_blend) : 0.0;
+                    if (shadow_frame.x > 0.5 && toward > 0.0) {
+                        if (shadow_choice < toward) {
+                            cascade = cascade + 1u;
+                        }
+                        toward = 0.0;
+                    }
+                    fade = smoothstep(soft.x * sun_fade, soft.x, along);
+                }
+            }
+            view = view + cascade;
+            views = cascade < count ? (toward > 0.0 ? 2u : 1u) : 0u;
+        } else if (shadow.y > 1.5) {
             vec3 way = abs(l);
             if (way.x >= way.y && way.x >= way.z) {
                 view = view + (l.x < 0.0 ? 0u : 1u);
@@ -285,7 +276,14 @@ float lamp_shadow(uint light, vec3 p, vec3 normal, vec3 l) {
                 view = view + (l.z < 0.0 ? 4u : 5u);
             }
         }
-        result = shadow_of(view, true, p, normal, l, vec4(shadow.z, shadow.w, soft.y, soft.z));
+        vec4 how = vec4(shadow.z, shadow.w, soft.y, soft.z);
+        [[dont_unroll]] for (uint taken = 0u; taken < views; taken += 1u) {
+            float found = shadow_of(view + taken, !sun, p, normal, l, how);
+            result = taken == 0u ? found : mix(result, found, toward);
+        }
+        if (sun && views > 0u) {
+            result = mix(result, 1.0, fade);
+        }
     }
     return result;
 }
@@ -336,7 +334,7 @@ float shadow_toward(uint light, bool sun, vec3 p, vec3 normal, vec3 l, float dis
         if (shadow_atlas.w > moments_filter - 0.5) {
             result = moment_shadow(light, sun, p + normal * (shadow_views[uint(light_at(light, 7u).x + 0.5)].y * 2.0), l);
         } else {
-            result = sun ? sun_shadow(light, p, normal, l) : lamp_shadow(light, p, normal, l);
+            result = map_shadow(light, sun, p, normal, l);
         }
         float reach = min(light_at(light, 6u).w, distance_to_light);
         if (result > 0.0 && reach > 0.0) {

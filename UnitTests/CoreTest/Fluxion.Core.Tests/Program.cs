@@ -373,6 +373,9 @@ internal static partial class Program
         OldScenesRead();
         NewProjects();
         GraphicsCaptured();
+        ShadersKeptOnDisk();
+        PipelinesKeptOnDisk();
+        UnusedShadersTrimmed();
         ScriptsRun();
         ScriptsStop();
         ScriptsAddedAndHeard();

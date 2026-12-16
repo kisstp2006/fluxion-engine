@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The GPU with no window: frames drawn on the CPU into a texture, layers in
-// their order, the first clearing, and the last frame saved as a PNG.
+// their order, the first clearing, and the last frame saved as a PNG; and
+// Direct3D 11's compiled shaders and a driver's pipelines kept on disk and
+// read from there.
 using Fluxion.Core.Graphics;
 using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
 
 internal static partial class Program
 {
@@ -41,5 +44,122 @@ internal static partial class Program
         }
         var picture = Fluxion.Image.Image.DecodeFile(capture);
         Check(picture.Width == 64 && picture.Height == 32 && picture.Pixels[0] == 255 && picture.Pixels[1] == 0 && picture.Pixels[3] == 255, "the last frame saved as a PNG");
+    }
+
+    /// <summary>The compute shader embedded as file, written as HLSL 5.0 for Direct3D 11.</summary>
+    private static string ComputeHlsl(string file)
+    {
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream(file) ?? throw new FileNotFoundException(file);
+        using var reader = new StreamReader(stream);
+        var compiled = ShaderCompiler.Compile(reader.ReadToEnd(), new ShaderOptions { Targets = ShaderTargets.Hlsl50 });
+        Check(compiled.Ok, $"{file} compiles: {compiled.Log}");
+        return compiled[ShaderTarget.Hlsl50].Text(ShaderStage.Compute)!;
+    }
+
+    /// <summary>The word a compute shader writes, run once on the device.</summary>
+    private static uint WordWritten(Device device, string hlsl)
+    {
+        var shader = device.CreateShader(new ShaderSources { HlslCompute = hlsl, Label = "a written word" });
+        var pipeline = device.CreateComputePipeline(shader, "a written word");
+        device.Destroy(shader);
+        var buffer = device.CreateBuffer(BufferKind.Storage, sizeof(uint), usage: BufferUsage.Storage);
+        var list = new CommandList();
+        list.Barrier(buffer, Access.Storage);
+        list.SetPipeline(pipeline);
+        list.SetStorageBuffer(0, buffer);
+        list.Dispatch(1);
+        list.Barrier(buffer, Access.Read);
+        device.Submit(list);
+        Span<uint> word = [0];
+        device.ReadBuffer(buffer, 0, word);
+        device.Destroy(buffer);
+        device.Destroy(pipeline);
+        return word[0];
+    }
+
+    /// <summary>The one file the folder has that it did not have before.</summary>
+    private static string NewFile(string folder, IReadOnlyCollection<string> before) => Directory.GetFiles(folder).Except(before).Single();
+
+    private static void ShadersKeptOnDisk()
+    {
+        var folder = NewFolder("shader-cache");
+        var kept = ShaderCache.Folder;
+        ShaderCache.Folder = folder;
+        try
+        {
+            using var graphics = GraphicsDevice.Offscreen(4, 4);
+            var device = graphics.Device;
+            string one = ComputeHlsl("write-one.fxs"), two = ComputeHlsl("write-two.fxs");
+            var before = Directory.GetFiles(folder);
+            Check(WordWritten(device, one) == 1, "a shader compiled for Direct3D 11 runs");
+            var oneFile = NewFile(folder, before);
+            var oneBytes = File.ReadAllBytes(oneFile);
+            Check(WordWritten(device, two) == 2, "another shader runs as its own");
+            var twoFile = NewFile(folder, [.. before, oneFile]);
+            ShaderCache.Forget();
+            File.Copy(twoFile, oneFile, overwrite: true);
+            Check(WordWritten(device, one) == 2, "a shader kept on disk is read from there, not compiled again");
+            ShaderCache.Forget();
+            File.WriteAllBytes(oneFile, oneBytes[..(oneBytes.Length / 2)]);
+            Check(WordWritten(device, one) == 1 && File.ReadAllBytes(oneFile).SequenceEqual(oneBytes),
+                  "what is not a whole shader on disk is compiled again and put in its place");
+            Check(Directory.GetFiles(folder, "*.part").Length == 0, "no file is left half written");
+        }
+        finally
+        {
+            ShaderCache.Folder = kept;
+        }
+    }
+
+    /// <summary>What a driver keeps (its pipelines), as fluxion-rhi stores it through the hooks: on disk, and read back
+    /// from there once the process has let go of it.</summary>
+    private static unsafe void PipelinesKeptOnDisk()
+    {
+        var folder = NewFolder("pipeline-cache");
+        var kept = ShaderCache.Folder;
+        ShaderCache.Folder = folder;
+        try
+        {
+            // The hooks are a fx_rhi_shader_cache: context, load, release, store.
+            var hooks = (nint*)ShaderCache.Hooks;
+            var load = (delegate* unmanaged<nint, byte*, nint*, nuint*, byte>)hooks[1];
+            var release = (delegate* unmanaged<nint, nint, void>)hooks[2];
+            var store = (delegate* unmanaged<nint, byte*, byte*, nuint, void>)hooks[3];
+            var key = stackalloc byte[32];
+            for (var at = 0; at < 32; at++) key[at] = (byte)(0xA0 + at);
+            var pipelines = "FXVKPC01, then what a driver keeps of its pipelines"u8.ToArray();
+            fixed (byte* bytes = pipelines) store(0, key, bytes, (nuint)pipelines.Length);
+            Check(Directory.GetFiles(folder) is [var file] && File.ReadAllBytes(file).SequenceEqual(pipelines), "a driver's pipelines go to disk");
+            ShaderCache.Forget();
+            nint found;
+            nuint size;
+            Check(load(0, key, &found, &size) == 1 && new ReadOnlySpan<byte>((void*)found, (int)size).SequenceEqual(pipelines),
+                  "and are read back from there");
+            release(0, found);
+        }
+        finally
+        {
+            ShaderCache.Folder = kept;
+        }
+    }
+
+    private static void UnusedShadersTrimmed()
+    {
+        var folder = NewFolder("shader-cache-trimmed");
+        var now = DateTime.UtcNow;
+        string Written(string name, TimeSpan ago)
+        {
+            var path = Path.Combine(folder, name);
+            File.WriteAllBytes(path, [0]);
+            File.SetLastWriteTimeUtc(path, now - ago);
+            return path;
+        }
+        var unused = Written("00.bin", TimeSpan.FromDays(40));
+        var used = Written("01.bin", TimeSpan.FromDays(2));
+        var halfWritten = Written("02.bin.1.1.part", TimeSpan.FromDays(2));
+        var other = Written("notes.txt", TimeSpan.FromDays(40));
+        ShaderCache.Trim(folder);
+        Check(!File.Exists(unused) && File.Exists(used), "a shader no run has read for a month is deleted, one read lately kept");
+        Check(!File.Exists(halfWritten) && File.Exists(other), "a file left half written is deleted, and nothing but the cache's own");
     }
 }

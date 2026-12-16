@@ -564,26 +564,6 @@ vec3 open_shine(vec3 n, vec3 v, vec3 l, float n_l, float spread, float gloss, ve
     return result;
 }
 
-// What an area light seen as kind, its middle at to_middle and its half sides across and along, gives toward the eye:
-// each lobe sees it through its own transform, the diffuse as Lambert's does (scattered, from lit.fxs) scaled by what
-// its roughness leaves of it seen from here, the coat and the fuzz through theirs.
-float area_seen(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 x_axis, vec3 y_axis, vec3 z_axis) {
-    float result = 0.0;
-    if (kind == light_disc) {
-        result = octagon_seen(to_middle, across, along, x_axis, y_axis, z_axis);
-    } else {
-        vec3 c0 = to_middle - across - along;
-        vec3 c1 = to_middle + across - along;
-        vec3 c2 = to_middle + across + along;
-        vec3 c3 = to_middle - across + along;
-        result = quad_seen(c0, c1, c2, c3, x_axis, y_axis, z_axis);
-        if (kind == light_tube) {
-            result = max(result, quad_seen(c3, c2, c1, c0, x_axis, y_axis, z_axis));
-        }
-    }
-    return result;
-}
-
 // One row of a lobe's transform drawn out along a grain: g the grain in the lobe's space, by how much along it and
 // against it.
 vec3 open_drawn_x(vec3 x_row, vec3 y_row, vec2 grain, vec2 by) {
@@ -594,30 +574,28 @@ vec3 open_drawn_y(vec3 x_row, vec3 y_row, vec2 grain, vec2 by) {
     return y_row + (x_row * grain.x + y_row * grain.y) * (grain.y * by.x) + (y_row * grain.x - x_row * grain.y) * (grain.x * by.y);
 }
 
-vec3 open_area(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 n, vec3 v, vec3 x_axis, vec3 y_axis, float scattered, float gloss,
-               vec3 colour) {
-    vec3 albedo = open_albedo;
-    float metallic = open_metallic;
+// The rows through which the gloss, the coat and the fuzz see an area light (open_area_lobes), taken by lit.fxs's loop
+// over the light's shape with the standard lobes', so that the shape is written once; and what the coat and the fuzz
+// keep of the light under them.
+private vec3 open_area_gloss_x;
+private vec3 open_area_gloss_y;
+private vec3 open_area_gloss_z;
+private vec3 open_area_coat_x;
+private vec3 open_area_coat_y;
+private vec3 open_area_coat_z;
+private vec3 open_area_fuzz_x;
+private vec3 open_area_fuzz_y;
+private float open_area_coat_whole;
+private float open_area_fuzz_albedo;
+private vec3 open_area_layers;
+
+void open_area_lobes(vec3 n, vec3 v, vec3 x_axis, vec3 y_axis) {
     float n_v = open_lobe.x;
     float rough = open_lobe.y;
     vec2 alphas = open_lobe_whole.xy;
-    vec2 albedo_fit = open_lobe_whole.zw;
-    vec3 dielectric = open_whole * (1.0 + open_lobe.w * open_kept_by);
-    vec3 metal = vec3(0.0);
-    if (metallic > 0.0) {
-        vec3 at_view = open_metal(albedo, n_v);
-        metal = open_metal_whole(albedo, n_v, albedo_fit, at_view);
-        if (open_fuzz_film.y > 0.0) {
-            metal = mix(metal, open_film_metal_whole(n_v, albedo, albedo_fit, open_lobe.z) * open_specular.w, open_fuzz_film.y);
-        }
-        metal = metal * (vec3(1.0) + at_view * open_kept_by);
-    }
-    float scattered_share = scattered * (1.0 - open_transmit.w) * open_not_mirrored * (1.0 - metallic);
-    vec3 diffuse_light = open_diffuse_whole(albedo, n_v, open_base.x) * (scattered_share * (1.0 - open_sub.w));
     vec4 lobe = area_lobe(rough, n_v);
     vec3 lobe_x = x_axis * lobe.x + n * lobe.y;
     vec3 lobe_y = y_axis * lobe.z;
-    vec3 lobe_z = x_axis * lobe.w + n;
     if (open_base.y > 0.0 && dot(open_along, open_along) > 0.001) {
         vec3 grain = normalize(open_along - n * dot(n, open_along));
         vec2 in_lobe = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
@@ -627,17 +605,18 @@ vec3 open_area(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 n, vec3 
         lobe_y = open_drawn_y(lobe_x, lobe_y, in_lobe, by);
         lobe_x = drawn_x;
     }
-    float shone = gloss * area_seen(kind, to_middle, across, along, lobe_x, lobe_y, lobe_z);
-    vec3 under = open_specular.rgb * dielectric * (shone * (1.0 - metallic)) + metal * (shone * metallic) + diffuse_light;
-    vec3 layers = vec3(1.0);
-    vec3 over = vec3(0.0);
+    open_area_gloss_x = lobe_x;
+    open_area_gloss_y = lobe_y;
+    open_area_gloss_z = x_axis * lobe.w + n;
+    open_area_layers = vec3(1.0);
+    open_area_coat_whole = 0.0;
     if (open_coat.w > 0.0) {
         vec3 coat_n = open_coat_normal;
         float coat_v = clamp(dot(coat_n, v), 0.0001, 1.0);
-        layers = open_under_coat(albedo, metallic, coat_v);
+        open_area_layers = open_under_coat(open_albedo, open_metallic, coat_v);
         vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
         vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
-        float coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
+        open_area_coat_whole = (open_coat_gloss.z * coat_fit.x + coat_fit.y) * open_kept(coat_fit, vec3(open_fresnel(coat_v, open_coat_gloss.w))).x;
         vec3 coat_side = open_view_across(coat_n, v);
         vec3 coat_other = cross(coat_n, coat_side);
         vec4 coat_lobe = area_lobe(open_coat_gloss.x, coat_v);
@@ -652,17 +631,51 @@ vec3 open_area(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 n, vec3 
             coat_y = open_drawn_y(coat_x, coat_y, in_lobe, by);
             coat_x = drawn_x;
         }
-        over = vec3(open_coat.w * coat_whole * gloss * area_seen(kind, to_middle, across, along, coat_x, coat_y, coat_side * coat_lobe.w + coat_n));
+        open_area_coat_x = coat_x;
+        open_area_coat_y = coat_y;
+        open_area_coat_z = coat_side * coat_lobe.w + coat_n;
     }
+    open_area_fuzz_albedo = 0.0;
     if (open_fuzz.w > 0.0) {
         float fuzz_rough = open_fuzz_film.x;
-        float fuzz_albedo = clamp(open_fuzz_albedo(n_v, fuzz_rough), 0.0, 1.0);
+        open_area_fuzz_albedo = clamp(open_fuzz_albedo(n_v, fuzz_rough), 0.0, 1.0);
         float scale = open_fuzz_scale(n_v, fuzz_rough);
         float lean = open_fuzz_lean(n_v, fuzz_rough);
-        float fuzz_seen = area_seen(kind, to_middle, across, along, x_axis * scale + n * lean, y_axis * scale, n);
-        float kept = 1.0 - open_fuzz.w * fuzz_albedo;
+        open_area_fuzz_x = x_axis * scale + n * lean;
+        open_area_fuzz_y = y_axis * scale;
+    }
+}
+
+// An area light on the surface, from how much of the diffuse lobe (scattered), the gloss's, the coat's and the fuzz's
+// it fills, their rows set by open_area_lobes.
+vec3 open_area(float scattered, float glossed, float coat_seen, float fuzz_seen, float gloss, vec3 colour) {
+    vec3 albedo = open_albedo;
+    float metallic = open_metallic;
+    float n_v = open_lobe.x;
+    vec2 albedo_fit = open_lobe_whole.zw;
+    vec3 dielectric = open_whole * (1.0 + open_lobe.w * open_kept_by);
+    vec3 metal = vec3(0.0);
+    if (metallic > 0.0) {
+        vec3 at_view = open_metal(albedo, n_v);
+        metal = open_metal_whole(albedo, n_v, albedo_fit, at_view);
+        if (open_fuzz_film.y > 0.0) {
+            metal = mix(metal, open_film_metal_whole(n_v, albedo, albedo_fit, open_lobe.z) * open_specular.w, open_fuzz_film.y);
+        }
+        metal = metal * (vec3(1.0) + at_view * open_kept_by);
+    }
+    float scattered_share = scattered * (1.0 - open_transmit.w) * open_not_mirrored * (1.0 - metallic);
+    vec3 diffuse_light = open_diffuse_whole(albedo, n_v, open_base.x) * (scattered_share * (1.0 - open_sub.w));
+    float shone = gloss * glossed;
+    vec3 under = open_specular.rgb * dielectric * (shone * (1.0 - metallic)) + metal * (shone * metallic) + diffuse_light;
+    vec3 layers = open_area_layers;
+    vec3 over = vec3(0.0);
+    if (open_coat.w > 0.0) {
+        over = vec3(open_coat.w * open_area_coat_whole * gloss * coat_seen);
+    }
+    if (open_fuzz.w > 0.0) {
+        float kept = 1.0 - open_fuzz.w * open_area_fuzz_albedo;
         layers = layers * kept;
-        over = over * kept + open_fuzz.rgb * (open_fuzz.w * fuzz_albedo * fuzz_seen);
+        over = over * kept + open_fuzz.rgb * (open_fuzz.w * open_area_fuzz_albedo * fuzz_seen);
     }
     vec3 result = (under * layers + over) * colour;
     vec3 under_surface = open_sub.rgb * (open_sub.w * scattered_share) * layers * colour;

@@ -7,7 +7,9 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>The 3D renderer's shaders, each a <c>.fxs</c> file embedded in this library, compiled for the device's
 /// backend once each in the process, whichever renderer asks first: HLSL 5.0 for Direct3D 11, DXIL for Direct3D 12,
-/// SPIR-V for Vulkan. A line <c>#include "types.fxs"</c> puts that embedded file in its place, once a shader.</summary>
+/// SPIR-V for Vulkan. A line <c>#include "types.fxs"</c> puts that embedded file in its place, once a shader. Direct3D 11
+/// compiles HLSL as it makes each shader, slowly, and DXC takes a second or more over a large one; both keep what they
+/// made in the device's shader cache, and <see cref="Prepare"/> compiles several ahead on every core.</summary>
 internal sealed class ShaderLibrary3D(Device device)
 {
     private const string Prefix = "Fluxion.Renderer3D.";
@@ -21,6 +23,42 @@ internal sealed class ShaderLibrary3D(Device device)
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Backend, string), CompiledShader> Compiled = new();
 
     public Backend Backend => device.Backend;
+
+    /// <summary>A shader as <see cref="Create"/> is asked for it.</summary>
+    public readonly record struct Variant(string Name, uint Features = AllFeatures, string? Surfaces = null, bool DepthOnly = false);
+
+    /// <summary>The shaders <paramref name="variants"/> compiled ahead, on as many cores, where compiling them is slow:
+    /// for Direct3D 12, each with DXC, kept in the process for <see cref="Create"/>; for Direct3D 11, which compiles HLSL
+    /// as it makes a shader, every stage at once, its bytecode then waiting in the shader cache. Vulkan's SPIR-V is
+    /// written as fast as it is asked for, and there is nothing to do.</summary>
+    public void Prepare(params ReadOnlySpan<Variant> variants)
+    {
+        if (device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
+        var wanted = variants.ToArray();
+        var modules = new CompiledShader?[wanted.Length];
+        // What fails here fails again, and is said, when the shader is made.
+        Parallel.For(0, wanted.Length, index =>
+        {
+            var variant = wanted[index];
+            try
+            {
+                modules[index] = Compile(variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+            }
+            catch (ShaderException)
+            {
+            }
+        });
+        if (device.Backend != Backend.D3D11) return;
+        var stages = new List<(string Target, string Text)>();
+        foreach (var module in modules)
+        {
+            if (module?[ShaderTarget.Hlsl50] is not { } hlsl) continue;
+            if (hlsl.VertexText is { } vertex) stages.Add((HlslTarget.Vertex, vertex));
+            if (hlsl.FragmentText is { } fragment) stages.Add((HlslTarget.Fragment, fragment));
+            if (hlsl.Text(ShaderStage.Compute) is { } compute) stages.Add((HlslTarget.Compute, compute));
+        }
+        Parallel.ForEach(stages, stage => device.PrecompileHlsl(stage.Target, stage.Text));
+    }
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
     /// only the material extensions <paramref name="features"/> names compiled in, and the custom surface shaders
@@ -76,7 +114,8 @@ internal sealed class ShaderLibrary3D(Device device)
             _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {device.Backend}"),
         };
         var source = Source(name + ".fxs", features, surfaces);
-        var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source, new ShaderOptions { Targets = target, DepthOnly = depthOnly });
+        var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source,
+                                                                     new ShaderOptions { Targets = target, DepthOnly = depthOnly, DxilCache = device.ShaderCache });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
         return Compiled[key] = compiled;
     }

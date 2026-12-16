@@ -116,14 +116,27 @@ internal sealed class ToonRenderer3D : IDisposable
     /// surface shaders; their pictures from the table or from an array.</summary>
     public void MakePipelines(uint features, string? surfaces, bool bindless, Format prepassFormat, Format lightFormat, Format depthFormat)
     {
-        var suffix = bindless ? "" : "-array";
-        Replace(ref _outlinePrepass, Raster("outline-prepass" + suffix, ShaderLibrary3D.AllFeatures, null, false, prepassFormat, depthFormat,
+        var suffix = Suffix(bindless);
+        Replace(ref _outlinePrepass, Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, null, false, prepassFormat, depthFormat,
             new DepthState(true, true, Compare.Greater)));
-        Replace(ref _outline, Raster("outline" + suffix, features, surfaces, false, lightFormat, depthFormat, new DepthState(true, false, Compare.GreaterEqual)));
-        Replace(ref _ownShadow, Raster("toon-shadow" + suffix, ShaderLibrary3D.AllFeatures, null, true, Format.None, Format.Depth32Float,
+        Replace(ref _outline, Raster(OutlineShader + suffix, features, surfaces, false, lightFormat, depthFormat, new DepthState(true, false, Compare.GreaterEqual)));
+        Replace(ref _ownShadow, Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, null, true, Format.None, Format.Depth32Float,
             new DepthState(true, true, Compare.Less)));
-        if (_lineArt.IsNone) _lineArt = _shaders.CreateCompute("line-art");
+        if (_lineArt.IsNone) _lineArt = _shaders.CreateCompute(LineArtShader);
     }
+
+    private const string OutlinePrepassShader = "outline-prepass", OutlineShader = "outline", OwnShadowShader = "toon-shadow", LineArtShader = "line-art";
+
+    /// <summary>The shaders <see cref="MakePipelines"/> makes, for the lit passes to compile ahead beside theirs.</summary>
+    public static ShaderLibrary3D.Variant[] Shaders(uint features, string? surfaces, bool bindless)
+    {
+        var suffix = Suffix(bindless);
+        return [new(OutlinePrepassShader + suffix), new(OutlineShader + suffix, features, surfaces), new(OwnShadowShader + suffix, DepthOnly: true),
+                new(LineArtShader)];
+    }
+
+    /// <summary>The toon passes read their pictures from the table, or from an array where there is none.</summary>
+    private static string Suffix(bool bindless) => bindless ? "" : "-array";
 
     private Pipeline Raster(string name, uint features, string? surfaces, bool depthOnly, Format colour, Format depth, DepthState test)
     {

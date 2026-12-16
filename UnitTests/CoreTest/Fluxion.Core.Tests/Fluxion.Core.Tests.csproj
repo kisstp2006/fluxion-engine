@@ -15,6 +15,7 @@
     <CompilerVisibleProperty Include="RootNamespace" />
     <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid" />
     <None Include="$(FluxionProjectRoot)**/*" CopyToOutputDirectory="PreserveNewest" LinkBase="Project/" />
+    <EmbeddedResource Include="Shaders/*.fxs" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Code/Engine/Core/Fluxion.Core.csproj" />
