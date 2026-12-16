@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The toon model: VRM's MToon 1.0, so an avatar looks as UniVRM and three-vrm draw it, with the anime extras over it.
+// Each light is stepped between the shade and the lit colour by the shading shift and the toony factor and times its
+// shadow; the light from everywhere is taken times the lit colour, evened out between the normal's and the mean of
+// straight up and straight down by the GI equalization; the matcap and the parametric rim are added, lit by the light
+// that reaches the surface as the rim lighting mix says; emission is added; and the pictures move as the UV animation
+// says. MToon's colours are as the screen shows them under a light of one, which here is a lux over pi of light
+// reaching the surface: what is lit is exposed with the frame, what is shown as it is (a rim not lit) is added after.
+// The extras: a face's light shaped by an SDF map or by normals made round the head's ellipsoid; hair's highlight
+// along its strands (Kajiya and Kay) and its angel ring; colour ramps for day and night and a control map; a
+// highlight's step; inner lines painted in the control map; the whole light, direct and from everywhere, stepped into
+// bands of stops and kept over a floor in the dark; a character's own light rig; and its own sharp shadow from its
+// main light, which its face does not cast, so that on the face it is the hair's shadow. Included by lit.fxs; the pass
+// defines toon_atlas_depth(texel) for the toon atlas's depths, nought where it has none.
+// The material's texels past the common ones (look.fxs):
+//   20  shade colour (rgb), shade multiply picture
+//   21  shading shift, shading shift picture, its scale, toony
+//   22  GI equalization, matcap picture, rim multiply picture, rim lighting mix
+//   23  matcap colour (rgb), parametric rim fresnel power
+//   24  parametric rim colour (rgb), parametric rim lift
+//   25  outline width mode (0 none, 1 world, 2 screen), outline width, outline width picture, outline lighting mix
+//   26  outline colour (rgb), UV animation mask picture
+//   27  UV scroll across and down (a share a second), its turn (radians a second), the part (0 body, 1 face, 2 the
+//       face's details, 3 hair)
+//   28  ramp picture, night ramp picture, control picture, face shadow picture
+//   29  highlight colour (rgb), its gloss
+//   30  angel ring colour (rgb), its gloss
+//   31  inner line colour (rgb), the hair highlight's shift
+//   32  face shadow softness, strands along v, unused, unused
+
+#include "toon-block.fxs"
+
+const uint toon_body = 0u;
+const uint toon_face = 1u;
+const uint toon_face_detail = 2u;
+const uint toon_hair = 3u;
+// A character's texels: its head's frame, from the world to the head's side, up and front (0 to 2, an axis and how
+// far along it the world's middle is); its head's radii (3, w one where it has a head); its light rig's key, toward
+// it (7, w how much the rig overrides the scene's light), the key's illuminance (8), the rim's way and illuminance
+// (9, 10) and the fill's light from everywhere (11); and its own shadow's rows, from the world to its tile's texels and
+// the depth along its light, nought to one across the sphere round it (12 to 14), and its tile in the atlas (15: its
+// corner, its side, nought for none; w 1 when drawn from the main sun, 2 from the rig's key).
+const float toon_has_head = 1.0;
+const float own_shadow_from_sun = 1.0;
+const float own_shadow_from_key = 2.0;
+// The narrowest a band's step and a hard highlight are, so neither aliases.
+const float least_toon_step = 0.04;
+// The bias of a character's own shadow, in metres along the surface's face.
+const float own_shadow_bias = 0.01;
+// The atlas texels each side of the readings a character's own shadow takes, for a clean edge.
+const float own_shadow_spread = 1.0;
+
+// The character the pixel's instance belongs to, plus one; nought for none. Set by the pass before lit_pixel.
+private uint toon_character;
+// The light reaching the surface for the rim, a white surface's (not exposed); the lit and shade colours.
+private vec3 toon_rim_light;
+private vec3 toon_lit;
+private vec3 toon_shade;
+// Whether the surface is a face, has a ramp, and what the control map says (highlight, shadow line, lines, row).
+private uint toon_part;
+private vec4 toon_control;
+private float toon_ramp;
+private float toon_night_ramp;
+private float toon_night;
+// The step's shift and toony factor; the highlight (rgb, gloss) and the angel ring.
+private vec2 toon_step;
+private vec4 toon_highlight;
+private vec4 toon_ring;
+// The hair's strand, shifted; the face's normal round the head and its SDF's place and code.
+private vec3 toon_strand;
+private vec3 toon_face_normal;
+private vec4 toon_face_sdf;
+
+// A texel of the pixel's character. The slot is kept in the block's bounds even for no character (nought), where a
+// pass that has none would otherwise fold its index past the end, which FXC refuses.
+vec4 toon_character_at(uint texel) {
+    return toon_characters[((toon_character - 1u) % toon_most_characters) * toon_character_texels + texel];
+}
+
+float linear_step(float low, float high, float value) {
+    return clamp((value - low) / max(high - low, 0.00001), 0.0, 1.0);
+}
+
+float toon_luminance(vec3 colour) {
+    return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// MToon's shading for n.l: shifted, stepped by the toony factor, times the shadow.
+float toon_shading(float n_l, float shadow) {
+    return linear_step(-1.0 + toon_step.y, 1.0 - toon_step.y, n_l + toon_step.x) * shadow;
+}
+
+// A colour's step from shade to lit for a shading: MToon's mix, or the ramp's colour (day or night by the sun) times
+// the lit colour.
+vec3 toon_ramped(float shading) {
+    vec3 result = mix(toon_shade, toon_lit, shading);
+    if (toon_ramp >= 0.0) {
+        vec2 place = vec2(clamp(shading, 0.02, 0.98), toon_control.w);
+        vec3 day = picture_level(toon_ramp, place, 0.0).rgb;
+        vec3 night = toon_night_ramp >= 0.0 ? picture_level(toon_night_ramp, place, 0.0).rgb : day;
+        result = toon_lit * mix(day, night, toon_night);
+    }
+    return result;
+}
+
+// How lit a face's pixel is by light from l: where it has an SDF map, as far as the light is round the head from its
+// front (nought in front, one at the side, two behind) is under the map's texel, which says how far round it may be
+// for the pixel to be lit; the map is painted for light from the face's side axis and read mirrored for light from
+// the other side. Else the face's normal made round the head.
+float toon_face_lit(vec3 l, float shadow) {
+    float result = toon_shading(dot(toon_face_normal, l), shadow);
+    if (toon_face_sdf.z >= 0.0) {
+        vec3 side = toon_character_at(0u).xyz;
+        vec3 front = toon_character_at(2u).xyz;
+        vec2 round_head = vec2(dot(l, side), dot(l, front));
+        float flat_length = length(round_head);
+        float from_front = flat_length > 0.0001 ? acos(clamp(round_head.y / flat_length, -1.0, 1.0)) * (2.0 * inverse_pi) : 1.0;
+        vec2 place = vec2(round_head.x >= 0.0 ? toon_face_sdf.x : 1.0 - toon_face_sdf.x, toon_face_sdf.y);
+        float reach = picture_numbers_level(toon_face_sdf.z, place, 0.0).r;
+        result = smoothstep(from_front - toon_face_sdf.w, from_front + toon_face_sdf.w, reach) * shadow;
+    }
+    return result;
+}
+
+// One light's toon light: a colour arriving as illuminance (lux), from l, its shadow; the step between shade and lit
+// colour, a highlight and the hair's band, over pi. The main light's shadow from the hair is the face's.
+vec3 toon_response(vec3 n, vec3 v, vec3 l, vec3 arriving, float shadow) {
+    float shading = 0.0;
+    if (toon_part == toon_face) {
+        shading = toon_face_lit(l, shadow);
+    } else if (toon_part == toon_face_detail) {
+        shading = toon_shading(dot(toon_face_normal, l), shadow);
+    } else {
+        shading = toon_shading(dot(n, l), shadow);
+    }
+    vec3 result = toon_ramped(shading);
+    float strongest = max(toon_highlight.r, max(toon_highlight.g, toon_highlight.b));
+    if (strongest > 0.0 && shading > 0.0) {
+        vec3 half_way = normalize(l + v);
+        float gloss = 0.0;
+        if (toon_part == toon_hair) {
+            float along = dot(toon_strand, half_way);
+            gloss = pow(sqrt(max(1.0 - along * along, 0.0)), toon_highlight.w);
+        } else {
+            gloss = pow(max(dot(n, half_way), 0.0), toon_highlight.w);
+        }
+        float band = smoothstep(0.5 - least_toon_step, 0.5 + least_toon_step, gloss) * toon_control.x;
+        result = result + toon_highlight.rgb * (band * shading);
+    }
+    toon_rim_light = toon_rim_light + arriving * inverse_pi;
+    return result * arriving * inverse_pi;
+}
+
+// The light, not exposed, a scene light `index` gives a toon surface at p facing n (face the geometric normal).
+vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed) {
+    vec4 placed = light_at(index, 0u);
+    vec4 shines = light_at(index, 1u);
+    vec4 tint = light_at(index, 2u);
+    vec4 shape = light_at(index, 3u);
+    uint kind = uint(shines.w + 0.5);
+    vec3 result = vec3(0.0);
+    if (kind == light_sun) {
+        vec3 toward = -shines.xyz;
+        float shadow = dot(face, toward) > -0.05 ? shadow_toward(index, true, p, face, toward, sun_distance) : 0.0;
+        if (light_at(index, 5u).x > 0.5) {
+            shadow = shadow * cloud_sunlight(p, toward);
+        }
+        if (own_shadowed) {
+            shadow = min(shadow, toon_own_shadow(p, face, own_shadow_from_sun));
+        }
+        result = toon_response(n, v, toward, tint.rgb, toon_shadow_stepped(shadow));
+    } else if (kind <= light_spot) {
+        vec3 to_middle = placed.xyz - p;
+        float distance_squared = dot(to_middle, to_middle);
+        if (distance_squared < placed.w * placed.w) {
+            float reach_distance = sqrt(distance_squared);
+            vec3 toward = to_middle / max(reach_distance, 0.0001);
+            vec4 sides = light_at(index, 4u);
+            vec4 rises = light_at(index, 5u);
+            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + 0.0001);
+            if (kind == light_spot) {
+                arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
+            }
+            if ((light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
+                arriving = arriving * profile_of(shape.w, -toward, shines.xyz, sides.xyz, rises.xyz);
+            }
+            vec3 colour = tint.rgb * arriving;
+            if ((light_flags & lights_have_cookies) != 0u && sides.w >= 0.0) {
+                vec3 local = vec3(dot(-toward, sides.xyz), dot(-toward, rises.xyz), dot(-toward, shines.xyz));
+                vec2 cookie_place = vec2(0.0);
+                if (kind == light_spot) {
+                    cookie_place = vec2(0.5) + vec2(local.x, -local.y) / max(local.z * light_at(index, 6u).x * 2.0, 0.0001);
+                } else {
+                    cookie_place = vec2(0.5 + atan2(local.x, local.z) * 0.5 * inverse_pi, acos(clamp(local.y, -1.0, 1.0)) * inverse_pi);
+                }
+                colour = colour * picture_level(sides.w, cookie_place, 0.0).rgb;
+            }
+            if (arriving > 0.0) {
+                float shadow = dot(face, toward) > -0.05 ? shadow_toward(index, false, p, face, toward, reach_distance) : 0.0;
+                result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
+            }
+        }
+    } else if ((light_flags & lights_have_areas) != 0u) {
+        // An area light is taken from its middle, as much light arriving as it gives a surface turned to face it.
+        vec3 to_middle = placed.xyz - p;
+        float distance_squared = dot(to_middle, to_middle);
+        vec4 sides = light_at(index, 4u);
+        vec4 rises = light_at(index, 5u);
+        bool in_front = kind == light_tube || dot(to_middle, shines.xyz) < 0.0;
+        if (distance_squared < placed.w * placed.w && in_front) {
+            float middle_distance = sqrt(distance_squared);
+            vec3 toward = to_middle / max(middle_distance, 0.0001);
+            vec3 across = sides.xyz;
+            vec3 along = rises.xyz;
+            if (kind == light_tube) {
+                vec3 axis = normalize(sides.xyz);
+                vec3 facing = cross(axis, to_middle);
+                float facing_length = length(facing);
+                along = sides.xyz + axis * shape.z;
+                across = facing_length > 0.0001 ? facing * (shape.z / facing_length) : vec3(0.0);
+            }
+            vec3 x_axis = normalize(abs(toward.y) < 0.99 ? cross(vec3(0.0, 1.0, 0.0), toward) : vec3(1.0, 0.0, 0.0));
+            vec3 y_axis = cross(toward, x_axis);
+            float seen = 0.0;
+            if (kind == light_disc) {
+                seen = octagon_seen(to_middle, across, along, x_axis, y_axis, toward);
+            } else {
+                seen = quad_seen(to_middle - across - along, to_middle + across - along, to_middle + across + along, to_middle - across + along,
+                                 x_axis, y_axis, toward);
+                if (kind == light_tube) {
+                    seen = max(seen, quad_seen(to_middle - across + along, to_middle + across + along, to_middle + across - along,
+                                               to_middle - across - along, x_axis, y_axis, toward));
+                }
+            }
+            vec3 colour = tint.rgb * (reach_window(distance_squared, placed.w) * seen * pi);
+            float shadow = shadow_toward(index, false, p, face, toward, middle_distance);
+            result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
+        }
+    }
+    return result;
+}
+
+// A shadow's edge made as sharp as the toony factor makes the light's, where the world's light is stepped into bands.
+float toon_shadow_stepped(float shadow) {
+    float result = shadow;
+    if (toon_settings.x > 0.0) {
+        float half_width = max(0.5 * (1.0 - toon_step.y), least_toon_step);
+        result = linear_step(0.5 - half_width, 0.5 + half_width, shadow);
+    }
+    return result;
+}
+
+// How lit p is in its character's own sharp shadow, where its tile was drawn from the light `from` says: one outside
+// its tile.
+float toon_own_shadow(vec3 p, vec3 face, float from) {
+    float result = 1.0;
+    if (toon_character != 0u && toon_character_at(15u).z > 0.0 && toon_character_at(15u).w == from) {
+        vec4 tile = toon_character_at(15u);
+        vec4 biased = vec4(p + face * own_shadow_bias, 1.0);
+        vec3 at = vec3(dot(toon_character_at(12u), biased), dot(toon_character_at(13u), biased), dot(toon_character_at(14u), biased));
+        if (at.x > own_shadow_spread && at.y > own_shadow_spread && at.x < tile.z - own_shadow_spread && at.y < tile.z - own_shadow_spread) {
+            // Four readings round the place, each its texel's depth against the point's, weighed as bilinear filtering
+            // weighs them: an edge as sharp as a texel, without its stairs.
+            vec2 texel = tile.xy + at.xy - vec2(0.5);
+            vec2 corner = floor(texel);
+            vec2 part = texel - corner;
+            float lit_00 = toon_occludes(toon_atlas_depth(ivec2(corner)), at.z) ? 0.0 : 1.0;
+            float lit_10 = toon_occludes(toon_atlas_depth(ivec2(corner) + ivec2(1, 0)), at.z) ? 0.0 : 1.0;
+            float lit_01 = toon_occludes(toon_atlas_depth(ivec2(corner) + ivec2(0, 1)), at.z) ? 0.0 : 1.0;
+            float lit_11 = toon_occludes(toon_atlas_depth(ivec2(corner) + ivec2(1, 1)), at.z) ? 0.0 : 1.0;
+            result = mix(mix(lit_00, lit_10, part.x), mix(lit_01, lit_11, part.x), part.y);
+        }
+    }
+    return result;
+}
+
+// Whether what the own shadow's tile holds (its depth along the light, one for nothing) is in front of a depth.
+bool toon_occludes(float held, float depth_along) {
+    return held < 1.0 && held < depth_along;
+}
+
+// The light from everywhere a toon surface takes, not exposed: the sky's or the ambient's toward n, and its mean
+// of up and down, mixed by the GI equalization; a probe's box stands in for the sky where it holds p.
+vec3 toon_everywhere(vec3 p, vec3 n, float equalization) {
+    vec3 toward_normal = ambient.rgb;
+    vec3 evened = ambient.rgb;
+    if ((light_flags & lighting_has_sky) != 0u) {
+        ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
+        int sky_side = int(sky_block_side);
+        toward_normal = environment_diffuse(sky_corner, sky_side, n);
+        evened = 0.5 * (environment_diffuse(sky_corner, sky_side, vec3(0.0, 1.0, 0.0)) + environment_diffuse(sky_corner, sky_side, vec3(0.0, -1.0, 0.0)));
+    }
+    if ((light_flags & lights_have_probes) != 0u && probe_open < 1.0) {
+        float covered = 1.0 - probe_open;
+        float share = 1.0 / max(probe_weight, 0.000001);
+        toward_normal = mix(toward_normal, probe_diffuse_sum * share, covered);
+        evened = mix(evened, probe_specular_sum * share, covered);
+    }
+    return mix(toward_normal, evened, equalization);
+}
+
+// Takes what a probe gives a toon surface: its light toward n, and its mean of up and down in place of the gloss.
+void toon_probe_take(uint index, vec3 p, vec3 n) {
+    vec4 middle = light_at(index, 0u);
+    vec4 box = light_at(index, 3u);
+    vec3 room = box.xyz - abs(p - middle.xyz);
+    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, 0.0001), 0.0, 1.0);
+    if (fade > 0.0) {
+        vec4 captured = light_at(index, 2u);
+        vec4 look = light_at(index, 4u);
+        float weight = fade * light_at(index, 5u).x;
+        ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
+        int side = int(probe_block_side);
+        probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);
+        probe_specular_sum = probe_specular_sum
+            + 0.5 * (environment_diffuse(corner, side, vec3(0.0, 1.0, 0.0)) + environment_diffuse(corner, side, vec3(0.0, -1.0, 0.0))) * (look.xyz * weight);
+        probe_weight = probe_weight + weight;
+        probe_open = probe_open * (1.0 - fade);
+    }
+}
+
+// Light stepped into bands of toon_settings.x stops each, the step between two smoothed so it does not alias, then
+// kept over the floor: a light near nought shown at the floor, one far over it as it is. Both exposed.
+float toon_banded(float exposed) {
+    float result = exposed;
+    if (toon_settings.x > 0.0 && exposed > 0.0) {
+        float bands = log2(exposed) / toon_settings.x;
+        float below = floor(bands);
+        float part = smoothstep(0.5 - 2.0 * least_toon_step, 0.5 + 2.0 * least_toon_step, bands - below);
+        result = exp2((below + part) * toon_settings.x);
+    }
+    float floor_light = toon_settings.y;
+    if (floor_light > 0.0) {
+        result = result + floor_light * floor_light / (floor_light + result);
+    }
+    return result;
+}
+
+// A toon surface's light toward the eye, exposed, as lit_pixel's: alpha toon_alpha past one plus how reactive it is.
+vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel, vec3 place_x,
+                vec3 place_y, vec2 uv_x, vec2 uv_y) {
+    vec4 first = material_at(material, 0u);
+    vec4 details = material_at(material, 1u);
+    vec4 more = material_at(material, 15u);
+    vec4 surface_maps = material_at(material, 3u);
+    vec4 metal_rough = material_at(material, 2u);
+    vec4 emission = material_at(material, 4u);
+    vec4 shade_values = material_at(material, 20u);
+    vec4 shift_values = material_at(material, 21u);
+    vec4 rim_values = material_at(material, 22u);
+    vec4 matcap_values = material_at(material, 23u);
+    vec4 parametric = material_at(material, 24u);
+    vec4 animation = material_at(material, 27u);
+    vec4 maps = material_at(material, 28u);
+    vec4 highlight = material_at(material, 29u);
+    vec4 ring = material_at(material, 30u);
+    vec4 lines = material_at(material, 31u);
+    vec4 extra = material_at(material, 32u);
+    // MToon's UV animation, as the specification orders it: turned round the picture's middle, then scrolled, as far as
+    // the mask's blue says, before the material's texture transform. UniVRM scrolls first, so a picture that both scrolls
+    // and turns speeds up there; the specification is followed.
+    float moving = numbers_or(material_at(material, 26u).w, material_uv(material, picture_place), vec4(1.0)).b;
+    float seconds = clock.x;
+    float turn = animation.z * seconds * moving;
+    vec2 centred = picture_place - vec2(0.5);
+    vec2 animated = vec2(cos(turn) * centred.x + sin(turn) * centred.y, -sin(turn) * centred.x + cos(turn) * centred.y) + vec2(0.5);
+    vec2 uv = material_uv(material, animated + animation.xy * (seconds * moving));
+    vec4 base = first * picture_colour(details.x * 8.0 + details.y, uv);
+    base = vec4(decalled_colour(base.rgb), base.a);
+    surface_opacity = base.a;
+    toon_lit = base.rgb;
+    toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
+    toon_part = uint(animation.w + 0.5);
+    toon_control = numbers_or(maps.z, uv, vec4(1.0, 0.5, 1.0, 0.5));
+    toon_ramp = maps.x;
+    toon_night_ramp = maps.y;
+    toon_step = vec2(shift_values.x + numbers_or(shift_values.y, uv, vec4(0.0)).r * shift_values.z + (toon_control.y - 0.5), shift_values.w);
+    toon_highlight = highlight;
+    toon_ring = ring;
+    toon_rim_light = vec3(0.0);
+    vec3 v = eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
+    vec3 n = normalize(smooth_normal);
+    n = back_face ? -n : n;
+    vec3 face = normalize(cross(place_x, place_y));
+    face = dot(face, v) < 0.0 ? -face : face;
+    vec3 vertex_normal = n;
+    vec3 cross_y = cross(place_y, n);
+    vec3 cross_x = cross(n, place_x);
+    vec3 tangent = cross_y * uv_x.x + cross_x * uv_y.x;
+    vec3 bitangent = cross_y * uv_x.y + cross_x * uv_y.y;
+    float frame_scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-24));
+    tangent = tangent * frame_scale;
+    bitangent = bitangent * frame_scale;
+    vec3 grain_axis = axis_u - vertex_normal * dot(vertex_normal, axis_u);
+    if (dot(grain_axis, grain_axis) > 0.000001 && dot(tangent, tangent) > 0.000001) {
+        tangent = normalize(grain_axis) * (dot(tangent, grain_axis) < 0.0 ? -1.0 : 1.0);
+        vec3 other = cross(vertex_normal, tangent);
+        bitangent = dot(other, bitangent) < 0.0 ? -other : other;
+    }
+    if (metal_rough.w >= 0.0) {
+        n = mapped_normal(picture_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
+    }
+    n = decalled_normal(n);
+    float facing = dot(n, v);
+    if (facing < 0.0001) {
+        n = normalize(n + v * (0.0001 - facing));
+    }
+    // The hair's strand, shifted along the normal; the face's normal round the head and where its SDF is read.
+    vec3 strand = extra.y > 0.5 ? bitangent : tangent;
+    toon_strand = normalize(strand + n * lines.w + vec3(0.0000001));
+    toon_face_normal = n;
+    toon_face_sdf = vec4(uv, -1.0, extra.x);
+    bool has_head = toon_character != 0u && toon_character_at(3u).w >= toon_has_head;
+    if (has_head && (toon_part == toon_face || toon_part == toon_face_detail)) {
+        vec4 side = toon_character_at(0u);
+        vec4 up = toon_character_at(1u);
+        vec4 front = toon_character_at(2u);
+        vec3 radii = max(toon_character_at(3u).xyz, vec3(0.001));
+        vec3 local = vec3(dot(side.xyz, here) + side.w, dot(up.xyz, here) + up.w, dot(front.xyz, here) + front.w);
+        vec3 gradient = local / (radii * radii);
+        toon_face_normal = normalize(side.xyz * gradient.x + up.xyz * gradient.y + front.xyz * gradient.z + vec3(0.0000001));
+        if (toon_part == toon_face) {
+            toon_face_sdf.z = maps.w;
+        }
+    }
+    toon_night = toon_sky.x;
+    // The character's own shadow is for its main light.
+    uint main_sun = toon_sky.y >= 0.0 ? uint(toon_sky.y + 0.5) : 4294967295u;
+    float exposure = frame_exposure();
+    vec3 direct = vec3(0.0);
+    probes_start();
+    [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
+        direct = direct + toon_light(sun, here, n, v, face, sun == main_sun);
+    }
+    if (binned_count > 0u) {
+        float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
+        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        if (range.x <= range.y) {
+            uint first_light = uint(range.x + 0.5);
+            uint last_light = uint(range.y + 0.5);
+            ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
+            [[dont_unroll]] for (uint word = first_light / bit_lanes; word <= last_light / bit_lanes; word = word + 1u) {
+                uint low = word * bit_lanes;
+                uint bits = tile_word(tile, word);
+                if (first_light > low) {
+                    bits = bits & ((65535u << (first_light - low)) & 65535u);
+                }
+                if (last_light < low + bit_lanes - 1u) {
+                    bits = bits & ((2u << (last_light - low)) - 1u);
+                }
+                [[dont_unroll]] while (bits != 0u) {
+                    uint bit = lowest_bit(bits);
+                    bits = bits & (bits - 1u);
+                    uint binned = directional_count + low + bit;
+                    if ((light_flags & lights_have_probes) != 0u && light_at(binned, 1u).w > 5.5) {
+                        toon_probe_take(binned, here, n);
+                    } else {
+                        direct = direct + toon_light(binned, here, n, v, face, false);
+                    }
+                }
+            }
+        }
+    }
+    vec3 around = toon_everywhere(here, n, rim_values.x);
+    vec3 occluded = vec3(1.0);
+    if (surface_maps.z >= 0.0) {
+        occluded = vec3(1.0 + surface_maps.y * (picture_numbers(surface_maps.z, uv).r - 1.0));
+    }
+    vec3 indirect = toon_lit * around * occluded;
+    vec3 rim_light = toon_rim_light + around;
+    // A character's light rig, as much as it overrides the scene's: its key and rim stepped as a lamp's are, its fill
+    // taken as light from everywhere.
+    if (toon_character != 0u && toon_character_at(7u).w > 0.0) {
+        float rig = toon_character_at(7u).w;
+        toon_rim_light = vec3(0.0);
+        vec3 key_toward = toon_character_at(7u).xyz;
+        float key_shadow = toon_shadow_stepped(toon_own_shadow(here, face, own_shadow_from_key));
+        vec3 rigged = toon_response(n, v, key_toward, toon_character_at(8u).rgb, key_shadow)
+            + toon_response(n, v, toon_character_at(9u).xyz, toon_character_at(10u).rgb, 1.0);
+        vec3 fill = toon_character_at(11u).rgb;
+        direct = mix(direct, rigged, rig);
+        indirect = mix(indirect, toon_lit * fill * occluded, rig);
+        rim_light = mix(rim_light, toon_rim_light + fill, rig);
+    }
+    // The light a white surface takes here, exposed, stepped into bands and kept over the floor; the toon colour
+    // follows it.
+    float white = toon_luminance(rim_light) * exposure;
+    float kept = white > 0.0 ? toon_banded(white) / white : 0.0;
+    vec3 shown = (direct + indirect) * (exposure * kept);
+    if (white <= 0.0 && toon_settings.y > 0.0) {
+        shown = toon_shade * toon_settings.y;
+    }
+    // Emission, in nits.
+    shown = shown + decalled_emission(emission.rgb * colour_or(surface_maps.w, uv, vec4(1.0)).rgb) * exposure;
+    // The matcap and the parametric rim, times the rim's picture, lit as far as the rim lighting mix says. The matcap's
+    // across and up are square to the way to the eye, from the world's up, as UniVRM and the specification build them.
+    vec3 rim = vec3(0.0);
+    if (rim_values.y >= 0.0) {
+        vec3 world_up = vec3(0.0, 1.0, 0.0);
+        vec3 across = cross(world_up, v);
+        float across_length = length(across);
+        across = across_length > 0.0001 ? across / across_length : vec3(1.0, 0.0, 0.0);
+        vec3 upward = cross(v, across);
+        vec2 sphere_place = vec2(dot(across, n), -dot(upward, n)) * 0.5 + vec2(0.5);
+        rim = rim + matcap_values.rgb * picture_level(rim_values.y, sphere_place, 0.0).rgb;
+    }
+    rim = rim + parametric.rgb * pow(clamp(1.0 - dot(n, v) + parametric.w, 0.0, 1.0), max(matcap_values.w, 0.00001));
+    rim = rim * colour_or(rim_values.z, uv, vec4(1.0)).rgb;
+    shown = shown + rim * (rim_light * (rim_values.w * exposure * kept)) + rim * (1.0 - rim_values.w);
+    // The hair's angel ring: where its strands face the eye under the sky, lit as the rim is.
+    float ring_strongest = max(toon_ring.r, max(toon_ring.g, toon_ring.b));
+    if (toon_part == toon_hair && ring_strongest > 0.0) {
+        float along = dot(toon_strand, normalize(v + vec3(0.0, 1.0, 0.0)));
+        float band = smoothstep(0.5 - least_toon_step, 0.5 + least_toon_step, pow(sqrt(max(1.0 - along * along, 0.0)), toon_ring.w)) * toon_control.x;
+        shown = shown + toon_ring.rgb * band * mix(vec3(1.0), rim_light * (exposure * kept), rim_values.w);
+    }
+    // The air between, as on any surface.
+    if ((light_flags & lighting_has_sky) != 0u && eye_place.w < 0.5 && sky_planet.w > 0.0) {
+        aerial_perspective(pixel * screen.zw, length(here - eye_place.xyz) * 0.001);
+        shown = shown * aerial_through + aerial_light * exposure;
+    }
+    // Inner lines the control map paints, where its blue is dark.
+    shown = mix(lines.rgb, shown, smoothstep(0.35, 0.65, toon_control.z));
+    vec3 result = clamp(shown, vec3(0.0), vec3(most_light));
+    if (!(result.r + result.g + result.b >= 0.0)) {
+        result = vec3(0.0);
+    }
+    return vec4(result, 1.0 + toon_alpha + clamp(more.y, 0.0, 1.0));
+}

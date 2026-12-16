@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A character's own sharp shadow: its toon surfaces but its face's, seen from its main light through its tile of the
+// toon atlas (toon-draw.fxs's rows), depth alone: each texel how far along the light, from nought at the near side of
+// the sphere round the character to one at its far side, the nearest of them is; one where nothing is. Included after
+// the picture functions.
+#include "toon-draw.fxs"
+
+varying vec2 uv;
+
+vertex {
+    vec4 whole = vec4(placed(draw_world_x, draw_world_y, draw_world_z, place), 1.0);
+    vec2 texel = vec2(dot(draw_shadow_x, whole), dot(draw_shadow_y, whole));
+    position = vec4(texel.x / draw_tile.z * 2.0 - 1.0, 1.0 - texel.y / draw_tile.z * 2.0, clamp(dot(draw_shadow_z, whole), 0.0, 1.0), 1.0);
+    uv = picture_place;
+}
+
+fragment {
+    if (cut_away(draw_material, uv)) {
+        discard;
+    }
+}

@@ -7,12 +7,24 @@
 #include "lit.fxs"
 
 const uint late_bit = 2147483648u;
+// The bits of a cluster's number below the late bit that say which toon character its instance belongs to (plus one),
+// and those that are the cluster's own.
+const uint character_shift = 24u;
+const uint character_bits = 127u;
+const uint cluster_bits = 16777215u;
+
+// The toon atlas: the characters' own shadows (toon.fxs).
+texture2d toon_atlas : 14;
 // The light count view's scale: this many lights is red.
 const float most_lights_shown = 32.0;
 
 // What is behind a solid surface is not drawn yet: the light from everywhere comes through it instead.
 vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
     return ambient.rgb;
+}
+
+float toon_atlas_depth(ivec2 texel) {
+    return texel_fetch(toon_atlas, texel, 0).r;
 }
 
 // Blue through green and yellow to red, as level goes from nought to one.
@@ -24,6 +36,7 @@ vec3 heat(float level) {
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
     if (debug_view == view_lit || debug_view == view_exposure) {
+        toon_character = (number >> character_shift) & character_bits;
         result = subsurface_split(lit_pixel(here, vertex_normal, axis_u, picture_place, chosen, back_face, pixel), pixel);
         if (debug_view == view_exposure) {
             // How far each pixel is from the middle grey exposure aims at, a colour a stop.
@@ -37,7 +50,7 @@ vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place
         vec4 details = material_details(chosen);
         vec2 uv = material_uv(chosen, picture_place);
         vec4 unlit = material_colour(chosen) * picture_colour(details.x * 8.0 + details.y, uv);
-        vec4 shown = debug_look(vec4(unlit.rgb, 1.0), number & (late_bit - 1u), (number & late_bit) != 0u, n, motion);
+        vec4 shown = debug_look(vec4(unlit.rgb, 1.0), number & cluster_bits, (number & late_bit) != 0u, n, motion);
         if (debug_view == view_light_count) {
             float count = lights_reaching(here, pixel);
             shown = vec4(count > 0.0 ? heat(count / most_lights_shown) : vec3(0.02), 1.0);

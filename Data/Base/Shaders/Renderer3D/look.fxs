@@ -34,6 +34,7 @@
 //  29  tangent rotation, subsurface scatter anisotropy, unused, unused
 //  30-36  OpenPBR's pictures, four a texel, in the order of OpenPbrInput: each its picture times four plus its channel
 //  37  how far light goes under the surface for red, green and blue (metres), how thick it is for light from behind
+//  20-32  a toon material's in place of OpenPBR's, as toon.fxs lays them out
 //  47  the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, unused,
 //      unused
 //  48-63  the custom surface shader's own numbers, each a texel
@@ -79,6 +80,8 @@ const uint material_blend = 131072u;
 const uint material_weighted_blend = 262144u;
 // Running a custom surface shader (custom-surfaces.fxs).
 const uint material_custom = 524288u;
+// Drawn by the toon model (toon.fxs).
+const uint material_toon = 1048576u;
 
 ivec2 material_texel(uint material, uint texel) {
     uint index = material & material_index_mask;

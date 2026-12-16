@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the toon draws share: the outlines' prepass and shading and the characters' own shadows. Each draw is a toon
+// surface of an instance, the pool's vertices (types.fxs's Vertex) drawn by its corners' indices from where its
+// instance's vertices start, and its numbers in a slot of their own of a uniform buffer. An outline's vertex is
+// pushed out along its outline normal, smoothed across the seams, by MToon's outline width: in metres in the world,
+// or as a share of the screen's height as UniVRM draws it, times the width picture's green. Included after the picture functions by a pass
+// that includes types.fxs, view.fxs, placing.fxs and look.fxs.
+
+// A vertex of the pool, now and, for the outlines' motion, as the frame before left it.
+attribute vec3 place : 0;
+attribute uint normal_word : 1;
+attribute vec2 picture_place : 2;
+attribute uint outline_word : 3;
+attribute vec3 previous_place : 4;
+attribute uint previous_outline_word : 5;
+
+uniform ToonDraw : 4 {
+    // The instance's rows, now and the frame before.
+    vec4 draw_world_x;
+    vec4 draw_world_y;
+    vec4 draw_world_z;
+    vec4 draw_previous_x;
+    vec4 draw_previous_y;
+    vec4 draw_previous_z;
+    // An own shadow's rows, from the world to its tile's texels across and down and its depth along the light, from
+    // nought to one across the sphere round the character; and its tile's side in texels, in z.
+    vec4 draw_shadow_x;
+    vec4 draw_shadow_y;
+    vec4 draw_shadow_z;
+    vec4 draw_tile;
+    // The camera's way forward, and one over the tangent of half its height's angle: the distance at which its view is
+    // two metres tall (nought for an orthographic camera).
+    vec4 draw_lens;
+    uint draw_material;
+    // Bit 0: both faces are drawn; bit 1: the instance is mirrored, its front faces wound the other way.
+    uint draw_flags;
+    // The character it belongs to, plus one; nought for none.
+    uint draw_character;
+    uint draw_unused;
+}
+
+const uint toon_draw_double_sided = 1u;
+const uint toon_draw_mirrored = 2u;
+const float outline_width_world = 1.0;
+const float outline_width_screen = 2.0;
+
+// The world's way an outline's vertex is pushed out along: its outline normal, or its normal where it has none.
+vec3 outline_way(uint outline, uint normal, vec4 row_x, vec4 row_y, vec4 row_z) {
+    return normalize(turned(row_x, row_y, row_z, unfolded(outline != 0u ? outline : normal)));
+}
+
+// Where an outline's vertex at world_place is drawn, pushed out along way by its material's outline width (times the
+// green of its picture), through seen_by: in the world, or across the screen as far as a share of its height. As UniVRM
+// draws it, a screen outline widens with the distance only until the view is two metres tall there, past which it
+// thins, and it is pushed less where its way turns toward the camera.
+vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_place, uint material) {
+    vec4 widths = material_at(material, 25u);
+    float width = widths.y;
+    if (widths.z >= 0.0) {
+        width = width * picture_numbers_level(widths.z, material_uv(material, picture_place), 0.0).g;
+    }
+    vec4 result = seen_by * vec4(world_place, 1.0);
+    if (widths.x > 0.5 && widths.x < 1.5) {
+        result = seen_by * vec4(world_place + way * width, 1.0);
+    } else if (widths.x > 1.5) {
+        vec2 across = (seen_by * vec4(way, 0.0)).xy;
+        float across_length = length(across);
+        if (across_length > 0.000001) {
+            float reach = draw_lens.w > 0.0 ? min(result.w, draw_lens.w) : result.w;
+            float facing = dot(way, draw_lens.xyz);
+            float push = 2.0 * width * reach * clamp(1.0 - facing * facing, 0.0, 1.0);
+            result = vec4(result.xy + across / across_length * vec2(screen.y * screen.z, 1.0) * push, result.z, result.w);
+        }
+    }
+    return result;
+}
+
+// Whether a material's alpha at a place on its pictures is under its cutoff.
+bool cut_away(uint material, vec2 picture_place) {
+    vec4 details = material_details(material);
+    float alpha = material_colour(material).a * picture_colour(details.x * 8.0 + details.y, material_uv(material, picture_place)).a;
+    return alpha < details.z;
+}

@@ -83,6 +83,26 @@ public sealed class Mesh3D
 
     internal uint[]? Tangents { get; private set; }
 
+    /// <summary>The normals a toon outline's hull is pushed out along: each vertex's normal averaged with those of every
+    /// vertex at its place, so the hull does not split where the mesh is cut; made from <see cref="Normals"/> when
+    /// first drawn with an outline if none was given (an importer's are).</summary>
+    public Vector3[]? OutlineNormals { get; set; }
+
+    internal void PrepareOutlineNormals()
+    {
+        if (OutlineNormals is not null) return;
+        var sums = new Dictionary<Vector3, Vector3>(VertexCount);
+        for (var vertex = 0; vertex < VertexCount; vertex++)
+            sums[Positions[vertex]] = sums.GetValueOrDefault(Positions[vertex]) + Normals[vertex];
+        var outlines = new Vector3[VertexCount];
+        for (var vertex = 0; vertex < VertexCount; vertex++)
+        {
+            var sum = sums[Positions[vertex]];
+            outlines[vertex] = sum.LengthSquared() > 1e-12f ? Vector3.Normalize(sum) : Normals[vertex];
+        }
+        OutlineNormals = outlines;
+    }
+
     // Average each chart's U direction at shared vertices before interpolation. A triangle's
     // own UV gradient leaves discontinuities in narrow anisotropic highlights.
     internal void PrepareTangents()

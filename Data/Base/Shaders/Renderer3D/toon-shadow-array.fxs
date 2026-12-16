@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The characters' own shadows (toon-shadow-draw.fxs), their pictures from the layers of one array, where
+// there is no table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+
+texture2d_array pictures : 2;
+
+// A picture's number is its layer times eight, plus a sampler the array does without.
+vec4 picture_colour(float code, vec2 at) {
+    return sample(pictures, vec3(at, floor(code * 0.125)));
+}
+
+// Every layer is sRGB: a picture of numbers is read back to what was written.
+vec4 picture_numbers(float code, vec2 at) {
+    vec4 read = picture_colour(code, at);
+    return vec4(encoded(read.rgb), read.a);
+}
+
+vec4 picture_level(float code, vec2 at, float level) {
+    return sample_level(pictures, vec3(at, floor(code * 0.125)), level);
+}
+
+vec4 picture_numbers_level(float code, vec2 at, float level) {
+    vec4 read = picture_level(code, at, level);
+    return vec4(encoded(read.rgb), read.a);
+}
+
+#include "toon-shadow-draw.fxs"

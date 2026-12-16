@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The toon outlines' prepass: each outlined toon surface's inverted hull (toon-draw.fxs) drawn into the frame's depth
+// and the prepass's target, its normal and its motion, only its faces turned away from the eye, so that it shows only
+// past the surface's edge and line art and temporal antialiasing take it as they take the surfaces. Its shading is
+// outline-draw.fxs's. Included after the picture functions.
+#include "toon-draw.fxs"
+
+varying vec3 normal;
+varying vec4 now_place;
+varying vec4 before_place;
+varying vec2 uv;
+
+vertex {
+    vec3 world_place = placed(draw_world_x, draw_world_y, draw_world_z, place);
+    vec3 way = outline_way(outline_word, normal_word, draw_world_x, draw_world_y, draw_world_z);
+    position = outline_position(view_projection, world_place, way, picture_place, draw_material);
+    now_place = outline_position(motion_view_projection, world_place, way, picture_place, draw_material);
+    vec3 before = placed(draw_previous_x, draw_previous_y, draw_previous_z, previous_place);
+    vec3 before_way = outline_way(previous_outline_word, normal_word, draw_previous_x, draw_previous_y, draw_previous_z);
+    before_place = outline_position(previous_view_projection, before, before_way, picture_place, draw_material);
+    normal = turned(draw_world_x, draw_world_y, draw_world_z, unfolded(normal_word));
+    uv = picture_place;
+}
+
+fragment {
+    bool back_face = (draw_flags & toon_draw_mirrored) != 0u ? front_facing : !front_facing;
+    if (!back_face || cut_away(draw_material, uv)) {
+        discard;
+    }
+    vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
+    target = vec4(folded(-normalize(normal)), motion);
+}

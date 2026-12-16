@@ -135,11 +135,11 @@ public sealed class RenderGraph
         _resources[resource.Index] = entry;
     }
 
-    /// <summary>A short-lived texture's new shape: the frame's textures are given out again before it next runs.</summary>
+    /// <summary>A short-lived texture's new shape or uses: the frame's textures are given out again before it next runs.</summary>
     public void Resize(GraphResource resource, TextureDesc desc)
     {
         var entry = _resources[resource.Index];
-        entry.Desc = desc;
+        (entry.Desc, entry.Storage) = (desc, (desc.Usage & Usage.Storage) != 0);
         _resources[resource.Index] = entry;
         _compiled = false;
     }

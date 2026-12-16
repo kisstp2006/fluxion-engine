@@ -36,7 +36,7 @@ public enum Transparency3D : byte
 /// geometry normal, emission and geometry opacity. Light under the surface (<see cref="Subsurface"/>) is scattered on
 /// the screen by Burley's normalized diffusion in either model. Blended, transmitting and refracting surfaces are drawn
 /// after the solid ones, over a blurred picture of them. A <see cref="Surface"/> shader changes what the rest says
-/// before it is lit.</summary>
+/// before it is lit. With a <see cref="Toon"/> it is drawn by MToon 1.0 instead.</summary>
 public sealed class Material
 {
     public string Name { get; init; } = "material";
@@ -134,6 +134,10 @@ public sealed class Material
 
     /// <summary>The layers of OpenPBR 1.1 past the common ones; none for glTF's metal and roughness.</summary>
     public OpenPbrSurface? OpenPbr { get; set; }
+
+    /// <summary>Drawn by MToon 1.0 and the toon extras instead of either physical model, where it has one: its colour,
+    /// picture, normal map, emission and alpha are MToon's base colour, normal and emission.</summary>
+    public ToonSurface? Toon { get; set; }
 
     /// <summary>A custom surface shader run on what the rest says, before it is lit; drawn plain where it has a
     /// <see cref="SurfaceShader3D.Problem"/>.</summary>

@@ -3,8 +3,8 @@
 // ior, specular, iridescence, anisotropy, emissive_strength, dispersion), lit by the suns, by every
 // binned light that reaches the pixel and by the light from everywhere, and exposed. Each extension is compiled in only
 // where features.fxs says a material of the frame has it. A material with OpenPBR's layers is drawn by openpbr.fxs
-// instead, lit by the same lights. Light that goes under a surface to come out further round it (subsurface scattering)
-// is gathered apart, for subsurface_split to leave to the subsurface pass; light let through a thin surface comes from
+// instead, lit by the same lights, and one of the toon model by toon.fxs. Light that goes under a surface to come out
+// further round it (subsurface scattering) is gathered apart, for subsurface_split to leave to the subsurface pass; light let through a thin surface comes from
 // behind it. A material with a custom surface shader (custom-surfaces.fxs) has it change what its material says before
 // any of that, in either model or unlit. Included after brdf.fxs, lighting.fxs, lights.fxs, look.fxs and features.fxs by a shading pass that has
 // defined, for a picture's number and a place on it:
@@ -22,6 +22,7 @@
 #include "sky-ambient.fxs"
 #include "decals.fxs"
 #include "probe-ambient.fxs"
+#include "toon.fxs"
 
 const float most_light = 60000.0;
 // How far a sun's contact shadow is let reach: it has no distance of its own.
@@ -472,6 +473,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         lay_decals(here, back_face ? -decal_n : decal_n, place_x, place_y, pixel, material, picture_place);
     }
     surface_opacity = base.a;
+    if (compiled(material_toon) && (flags & material_toon) != 0u) {
+        return toon_pixel(here, smooth_normal, axis_u, picture_place, material, back_face, pixel, place_x, place_y, uv_x, uv_y);
+    }
     bool custom = runs_custom(flags);
     if ((flags & material_unlit) != 0u) {
         if (custom) {

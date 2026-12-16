@@ -59,6 +59,9 @@ internal struct GpuVertex
     public uint Normal;
     public Vector2 Uv;
     public uint Tangent;
+    /// <summary>The normal a toon outline's hull is pushed out along, folded as <see cref="Normal"/> is: smoothed across
+    /// the seams where the mesh is cut, so the hull does not split there; nought for the normal itself.</summary>
+    public uint Outline;
 }
 
 [StructLayout(LayoutKind.Sequential)]

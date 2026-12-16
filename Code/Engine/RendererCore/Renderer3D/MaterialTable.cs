@@ -32,8 +32,10 @@ internal enum MaterialFeatures : uint
     WeightedBlend = 262144,
     /// <summary>A custom surface shader's.</summary>
     Custom = 524288,
+    /// <summary>Drawn by MToon and the toon extras.</summary>
+    Toon = 1048576,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
-    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | Subsurface | Translucent | Custom,
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | Subsurface | Translucent | Custom | Toon,
 }
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
@@ -279,11 +281,15 @@ internal sealed class MaterialTable : IDisposable
         if (_layersChanged) WriteLayers();
     }
 
-    private float PictureCode(Handle<Picture> handle)
+    /// <summary>A picture's code, read with its own sampling and the sampling <paramref name="also"/> says: a ramp's
+    /// ends are never wrapped into each other.</summary>
+    private float PictureCode(Handle<Picture> handle, PictureSampling also = 0)
     {
         if (handle.IsNone || _resources.Get(handle) is not { } picture) return NoPicture;
-        return PictureOf(handle) * SamplerKinds + (int)picture.Sampling;
+        return PictureOf(handle) * SamplerKinds + (int)(picture.Sampling | also);
     }
+
+    private const PictureSampling Clamped = PictureSampling.ClampU | PictureSampling.ClampV;
 
     private static MaterialFeatures FeaturesOf(Material material)
     {
@@ -300,7 +306,8 @@ internal sealed class MaterialTable : IDisposable
         if (material.Iridescence > 0) features |= MaterialFeatures.Iridescence;
         if (material.Anisotropy != 0) features |= MaterialFeatures.Anisotropy;
         if (material.Dispersion != 0) features |= MaterialFeatures.Dispersion;
-        if (material.OpenPbr is { } open)
+        if (material.Toon is not null) features |= MaterialFeatures.Toon;
+        else if (material.OpenPbr is { } open)
         {
             features |= MaterialFeatures.OpenPbr;
             if (open.TransmissionWeight > 0) features |= MaterialFeatures.Transmission;
@@ -346,7 +353,8 @@ internal sealed class MaterialTable : IDisposable
         Put(texels, 14, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
         Put(texels, 15, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), 0);
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
-        if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
+        if (material.Toon is { } toon) WriteToon(texels, toon);
+        else if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
         WriteSurface(texels, material, (features & MaterialFeatures.Custom) != 0);
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
@@ -446,6 +454,31 @@ internal sealed class MaterialTable : IDisposable
             var code = PictureCode(map.Picture);
             if (code >= 0) codes[input] = code * ChannelsPerCode + (int)map.Channel;
         }
+    }
+
+    /// <summary>Texels 20 to 32: MToon's numbers and pictures and the toon extras', in place of OpenPBR's, which a toon
+    /// material has none of.</summary>
+    private void WriteToon(Span<float> texels, ToonSurface toon)
+    {
+        var (shade, matcap, rim, outline) = (toon.ShadeColor, toon.MatcapColor, toon.ParametricRimColor, toon.OutlineColor);
+        var (highlight, ring, line) = (toon.HighlightColor, toon.AngelRingColor, toon.InnerLineColor);
+        Put(texels, 20, shade.X, shade.Y, shade.Z, PictureCode(toon.ShadeMultiplyPicture));
+        Put(texels, 21, Math.Clamp(toon.ShadingShift, -1, 1), PictureCode(toon.ShadingShiftPicture), toon.ShadingShiftPictureScale,
+            Math.Clamp(toon.ShadingToony, 0, 1));
+        Put(texels, 22, Math.Clamp(toon.GiEqualization, 0, 1), PictureCode(toon.MatcapPicture), PictureCode(toon.RimMultiplyPicture),
+            Math.Clamp(toon.RimLightingMix, 0, 1));
+        Put(texels, 23, matcap.X, matcap.Y, matcap.Z, MathF.Max(toon.ParametricRimFresnelPower, 0));
+        Put(texels, 24, rim.X, rim.Y, rim.Z, toon.ParametricRimLift);
+        Put(texels, 25, toon.Outlined ? (float)toon.OutlineWidthMode : 0, MathF.Max(toon.OutlineWidth, 0), PictureCode(toon.OutlineWidthPicture),
+            Math.Clamp(toon.OutlineLightingMix, 0, 1));
+        Put(texels, 26, outline.X, outline.Y, outline.Z, PictureCode(toon.UvAnimationMaskPicture));
+        Put(texels, 27, toon.UvAnimationScrollXSpeed, toon.UvAnimationScrollYSpeed, toon.UvAnimationRotationSpeed, (float)toon.Part);
+        Put(texels, 28, PictureCode(toon.RampPicture, Clamped), PictureCode(toon.NightRampPicture, Clamped), PictureCode(toon.ControlPicture),
+            PictureCode(toon.FaceShadowPicture));
+        Put(texels, 29, highlight.X, highlight.Y, highlight.Z, MathF.Max(toon.HighlightGloss, 1));
+        Put(texels, 30, ring.X, ring.Y, ring.Z, MathF.Max(toon.AngelRingGloss, 1));
+        Put(texels, 31, line.X, line.Y, line.Z, toon.HairHighlightShift);
+        Put(texels, 32, MathF.Max(toon.FaceShadowSoftness, 0.0001f), toon.StrandsAlongV ? 1 : 0, 0, 0);
     }
 
     /// <summary>How much of what leaves the base comes back from inside the coat (OpenPBR's internal diffuse reflection
