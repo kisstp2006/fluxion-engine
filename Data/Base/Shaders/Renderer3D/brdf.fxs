@@ -2,8 +2,9 @@
 // The physical lighting core every lit shading model shares: GGX with height-correlated Smith masking, round and drawn
 // out along a grain; the light one bounce loses given back from the table of what a surface reflects; Schlick's and
 // F82-tint Fresnel; Lambert; Zeltner's microfibre sheen; Belcour's thin film; and specular and horizon occlusion.
-// Included by the lit passes. Reads the table at slot 6: what a surface of a roughness reflects seen from an angle,
-// (scale, bias) of its colour at a glance (Karis's split sum) in red and green.
+// Included by the lit passes. Reads the lighting tables at slot 6: at the top left, what a surface of a roughness
+// reflects seen from an angle, (scale, bias) of its colour at a glance (Karis's split sum) in red and green; beside
+// it, lights.fxs's gloss transforms for area lights; under both, shadows.fxs's blue noise.
 
 texture2d lighting_tables : 6;
 // The tables' texels across and down (Renderer3D's LightingTables).
