@@ -5,12 +5,13 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Renderer3D;
+using Fluxion.Rhi;
 
 /// <summary>Shadows: each scene drawn without and then with them, the lit surfaces checked to be as lit as before (no
 /// acne) and the shadows checked to be where they fall, touching what casts them (no peter-panning): a box under the sun
 /// at noon and by moonlight; a low lamp grazing a bumpy wall, dim and bright; a spot over a ball; a point light's cube
-/// round four boxes; a box moving and then standing still; the camera sliding so the sun's cascades scroll; and the
-/// moments the fog and what lets light through read.</summary>
+/// round four boxes; a box moving and then standing still; the camera sliding so the sun's cascades scroll; a card cut
+/// out where its texture transform puts the cut; and the moments the fog and what lets light through read.</summary>
 static class Shadows
 {
     /// <summary>How far a lit pixel may be from the same without shadows, and the most a shadow may let through.</summary>
@@ -37,6 +38,7 @@ static class Shadows
         Contact(graphics, files, path, check);
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
+        CutOut(graphics, files, path, check);
     }
 
     /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,
@@ -95,6 +97,30 @@ static class Shadows
         check(At(stage, off, new Vector3(-0.03f, 0, 0)) > 0.1f, $"{path}: the contact test starts with a lit floor");
         Compare(stage, off, on, [new(-0.18f, 0, 0), new(-0.03f, 0, 0.3f)], LitTolerance,
             [new(-0.03f, 0, 0)], Shadowed, $"{path}, contact shadow alone", check);
+    }
+
+    /// <summary>A card a metre up, the right of its picture cut out and the picture turned round by the material's
+    /// texture transform, under the sun 45 degrees up toward +x: the shadow is of the half the transform keeps, as the
+    /// card is drawn, and not of the half its mesh's own places would keep.</summary>
+    private static void CutOut(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        using var stage = Lit(graphics, files, path, SunCamera, SunTarget, lux * MathF.Sqrt(0.5f) * Grey / MathF.PI);
+        Ground(stage);
+        var picture = stage.Resources.Add("cut-out", new Picture(2, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255, 255, 255, 255, 0]])
+        {
+            Sampling = PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV,
+        });
+        var card = stage.Resources.Add("card", new Material
+        {
+            Picture = picture, AlphaMode = AlphaMode3D.Mask, PictureScale = new Vector2(-1, 1), PictureOffset = Vector2.UnitX,
+        });
+        stage.Place(stage.Mesh("card", Mesh3D.Plane(2, card)), new Vector3(0, 1, 0));
+        Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -1, 0))).Add(new Shadow3D());
+        var drawn = stage.Draw(FirstFrames);
+        // The kept half, x from 0 to 1, falls on the ground from -1 to 0; the cut one would from -2 to -1.
+        var (kept, cut) = (At(stage, drawn, new Vector3(-0.3f, 0, 0)), At(stage, drawn, new Vector3(-1.5f, 0, 0)));
+        check(kept <= cut * Shadowed, $"{path}, a card cut out where its texture transform puts the cut: its shadow is of what is kept ({kept / cut:P0} let through)");
     }
 
     private static Entity Ground(Stage stage) =>

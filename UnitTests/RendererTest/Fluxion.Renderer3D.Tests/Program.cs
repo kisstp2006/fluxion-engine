@@ -647,20 +647,28 @@ static class Pictures
             _ = behind;
         }
 
-        using (var stage = new Stage(graphics, files, path))
-        {
-            // Two texels, the left white and the right cut out.
-            var cutOut = stage.Resources.Add("cut-out", new Picture(2, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255, 255, 255, 255, 0]])
+        // Two texels, the left white and the right cut out; then turned round by the material's texture transform, which
+        // the cut follows as the lit pass does.
+        foreach (var turned in (bool[])[false, true])
+            using (var stage = new Stage(graphics, files, path))
             {
-                Sampling = PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV,
-            });
-            var material = stage.Resources.Add("masked", new Material { Picture = cutOut, AlphaMode = AlphaMode3D.Mask });
-            stage.Place(stage.Mesh("card", Mesh3D.Plane(2, material)), Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2));
-            var picture = stage.Draw(2);
-            var left = At(picture, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 0, 0)));
-            var right = At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, 0, 0)));
-            check(Near(left, 255, 255, 255) && IsBackground(right), $"{path}: a picture's cut-out leaves the background ({left}, {right})");
-        }
+                var cutOut = stage.Resources.Add("cut-out", new Picture(2, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255, 255, 255, 255, 0]])
+                {
+                    Sampling = PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV,
+                });
+                var material = stage.Resources.Add("masked", new Material
+                {
+                    Picture = cutOut, AlphaMode = AlphaMode3D.Mask,
+                    PictureScale = turned ? new Vector2(-1, 1) : Vector2.One, PictureOffset = turned ? Vector2.UnitX : Vector2.Zero,
+                });
+                stage.Place(stage.Mesh("card", Mesh3D.Plane(2, material)), Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2));
+                var picture = stage.Draw(2);
+                var left = At(picture, graphics.Width, stage.PixelOf(new Vector3(-0.5f, 0, 0)));
+                var right = At(picture, graphics.Width, stage.PixelOf(new Vector3(0.5f, 0, 0)));
+                var (kept, cut) = turned ? (right, left) : (left, right);
+                check(Near(kept, 255, 255, 255) && IsBackground(cut),
+                      $"{path}: a picture's cut-out leaves the background{(turned ? " where its texture transform puts it" : "")} ({left}, {right})");
+            }
 
         using (var stage = new Stage(graphics, files, path))
         {

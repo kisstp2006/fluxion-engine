@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels whose alpha is under their
-// material's cutoff: their pictures from the table.
+// The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels whose alpha, read where the
+// material's texture transform puts it, is under their material's cutoff: their pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -14,7 +14,7 @@ sampler samplers[];
 fragment {
     uint chosen_material = uint(material);
     vec4 details = material_details(chosen_material);
-    float alpha = material_colour(chosen_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), uv).a;
+    float alpha = material_colour(chosen_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(chosen_material, uv)).a;
     if (alpha < details.z) {
         discard;
     }

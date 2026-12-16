@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The compute path's shadow casters of alpha-tested surfaces, as shadow-draw.fxs draws solid ones, leaving out the
-// pixels whose alpha is under their material's cutoff: their pictures from the table.
+// pixels whose alpha, read where the material's texture transform puts it, is under their material's cutoff: their
+// pictures from the table.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -26,7 +27,7 @@ vertex {
 fragment {
     uint chosen = uint(material);
     vec4 details = material_details(chosen);
-    float alpha = material_colour(chosen).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), uv).a;
+    float alpha = material_colour(chosen).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(chosen, uv)).a;
     if (alpha < details.z) {
         discard;
     }
