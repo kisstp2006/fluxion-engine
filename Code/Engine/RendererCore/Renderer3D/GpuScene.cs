@@ -22,6 +22,9 @@ internal sealed class GpuScene : IDisposable
     internal const uint RunLength = 32;
     /// <summary>Rows compared at once against what they were; a block that differs is compared row by row.</summary>
     private const int CompareBlock = 32;
+    /// <summary>Where an instance's flags keep its toon character, plus one (types.fxs's instance_character).</summary>
+    internal const int CharacterShift = 24;
+    internal const uint CharacterMask = 127u << CharacterShift;
 
     private struct Slot
     {
@@ -57,6 +60,8 @@ internal sealed class GpuScene : IDisposable
     private readonly List<int> _bent = [];
     // One bit per slot. Visit transparent instances in slot order without reading every transform.
     private ulong[] _after = [];
+    // One bit per slot whose mesh has toon surfaces.
+    private ulong[] _toon = [];
     private ulong _structure = ulong.MaxValue;
     private GameWorld? _world;
     private long _frame;
@@ -88,6 +93,9 @@ internal sealed class GpuScene : IDisposable
     /// <summary>Runs of <see cref="RunLength"/> meshlets of one kind over every instance's mesh: the most work items
     /// culling hands on.</summary>
     public long MeshletRuns { get; private set; }
+
+    /// <summary>The toon character an entity's instance belongs to, plus one, or nought: set by the toon renderer.</summary>
+    internal Func<GameWorld, EntityId, uint>? CharacterOf { get; set; }
 
     /// <summary>A rise each time the slots are laid out again: what was kept by slot is stale.</summary>
     internal int Layout { get; private set; }
@@ -203,6 +211,19 @@ internal sealed class GpuScene : IDisposable
         }
     }
 
+    /// <summary>Hands <paramref name="draws"/> each instance whose mesh has toon surfaces.</summary>
+    internal void OfferToon(ToonRenderer3D draws)
+    {
+        for (var word = 0; word < _toon.Length; word++)
+        {
+            for (var bits = _toon[word]; bits != 0; bits &= bits - 1)
+            {
+                var slot = word * 64 + BitOperations.TrailingZeroCount(bits);
+                draws.Offer(_pool.Entries[_slots[slot].Mesh].Toon, Instances[slot]);
+            }
+        }
+    }
+
     /// <summary>Whether rows' bytes are as they were kept.</summary>
     private static bool Same<T>(ReadOnlySpan<T> now, ReadOnlySpan<T> kept, int from, int rows) where T : unmanaged =>
         MemoryMarshal.AsBytes(now.Slice(from, rows)).SequenceEqual(MemoryMarshal.AsBytes(kept.Slice(from, rows)));
@@ -252,6 +273,7 @@ internal sealed class GpuScene : IDisposable
         }
         _slots = slots;
         _after = new ulong[(count + 63) / 64];
+        _toon = new ulong[(count + 63) / 64];
         _everyFrame.Clear();
         _waiting.Clear();
         _movedLast.Clear();
@@ -286,6 +308,7 @@ internal sealed class GpuScene : IDisposable
             if (!kept.Waiting && mesh is null && !instance.Mesh.IsNone) _waiting.Add(slot);
             kept.Waiting = mesh is null && !instance.Mesh.IsNone;
             if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
+            _toon[slot >> 6] &= ~(1UL << (slot & 63));
             gpu.Layers = 0;
             gpu.Mesh = 0;
             CountRuns(ref kept, 0);
@@ -297,12 +320,15 @@ internal sealed class GpuScene : IDisposable
         var bit = 1UL << (slot & 63);
         if (entry.After.Length != 0) _after[slot >> 6] |= bit;
         else _after[slot >> 6] &= ~bit;
+        if (entry.Toon.Length != 0) _toon[slot >> 6] |= bit;
+        else _toon[slot >> 6] &= ~bit;
+        var character = entry.Toon.Length != 0 && CharacterOf is { } characterOf ? characterOf(_world!, entity) << CharacterShift : 0;
         var matrix = placed.Matrix;
         var moved = kept.Mesh != entry.Index || matrix != kept.World;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
         var casts = instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0;
         if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)
-            && (gpu.Flags & (uint)InstanceFlags.CastsShadow) == casts) return;
+            && (gpu.Flags & (uint)InstanceFlags.CastsShadow) == casts && (gpu.Flags & CharacterMask) == character) return;
         if (moved)
         {
             kept.MovedFrame = _frame;
@@ -338,7 +364,7 @@ internal sealed class GpuScene : IDisposable
             gpu.VertexBase = gpu.PreviousVertexBase = (uint)entry.VertexBase;
             gpu.Sphere = WorldSphere(mesh.Bounds, matrix, scale);
         }
-        gpu.Flags = (uint)flags;
+        gpu.Flags = (uint)flags | character;
         Instances.Changed(slot, 1);
         Written++;
     }

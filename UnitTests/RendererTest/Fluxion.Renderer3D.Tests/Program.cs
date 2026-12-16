@@ -10,7 +10,9 @@
 // model there; with "bistro FOLDER", Lumberyard Bistro's exterior unpacked there, walked through with its meshes'
 // levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its
 // pictures' levels within the megabytes given after those. With "shadows [backend] [low]", the shadows alone, on the
-// first GPU or the low-power one. With "decals [backend]", the decals alone.
+// first GPU or the low-power one. With "decals [backend]", the decals alone; with "toon [backend] [part]", the toon
+// surfaces alone, or one part of them; with "toonbench [backend]", the toon passes timed alone; with "toonlook
+// [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -115,6 +117,39 @@ if (mode == "decals")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         Decals.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+if (mode == "toon")
+{
+    // Toon surfaces alone, on the first GPU through Direct3D 12 or the backend named, on each path it has.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+    {
+        Toon.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what), args.Length > 2 ? args[2] : null);
+        if (args.Length <= 2 || args[2].Equals("avatar", StringComparison.OrdinalIgnoreCase))
+            ToonAvatar.Run(gpu, path, folder, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    }
+    return;
+}
+if (mode == "toonbench")
+{
+    // The toon characters' passes timed alone at 1080p, on the first GPU through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        ToonBench.Run(gpu, files, path, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
+    return;
+}
+if (mode == "toonlook")
+{
+    // The avatar FLUXION_TEST_VRM names drawn as plain MToon draws it, on the first GPU through Direct3D 12 or the
+    // backend named, its cameras written beside its pictures for comparing with another MToon renderer.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(720, 960, software: false, backend: backend);
+    ToonAvatar.Look(gpu, folder);
     return;
 }
 if (mode == "surfaces")
@@ -357,6 +392,9 @@ foreach (var (name, open) in setups)
             Console.WriteLine($"{name}, {path}: custom surface shaders drawn as their materials and their own numbers say");
             Decals.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: box and mesh decals laid on every channel, in their order, faded and thousands at once");
+            Toon.Run(graphics, files, path, Check);
+            ToonAvatar.Run(graphics, path, folder, Check);
+            Console.WriteLine($"{name}, {path}: toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say");
             // The spheres and the matrix are for the GPUs; WARP would take minutes over them.
             if (!graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal))
             {
@@ -986,6 +1024,7 @@ static class Bench
                         // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
                         if (!roomsOnly && height == 1080) Grid(graphics, files, path, label);
                         if (!roomsOnly && height == 1080) MaterialsBench.Run(graphics, files, path, label);
+                        if (!roomsOnly && height == 1080) ToonBench.Run(graphics, files, path, label);
                         if (!roomsOnly) StressRooms(graphics, files, path, label, lit: false);
                         var litFrame = StressRooms(graphics, files, path, label, lit: true, matchZig: roomsOnly);
                         if (!roomsOnly || profileShadows) StressRooms(graphics, files, path, label, lit: true, shadowed: true, litFrame, matchZig: roomsOnly);

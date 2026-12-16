@@ -10,6 +10,7 @@
 // this frame's view depth for the next.
 #include "view.fxs"
 #include "lighting.fxs"
+#include "toon-alpha.fxs"
 
 texture2d frame_light : 0;
 texture2d depth : 1;
@@ -109,8 +110,11 @@ compute(8, 8) {
     group_barrier();
     if (at.x < int(screen.x) && at.y < int(screen.y)) {
         vec4 centre = texel_fetch(frame_light, at, 0);
-        float coverage = min(centre.a, 1.0);
-        float reactive = clamp(centre.a - 1.0, 0.0, 1.0);
+        // A toon surface's mark is kept past the coverage, for line art and the tone pass.
+        float toon = toon_of_alpha(centre.a);
+        float plain = centre.a - toon_alpha * toon;
+        float coverage = min(plain, 1.0);
+        float reactive = clamp(plain - 1.0, 0.0, 1.0);
         vec3 mean = vec3(0.0);
         vec3 square = vec3(0.0);
         vec3 smallest = vec3(far_away);
@@ -185,8 +189,9 @@ compute(8, 8) {
             share = mix(share, 1.0, reactive);
             share = revealed ? 1.0 : share;
             result = mix(unsqueezed(clamp(rgb_of(kept), vec3(0.0), vec3(most_squeezed))), centre.rgb, share);
-            result_coverage = mix(before.a, coverage, share);
+            float before_coverage = before.a >= toon_alpha ? before.a - toon_alpha : min(before.a, 1.0);
+            result_coverage = mix(before_coverage, coverage, share);
         }
-        resolved[at] = vec4(result, result_coverage);
+        resolved[at] = vec4(result, result_coverage + toon_alpha * toon);
     }
 }

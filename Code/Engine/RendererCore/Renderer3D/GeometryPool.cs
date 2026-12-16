@@ -44,7 +44,14 @@ internal sealed class GeometryPool : IDisposable
         public float MostPageError;
         /// <summary>Its surfaces drawn after the opaque ones, which have no meshlets.</summary>
         public AfterSurface[] After = [];
+        /// <summary>Its toon surfaces, drawn again whole for their outlines and their character's own shadow.</summary>
+        public ToonDraw3D[] Toon = [];
     }
+
+    /// <summary>A toon surface drawn whole, from its triangles' corners among <see cref="AfterIndices"/>: where they
+    /// start and how many, its material's place, whether it has an outline, whether it casts its character's own shadow
+    /// (a face does not), and whether both its faces are drawn.</summary>
+    internal readonly record struct ToonDraw3D(int FirstIndex, int IndexCount, uint Material, bool Outlined, bool CastsOwnShadow, bool DoubleSided);
 
     /// <summary>A surface drawn after the opaque ones, from its triangles' corners among <see cref="AfterIndices"/>:
     /// where they start and how many, its material's place, the middle of its corners in the mesh's space, what it is
@@ -99,6 +106,7 @@ internal sealed class GeometryPool : IDisposable
         var surfaceTwoSided = new bool[mesh.Surfaces.Length];
         var surfaceAfter = new bool[mesh.Surfaces.Length];
         var anyAfter = false;
+        var anyToon = false;
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
             var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
@@ -107,12 +115,14 @@ internal sealed class GeometryPool : IDisposable
             surfaceTwoSided[surface] = material.DoubleSided;
             surfaceAfter[surface] = material.DrawnAfter;
             anyAfter |= material.DrawnAfter;
-            if (material.OpenPbr is not null || material.Anisotropy != 0) mesh.PrepareTangents();
+            if (material.OpenPbr is not null || material.Anisotropy != 0 || material.Toon is not null) mesh.PrepareTangents();
+            if (material.Toon is { Outlined: true }) mesh.PrepareOutlineNormals();
+            anyToon |= material.Toon is not null && !material.DrawnAfter;
         }
         var entry = new Entry { Mesh = mesh, Index = Entries.Count };
         var vertexCount = mesh.VertexCount;
         // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
-        var streamed = !anyAfter && Streaming.Takes(mesh);
+        var streamed = !anyAfter && !anyToon && Streaming.Takes(mesh);
         int[]? keptPlace = null;
         var keptCount = vertexCount;
         if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
@@ -222,6 +232,7 @@ internal sealed class GeometryPool : IDisposable
         }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
         if (anyAfter) entry.After = AfterSurfaces(mesh, surfaceAfter, surfaceMaterials, materials);
+        if (anyToon) entry.Toon = ToonDraws(mesh, surfaceAfter, surfaceMaterials, materials);
         Meshes.Add(new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
@@ -255,6 +266,23 @@ internal sealed class GeometryPool : IDisposable
         return [.. after];
     }
 
+    /// <summary>The toon surfaces of <paramref name="mesh"/> drawn with the opaque ones, their corners added to
+    /// <see cref="AfterIndices"/> for their outlines and own shadows.</summary>
+    private ToonDraw3D[] ToonDraws(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials)
+    {
+        var toon = new List<ToonDraw3D>();
+        for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
+        {
+            var (firstIndex, indexCount, handle) = mesh.Surfaces[surface];
+            var material = materials.Resolve(handle).Material;
+            if (surfaceAfter[surface] || material.Toon is not { } look || indexCount == 0) continue;
+            var face = look.Part is ToonPart3D.Face or ToonPart3D.FaceDetail;
+            toon.Add(new ToonDraw3D(AfterIndices.Add(mesh.Indices.AsSpan(firstIndex, indexCount)), indexCount, (uint)surfaceMaterials[surface],
+                look.Outlined, !face, material.DoubleSided));
+        }
+        return [.. toon];
+    }
+
     /// <summary>The UV a unit of a meshlet's surface spans, the root of their areas' ratio over its triangles; nought
     /// where it has no area or no UV.</summary>
     private static float UvDensity(Mesh3D mesh, ReadOnlySpan<uint> vertices, ReadOnlySpan<uint> triangles)
@@ -276,7 +304,11 @@ internal sealed class GeometryPool : IDisposable
     }
 
     internal static GpuVertex Vertex(Mesh3D mesh, int vertex) =>
-        new() { Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex], Tangent = mesh.Tangents?[vertex] ?? 0 };
+        new()
+        {
+            Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex], Tangent = mesh.Tangents?[vertex] ?? 0,
+            Outline = mesh.OutlineNormals is { } outlines ? PackedNormal(outlines[vertex]) : 0,
+        };
 
     private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
 

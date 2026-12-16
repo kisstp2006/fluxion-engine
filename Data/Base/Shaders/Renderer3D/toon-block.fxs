@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the toon passes share, at uniform slot 6: how the world's toon light is stepped and kept from the dark, the
+// line art, and each character's head, light rig and own shadow (toon.fxs lays a character's texels out).
+// Renderer3D's ToonRenderer3D writes it. Included by toon.fxs, line art and the tone pass.
+
+#include "toon-alpha.fxs"
+
+uniform Toon : 6 {
+    // The stops a band of light spans (nought: no bands), the floor (the least light a toon surface shows once
+    // exposed, nought: none), the tone curve toon pixels take (picture_settings.x's numbers; below nought the
+    // scene's), and one unused.
+    vec4 toon_settings;
+    // Line art: its width in pixels a metre away, the share of the depth a step must be to make a line, the turn of
+    // the normal that makes one (one less its cosine), and how dark it draws.
+    vec4 toon_lines;
+    // The line art's colour as the screen shows it (rgb), and the widest it is drawn, in pixels.
+    vec4 toon_line_colour;
+    // How far into the night the world is (nought by day, one under the moon), the sun the characters' faces and own
+    // shadows take as their main light (below nought: none), and two unused.
+    vec4 toon_sky;
+    // Each character's toon_character_texels, from character * toon_character_texels.
+    vec4 toon_characters[256];
+}
+
+const uint toon_character_texels = 16u;
+const uint toon_most_characters = 16u;

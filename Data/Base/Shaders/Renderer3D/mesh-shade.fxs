@@ -68,7 +68,7 @@ mesh(32) triangles(64, 124) {
     uint flags = instances[instance].flags;
     bool both_faces = (counts & meshlet_double_sided) != 0u || (flags & instance_double_sided) != 0u;
     uint drawn_material = live ? clusters[drawn].material : 0u;
-    uint number = drawn | ((live ? clusters[drawn].flags >> 1u : 0u) != 0u ? late_bit : 0u);
+    uint number = drawn | ((live ? clusters[drawn].flags >> 1u : 0u) != 0u ? late_bit : 0u) | (flags & instance_character);
     set_mesh_outputs(vertex_count, triangle_count);
     for (uint corner = local_index; corner < vertex_count; corner += 32u) {
         uint mesh_vertex = meshlet_data[meshlets[meshlet].vertex_offset + corner];

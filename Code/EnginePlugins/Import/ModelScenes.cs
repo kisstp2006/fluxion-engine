@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Animation.Avatars;
+using Fluxion.Animation.Humanoid;
 using Fluxion.Animation.Players;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Import;
 using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.Import;
@@ -12,7 +15,8 @@ namespace Fluxion.Plugins.Import;
 /// node that is no bone, a <see cref="Skeleton3D"/> on the entity each skeleton is on, a <see cref="BoneAttachment3D"/>
 /// for a bone something hangs from, morph weights for a mesh with morphs, and on the root the avatar's person,
 /// expressions, look and springs and a player of the model's clips. With the 3D renderer on, each mesh is drawn, a
-/// skinned one bent by its skeleton's pose, and the root has the sphere around the model.</summary>
+/// skinned one bent by its skeleton's pose, and the root has the sphere around the model; a model with MToon surfaces is
+/// a toon character, its head bone an entity for its face's light.</summary>
 public static class ModelScenes
 {
     /// <summary>The model's entities under a root called <paramref name="name"/>; the model's parts must be in the
@@ -26,6 +30,8 @@ public static class ModelScenes
         var root = world.Spawn(new Transform3D());
         root.Name = name;
         var needed = Needed(model, rig);
+        var head = ToonHeadNode(model);
+        if (head >= 0) needed[head] = true;
         var entities = new Entity?[nodes.Count];
         for (var node = 0; node < nodes.Count; node++)
             if (needed[node]) EntityOf(world, model, rig, root, node, entities, needed, 0);
@@ -40,7 +46,36 @@ public static class ModelScenes
         }
         if (rig.Library is not null) root.Add(AnimationPlayer.Of(rig.LibraryHandle));
         if (model.DrawnMeshes.Length > 0) Draw(model, root, entities);
+        if (IsToon(model)) root.Add(ToonCharacterOf(model, head >= 0 && entities[head] is { } headEntity ? headEntity.Id : EntityId.None));
         return root;
+    }
+
+    private static bool IsToon(ModelResource model)
+    {
+        foreach (var material in model.Model.Materials)
+            if (material.HasMtoon) return true;
+        return false;
+    }
+
+    /// <summary>The node of a toon avatar's head bone, where import found the shape of its head; -1 for none.</summary>
+    private static int ToonHeadNode(ModelResource model)
+    {
+        if (model.Model.Avatar is not { } avatar || avatar.Head.Found == 0 || !IsToon(model)) return -1;
+        var bones = avatar.HumanBones;
+        for (var at = 0; at < bones.Length; at++)
+            if (HumanBones.TryParse(ImportedModel.HumanBoneName(at), out var bone) && bone == HumanBone.Head)
+                return bones[at] >= 0 && bones[at] < model.Rig.Nodes.Count ? bones[at] : -1;
+        return -1;
+    }
+
+    /// <summary>A toon character as tall as the model stands, its head's ellipsoid in its head bone's space.</summary>
+    private static ToonCharacter3D ToonCharacterOf(ModelResource model, EntityId head)
+    {
+        var bounds = model.Bounds;
+        var character = new ToonCharacter3D { Height = MathF.Max(2 * bounds.Y, bounds.W) };
+        if (head.IsNone || model.Model.Avatar is not { } avatar) return character;
+        var shape = avatar.Head;
+        return character with { Head = head, HeadCenter = shape.Center, HeadRotation = shape.Rotation, HeadRadii = shape.Radii };
     }
 
     /// <summary>Each mesh node drawn, a skinned one bent by the pose of the skeleton its skin is of, and the sphere

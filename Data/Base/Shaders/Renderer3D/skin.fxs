@@ -24,6 +24,8 @@ compute(64) {
         vec3 place = vec3(pool[source].x, pool[source].y, pool[source].z);
         vec3 normal = unfolded(pool[source].normal);
         vec3 grain_axis = vertex_tangent(pool[source].tangent);
+        uint outline_word = pool[source].outline;
+        vec3 outline = unfolded(outline_word);
         uint morph_base = jobs[job].morph_base;
         if (morph_base != no_morphs) {
             uint first = morph_ranges[morph_base + mesh_vertex].first;
@@ -32,7 +34,9 @@ compute(64) {
             for (uint delta = first; delta < first + count; delta += 1u) {
                 float weight = morph_weights[weight_base + morph_deltas[delta].morph];
                 place += weight * vec3(morph_deltas[delta].x, morph_deltas[delta].y, morph_deltas[delta].z);
-                normal += weight * vec3(morph_deltas[delta].normal_x, morph_deltas[delta].normal_y, morph_deltas[delta].normal_z);
+                vec3 turn = weight * vec3(morph_deltas[delta].normal_x, morph_deltas[delta].normal_y, morph_deltas[delta].normal_z);
+                normal += turn;
+                outline += turn;
             }
         }
         uint skin_base = jobs[job].skin_base;
@@ -58,6 +62,7 @@ compute(64) {
             place = placed(row_x, row_y, row_z, place);
             normal = turned(row_x, row_y, row_z, normal);
             grain_axis = turned(row_x, row_y, row_z, grain_axis);
+            outline = turned(row_x, row_y, row_z, outline);
         }
         uint target_at = jobs[job].target_base + mesh_vertex;
         pool[target_at].x = place.x;
@@ -67,5 +72,6 @@ compute(64) {
         pool[target_at].tangent = tangent_word(grain_axis);
         pool[target_at].u = pool[source].u;
         pool[target_at].v = pool[source].v;
+        pool[target_at].outline = outline_word != 0u ? packed_normal(normalize(outline)) : 0u;
     }
 }

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Screen-space line art over the toon surfaces, from the prepass: on a toon pixel (its light's alpha says so), a line
+// where something around it, as far as the line's width, is nearer by more than a share of the depth (the inner edge
+// of an arm over a body, a fringe over a face), or faces another way by more than the crease's turn. The width is in
+// pixels a metre away, narrower as the surface goes away and at most the widest; a line under a pixel wide is drawn as
+// faint as it is narrow. The line's colour is as the screen shows it. The light is read and written in place.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "lighting.fxs"
+#include "toon-block.fxs"
+
+texture2d depth : 0;
+texture2d normals : 1;
+image2d rgba16f light : 0;
+
+const float far_along = 1000000000.0;
+// The nearest a surface is taken to be for the width: nearer, the line would be as wide as the widest.
+const float least_along = 0.05;
+
+// How far along the view the depth at a texel is; far_along where nothing was drawn.
+float along_at(ivec2 at) {
+    float depth_value = texel_fetch(depth, at, 0).x;
+    float result = far_along;
+    if (depth_value > 0.0) {
+        vec2 pixel = vec2(at) + vec2(0.5);
+        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+        vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+        result = dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+    }
+    return result;
+}
+
+// The prepass's normal at a texel: octahedral, each half in [-1, 1].
+vec3 normal_at(ivec2 at) {
+    vec2 flat_place = texel_fetch(normals, at, 0).xy;
+    vec3 normal = vec3(flat_place, 1.0 - abs(flat_place.x) - abs(flat_place.y));
+    if (normal.z < 0.0) {
+        normal = vec3((vec2(1.0) - abs(normal.yx)) * vec2(normal.x >= 0.0 ? 1.0 : -1.0, normal.y >= 0.0 ? 1.0 : -1.0), normal.z);
+    }
+    return normalize(normal);
+}
+
+// How much of a line a neighbour at offset makes: nearer by the depth's share, or turned past the crease.
+float edge_to(ivec2 at, ivec2 offset, float along, vec3 normal) {
+    ivec2 last = ivec2(int(screen.x) - 1, int(screen.y) - 1);
+    ivec2 other = ivec2(clamp(vec2(at + offset), vec2(0.0), vec2(last)));
+    float other_along = along_at(other);
+    float nearer = (along - other_along) / max(along, least_along);
+    float stepped = smoothstep(toon_lines.y, toon_lines.y * 2.0, nearer);
+    float turned_away = other_along < far_along ? 1.0 - dot(normal, normal_at(other)) : 0.0;
+    float creased = toon_lines.z > 0.0 ? smoothstep(toon_lines.z, toon_lines.z * 2.0, turned_away) : 0.0;
+    return max(stepped, creased);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+        vec4 here = light[at];
+        if (toon_of_alpha(here.a) > 0.5) {
+            float along = along_at(at);
+            float width = min(toon_lines.x / max(along, least_along), toon_line_colour.w);
+            if (along < far_along && width > 0.1) {
+                int reach = int(max(floor(width + 0.5), 1.0));
+                vec3 normal = normal_at(at);
+                float inked = max(max(edge_to(at, ivec2(reach, 0), along, normal), edge_to(at, ivec2(-reach, 0), along, normal)),
+                                  max(edge_to(at, ivec2(0, reach), along, normal), edge_to(at, ivec2(0, -reach), along, normal)));
+                inked = inked * clamp(width, 0.0, 1.0) * toon_lines.w;
+                if (inked > 0.0) {
+                    light[at] = vec4(mix(here.rgb, toon_line_colour.rgb, inked), here.a);
+                }
+            }
+        }
+    }
+}

@@ -8,7 +8,7 @@ using Fluxion.Import;
 using Fluxion.Renderer3D;
 
 /// <summary>The avatar's skin (the model FLUXION_TEST_VRM names, its materials lit as glTF's metal and roughness say,
-/// though an avatar marks them unlit beside its toon shading), its
+/// though an avatar's are drawn by MToon), its
 /// face close up in a dark room lit by a flashlight from the side and in the sun: drawn with its light spread under the
 /// skin and without, the spread neither making nor losing light, softening the face and leaving no checkerboard. The
 /// pictures are kept in the tests' folder, for a person to look at.</summary>
@@ -93,9 +93,10 @@ static class Skin
             foreach (var surface in stage.Resources.Get(handle)!.Surfaces)
             {
                 if (stage.Resources.Get(surface.Material) is not { } material) continue;
-                if (material.Unlit)
+                if (material.Unlit || material.Toon is not null)
                 {
                     material.Unlit = false;
+                    material.Toon = null;
                     material.Changed();
                 }
                 if (material.Name.Contains(SkinWord, StringComparison.OrdinalIgnoreCase) && !skins.Contains(material)) skins.Add(material);

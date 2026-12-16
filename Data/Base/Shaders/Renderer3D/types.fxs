@@ -102,6 +102,8 @@ struct Vertex {
     float u;
     float v;
     uint tangent;
+    // The normal a toon outline is pushed out along, smoothed across the mesh's seams; nought for the normal itself.
+    uint outline;
 }
 
 // A run of up to 32 meshlets of one instance, and which of them are still to be tested.
@@ -223,6 +225,9 @@ const uint instance_mirrored = 4u;
 // Its own material is alpha-tested, or shows both faces.
 const uint instance_masked = 8u;
 const uint instance_double_sided = 16u;
+// Bits 24 to 30: the toon character the instance belongs to, plus one (GpuInstance.Flags), which the shading passes
+// carry in the cluster's number.
+const uint instance_character = 2130706432u;
 const uint material_masked = 1u;
 const uint material_double_sided = 2u;
 const uint material_unlit = 4u;

@@ -121,6 +121,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
     private readonly TransparentDraws3D _after;
+    private readonly ToonRenderer3D _toon;
+    /// <summary>Whether the frame's light is written in place by a compute pass too (line art), once a material is toon.</summary>
+    private bool _lightStorage;
     /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
     /// is drawn after to read what is behind it from.</summary>
     private Texture _colourPyramid;
@@ -184,6 +187,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _subsurfaceBackPass;
     private int _colourPyramidPass, _colourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
+    private int _toonShadowPass, _outlinePrepassPass, _outlinePass, _lineArtPass;
+    private GraphResource _gToonAtlas;
     private readonly int[] _temporalPasses = new int[2];
 
     private RenderTarget _target;
@@ -234,6 +239,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
         });
         _after = new TransparentDraws3D(_device);
+        _toon = new ToonRenderer3D(_device, _shaders);
+        if (owner is null) Scene.CharacterOf = _toon.CharacterOf;
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
         _lights = new LightList(_device, resources, Materials);
         _decals = new DecalList3D(_device, resources, Materials);
@@ -345,6 +352,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Replace(ref _meshShade, Raster("mesh-shade", LightFormat, Shading, default, [], features, surfaces: surfaces));
             Replace(ref _meshOverdraw, Raster("mesh-shade", LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces));
         }
+        if ((features & (uint)MaterialFeatures.Toon) != 0)
+            _toon.MakePipelines(features, surfaces, Materials.Bindless, PrepassFormat, LightFormat, DepthFormat);
         if (Pool.AfterIndices.Count == 0) return;
         var transparent = Materials.Bindless ? "transparent" : "transparent-array";
         Replace(ref _transparent, Raster(transparent, LightFormat, InFront, Over, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
@@ -407,6 +416,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     internal MaterialTable Materials { get; }
     internal GpuScene Scene { get; }
     internal SkyRenderer3D Sky => _sky;
+    internal ToonRenderer3D Toon => _toon;
     internal ProbeRenderer3D? Probes => _probes;
 
     /// <summary>The reflection probes captured again from the start: for light that changed, which a probe that is captured once
@@ -540,6 +550,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
             (_transparent.IsNone && Pool.AfterIndices.Count > 0))
             MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
+        if (_toon.Made && !_lightStorage)
+        {
+            _lightStorage = true;
+            _graph.Resize(_gLight, LightDesc());
+        }
         _itemsNeeded = ItemsNeeded();
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
@@ -550,6 +565,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
+        if (_owner is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
+        if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
@@ -601,6 +618,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_revealPass, weighted);
         _graph.SetEnabled(_compositePass, weighted);
         _graph.SetEnabled(_transparentPass, _after.SortedCount > 0);
+        _toon.Begin(_camera.ViewProjection, _viewLayers, Pool.Vertices.Buffer);
+        if (_toon.Made && _owner is null) Scene.OfferToon(_toon);
+        _toon.Finish();
+        _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
+        _graph.SetEnabled(_outlinePrepassPass, lit && _toon.OutlineCount > 0);
+        _graph.SetEnabled(_outlinePass, lit && _toon.OutlineCount > 0);
+        _graph.SetEnabled(_lineArtPass, lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0);
         _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
         _graph.SetEnabled(_tonePass, capturing is null);
         _graph.SetEnabled(_probeCopyPass, capturing is not null);
@@ -797,7 +821,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.Resize(_gRevealed, Attachment(RevealFormat));
         _graph.Resize(_gDepth, Attachment(DepthFormat));
         _graph.Resize(_gPrepass, Attachment(PrepassFormat));
-        _graph.Resize(_gLight, Attachment(LightFormat));
+        _graph.Resize(_gLight, LightDesc());
         _graph.Resize(_gScattered, ScatteredDesc());
         _graph.Resize(_gTiles, TilesDesc());
         for (var at = 0; at < 2; at++)
@@ -840,6 +864,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     private TextureDesc Attachment(Format format) => new() { Width = _width, Height = _height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled };
+
+    /// <summary>The frame's light: drawn into, read, and written in place by line art once a material is toon.</summary>
+    private TextureDesc LightDesc() => Attachment(LightFormat) with
+    {
+        Usage = Usage.RenderTarget | Usage.Sampled | (_lightStorage ? Usage.Storage : 0),
+    };
 
     private TextureDesc ScatteredDesc() => new() { Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
 
@@ -909,7 +939,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gPyramid = graph.Import(_pyramid, "depth pyramid", storage: true);
         _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
         _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
-        _gLight = graph.Transient(Attachment(LightFormat), "light");
+        _gLight = graph.Transient(LightDesc(), "light");
+        _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
         _gScattered = graph.Transient(ScatteredDesc(), "light under the surfaces");
         _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
         _gSubsurfaceTiles = graph.Import(_subsurfaceTiles, "subsurface tiles");
@@ -973,9 +1004,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
                 if (!first)
                     graph.AddPass("arguments for shading", list => Arguments(list, at, AfterMeshlets)).Writes(_gCounters).Writes(_gArguments);
             }
+            // The toon outlines' hulls, into the second phase's depth: the next frame's culling sees them.
+            if (!first)
+                _outlinePrepassPass = graph.AddPass("toon outlines' prepass", list => Outlines(list, true))
+                    .Reads(_gPool).Reads(_gAfterIndices).Draws(_gDepth).Draws(_gPrepass).Index;
             graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
         }
         _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
+        _toonShadowPass = graph.AddPass("toon own shadows", ToonShadows).Reads(_gPool).Reads(_gAfterIndices).Draws(_gToonAtlas).Index;
         _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
         _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
         // The box decals are binned with the lights; the mesh decals drawn into their buffer once the depth is known.
@@ -1003,6 +1039,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas);
+        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas);
+        _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
+            .Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
+            .Draws(_gDepth).Draws(_gLight).Index;
+        _lineArtPass = graph.AddPass("line art", LineArt).Reads(_gDepth).Reads(_gPrepass).Writes(_gLight).Index;
         _sky.BuildClouds(graph, _gDepth);
         _skyDrawPass = graph.AddPass("sky", DrawSky)
             .Reads(_sky.SkyViewResource).Reads(_sky.TransmittanceResource).Reads(_sky.AtlasResource).Reads(_sky.CloudsResource(0)).Reads(_sky.CloudsResource(1)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
@@ -1023,6 +1065,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
@@ -1333,6 +1376,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(SlotExposure, _exposureState, _point);
         _shadows.Bind(list);
         _sky.Bind(list);
+        _toon.Bind(list, _point);
     }
 
     private void ShadeCompute(CommandList list, bool overdraw)
@@ -1363,6 +1407,47 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         BindLights(list);
         list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
         list.EndPass();
+    }
+
+    /// <summary>The toon outlines' hulls: into the prepass's depth, normals and motion, or shaded over the frame's light
+    /// where their prepass left them.</summary>
+    private void Outlines(CommandList list, bool prepass)
+    {
+        if (prepass) list.BeginPass(PrepassTargets(GpuConstants.SecondPhase));
+        else
+        {
+            var pass = new PassDesc { ColorCount = 1 };
+            pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Keep };
+            pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
+            list.BeginPass(pass);
+        }
+        list.SetViewport(new Viewport(0, 0, _width, _height));
+        _toon.UseOutlines(list, prepass);
+        BindView(list);
+        BindPictures(list);
+        if (!prepass) BindLights(list);
+        list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
+        _toon.DrawOutlines(list);
+        list.EndPass();
+    }
+
+    /// <summary>The toon characters' own shadows, each into its tile of the toon atlas.</summary>
+    private void ToonShadows(CommandList list)
+    {
+        _toon.BeginShadows(list);
+        BindView(list);
+        BindPictures(list);
+        list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
+        _toon.DrawShadows(list);
+    }
+
+    /// <summary>Line art over the toon pixels of the frame's light, from the prepass.</summary>
+    private void LineArt(CommandList list)
+    {
+        _toon.UseLineArt(list);
+        BindView(list);
+        BindLighting(list);
+        _toon.DrawLineArt(list, _graph.TextureOf(_gDepth), _graph.TextureOf(_gPrepass), _graph.TextureOf(_gLight), _point, _width, _height, ImageGroup);
     }
 
     /// <summary>The sky over the pixels nothing was shaded on.</summary>
@@ -1605,6 +1690,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(0, FrameLight, _point);
         list.SetTexture(2, _tables.BlueNoise, _point);
         list.SetTexture(3, _localBlurred, _linear);
+        _toon.BindBlock(list);
         list.Draw(3);
         list.EndPass();
         list.Timestamp(MarkShaded);
@@ -1668,6 +1754,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);
         _after.Dispose();
+        _toon.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();
