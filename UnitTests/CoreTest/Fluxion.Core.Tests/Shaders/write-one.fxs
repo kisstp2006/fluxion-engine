@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// One word written, 1: the shader cache's check keeps write-two's bytes on disk under this one's key and sees which
+// runs.
+buffer uint words : 0;
+
+compute(1) {
+    words[0] = 1u;
+}

@@ -159,22 +159,23 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
     vec4 shape = light_at(index, 3u);
     uint kind = uint(shines.w + 0.5);
     vec3 result = vec3(0.0);
+    // Each kind says whether it reaches p, from where (toward) and in what colour; one shadow and one toon response
+    // below take every kind, so that the compiler writes them once.
+    bool reaches = false;
+    vec3 toward = vec3(0.0);
+    float shadow_reach = 0.0;
+    vec3 colour = vec3(0.0);
     if (kind == light_sun) {
-        vec3 toward = -shines.xyz;
-        float shadow = dot(face, toward) > -0.05 ? shadow_toward(index, true, p, face, toward, sun_distance) : 0.0;
-        if (light_at(index, 5u).x > 0.5) {
-            shadow = shadow * cloud_sunlight(p, toward);
-        }
-        if (own_shadowed) {
-            shadow = min(shadow, toon_own_shadow(p, face, own_shadow_from_sun));
-        }
-        result = toon_response(n, v, toward, tint.rgb, toon_shadow_stepped(shadow));
+        toward = -shines.xyz;
+        colour = tint.rgb;
+        shadow_reach = sun_distance;
+        reaches = true;
     } else if (kind <= light_spot) {
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
         if (distance_squared < placed.w * placed.w) {
             float reach_distance = sqrt(distance_squared);
-            vec3 toward = to_middle / max(reach_distance, 0.0001);
+            toward = to_middle / max(reach_distance, 0.0001);
             vec4 sides = light_at(index, 4u);
             vec4 rises = light_at(index, 5u);
             float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + 0.0001);
@@ -184,7 +185,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
             if ((light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
                 arriving = arriving * profile_of(shape.w, -toward, shines.xyz, sides.xyz, rises.xyz);
             }
-            vec3 colour = tint.rgb * arriving;
+            colour = tint.rgb * arriving;
             if ((light_flags & lights_have_cookies) != 0u && sides.w >= 0.0) {
                 vec3 local = vec3(dot(-toward, sides.xyz), dot(-toward, rises.xyz), dot(-toward, shines.xyz));
                 vec2 cookie_place = vec2(0.0);
@@ -195,10 +196,8 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
                 }
                 colour = colour * picture_level(sides.w, cookie_place, 0.0).rgb;
             }
-            if (arriving > 0.0) {
-                float shadow = dot(face, toward) > -0.05 ? shadow_toward(index, false, p, face, toward, reach_distance) : 0.0;
-                result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
-            }
+            shadow_reach = reach_distance;
+            reaches = arriving > 0.0;
         }
     } else if ((light_flags & lights_have_areas) != 0u) {
         // An area light is taken from its middle, as much light arriving as it gives a surface turned to face it.
@@ -209,7 +208,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
         bool in_front = kind == light_tube || dot(to_middle, shines.xyz) < 0.0;
         if (distance_squared < placed.w * placed.w && in_front) {
             float middle_distance = sqrt(distance_squared);
-            vec3 toward = to_middle / max(middle_distance, 0.0001);
+            toward = to_middle / max(middle_distance, 0.0001);
             vec3 across = sides.xyz;
             vec3 along = rises.xyz;
             if (kind == light_tube) {
@@ -221,21 +220,25 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
             }
             vec3 x_axis = normalize(abs(toward.y) < 0.99 ? cross(vec3(0.0, 1.0, 0.0), toward) : vec3(1.0, 0.0, 0.0));
             vec3 y_axis = cross(toward, x_axis);
-            float seen = 0.0;
-            if (kind == light_disc) {
-                seen = octagon_seen(to_middle, across, along, x_axis, y_axis, toward);
-            } else {
-                seen = quad_seen(to_middle - across - along, to_middle + across - along, to_middle + across + along, to_middle - across + along,
-                                 x_axis, y_axis, toward);
-                if (kind == light_tube) {
-                    seen = max(seen, quad_seen(to_middle - across + along, to_middle + across + along, to_middle + across - along,
-                                               to_middle - across - along, x_axis, y_axis, toward));
-                }
-            }
-            vec3 colour = tint.rgb * (reach_window(distance_squared, placed.w) * seen * pi);
-            float shadow = shadow_toward(index, false, p, face, toward, middle_distance);
-            result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
+            float seen = area_seen(kind, to_middle, across, along, x_axis, y_axis, toward);
+            colour = tint.rgb * (reach_window(distance_squared, placed.w) * seen * pi);
+            shadow_reach = middle_distance;
+            reaches = true;
         }
+    }
+    if (reaches) {
+        // A sun or a lamp leaves a face turned from it unshadowed by its map, but dark; an area light is always read.
+        bool area = kind > light_spot;
+        float shadow = area || dot(face, toward) > -0.05 ? shadow_toward(index, kind == light_sun, p, face, toward, shadow_reach) : 0.0;
+        if (kind == light_sun) {
+            if (light_at(index, 5u).x > 0.5) {
+                shadow = shadow * cloud_sunlight(p, toward);
+            }
+            if (own_shadowed) {
+                shadow = min(shadow, toon_own_shadow(p, face, own_shadow_from_sun));
+            }
+        }
+        result = toon_response(n, v, toward, colour, toon_shadow_stepped(shadow));
     }
     return result;
 }
@@ -429,35 +432,14 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     float exposure = frame_exposure();
     vec3 direct = vec3(0.0);
     probes_start();
-    [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
-        direct = direct + toon_light(sun, here, n, v, face, sun == main_sun);
-    }
-    if (binned_count > 0u) {
-        float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
-        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
-        if (range.x <= range.y) {
-            uint first_light = uint(range.x + 0.5);
-            uint last_light = uint(range.y + 0.5);
-            ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
-            [[dont_unroll]] for (uint word = first_light / bit_lanes; word <= last_light / bit_lanes; word = word + 1u) {
-                uint low = word * bit_lanes;
-                uint bits = tile_word(tile, word);
-                if (first_light > low) {
-                    bits = bits & ((65535u << (first_light - low)) & 65535u);
-                }
-                if (last_light < low + bit_lanes - 1u) {
-                    bits = bits & ((2u << (last_light - low)) - 1u);
-                }
-                [[dont_unroll]] while (bits != 0u) {
-                    uint bit = lowest_bit(bits);
-                    bits = bits & (bits - 1u);
-                    uint binned = directional_count + low + bit;
-                    if ((light_flags & lights_have_probes) != 0u && light_at(binned, 1u).w > 5.5) {
-                        toon_probe_take(binned, here, n);
-                    } else {
-                        direct = direct + toon_light(binned, here, n, v, face, false);
-                    }
-                }
+    light_walk_start(here, pixel);
+    [[dont_unroll]] while (light_walk_going()) {
+        uint index = light_walk_step();
+        if (index != no_light) {
+            if ((light_flags & lights_have_probes) != 0u && light_at(index, 1u).w > 5.5) {
+                toon_probe_take(index, here, n);
+            } else {
+                direct = direct + toon_light(index, here, n, v, face, index < directional_count && index == main_sun);
             }
         }
     }

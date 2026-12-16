@@ -341,6 +341,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private void MakeShading(uint features, string? surfaces)
     {
+        PrepareShading(features, surfaces);
         if (Path == GeometryPath3D.Compute)
         {
             var name = Materials.Bindless ? "shade" : "shade-array";
@@ -359,6 +360,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Replace(ref _transparent, Raster(transparent, LightFormat, InFront, Over, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
         Replace(ref _accumulate, Raster(transparent, LightFormat, InFront, Summed, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
         Replace(ref _reveal, Raster(transparent, RevealFormat, InFront, Revealing, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
+    }
+
+    /// <summary>The lit passes <see cref="MakeShading(uint, string?)"/> is about to make, compiled ahead together.</summary>
+    private void PrepareShading(uint features, string? surfaces)
+    {
+        var wanted = new List<ShaderLibrary3D.Variant> { new(Materials.Bindless ? "shade" : "shade-array", features, surfaces) };
+        if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(features, surfaces, Materials.Bindless));
+        if (Pool.AfterIndices.Count > 0) wanted.Add(new(Materials.Bindless ? "transparent" : "transparent-array", features, surfaces));
+        _shaders.Prepare(CollectionsMarshal.AsSpan(wanted));
     }
 
     private void Replace(ref Pipeline kept, Pipeline made)
