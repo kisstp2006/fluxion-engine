@@ -70,7 +70,6 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly Device _device;
     private readonly GeometryPath3D _path;
     private readonly MaterialTable _materials;
-    private readonly LightingTables _tables;
     private readonly Action<CommandList> _bindView, _bindLighting;
     private readonly Pipeline _reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments;
     private readonly Pipeline _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy;
@@ -101,13 +100,12 @@ internal sealed class ShadowRenderer3D : IDisposable
     private int _framePass, _resetPass, _hizPass, _livePass, _momentPass;
     private readonly List<int>[] _roundPasses = [new(), new()];
 
-    public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials, LightingTables tables,
+    public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials,
                             Action<CommandList> bindView, Action<CommandList> bindLighting, int atlasSide)
     {
         _device = device;
         _path = path;
         _materials = materials;
-        _tables = tables;
         (_bindView, _bindLighting) = (bindView, bindLighting);
         _point = device.CreateSampler(new SamplerDesc
         {
@@ -606,8 +604,8 @@ internal sealed class ShadowRenderer3D : IDisposable
         graph.SetEnabled(_momentPass, _momentCount > 0);
     }
 
-    /// <summary>What the lit passes bind: the Shadows block, the atlas compared and as it is, the moments, the frame's
-    /// depth and the blue noise.</summary>
+    /// <summary>What the lit passes bind: the Shadows block, the atlas compared and as it is, the moments and the
+    /// frame's depth. Their blue noise is in the lighting tables.</summary>
     public void Bind(CommandList list)
     {
         list.SetUniformBuffer(3, _uniforms, 0, ShadowsBlockBytes);
@@ -615,7 +613,6 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetTexture(11, _live, _point);
         list.SetTexture(12, _momentTexture, _point);
         list.SetTexture(13, _frameDepth, _point);
-        list.SetTexture(15, _tables.BlueNoise, _point);
     }
 
     // --- The passes ---------------------------------------------------------------

@@ -52,7 +52,7 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>The first micrometre of a thin film, in the nanometres the shaders take.</summary>
     private const float NanometresPerMicrometre = 1000;
     private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
-    private const int LayerSide = 256;
+    public const int LayerSide = 256;
     private const int SamplerKinds = 8;
     private const int NotWriting = -1;
     private const float NoPicture = -1;

@@ -40,6 +40,9 @@ uniform Lighting : 2 {
     vec4 temporal;
     // The seconds the world has run, begun again each hour so that a float keeps them to the millisecond (x); unused.
     vec4 clock;
+    // The box decals binned with the lights: how many, the lights texture's row their records begin at, texels a tile
+    // in the second half of the tiles, and the row their order begins at (decals.fxs).
+    vec4 decal_grid;
     uint directional_count;
     uint binned_count;
     uint light_flags;

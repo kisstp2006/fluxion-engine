@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The depth bins: a thread for each, writing the first and last of the binned lights whose spheres reach into its
-// slice of the view (Drobot 2017). The lights are sorted by how far along the view they are, so each bin's lights are
-// few between its first and last; the tiles say which of them reach each part of the screen. A bin no light reaches
-// has its first past its last.
+// slice of the view (Drobot 2017), and in z and w the first and last of the box decals. Both are sorted by how far
+// along the view they are, so each bin's are few between its first and last; the tiles say which of them reach each
+// part of the screen. A bin none reaches has its first past its last.
 #include "lighting.fxs"
 
 // Each binned light's sphere in the world: its middle and how far it reaches.
 readonly buffer vec4 light_spheres : 0;
+// Each visible box decal's sphere, in the frame's order.
+readonly buffer vec4 decal_spheres : 1;
 image2d rgba32f bins : 0;
 
 const float nowhere = 1000000000.0;
@@ -30,6 +32,17 @@ compute(64) {
                 last = max(last, float(light));
             }
         }
-        bins[ivec2(int(bin), 0)] = vec4(first, last, 0.0, 0.0);
+        float first_decal = nowhere;
+        float last_decal = -1.0;
+        uint decal_count = uint(decal_grid.x);
+        for (uint decal = 0u; decal < decal_count; decal = decal + 1u) {
+            vec4 sphere = decal_spheres[decal];
+            float along = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w;
+            if (along + sphere.w >= nearest && along - sphere.w <= farthest) {
+                first_decal = min(first_decal, float(decal));
+                last_decal = max(last_decal, float(decal));
+            }
+        }
+        bins[ivec2(int(bin), 0)] = vec4(first, last, first_decal, last_decal);
     }
 }

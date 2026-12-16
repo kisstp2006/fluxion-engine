@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A decal stamped on a bent mesh, the same with a picture table or an array (decal-stamp.fxs, decal-stamp-array.fxs):
+// the mesh's triangles of one material drawn where they lie on its pictures, into that material's sheet, each pixel
+// the place on the mesh as this frame bends it; where that place is in the decal's box and faces its way, what the
+// decal lays there, as decals.fxs's box decals lay it. A sheet is three layers of the array decals.fxs reads:
+//   0  the colour, premultiplied by how much of the surface's it covers; alpha, how much of the surface's is left
+//   1  the roughness, the metal and the occlusion, each premultiplied by how much of the surface's it covers; alpha,
+//      the number of the newest stamp on the texel, whose fade fades the texel
+//   2  how much of the surface's roughness, metal and occlusion is left
+// Layer 0 takes a draw that lays the colour over it; layer 1 one that scales it by what the stamp leaves, then one
+// that adds what it lays and its number; layer 2 one that scales it. Texels the stamp barely covers are left as they
+// were, so that they keep their own stamp's number. Included after the picture functions by a pass that includes
+// types.fxs and placing.fxs.
+
+// The pool's vertices (types.fxs's Vertex), as the bend left them.
+attribute vec3 place : 0;
+attribute uint normal_word : 1;
+attribute vec2 picture_place : 2;
+
+uniform StampDraw : 3 {
+    // The instance's rows: its place in the world.
+    vec4 stamp_world_x;
+    vec4 stamp_world_y;
+    vec4 stamp_world_z;
+    // The world into the decal's box, from -1 to 1, as decals.fxs's texels 0 to 2.
+    vec4 stamp_box_x;
+    vec4 stamp_box_y;
+    vec4 stamp_box_z;
+    // Its colour (linear) and how much of the surface's colour it covers.
+    vec4 stamp_colour;
+    // Its pictures: the colour's and the surface's (occlusion, roughness, metal; -1: none).
+    vec4 stamp_pictures;
+    // Its roughness, its metal, its number over most_stamp_number, and which draw this is.
+    vec4 stamp_numbers;
+    // How much of the roughness, the metal and the occlusion it covers.
+    vec4 stamp_blends;
+}
+
+const uint stamp_lays_colour = 0u;
+const uint stamp_scales = 1u;
+const uint stamp_adds = 2u;
+// A surface tilted this far toward the decal's way (the cosine) takes all of it; the last quarter of the box's depth
+// either side fades it out, as decals.fxs's.
+const float stamp_facing_fade = 0.35;
+const float stamp_depth_fade = 0.75;
+// Less than one step of the layers' eight bits.
+const float stamp_least_cover = 0.002;
+
+varying vec3 surface_place;
+varying vec3 surface_normal;
+
+vertex {
+    surface_place = placed(stamp_world_x, stamp_world_y, stamp_world_z, place);
+    surface_normal = turned(stamp_world_x, stamp_world_y, stamp_world_z, unfolded(normal_word));
+    // Where the place on the pictures is in the sheet: u across, v down.
+    position = vec4(picture_place.x * 2.0 - 1.0, 1.0 - picture_place.y * 2.0, 0.0, 1.0);
+}
+
+fragment {
+    vec3 q = vec3(dot(stamp_box_x.xyz, surface_place) + stamp_box_x.w, dot(stamp_box_y.xyz, surface_place) + stamp_box_y.w,
+        dot(stamp_box_z.xyz, surface_place) + stamp_box_z.w);
+    vec2 at = vec2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    float inside = max(abs(q.x), max(abs(q.y), abs(q.z))) < 1.0 ? 1.0 : 0.0;
+    float facing = smoothstep(0.0, stamp_facing_fade, dot(normalize(stamp_box_z.xyz), normalize(surface_normal)));
+    float coverage = inside * facing * (1.0 - smoothstep(stamp_depth_fade, 1.0, abs(q.z)));
+    vec3 colour = stamp_colour.rgb;
+    float shape = 1.0 - smoothstep(0.45, 1.0, length(q.xy));
+    vec4 surface = vec4(1.0);
+    if (stamp_pictures.y >= 0.0) {
+        surface = picture_numbers(stamp_pictures.y, at);
+        shape = surface.a;
+    }
+    if (stamp_pictures.x >= 0.0) {
+        vec4 read = picture_colour(stamp_pictures.x, at);
+        colour = colour * read.rgb;
+        shape = read.a;
+    }
+    float covered = clamp(coverage * shape, 0.0, 1.0);
+    if (covered < stamp_least_cover) {
+        discard;
+    }
+    vec3 shares = stamp_blends.xyz * covered;
+    uint kind = uint(stamp_numbers.w + 0.5);
+    vec4 written = vec4(0.0);
+    if (kind == stamp_lays_colour) {
+        float share = covered * stamp_colour.w;
+        written = vec4(colour * share, share);
+    } else if (kind == stamp_scales) {
+        written = vec4(vec3(1.0) - shares, 1.0);
+    } else {
+        written = vec4(vec3(stamp_numbers.x * surface.g, stamp_numbers.y * surface.b, surface.r) * shares, stamp_numbers.z);
+    }
+    target = written;
+}

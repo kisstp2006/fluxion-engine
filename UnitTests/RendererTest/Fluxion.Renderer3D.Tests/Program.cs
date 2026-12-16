@@ -10,7 +10,7 @@
 // model there; with "bistro FOLDER", Lumberyard Bistro's exterior unpacked there, walked through with its meshes'
 // levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its
 // pictures' levels within the megabytes given after those. With "shadows [backend] [low]", the shadows alone, on the
-// first GPU or the low-power one.
+// first GPU or the low-power one. With "decals [backend]", the decals alone.
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -105,6 +105,16 @@ if (mode == "transparency")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         Transparency.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
+    return;
+}
+if (mode == "decals")
+{
+    // Decals alone, on the first GPU through Direct3D 12 or the backend named, on each path it has.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Decals.Run(gpu, files, path, (passed, what) => Console.WriteLine((passed ? "ok    " : "FAIL  ") + what));
     return;
 }
 if (mode == "surfaces")
@@ -345,6 +355,8 @@ foreach (var (name, open) in setups)
             Console.WriteLine($"{name}, {path}: blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be");
             SurfaceShaders.Run(graphics, files, path, Check);
             Console.WriteLine($"{name}, {path}: custom surface shaders drawn as their materials and their own numbers say");
+            Decals.Run(graphics, files, path, Check);
+            Console.WriteLine($"{name}, {path}: box and mesh decals laid on every channel, in their order, faded and thousands at once");
             // The spheres and the matrix are for the GPUs; WARP would take minutes over them.
             if (!graphics.Device.Info.Renderer.Contains("Basic Render", StringComparison.Ordinal))
             {
@@ -1066,6 +1078,8 @@ static class Bench
                     stage.Place(bitMeshes[at % bitMeshes.Length], new Vector3(x + Between(0.3f, Room - 0.3f), height, z + Between(0.3f, Room - 0.3f)), scale: new Vector3(size));
                 }
             }
+        // FLUXION_BENCH_DECALS: that many decals on the floors along the walk.
+        if (int.TryParse(System.Environment.GetEnvironmentVariable("FLUXION_BENCH_DECALS"), out var decalCount)) Decals.LayForBench(stage, decalCount, Rooms, Room);
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(70 * MathF.PI / 180, 0.1f, 400) with { Jitter = lit };
         var walked = 0;
         void Walk()

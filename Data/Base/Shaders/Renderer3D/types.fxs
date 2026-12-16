@@ -205,6 +205,15 @@ struct MeshletSkin {
 }
 
 const uint no_material = 4294967295u;
+// A drawn material's word: its index below bit 16, then what its instance carries at the same bits of its flags:
+// bit 16 takes no decals laid over the frame, box or mesh (a bent mesh's: they would slide over it), bits 17-23 the
+// slot of its decal sheets plus one (decals.fxs; nought: it has none). Shadow passes draw the index alone.
+const uint material_index_mask = 65535u;
+const uint material_no_laid_decals = 65536u;
+const uint material_sheets_shift = 17u;
+const uint material_sheets_bits = 127u;
+// The bits of an instance's flags its drawn materials carry.
+const uint instance_material_bits = 16711680u;
 const uint no_morphs = 4294967295u;
 const uint no_skin = 4294967295u;
 const uint instance_bent = 1u;

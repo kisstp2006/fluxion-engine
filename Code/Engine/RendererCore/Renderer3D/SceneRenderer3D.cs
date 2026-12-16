@@ -56,8 +56,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
-    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotReflectance = 6;
-    private const uint SlotAreaLobes = 7, SlotProfiles = 8, SlotExposure = 9, SlotColourPyramid = 14;
+    private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotTables = 6;
+    private const uint SlotMeshDecals = 7, SlotProfiles = 8, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
     /// <summary>The colour pyramid's most levels, the first at half the picture's size: the last blurs the frame over
     /// 2^7 pixels, as far as a rough surface that lets light through blurs what is behind it (transparent-draw.fxs).</summary>
     private const uint ColourPyramidLevels = 7;
@@ -81,7 +81,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const int StillFramesBeforeOpening = 8;
     private const float StartingEv100 = 10;
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on.</summary>
-    private const uint LocalExposureFlag = 8, SkyFlag = 32;
+    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -141,6 +141,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GpuBuffer _localCounts;
     private readonly byte[] _uniformBytes = new byte[UniformBufferBytes];
     private readonly LightList _lights;
+    private readonly DecalList3D _decals;
+    private readonly MeshDecalRenderer3D _meshDecals;
+    private readonly CharacterDecals3D _characterDecals;
+    // BindPictures made a delegate once, for the stamps' draws.
+    private readonly Action<CommandList> _bindPictures;
     private readonly LightingTables _tables;
     private readonly ShadowRenderer3D _shadows;
     private readonly SkyRenderer3D _sky;
@@ -151,7 +156,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2];
     private readonly Texture _exposureState;
     private Texture _localBlurred;
-    private uint _texelsPerTile = 1, _localWidth, _localHeight;
+    private uint _texelsPerTile = 1, _decalTexelsPerTile = 1, _localWidth, _localHeight;
+    /// <summary>Whether the tiles hold the box decals' rows under the lights'.</summary>
+    private bool _tilesHoldDecals;
+    private int _meshDecalPass, _stampPass;
+    /// <summary>Whether the frame draws mesh decals into the decal buffer for the opaque passes to read.</summary>
+    private bool _meshDecalsOn;
     private int _parity, _temporalFrames, _stillFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
@@ -167,7 +177,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
-    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
+    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gDecalSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
@@ -226,6 +236,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _after = new TransparentDraws3D(_device);
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
         _lights = new LightList(_device, resources, Materials);
+        _decals = new DecalList3D(_device, resources, Materials);
+        _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
+        _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
+        _bindPictures = BindPictures;
         _tables = new LightingTables(_device);
         _sky = new SkyRenderer3D(_device, _shaders) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
@@ -263,7 +277,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
-        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, _tables, BindView, BindLighting, DefaultShadowAtlas);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
         _graph = new RenderGraph(_device);
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
@@ -515,6 +529,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (capturing is null)
         {
             Scene.Gather(world, world.Time.Alpha);
+            _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
+            _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
             Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame), scene.LodErrorPixels, _height);
             remade = Pool.Upload();
             remade |= Scene.Upload();
@@ -535,22 +551,38 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
+        _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
+        _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
+        _decals.Upload(_lights);
+        _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (capturing is null) Materials.WritePictures();
         if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
-        SizeTiles((uint)_lights.BinnedCount);
+        if (_decals.Remade) _graph.Replace(_gDecalSpheres, _decals.Spheres);
+        SizeTiles((uint)_lights.BinnedCount, (uint)_decals.VisibleCount);
         _debugView = scene.DebugView;
         var lit = _debugView == DebugView3D.None;
+        _meshDecalsOn = lit && _meshDecals.Count > 0;
+        if (_meshDecalsOn)
+        {
+            _meshDecals.MakePipeline(Materials.Bindless, DepthFormat);
+            if (_meshDecals.Fit(_width, _height)) _graph.Replace(_gMeshDecals, _meshDecals.Buffer);
+        }
+        // Stamps are drawn whatever the frame shows: they are made once.
+        if (_characterDecals.Drawing) _characterDecals.MakePipelines(Materials.Bindless);
+        if (_characterDecals.Fit()) _graph.Replace(_gSheets, _characterDecals.Sheets);
         _temporalOn = lit && lens.Jitter && TemporalAntialiasing;
         _meteredOn = lit && capturing is null;
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
         WriteLighting(world, cameraEntity, lens);
-        var binned = _lights.BinnedCount > 0;
+        var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;
         _graph.SetEnabled(_scatterPass, capturing is null && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, capturing is null && Scene.SkinJobs.Count > 0);
         _graph.SetEnabled(_boundPass, capturing is null && Scene.BoundsJobs.Count > 0);
+        _graph.SetEnabled(_meshDecalPass, _meshDecalsOn);
+        _graph.SetEnabled(_stampPass, capturing is null && _characterDecals.Drawing);
         _graph.SetEnabled(_binDepthPass, binned);
         _graph.SetEnabled(_binTilesPass, binned);
         _graph.SetEnabled(_shadePass, scene.DebugView != DebugView3D.Overdraw);
@@ -597,18 +629,26 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _probes?.Capture(graphics, world);
     }
 
-    /// <summary>The tiles' texture as wide as the frame's binned lights need: four words of sixteen lights a texel.</summary>
-    private void SizeTiles(uint binned)
+    /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
+    /// texel; twice as tall, the decals' rows under the lights', once a frame has had decals.</summary>
+    private void SizeTiles(uint binned, uint decals)
     {
         var texels = Math.Max((binned + LightsPerTileTexel - 1) / LightsPerTileTexel, 1);
-        if (texels <= _texelsPerTile) return;
-        _texelsPerTile = Math.Max(texels, _texelsPerTile * 2);
+        var decalTexels = Math.Max((decals + LightsPerTileTexel - 1) / LightsPerTileTexel, 1);
+        if (texels <= _texelsPerTile && decalTexels <= _decalTexelsPerTile && (decals == 0 || _tilesHoldDecals)) return;
+        if (texels > _texelsPerTile) _texelsPerTile = Math.Max(texels, _texelsPerTile * 2);
+        if (decalTexels > _decalTexelsPerTile) _decalTexelsPerTile = Math.Max(decalTexels, _decalTexelsPerTile * 2);
+        _tilesHoldDecals |= decals > 0;
         _graph.Resize(_gTiles, TilesDesc());
     }
 
+    /// <summary>Texels a tile for the decals: no more than the widest the tiles may be has room for.</summary>
+    private uint DecalTexelsPerTile => Math.Min(_decalTexelsPerTile, (uint)DecalList3D.WidestTiles / TilesAcross);
+
     private TextureDesc TilesDesc() => new()
     {
-        Width = TilesAcross * _texelsPerTile, Height = TilesDown, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
+        Width = TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1),
+        Height = TilesDown * (_tilesHoldDecals ? 2u : 1u), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
     };
 
     private uint TilesAcross => (_width + TilePixels - 1) / TilePixels;
@@ -635,10 +675,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Matrix4x4.Invert(_camera.PlainViewProjection, out var inverse);
         var viewRow = LightList.ViewDepthRow(_camera.View);
         var near = MathF.Max(lens.Near, 1e-4f);
-        var far = Math.Clamp(_lights.Farthest, near * 2, MathF.Max(lens.Far, near * 2));
+        var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
         // The world's sky lights what the ambient colour would: with one there is no stand-in.
         var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
-        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0);
+        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
+            | (_characterDecals.Used ? StampsFlag : 0);
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
@@ -657,6 +698,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
             Clock = new Vector4((float)(world.Time.Elapsed % ClockSeconds), 0, 0, 0),
+            DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };
         MemoryMarshal.Write(_uniformBytes.AsSpan(LightingOffset), in block);
@@ -878,6 +920,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             "depth bins");
         _gTiles = graph.Transient(TilesDesc(), "light tiles");
         _gSpheres = graph.Import(_lights.Spheres, "light spheres");
+        _gDecalSpheres = graph.Import(_decals.Spheres, "decal spheres");
+        _gMeshDecals = graph.Import(_meshDecals.Buffer, "mesh decals");
+        _gSheets = graph.Import(_characterDecals.Sheets, "decal sheets");
         _sky.Build(graph);
         _probes?.Build(graph);
         for (var at = 0; at < 2; at++)
@@ -933,6 +978,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
         _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
         _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
+        // The box decals are binned with the lights; the mesh decals drawn into their buffer once the depth is known.
+        new RenderGraph.PassBuilder(graph, _binDepthPass).Binds(_gDecalSpheres);
+        new RenderGraph.PassBuilder(graph, _binTilesPass).Binds(_gDecalSpheres);
+        _meshDecalPass = graph.AddPass("mesh decals", DrawMeshDecals).Draws(_gDepth).Draws(_gMeshDecals).Index;
+        // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
+        _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
+            .Reads(_gPool).Draws(_gSheets).Index;
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
@@ -954,6 +1006,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _sky.BuildClouds(graph, _gDepth);
         _skyDrawPass = graph.AddPass("sky", DrawSky)
             .Reads(_sky.SkyViewResource).Reads(_sky.TransmittanceResource).Reads(_sky.AtlasResource).Reads(_sky.CloudsResource(0)).Reads(_sky.CloudsResource(1)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gMeshDecals).Reads(_gSheets);
         _subsurfacePass = graph.AddPass("subsurface", Subsurface).Reads(_gLight).Reads(_gDepth)
             .Writes(_gScattered).Writes(_gSubsurfaceDraws).Writes(_gSubsurfaceTiles).Index;
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
@@ -1160,6 +1213,23 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         return pass;
     }
 
+    /// <summary>The mesh decals into the decal buffer's layers, a pass each, over the frame's depth.</summary>
+    private void DrawMeshDecals(CommandList list)
+    {
+        var buffer = _graph.TextureOf(_gMeshDecals);
+        var depth = _graph.TextureOf(_gDepth);
+        for (var layer = 0u; layer < MeshDecalRenderer3D.Layers; layer++)
+        {
+            list.BeginPass(MeshDecalRenderer3D.LayerPass(buffer, layer, depth));
+            list.SetViewport(new Viewport(0, 0, _width, _height));
+            _meshDecals.Use(list);
+            BindView(list);
+            BindPictures(list);
+            _meshDecals.Draw(list, layer);
+            list.EndPass();
+        }
+    }
+
     private void BindPictures(CommandList list)
     {
         list.SetTexture(1, Materials.MaterialTexture, _point);
@@ -1248,15 +1318,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private void BindLighting(CommandList list) => list.SetUniformBuffer(SlotLighting, _uniforms, LightingOffset, LightingBlock.Size);
 
-    /// <summary>What the lit passes read besides the materials: the lights and their bins, the tables, the exposure.</summary>
-    private void BindLights(CommandList list)
+    /// <summary>What the lit passes read besides the materials: the lights and their bins, the tables, the exposure,
+    /// and for the <paramref name="opaque"/> ones the frame's mesh decals.</summary>
+    private void BindLights(CommandList list, bool opaque = true)
     {
         BindLighting(list);
         list.SetTexture(SlotLights, _lights.Texture, _point);
         list.SetTexture(SlotTiles, _graph.TextureOf(_gTiles), _point);
         list.SetTexture(SlotBins, _graph.TextureOf(_gBins), _point);
-        list.SetTexture(SlotReflectance, _tables.Reflectance, _linear);
-        list.SetTexture(SlotAreaLobes, _tables.AreaLobes, _linear);
+        list.SetTexture(SlotTables, _tables.Tables, _linear);
+        list.SetTexture(SlotMeshDecals, opaque && _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
+        list.SetTexture(SlotSheets, opaque ? _characterDecals.Sheets : _characterDecals.Untouched1x1, _linear);
         list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
         list.SetTexture(SlotExposure, _exposureState, _point);
         _shadows.Bind(list);
@@ -1313,6 +1385,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(_binDepth);
         BindLighting(list);
         list.SetStorageBuffer(0, _lights.Spheres);
+        list.SetStorageBuffer(1, _decals.Spheres);
         list.SetStorageTexture(0, _graph.TextureOf(_gBins));
         list.Dispatch((DepthBins + BinGroup - 1) / BinGroup);
     }
@@ -1323,9 +1396,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         BindView(list);
         BindLighting(list);
         list.SetStorageBuffer(0, _lights.Spheres);
+        list.SetStorageBuffer(1, _decals.Spheres);
         list.SetTexture(0, _pyramid, _point);
         list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
-        list.Dispatch((TilesAcross * _texelsPerTile + ImageGroup - 1) / ImageGroup, (TilesDown + ImageGroup - 1) / ImageGroup);
+        // The decals' rows under the lights' only while there are decals: each row's own texels a tile.
+        var decals = _decals.VisibleCount > 0;
+        var across = TilesAcross * Math.Max(_texelsPerTile, decals ? DecalTexelsPerTile : 1);
+        var down = TilesDown * (decals ? 2u : 1u);
+        list.Dispatch((across + ImageGroup - 1) / ImageGroup, (down + ImageGroup - 1) / ImageGroup);
     }
 
     private void Temporal(CommandList list)
@@ -1437,7 +1515,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(pipeline);
         BindView(list);
         BindPictures(list);
-        BindLights(list);
+        BindLights(list, opaque: false);
         list.SetVertexBuffer(0, Pool.Vertices.Buffer);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
         list.SetTexture(SlotColourPyramid, _colourPyramid, _trilinear);
@@ -1579,6 +1657,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();
+        _decals.Dispose();
+        _meshDecals.Dispose();
+        _characterDecals.Dispose();
         _shadows.Dispose();
         _tables.Dispose();
         _probes?.Dispose();

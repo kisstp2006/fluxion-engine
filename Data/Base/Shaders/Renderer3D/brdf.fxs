@@ -5,7 +5,9 @@
 // Included by the lit passes. Reads the table at slot 6: what a surface of a roughness reflects seen from an angle,
 // (scale, bias) of its colour at a glance (Karis's split sum) in red and green.
 
-texture2d reflectance : 6;
+texture2d lighting_tables : 6;
+// The tables' texels across and down (Renderer3D's LightingTables).
+const vec2 lighting_tables_size = vec2(64.0, 96.0);
 
 const float pi = 3.14159265;
 const float inverse_pi = 0.31830989;
@@ -89,9 +91,8 @@ float f0_of_ior(float ior) {
 
 // The table read at a roughness and the cosine n.v, at the middles of its cells.
 vec4 reflectance_at(float roughness, float n_v) {
-    vec2 table_place = vec2(clamp(n_v, 0.0, 1.0), clamp(roughness, 0.0, 1.0)) * ((reflectance_side - 1.0) / reflectance_side)
-        + vec2(0.5 / reflectance_side);
-    return sample_level(reflectance, table_place, 0.0);
+    vec2 table_place = vec2(clamp(n_v, 0.0, 1.0), clamp(roughness, 0.0, 1.0)) * (reflectance_side - 1.0) + vec2(0.5);
+    return sample_level(lighting_tables, table_place / lighting_tables_size, 0.0);
 }
 
 // What one bounce of a surface reflects in all, toward the eye, of light from everywhere: f0 * scale + f90 * bias.

@@ -15,7 +15,6 @@
 texture2d lights : 3;
 texture2d light_tiles : 4;
 texture2d depth_bins : 5;
-texture2d area_lobes : 7;
 texture2d light_profiles : 8;
 
 const uint texels_per_light = 8u;
@@ -35,7 +34,10 @@ const uint lights_have_cookies = 4u;
 // 8 is lighting.fxs's local exposure; and whether a light of the frame casts a shadow (shadows.fxs).
 const uint lights_have_shadows = 16u;
 const uint lights_have_probes = 64u;
-// The table of gloss transforms: its side, and the smoothest roughness it holds.
+// 128 and 256 are decals.fxs's: mesh decals and stamped ones.
+// The table of gloss transforms, right of brdf.fxs's in the lighting tables: where it begins, its side, and the
+// smoothest roughness it holds.
+const float area_lobe_left = 32.0;
 const float area_lobe_side = 20.0;
 const float area_lobe_least_roughness = 0.045;
 // A profile's band in the atlas: its rows, round the light, and its columns, down from straight along it.
@@ -185,7 +187,8 @@ float octagon_seen(vec3 middle, vec3 right, vec3 up, vec3 x, vec3 y, vec3 z) {
 vec4 area_lobe(float roughness, float n_v) {
     float rough = max(roughness, area_lobe_least_roughness);
     vec2 cell_place = vec2((rough - area_lobe_least_roughness) / (1.0 - area_lobe_least_roughness), sqrt(max(1.0 - n_v, 0.0)));
-    vec4 cell = sample_level(area_lobes, (cell_place * (area_lobe_side - 1.0) + vec2(0.5)) / area_lobe_side, 0.0);
+    vec2 table_place = cell_place * (area_lobe_side - 1.0) + vec2(0.5 + area_lobe_left, 0.5);
+    vec4 cell = sample_level(lighting_tables, table_place / lighting_tables_size, 0.0);
     float alpha = rough * rough;
     return vec4(cell.x / alpha, cell.y / alpha, cell.z / alpha, cell.w);
 }

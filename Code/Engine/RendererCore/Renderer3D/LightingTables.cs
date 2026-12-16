@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using System.Runtime.InteropServices;
 using Fluxion.Rhi;
+using Noise = Fluxion.Smooth.Noise;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The tables every lit pass reads, made once a renderer: what a surface reflects of light from everywhere
-/// by roughness and angle (brdf.fxs's split sum), the area lights' transformed cosines, and blue noise for
-/// dithering.</summary>
+/// <summary>The tables every lit pass reads, made once a renderer, in one texture: what a surface reflects of light
+/// from everywhere by roughness and angle (brdf.fxs's split sum), right of it the area lights' transformed cosines, and
+/// under them blue noise for the shadows' dithering; and the blue noise on its own for the passes after.</summary>
 internal sealed class LightingTables : IDisposable
 {
     public const int ReflectanceSide = 32;
+    /// <summary>The lighting tables' texels across, the wider of the reflectance's and the area lights' side by side
+    /// and the noise's; and down, the reflectance's, then the noise's.</summary>
+    private const int LobesRight = ReflectanceSide + AreaLobes3D.Side;
+    private const int TablesWidth = LobesRight > Noise.Size ? LobesRight : Noise.Size, FloatsPerTexel = 4;
+    private const int TablesHeight = ReflectanceSide + Noise.Size;
+    private const float NoiseSteps = byte.MaxValue;
     private const int GlossSamples = 1024;
 
     private static readonly Lazy<float[]> ReflectanceTexels = new(MakeReflectance);
@@ -19,28 +26,39 @@ internal sealed class LightingTables : IDisposable
     public LightingTables(Device device)
     {
         _device = device;
-        Reflectance = device.CreateTexture(new TextureDesc
+        var tables = new float[TablesWidth * TablesHeight * FloatsPerTexel];
+        Put(tables, ReflectanceTexels.Value, 0, 0, ReflectanceSide);
+        Put(tables, AreaLobes3D.Table, ReflectanceSide, 0, AreaLobes3D.Side);
+        var blue = Noise.Blue;
+        var noise = new float[blue.Length * FloatsPerTexel];
+        for (var at = 0; at < blue.Length; at++) noise.AsSpan(at * FloatsPerTexel, FloatsPerTexel).Fill(blue[at] / NoiseSteps);
+        Put(tables, noise, 0, ReflectanceSide, Noise.Size);
+        Tables = device.CreateTexture(new TextureDesc
         {
-            Width = ReflectanceSide, Height = ReflectanceSide, Format = Format.Rgba32Float, Usage = Usage.Sampled,
-        }, MemoryMarshal.AsBytes(ReflectanceTexels.Value.AsSpan()), "3D reflectance");
-        AreaLobes = device.CreateTexture(new TextureDesc
-        {
-            Width = AreaLobes3D.Side, Height = AreaLobes3D.Side, Format = Format.Rgba32Float, Usage = Usage.Sampled,
-        }, MemoryMarshal.AsBytes(AreaLobes3D.Table), "3D area light lobes");
-        var blue = Fluxion.Smooth.Noise.Blue;
-        var side = (uint)Fluxion.Smooth.Noise.Size;
+            Width = TablesWidth, Height = TablesHeight, Format = Format.Rgba32Float, Usage = Usage.Sampled,
+        }, MemoryMarshal.AsBytes(tables.AsSpan()), "3D lighting tables");
+        var side = (uint)Noise.Size;
         var texels = new byte[blue.Length * 4];
         for (var at = 0; at < blue.Length; at++) texels[at * 4] = texels[at * 4 + 1] = texels[at * 4 + 2] = texels[at * 4 + 3] = blue[at];
         BlueNoise = device.CreateTexture(new TextureDesc { Width = side, Height = side, Format = Format.Rgba8Unorm, Usage = Usage.Sampled }, texels, "3D blue noise");
     }
 
-    public Texture Reflectance { get; }
-    public Texture AreaLobes { get; }
+    /// <summary>The reflectance (its side square, top left), the area lights' lobes (theirs, right of it) and the blue
+    /// noise (under the reflectance).</summary>
+    public Texture Tables { get; }
     public Texture BlueNoise { get; }
 
     /// <summary>For each roughness (down) and n.v (across), at the middles of the cells: the scale and bias of f0 in
     /// what GGX with height-correlated Smith reflects of light from everywhere (Karis 2013's split sum), by importance
     /// sampling.</summary>
+    /// <summary>A square table of <paramref name="side"/> texels into the lighting tables, its corner at
+    /// <paramref name="left"/>, <paramref name="top"/>.</summary>
+    private static void Put(float[] tables, ReadOnlySpan<float> table, int left, int top, int side)
+    {
+        for (var row = 0; row < side; row++)
+            table.Slice(row * side * FloatsPerTexel, side * FloatsPerTexel).CopyTo(tables.AsSpan(((top + row) * TablesWidth + left) * FloatsPerTexel));
+    }
+
     private static float[] MakeReflectance()
     {
         var texels = new float[ReflectanceSide * ReflectanceSide * 4];
@@ -99,8 +117,7 @@ internal sealed class LightingTables : IDisposable
 
     public void Dispose()
     {
-        _device.Destroy(Reflectance);
-        _device.Destroy(AreaLobes);
+        _device.Destroy(Tables);
         _device.Destroy(BlueNoise);
     }
 }
