@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A layer of the decal sheets copied, texel for texel, into the same layer of a larger array, when Renderer3D's
+// CharacterDecals3D grows it.
+
+texture2d_array copied_sheets : 0;
+
+uniform SheetCopy : 0 {
+    // The layer copied, and the texels across a sheet.
+    vec4 copied_layer;
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = sample_level(copied_sheets, vec3(frag_coord.xy / copied_layer.y, copied_layer.x), 0.0);
+}

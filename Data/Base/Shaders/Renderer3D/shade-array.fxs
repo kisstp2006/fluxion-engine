@@ -34,6 +34,11 @@ vec4 picture_level(float code, vec2 at, float level) {
     return sample_level(pictures, vec3(at, floor(code * 0.125)), level);
 }
 
+vec4 picture_numbers_level(float code, vec2 at, float level) {
+    vec4 read = picture_level(code, at, level);
+    return vec4(encoded(read.rgb), read.a);
+}
+
 varying vec3 normal;
 varying vec3 smooth_grain;
 varying vec3 surface_place;

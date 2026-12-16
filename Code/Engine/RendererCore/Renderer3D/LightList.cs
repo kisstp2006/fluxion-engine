@@ -39,7 +39,7 @@ internal sealed class LightList : IDisposable
     private float[] _depths = new float[FirstCapacity];
     private int[] _order = new int[FirstCapacity];
     private ShadowRequest[] _requests = new ShadowRequest[16];
-    private int _rows, _sphereCapacity = FirstCapacity, _requestCount;
+    private int _rows, _lightRows = 1, _decalRows, _sphereCapacity = FirstCapacity, _requestCount;
     private bool _warned;
 
     public LightList(Device device, ResourceManager resources, MaterialTable materials)
@@ -62,6 +62,13 @@ internal sealed class LightList : IDisposable
     public float Farthest { get; private set; }
     /// <summary>Whether the texture or the sphere buffer was made again this frame.</summary>
     public bool Remade { get; private set; }
+    /// <summary>Whether the texture was made again this frame: what was kept in its rows is gone.</summary>
+    public bool TextureRemade { get; private set; }
+    /// <summary>The texture's row the box decals' rows begin at, past those kept for the lights (DecalList3D).</summary>
+    public int DecalFirstRow => _lightRows;
+
+    /// <summary>Rows past the lights' kept for the box decals, from the next <see cref="Upload"/> on.</summary>
+    public void ReserveDecalRows(int rows) => _decalRows = rows;
 
     /// <summary>The lights of <paramref name="world"/> that light what <paramref name="camera"/> sees.</summary>
     public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, SkyRenderer3D? sky = null, ProbeRenderer3D? probes = null, bool shadowsEnabled = true)
@@ -71,6 +78,7 @@ internal sealed class LightList : IDisposable
         Flags = 0;
         Farthest = 0;
         Remade = false;
+        TextureRemade = false;
         _requestCount = 0;
         var viewRow = ViewDepthRow(camera.View);
         foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
@@ -194,7 +202,7 @@ internal sealed class LightList : IDisposable
     /// <summary>How far along the view a point is, as a row: dot(row.xyz, point) + row.w. The view looks down -z.</summary>
     public static Vector4 ViewDepthRow(in Matrix4x4 view) => new(-view.M13, -view.M23, -view.M33, -view.M43);
 
-    private static Vector3 Linear(Color colour)
+    internal static Vector3 Linear(Color colour)
     {
         static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
         return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
@@ -341,12 +349,17 @@ internal sealed class LightList : IDisposable
             _binned.AsSpan(from * FloatsPerLight, FloatsPerLight).CopyTo(_texels.AsSpan((DirectionalCount + at) * FloatsPerLight));
             _sortedSpheres[at] = _spheres[from];
         }
-        var rows = Math.Max((total + LightsPerRow - 1) / LightsPerRow, 1);
-        if (rows > _rows)
+        // The decals' rows come after the lights' kept rows: those grow by doubling, so that the decals' seldom move.
+        var lightRows = Math.Max((total + LightsPerRow - 1) / LightsPerRow, 1);
+        var moved = lightRows > _lightRows;
+        if (moved) _lightRows = Math.Max(lightRows, _lightRows * 2);
+        var rows = _lightRows + _decalRows;
+        if (rows > _rows || moved)
         {
             _device.Destroy(Texture);
             Texture = MakeTexture(rows);
             Remade = true;
+            TextureRemade = true;
         }
         if (total > 0)
         {

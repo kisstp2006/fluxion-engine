@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The light tiles: for each tile of the screen, a bit for each binned light whose sphere reaches into it, sixteen to a
-// word and four words to a texel, a thread for each texel. A tile is the part of the view between its four sides and
-// no farther than the farthest depth the pyramid holds under it.
+// word and four words to a texel, a thread for each texel; below them, as many rows again, the same for the box
+// decals (decals.fxs). A tile is the part of the view between its four sides and no farther than the farthest depth
+// the pyramid holds under it.
 #include "view.fxs"
 #include "lighting.fxs"
 
 readonly buffer vec4 light_spheres : 0;
+readonly buffer vec4 decal_spheres : 1;
 texture2d pyramid_levels : 0;
 image2d rgba32f tiles : 0;
 
@@ -33,13 +35,19 @@ bool sphere_in(vec4 sphere, vec4 top, vec4 right, vec4 bottom, vec4 left, float 
         && along - sphere.w <= farthest;
 }
 
-// The sixteen lights from first on that reach the tile, a bit each, as a whole number.
-float word_of(uint first, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
+// The sixteen lights, or decals, from first on of count that reach the tile, a bit each, as a whole number.
+float word_of(uint first, uint count, bool decals, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
     uint bits = 0u;
     for (uint bit = 0u; bit < 16u; bit = bit + 1u) {
-        uint light = first + bit;
-        if (light < binned_count) {
-            if (sphere_in(light_spheres[light], top, right, bottom, left, farthest)) {
+        uint at = first + bit;
+        if (at < count) {
+            vec4 sphere = vec4(0.0);
+            if (decals) {
+                sphere = decal_spheres[at];
+            } else {
+                sphere = light_spheres[at];
+            }
+            if (sphere_in(sphere, top, right, bottom, left, farthest)) {
                 bits = bits | (1u << bit);
             }
         }
@@ -48,10 +56,12 @@ float word_of(uint first, vec4 top, vec4 right, vec4 bottom, vec4 left, float fa
 }
 
 compute(8, 8) {
-    uint texels = uint(tile_grid.z);
+    bool decals = global_id.y >= uint(tile_grid.y);
+    uint texels = decals ? uint(decal_grid.z) : uint(tile_grid.z);
+    uint count = decals ? uint(decal_grid.x) : binned_count;
     uint tile_x = global_id.x / texels;
     uint texel = global_id.x % texels;
-    uint tile_y = global_id.y;
+    uint tile_y = decals ? global_id.y - uint(tile_grid.y) : global_id.y;
     if (tile_x < uint(tile_grid.x) && tile_y < uint(tile_grid.y)) {
         vec2 low = vec2(float(tile_x), float(tile_y)) * tile_pixels - vec2(tile_margin);
         vec2 high = min(low + vec2(tile_pixels + 2.0 * tile_margin), screen.xy + vec2(tile_margin));
@@ -81,8 +91,10 @@ compute(8, 8) {
             }
         }
         uint first = texel * 64u;
-        vec4 words = vec4(word_of(first, top, right, bottom, left, farthest), word_of(first + 16u, top, right, bottom, left, farthest),
-                          word_of(first + 32u, top, right, bottom, left, farthest), word_of(first + 48u, top, right, bottom, left, farthest));
-        tiles[ivec2(int(global_id.x), int(tile_y))] = words;
+        vec4 words = vec4(word_of(first, count, decals, top, right, bottom, left, farthest),
+                          word_of(first + 16u, count, decals, top, right, bottom, left, farthest),
+                          word_of(first + 32u, count, decals, top, right, bottom, left, farthest),
+                          word_of(first + 48u, count, decals, top, right, bottom, left, farthest));
+        tiles[ivec2(int(global_id.x), int(global_id.y))] = words;
     }
 }

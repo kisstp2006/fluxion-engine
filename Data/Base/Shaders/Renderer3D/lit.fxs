@@ -20,6 +20,7 @@
 #include "shadows.fxs"
 
 #include "sky-ambient.fxs"
+#include "decals.fxs"
 #include "probe-ambient.fxs"
 
 const float most_light = 60000.0;
@@ -72,14 +73,6 @@ vec4 colour_or(float code, vec2 uv, vec4 otherwise) {
         result = picture_colour(code, uv);
     }
     return result;
-}
-
-// A tangent-space normal from a picture, through the frame tangent, bitangent and normal: glTF's green points
-// against the way the pictures' v grows. Its z is made from x and y, which is all a BC5 picture keeps.
-vec3 mapped_normal(vec3 sampled, float scale, vec3 tangent, vec3 bitangent, vec3 normal) {
-    vec2 across = sampled.xy * 2.0 - vec2(1.0);
-    float up = sqrt(clamp(1.0 - dot(across, across), 0.0, 1.0));
-    return normalize(tangent * (across.x * scale) - bitangent * (across.y * scale) + normal * up);
 }
 
 // The base layer's gloss for a unit of light from l, times n.l: GGX, round or along a grain, with the Fresnel of its
@@ -418,16 +411,6 @@ float lights_reaching(vec3 p, vec2 pixel) {
     return count;
 }
 
-// Where a material's pictures are read: the place on the mesh moved, turned and scaled as KHR_texture_transform says.
-vec2 material_uv(uint material, vec2 picture_place) {
-    vec4 placing = material_at(material, 14u);
-    float turn = material_at(material, 15u).x;
-    vec2 scaled = picture_place * placing.zw;
-    float turn_sin = sin(turn);
-    float turn_cos = cos(turn);
-    return vec2(turn_cos * scaled.x + turn_sin * scaled.y, -turn_sin * scaled.x + turn_cos * scaled.y) + placing.xy;
-}
-
 // A surface's light toward the eye, exposed: its material read at uv, lit by every light that reaches it. here is in
 // the world, smooth_normal its normal as the vertices give it, back_face whether the pixel shows its back, pixel where
 // it is on the screen. Alpha is one, something drawn here, plus how much temporal antialiasing should trust this frame
@@ -483,6 +466,11 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     scatter_radius = vec3(0.0);
     subsurface_slot = 0.0;
     translucency = vec4(0.0);
+    if ((flags & material_unlit) == 0u) {
+        // The decals laid on it, each channel's layer kept for where the model reads that channel (decals.fxs).
+        vec3 decal_n = normalize(smooth_normal);
+        lay_decals(here, back_face ? -decal_n : decal_n, place_x, place_y, pixel, material, picture_place);
+    }
     surface_opacity = base.a;
     bool custom = runs_custom(flags);
     if ((flags & material_unlit) != 0u) {
@@ -546,6 +534,12 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         } else if (metal_rough.w >= 0.0) {
             n = mapped_normal(picture_numbers(metal_rough.w, uv).xyz, surface_maps.x, tangent, bitangent, n);
         }
+        base = vec4(decalled_colour(base.rgb), base.a);
+        metallic = clamp(decalled_metallic(metallic), 0.0, 1.0);
+        roughness = clamp(decalled_roughness(roughness), least_roughness, 1.0);
+        occlusion = decalled_occlusion(occlusion);
+        emitted = decalled_emission(emitted);
+        n = decalled_normal(n);
         // A normal map tilts some pixels past the edge of what the eye sees: brought back to face it.
         float facing = dot(n, v);
         if (facing < 0.0001) {

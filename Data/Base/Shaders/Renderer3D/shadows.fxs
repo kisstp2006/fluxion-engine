@@ -26,12 +26,14 @@ uniform Shadows : 3 {
     vec4 contact_depth;
 }
 
-// Every shadow's depth, compared with; the same read as it is; the frame's depth; blue noise. The moment atlas is
-// texture 12 (shadow-moments.fxs).
+// Every shadow's depth, compared with; the same read as it is; the frame's depth. The moment atlas is texture 12
+// (shadow-moments.fxs); the blue noise is in the lighting tables (brdf.fxs), under the reflectance.
 texture2d_shadow shadow_atlas_compared : 10;
 texture2d shadow_atlas_depths : 11;
 texture2d frame_depth : 13;
-texture2d shadow_noise : 15;
+
+const int shadow_noise_side = 64;
+const int shadow_noise_top = 32;
 
 const float hard_filter = 0.0;
 const float moments_filter = 2.0;
@@ -65,14 +67,17 @@ private float shadow_choice;
 // The way the first place of the pixel's spirals points: its turn's cosine and sine.
 private vec2 shadow_way;
 
+float shadow_noise_at(ivec2 at) {
+    return texel_fetch(lighting_tables, ivec2(at.x, at.y + shadow_noise_top), 0).x;
+}
+
 void begin_shadows(vec2 pixel) {
     shadow_turn = 0.0;
     shadow_choice = 0.5;
     if (shadow_frame.x > 0.5) {
-        ivec2 size = texture_size(shadow_noise, 0);
-        ivec2 at = ivec2(pixel) % size;
-        shadow_turn = fract(texel_fetch(shadow_noise, at, 0).x + shadow_frame.y);
-        shadow_choice = fract(texel_fetch(shadow_noise, (at + ivec2(17, 37)) % size, 0).x + shadow_frame.y * 1.7);
+        ivec2 at = ivec2(pixel) % shadow_noise_side;
+        shadow_turn = fract(shadow_noise_at(at) + shadow_frame.y);
+        shadow_choice = fract(shadow_noise_at((at + ivec2(17, 37)) % shadow_noise_side) + shadow_frame.y * 1.7);
     }
     shadow_way = vec2(cos(shadow_turn * 6.2831853), sin(shadow_turn * 6.2831853));
 }

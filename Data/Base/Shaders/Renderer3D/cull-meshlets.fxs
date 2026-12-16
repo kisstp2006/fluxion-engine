@@ -100,7 +100,7 @@ compute(32) {
         uint at = kept_base + kept_slot;
         clusters[at].instance = instance;
         clusters[at].meshlet = meshlet;
-        clusters[at].material = material;
+        clusters[at].material = material | (instances[instance].flags & instance_material_bits);
         clusters[at].flags = kind | (phase << 1u);
     }
 }

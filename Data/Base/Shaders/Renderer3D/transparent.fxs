@@ -28,4 +28,8 @@ vec4 picture_level(float code, vec2 at, float level) {
     return sample_level(texture2d(pictures[uint(index)], samplers[uint(code - index * 8.0)]), at, level);
 }
 
+vec4 picture_numbers_level(float code, vec2 at, float level) {
+    return picture_level(code, at, level);
+}
+
 #include "transparent-draw.fxs"

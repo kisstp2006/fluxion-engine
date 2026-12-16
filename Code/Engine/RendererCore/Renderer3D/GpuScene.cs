@@ -100,6 +100,7 @@ internal sealed class GpuScene : IDisposable
     internal List<int> BentSlots => _bent;
     /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
     internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
+    internal EntityId EntityAt(int slot) => _slots[slot].Entity;
 
     /// <summary>The frame's instances from <paramref name="world"/>, as they stand <paramref name="alpha"/> of the way
     /// through the fixed step.</summary>
