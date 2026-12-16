@@ -369,10 +369,15 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     vec2 animated = vec2(cos(turn) * centred.x + sin(turn) * centred.y, -sin(turn) * centred.x + cos(turn) * centred.y) + vec2(0.5);
     vec2 uv = material_uv(material, animated + animation.xy * (seconds * moving));
     vec4 base = first * picture_colour(details.x * 8.0 + details.y, uv);
+    vec3 own = base.rgb;
     base = vec4(decalled_colour(base.rgb), base.a);
     surface_opacity = base.a;
     toon_lit = base.rgb;
     toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
+    // The decals are laid on the shade colour too, darkened as the material darkens its own colour there, so that they
+    // show on the shaded side as on the lit.
+    float shade_share = clamp(toon_luminance(toon_shade) / max(toon_luminance(own), 0.0001), 0.0, 1.0);
+    toon_shade = toon_shade * decal_colour.a + decal_colour.rgb * shade_share;
     toon_part = uint(animation.w + 0.5);
     toon_control = numbers_or(maps.z, uv, vec4(1.0, 0.5, 1.0, 0.5));
     toon_ramp = maps.x;
