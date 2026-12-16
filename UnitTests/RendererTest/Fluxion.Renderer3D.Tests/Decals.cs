@@ -458,7 +458,8 @@ static class Decals
     }
 
     /// <summary>The avatar FLUXION_TEST_VRM names, its materials lit, a red decal for characters on its chest: red
-    /// there, and red where the chest is bent to at each stride of a run, the spine leaning it away from the hips.</summary>
+    /// there, lit from in front and from behind, and red where the chest is bent to at each stride of a run, the spine
+    /// leaning it away from the hips.</summary>
     private static void OnAvatar(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is not { Length: > 0 } file || !File.Exists(file)) return;
@@ -496,7 +497,7 @@ static class Decals
         var eye = chest + front * CameraAway;
         var looking = DarkAndBright.Facing(chest - eye);
         stage.Camera.Get<Transform3D>().Value = Transform3D.At(eye) with { Rotation = looking };
-        stage.World.Spawn(Transform3D.At(eye) with { Rotation = looking }, new DirectionalLight3D { Illuminance = MathF.PI });
+        var sun = stage.World.Spawn(Transform3D.At(eye) with { Rotation = looking }, new DirectionalLight3D { Illuminance = MathF.PI });
         var plain = Around(stage, Draw(stage, 3), chest);
         var facing = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -front, Vector3.UnitY));
         stage.World.Spawn(new Transform3D { Position = chest, Rotation = facing, Scale = Vector3.One },
@@ -504,6 +505,12 @@ static class Decals
         var stamped = Around(stage, Draw(stage), chest);
         check(stamped.X > stamped.Y * 2 && stamped.X > stamped.Z * 2 && Vector3.Distance(stamped, plain) > 0.05f,
             $"{path}: a decal for characters is stamped red on the avatar's chest ({Said(plain)} to {Said(stamped)})");
+        // Lit from behind, the chest takes a toon material's shade colour: the stamp is laid on that too.
+        sun.Get<Transform3D>().Value.Rotation = DarkAndBright.Facing(front);
+        var shaded = Around(stage, Draw(stage, 3), chest);
+        sun.Get<Transform3D>().Value.Rotation = looking;
+        check(shaded.X > shaded.Y * 2 && shaded.X > shaded.Z * 2,
+            $"{path}: and stays red where the avatar is lit from behind, in its shade ({Said(shaded)})");
         // Each stride bends the joints under the spine about it, and those under each upper leg about that: the stamp
         // is where the chest is bent to.
         var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, front));
