@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The visible box decals' bounds, which bound-decals.fxs writes and the binning passes read: for each decal, and for
+// each sixty-four of them together (a texel of a tile's bits), the tiles it covers on the screen, its first across
+// times tile_span plus its last (x) and the same down (y), and the nearest (z) and farthest (w) along the view it
+// reaches. Bounds off the screen have their first tile past their last.
+
+const float tile_span = 4096.0;
+const uint decals_per_group = 64u;
+
+// Whether the bounds' tiles take in the tile.
+bool covers(vec4 bounds, vec2 tile) {
+    vec2 firsts = floor(bounds.xy / tile_span);
+    vec2 lasts = bounds.xy - firsts * tile_span;
+    return tile.x >= firsts.x && tile.x <= lasts.x && tile.y >= firsts.y && tile.y <= lasts.y;
+}
+
+// Whether the bounds reach into the depths from nearest to farthest along the view.
+bool reaches(vec4 bounds, float nearest, float farthest) {
+    return bounds.w >= nearest && bounds.z <= farthest;
+}

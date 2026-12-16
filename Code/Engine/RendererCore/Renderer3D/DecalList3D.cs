@@ -12,8 +12,8 @@ namespace Fluxion.Renderer3D;
 /// <summary>The world's box decals as the lit passes read them: eight texels a decal in rows of the lights texture past
 /// the lights' own (decals.fxs lists them), each decal keeping its row while it lives, so that only those that changed
 /// are written again; the frame's visible ones, nearest first, as an order of their places in a row after those, and
-/// their spheres for the binning passes, which bin them with the lights. Nothing is allocated once the lists are as
-/// long as the most decals a frame has had.</summary>
+/// buffers for the bounds the GPU finds from their boxes (bound-decals.fxs) for the binning passes, which bin them with
+/// the lights. Nothing is allocated once the lists are as long as the most decals a frame has had.</summary>
 internal sealed class DecalList3D : IDisposable
 {
     public const int TexelsPerDecal = 8, DecalsPerRow = 512;
@@ -25,6 +25,8 @@ internal sealed class DecalList3D : IDisposable
     /// for.</summary>
     public const int WidestTiles = 16384;
     public const int DecalsPerTileTexel = 64;
+    /// <summary>The decals bound together for the binning passes: a texel of a tile's bits.</summary>
+    public const int DecalsPerGroup = DecalsPerTileTexel;
     private const int OrderPerTexel = 4, OrderRows = 1;
     private const int FloatsPerTexel = 4, FloatsPerDecal = TexelsPerDecal * FloatsPerTexel;
     private const int FloatsPerRow = DecalsPerRow * FloatsPerDecal;
@@ -59,22 +61,23 @@ internal sealed class DecalList3D : IDisposable
     private int[] _visible = new int[FirstCapacity], _visibleSorting = new int[FirstCapacity];
     private readonly int[] _buckets = new int[RadixBuckets];
     private float[] _order = new float[OrderPerRow];
-    private Vector4[] _spheres = new Vector4[FirstCapacity];
-    private int _sphereCapacity = FirstCapacity;
+    private int _boundsCapacity = FirstCapacity;
     private bool _warned;
 
     public DecalList3D(Device device, ResourceManager resources, MaterialTable materials)
     {
         (_device, _resources, _materials) = (device, resources, materials);
-        Spheres = device.CreateBuffer(BufferKind.Storage, (nuint)(FirstCapacity * Marshal.SizeOf<Vector4>()), false, "3D decal spheres");
+        MakeBuffers();
     }
 
-    /// <summary>The visible decals' spheres, nearest first, for the binning passes.</summary>
-    public GpuBuffer Spheres { get; private set; }
+    /// <summary>Each visible decal's tiles on the screen and reach along the view, nearest first, and each group's,
+    /// which the GPU works out from the decals' boxes for the binning passes (bound-decals.fxs).</summary>
+    public GpuBuffer Bounds { get; private set; }
+    public GpuBuffer Groups { get; private set; }
     public int VisibleCount { get; private set; }
     /// <summary>The farthest along the view a visible decal reaches.</summary>
     public float Farthest { get; private set; }
-    /// <summary>Whether the sphere buffer was made again this frame.</summary>
+    /// <summary>Whether the bounds' and groups' buffers were made again this frame.</summary>
     public bool Remade { get; private set; }
     /// <summary>Whether the world has had a box decal: the lights texture keeps rows for them from then on.</summary>
     public bool Used => _slotsUsed > 0;
@@ -83,9 +86,9 @@ internal sealed class DecalList3D : IDisposable
     private int RecordRows => (_capacity + DecalsPerRow - 1) / DecalsPerRow;
 
     /// <summary>The most decals a frame of <paramref name="tilesAcross"/> tiles across bins: as many as its tiles'
-    /// words have room for.</summary>
+    /// words have room for, past each tile's first texel.</summary>
     public static int MostFor(uint tilesAcross) =>
-        Math.Clamp((int)(WidestTiles / Math.Max(tilesAcross, 1)) * DecalsPerTileTexel, DecalsPerTileTexel, MostVisible);
+        Math.Clamp((int)(WidestTiles / Math.Max(tilesAcross, 1) - 1) * DecalsPerTileTexel, DecalsPerTileTexel, MostVisible);
 
     /// <summary>The decals of <paramref name="world"/> laid on surfaces: each one's record written again where it
     /// changed, those <paramref name="camera"/> sees sorted by how far along the view they are, the nearest
@@ -136,14 +139,14 @@ internal sealed class DecalList3D : IDisposable
             var slot = _visible[at];
             _order[at] = slot;
             var sphere = _sphereOf[slot];
-            _spheres[at] = sphere;
             var along = Vector3.Dot(new Vector3(viewRow.X, viewRow.Y, viewRow.Z), new Vector3(sphere.X, sphere.Y, sphere.Z)) + viewRow.W;
             Farthest = MathF.Max(Farthest, along + sphere.W);
         }
     }
 
     /// <summary>The records that changed, or all of them where the lights texture was made again, and the frame's
-    /// order into the rows <paramref name="lights"/> keeps past its own; the spheres into their buffer.</summary>
+    /// order into the rows <paramref name="lights"/> keeps past its own; the bounds' buffers made again if too
+    /// small.</summary>
     public void Upload(LightList lights)
     {
         var first = lights.DecalFirstRow;
@@ -163,14 +166,13 @@ internal sealed class DecalList3D : IDisposable
         var texels = (VisibleCount + OrderPerTexel - 1) / OrderPerTexel;
         _device.WriteTexture(lights.Texture, MemoryMarshal.AsBytes(_order.AsSpan(0, texels * OrderPerTexel)),
             new TextureRegion(0, 0, (uint)(first + RecordRows), 0, (uint)texels, 1, 1));
-        if (VisibleCount > _sphereCapacity)
+        if (VisibleCount > _boundsCapacity)
         {
-            _sphereCapacity = Math.Max(VisibleCount, _sphereCapacity * 2);
-            _device.Destroy(Spheres);
-            Spheres = _device.CreateBuffer(BufferKind.Storage, (nuint)(_sphereCapacity * Marshal.SizeOf<Vector4>()), false, "3D decal spheres");
+            _boundsCapacity = Math.Max(VisibleCount, _boundsCapacity * 2);
+            DestroyBuffers();
+            MakeBuffers();
             Remade = true;
         }
-        _device.UpdateBuffer<Vector4>(Spheres, 0, _spheres.AsSpan(0, VisibleCount));
     }
 
     /// <summary>The lighting block's decal grid: how many are binned, the row their records begin at, texels a tile,
@@ -349,7 +351,6 @@ internal sealed class DecalList3D : IDisposable
         Array.Resize(ref _keysSorting, length);
         Array.Resize(ref _visible, length);
         Array.Resize(ref _visibleSorting, length);
-        if (length > _spheres.Length) Array.Resize(ref _spheres, length);
         if (length > _order.Length) Array.Resize(ref _order, length);
     }
 
@@ -375,5 +376,19 @@ internal sealed class DecalList3D : IDisposable
         }
     }
 
-    public void Dispose() => _device.Destroy(Spheres);
+    /// <summary>The bounds' and the groups' buffers, with room for the most decals a frame has had.</summary>
+    private void MakeBuffers()
+    {
+        var size = (nuint)Marshal.SizeOf<Vector4>();
+        Bounds = _device.CreateBuffer(BufferKind.Storage, (nuint)_boundsCapacity * size, false, "3D decal bounds");
+        Groups = _device.CreateBuffer(BufferKind.Storage, (nuint)((_boundsCapacity + DecalsPerGroup - 1) / DecalsPerGroup) * size, false, "3D decal groups");
+    }
+
+    private void DestroyBuffers()
+    {
+        _device.Destroy(Bounds);
+        _device.Destroy(Groups);
+    }
+
+    public void Dispose() => DestroyBuffers();
 }

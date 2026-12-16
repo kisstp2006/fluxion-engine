@@ -68,7 +68,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The subsurface pass's tiles' side in pixels, and the words of an indirect draw's arguments.</summary>
     private const uint SubsurfaceTileSide = 8, SubsurfaceDrawWords = 4;
     private const uint DepthBins = 512, TilePixels = 16, LightsPerTileTexel = 64, LocalCellPixels = 32, LocalDepth = 16, HistogramBins = 256;
-    private const uint ImageGroup = 8, HistogramGroup = 16, BinGroup = 64, LocalBlurGroup = 4;
+    private const uint ImageGroup = 8, HistogramGroup = 16, LocalBlurGroup = 4;
     /// <summary>The pixels across and down each thread of the histogram counts.</summary>
     private const uint HistogramPixels = 2;
     /// <summary>The stops local exposure's grid spans, from 2^-12 of the exposed light up.</summary>
@@ -117,6 +117,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _cullMeshlets, _emit, _prepass, _prepassMasked;
     private readonly Pipeline _meshPrepass, _meshPrepassMasked;
     private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal;
+    private readonly Pipeline _boundDecals, _binDecalTiles;
     private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels;
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
@@ -181,12 +182,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
-    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gDecalSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
+    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
+    private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
     private int _scatterPass, _skinPass, _boundPass, _shadePass, _overdrawPass;
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _subsurfaceBackPass;
+    private int _boundDecalsPass, _binDecalTilesPass;
     private int _colourPyramidPass, _colourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
     private int _toonShadowPass, _outlinePrepassPass, _outlinePass, _lineArtPass;
     private GraphResource _gToonAtlas;
@@ -265,8 +268,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _pyramidNextTwo = _shaders.CreateCompute("hiz-reduce-two");
         _skin = _shaders.CreateCompute("skin");
         _bound = _shaders.CreateCompute("skin-bounds");
+        _boundDecals = _shaders.CreateCompute("bound-decals");
         _binDepth = _shaders.CreateCompute("bin-depth");
         _binTiles = _shaders.CreateCompute("bin-tiles");
+        _binDecalTiles = _shaders.CreateCompute("bin-decal-tiles");
         _histogram = _shaders.CreateCompute("histogram");
         _adapt = _shaders.CreateCompute("adapt");
         _localSplat = _shaders.CreateCompute("local-splat");
@@ -595,7 +600,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (capturing is null) Materials.WritePictures();
         if (_lights.Remade) _graph.Replace(_gSpheres, _lights.Spheres);
-        if (_decals.Remade) _graph.Replace(_gDecalSpheres, _decals.Spheres);
+        if (_decals.Remade)
+        {
+            _graph.Replace(_gDecalBounds, _decals.Bounds);
+            _graph.Replace(_gDecalGroups, _decals.Groups);
+        }
         SizeTiles((uint)_lights.BinnedCount, (uint)_decals.VisibleCount);
         _debugView = scene.DebugView;
         var lit = _debugView == DebugView3D.None;
@@ -620,8 +629,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_boundPass, capturing is null && Scene.BoundsJobs.Count > 0);
         _graph.SetEnabled(_meshDecalPass, _meshDecalsOn);
         _graph.SetEnabled(_stampPass, capturing is null && _characterDecals.Drawing);
+        _graph.SetEnabled(_boundDecalsPass, _decals.VisibleCount > 0);
         _graph.SetEnabled(_binDepthPass, binned);
         _graph.SetEnabled(_binTilesPass, binned);
+        _graph.SetEnabled(_binDecalTilesPass, _decals.VisibleCount > 0);
         _graph.SetEnabled(_shadePass, scene.DebugView != DebugView3D.Overdraw);
         _graph.SetEnabled(_overdrawPass, scene.DebugView == DebugView3D.Overdraw);
         var scatters = scene.DebugView != DebugView3D.Overdraw && (_shadeFeatures & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
@@ -676,11 +687,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
-    /// texel; twice as tall, the decals' rows under the lights', once a frame has had decals.</summary>
+    /// texel; twice as tall, the decals' rows under the lights', once a frame has had decals, each tile's decal words
+    /// after a texel saying which of them it has (bin-decal-tiles.fxs).</summary>
     private void SizeTiles(uint binned, uint decals)
     {
         var texels = Math.Max((binned + LightsPerTileTexel - 1) / LightsPerTileTexel, 1);
-        var decalTexels = Math.Max((decals + LightsPerTileTexel - 1) / LightsPerTileTexel, 1);
+        var decalTexels = 1 + (decals + LightsPerTileTexel - 1) / LightsPerTileTexel;
         if (texels <= _texelsPerTile && decalTexels <= _decalTexelsPerTile && (decals == 0 || _tilesHoldDecals)) return;
         if (texels > _texelsPerTile) _texelsPerTile = Math.Max(texels, _texelsPerTile * 2);
         if (decalTexels > _decalTexelsPerTile) _decalTexelsPerTile = Math.Max(decalTexels, _decalTexelsPerTile * 2);
@@ -979,7 +991,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             "depth bins");
         _gTiles = graph.Transient(TilesDesc(), "light tiles");
         _gSpheres = graph.Import(_lights.Spheres, "light spheres");
-        _gDecalSpheres = graph.Import(_decals.Spheres, "decal spheres");
+        _gDecalBounds = graph.Import(_decals.Bounds, "decal bounds");
+        _gDecalGroups = graph.Import(_decals.Groups, "decal groups");
         _gMeshDecals = graph.Import(_meshDecals.Buffer, "mesh decals");
         _gSheets = graph.Import(_characterDecals.Sheets, "decal sheets");
         _sky.Build(graph);
@@ -1046,11 +1059,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _shadows.ReadBy(pass);
         });
         _toonShadowPass = graph.AddPass("toon own shadows", ToonShadows).Reads(_gPool).Reads(_gAfterIndices).Draws(_gToonAtlas).Index;
-        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Writes(_gBins).Index;
+        // The box decals are bound on the screen and binned with the lights; the mesh decals drawn into their buffer
+        // once the depth is known.
+        _boundDecalsPass = graph.AddPass("bound decals", BoundDecals).Writes(_gDecalBounds).Writes(_gDecalGroups).Index;
+        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Binds(_gDecalBounds).Binds(_gDecalGroups).Writes(_gBins).Index;
         _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
-        // The box decals are binned with the lights; the mesh decals drawn into their buffer once the depth is known.
-        new RenderGraph.PassBuilder(graph, _binDepthPass).Binds(_gDecalSpheres);
-        new RenderGraph.PassBuilder(graph, _binTilesPass).Binds(_gDecalSpheres);
+        _binDecalTilesPass = graph.AddPass("bin decals into tiles", BinDecalsIntoTiles).Binds(_gDecalBounds).Binds(_gDecalGroups)
+            .Reads(_gPyramid).Writes(_gTiles).Index;
         _meshDecalPass = graph.AddPass("mesh decals", DrawMeshDecals).Draws(_gDepth).Draws(_gMeshDecals).Index;
         // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
@@ -1521,14 +1536,27 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.EndPass();
     }
 
+    private void BoundDecals(CommandList list)
+    {
+        list.SetPipeline(_boundDecals);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, _lights.Texture, _point);
+        list.SetStorageBuffer(0, _decals.Bounds);
+        list.SetStorageBuffer(1, _decals.Groups);
+        list.Dispatch((uint)(_decals.VisibleCount + DecalList3D.DecalsPerGroup - 1) / DecalList3D.DecalsPerGroup);
+    }
+
     private void BinByDepth(CommandList list)
     {
         list.SetPipeline(_binDepth);
         BindLighting(list);
         list.SetStorageBuffer(0, _lights.Spheres);
-        list.SetStorageBuffer(1, _decals.Spheres);
+        list.SetStorageBuffer(1, _decals.Bounds);
+        list.SetStorageBuffer(2, _decals.Groups);
         list.SetStorageTexture(0, _graph.TextureOf(_gBins));
-        list.Dispatch((DepthBins + BinGroup - 1) / BinGroup);
+        // A group of threads for each bin.
+        list.Dispatch(DepthBins);
     }
 
     private void BinIntoTiles(CommandList list)
@@ -1537,14 +1565,22 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         BindView(list);
         BindLighting(list);
         list.SetStorageBuffer(0, _lights.Spheres);
-        list.SetStorageBuffer(1, _decals.Spheres);
         list.SetTexture(0, _pyramid, _point);
         list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
-        // The decals' rows under the lights' only while there are decals: each row's own texels a tile.
-        var decals = _decals.VisibleCount > 0;
-        var across = TilesAcross * Math.Max(_texelsPerTile, decals ? DecalTexelsPerTile : 1);
-        var down = TilesDown * (decals ? 2u : 1u);
-        list.Dispatch((across + ImageGroup - 1) / ImageGroup, (down + ImageGroup - 1) / ImageGroup);
+        list.Dispatch((TilesAcross * _texelsPerTile + ImageGroup - 1) / ImageGroup, (TilesDown + ImageGroup - 1) / ImageGroup);
+    }
+
+    private void BinDecalsIntoTiles(CommandList list)
+    {
+        list.SetPipeline(_binDecalTiles);
+        BindView(list);
+        BindLighting(list);
+        list.SetStorageBuffer(0, _decals.Bounds);
+        list.SetStorageBuffer(1, _decals.Groups);
+        list.SetTexture(0, _pyramid, _point);
+        list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
+        // A group of threads for each tile.
+        list.Dispatch(TilesAcross, TilesDown);
     }
 
     private void Temporal(CommandList list)
@@ -1789,6 +1825,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _tone, _readTexels, _subsurface, _subsurfaceBack,
+            _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _composite, _transparent, _accumulate, _reveal,
         ];
         foreach (var pipeline in pipelines)

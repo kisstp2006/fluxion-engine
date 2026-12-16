@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Included by the passes that bin into the light tiles, bin-tiles.fxs for the lights and bin-decal-tiles.fxs for the
+// box decals, after view.fxs and lighting.fxs and with the depth pyramid declared as pyramid_levels: where a tile lies
+// on the screen and how far the farthest depth under it is.
+
+// The pyramid's level whose texels are a tile: its first is half the screen.
+const int tile_level = 3;
+// The tiles reach a pixel past their edges, for the jitter.
+const float tile_margin = 1.0;
+
+vec3 unprojected(vec2 ndc, float depth_value) {
+    vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+    return world.xyz / world.w;
+}
+
+// The tile's corners on the screen, from -1 to 1, a margin past its pixels: its top left (xy) and bottom right (zw).
+vec4 tile_corners(uint tile_x, uint tile_y) {
+    vec2 low = vec2(float(tile_x), float(tile_y)) * tile_pixels - vec2(tile_margin);
+    vec2 high = min(low + vec2(tile_pixels + 2.0 * tile_margin), screen.xy + vec2(tile_margin));
+    return vec4(low.x * screen.z * 2.0 - 1.0, 1.0 - low.y * screen.w * 2.0, high.x * screen.z * 2.0 - 1.0, 1.0 - high.y * screen.w * 2.0);
+}
+
+// How far along the view the farthest depth the pyramid holds under the tile is, through the tile's middle; as far as
+// can be while the pyramid holds no frame.
+float farthest_under(uint tile_x, uint tile_y, vec4 corners) {
+    float farthest = 1000000000.0;
+    if (pyramid.w > 0.5 && int(pyramid.z) > tile_level) {
+        ivec2 level_size = texture_size(pyramid_levels, tile_level);
+        ivec2 under = ivec2(min(vec2(float(tile_x), float(tile_y)), vec2(level_size - ivec2(1))));
+        float deepest = texel_fetch(pyramid_levels, under, tile_level).x;
+        if (deepest > 0.0) {
+            vec3 far_point = unprojected((corners.xy + corners.zw) * 0.5, deepest);
+            farthest = dot(view_depth_row.xyz, far_point) + view_depth_row.w;
+        }
+    }
+    return farthest;
+}
