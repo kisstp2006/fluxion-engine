@@ -66,6 +66,9 @@ vertex {
 }
 
 fragment {
+    if (cut_out(uint(material), uv)) {
+        discard;
+    }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);

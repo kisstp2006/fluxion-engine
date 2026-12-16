@@ -664,6 +664,19 @@ static class Pictures
 
         using (var stage = new Stage(graphics, files, path))
         {
+            // A layer cut out everywhere lying exactly on a solid surface, as a model's hidden clothes lie on its body:
+            // the shading pass draws both again where the prepass left that depth, and must cut the layer as the
+            // prepass did.
+            var standing = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
+            var hidden = stage.Resources.Add("hidden", new Material { Color = new Vector4(0, 0, 1, 0), AlphaMode = AlphaMode3D.Mask });
+            stage.Place(stage.Mesh("surface", Mesh3D.Plane(2, stage.Colour("green", Green))), Vector3.Zero, standing);
+            stage.Place(stage.Mesh("layer", Mesh3D.Plane(2, hidden)), Vector3.Zero, standing);
+            var under = At(stage.Draw(2), graphics.Width, stage.PixelOf(Vector3.Zero));
+            check(Near(under, 0, 255, 0), $"{path}: a cut-out layer lying on a surface leaves the surface showing ({under})");
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        {
             var red = stage.Colour("red", Red);
             var plain = Mesh3D.Box(new Vector3(2), red);
             var joints = new ushort[plain.VertexCount * 4];

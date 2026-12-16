@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The mesh path's shading: a mesh group for each meshlet the prepass drew, in the list its task stages kept, drawn
-// again where the prepass left their depth, each pixel lit (lit.fxs) or a debug view's colour, into the frame's light.
+// again where the prepass left their depth and cut as it cut them, each pixel lit (lit.fxs) or a debug view's colour,
+// into the frame's light.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -111,6 +112,9 @@ mesh(32) triangles(64, 124) {
 }
 
 fragment {
+    if (cut_out(uint(material), uv)) {
+        discard;
+    }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
