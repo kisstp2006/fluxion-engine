@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The fog, at uniform slot 8, as FogRenderer3D writes it: a grid of cells over the view (froxels), a cell for each eight
+// by eight pixels and its slices spread along the view, finer near the eye (Wronski 2014, Hillaire 2015); what fills it,
+// the fog everywhere, thicker below its height, and the fog volumes; and how the frames before are gathered into it.
+// Included by the fog's passes (fog-reach.fxs, fog-inject.fxs, fog-integrate.fxs, fog-apply.fxs) and by the passes
+// drawn after the opaque ones, which read the grid (fog-read.fxs).
+
+uniform Fog : 8 {
+    // The grid: its cells across and down, its slices, and the pixels along a cell's side.
+    vec4 fog_grid;
+    // How the slices spread along the view: the nearest and the farthest the grid holds, the knee c of the curve, and
+    // k = log2(1 + (farthest - nearest) / c). A share t of the way through the slices is at nearest + c (2^(t k) - 1).
+    vec4 fog_slices;
+    // The same for the frame before, whose grid the history is.
+    vec4 fog_slices_before;
+    // The fog everywhere: how much of the way a metre of it hides (x), the height below which it thickens (y), by how
+    // much a metre further down (z); and the phase's anisotropy (w).
+    vec4 fog_height;
+    // What the fog everywhere throws back of each colour (rgb), and how much a metre of a light's own dust scatters for
+    // each unit of its volumetric strength (w).
+    vec4 fog_albedo;
+    // The light from everywhere where the world has no sky, in nits (rgb), and how wide a cell is a metre along the view
+    // (w): a lamp inside a cell is taken as no nearer than that.
+    vec4 fog_ambient;
+    // The history: how much of a settled cell the new frame takes (x), how much where a light that moves fast lights it
+    // (y), the frame's turn of the blue noise from nought to one (z), and one while the history holds the frame before.
+    vec4 fog_temporal;
+    uint fog_flags;
+    uint fog_volume_count;
+    uint fog_sun_count;
+    uint fog_frame;
+    // The suns, for the fog past the grid: two each, the way toward it (xyz), and its lux (rgb).
+    vec4 fog_suns[8];
+    // The fog volumes, fog_volume_vectors each: the rows that take a point of the world into the volume's own space, where
+    // it spans -1 to 1 (0 to 2); the sphere round it (3); what it throws back and how much of the way a metre of it hides
+    // where it is thickest (4); the light it gives off a unit of that, in nits, and how much of the suns' and lamps' light
+    // it throws back (5); whether it is an ellipsoid, the share of the way to its edge it thins over, one over its clumps'
+    // width and how much of it is clumped (6); and how far its clumps have drifted (7).
+    vec4 fog_volumes[256];
+}
+
+// fog_flags: the grid is worked out this frame; the fog everywhere is on; the frame has fog volumes; a light shows dust.
+const uint fog_has_grid = 1u;
+const uint fog_has_height = 2u;
+const uint fog_has_volumes = 4u;
+const uint fog_has_dust = 8u;
+const uint fog_volume_vectors = 8u;
+const float fog_inverse_four_pi = 0.07957747;
+// The most light a cell holds, exposed, as the lit passes keep theirs.
+const float fog_most_light = 60000.0;
+
+// How far along the view a share t of the way through the slices is, and the share a depth along the view is at.
+float fog_slice_depth(vec4 slices, float t) {
+    return slices.x + slices.z * (exp2(t * slices.w) - 1.0);
+}
+
+float fog_slice_share(vec4 slices, float along) {
+    return log2(1.0 + max(along - slices.x, 0.0) / slices.z) / slices.w;
+}
+
+// Henyey and Greenstein's phase: how much of the light going one way leaves at an angle of the cosine given from it,
+// over the sphere.
+float fog_phase(float cosine, float g) {
+    float g2 = g * g;
+    float base = max(1.0 + g2 - 2.0 * g * cosine, 0.000001);
+    return (1.0 - g2) * fog_inverse_four_pi / (base * sqrt(base));
+}
+
+// How much of the way a metre of the fog everywhere hides at p.
+float fog_height_extinction(vec3 p) {
+    return fog_height.x + fog_height.z * max(fog_height.y - p.y, 0.0);
+}
+
+// How much the fog everywhere hides along a ray from start the way given (a unit long) for so many metres, its optical
+// depth: the even fog all the way, and the thickening below its height in closed form.
+float fog_height_depth(vec3 start, vec3 way, float metres) {
+    float below_start = max(fog_height.y - start.y, 0.0);
+    float below_end = max(fog_height.y - start.y - way.y * metres, 0.0);
+    float ramp = abs(way.y) < 0.0001 ? below_start * metres : (below_start * below_start - below_end * below_end) / (2.0 * way.y);
+    return fog_height.x * metres + fog_height.z * max(ramp, 0.0);
+}
+
+float fog_luminance(vec3 light) {
+    return dot(light, vec3(0.2126, 0.7152, 0.0722));
+}

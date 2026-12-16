@@ -25,8 +25,12 @@ public struct DirectionalLight3D
     public float AngularSize = 0.00935f;
     /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
     public float Specular = 1;
-    /// <summary>How much dust in the air it shows, for the volumetric passes still to come: nought for none.</summary>
+    /// <summary>How much dust in the air it shows in the fog, its own beyond the fog's: a metre of air scatters 0.02 of
+    /// its light a unit of this. Nought for none.</summary>
     public float Volumetric;
+    /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
+    /// before, so its beam leaves no trail.</summary>
+    public bool FastMoving;
     /// <summary>What it is in the world's <see cref="Sky3D"/>: the sun or the moon, drawn there as a disc, its
     /// <see cref="Illuminance"/> the light above the air (about 128 000 lux for the sun, 0.3 for a full moon) and its
     /// <see cref="Color"/> the colour of that light, the air giving it the rest.</summary>
@@ -58,7 +62,11 @@ public struct PointLight3D
     public bool DistanceFade;
     public float DistanceFadeBegin = 40;
     public float DistanceFadeLength = 10;
+    /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
+    /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
+    /// before, so its beam leaves no trail.</summary>
+    public bool FastMoving;
 
     public PointLight3D() { }
 
@@ -86,7 +94,11 @@ public struct SpotLight3D
     public bool DistanceFade;
     public float DistanceFadeBegin = 40;
     public float DistanceFadeLength = 10;
+    /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
+    /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
+    /// before, so its beam leaves no trail.</summary>
+    public bool FastMoving;
 
     public SpotLight3D() { }
 
@@ -111,7 +123,11 @@ public struct AreaLight3D
     public bool DistanceFade;
     public float DistanceFadeBegin = 40;
     public float DistanceFadeLength = 10;
+    /// <summary>How much dust in the air it shows in the fog, as <see cref="DirectionalLight3D.Volumetric"/> says.</summary>
     public float Volumetric;
+    /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
+    /// before, so its beam leaves no trail.</summary>
+    public bool FastMoving;
 
     public AreaLight3D() { }
 
@@ -134,7 +150,7 @@ public enum Tonemap3D : byte
 }
 
 /// <summary>How the 3D world around everything looks, on one entity of the world: the light from everywhere, until the
-/// sky gives it, and the tone curve.</summary>
+/// sky gives it, the fog and the tone curve.</summary>
 [Component(Name = "Environment", SnakeCaseFields = true)]
 public struct Environment3D
 {
@@ -142,6 +158,22 @@ public struct Environment3D
     public Color AmbientColor = Color.White;
     public float AmbientIntensity = 1000;
     public Tonemap3D Tonemap = Tonemap3D.AgX;
+    /// <summary>Fog, thicker the further, and below <see cref="FogHeight"/> the deeper: lit by the light from everywhere
+    /// and by the suns and lamps where their shadows let them reach it, in shafts.</summary>
+    public bool Fog;
+    /// <summary>How much of each colour of the light reaching it the fog throws back: never brighter than the light there.</summary>
+    public Color FogColor = new(0.6f, 0.65f, 0.72f);
+    /// <summary>How much of the way a metre of fog hides, everywhere.</summary>
+    public float FogDensity = 0.02f;
+    /// <summary>Below this height, in metres, the fog thickens by <see cref="FogHeightDensity"/> a metre further down.</summary>
+    public float FogHeight;
+    public float FogHeightDensity;
+    /// <summary>How much more of the light the fog throws on than back, from -1 to 1: brighter looking toward a light the
+    /// higher it is (Henyey and Greenstein's g).</summary>
+    public float FogAnisotropy = 0.35f;
+    /// <summary>How far from the camera, in metres, the fog is worked out in cells, its shafts and lamps' glow and its
+    /// volumes with it; past it the fog is reckoned as a whole, by its height alone.</summary>
+    public float FogDistance = 96;
 
     public Environment3D() { }
 }

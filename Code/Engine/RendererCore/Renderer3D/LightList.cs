@@ -58,6 +58,8 @@ internal sealed class LightList : IDisposable
     public int DirectionalCount { get; private set; }
     public int BinnedCount { get; private set; }
     public uint Flags { get; private set; }
+    /// <summary>Whether a light of the frame shows dust in the air (its volumetric strength), for the fog to be worked out.</summary>
+    public bool HasVolumetric { get; private set; }
     /// <summary>The farthest along the view a binned light reaches.</summary>
     public float Farthest { get; private set; }
     /// <summary>Whether the texture or the sphere buffer was made again this frame.</summary>
@@ -76,6 +78,7 @@ internal sealed class LightList : IDisposable
         DirectionalCount = 0;
         BinnedCount = 0;
         Flags = 0;
+        HasVolumetric = false;
         Farthest = 0;
         Remade = false;
         TextureRemade = false;
@@ -99,7 +102,7 @@ internal sealed class LightList : IDisposable
                 Put(record, 3, Vector3.Zero, NoPicture);
                 record[3 * FloatsPerTexel + 2] = MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f);
                 // A sun or moon of the world's sky is shaded by its clouds: the shading reads this mark.
-                Put(record, 5, sky is { Active: true } && light.Body != CelestialBody3D.None ? Vector3.UnitX : Vector3.Zero, light.Volumetric);
+                Put(record, 5, sky is { Active: true } && light.Body != CelestialBody3D.None ? Vector3.UnitX : Vector3.Zero, Dust(light.Volumetric, light.FastMoving));
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     Ask(new ShadowRequest
                     {
@@ -123,7 +126,7 @@ internal sealed class LightList : IDisposable
                 var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
                 var before = BinnedCount;
                 AddPointLike(at, KindPoint, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
-                    Vector2.Zero, 0, light.Volumetric, viewRow);
+                    Vector2.Zero, 0, Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
             }
@@ -148,7 +151,7 @@ internal sealed class LightList : IDisposable
                 var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
                 var before = BinnedCount;
                 AddPointLike(at, KindSpot, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
-                    new Vector2(scale, -outer * scale), MathF.Tan(angle), light.Volumetric, viewRow);
+                    new Vector2(scale, -outer * scale), MathF.Tan(angle), Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
             }
@@ -182,6 +185,14 @@ internal sealed class LightList : IDisposable
     /// <summary>A light's record before the lights are sorted, a sun's or a binned light's, by the index it was gathered
     /// with: where its shadow is written before <see cref="Upload"/>.</summary>
     internal Span<float> Record(bool sun, int index) => (sun ? _suns : _binned).AsSpan(index * FloatsPerLight, FloatsPerLight);
+
+    /// <summary>A sun of the frame, by the index it was gathered with: the way its light goes, and its lux.</summary>
+    internal (Vector3 Forward, Vector3 Lux) Sun(int index)
+    {
+        var record = Record(true, index);
+        return (new Vector3(record[FloatsPerTexel], record[FloatsPerTexel + 1], record[FloatsPerTexel + 2]),
+            new Vector3(record[2 * FloatsPerTexel], record[2 * FloatsPerTexel + 1], record[2 * FloatsPerTexel + 2]));
+    }
 
     /// <summary>A light of the frame casts a shadow.</summary>
     internal void MarkShadows() => Flags |= HasShadows;
@@ -286,8 +297,17 @@ internal sealed class LightList : IDisposable
         Put(record, 2, Linear(light.Color) * (nits * fade), light.Specular);
         Put(record, 3, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
         Put(record, 4, at.Right * (width * 0.5f), CookieOf(light.Cookie));
-        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), light.Volumetric);
+        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), Dust(light.Volumetric, light.FastMoving));
         Put(record, 6, Vector3.Zero, 0);
+    }
+
+    /// <summary>A light's dust as texel 5 keeps it: its volumetric strength, or for a light that moves fast that plus one,
+    /// negated (fog-inject.fxs).</summary>
+    private float Dust(float volumetric, bool fastMoving)
+    {
+        var dust = MathF.Max(volumetric, 0);
+        HasVolumetric |= dust > 0;
+        return fastMoving ? -(dust + 1) : dust;
     }
 
     private static void Put(Span<float> record, int texel, Vector3 xyz, float w)

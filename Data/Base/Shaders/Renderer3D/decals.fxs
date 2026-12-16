@@ -12,16 +12,16 @@
 //   7    how much of the roughness, the metal and the occlusion it replaces, the texels across its picture
 // Every blend is already faded. The frame's visible decals, nearest first, are their records' places, four a texel, in
 // the row decal_grid.w; their bits are in the tiles' second half, decal_grid.z texels a tile, and their first and last
-// in each depth bin's z and w. Under the box decals are the mesh decals, drawn into the decal buffer at slot 7 before
-// the frame is shaded (mesh-decal-draw.fxs lays its layers out), where the lighting block's light flags say the frame
-// has them. A bent mesh takes neither: its decals are stamped where they fall on its pictures, into a sheet of three
+// in each depth bin's z and w. Under the box decals are the mesh decals, drawn into the decal buffer before the frame is
+// shaded (mesh-decal-draw.fxs lays its layers out), where the lighting block's light flags say the frame has them: the
+// pass defines mesh_decal_layer(at, layer) for its layers, the buffer at slot 7 in the opaque passes, none where it has
+// no buffer. A bent mesh takes neither: its decals are stamped where they fall on its pictures, into a sheet of three
 // layers for each of its materials (decal-stamp-draw.fxs lays them out) in the array at slot 15, and its material word
 // names its sheets' slot (types.fxs). The row after the order lists each slot's sheets: in its sixteen texels, how
 // many it has, then each one's material and sheet. The rows after that are each sheet's stamps' fades, four a texel,
 // as numbered in its second layer's alpha. Included by lit.fxs, after lights.fxs; the pass gives picture_level and
 // picture_numbers_level.
 
-texture2d_array mesh_decals : 7;
 texture2d_array character_decals : 15;
 
 // light_flags: the frame has mesh decals in the decal buffer; the lights texture has the sheets' rows.
@@ -231,9 +231,9 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
     if (laid && (light_flags & lights_have_mesh_decals) != 0u) {
         // The decal buffer's layers are the first decals laid: the normals' are halved and moved up by a half.
         vec2 at = pixel * screen.zw;
-        decal_colour = sample_level(mesh_decals, vec3(at, 0.0), 0.0);
-        vec4 normal = sample_level(mesh_decals, vec3(at, 1.0), 0.0);
-        vec4 surface = sample_level(mesh_decals, vec3(at, 2.0), 0.0);
+        decal_colour = mesh_decal_layer(at, 0.0);
+        vec4 normal = mesh_decal_layer(at, 1.0);
+        vec4 surface = mesh_decal_layer(at, 2.0);
         decal_normal = vec4(normal.rgb * 2.0 - vec3(1.0 - normal.a), normal.a);
         decal_rough_metal = vec4(surface.r, surface.a, surface.g, surface.a);
         decal_occlusion = vec2(surface.b, surface.a);

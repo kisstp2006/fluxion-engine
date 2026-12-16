@@ -18,6 +18,7 @@
 #include "surface.fxs"
 #include "custom-surfaces.fxs"
 #include "shadows.fxs"
+#include "light-bins.fxs"
 
 #include "sky-ambient.fxs"
 #include "decals.fxs"
@@ -786,12 +787,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             emitted = emitted * open_emission_kept(n_v);
         }
         scattered_light = clamp(scattered_light * exposure, vec3(0.0), vec3(most_light));
+        // The air and the fog between the surface and the camera are laid on after: over the opaque frame by fog-apply.fxs,
+        // and through fog-read.fxs on what the transparent passes draw over it.
         vec3 seen = light + indirect_light + emitted;
-        // The air between the surface and the camera dims it and adds its own scattering.
-        if (has_sky && eye_place.w < 0.5 && sky_planet.w > 0.0) {
-            aerial_perspective(pixel * screen.zw, length(here - eye_place.xyz) * 0.001);
-            seen = seen * aerial_through + aerial_light;
-        }
         result = vec4(seen * exposure, 1.0);
     }
     vec3 shown = clamp(result.rgb, vec3(0.0), vec3(most_light));

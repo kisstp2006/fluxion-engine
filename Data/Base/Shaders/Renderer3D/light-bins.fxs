@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The bins that say which lights and decals reach a pixel (Drobot 2017): the lights in each tile of the screen, sixteen
+// to a word, and the range of lights in each bin of depth along the view, and the walk over a pixel's lights. Included
+// after lights.fxs by the passes that light what the screen sees; the fog's passes read lights.fxs without it.
+
+texture2d light_tiles : 4;
+texture2d depth_bins : 5;
+
+// The bin of depth a point a distance along the view falls in: finer near the eye.
+int depth_bin_of(float along_view) {
+    float share = clamp((along_view - depth_grid.x) * depth_grid.w, 0.0, 1.0);
+    return int(min(sqrt(share) * depth_grid.z, depth_grid.z - 1.0));
+}
+
+// One of a tile's sixteen-light words: a texel holds four, each a whole number below 65536.
+uint tile_word(ivec2 tile, uint word) {
+    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(tile_grid.z) + int(word / 4u), tile.y), 0);
+    uint lane = word % 4u;
+    float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
+    return uint(chosen + 0.5);
+}
+
+// The walk over the lights that reach a pixel: the suns, then the lights binned in its tile and depth slice, a word of
+// the tile's bits at a time, lowest bit first. light_walk_start begins it at p and pixel; while light_walk_going,
+// each light_walk_step takes one step and gives the light it came to, or no_light where the step read a word. A pass
+// takes its lights in one loop round one call that lights a pixel, so that the compiler writes that call once.
+const uint no_light = 4294967295u;
+private uint walked_suns;
+private uint walk_word;
+private uint walk_last_word;
+private uint walk_first;
+private uint walk_last;
+private uint walk_low;
+private uint walk_bits;
+private ivec2 walk_tile;
+
+void light_walk_start(vec3 p, vec2 pixel) {
+    walked_suns = 0u;
+    walk_low = 0u;
+    walk_bits = 0u;
+    walk_first = 1u;
+    walk_last = 0u;
+    walk_tile = ivec2(0);
+    if (binned_count > 0u) {
+        float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
+        vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
+        if (range.x <= range.y) {
+            walk_first = uint(range.x + 0.5);
+            walk_last = uint(range.y + 0.5);
+            walk_tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
+        }
+    }
+    // No word is left to read where no light is binned here: the first word is past the last.
+    walk_word = walk_first <= walk_last ? walk_first / bit_lanes : 1u;
+    walk_last_word = walk_first <= walk_last ? walk_last / bit_lanes : 0u;
+}
+
+bool light_walk_going() {
+    return walked_suns < directional_count || walk_bits != 0u || walk_word <= walk_last_word;
+}
+
+uint light_walk_step() {
+    uint light = no_light;
+    if (walked_suns < directional_count) {
+        light = walked_suns;
+        walked_suns = walked_suns + 1u;
+    } else if (walk_bits == 0u) {
+        walk_low = walk_word * bit_lanes;
+        uint bits = tile_word(walk_tile, walk_word);
+        if (walk_first > walk_low) {
+            bits = bits & ((65535u << (walk_first - walk_low)) & 65535u);
+        }
+        if (walk_last < walk_low + bit_lanes - 1u) {
+            bits = bits & ((2u << (walk_last - walk_low)) - 1u);
+        }
+        walk_bits = bits;
+        walk_word = walk_word + 1u;
+    } else {
+        uint bit = lowest_bit(walk_bits);
+        walk_bits = walk_bits & (walk_bits - 1u);
+        light = directional_count + walk_low + bit;
+    }
+    return light;
+}
