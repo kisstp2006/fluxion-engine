@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SMAA, first (Jimenez et al. 2012): the edges of the finished picture by its luma (made perceptual where the picture
+// holds linear light): each pixel's edge on its left (x) and on its top (y), where the luma steps by more than the
+// threshold and by at least the share smaa.z of the largest step round it, so that a soft edge beside a sharp one is
+// left alone.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d picture : 0;
+image2d rgba8 edges : 0;
+
+float luma_at(ivec2 at) {
+    ivec2 last = ivec2(int(output_size.x) - 1, int(output_size.y) - 1);
+    vec3 colour = texel_fetch(picture, ivec2(clamp(vec2(at), vec2(0.0), vec2(last))), 0).rgb;
+    float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+    return (picture_flags & picture_linear_target) != 0u ? sqrt(max(luma, 0.0)) : luma;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
+        float here = luma_at(at);
+        float left = abs(here - luma_at(at + ivec2(-1, 0)));
+        float top = abs(here - luma_at(at + ivec2(0, -1)));
+        float edge_left = at.x > 0 && left >= smaa.x ? 1.0 : 0.0;
+        float edge_top = at.y > 0 && top >= smaa.x ? 1.0 : 0.0;
+        if (edge_left + edge_top > 0.0) {
+            float right = abs(here - luma_at(at + ivec2(1, 0)));
+            float bottom = abs(here - luma_at(at + ivec2(0, 1)));
+            float left_left = abs(luma_at(at + ivec2(-1, 0)) - luma_at(at + ivec2(-2, 0)));
+            float top_top = abs(luma_at(at + ivec2(0, -1)) - luma_at(at + ivec2(0, -2)));
+            float largest = max(max(max(left, top), max(right, bottom)), max(left_left, top_top));
+            edge_left = edge_left > 0.0 && left >= largest * smaa.z ? 1.0 : 0.0;
+            edge_top = edge_top > 0.0 && top >= largest * smaa.z ? 1.0 : 0.0;
+        }
+        edges[at] = vec4(edge_left, edge_top, 0.0, 0.0);
+    }
+}

@@ -155,6 +155,11 @@ internal sealed class GiRenderer3D : IDisposable
     private Action<CommandList>? _bindShading;
 
     /// <summary>Whether the frame's screen passes run: the light from nearby, and the reflections.</summary>
+    /// <summary>Whether the screen may add its light from nearby and trace its reflections where the world's GI asks
+    /// for them: the quality presets turn them off where the GPU has no time for them.</summary>
+    public bool ScreenLightAllowed { get; set; } = true;
+    public bool ScreenReflectionsAllowed { get; set; } = true;
+
     public bool ScreenLight { get; private set; }
     public bool ScreenReflections { get; private set; }
 
@@ -287,8 +292,8 @@ internal sealed class GiRenderer3D : IDisposable
         var flags = GiFlags.Probes | GiFlags.Field;
         if (settings.Bounce) flags |= GiFlags.Bounces;
         // The screen's passes take the view as a perspective camera's.
-        ScreenLight = settings.ScreenSpace && !orthographic;
-        ScreenReflections = settings.Reflections && !orthographic;
+        ScreenLight = settings.ScreenSpace && ScreenLightAllowed && !orthographic;
+        ScreenReflections = settings.Reflections && ScreenReflectionsAllowed && !orthographic;
         if (ScreenLight) flags |= GiFlags.Screen;
         if (ScreenReflections) flags |= GiFlags.Reflections;
         if (_lightmap is not null) flags |= GiFlags.Lightmap;

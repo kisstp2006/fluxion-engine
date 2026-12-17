@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Depth of field, second: the largest circle behind the focus and in front of it in each tile of eight by eight of
+// the half-size light, a group a tile, for the gathering to know how far to look.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d prepared : 0;
+image2d rg16f tiles : 0;
+
+shared float behind[64];
+shared float in_front[64];
+
+compute(8, 8) {
+    ivec2 size = texture_size(prepared, 0);
+    ivec2 at = ivec2(clamp(vec2(global_id.xy), vec2(0.0), vec2(size - ivec2(1))));
+    float circle = texel_fetch(prepared, at, 0).a;
+    behind[local_index] = max(circle, 0.0);
+    in_front[local_index] = max(-circle, 0.0);
+    group_barrier();
+    for (uint half_count = 32u; half_count > 0u; half_count = half_count / 2u) {
+        if (local_index < half_count) {
+            behind[local_index] = max(behind[local_index], behind[local_index + half_count]);
+            in_front[local_index] = max(in_front[local_index], in_front[local_index + half_count]);
+        }
+        group_barrier();
+    }
+    if (local_index == 0u) {
+        tiles[ivec2(group_id.xy)] = vec2(behind[0], in_front[0]);
+    }
+}

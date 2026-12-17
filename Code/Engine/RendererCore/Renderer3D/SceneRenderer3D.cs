@@ -72,6 +72,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint SubsurfaceTileSide = 8, SubsurfaceDrawWords = 4;
     private const uint DepthBins = 512, TilePixels = 16, LightsPerTileTexel = 64, LocalCellPixels = 32, LocalDepth = 16, HistogramBins = 256;
     private const uint ImageGroup = 8, HistogramGroup = 16, LocalBlurGroup = 4;
+    /// <summary>How much FSR sharpens what it gathers, from 0 to 1.</summary>
+    private const float FsrSharpness = 0.2f;
     /// <summary>The pixels across and down each thread of the histogram counts.</summary>
     private const uint HistogramPixels = 2;
     /// <summary>The stops local exposure's grid spans, from 2^-12 of the exposed light up.</summary>
@@ -119,7 +121,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound;
     private readonly Pipeline _cullMeshlets, _emit, _prepass, _prepassMasked;
     private readonly Pipeline _meshPrepass, _meshPrepassMasked;
-    private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal;
+    private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale;
+    private readonly Pipeline _fsrMotion, _fsrCoverage;
     private readonly Pipeline _boundDecals, _binDecalTiles;
     private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels, _readVolume;
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
@@ -159,6 +162,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly ShadowRenderer3D _shadows;
     private readonly SkyRenderer3D _sky;
     private readonly FogRenderer3D _fog;
+    private readonly PostRenderer3D _post;
     private readonly ProbeRenderer3D? _probes;
     /// <summary>The light from everywhere, for a renderer that draws a camera's frames; a probe's faces are drawn with
     /// an empty block and atlas in its place.</summary>
@@ -188,6 +192,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private int _parity, _temporalFrames, _stillFrames;
     private Vector4 _previousViewRow;
     private bool _temporalOn, _meteredOn, _meteredBefore;
+    /// <summary>Whether the device has AMD's upscaler, whether this frame's light is gathered by it, and whether the
+    /// last frame's was, so that its frames before are dropped when it starts again.</summary>
+    private readonly bool _upscaler;
+    private bool _fsrOn, _fsrBefore;
+    private float _fsrNear, _fsrFar, _fsrFov, _frameSeconds;
+    private GraphResource _gFsrMotion, _gFsrLight;
+    private int _fsrMotionPass, _fsrPass, _fsrCoveragePass;
     private DebugView3D _debugView;
     private GpuBuffer _items, _retests, _clusters, _clusterVertices, _clusterIndices;
     private Texture _pyramid;
@@ -223,7 +234,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private bool _cullingOrthographic, _hasPrevious;
     private uint _viewLayers = uint.MaxValue;
     private long _frame;
-    private uint _width, _height;
+    /// <summary>The size the world is drawn at, and the picture's: smaller where temporal antialiasing upscales.</summary>
+    private uint _width, _height, _outWidth, _outHeight;
+    private bool _upscaled;
     private GameWorld? _world;
     private bool _profiling;
     private Timings _timings;
@@ -243,6 +256,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if ((features & (Features.Compute | Features.Indirect)) != (Features.Compute | Features.Indirect))
             throw new NotSupportedException($"the 3D renderer needs compute shaders and indirect draws, which {_device.Backend} does not have");
         var meshShaders = (features & Features.MeshShaders) != 0 && _device.Backend != Backend.D3D11;
+        _upscaler = (features & Features.Upscale) != 0;
         Path = path ?? (meshShaders ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute);
         if (Path == GeometryPath3D.MeshShaders && !meshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");
         Resources3D.MakeKeepable(resources);
@@ -299,6 +313,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _localSplat = _shaders.CreateCompute("local-splat");
         _localBlur = _shaders.CreateCompute("local-blur");
         _temporal = _shaders.CreateCompute("taa");
+        _temporalUpscale = _shaders.CreateCompute("taa-upscale");
+        _fsrMotion = _shaders.CreateCompute("fsr-motion");
+        _fsrCoverage = _shaders.CreateCompute("fsr-coverage");
         _subsurface = _shaders.CreateCompute("subsurface");
         _colourPyramidFirst = _shaders.CreateCompute("colour-pyramid");
         _giColourFirst = _shaders.CreateCompute("gi-colour-pyramid");
@@ -318,6 +335,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
+        _post = new PostRenderer3D(_device, _shaders, _point, _linear)
+        {
+            BindFrame = list => { BindView(list); BindLighting(list); },
+            LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
+            GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
+        };
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
         _graph = new RenderGraph(_device);
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
@@ -328,7 +351,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<float> starting = [Exposure(StartingEv100), Exposure(StartingEv100), Exposure(StartingEv100), StartingEv100];
         _exposureState = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = StateFormat, Usage = Usage.Storage | Usage.Sampled },
             MemoryMarshal.AsBytes(starting), "3D exposure");
-        Resize(1, 1);
+        Resize(1, 1, 1, 1);
         Size(0, 0, 0);
         Build();
     }
@@ -425,8 +448,31 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The nits white paper is shown at on an HDR screen, and the brightest the screen shows.</summary>
     public float PaperWhite { get; set; } = 200;
     public float Peak { get; set; } = 1000;
-    /// <summary>Whether a camera that jitters has its frames gathered: on by default.</summary>
-    public bool TemporalAntialiasing { get; set; } = true;
+    /// <summary>How the picture's edges are smoothed: temporal antialiasing by default, for a camera that jitters.</summary>
+    public Antialiasing3D Antialiasing { get; set; } = Antialiasing3D.Temporal;
+
+    /// <summary>Whether a camera that jitters has its frames gathered, by temporal antialiasing or FSR: on by default.
+    /// Turning it on asks for temporal antialiasing, and off for none.</summary>
+    public bool TemporalAntialiasing
+    {
+        get => Antialiasing is Antialiasing3D.Temporal or Antialiasing3D.Fsr;
+        set => Antialiasing = value ? Antialiasing3D.Temporal : Antialiasing3D.None;
+    }
+
+    private const float LeastRenderScale = 0.25f;
+
+    /// <summary>The share of the picture's width and height the world is drawn at while its frames are gathered, which
+    /// upscales them to the picture: one draws it at the picture's size.</summary>
+    public float RenderScale
+    {
+        get => _renderScale;
+        set => _renderScale = Math.Clamp(value, LeastRenderScale, 1);
+    }
+
+    private float _renderScale = 1;
+
+    /// <summary>The size the world was last drawn at: the picture's, or less while it is upscaled.</summary>
+    public (uint Width, uint Height) DrawnSize => (_width, _height);
 
     private const int DefaultShadowAtlas = 4096, LeastShadowAtlas = 512, MostShadowAtlas = 16384;
 
@@ -442,6 +488,50 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>How many point, spot and area lights cast shadows at most: those lighting the most of the screen.</summary>
     public int MostShadowedLights { get => _shadows.MostShadowedLights; set => _shadows.MostShadowedLights = Math.Max(value, 0); }
+
+    /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
+    public int MostSunCascades { get => _shadows.MostSunCascades; set => _shadows.MostSunCascades = Math.Clamp(value, 1, ShadowPlanner.MostSunCascades); }
+
+    /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas.</summary>
+    public bool ContactShadows { get => _shadows.ContactShadows; set => _shadows.ContactShadows = value; }
+
+    /// <summary>The quality preset last set, which sets the render scale, the shadows, the GI's probes and screen
+    /// passes, the fog's grid and the picture passes' samples together; none until one is set, each setting as it is.</summary>
+    public Quality3D? Quality
+    {
+        get => _quality;
+        set
+        {
+            _quality = value;
+            if (value is { } quality) Use(QualityPreset3D.Of(quality));
+        }
+    }
+
+    private Quality3D? _quality;
+
+    /// <summary>Sets what <paramref name="preset"/> holds, as a <see cref="Quality"/> does with its own: a game's own
+    /// preset, or one of the four changed.</summary>
+    public void Use(in QualityPreset3D preset)
+    {
+        RenderScale = preset.RenderScale;
+        ShadowAtlasSize = preset.ShadowAtlasSize;
+        ShadowFilter = preset.ShadowFilter;
+        MostShadowedLights = preset.MostShadowedLights;
+        MostSunCascades = preset.SunCascades;
+        ContactShadows = preset.ContactShadows;
+        if (_gi is not null)
+        {
+            _gi.Probes.Spread = preset.ProbeSpread;
+            _gi.ScreenLightAllowed = preset.ScreenLight;
+            _gi.ScreenReflectionsAllowed = preset.ScreenReflections;
+        }
+        _fog.CellPixels = preset.FogCellPixels;
+        _post.FocusSamples = preset.FocusSamples;
+        _post.BlurSamples = preset.BlurSamples;
+        _post.GlowLevels = preset.GlowLevels;
+        _post.GlowStart = preset.GlowStart;
+        _post.SmaaSearch = preset.SmaaSearch;
+    }
 
     /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
     public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
@@ -600,7 +690,18 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             ClearOnly(target);
             return;
         }
-        if (target.Width != _width || target.Height != _height) Resize(target.Width, target.Height);
+        // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
+        _upscaled = capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && scene.DebugView == DebugView3D.None;
+        var (width, height) = _upscaled
+            ? ((uint)Math.Max(MathF.Round(target.Width * _renderScale), 1), (uint)Math.Max(MathF.Round(target.Height * _renderScale), 1))
+            : (target.Width, target.Height);
+        if (width != _width || height != _height || target.Width != _outWidth || target.Height != _outHeight)
+            Resize(width, height, target.Width, target.Height);
+        if (_owner is null) Materials.MipBias = _upscaled ? MathF.Log2((float)_width / _outWidth) : 0;
+        // Only gathering needs the jitter; the longer the cycle, the more of each picture pixel's places the drawn
+        // world's samples fall on (FSR's eight times the square of the upscale).
+        lens.Jitter &= TemporalAntialiasing;
+        var jitterLength = CameraView3D.JitterCycle(_outWidth, _width);
         // A capture draws what its owner has gathered and uploaded, from a view the last frame did not see.
         var remade = capturing is not null;
         if (capturing is null)
@@ -609,7 +710,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
-            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame), scene.LodErrorPixels, _height);
+            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength), scene.LodErrorPixels, _height);
             remade = Pool.Upload();
             remade |= Scene.Upload();
             Materials.Upload();
@@ -618,7 +719,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
             (_transparent.IsNone && Pool.AfterIndices.Count > 0))
             MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
-        if (_toon.Made && !_lightStorage)
+        var focus = capturing is null && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
+        if ((_toon.Made || focus is not null) && !_lightStorage)
         {
             _lightStorage = true;
             _graph.Resize(_gLight, LightDesc());
@@ -627,7 +729,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
         _viewLayers = lens.CullMask;
-        _camera = CameraView3D.From(lens, placed, _width, _height, _frame);
+        _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength);
         if (capturing is null) scene.Seen = _camera;
         WriteView(scene);
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
@@ -664,12 +766,20 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // Stamps are drawn whatever the frame shows: they are made once.
         if (_characterDecals.Drawing) _characterDecals.MakePipelines(Materials.Bindless);
         if (_characterDecals.Fit()) _graph.Replace(_gSheets, _characterDecals.Sheets);
-        _temporalOn = lit && lens.Jitter && TemporalAntialiasing;
+        _temporalOn = lit && lens.Jitter;
+        // FSR sees through a perspective camera alone.
+        _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && capturing is null;
+        (_fsrNear, _fsrFar, _fsrFov, _frameSeconds) = (lens.Near, lens.Far, lens.FieldOfView, world.Time.Delta);
         _meteredOn = lit && capturing is null;
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
-        WriteLighting(world, cameraEntity, lens);
+        var environment = EnvironmentOf(world);
+        if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
+        WriteLighting(world, environment, cameraEntity, lens);
+        var blur = capturing is null && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
+            _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget()));
         var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;
         _graph.SetEnabled(_scatterPass, capturing is null && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, capturing is null && Scene.SkinJobs.Count > 0);
@@ -711,6 +821,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_probeCopyPass, capturing is not null);
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
         _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
+        foreach (var pass in (ReadOnlySpan<int>)[_fsrMotionPass, _fsrPass, _fsrCoveragePass]) _graph.SetEnabled(pass, _fsrOn);
         _graph.SetEnabled(_histogramPass, _meteredOn);
         _graph.SetEnabled(_localSplatPass, _meteredOn);
         _graph.SetEnabled(_localBlurPass, _meteredOn);
@@ -732,6 +843,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _previousViewRow = LightList.ViewDepthRow(_camera.View);
         _hasPrevious = true;
         if (_temporalOn) _temporalFrames = Math.Min(_temporalFrames + 1, MostTemporalFrames);
+        _fsrBefore = _fsrOn;
         _meteredBefore |= _meteredOn;
         _probes?.FrameDone();
         _probes?.Capture(graphics, world);
@@ -765,15 +877,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The frame's light and how it is exposed and pictured, from the world's <see cref="Environment3D"/> and
     /// <see cref="World3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
-    private void WriteLighting(GameWorld world, Entity cameraEntity, in Camera3D lens)
+    private void WriteLighting(GameWorld world, in Environment3D environment, Entity cameraEntity, in Camera3D lens)
     {
-        var environment = new Environment3D();
-        foreach (var chunk in world.Entities.Query<Environment3D>())
-            if (chunk.Length > 0)
-            {
-                environment = chunk.Column<Environment3D>(0)[0];
-                break;
-            }
         var exposure = Capture is { } capturing ? Exposure3D.At(capturing.Ev100) : cameraEntity.TryGet<Exposure3D>(out var given) ? given.Value : new Exposure3D();
         var manual = exposure.Mode switch
         {
@@ -811,6 +916,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };
         MemoryMarshal.Write(_uniformBytes.AsSpan(LightingOffset), in block);
+    }
+
+    /// <summary>The world's <see cref="Environment3D"/>, or one as it starts.</summary>
+    private static Environment3D EnvironmentOf(GameWorld world)
+    {
+        foreach (var chunk in world.Entities.Query<Environment3D>())
+            if (chunk.Length > 0) return chunk.Column<Environment3D>(0)[0];
+        return new Environment3D();
     }
 
     private static Vector3 Linear(Core.Graphics.Color colour)
@@ -874,9 +987,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         buffer = default;
     }
 
-    private void Resize(uint width, uint height)
+    private void Resize(uint width, uint height, uint outWidth, uint outHeight)
     {
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
+        (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
+        _post.Resize(_width, _height, _outWidth, _outHeight);
         _shadows.Resize(_width, _height);
         _pyramidWidth = Math.Max((_width + 1) / 2, 1);
         _pyramidHeight = Math.Max((_height + 1) / 2, 1);
@@ -922,6 +1037,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.Resize(_gPrepass, Attachment(PrepassFormat));
         _graph.Resize(_gLight, LightDesc());
         _graph.Resize(_gScattered, ScatteredDesc());
+        _graph.Resize(_gFsrMotion, FsrMotionDesc());
+        _graph.Resize(_gFsrLight, FsrLightDesc());
         _graph.Resize(_gTiles, TilesDesc());
         for (var at = 0; at < 2; at++)
         {
@@ -933,8 +1050,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.Replace(_gLocalBlurred, _localBlurred);
     }
 
-    /// <summary>What the frame keeps for the next at the picture's size: temporal antialiasing's histories and local
-    /// exposure's grid, started over.</summary>
+    /// <summary>What the frame keeps for the next at the picture's size, which the world may be drawn smaller than:
+    /// temporal antialiasing's histories and local exposure's grid, started over.</summary>
     private void MakeHistory()
     {
         for (var at = 0; at < 2; at++)
@@ -944,19 +1061,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             if (!_historyToon[at].IsNone) _device.Destroy(_historyToon[at]);
             _history[at] = _device.CreateTexture(new TextureDesc
             {
-                Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+                Width = _outWidth, Height = _outHeight, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
             }, label: "3D history");
             _historyDepth[at] = _device.CreateTexture(new TextureDesc
             {
-                Width = _width, Height = _height, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
+                Width = _outWidth, Height = _outHeight, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
             }, label: "3D history depth");
             _historyToon[at] = _device.CreateTexture(new TextureDesc
             {
-                Width = _width, Height = _height, Format = HistoryToonFormat, Usage = Usage.Storage | Usage.Sampled,
+                Width = _outWidth, Height = _outHeight, Format = HistoryToonFormat, Usage = Usage.Storage | Usage.Sampled,
             }, label: "3D history toon share");
         }
         _temporalFrames = 0;
-        (_localWidth, _localHeight) = ((_width + LocalCellPixels - 1) / LocalCellPixels, (_height + LocalCellPixels - 1) / LocalCellPixels);
+        (_localWidth, _localHeight) = ((_outWidth + LocalCellPixels - 1) / LocalCellPixels, (_outHeight + LocalCellPixels - 1) / LocalCellPixels);
         var words = _localWidth * _localHeight * LocalDepth * 2;
         if (!_localCounts.IsNone) _device.Destroy(_localCounts);
         _localCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[words], false, words * sizeof(uint), "3D local exposure counts");
@@ -977,6 +1094,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     };
 
     private TextureDesc ScatteredDesc() => new() { Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
+
+    private TextureDesc FsrMotionDesc() => new() { Width = _width, Height = _height, Format = Format.Rg16Float, Usage = Usage.Storage | Usage.Sampled };
+
+    private TextureDesc FsrLightDesc() => new() { Width = _outWidth, Height = _outHeight, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
 
     /// <summary>Every buffer the graph knows, as they are now: some were made again, larger.</summary>
     private void Reimport()
@@ -1045,6 +1166,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
         _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
         _gLight = graph.Transient(LightDesc(), "light");
+        _gFsrMotion = graph.Transient(FsrMotionDesc(), "motion for FSR");
+        _gFsrLight = graph.Transient(FsrLightDesc(), "light FSR gathered");
         _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
         _gScattered = graph.Transient(ScatteredDesc(), "light under the surfaces");
         _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
@@ -1196,18 +1319,30 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _giColourLevelsPass = graph.AddPass("colour pyramid levels for the GI", ColourLevels).Reads(_gColourPyramid).Index;
         // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
         _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
+        // Depth of field into the light before it is gathered.
+        _post.BuildFocus(graph, _gLight, _gDepth);
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
         // frame; one of them runs.
         for (var written = 0; written < 2; written++)
             _temporalPasses[written] = graph.AddPass("temporal antialiasing", Temporal)
                 .Reads(_gLight).Reads(_gDepth).Reads(_gPrepass).Reads(_gHistory[written ^ 1]).Reads(_gHistoryDepth[written ^ 1]).Reads(_gHistoryToon[written ^ 1]).Reads(_gExposure)
                 .Writes(_gHistory[written]).Writes(_gHistoryDepth[written]).Writes(_gHistoryToon[written]).Index;
+        // FSR gathers the light again beside temporal antialiasing, which keeps the coverage and toon share it leaves.
+        _fsrMotionPass = graph.AddPass("motion for FSR", FsrMotion).Reads(_gDepth).Reads(_gPrepass).Writes(_gFsrMotion).Index;
+        _fsrPass = graph.AddPass("FSR", Fsr).Reads(_gLight).Reads(_gDepth).Reads(_gFsrMotion).Writes(_gFsrLight).Index;
+        _fsrCoveragePass = graph.AddPass("coverage after FSR", FsrCoverage).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gFsrLight).Index;
+        ReadOnlySpan<GraphResource> gathered = [_gLight, _gHistory[0], _gHistory[1], _gFsrLight];
+        _post.BuildBlur(graph, gathered, _gDepth, _gPrepass);
         _histogramPass = graph.AddPass("exposure histogram", Histogram)
-            .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gExposure).Writes(_gHistogram).Index;
-        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gLocalCounts).Index;
+            .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource).Reads(_gExposure).Writes(_gHistogram).Index;
+        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource)
+            .Writes(_gLocalCounts).Index;
         _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
-        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred).Index;
+        _post.BuildGlowAndGrading(graph, gathered);
+        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
+            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
+        _post.BuildSmaa(graph, () => _target, list => list.Timestamp(MarkShaded));
         graph.Compile();
         _built = true;
     }
@@ -1689,11 +1824,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.Dispatch(TilesAcross, TilesDown);
     }
 
+    /// <summary>Temporal antialiasing at the drawn size, or upscaling to the picture's where the world was drawn smaller.</summary>
     private void Temporal(CommandList list)
     {
-        list.SetPipeline(_temporal);
+        list.SetPipeline(_upscaled ? _temporalUpscale : _temporal);
         BindView(list);
         BindLighting(list);
+        _post.Bind(list);
         list.SetTexture(0, _graph.TextureOf(_gLight), _point);
         list.SetTexture(1, _graph.TextureOf(_gDepth), _point);
         list.SetTexture(2, _graph.TextureOf(_gPrepass), _point);
@@ -1704,7 +1841,42 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetStorageTexture(0, _history[_parity]);
         list.SetStorageTexture(1, _historyDepth[_parity]);
         list.SetStorageTexture(2, _historyToon[_parity]);
+        list.Dispatch((_outWidth + ImageGroup - 1) / ImageGroup, (_outHeight + ImageGroup - 1) / ImageGroup);
+    }
+
+    /// <summary>The prepass's motion on its own, and the sky's where nothing was drawn, as FSR reads it.</summary>
+    private void FsrMotion(CommandList list)
+    {
+        list.SetPipeline(_fsrMotion);
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(0, _graph.TextureOf(_gDepth), _point);
+        list.SetTexture(1, _graph.TextureOf(_gPrepass), _point);
+        list.SetStorageTexture(0, _graph.TextureOf(_gFsrMotion));
         list.Dispatch((_width + ImageGroup - 1) / ImageGroup, (_height + ImageGroup - 1) / ImageGroup);
+    }
+
+    /// <summary>The light gathered and upscaled by AMD's FSR 3.1: its motion is from where a pixel was to where it is
+    /// in parts of the picture, which FSR wants the other way in drawn pixels.</summary>
+    private void Fsr(CommandList list)
+    {
+        list.Upscale(new UpscaleDesc
+        {
+            Color = _graph.TextureOf(_gLight), Depth = _graph.TextureOf(_gDepth), Motion = _graph.TextureOf(_gFsrMotion), Output = _graph.TextureOf(_gFsrLight),
+            RenderWidth = _width, RenderHeight = _height, JitterX = _camera.Jitter.X, JitterY = _camera.Jitter.Y,
+            MotionScaleX = -(float)_width, MotionScaleY = -(float)_height, Sharpness = FsrSharpness, FrameSeconds = _frameSeconds,
+            NearPlane = _fsrNear, FarPlane = _fsrFar, VerticalFov = _fsrFov,
+            Flags = UpscaleFlags.Hdr | UpscaleFlags.DepthReversed | (_fsrBefore && _temporalFrames > 0 ? UpscaleFlags.None : UpscaleFlags.Reset),
+        });
+    }
+
+    /// <summary>How much of each pixel the world covers, from temporal antialiasing, into FSR's light.</summary>
+    private void FsrCoverage(CommandList list)
+    {
+        list.SetPipeline(_fsrCoverage);
+        list.SetTexture(0, _history[_parity], _point);
+        list.SetStorageTexture(0, _graph.TextureOf(_gFsrLight));
+        list.Dispatch((_outWidth + ImageGroup - 1) / ImageGroup, (_outHeight + ImageGroup - 1) / ImageGroup);
     }
 
     /// <summary>The materials' subsurface profiles written again where they changed, into a texture grown to hold them.</summary>
@@ -1823,19 +1995,34 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.EndPass();
     }
 
-    /// <summary>The frame's light as the passes after the shading read it: gathered, where temporal antialiasing ran.</summary>
-    private Texture FrameLight => _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
+    /// <summary>The frame's light as temporal antialiasing gathered it, where it ran, at the picture's size.</summary>
+    private Texture GatheredLight => _fsrOn ? _graph.TextureOf(_gFsrLight) : _temporalOn ? _history[_parity] : _graph.TextureOf(_gLight);
+
+    /// <summary>The frame's light as the metering, the glow and the tone pass read it: motion-blurred where it is.</summary>
+    private Texture FrameLight => _post.BlurOn ? _post.Blurred : GatheredLight;
+
+    /// <summary>Whether the picture's target holds linear light, which SMAA finds edges in after a square root.</summary>
+    private bool LinearTarget() => Output == Output3D.ScRgb || ToneFormat() is Format.Rgba8UnormSrgb or Format.Bgra8UnormSrgb;
+
+    /// <summary>The format the tone pass writes: the output's, or the target's.</summary>
+    private Format ToneFormat() => Output switch
+    {
+        Output3D.ScRgb => Format.Rgba16Float,
+        Output3D.Hdr10 => Format.Rgb10A2Unorm,
+        _ => !_target.Texture.IsNone ? _device.InfoOf(_target.Texture).Format : GraphicsDevice.ColorFormat,
+    };
 
     private void Histogram(CommandList list)
     {
         list.SetPipeline(_histogram);
         BindView(list);
         BindLighting(list);
+        _post.Bind(list);
         list.SetTexture(0, FrameLight, _point);
         list.SetTexture(SlotExposure, _exposureState, _point);
         list.SetStorageBuffer(0, _histogramCounts);
         const uint across = HistogramGroup * HistogramPixels;
-        list.Dispatch((_width + across - 1) / across, (_height + across - 1) / across);
+        list.Dispatch((_outWidth + across - 1) / across, (_outHeight + across - 1) / across);
     }
 
     private void LocalSplat(CommandList list)
@@ -1843,6 +2030,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(_localSplat);
         BindView(list);
         BindLighting(list);
+        _post.Bind(list);
         list.SetTexture(0, FrameLight, _point);
         list.SetStorageBuffer(0, _localCounts);
         list.Dispatch(_localWidth, _localHeight);
@@ -1868,34 +2056,38 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.Dispatch(1);
     }
 
-    /// <summary>The picture into the layer's target: the tone pass's pipeline is made for the target's format the first
-    /// time it is drawn into.</summary>
+    /// <summary>The picture into the layer's target, or for SMAA into a picture of the target's format that SMAA
+    /// draws into the target: the tone pass's pipeline is made for the format the first time it is drawn into.</summary>
     private void Tone(CommandList list)
     {
-        var format = Output switch
-        {
-            Output3D.ScRgb => Format.Rgba16Float,
-            Output3D.Hdr10 => Format.Rgb10A2Unorm,
-            _ => !_target.Texture.IsNone ? _device.InfoOf(_target.Texture).Format : GraphicsDevice.ColorFormat,
-        };
+        var format = ToneFormat();
         if (_tone.IsNone || format != _toneFormat)
         {
             Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
             _toneFormat = format;
         }
-        list.BeginPass(_target.Pass());
-        list.SetViewport(new Viewport(0, 0, _width, _height));
+        if (_post.SmaaOn)
+        {
+            var pass = new PassDesc { ColorCount = 1 };
+            pass.Colors[0] = new ColorAttachment { Texture = _post.TonedFor(format), Load = LoadOp.DontCare };
+            list.BeginPass(pass);
+        }
+        else list.BeginPass(_target.Pass());
+        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
         list.SetPipeline(_tone);
         BindView(list);
         BindLighting(list);
+        _post.Bind(list);
         list.SetTexture(0, FrameLight, _point);
         list.SetTexture(2, _tables.BlueNoise, _point);
         list.SetTexture(3, _localBlurred, _linear);
         list.SetTexture(4, _historyToon[_parity], _point);
+        list.SetTexture(5, _post.Glow, _linear);
+        list.SetTexture(6, _post.Lookup, _linear);
         _toon.BindBlock(list);
         list.Draw(3);
         list.EndPass();
-        list.Timestamp(MarkShaded);
+        if (!_post.SmaaOn) list.Timestamp(MarkShaded);
     }
 
     // --- What the frame did --------------------------------------------------------
@@ -1931,7 +2123,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
-            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal,
         ];
@@ -1957,6 +2149,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _device.Destroy(_noGiAtlas);
         _sky.Dispose();
         _fog.Dispose();
+        _post.Dispose();
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);

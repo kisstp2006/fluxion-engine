@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// FSR's motion at the drawn size: the prepass's (its z and w, in parts of the picture, from where a pixel was a frame
+// before to where it is) on its own, and where nothing was drawn and the world has a sky, the sky's as the camera
+// turns, as temporal antialiasing reads them.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d depth : 0;
+texture2d motions : 1;
+image2d rg16f moved : 0;
+
+const float sky_distance = 10000.0;
+
+vec2 sky_motion(vec2 uv) {
+    vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
+    vec3 way = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+    vec4 then = previous_view_projection * vec4(eye_place.xyz + way * sky_distance, 1.0);
+    return then.w > 0.0001 ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
+}
+
+compute(8, 8) {
+    ivec2 size = texture_size(motions, 0);
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < size.x && at.y < size.y) {
+        vec2 motion = texel_fetch(motions, at, 0).zw;
+        if ((light_flags & lighting_has_sky) != 0u && texel_fetch(depth, at, 0).x <= 0.0 && eye_place.w < 0.5) {
+            motion = sky_motion((vec2(at) + vec2(0.5)) / vec2(size));
+        }
+        moved[at] = motion;
+    }
+}

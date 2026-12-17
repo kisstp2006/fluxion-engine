@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Depth of field, third: each half-size texel gathers the light that blurs over it, from samples spread evenly over
+// the aperture's shape (a polygon of its blades, or a circle), as far as the largest circle in the tiles round it.
+// A sample counts where its own circle reaches this texel, its light spread over its circle's area; one behind the
+// texel's own depth reaches no further than the texel's own circle, so what is in focus is not covered by what is
+// behind it. What is in front of the focus is gathered apart, with how much of the aperture it hides, for the last
+// pass to lay over the rest. The samples turn a little each frame, and temporal antialiasing gathers them.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+// The circle, in half-size pixels, under which a pixel is drawn sharp.
+const float sharp_circle = 0.25;
+// What the light of a texel in front of the focus weighs in what is behind it: next to nothing.
+const float hidden_own_weight = 0.000001;
+
+texture2d prepared : 0;
+texture2d tiles : 1;
+image2d rgba16f behind_focus : 0;
+image2d rgba16f in_front_focus : 1;
+
+// A place spread evenly over the unit circle for sample `index` of `count` (Vogel's spiral), pushed out to the edge of
+// a polygon of `blades` sides where the aperture has them.
+vec2 aperture_point(float index, float count, float blades, float turn) {
+    float radius = sqrt((index + 0.5) / count);
+    float angle = index * 2.39996323 + turn;
+    float shaped = radius;
+    if (blades >= 3.0) {
+        float side = 2.0 * picture_pi / blades;
+        float within = angle - bokeh.y - side * floor((angle - bokeh.y) / side) - side * 0.5;
+        shaped = radius * cos(side * 0.5) / cos(within);
+    }
+    return vec2(cos(angle), sin(angle)) * shaped;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(behind_focus);
+    if (at.x < size.x && at.y < size.y) {
+        ivec2 tile_count = texture_size(tiles, 0);
+        ivec2 tile = at / ivec2(8, 8);
+        float reach = 0.0;
+        for (int dy = -1; dy <= 1; dy = dy + 1) {
+            for (int dx = -1; dx <= 1; dx = dx + 1) {
+                ivec2 near = ivec2(clamp(vec2(tile + ivec2(dx, dy)), vec2(0.0), vec2(tile_count - ivec2(1))));
+                vec2 largest = texel_fetch(tiles, near, 0).xy;
+                reach = max(reach, max(largest.x, largest.y));
+            }
+        }
+        vec4 own = texel_fetch(prepared, at, 0);
+        float own_behind = max(own.a, 0.0);
+        // Each pixel's light is spread over its circle, so a sample, standing for the aperture's area over the count,
+        // brings that area's share of its circle; the texel's own light brings its own pixel's share of its own.
+        float count = max(focus.w, 1.0);
+        // One in front of the focus leaves what is behind it to the samples behind, when there are any.
+        float own_weight = own.a <= -sharp_circle ? hidden_own_weight : 1.0 / (picture_pi * max(own_behind * own_behind, 1.0));
+        vec3 far_sum = own.rgb * own_weight;
+        float far_weight = own_weight;
+        vec3 near_sum = vec3(0.0);
+        float near_weight = 0.0;
+        float near_hidden = 0.0;
+        float sample_area = reach * reach / count;
+        if (reach >= 0.5) {
+            float turn = interleaved_noise(vec2(at), picture_frame) * 2.0 * picture_pi;
+            [[dont_unroll]] for (float index = 0.0; index < count; index = index + 1.0) {
+                vec2 offset = aperture_point(index, count, bokeh.x, turn) * reach;
+                // How far out the sample is in the aperture's own shape: a polygon's points as far out as its corners.
+                float distance_away = sqrt((index + 0.5) / count) * reach;
+                // The nearest texel: a filtered read would mix the circles of texels apart in depth.
+                ivec2 from = ivec2(clamp(floor(vec2(at) + vec2(0.5) + offset), vec2(0.0), vec2(size - ivec2(1))));
+                vec4 seen = texel_fetch(prepared, from, 0);
+                float circle = seen.a;
+                // What is in focus keeps to its own pixel, which the last pass draws sharp.
+                if (circle >= sharp_circle) {
+                    float reaches = clamp(min(circle, max(own_behind, 1.0)) - distance_away + 0.5, 0.0, 1.0);
+                    float weight = reaches * sample_area / max(circle * circle, 1.0);
+                    far_sum = far_sum + max(seen.rgb, vec3(0.0)) * weight;
+                    far_weight = far_weight + weight;
+                } else if (circle <= -sharp_circle) {
+                    float reaches = clamp(-circle - distance_away + 0.5, 0.0, 1.0);
+                    float weight = reaches * sample_area / max(circle * circle, 1.0);
+                    near_sum = near_sum + max(seen.rgb, vec3(0.0)) * weight;
+                    near_weight = near_weight + weight;
+                }
+            }
+            // Each sample stands for the aperture's area over the count: what is in front hides as much of it as its
+            // samples' share of their own circles.
+            near_hidden = clamp(near_weight, 0.0, 1.0);
+        }
+        behind_focus[at] = vec4(far_sum / far_weight, own_behind);
+        in_front_focus[at] = vec4(near_weight > 0.0 ? near_sum / near_weight : vec3(0.0), near_hidden);
+    }
+}

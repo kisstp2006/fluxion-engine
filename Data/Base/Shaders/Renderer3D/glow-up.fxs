@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Glow, coming back up: each level of the glow's pyramid, from the second coarsest to the first, mixed with the level
+// below it read through a tent of nine bilinear reads, by as much as the glow's spread says. A mix keeps the light's
+// sum, so the glow the tone pass reads has the light the picture had, only spread wider the coarser the levels it
+// keeps.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d coarser : 0;
+image2d rgba16f level : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(level);
+    if (at.x < size.x && at.y < size.y) {
+        float coarser_level = glow.w + 1.0;
+        vec2 coarser_size = max(floor(output_size.xy * exp2(-(coarser_level + glow.z))), vec2(1.0));
+        vec2 texel = vec2(1.0) / coarser_size;
+        vec2 uv = (vec2(at) + vec2(0.5)) / vec2(size);
+        vec3 tent = sample_level(coarser, uv, coarser_level).rgb * 4.0;
+        tent = tent + (sample_level(coarser, uv + texel * vec2(-1.0, 0.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(1.0, 0.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(0.0, -1.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(0.0, 1.0), coarser_level).rgb) * 2.0;
+        tent = tent + sample_level(coarser, uv + texel * vec2(-1.0, -1.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(1.0, -1.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(-1.0, 1.0), coarser_level).rgb
+            + sample_level(coarser, uv + texel * vec2(1.0, 1.0), coarser_level).rgb;
+        vec4 own = level[at];
+        level[at] = vec4(mix(own.rgb, max(tent / 16.0, vec3(0.0)), glow.y), 1.0);
+    }
+}

@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The picture: the frame's light, local exposure's grid sliced where each pixel's light falls (Unreal's bilateral
-// local exposure), a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon
-// surfaces' own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps
-// apart so that the jitter does not switch the curve of a pixel on a toon surface's edge), the
-// background where little was drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white
-// in nits, each with triangular blue noise added before it is quantised. A debug view's colours pass straight through.
+// The picture: the frame's light, mixed with its glow (as much of it spread wide as the glow's intensity says, which
+// keeps its sum), local exposure's grid sliced where each pixel's light falls (Unreal's bilateral local exposure), the
+// grading's lookup, a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'
+// own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps apart so
+// that the jitter does not switch the curve of a pixel on a toon surface's edge), the background where little was
+// drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
+// triangular blue noise added before it is quantised. A debug view's colours pass straight through.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
 #include "look.fxs"
 #include "lighting.fxs"
 #include "toon-block.fxs"
+#include "picture.fxs"
 
 texture2d frame_light : 0;
 texture2d blue_noise : 2;
 texture3d local_blurred : 3;
 texture2d toon_shares : 4;
+texture2d glow_light : 5;
+texture3d grading_lookup : 6;
 
 const uint curve_agx = 0u;
 const uint curve_neutral = 1u;
@@ -115,6 +119,15 @@ float dither_at(ivec2 at) {
     return sign(signed_noise) * (1.0 - sqrt(1.0 - abs(signed_noise)));
 }
 
+// The exposed light through the grading's lookup, which holds the graded light in stops round middle grey, a texel
+// each stop or so.
+vec3 graded(vec3 colour) {
+    vec3 stops = log2(max(colour, vec3(0.0000001)) / middle_grey);
+    vec3 place = clamp((stops - vec3(grading.y)) / grading.z, vec3(0.0), vec3(1.0));
+    vec3 inset = (place * (grading.x - 1.0) + vec3(0.5)) / grading.x;
+    return middle_grey * exp2(sample_level(grading_lookup, inset, 0.0).rgb);
+}
+
 // Local exposure: the light's stops split into the grid's blurred base and the detail over it; the base pulled toward
 // middle grey, by more in the highlights than in the shadows as set, and the detail kept.
 vec3 locally_exposed(vec3 colour, vec2 pixel) {
@@ -132,6 +145,24 @@ vec3 locally_exposed(vec3 colour, vec2 pixel) {
         result = colour * exp2(wanted - stops);
     }
     return result;
+}
+
+// The exposed light as the picture shows it: exposed locally, graded, and through the tone curve, a toon surface's
+// share through its own.
+vec3 pictured(vec3 colour, float toon, float headroom, vec2 pixel) {
+    vec3 result = colour;
+    if ((light_flags & lighting_local_exposure) != 0u) {
+        result = locally_exposed(result, pixel);
+    }
+    if ((picture_flags & picture_graded) != 0u) {
+        result = graded(result);
+    }
+    vec3 exposed = result / headroom;
+    result = toon < 1.0 ? toned(exposed, uint(picture_settings.x + 0.5)) : vec3(0.0);
+    if (toon > 0.0) {
+        result = mix(result, toned(exposed, uint(toon_settings.z + 0.5)), toon);
+    }
+    return result * headroom;
 }
 
 vertex {
@@ -153,18 +184,15 @@ fragment {
     vec3 colour = light.rgb;
     bool raw = debug_view == view_overdraw;
     if (debug_view == view_lit) {
-        if ((light_flags & lighting_local_exposure) != 0u) {
-            colour = locally_exposed(colour, frag_coord);
+        if ((picture_flags & picture_glow) != 0u) {
+            colour = mix(colour, sample_level(glow_light, frag_coord * output_size.zw, 0.0).rgb, glow.x);
         }
-        vec3 exposed = colour / headroom;
-        colour = toon < 1.0 ? toned(exposed, uint(picture_settings.x + 0.5)) : vec3(0.0);
-        if (toon > 0.0) {
-            colour = mix(colour, toned(exposed, uint(toon_settings.z + 0.5)), toon);
-        }
-        colour = colour * headroom;
+        colour = pictured(colour, toon, headroom, frag_coord);
     }
-    // The overdraw view's layers are counted in steps as the screen shows them, over the background.
-    colour = raw ? colour : mix(background.rgb, colour, coverage);
+    // The light is its coverage's share of what covers the pixel: blended over, gathered so by temporal antialiasing,
+    // and spread past what covers it by the glow, depth of field and motion blur. The background shows in the share
+    // left. The overdraw view's layers are counted in steps as the screen shows them, over the background.
+    colour = raw ? colour : background.rgb * (1.0 - coverage) + colour;
     vec3 under = raw ? background.rgb : vec3(0.0);
     vec3 shown = vec3(0.0);
     // Debug views stay exactly as they are drawn.

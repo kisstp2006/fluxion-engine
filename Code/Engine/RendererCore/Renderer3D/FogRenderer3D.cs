@@ -18,8 +18,19 @@ namespace Fluxion.Renderer3D;
 internal sealed class FogRenderer3D : IDisposable
 {
     public const uint UniformSlot = 8;
-    /// <summary>The grid's slices and the pixels along a cell's side, and the most volumes and suns a frame draws.</summary>
-    public const uint Slices = 64, CellPixels = 8, MostVolumes = 32, MostSuns = 4;
+    /// <summary>The grid's slices, and the most volumes and suns a frame draws.</summary>
+    public const uint Slices = 64, MostVolumes = 32, MostSuns = 4;
+    private const uint LeastCellPixels = 4, MostCellPixels = 32;
+
+    /// <summary>How many of the drawn picture's pixels a cell of the grid spans across and down: eight by default, a
+    /// power of two from four to thirty-two.</summary>
+    public uint CellPixels
+    {
+        get => _cellPixels;
+        set => _cellPixels = BitOperations.RoundUpToPowerOf2(Math.Clamp(value, LeastCellPixels, MostCellPixels));
+    }
+
+    private uint _cellPixels = 8;
     private const uint ImageGroup = 8;
     /// <summary>Where the transparent passes have the integrated grid, in place of the opaque passes' decal buffer.</summary>
     private const uint TransparentGridSlot = 7;
@@ -79,7 +90,7 @@ internal sealed class FogRenderer3D : IDisposable
         var (applyShader, _) = shaders.Create("fog-apply");
         // What the way to the surface gives off is added; the surface is dimmed by how much still shows; the frame's alpha,
         // which marks toon and subsurface pixels and the temporal pass's reactive ones, is kept. Over the backdrop the fog's
-        // layer is written as it is, its alpha how much it covers.
+        // layer is written as it is, its light and how much it covers.
         _apply = Apply(device, applyShader, lightFormat, new BlendState(true, BlendFactor.One, BlendFactor.SrcAlpha, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add));
         _backdrop = Apply(device, applyShader, lightFormat, default);
         device.Destroy(applyShader);

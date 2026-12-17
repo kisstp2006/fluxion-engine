@@ -262,9 +262,16 @@ internal sealed class ShadowPlanner
     private const float ShrinkBelow = 0.6f;
     /// <summary>A sun's cascade window scrolls in steps of its side over this.</summary>
     private const int ScrollSteps = 32;
+    /// <summary>The most views a sun's shadow is split into.</summary>
+    public const int MostSunCascades = 4;
 
     private static readonly Matrix4x4 Reversed = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1);
     private static readonly Vector3[] FaceAxes = [Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ];
+
+    /// <summary>The frame's most cascades a sun takes, and whether short rays through the frame's depth add the
+    /// shadows too fine for the atlas.</summary>
+    private int _mostSunCascades = MostSunCascades;
+    private bool _contact = true;
 
     private struct Entry
     {
@@ -317,8 +324,9 @@ internal sealed class ShadowPlanner
     /// how much of the screen they light, each light's views written into its record's texels 6 and 7; then the pieces
     /// to draw.</summary>
     public void Plan(LightList lights, in CameraView3D camera, float cameraNear, float seenNear, float seenFar, int mostLamps,
-                     ShadowCasters casters, GpuScene scene)
+                     int mostSunCascades, bool contact, ShadowCasters casters, GpuScene scene)
     {
+        (_mostSunCascades, _contact) = (Math.Clamp(mostSunCascades, 1, MostSunCascades), contact);
         _frame++;
         ViewCount = 0;
         StillPieces.Clear();
@@ -359,10 +367,12 @@ internal sealed class ShadowPlanner
         return share * share;
     }
 
+    private float ContactOf(in Shadow3D settings) => _contact ? MathF.Max(settings.ContactLength, 0) : 0;
+
     private void PlanSun(in ShadowRequest request, LightList lights, in CameraView3D camera, float cameraNear, float seenNear, float seenFar)
     {
         var settings = request.Settings;
-        var count = Math.Clamp(settings.Cascades, 1, 4);
+        var count = Math.Clamp(settings.Cascades, 1, _mostSunCascades);
         if (ViewCount + count > MostViews) return;
         var side = count == 1 ? _tiles.Side / 2 : _tiles.Side / 4;
         var reach = MathF.Max(settings.MaxDistance, cameraNear * 2);
@@ -455,7 +465,7 @@ internal sealed class ShadowPlanner
         }
         var record = lights.Record(true, request.Index);
         var size = MathF.Tan(MathF.Max(request.AngularSize, 0) * 0.5f);
-        Put(record, 6, new Vector4(reach, MathF.Max(settings.Blur, 0), size, MathF.Max(settings.ContactLength, 0)));
+        Put(record, 6, new Vector4(reach, MathF.Max(settings.Blur, 0), size, ContactOf(settings)));
         Put(record, 7, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
     }
 
@@ -543,7 +553,7 @@ internal sealed class ShadowPlanner
         var record = lights.Record(false, request.Index);
         record[6 * 4 + 1] = MathF.Max(settings.Blur, 0);
         record[6 * 4 + 2] = MathF.Max(request.Radius, 0);
-        record[6 * 4 + 3] = MathF.Max(settings.ContactLength, 0);
+        record[6 * 4 + 3] = ContactOf(settings);
         Put(record, 7, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
     }
 

@@ -174,8 +174,25 @@ public struct Environment3D
     /// <summary>How far from the camera, in metres, the fog is worked out in cells, its shafts and lamps' glow and its
     /// volumes with it; past it the fog is reckoned as a whole, by its height alone.</summary>
     public float FogDistance = 96;
+    /// <summary>Glow round what is bright: <see cref="GlowIntensity"/> of the light spread wide and mixed back in its
+    /// place, which keeps its sum, so that the brighter a thing is the more it glows and nothing is made brighter than
+    /// the light that was there.</summary>
+    public bool Glow;
+    public float GlowIntensity = 0.04f;
+    /// <summary>How far the glow spreads, from nought to one: one is the widest.</summary>
+    public float GlowSpread = 0.7f;
+    /// <summary>The light graded before its tone curve: how colourful and how contrasting round middle grey (one keeps it
+    /// as it is), warmer or cooler from -1 to 1, and its dark and its bright each multiplied by a colour of its own.</summary>
+    public float Saturation = 1;
+    public float Contrast = 1;
+    public float Temperature;
+    public Color ShadowTint = Color.White;
+    public Color HighlightTint = Color.White;
 
     public Environment3D() { }
+
+    /// <summary>Whether the grading changes the light at all.</summary>
+    public readonly bool Graded => Saturation != 1 || Contrast != 1 || Temperature != 0 || ShadowTint != Color.White || HighlightTint != Color.White;
 }
 
 public enum ExposureMode3D : byte

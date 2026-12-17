@@ -5,6 +5,7 @@
 // once. The adapt pass reads the histogram and empties it.
 #include "view.fxs"
 #include "lighting.fxs"
+#include "picture.fxs"
 
 texture2d frame_light : 0;
 buffer uint histogram : 0;
@@ -21,10 +22,10 @@ const uint pixels_across = 2u;
 // not the scene's light), or the metering leaves it out.
 uvec2 counted(ivec2 at, float exposure, uint metering) {
     uvec2 result = uvec2(0u, 0u);
-    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+    if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
         vec4 light = texel_fetch(frame_light, at, 0);
         float luminance = dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)) / exposure;
-        vec2 from_middle = (vec2(at) + vec2(0.5) - screen.xy * 0.5) / min(screen.x, screen.y);
+        vec2 from_middle = (vec2(at) + vec2(0.5) - output_size.xy * 0.5) / min(output_size.x, output_size.y);
         float distance_squared = dot(from_middle, from_middle);
         uint weight = 1u;
         if (metering == metering_centre) {

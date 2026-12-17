@@ -60,8 +60,9 @@ fragment {
     fog_seen(pixel, start, ray, metres, along, sky_pixel, orthographic);
     vec3 given = fog_seen_light;
     float shows = fog_seen_through;
-    // Over the backdrop, the layer covers what the fog hides, and at least as much as its light is bright where a light's
-    // dust adds light and hides nothing: over a black backdrop it shows its light as it is.
+    // Over the backdrop the layer's light is written as it is, the frame's light being its coverage's share of what covers
+    // the pixel; it covers what the fog hides, and at least as much as its light is bright where a light's dust adds light
+    // and hides nothing, and the backdrop shows in the rest.
     float covers = clamp(max(1.0 - shows, fog_luminance(given)), 0.0, 1.0);
-    target = backdrop ? vec4(given / max(covers, 0.000001), covers) : vec4(given, shows);
+    target = backdrop ? vec4(given, covers) : vec4(given, shows);
 }

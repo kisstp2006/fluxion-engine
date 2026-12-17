@@ -8,7 +8,8 @@ namespace Fluxion.Renderer3D;
 /// in the world, and where it is and looks.</summary>
 public readonly struct CameraView3D
 {
-    private const int JitterLength = 8;
+    /// <summary>The frames of the jitter's cycle at the picture's size, and the most when upscaling.</summary>
+    private const int JitterLength = 8, MostJitterLength = 128;
 
     /// <summary>Turns depth around: z becomes w - z.</summary>
     private static readonly Matrix4x4 Reversed = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1);
@@ -24,9 +25,19 @@ public readonly struct CameraView3D
     public bool Orthographic { get; init; }
     public Vector2 Jitter { get; init; }
 
+    /// <summary>The frames of the jitter's cycle for a world drawn <paramref name="drawn"/> pixels across and upscaled to
+    /// <paramref name="picture"/>: eight times the square of the upscale, as FSR has it, so that the samples fall on as
+    /// many places in each of the picture's pixels as at its own size.</summary>
+    public static int JitterCycle(uint picture, uint drawn)
+    {
+        var upscale = (float)picture / Math.Max(drawn, 1);
+        return Math.Clamp((int)MathF.Ceiling(JitterLength * upscale * upscale), JitterLength, MostJitterLength);
+    }
+
     /// <summary><paramref name="lens"/> placed at <paramref name="placed"/>, on a picture <paramref name="width"/> by
-    /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks.</summary>
-    public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame)
+    /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks, through a cycle of
+    /// <paramref name="jitterLength"/> frames.</summary>
+    public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame, int jitterLength = JitterLength)
     {
         var aspect = width / MathF.Max(height, 1);
         var near = MathF.Max(lens.Near, 1e-4f);
@@ -38,7 +49,8 @@ public readonly struct CameraView3D
         var world = Matrix4x4.CreateFromQuaternion(placed.Rotation) * Matrix4x4.CreateTranslation(placed.Position);
         Matrix4x4.Invert(world, out var view);
         var plain = view * projection;
-        var jitter = lens.Jitter ? new Vector2(Halton((int)(frame % JitterLength) + 1, 2) - 0.5f, Halton((int)(frame % JitterLength) + 1, 3) - 0.5f) : Vector2.Zero;
+        var step = (int)(frame % Math.Max(jitterLength, 1)) + 1;
+        var jitter = lens.Jitter ? new Vector2(Halton(step, 2) - 0.5f, Halton(step, 3) - 0.5f) : Vector2.Zero;
         // A part of a pixel in clip space, times w: the same part wherever the point is.
         var shift = new Vector2(jitter.X * 2 / MathF.Max(width, 1), -jitter.Y * 2 / MathF.Max(height, 1));
         return new CameraView3D

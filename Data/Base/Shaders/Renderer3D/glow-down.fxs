@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Glow, going down: a level of the glow's pyramid, at half the size of the one before (the first at half the
+// picture's, or at a quarter with its reads spread as far apart as its texels), each texel the light round it through
+// thirteen bilinear reads weighted to one (Jimenez 2014), so that the light is spread and none is made or lost.
+// The levels alternate between two textures, so that a pass reads one and writes the other.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d source : 0;
+image2d rgba16f level : 0;
+
+vec3 read_at(vec2 uv, float source_level) {
+    return max(sample_level(source, uv, source_level).rgb, vec3(0.0));
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(level);
+    if (at.x < size.x && at.y < size.y) {
+        // The first level reads the picture's light, as if it were twice the first level's size; each other the level
+        // before it, a level of the other texture.
+        float drawn = glow.w;
+        float start = glow.z;
+        float source_level = max(drawn - 1.0, 0.0);
+        vec2 source_size = drawn < 0.5 ? output_size.xy * exp2(1.0 - start) : max(floor(output_size.xy * exp2(1.0 - drawn - start)), vec2(1.0));
+        vec2 texel = vec2(1.0) / source_size;
+        vec2 uv = (vec2(at) + vec2(0.5)) / vec2(size);
+        vec3 a = read_at(uv + texel * vec2(-2.0, -2.0), source_level);
+        vec3 b = read_at(uv + texel * vec2(0.0, -2.0), source_level);
+        vec3 c = read_at(uv + texel * vec2(2.0, -2.0), source_level);
+        vec3 d = read_at(uv + texel * vec2(-1.0, -1.0), source_level);
+        vec3 e = read_at(uv + texel * vec2(1.0, -1.0), source_level);
+        vec3 f = read_at(uv + texel * vec2(-2.0, 0.0), source_level);
+        vec3 g = read_at(uv, source_level);
+        vec3 h = read_at(uv + texel * vec2(2.0, 0.0), source_level);
+        vec3 i = read_at(uv + texel * vec2(-1.0, 1.0), source_level);
+        vec3 j = read_at(uv + texel * vec2(1.0, 1.0), source_level);
+        vec3 k = read_at(uv + texel * vec2(-2.0, 2.0), source_level);
+        vec3 l = read_at(uv + texel * vec2(0.0, 2.0), source_level);
+        vec3 m = read_at(uv + texel * vec2(2.0, 2.0), source_level);
+        vec3 spread = (d + e + i + j) * 0.125 + (a + c + k + m) * 0.03125 + (b + f + h + l) * 0.0625 + g * 0.125;
+        level[at] = vec4(spread, 1.0);
+    }
+}

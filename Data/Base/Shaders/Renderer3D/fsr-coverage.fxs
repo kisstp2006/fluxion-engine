@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// After FSR: its light kept, and how much of each pixel the world covers taken from temporal antialiasing's, which
+// gathered it beside the light FSR gathered again, so that what is behind the world shows through as before.
+texture2d gathered : 0;
+image2d rgba16f upscaled : 0;
+
+compute(8, 8) {
+    ivec2 size = texture_size(gathered, 0);
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < size.x && at.y < size.y) {
+        upscaled[at] = vec4(upscaled[at].rgb, texel_fetch(gathered, at, 0).a);
+    }
+}
