@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, CutSprite, Labels];
+            [Cycle, Thrown, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -395,5 +395,47 @@ static class Particles
             }
         check(Limit.Above(inside, 200), $"{path}: a label's letters are drawn ({inside} bright pixels)");
         check(outside == 0, $"{path}: and nothing outside its box ({outside} bright pixels)");
+    }
+
+    /// <summary>Debug lines drawn over the world through its camera and its depth at the picture's size: one before a
+    /// wall shows whole, one behind it is hidden, and one behind it drawn in x-ray shows faded over it.</summary>
+    private static void DebugLines(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float LineWidth = 9;
+        using var stage = Dark(graphics, files, path, out _);
+        Wall(stage, WallColour);
+        var canvas = new Fluxion.DebugDraw.Canvas();
+        var pen = canvas.Pen().With(width: LineWidth);
+        var (before, behind, seen) = (new Vector3(0, 0.6f, 0), new Vector3(0, 0, -2), new Vector3(0, -0.6f, -2));
+        pen.Line(before - Vector3.UnitX, before + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(1, 0, 0, 1));
+        pen.Line(behind - Vector3.UnitX, behind + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(0, 1, 0, 1));
+        pen.With(depth: Fluxion.DebugDraw.Depth.XRay).Line(seen - Vector3.UnitX, seen + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(0, 0, 1, 1));
+        var device = graphics.Device;
+        var target = device.CreateTexture(new TextureDesc
+        {
+            Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "debug lines test");
+        graphics.WorldDepthWanted = true;
+        try
+        {
+            stage.World.Time.Tick();
+            stage.Renderer.Render(graphics, new RenderTarget(default, target, graphics.Width, graphics.Height, Color4.Black));
+            check(graphics.World3D is { Depth.IsNone: false }, $"{path}: the world's depth is there for the layers over it");
+            var view = graphics.World3D!.Value;
+            using var lines = new Fluxion.DebugDraw.Renderer(device,
+                new Fluxion.DebugDraw.RendererOptions(Format.Rgba16Float, view.DepthFormat, view.ReversedDepth));
+            lines.Draw(canvas, new Fluxion.DebugDraw.Target(target, default, view.Depth), new Fluxion.DebugDraw.View(view.ViewProjection, graphics.Width, graphics.Height));
+            var picture = new float[graphics.Width * graphics.Height * 4];
+            stage.Renderer.ReadLinear(target, picture);
+            var (shown, hidden, faded) = (Middle(stage, picture, before), Middle(stage, picture, behind), Middle(stage, picture, seen));
+            check(Limit.AtMost(Vector3.Distance(shown, new Vector3(1, 0, 0)), 0.02), $"{path}: a debug line before a wall shows whole {Said(shown)}");
+            check(Limit.AtMost(Vector3.Distance(hidden, WallColour), 0.02), $"{path}: and one behind it is hidden {Said(hidden)}");
+            check(Limit.Above(faded.Z, faded.X + 0.1) && Limit.Above(faded.X, 0.1), $"{path}: and one behind it in x-ray shows faded over it {Said(faded)}");
+        }
+        finally
+        {
+            graphics.WorldDepthWanted = false;
+            device.Destroy(target);
+        }
     }
 }

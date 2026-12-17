@@ -12,7 +12,7 @@
 // levels within the megabytes given after those; with "memory [backend] [low]", where Bistro's memory goes. With
 // "shadows [backend] [low]", the shadows alone, on the first GPU or the low-power one. With "decals [backend]", the
 // decals alone; with "toon [backend] [part]", the toon surfaces alone, or one part of them; with "toonbench [backend]",
-// the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
+// the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "mergebench [backend]", the grid as instances and merged; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
 // it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
 // its cost at 1080p. With "quick", every group on the first GPU of each backend along its compute path alone;
@@ -217,6 +217,16 @@ if (mode == "particlesbench")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         ParticlesBench.Run(gpu, files, path, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
+    return;
+}
+if (mode == "mergebench")
+{
+    // The grid as instances and as merged meshes, on the first GPU through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        Bench.Merged(gpu, files, path, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
 if (mode == "toonlook")
@@ -476,7 +486,7 @@ foreach (var (name, _, open) in setups)
             run.Run("lighting", place, "light in physical units, binned, toned, exposed and gathered as it should be", () => Lighting.Run(graphics, files, path, Check));
             run.Run("transparency", place, "blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be",
                     () => Transparency.Run(graphics, files, path, Check));
-            run.Run("particles", place, "particles moved as their cycle says, drawn added, sorted, soft, lit, shadowed and fogged; sprites and labels",
+            run.Run("particles", place, "particles moved as their cycle says, drawn added, sorted, soft, lit, shadowed and fogged; sprites, labels and debug lines",
                     () => Particles.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
@@ -1162,6 +1172,77 @@ static class Bench
                 }
             }
         }
+    }
+
+    /// <summary>What merging meshes (the Zig engine's merge3d) would save: the grid's 100 000 boxes and balls as an
+    /// instance each, and the same as a thousand meshes of a hundred, ten by ten. The GPU's time over culling, the
+    /// prepass and the pyramid, and the CPU's over the renderer's frame, the median.</summary>
+    public static void Merged(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
+    {
+        const int Block = 10;
+        foreach (var merged in (ReadOnlySpan<bool>)[false, true])
+        {
+            using var stage = new Stage(graphics, files, path);
+            var (boxLook, ballLook) = (stage.Colour("box", new Vector4(0.8f, 0.3f, 0.2f, 1)), stage.Colour("ball", new Vector4(0.2f, 0.5f, 0.8f, 1)));
+            var (boxShape, ballShape) = (Mesh3D.Box(new Vector3(0.8f), boxLook), Mesh3D.Sphere(0.5f, 24, 12, ballLook));
+            Vector3 At(int column, int row, int layer) => new(column * 2 - Side, layer * 2 - 4, -row * 2);
+            bool Boxed(int column, int row, int layer) => (row + column + layer) % 2 == 0;
+            if (!merged)
+            {
+                var (box, ball) = (stage.Mesh("box", boxShape), stage.Mesh("ball", ballShape));
+                for (var layer = 0; layer < Layers; layer++)
+                    for (var row = 0; row < Side; row++)
+                        for (var column = 0; column < Side; column++)
+                            stage.Place(Boxed(column, row, layer) ? box : ball, At(column, row, layer));
+            }
+            else
+            {
+                // Two blocks are enough: which shape comes first follows the block's corner.
+                var blocks = new Handle<Mesh3D>[2];
+                for (var first = 0; first < 2; first++)
+                {
+                    var parts = new List<(Mesh3D Shape, Vector3 At)>(Block * Block);
+                    for (var row = 0; row < Block; row++)
+                        for (var column = 0; column < Block; column++)
+                            parts.Add(((row + column + first) % 2 == 0 ? boxShape : ballShape, At(column, row, 0) - At(0, 0, 0)));
+                    blocks[first] = stage.Mesh($"block {first}", Merge(parts, boxLook, ballLook));
+                }
+                for (var layer = 0; layer < Layers; layer++)
+                    for (var row = 0; row < Side; row += Block)
+                        for (var column = 0; column < Side; column += Block)
+                            stage.Place(blocks[Boxed(column, row, layer) ? 0 : 1], At(column, row, layer));
+            }
+            stage.Camera.Get<Transform3D>().Value = new Transform3D { Position = new Vector3(0, 2, 10) };
+            stage.Draw(Warmup);
+            var (cpu, gpu, frame) = Measure(stage, _ => { });
+            var stats = stage.Renderer.ReadStats();
+            Console.WriteLine($"{label}, grid of 100 000 {(merged ? "merged into 1000" : "instances")}: culling, prepass and pyramid {gpu:F3} ms, " +
+                              $"frame {frame:F3} ms on the GPU, the CPU {cpu:F3} ms; {Drawn(stats)}");
+        }
+    }
+
+    /// <summary>Meshes put together into one, each moved by its offset, its triangles in one surface a material.</summary>
+    private static Mesh3D Merge(List<(Mesh3D Shape, Vector3 At)> parts, params Handle<Material>[] looks)
+    {
+        var (positions, normals, uvs) = (new List<Vector3>(), new List<Vector3>(), new List<Vector2>());
+        var indices = new List<uint>();
+        var surfaces = new List<MeshSurface3D>();
+        foreach (var look in looks)
+        {
+            var first = indices.Count;
+            foreach (var (shape, at) in parts)
+                foreach (var surface in shape.Surfaces)
+                {
+                    if (surface.Material != look) continue;
+                    var offset = (uint)positions.Count;
+                    positions.AddRange(shape.Positions.Select(position => position + at));
+                    normals.AddRange(shape.Normals);
+                    uvs.AddRange(shape.Uvs);
+                    for (var index = surface.FirstIndex; index < surface.FirstIndex + surface.IndexCount; index++) indices.Add(shape.Indices[index] + offset);
+                }
+            if (indices.Count > first) surfaces.Add(new MeshSurface3D(first, indices.Count - first, look));
+        }
+        return new Mesh3D([.. positions], [.. normals], [.. uvs], [.. indices], [.. surfaces]);
     }
 
     private static void Grid(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)

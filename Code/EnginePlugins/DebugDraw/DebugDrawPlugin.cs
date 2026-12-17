@@ -16,12 +16,15 @@ namespace Fluxion.Plugins.DebugDraw;
 public sealed class DebugDrawPlugin : GamePlugin;
 
 /// <summary>Draws the running world's <see cref="DebugDrawing"/> over the world and under the interface: the world's
-/// shapes through its camera, the screen's in pixels.</summary>
+/// shapes through its camera, the screen's in pixels. Where a 3D layer drew the world this frame, its shapes go through
+/// the 3D camera and hide behind what it drew, as their depth says; otherwise through the 2D camera.</summary>
 public sealed class DebugGraphics : GameService
 {
     private readonly GameApplication _application;
     private readonly Layer _layer;
     private Renderer? _renderer;
+    private Renderer? _renderer3D;
+    private bool _drewIn3D;
 
     public DebugGraphics(GameApplication application)
     {
@@ -30,18 +33,19 @@ public sealed class DebugGraphics : GameService
     }
 
     /// <summary>What the last frame drew.</summary>
-    public RenderStats Stats => _renderer?.Stats ?? default;
+    public RenderStats Stats => _drewIn3D ? _renderer3D!.Stats : _renderer?.Stats ?? default;
 
     protected override void Start()
     {
         if (_application.Graphics is not { } graphics) return;
         _renderer = new Renderer(graphics.Device, new RendererOptions(GraphicsDevice.ColorFormat));
+        graphics.WorldDepthWanted = true;
         graphics.AddLayer(_layer);
     }
 
     protected override void WorldMade(GameWorld world) => world.ModuleOrAdd<DebugDrawing>();
 
-    private void Render(in RenderTarget target)
+    private void Render(GraphicsDevice graphics, in RenderTarget target)
     {
         if (_renderer is null) return;
         var into = new Target(target.Texture, target.Surface, default, target.Clear);
@@ -53,6 +57,13 @@ public sealed class DebugGraphics : GameService
             return;
         }
         debug.Settle(target.Width, target.Height);
+        _drewIn3D = graphics.World3D is { Depth.IsNone: false };
+        if (graphics.World3D is { } world3D && _drewIn3D)
+        {
+            _renderer3D ??= new Renderer(graphics.Device, new RendererOptions(GraphicsDevice.ColorFormat, world3D.DepthFormat, world3D.ReversedDepth));
+            _renderer3D.Draw([debug.Steps, debug.Frame], into with { Depth = world3D.Depth }, new View(world3D.ViewProjection, target.Width, target.Height));
+            return;
+        }
         var view = world.TryGetModule<Scene2D>(out var scene) ? scene.ViewOn(target.Width, target.Height) : View2D.Screen(target.Width, target.Height);
         _renderer.Draw([debug.Steps, debug.Frame], into, new View(view.Matrix, target.Width, target.Height));
     }
@@ -64,13 +75,15 @@ public sealed class DebugGraphics : GameService
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _renderer?.Dispose();
+        if (!disposing) return;
+        _renderer?.Dispose();
+        _renderer3D?.Dispose();
     }
 
     private sealed class Layer(DebugGraphics debug) : RenderLayer
     {
         public override int Order => RenderOrder.Debug;
-        public override void Render(GraphicsDevice graphics, in RenderTarget target) => debug.Render(target);
+        public override void Render(GraphicsDevice graphics, in RenderTarget target) => debug.Render(graphics, target);
     }
 }
 
