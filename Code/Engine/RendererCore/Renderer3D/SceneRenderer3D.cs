@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
+using Fluxion.Ecs;
 using Fluxion.Renderer2D;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -238,6 +239,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly int[] _temporalPasses = new int[2];
 
     private RenderTarget _target;
+    // The cameras drawing into pictures of their own, each through a renderer sharing this one's scene.
+    private readonly RenderViews3D? _views;
+    private Pipeline _pictureLayer;
+    private ViewPictures? _viewPictures;
+    private readonly WorldScreens3D? _screens;
+    private int _pictureLayersPass;
     // The world's depth at the picture's size, for the layers drawn over it that it hides (GraphicsDevice.World3D).
     private Texture _overlayDepth;
     private Pipeline _overlayDepthCopy;
@@ -312,6 +319,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _drawFlatFartherThan = DrawFlatFartherThan;
         _rebindTransparent = list => BindTransparent(list, _transparent);
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
+        _views = owner is null ? new RenderViews3D(this, resources) : null;
+        _screens = owner is null ? new WorldScreens3D(resources, Materials) : null;
+        if (owner is not null) _toon.ShareCharacters(owner._toon);
         if (owner is null) _gi = new GiRenderer3D(_device, _shaders, resources, Materials.Bindless) { BindShading = BindHitShading };
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
         _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
@@ -363,7 +373,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
-        _graph = new RenderGraph(_device);
+        // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
+        _graph = new RenderGraph(_device) { RestsImports = true };
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
         _arguments = _device.CreateBuffer(BufferKind.Storage, ArgumentSlot.Count * ArgumentSlot.Stride, false, "3D arguments", BufferUsage.Indirect);
         _histogramCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[HistogramBins], false, HistogramBins * sizeof(uint), "3D exposure histogram");
@@ -584,6 +595,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>How a capturing renderer draws a probe's face, in place of the world's camera: set by the probes' renderer.</summary>
     internal ProbeCapture3D? Capture { get; set; }
 
+    /// <summary>The camera a renderer that draws a render view sees through, in place of the world's: set by its owner,
+    /// whose gathered and uploaded scene it draws after the owner's frame.</summary>
+    internal EntityId ViewOf { get; init; }
+
     /// <summary>The CPU's time over the last frame drawn: gathering the scene, writing what changed and recording and
     /// handing over the passes.</summary>
     public double CpuMilliseconds { get; private set; }
@@ -704,7 +719,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Entity cameraEntity = default;
         var scene = world is not null && world.TryGetModule<Scene3D>(out var found) ? found : null;
         var capturing = Capture;
-        var hasCamera = capturing is not null ? scene is not null : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
+        _viewPictures = graphics.Views;
+        var viewing = !ViewOf.IsNone;
+        // The world's own frame: it gathers and uploads the scene, which captures and views draw as it stands.
+        var main = capturing is null && !viewing;
+        var hasCamera = capturing is not null ? scene is not null
+            : viewing ? scene is not null && scene.TryCamera(ViewOf, out cameraEntity, out lens, out placed)
+            : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
         if (capturing is not null) (lens, placed) = (capturing.Lens, capturing.Placed);
         _background = scene?.Background ?? new World3D().Background;
         if (world is null || scene is null || !hasCamera)
@@ -724,10 +745,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // world's samples fall on (FSR's eight times the square of the upscale).
         lens.Jitter &= TemporalAntialiasing;
         var jitterLength = CameraView3D.JitterCycle(_outWidth, _width);
-        // A capture draws what its owner has gathered and uploaded, from a view the last frame did not see.
-        var remade = capturing is not null;
-        if (capturing is null)
+        // A capture draws what its owner has gathered and uploaded, from a view the last frame did not see; a render
+        // view what its owner has, from its own camera.
+        var remade = !main;
+        if (main)
         {
+            _screens!.Update(world, Scene);
             if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
@@ -735,9 +758,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength), scene.LodErrorPixels, _height);
             remade = Pool.Upload();
             remade |= Scene.Upload();
+            Materials.PlaceLive(graphics.Views);
             Materials.Upload();
         }
-        else (_hasPrevious, _pyramidHolds) = (false, false);
+        else if (capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
         if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
             (_transparent.IsNone && Pool.AfterIndices.Count > 0))
             MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
@@ -752,14 +776,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (remade) Reimport();
         _viewLayers = lens.CullMask;
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength);
-        if (capturing is null) scene.Seen = _camera;
+        if (main)
+        {
+            scene.Seen = _camera;
+            var mouse = world.Input.Mouse;
+            PointScreens(world, scene, mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
+        }
         WriteView(scene);
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
-        if (_owner is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
+        if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
-        _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, _owner is not null,
+        _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, capturing is not null,
             _frame, _width, _height);
         GatherFlat(world, scene, lens, capturing is null && scene.DebugView == DebugView3D.None);
         _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn || _particles.Lighting;
@@ -804,11 +833,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
             _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget()));
         var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;
-        _graph.SetEnabled(_scatterPass, capturing is null && Scene.Instances.ScatteredCount > 0);
-        _graph.SetEnabled(_skinPass, capturing is null && Scene.SkinJobs.Count > 0);
-        _graph.SetEnabled(_boundPass, capturing is null && Scene.BoundsJobs.Count > 0);
+        _graph.SetEnabled(_scatterPass, main && Scene.Instances.ScatteredCount > 0);
+        _graph.SetEnabled(_skinPass, main && Scene.SkinJobs.Count > 0);
+        _graph.SetEnabled(_boundPass, main && Scene.BoundsJobs.Count > 0);
         _graph.SetEnabled(_meshDecalPass, _meshDecalsOn);
-        _graph.SetEnabled(_stampPass, capturing is null && _characterDecals.Drawing);
+        _graph.SetEnabled(_stampPass, main && _characterDecals.Drawing);
+        _graph.SetEnabled(_pictureLayersPass, main && Materials.DrawsLive);
         _graph.SetEnabled(_boundDecalsPass, _decals.VisibleCount > 0);
         _graph.SetEnabled(_binDepthPass, binned);
         _graph.SetEnabled(_binTilesPass, binned);
@@ -834,7 +864,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_transparentPass, _after.SortedCount > 0 || _particles.Drawing || _billboards.Drawing);
         _graph.SetEnabled(_particlesPass, _particles.Count > 0);
         _toon.Begin(_camera.ViewProjection, _viewLayers, Pool.Vertices.Buffer);
-        if (_toon.Made && _owner is null) Scene.OfferToon(_toon);
+        if (_toon.Made && capturing is null) Scene.OfferToon(_toon);
         _toon.Finish();
         _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
         _graph.SetEnabled(_outlinePrepassPass, lit && _toon.OutlineCount > 0);
@@ -860,12 +890,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _fog.Upload();
         _particles.Upload();
         _billboards.Upload();
-        var overlaid = capturing is null && graphics.WorldDepthWanted;
+        var overlaid = main && graphics.WorldDepthWanted;
         if (overlaid) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
         _graph.Execute();
-        if (capturing is null) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
-        if (capturing is null) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
+        if (main) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
+        if (main) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         _pyramidHolds = true;
@@ -877,6 +907,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _meteredBefore |= _meteredOn;
         _probes?.FrameDone();
         _probes?.Capture(graphics, world);
+        _views?.Render(graphics, world);
     }
 
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
@@ -1228,6 +1259,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gLocalCounts = graph.Import(_localCounts, "local exposure counts");
         _gLocalBlurred = graph.Import(_localBlurred, "local exposure", storage: true);
 
+        _pictureLayersPass = graph.AddPass("live pictures", DrawPictureLayers).Index;
         graph.AddPass("reset", Reset).Writes(_gCounters);
         _scatterPass = graph.AddPass("changed instances", Scatter).Binds(_gChanged).Binds(_gTargets).Writes(_gInstances).Index;
         _skinPass = graph.AddPass("bend", Bend, GraphQueue.AsyncCompute)
@@ -2056,7 +2088,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var row = LightList.ViewDepthRow(_camera.View);
         var far = float.IsFinite(lens.Far) ? MathF.Min(lens.Far, FarthestSort) : FarthestSort;
         _particles.Gather(world, scene.Transforms, _camera, world.Time.Alpha, layers, far, Materials, row);
-        _billboards.Gather(world, scene.Transforms, _camera, world.Time.Alpha, layers, Materials, row);
+        _billboards.Gather(world, scene.Transforms, _camera, world.Time.Alpha, layers, Materials, row, _viewPictures!);
         _shadows.FrameDepthWanted = _particles.Drawing;
     }
 
@@ -2167,8 +2199,27 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.Dispatch(1);
     }
 
-    /// <summary>The picture into the layer's target, or for SMAA into a picture of the target's format that SMAA
-    /// draws into the target: the tone pass's pipeline is made for the format the first time it is drawn into.</summary>
+    /// <summary>Where <paramref name="pointer"/>, in the picture's pixels, meets the 2D worlds shown on meshes, through
+    /// the camera of the frame drawn last: for their controls.</summary>
+    internal void PointScreens(GameWorld world, Scene3D scene, Vector2 pointer) =>
+        _screens?.Point(world, scene.Transforms, _camera, pointer, _outWidth, _outHeight);
+
+    /// <summary>The "live pictures" pass, where the materials' pictures are layers of an array: each picture a view
+    /// drew put into its layer (picture-layer.fxs).</summary>
+    private void DrawPictureLayers(CommandList list)
+    {
+        if (_pictureLayer.IsNone)
+        {
+            var (shader, _) = _shaders.Create("picture-layer");
+            _pictureLayer = _device.CreatePipeline(new PipelineSetup
+            {
+                Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [MaterialTable.LayerFormat], Label = "picture-layer",
+            });
+            _device.Destroy(shader);
+        }
+        Materials.DrawLive(list, _viewPictures!, _pictureLayer, _linear);
+    }
+
     /// <summary>A depth at the picture's size for the layers over the world, made again when the picture's size
     /// changes.</summary>
     private void MakeOverlayDepth()
@@ -2207,6 +2258,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.EndPass();
     }
 
+    /// <summary>The picture into the layer's target, or for SMAA into a picture of the target's format that SMAA
+    /// draws into the target: the tone pass's pipeline is made for the format the first time it is drawn into.</summary>
     private void Tone(CommandList list)
     {
         var format = ToneFormat();
@@ -2274,7 +2327,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy,
+            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
@@ -2305,6 +2358,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _after.Dispose();
         _particles.Dispose();
         _billboards.Dispose();
+        _views?.Dispose();
         _toon.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();

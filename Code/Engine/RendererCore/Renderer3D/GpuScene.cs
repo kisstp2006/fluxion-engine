@@ -56,6 +56,10 @@ internal sealed class GpuScene : IDisposable
     private IReadOnlyDictionary<Uuid, Vector4>? _lightmapPlaces;
     private int _lightmapRevision;
     private bool _lightmapsChanged;
+    /// <summary>The material each entity's mesh is drawn with in place of its own and its Material3D's, the
+    /// engine's while it runs: a 2D world's screen; and whether it changed since the last gather.</summary>
+    private readonly Dictionary<EntityId, Handle<Material>> _looks = [];
+    private bool _looksChanged;
 
     /// <summary>Where each lightmapped instance's lightmap UVs go on the world's lightmap (times xy, plus zw), by its
     /// entity's id: a still instance whose mesh has lightmap UVs and is named here is lit by the lightmap. Every instance
@@ -145,8 +149,8 @@ internal sealed class GpuScene : IDisposable
         world.TryGetModule<Deformations3D>(out var deformations);
         var remapped = !ReferenceEquals(world, _world) || world.Entities.Structure != _structure;
         if (remapped) Remap(world);
-        var everything = remapped || _lightmapsChanged;
-        _lightmapsChanged = false;
+        var everything = remapped || _lightmapsChanged || _looksChanged;
+        (_lightmapsChanged, _looksChanged) = (false, false);
         var mirrorAt = 0;
         foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
         {
@@ -232,6 +236,15 @@ internal sealed class GpuScene : IDisposable
                 draws.Offer(_pool.Entries[kept.Mesh].After, kept.World, Instances[slot]);
             }
         }
+    }
+
+    /// <summary>Draws <paramref name="entity"/>'s mesh with <paramref name="look"/> from the next gather, in place of
+    /// what its components say; none for what they say again.</summary>
+    internal void SetLook(EntityId entity, Handle<Material> look)
+    {
+        if (look.IsNone ? !_looks.Remove(entity) : _looks.TryGetValue(entity, out var kept) && kept == look) return;
+        if (!look.IsNone) _looks[entity] = look;
+        _looksChanged = true;
     }
 
     /// <summary>Hands <paramref name="draws"/> each instance whose mesh has toon surfaces.</summary>
@@ -320,6 +333,7 @@ internal sealed class GpuScene : IDisposable
     {
         ref var kept = ref _slots[slot];
         var entity = kept.Entity;
+        if (_looks.Count > 0 && _looks.TryGetValue(entity, out var given)) look = given;
         kept.EveryFrame = local.Interpolate || !_world!.Tree.ParentOf(entity).IsNone;
         if (kept.EveryFrame && !kept.Listed)
         {

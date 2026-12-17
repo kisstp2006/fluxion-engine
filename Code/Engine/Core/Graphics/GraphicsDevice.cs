@@ -99,6 +99,8 @@ public sealed class GraphicsDevice : IDisposable
     /// window.</summary>
     public bool Capturing => _surface.IsNone;
     public IReadOnlyList<RenderLayer> Layers => _layers;
+    /// <summary>The pictures views draw, by the entity that draws each.</summary>
+    public ViewPictures Views { get; } = new();
     /// <summary>The 3D world as its layer drew it this frame, for the layers over it; none until one draws, each frame.</summary>
     public WorldView3D? World3D { get; set; }
     /// <summary>Whether a layer over the world wants to be hidden by it: the 3D layer then keeps its depth at the target's

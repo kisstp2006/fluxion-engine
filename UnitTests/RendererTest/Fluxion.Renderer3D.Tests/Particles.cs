@@ -24,7 +24,7 @@ static class Particles
     /// <summary>The longest step a particle is moved by, in seconds: what the integration's error grows with.</summary>
     private const float LongestStep = 1f / 30;
     private static readonly Quaternion FacingCamera = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
-    private static readonly Vector3 WallColour = new(0.5f, 0.5f, 0.5f);
+    internal static readonly Vector3 WallColour = new(0.5f, 0.5f, 0.5f);
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
@@ -39,7 +39,7 @@ static class Particles
     }
 
     /// <summary>A stage lit by nothing, its light read as it is, its clock moved on a sixtieth of a second a frame.</summary>
-    private static Stage Dark(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, out Entity environment)
+    internal static Stage Dark(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, out Entity environment)
     {
         var stage = Lighting.Lit(graphics, files, path, out environment, frameSeconds: FrameSeconds);
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(1 / 1.2f));
@@ -50,7 +50,7 @@ static class Particles
         return stage;
     }
 
-    private static float[] Draw(Stage stage, int frames = 2)
+    internal static float[] Draw(Stage stage, int frames = 2)
     {
         var graphics = stage.Graphics;
         var target = graphics.Device.CreateTexture(new TextureDesc
@@ -84,16 +84,16 @@ static class Particles
 
     private static int AliveIn(Fluxion.Renderer3D.ParticleRenderer3D.Particle[] particles) => particles.Count(particle => particle.Alive);
 
-    private static Handle<Material> Unlit(Stage stage, string name, Vector3 colour, float opacity = 1) =>
+    internal static Handle<Material> Unlit(Stage stage, string name, Vector3 colour, float opacity = 1) =>
         stage.Resources.Add(name, new Material
         {
             Name = name, Color = new Vector4(colour, opacity), Unlit = true, AlphaMode = opacity < 1 ? AlphaMode3D.Blend : AlphaMode3D.Opaque,
         });
 
-    private static Entity Quad(Stage stage, string name, Handle<Material> material, Vector3 at, float size = 2) =>
+    internal static Entity Quad(Stage stage, string name, Handle<Material> material, Vector3 at, float size = 2) =>
         stage.Place(stage.Mesh(name, Mesh3D.Plane(size, material)), at, FacingCamera);
 
-    private static Entity Wall(Stage stage, Vector3 colour, float z = -1) => Quad(stage, "wall", Unlit(stage, "wall", colour), new Vector3(0, 0, z), 20);
+    internal static Entity Wall(Stage stage, Vector3 colour, float z = -1) => Quad(stage, "wall", Unlit(stage, "wall", colour), new Vector3(0, 0, z), 20);
 
     private static Vector3 Around(float[] picture, uint width, (int X, int Y) at, int half = Block)
     {
@@ -107,7 +107,7 @@ static class Particles
         return sum / count;
     }
 
-    private static Vector3 Middle(Stage stage, float[] picture, Vector3 at) => Around(picture, stage.Graphics.Width, stage.PixelOf(at));
+    internal static Vector3 Middle(Stage stage, float[] picture, Vector3 at) => Around(picture, stage.Graphics.Width, stage.PixelOf(at));
 
     /// <summary>All the light in the picture.</summary>
     private static Vector3 Total(float[] picture)
@@ -117,7 +117,7 @@ static class Particles
         return sum;
     }
 
-    private static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
+    internal static string Said(Vector3 colour) => $"({colour.X:0.###}, {colour.Y:0.###}, {colour.Z:0.###})";
 
     private static void Finite(float[] picture, string what, Action<bool, string> check) => check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
 

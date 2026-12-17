@@ -66,7 +66,8 @@ internal sealed class ToonRenderer3D : IDisposable
 
     private readonly Device _device;
     private readonly ShaderLibrary3D _shaders;
-    private readonly EntityId[] _characters = new EntityId[MostCharacters];
+    private EntityId[] _characters = new EntityId[MostCharacters];
+    private bool _sharing;
     private readonly bool[] _seen = new bool[MostCharacters];
     /// <summary>Each character's tile, or minus one; each tile's character's slot.</summary>
     private readonly int[] _tileOf = new int[MostCharacters], _tileCharacter = new int[MostTiles];
@@ -175,8 +176,12 @@ internal sealed class ToonRenderer3D : IDisposable
     private void Forget(GameWorld world)
     {
         _world = world;
-        Array.Fill(_characters, EntityId.None);
+        if (!_sharing) Array.Fill(_characters, EntityId.None);
     }
+
+    /// <summary>Shades the characters in the slots <paramref name="owner"/> gives them, which the scene's instances
+    /// carry: for a renderer drawing the owner's scene through another camera.</summary>
+    public void ShareCharacters(ToonRenderer3D owner) => (_characters, _sharing) = (owner._characters, true);
 
     /// <summary>The slot of a character, given the first free one the first time; minus one when all are taken.</summary>
     private int SlotOf(EntityId character)

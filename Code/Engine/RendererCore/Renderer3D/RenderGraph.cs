@@ -360,6 +360,7 @@ public sealed class RenderGraph
                 list.Timestamp((uint)_profiledTo++);
             }
         }
+        if (RestsImports) Rest(_late);
         if (anyCompute)
         {
             // The compute queue waits for the frame before to be drawn, so what it writes is read by no frame still
@@ -393,6 +394,24 @@ public sealed class RenderGraph
             }
             (entry.Access, entry.Dirty) = (wanted, use.Use == Use.Write || (entry.Dirty && !needed));
             _resources[use.Resource] = entry;
+        }
+    }
+
+    /// <summary>Whether what was imported is left being read at the end of each frame: where another graph uses it
+    /// too, and finds it as this one leaves it.</summary>
+    public bool RestsImports { get; set; }
+
+    /// <summary>Every imported resource a storage slot left written, back to reading.</summary>
+    private void Rest(CommandList list)
+    {
+        for (var index = 0; index < _resources.Count; index++)
+        {
+            var entry = _resources[index];
+            if (entry.Kind == Kind.Transient || !entry.Storage || entry.Access == Access.Read) continue;
+            if (entry.Kind == Kind.Buffer) list.Barrier(entry.Buffer, Access.Read);
+            else list.Barrier(entry.Texture, Access.Read);
+            (entry.Access, entry.Dirty) = (Access.Read, false);
+            _resources[index] = entry;
         }
     }
 

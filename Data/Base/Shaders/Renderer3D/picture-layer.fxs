@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A picture a view drew, put where the materials read pictures: into a picture of their own with its levels, or into
+// its layer of the pictures' array where the device keeps them as layers. The whole picture over the whole target,
+// read smoothly. A view draws as the screen shows it, its texels sRGB-encoded in a linear format; the target is sRGB,
+// so each is decoded here and encoded again on the way in, and the materials read it as light.
+
+texture2d drawn : 0;
+
+// Where on the target, from its top left (0, 0) to its bottom right (1, 1).
+varying vec2 layer_place;
+
+vec3 decoded(vec3 encoded) {
+    vec3 low = encoded / 12.92;
+    vec3 high = pow((encoded + vec3(0.055)) / 1.055, vec3(2.4));
+    return mix(low, high, step(vec3(0.04045), encoded));
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    layer_place = vec2(corner.x, 1.0 - corner.y);
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = vec4(decoded(sample_level(drawn, layer_place, 0.0).rgb), 1.0);
+}
