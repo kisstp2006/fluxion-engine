@@ -94,13 +94,14 @@ internal sealed class BillboardRenderer3D : IDisposable
     /// <summary>The sprites and labels of <paramref name="world"/> on <paramref name="layers"/>, made into quads for a
     /// frame seen through <paramref name="camera"/>; <paramref name="depthRow"/> says how far along the view a point
     /// is. Their pictures are put in <paramref name="materials"/>' table.</summary>
-    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, MaterialTable materials, Vector4 depthRow)
+    public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, MaterialTable materials, Vector4 depthRow,
+                       ViewPictures views)
     {
         foreach (var buffer in _retired) _device.Destroy(buffer);
         _retired.Clear();
         (_quadCount, _batchCount, _next, _solidCount) = (0, 0, 0, 0);
         _frame++;
-        GatherSprites(world, transforms, camera, alpha, layers, materials, depthRow);
+        GatherSprites(world, transforms, camera, alpha, layers, materials, depthRow, views);
         GatherLabels(world, transforms, camera, alpha, layers, depthRow);
         Forget();
         // The cut first, as they came; then the see-through, the farthest first.
@@ -110,17 +111,29 @@ internal sealed class BillboardRenderer3D : IDisposable
         _next = _solidCount;
     }
 
-    private void GatherSprites(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, MaterialTable materials, Vector4 depthRow)
+    private void GatherSprites(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, uint layers, MaterialTable materials, Vector4 depthRow,
+                               ViewPictures views)
     {
         foreach (var chunk in world.Entities.Query<Transform3D, Sprite3D>())
         {
             var places = chunk.Column<Transform3D>(0);
             var sprites = chunk.Column<Sprite3D>(1);
+            // A sprite with a ViewTexture shows what its view drew, nothing until it has drawn.
+            var shows = chunk.Optional<ViewTexture>();
             var entities = chunk.Entities;
             for (var row = 0; row < sprites.Length; row++)
             {
                 ref readonly var sprite = ref sprites[row];
-                if ((sprite.Layers & layers) == 0 || sprite.Picture.IsNone || _resources.Get(sprite.Picture) is not { } picture) continue;
+                if ((sprite.Layers & layers) == 0) continue;
+                Handle<Picture> shown;
+                int pictureWidth, pictureHeight;
+                if (!shows.IsEmpty && !shows[row].View.IsNone)
+                {
+                    if (!views.TryGet(shows[row].View, out var drawn)) continue;
+                    (shown, pictureWidth, pictureHeight) = (materials.PictureOfView(shows[row].View), (int)drawn.Width, (int)drawn.Height);
+                }
+                else if (sprite.Picture.IsNone || _resources.Get(sprite.Picture) is not { } picture) continue;
+                else (shown, pictureWidth, pictureHeight) = (sprite.Picture, picture.Width, picture.Height);
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 var across = Math.Max(sprite.FramesAcross, (ushort)1);
                 var down = Math.Max(sprite.FramesDown, (ushort)1);
@@ -133,14 +146,14 @@ internal sealed class BillboardRenderer3D : IDisposable
                     region.V0 + frameHeight * (line + 1));
                 if (sprite.FlipX) (uv.X, uv.Z) = (uv.Z, uv.X);
                 if (sprite.FlipY) (uv.Y, uv.W) = (uv.W, uv.Y);
-                var width = MathF.Abs(frameWidth) * picture.Width * sprite.PixelSize;
-                var height = MathF.Abs(frameHeight) * picture.Height * sprite.PixelSize;
+                var width = MathF.Abs(frameWidth) * pictureWidth * sprite.PixelSize;
+                var height = MathF.Abs(frameHeight) * pictureHeight * sprite.PixelSize;
                 if (!(width > 0 && height > 0)) continue;
                 if (CornersOf(camera, placed, sprite.Billboard, BoxOf(width, height, sprite.PivotX, sprite.PivotY)) is not { } corners) continue;
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
                 var depth = sprite.NoDepthTest ? DepthWay.None : cut ? DepthWay.Written : DepthWay.Tested;
                 var first = _quadCount;
-                AddQuad(corners, materials.CodeOf(sprite.Picture), cut ? sprite.AlphaCut : 0, sprite.Blend, uv, Linear(sprite.Tint));
+                AddQuad(corners, materials.CodeOf(shown), cut ? sprite.AlphaCut : 0, sprite.Blend, uv, Linear(sprite.Tint));
                 AddBatch(new Batch { First = first, Count = 1, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
             }
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Resources;
+using Fluxion.Ecs;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -158,6 +159,14 @@ public sealed class Material
     /// <summary>Counts up with each change, for the table to write it again.</summary>
     internal int Revision { get; private set; }
 
+    /// <summary>A copy to change apart from this one, kept nowhere on the GPU yet.</summary>
+    internal Material Copy()
+    {
+        var copy = (Material)MemberwiseClone();
+        copy.GpuIndex = -1;
+        return copy;
+    }
+
     /// <summary>Its new colour, picture or flags are written to the GPU before the next frame.</summary>
     public void Changed() => Revision++;
 
@@ -197,9 +206,16 @@ public sealed class Picture
     public PictureSampling Sampling { get; init; }
     /// <summary>The file it was read from (a PNG, a JPEG), where a device that cannot read its format needs texels.</summary>
     public byte[]? Source { get; init; }
+    /// <summary>The view whose picture this is, as the graphics device's views hold it: a 2D world's, or a camera's
+    /// that draws into a picture of its own; white until it has drawn. None for a picture of its own texels.</summary>
+    public EntityId View { get; init; }
 
     /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
     internal int GpuIndex { get; set; } = -1;
+
+    /// <summary>The picture <paramref name="view"/> draws, each frame it draws, clamped at its edges.</summary>
+    public static Picture OfView(EntityId view) =>
+        new(1, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255]]) { Name = "view", View = view, Sampling = PictureSampling.ClampU | PictureSampling.ClampV };
 
     /// <summary>A picture of one colour, a texel across.</summary>
     public static Picture Solid(byte red, byte green, byte blue, byte alpha = 255) =>

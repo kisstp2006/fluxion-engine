@@ -35,3 +35,32 @@ public static class World2DOwnership
         return Entity.None;
     }
 }
+
+/// <summary>Where the pointer is on a 2D world's picture, as what shows the picture in the 3D world finds it: the
+/// nearest of the meshes the ray through the pointer meets, by their UVs, in the picture's pixels from its top left.
+/// One world has the pointer, the nearest; written each frame the 3D world is drawn.</summary>
+public sealed class World2DPointers : WorldModule
+{
+    private EntityId _world;
+    private Vector2 _at;
+    private float _distance = float.PositiveInfinity;
+
+    protected override void Initialize() { }
+
+    /// <summary>Forgets the last frame's: before the meshes are asked again.</summary>
+    public void Clear() => (_world, _distance) = (EntityId.None, float.PositiveInfinity);
+
+    /// <summary>The pointer meets <paramref name="world"/>'s picture at <paramref name="at"/>, this far from the eye:
+    /// kept if it is the nearest yet.</summary>
+    public void Offer(EntityId world, Vector2 at, float distance)
+    {
+        if (distance >= _distance) return;
+        (_world, _at, _distance) = (world, at, distance);
+    }
+
+    public bool TryGet(EntityId world, out Vector2 at)
+    {
+        at = _at;
+        return !world.IsNone && world == _world;
+    }
+}

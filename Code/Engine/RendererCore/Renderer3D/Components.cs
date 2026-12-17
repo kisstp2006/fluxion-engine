@@ -33,6 +33,20 @@ public struct Material3D
 
 public enum Projection3D : byte { Perspective, Orthographic }
 
+/// <summary>A <see cref="Camera3D"/> that draws into a picture of its own, this many pixels across and down, not on the
+/// screen: shown by a <see cref="Sprite3D"/> with a <c>ViewTexture</c> naming its entity. Drawn after the frame that shows
+/// it, so it shows what its camera saw a frame before.</summary>
+[Component(Name = "RenderView3D", SnakeCaseFields = true)]
+public struct RenderView3D
+{
+    public uint Width = 512, Height = 512;
+    public bool Active = true;
+
+    public RenderView3D() { }
+
+    public static RenderView3D Of(uint width, uint height) => new() { Width = width, Height = height };
+}
+
 /// <summary>What the 3D world is seen through: the current one with the highest <see cref="Priority"/>, looking down
 /// its transform's -z. A perspective camera sees <see cref="FieldOfView"/> from top to bottom; an orthographic one
 /// sees <see cref="Size"/> metres from top to bottom.</summary>

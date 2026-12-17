@@ -446,7 +446,7 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "sky", "shadows", "gi",
+    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "sky", "shadows", "gi",
     "gi-scenarios",
     "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -488,6 +488,8 @@ foreach (var (name, _, open) in setups)
                     () => Transparency.Run(graphics, files, path, Check));
             run.Run("particles", place, "particles moved as their cycle says, drawn added, sorted, soft, lit, shadowed and fogged; sprites, labels and debug lines",
                     () => Particles.Run(graphics, files, path, Check));
+            run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
+                    () => Views.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>

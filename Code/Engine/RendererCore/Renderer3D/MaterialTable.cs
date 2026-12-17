@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Ecs;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -55,6 +57,7 @@ internal sealed class MaterialTable : IDisposable
     private const float NanometresPerMicrometre = 1000;
     private const int FirstRows = 1, FirstLayers = 8, MostPictures = 16384;
     public const int LayerSide = 256;
+    public const Format LayerFormat = Format.Rgba8UnormSrgb;
     private const int SamplerKinds = 8;
     private const int NotWriting = -1;
     private const float NoPicture = -1;
@@ -77,6 +80,23 @@ internal sealed class MaterialTable : IDisposable
     private readonly Stack<int> _freePlaces = new();
     /// <summary>The subsurface profile slot of each material that has one, by its place.</summary>
     private readonly Dictionary<int, int> _profileSlots = [];
+    /// <summary>A picture a view draws: with a table, the copy of it the table holds, its levels made, and the texture
+    /// its place shows.</summary>
+    private sealed class LivePicture(Picture picture)
+    {
+        public readonly Picture Picture = picture;
+        public Texture Placed, Copy;
+        public uint Width, Height;
+    }
+
+    private readonly List<LivePicture> _live = [];
+    private readonly Dictionary<EntityId, Handle<Picture>> _viewPictures = [];
+    /// <summary>Places a live picture moved out of, and copies let go, given up once no frame in flight reads them.</summary>
+    private readonly List<(int Place, long Frame)> _leaving = [];
+    private readonly List<(Texture Texture, long Frame)> _dropping = [];
+    private const long LeavingFrames = 4;
+    private long _frame;
+    private Texture _white;
     /// <summary>The material being written, whose pictures are told to the streaming; NotWriting otherwise.</summary>
     private int _writing = NotWriting;
 
@@ -188,6 +208,99 @@ internal sealed class MaterialTable : IDisposable
         Width = MaterialsPerRow * TexelsPerMaterial, Height = (uint)_rows, Format = Format.Rgba32Float, Usage = Usage.Sampled,
     }, label: "3D materials");
 
+    /// <summary>The picture <paramref name="view"/> draws, as a resource: made the first time it is asked for.</summary>
+    public Handle<Picture> PictureOfView(EntityId view)
+    {
+        if (!_viewPictures.TryGetValue(view, out var handle))
+            _viewPictures[view] = handle = _resources.Add($"#view-{view.Value:x}", Picture.OfView(view));
+        return handle;
+    }
+
+    /// <summary>Whether a picture a view draws is read here, put where it is read each frame.</summary>
+    public bool DrawsLive => _live.Count > 0;
+
+    /// <summary>The live pictures given places before the frame is drawn: with a table, each view's picture a copy of
+    /// its own, in a place of its own - a new place when the copy changes, so no frame in flight finds its place
+    /// changed - and white while the view draws nothing.</summary>
+    public void PlaceLive(ViewPictures views)
+    {
+        _frame++;
+        for (var at = _leaving.Count - 1; at >= 0; at--)
+        {
+            if (_frame - _leaving[at].Frame < LeavingFrames) continue;
+            GivePlace(_leaving[at].Place);
+            _leaving[at] = _leaving[^1];
+            _leaving.RemoveAt(_leaving.Count - 1);
+        }
+        for (var at = _dropping.Count - 1; at >= 0; at--)
+        {
+            if (_frame - _dropping[at].Frame < LeavingFrames) continue;
+            _device.Destroy(_dropping[at].Texture);
+            _dropping[at] = _dropping[^1];
+            _dropping.RemoveAt(_dropping.Count - 1);
+        }
+        if (!_bindless) return;
+        var moved = false;
+        foreach (var live in _live)
+        {
+            Texture wanted;
+            if (views.TryGet(live.Picture.View, out var drawn))
+            {
+                if (live.Copy.IsNone || live.Width != drawn.Width || live.Height != drawn.Height)
+                {
+                    if (!live.Copy.IsNone) _dropping.Add((live.Copy, _frame));
+                    live.Copy = _device.CreateTexture(new TextureDesc
+                    {
+                        Width = drawn.Width, Height = drawn.Height, MipLevels = Rhi.Rhi.FullMips, Format = LayerFormat,
+                        Usage = Usage.Sampled | Usage.RenderTarget,
+                    }, label: "3D view picture");
+                    (live.Width, live.Height) = (drawn.Width, drawn.Height);
+                }
+                wanted = live.Copy;
+            }
+            else
+            {
+                if (!live.Copy.IsNone) _dropping.Add((live.Copy, _frame));
+                live.Copy = default;
+                if (_white.IsNone) _white = PictureStreaming.Texture(_device, Picture.Solid(255, 255, 255), 0);
+                wanted = _white;
+            }
+            if (wanted == live.Placed) continue;
+            var place = TakePlace(live.Picture, wanted);
+            if (place < 0) continue;
+            if (live.Picture.GpuIndex < _tableSize) _leaving.Add((live.Picture.GpuIndex, _frame));
+            (live.Picture.GpuIndex, live.Placed) = (place, wanted);
+            moved = true;
+        }
+        // A moved picture's code is in the materials that show it.
+        if (moved)
+            for (var index = 0; index < _materials.Count; index++) Rewrite(index);
+    }
+
+    /// <summary>Each picture a view drew put where it is read (picture-layer.fxs): into its copy, or without a table
+    /// into its layer of the array; and the smaller levels made again from it.</summary>
+    public void DrawLive(CommandList list, ViewPictures views, Pipeline pipeline, Sampler sampler)
+    {
+        var drewLayer = false;
+        foreach (var live in _live)
+        {
+            if (!views.TryGet(live.Picture.View, out var drawn)) continue;
+            var (into, layer, width, height) = _bindless ? (live.Copy, 0u, live.Width, live.Height) : (PictureArray, (uint)live.Picture.GpuIndex, LayerSide, LayerSide);
+            if (into.IsNone) continue;
+            var pass = new PassDesc { ColorCount = 1 };
+            pass.Colors[0] = new ColorAttachment { Texture = into, Layer = layer, Load = LoadOp.DontCare };
+            list.BeginPass(pass);
+            list.SetViewport(new Viewport(0, 0, width, height));
+            list.SetPipeline(pipeline);
+            list.SetTexture(0, drawn.Texture, sampler);
+            list.Draw(3);
+            list.EndPass();
+            if (_bindless) list.GenerateMips(into);
+            else drewLayer = true;
+        }
+        if (drewLayer) list.GenerateMips(PictureArray);
+    }
+
     /// <summary>A picture's place, adding it the first time; white for none or one not loaded.</summary>
     private int PictureOf(Handle<Picture> handle)
     {
@@ -228,6 +341,7 @@ internal sealed class MaterialTable : IDisposable
     {
         picture.GpuIndex = _pictures.Count;
         _pictures.Add(picture);
+        if (!picture.View.IsNone) _live.Add(new LivePicture(picture));
         if (_bindless)
         {
             var streamed = Streaming.Takes(picture, _writing != NotWriting);
@@ -529,7 +643,7 @@ internal sealed class MaterialTable : IDisposable
             PictureArray = _device.CreateTexture(new TextureDesc
             {
                 Dimension = Dimension.D2Array, Width = LayerSide, Height = LayerSide, DepthOrLayers = (uint)Math.Max(count * 2, FirstLayers),
-                MipLevels = Rhi.Rhi.FullMips, Format = Format.Rgba8UnormSrgb, Usage = Usage.Sampled,
+                MipLevels = Rhi.Rhi.FullMips, Format = LayerFormat, Usage = Usage.Sampled | Usage.RenderTarget,
             }, label: "3D picture layers");
             _layersWritten = 0;
         }
@@ -544,6 +658,10 @@ internal sealed class MaterialTable : IDisposable
         Streaming.Dispose();
         foreach (var texture in _pictureTextures) _device.Destroy(texture);
         if (!PictureArray.IsNone) _device.Destroy(PictureArray);
+        if (!_white.IsNone) _device.Destroy(_white);
+        foreach (var live in _live)
+            if (!live.Copy.IsNone) _device.Destroy(live.Copy);
+        foreach (var (texture, _) in _dropping) _device.Destroy(texture);
         if (_bindless) _device.Destroy(Table);
         _device.Destroy(MaterialTexture);
         foreach (var sampler in _samplers) _device.Destroy(sampler);

@@ -46,16 +46,31 @@ public sealed class Scene3D : WorldModule
         {
             var places = chunk.Column<Transform3D>(0);
             var cameras = chunk.Column<Camera3D>(1);
+            // A camera that draws into a picture of its own draws no screen.
+            var views = chunk.Optional<RenderView3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < cameras.Length; row++)
             {
                 ref readonly var candidate = ref cameras[row];
-                if (!candidate.Current || (found && candidate.Priority <= lens.Priority)) continue;
+                if (!candidate.Current || (found && candidate.Priority <= lens.Priority) || !views.IsEmpty) continue;
                 if (!_transforms.TryResolve(entities[row], places[row], World.Time.Alpha, out var at)) continue;
                 (camera, lens, placed, found) = (World.EntityOf(entities[row]), candidate, at, true);
             }
         }
         return found;
+    }
+
+    /// <summary>The camera of <paramref name="entity"/>, where it is this frame.</summary>
+    public bool TryCamera(EntityId entity, out Entity camera, out Camera3D lens, out Transform3D placed)
+    {
+        (camera, lens, placed) = (default, default, default);
+        if (!World.Entities.IsAlive(entity)) return false;
+        ref var found = ref World.Entities.Find<Camera3D>(entity);
+        ref var local = ref World.Entities.Find<Transform3D>(entity);
+        if (System.Runtime.CompilerServices.Unsafe.IsNullRef(ref found) || System.Runtime.CompilerServices.Unsafe.IsNullRef(ref local)) return false;
+        if (!_transforms.TryResolve(entity, local, World.Time.Alpha, out placed)) return false;
+        (camera, lens) = (World.EntityOf(entity), found);
+        return true;
     }
 
     /// <summary>The world's background, from its <see cref="World3D"/>; null for none.</summary>

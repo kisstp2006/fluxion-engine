@@ -99,6 +99,7 @@ internal sealed class WorldInterfaces(
                     var controls = new ControlTree(world) { ViewPicture = PictureOf };
                     surface = new Surface(layout, controls, MakeTexture(width, height), width, height);
                     _surfaces.Add(entity.Id, surface);
+                    graphics.Views.Publish(entity.Id, surface.Texture, width, height);
                 }
                 else if (surface.Width != width || surface.Height != height)
                 {
@@ -109,6 +110,7 @@ internal sealed class WorldInterfaces(
                     graphics.Device.Destroy(surface.Texture);
                     surface.Texture = MakeTexture(width, height);
                     (surface.Width, surface.Height) = (width, height);
+                    graphics.Views.Publish(entity.Id, surface.Texture, width, height);
                 }
                 if (_graphics2D is not null && (surface.SpriteTexture.IsNone || surface.Filter != component.Filter))
                 {
@@ -168,6 +170,12 @@ internal sealed class WorldInterfaces(
                 }
             }
         }
+        // Where a mesh shows the picture, the 3D renderer says where the pointer meets it, by the mesh's UVs.
+        if (component.Interactive && !met && world.TryGetModule<World2DPointers>(out var pointers) && pointers.TryGet(worldRoot.Id, out var onMesh))
+        {
+            surface.Pointer = onMesh;
+            met = true;
+        }
         if (!down) surface.Pressing = false;
         else if (!surface.WasDown && met) surface.Pressing = true;
         surface.WasDown = down;
@@ -190,6 +198,7 @@ internal sealed class WorldInterfaces(
         surface.Layout.Dispose();
         if (!surface.SpriteTexture.IsNone) _graphics2D?.Textures.Release(surface.SpriteTexture);
         assets.ForgetExternal(surface.Texture);
+        graphics.Views.Forget(id);
         graphics.Device.Destroy(surface.Texture);
         _surfaces.Remove(id);
     }
