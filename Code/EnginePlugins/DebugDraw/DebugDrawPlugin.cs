@@ -61,7 +61,9 @@ public sealed class DebugGraphics : GameService
         if (graphics.World3D is { } world3D && _drewIn3D)
         {
             _renderer3D ??= new Renderer(graphics.Device, new RendererOptions(GraphicsDevice.ColorFormat, world3D.DepthFormat, world3D.ReversedDepth));
-            _renderer3D.Draw([debug.Steps, debug.Frame], into with { Depth = world3D.Depth }, new View(world3D.ViewProjection, target.Width, target.Height));
+            // The world's depth runs from one at the eye: where a line passes behind it, it is cut there.
+            var clip = (graphics.Device.Clip == Fluxion.Rhi.Clip.Gl ? ClipSpace.Gl : ClipSpace.D3D) with { ReverseZ = world3D.ReversedDepth };
+            _renderer3D.Draw([debug.Steps, debug.Frame], into with { Depth = world3D.Depth }, new View(world3D.ViewProjection, target.Width, target.Height, clip));
             return;
         }
         var view = world.TryGetModule<Scene2D>(out var scene) ? scene.ViewOn(target.Width, target.Height) : View2D.Screen(target.Width, target.Height);
