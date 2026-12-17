@@ -8,15 +8,15 @@
 // model is on screen; shadows without acne or peter-panning; and the fog. A model named by FLUXION_TEST_VRM, where it is set,
 // is drawn bent and with an expression. With "bench" it times 100 000 instances instead; with "games FOLDER", every
 // model there; with "bistro FOLDER", Lumberyard Bistro's exterior unpacked there, walked through with its meshes'
-// levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its
-// pictures' levels within the megabytes given after those. With "shadows [backend] [low]", the shadows alone, on the
-// first GPU or the low-power one. With "decals [backend]", the decals alone; with "toon [backend] [part]", the toon
-// surfaces alone, or one part of them; with "toonbench [backend]", the toon passes timed alone; with "toonlook
-// [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it; with "fog [backend] [low]
-// [part]", the fog alone, on the low-power GPU after "low", or one part of it. With "gi", "scenarios" and "gibench
-// [backend] [low]", the light from everywhere: its rooms, its scenarios, and its cost at 1080p. With "quick", every
-// group on the first GPU of each backend along its compute path alone; FLUXION_TEST_GROUPS names the groups a run
-// takes (TestRun).
+// levels streamed within the megabytes given after it, as many budgets as are given apart by commas, and its pictures'
+// levels within the megabytes given after those; with "memory [backend] [low]", where Bistro's memory goes. With
+// "shadows [backend] [low]", the shadows alone, on the first GPU or the low-power one. With "decals [backend]", the
+// decals alone; with "toon [backend] [part]", the toon surfaces alone, or one part of them; with "toonbench [backend]",
+// the toon passes timed alone; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
+// written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
+// it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
+// its cost at 1080p. With "quick", every group on the first GPU of each backend along its compute path alone;
+// FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -193,6 +193,8 @@ if (mode == "qualitybench")
     var lowPower = args.Contains("low");
     using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: lowPower ? Adapter.LowPower : Adapter.HighPerformance);
     QualityBench.Run(gpu, files, GeometryPath3D.Compute, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), 1920x1080", lowPower, args.Contains("tune"));
+    using var process = Process.GetCurrentProcess();
+    Console.WriteLine($"qualitybench: the most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:F2} GB");
     return;
 }
 if (mode == "toonbench")
@@ -295,6 +297,15 @@ if (mode == "bistro")
 {
     Bistro.Run(files, args[1], folder, args.Length > 2 ? [.. args[2].Split(',').Select(int.Parse)] : [Bistro.StatedMegabytes],
         args.Length > 3 ? int.Parse(args[3]) : Bistro.StatedTextureMegabytes);
+    return;
+}
+if (mode == "memory")
+{
+    // Where Bistro's memory goes as it is read, made for the renderer and drawn, on the first GPU (the low-power one
+    // after "low") through Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
+    MemoryUse.Run(files, Environment.GetEnvironmentVariable("FLUXION_BISTRO") is { Length: > 0 } given ? given : GiScenarios.BistroFolder, gpu);
     return;
 }
 
@@ -959,9 +970,12 @@ static class Models
 
     /// <summary>Every mesh of <paramref name="model"/> in the stage's world where its nodes put it, the skinned ones
     /// bent as their skins stand at rest and the morphed ones with every morph at once.</summary>
-    public static void Spawn(Stage stage, ImportedModel model, string name, Spawned into)
+    public static void Spawn(Stage stage, ImportedModel model, string name, Spawned into) =>
+        Place(stage, model, ModelMeshes3D.Add(model, stage.Resources, name), into);
+
+    /// <summary>As <see cref="Spawn"/>, with the model's meshes kept in the stage's resources already.</summary>
+    public static void Place(Stage stage, ImportedModel model, Handle<Mesh3D>[] meshes, Spawned into)
     {
-        var meshes = ModelMeshes3D.Add(model, stage.Resources, name);
         into.Meshes = meshes;
         var nodes = model.Nodes;
         var globals = new Matrix4x4[nodes.Count];

@@ -35,7 +35,10 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
             ? ModelImportSettings.Parse(json) : new ModelImportSettings();
         var folder = path.LastIndexOf(Folder) is var slash and >= 0 ? path[..(slash + 1)] : "";
         var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path);
-        if (drawn) model.Drawing = ModelMeshes3D.Prepare(model.Model);
+        if (!drawn) return model;
+        model.Drawing = ModelMeshes3D.Prepare(model.Model);
+        // The renderer keeps its own of every picture: the importer's are given back.
+        for (var image = 0; image < model.Model.Images.Count; image++) model.Model.ReleaseImage(image);
         return model;
     }
 

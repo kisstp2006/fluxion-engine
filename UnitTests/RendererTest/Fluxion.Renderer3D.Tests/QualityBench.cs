@@ -31,44 +31,68 @@ static class QualityBench
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, string label, bool lowPower, bool tuning = false)
     {
-        var scenes = new List<Scene>();
-        using var sponza = GiScenarios.ReadSponza(out var sponzaFile);
-        if (sponza is not null)
-            scenes.Add(new Scene("Sponza", sponza, "sponza", new Vector3(0.25f, -1, 0.15f), _ => (new Vector3(-9, 1.7f, 0), new Vector3(9, 3, 0))));
-        else Console.WriteLine($"{label}: no Sponza at {sponzaFile}");
-        var bistroFolder = Environment.GetEnvironmentVariable("FLUXION_BISTRO") is { Length: > 0 } given ? given : GiScenarios.BistroFolder;
-        using var bistro = Bistro.ReadIfThere(bistroFolder);
-        if (bistro is not null)
-            scenes.Add(new Scene("Bistro", bistro, "bistro", new Vector3(0.3f, -1, 0.5f), spawned => StreetOf(spawned)));
-        else Console.WriteLine($"{label}: no Bistro in {bistroFolder}");
         var target = lowPower ? Quality3D.Low : Quality3D.High;
         var budget = lowPower ? LowBudget : HighBudget;
         if (tuning)
         {
-            Tune(graphics, files, path, scenes, label, target, budget);
+            // Every change is tried in each scene round after round, so both are held at once.
+            using var sponza = ReadSponza(label);
+            using var bistro = ReadBistro(label);
+            Tune(graphics, files, path, [.. Scenes(sponza, bistro)], label, target, budget);
             return;
         }
-        foreach (var scene in scenes)
+        // Each scene is read as it is timed and let go after, so that one is held at a time.
+        using (var sponza = ReadSponza(label))
+            foreach (var scene in Scenes(sponza, null)) TimeScene(graphics, files, path, folder, label, scene, lowPower, target, budget);
+        using (var bistro = ReadBistro(label))
+            foreach (var scene in Scenes(null, bistro)) TimeScene(graphics, files, path, folder, label, scene, lowPower, target, budget);
+    }
+
+    private static ImportedModel? ReadSponza(string label)
+    {
+        var sponza = GiScenarios.ReadSponza(out var file);
+        if (sponza is null) Console.WriteLine($"{label}: no Sponza at {file}");
+        return sponza;
+    }
+
+    private static ImportedModel? ReadBistro(string label)
+    {
+        var folder = Environment.GetEnvironmentVariable("FLUXION_BISTRO") is { Length: > 0 } given ? given : GiScenarios.BistroFolder;
+        var bistro = Bistro.ReadIfThere(folder);
+        if (bistro is null) Console.WriteLine($"{label}: no Bistro in {folder}");
+        return bistro;
+    }
+
+    /// <summary>The scenes of the models there are: Sponza from its court, Bistro along its street.</summary>
+    private static IEnumerable<Scene> Scenes(ImportedModel? sponza, ImportedModel? bistro)
+    {
+        if (sponza is not null)
+            yield return new Scene("Sponza", sponza, "sponza", new Vector3(0.25f, -1, 0.15f), _ => (new Vector3(-9, 1.7f, 0), new Vector3(9, 3, 0)));
+        if (bistro is not null) yield return new Scene("Bistro", bistro, "bistro", new Vector3(0.3f, -1, 0.5f), StreetOf);
+    }
+
+    /// <summary>Every preset timed in one scene; under High, with depth of field and motion blur, and through FSR.</summary>
+    private static void TimeScene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, string label, Scene scene, bool lowPower,
+                                  Quality3D target, double budget)
+    {
+        foreach (var quality in (Quality3D[])[Quality3D.Low, Quality3D.Medium, Quality3D.High, Quality3D.Ultra])
         {
-            foreach (var quality in (Quality3D[])[Quality3D.Low, Quality3D.Medium, Quality3D.High, Quality3D.Ultra])
-            {
-                var (frame, passes, left) = Time(graphics, files, path, scene, QualityPreset3D.Of(quality), extras: false, Path.Combine(folder, "quality", $"{scene.File}-{quality}-{graphics.Device.Backend}-{path}.png".ToLowerInvariant()));
-                var held = quality != target ? "" : frame <= budget ? $", within its {budget:0.#} ms" : $", OVER its {budget:0.#} ms";
-                Console.WriteLine($"{label}, {scene.Name}, {quality}: {frame:F3} ms a frame{held} (frames left out, the clock jumping: {left})");
-                foreach (var (pass, milliseconds) in passes.OrderByDescending(pair => pair.Value).Take(ListedPasses))
-                    Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
-            }
-            if (lowPower) continue;
-            var (withExtras, extraPasses, _) = Time(graphics, files, path, scene, QualityPreset3D.Of(Quality3D.High), extras: true, null);
-            Console.WriteLine($"{label}, {scene.Name}, High with depth of field and motion blur: {withExtras:F3} ms a frame");
-            foreach (var (pass, milliseconds) in extraPasses.Where(pair => pair.Key.Contains("depth of field") || pair.Key.Contains("motion blur")))
-                Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
-            var (throughFsr, fsrPasses, _) = Time(graphics, files, path, scene, QualityPreset3D.Of(Quality3D.High), extras: false,
-                Path.Combine(folder, "quality", $"{scene.File}-high-fsr-{graphics.Device.Backend}-{path}.png".ToLowerInvariant()), antialiasing: Antialiasing3D.Fsr);
-            Console.WriteLine($"{label}, {scene.Name}, High gathered by FSR beside the temporal antialiasing: {throughFsr:F3} ms a frame");
-            foreach (var (pass, milliseconds) in fsrPasses.Where(pair => pair.Key.Contains("FSR")))
+            var (frame, passes, left) = Time(graphics, files, path, scene, QualityPreset3D.Of(quality), extras: false, Path.Combine(folder, "quality", $"{scene.File}-{quality}-{graphics.Device.Backend}-{path}.png".ToLowerInvariant()));
+            var held = quality != target ? "" : frame <= budget ? $", within its {budget:0.#} ms" : $", OVER its {budget:0.#} ms";
+            Console.WriteLine($"{label}, {scene.Name}, {quality}: {frame:F3} ms a frame{held} (frames left out, the clock jumping: {left})");
+            foreach (var (pass, milliseconds) in passes.OrderByDescending(pair => pair.Value).Take(ListedPasses))
                 Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
         }
+        if (lowPower) return;
+        var (withExtras, extraPasses, _) = Time(graphics, files, path, scene, QualityPreset3D.Of(Quality3D.High), extras: true, null);
+        Console.WriteLine($"{label}, {scene.Name}, High with depth of field and motion blur: {withExtras:F3} ms a frame");
+        foreach (var (pass, milliseconds) in extraPasses.Where(pair => pair.Key.Contains("depth of field") || pair.Key.Contains("motion blur")))
+            Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
+        var (throughFsr, fsrPasses, _) = Time(graphics, files, path, scene, QualityPreset3D.Of(Quality3D.High), extras: false,
+            Path.Combine(folder, "quality", $"{scene.File}-high-fsr-{graphics.Device.Backend}-{path}.png".ToLowerInvariant()), antialiasing: Antialiasing3D.Fsr);
+        Console.WriteLine($"{label}, {scene.Name}, High gathered by FSR beside the temporal antialiasing: {throughFsr:F3} ms a frame");
+        foreach (var (pass, milliseconds) in fsrPasses.Where(pair => pair.Key.Contains("FSR")))
+            Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
     }
 
     /// <summary>Along the longer side of where most of Bistro's instances are, at a person's eye, looking down the
@@ -132,6 +156,9 @@ static class QualityBench
         Antialiasing3D antialiasing = Antialiasing3D.Temporal)
     {
         const float NearPlane = 0.05f, FarPlane = 1000, FrameSeconds = 1f / 60;
+        // What the timing before made of its scene is let go first, and the GC gives back the memory it held, which
+        // the meshes' distance fields made on the CPU swelled to gigabytes: so that two scenes are never held at once.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         using var stage = Lighting.Lit(graphics, files, path, out var environment, FrameSeconds);
         environment.Get<Environment3D>().Value = environment.Get<Environment3D>().Value with
         {
