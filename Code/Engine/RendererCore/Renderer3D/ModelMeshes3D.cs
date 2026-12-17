@@ -8,7 +8,7 @@ namespace Fluxion.Renderer3D;
 /// <summary>An imported model's meshes, materials and pictures as the 3D renderer draws them, kept in a resource
 /// manager under the model's name: each mesh with every level of the meshlets the importer cut, its skin and its
 /// morphs; each material's colour, picture, alpha mode and sides; each picture as the importer compressed it, with the
-/// file it came from for a device that cannot read that.</summary>
+/// file it came from where a device that cannot read that decodes it.</summary>
 public static class ModelMeshes3D
 {
     private const int JointsPerVertex = 4;
@@ -200,17 +200,18 @@ public static class ModelMeshes3D
     }
 
     /// <summary>A picture of the importer's: its BC7 or BC5 levels as they are, and a DDS picture's BC1, BC3 or BC4
-    /// ones, from the first level that is whole blocks; its RGBA texels with levels made here, linear where only numbers
-    /// are read from it; or none when it was neither decoded nor compressed.</summary>
+    /// ones, from the first level that is whole blocks, with the file it came from where that can be decoded for the
+    /// Direct3D 11 picture array; its RGBA texels with levels made here, linear where only numbers are read from it; or
+    /// none when it was neither decoded nor compressed, or has been given back.</summary>
     public static Picture? PictureOf(ModelImage image, PictureSampling sampling, bool numbers = false)
     {
         if (image.Width <= 0 || image.Height <= 0) return null;
-        var source = image.Encoded.IsEmpty ? null : image.Encoded.ToArray();
         switch (image.Format)
         {
             case TextureFormat.Bc7Srgb or TextureFormat.Bc7 or TextureFormat.Bc5 or TextureFormat.Bc1 or TextureFormat.Bc1Srgb
                 or TextureFormat.Bc3 or TextureFormat.Bc3Srgb or TextureFormat.Bc4:
             {
+                if (image.MipCount == 0) return null;
                 // Kept from the first level that is whole blocks of four by four, as GPUs ask of a compressed texture.
                 var first = 0;
                 while (first < image.MipCount - 1 && (((image.Width >> first) | (image.Height >> first)) & (BlockSide - 1)) != 0) first++;
@@ -230,12 +231,15 @@ public static class ModelMeshes3D
                     TextureFormat.Bc7Srgb when !numbers => Format.Bc7RgbaUnormSrgb,
                     _ => Format.Bc7RgbaUnorm,
                 };
+                // A DDS is not a file the picture array decodes: it would only be kept to be refused.
+                var source = Fluxion.Image.Image.KindOf(image.Encoded) == Fluxion.Image.ImageKind.None ? null : image.Encoded.ToArray();
                 return new Picture(width, height, format, levels) { Name = image.Name, Sampling = sampling, Source = source };
             }
             default:
                 if (image.Pixels.IsEmpty) return null;
+                // Its texels are what the picture array reads of it, so the file is not kept.
                 var made = Picture.FromRgba(image.Width, image.Height, image.Pixels.ToArray(), sampling, numbers);
-                return new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling, Source = source };
+                return new Picture(made.Width, made.Height, made.Format, made.Levels) { Name = image.Name, Sampling = sampling };
         }
     }
 }
