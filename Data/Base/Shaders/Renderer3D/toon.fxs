@@ -299,6 +299,12 @@ vec3 toon_everywhere(vec3 p, vec3 n, float equalization) {
         toward_normal = mix(toward_normal, probe_diffuse_sum * share, covered);
         evened = mix(evened, probe_specular_sum * share, covered);
     }
+    // The GI's probes, where the world has them, stand in for both.
+    if ((gi_flags & gi_has_probes) != 0u) {
+        vec3 to_viewer = eye_place.xyz - p;
+        toward_normal = gi_world_diffuse(p, n, to_viewer, toward_normal);
+        evened = 0.5 * (gi_world_diffuse(p, vec3(0.0, 1.0, 0.0), to_viewer, evened) + gi_world_diffuse(p, vec3(0.0, -1.0, 0.0), to_viewer, evened));
+    }
     return mix(toward_normal, evened, equalization);
 }
 

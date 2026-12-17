@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A lightmap bake's step: its texels' rays marched through the world's distance field, a thread a ray. Each ray's end
+// is kept for the shading pass as the probes' are (gi-probe-trace.fxs): how far it went, the instance it met, the
+// cascade it ended in, and whether it met a front, a back or nothing; one that starts inside something meets a back.
+#include "gi-block.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+#include "gi-trace.fxs"
+#include "gi-owners.fxs"
+#include "gi-lightmap-rays.fxs"
+
+buffer vec4 lightmap_rays : 1;
+
+compute(64) {
+    uint at = lightmap_item(group_id, local_index);
+    uint rays = lightmap_step.z;
+    if (at < lightmap_step.y * rays) {
+        uint texel = lightmap_step.x + at / rays;
+        vec3 p = lightmap_texels[texel * 2u].xyz;
+        vec3 n = lightmap_texels[texel * 2u + 1u].xyz;
+        vec3 dir = lightmap_ray(texel, lightmap_step.w + at % rays, n);
+        vec3 origin = field_origin(p, n, dir);
+        if (field_inside(origin)) {
+            lightmap_rays[at] = vec4(0.0, -1.0, 0.0, 2.0);
+        } else {
+            vec2 ended = field_march(origin, dir, 100000.0);
+            float owner = -1.0;
+            if (ended.y > 0.5 && ended.y < 2.5) {
+                owner = field_owner(field_last_cascade, origin + dir * ended.x);
+            }
+            lightmap_rays[at] = vec4(ended.x, owner, float(field_last_cascade), ended.y);
+        }
+    }
+}

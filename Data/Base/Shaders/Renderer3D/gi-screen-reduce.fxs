@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A level of the pyramid of the nearest depths the screen's reflections are traced through, from the one below it:
+// each texel the nearest (reversed: the largest) of the four under it, the last row and column of a level of odd size
+// folded into those beside them, so that a texel covers every texel under it.
+
+image2d r32f finer : 0;
+image2d r32f coarser : 1;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(finer);
+    ivec2 coarser_size = image_size(coarser);
+    if (at.x < coarser_size.x && at.y < coarser_size.y) {
+        int left = at.x * 2;
+        int top = at.y * 2;
+        int right = left + 1 < size.x ? left + 1 : size.x - 1;
+        int bottom = top + 1 < size.y ? top + 1 : size.y - 1;
+        float nearest = max(max(finer[ivec2(left, top)], finer[ivec2(right, top)]), max(finer[ivec2(left, bottom)], finer[ivec2(right, bottom)]));
+        if (at.x == coarser_size.x - 1 && right + 1 < size.x) {
+            nearest = max(nearest, max(finer[ivec2(right + 1, top)], finer[ivec2(right + 1, bottom)]));
+        }
+        if (at.y == coarser_size.y - 1 && bottom + 1 < size.y) {
+            nearest = max(nearest, max(finer[ivec2(left, bottom + 1)], finer[ivec2(right, bottom + 1)]));
+            if (at.x == coarser_size.x - 1 && right + 1 < size.x) {
+                nearest = max(nearest, finer[ivec2(right + 1, bottom + 1)]);
+            }
+        }
+        coarser[at] = nearest;
+    }
+}

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What each half-sized texel reflects, as far as the screen shows it: a ray from its surface, turned by a normal drawn
+// from its roughness's GGX lobe as seen (Heitz 2018), traced through the pyramid of nearest depths - up a level where
+// it passes in front of all of a cell, down where it may not - to the first surface it goes behind no deeper than a
+// surface is thick; what it meets there brings the frame before's light, from the colour pyramid's level as wide as
+// the lobe is there. Its share fades to nought toward the screen's edges and where it met a surface's back or nothing.
+// Written unfiltered, in the atlas's units, with the share in alpha; where less than all of it is found and the world
+// has a distance field, the ray is kept for the field to follow on (gi-reflect-trace, gi-reflect-shade).
+#include "view.fxs"
+#include "lighting.fxs"
+#include "gi-block.fxs"
+#include "gi-screen.fxs"
+
+texture2d colour_before : 0;
+texture2d nearest : 1;
+texture2d gi_atlas : 8;
+image2d rgba16f found : 0;
+buffer vec4 reflection_rays : 0;
+
+const float pi = 3.14159265;
+// The widest level of the colour pyramid a rough reflection reads.
+const float widest_level = 4.0;
+
+vec4 depth_texel(ivec2 at) {
+    return texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
+}
+
+// How far along the view the point at uv with the depth `depth_value` is.
+float along_at(vec2 uv, float depth_value) {
+    vec4 world = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth_value, 1.0);
+    return dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+}
+
+// A way to reflect the view about, from the GGX lobe of roughness `alpha` as v sees it (Heitz 2018), round n.
+vec3 lobe_normal(vec3 n, vec3 v, float alpha, vec2 chance) {
+    vec3 helper = abs(n.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangent = normalize(cross(helper, n));
+    vec3 bitangent = cross(n, tangent);
+    vec3 v_local = vec3(dot(v, tangent), dot(v, bitangent), dot(v, n));
+    vec3 stretched = normalize(vec3(alpha * v_local.x, alpha * v_local.y, max(v_local.z, 0.0001)));
+    float across_squared = stretched.x * stretched.x + stretched.y * stretched.y;
+    vec3 first = across_squared > 0.0 ? vec3(-stretched.y, stretched.x, 0.0) * inversesqrt(across_squared) : vec3(1.0, 0.0, 0.0);
+    vec3 second = cross(stretched, first);
+    float radius = sqrt(chance.x);
+    float turn = 2.0 * pi * chance.y;
+    float along_first = radius * cos(turn);
+    float along_second = radius * sin(turn);
+    float lean = 0.5 * (1.0 + stretched.z);
+    along_second = (1.0 - lean) * sqrt(max(1.0 - along_first * along_first, 0.0)) + lean * along_second;
+    vec3 drawn = first * along_first + second * along_second + stretched * sqrt(max(1.0 - along_first * along_first - along_second * along_second, 0.0));
+    vec3 h = normalize(vec3(alpha * drawn.x, alpha * drawn.y, max(drawn.z, 0.0)));
+    return normalize(tangent * h.x + bitangent * h.y + n * h.z);
+}
+
+// How much of a reflection found at uv is kept by its nearness to the screen's edges.
+float edge_kept(vec2 uv) {
+    vec2 to_edge = min(uv, vec2(1.0) - uv);
+    return smoothstep(0.0, 0.06, min(to_edge.x, to_edge.y));
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = ivec2(gi_screen_size.zw);
+    if (at.x < size.x && at.y < size.y) {
+        vec4 here_texel = depth_texel(at);
+        uint index = uint(at.y * size.x + at.x);
+        vec4 result = vec4(0.0);
+        vec4 ray_kept = vec4(0.0);
+        float roughness = here_texel.b;
+        if (here_texel.a < screen_far * 0.5 && roughness <= gi_screen_settings.w) {
+            screen_rays();
+            vec2 uv = screen_uv(vec2(at));
+            vec3 p = screen_place(uv, here_texel.a);
+            vec3 n = screen_normal(here_texel.xy);
+            vec3 v = normalize(eye_place.xyz - p);
+            float alpha = roughness * roughness;
+            vec3 dir = reflect(-v, n);
+            if (alpha > 0.002) {
+                // The lobe's tail is left out: rays far from the mirror's way are the noisiest and bring the least.
+                vec2 chance = vec2(screen_hash(at, 2u) * 0.8, screen_hash(at, 3u));
+                vec3 turned = reflect(-v, lobe_normal(n, v, alpha, chance));
+                dir = dot(turned, n) > 0.0 ? turned : dir;
+            }
+            vec3 origin = p + n * (0.01 + 0.002 * here_texel.a);
+            // No further than the block says, nor past the near plane.
+            float most = gi_screen_settings.z;
+            float nearing = dot(view_depth_row.xyz, dir);
+            float origin_along = dot(view_depth_row.xyz, origin) + view_depth_row.w;
+            if (nearing < 0.0) {
+                most = min(most, (origin_along - eye_forward.w * 1.5) / -nearing);
+            }
+            vec3 start = screen_of(origin);
+            vec3 end = screen_of(origin + dir * max(most, 0.0));
+            float share = 0.0;
+            vec3 seen = vec3(0.0);
+            if (most > 0.0 && start.x >= 0.0 && end.x > -0.5) {
+                vec2 from = start.xy * gi_screen_size.zw;
+                vec2 across = end.xy * gi_screen_size.zw - from;
+                float texels = max(abs(across.x), abs(across.y));
+                if (texels > 1.0) {
+                    int top_level = int(gi_screen_trace.x) - 1;
+                    int level = 0;
+                    float k = 1.5 / texels;
+                    float met = -1.0;
+                    float met_depth = 0.0;
+                    vec2 way_sign = vec2(across.x >= 0.0 ? 1.0 : 0.0, across.y >= 0.0 ? 1.0 : 0.0);
+                    [[dont_unroll]] for (int step_count = 0; step_count < int(gi_screen_trace.w); step_count = step_count + 1) {
+                        if (met < 0.0 && k <= 1.0) {
+                            vec2 place = from + across * k;
+                            if (place.x < 0.0 || place.y < 0.0 || place.x >= gi_screen_size.z || place.y >= gi_screen_size.w) {
+                                k = 2.0;
+                            } else {
+                                float cell_side = exp2(float(level));
+                                vec2 cell = floor(place / cell_side);
+                                // Where the ray leaves the cell, nought to one along it.
+                                vec2 bound = (cell + way_sign) * cell_side;
+                                vec2 to_bound = vec2(abs(across.x) > 0.00001 ? (bound.x - from.x) / across.x : 2.0, abs(across.y) > 0.00001 ? (bound.y - from.y) / across.y : 2.0);
+                                float leaves = min(to_bound.x, to_bound.y) + 0.01 / texels;
+                                float enter_depth = start.z + (end.z - start.z) * k;
+                                float leave_depth = start.z + (end.z - start.z) * min(leaves, 1.0);
+                                float cell_depth = texel_fetch(nearest, ivec2(cell), level).r;
+                                if (min(enter_depth, leave_depth) > cell_depth) {
+                                    k = leaves;
+                                    level = level < top_level ? level + 1 : top_level;
+                                } else if (level > 0) {
+                                    level = level - 1;
+                                } else {
+                                    // Crossing in this texel, or begun behind what it shows: behind no deeper than a
+                                    // surface is thick, it met it.
+                                    float hit_k = enter_depth >= cell_depth ? k + (leaves - k) * (enter_depth - cell_depth) / max(enter_depth - leave_depth, 0.0000001) : k;
+                                    vec2 hit_uv = (from + across * hit_k) / gi_screen_size.zw;
+                                    float behind = along_at(hit_uv, start.z + (end.z - start.z) * hit_k) - along_at(hit_uv, cell_depth);
+                                    if (behind <= gi_screen_trace.z + 0.02 * here_texel.a) {
+                                        met = hit_k;
+                                        met_depth = cell_depth;
+                                    } else {
+                                        k = leaves;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (met >= 0.0) {
+                        vec2 hit_place = from + across * met;
+                        vec2 hit_uv = hit_place / gi_screen_size.zw;
+                        vec4 hit_texel = depth_texel(ivec2(clamp(hit_place, vec2(0.0), gi_screen_size.zw - vec2(1.0))));
+                        float met_along = along_at(hit_uv, met_depth);
+                        vec3 q = screen_place(hit_uv, met_along);
+                        vec2 then = screen_before_of(q);
+                        // A back met is what the screen cannot show the front of. Half the depth texels keep the
+                        // farthest of their pixels: where the texel holds what lies behind the surface met (a thin
+                        // bar's), its normal is not that surface's, and the front is taken as met.
+                        bool texel_met = abs(hit_texel.a - met_along) < 0.05 * met_along + 0.05;
+                        float facing = texel_met ? smoothstep(0.2, -0.1, dot(screen_normal(hit_texel.xy), dir)) : 1.0;
+                        if (screen_inside(then) && facing > 0.0) {
+                            float wide = length(hit_place - from) * alpha * 0.5;
+                            float level_read = clamp(log2(1.0 + wide), 0.0, widest_level);
+                            seen = sample_level(colour_before, then, level_read).rgb / (screen_exposure_before() * gi_settings.y);
+                            share = facing * edge_kept(hit_uv) * edge_kept(then);
+                        }
+                    }
+                }
+            }
+            result = vec4(seen, share);
+            if (!(seen.r + seen.g + seen.b >= 0.0)) {
+                result = vec4(0.0);
+            }
+            if (result.a < 0.999 && (gi_flags & gi_has_field) != 0u) {
+                ray_kept = vec4(dir, 1.0);
+            }
+        }
+        found[at] = result;
+        reflection_rays[index * 2u] = ray_kept;
+    }
+}

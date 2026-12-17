@@ -13,6 +13,7 @@ public static class Resources3D
         resources.AddLoader(new MadeInCode<Material>());
         resources.AddLoader(new MadeInCode<Picture>());
         resources.AddLoader(new IesLoader());
+        resources.AddLoader(new LightmapLoader());
     }
 
     private sealed class MadeInCode<T> : ResourceLoader<T, T> where T : class

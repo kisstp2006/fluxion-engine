@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The screen's reflections that went where the screen does not show, followed on through the world's distance field:
+// a thread a half-sized texel, for those gi-screen-reflect kept a ray for. Each ray's end is kept beside it for the
+// shading pass (gi-reflect-shade): how far it went, the instance it met, the cascade it ended in, and whether it met a
+// front, a back or nothing, as the probes' rays keep theirs.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "gi-block.fxs"
+#include "gi-screen.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+texture2d gi_atlas : 8;
+#include "gi-trace.fxs"
+#include "gi-owners.fxs"
+
+buffer vec4 reflection_rays : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    uint width = uint(gi_screen_size.z);
+    if (at.x < int(gi_screen_size.z) && at.y < int(gi_screen_size.w)) {
+        uint index = uint(at.y) * width + uint(at.x);
+        vec4 ray = reflection_rays[index * 2u];
+        if (ray.w > 0.5) {
+            screen_rays();
+            vec4 texel = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
+            vec3 p = screen_place(screen_uv(vec2(at)), texel.a);
+            vec3 origin = field_origin(p, screen_normal(texel.xy), ray.xyz);
+            vec2 ended = field_march(origin, ray.xyz, gi_screen_settings.z);
+            float owner = -1.0;
+            if (ended.y > 0.5 && ended.y < 2.5) {
+                owner = field_owner(field_last_cascade, origin + ray.xyz * ended.x);
+            }
+            reflection_rays[index * 2u + 1u] = vec4(ended.x, owner, float(field_last_cascade), ended.y);
+        }
+    }
+}

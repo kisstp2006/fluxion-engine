@@ -13,8 +13,10 @@
 // first GPU or the low-power one. With "decals [backend]", the decals alone; with "toon [backend] [part]", the toon
 // surfaces alone, or one part of them; with "toonbench [backend]", the toon passes timed alone; with "toonlook
 // [backend]", the test avatar drawn as plain MToon draws it, its cameras written beside it; with "fog [backend] [low]
-// [part]", the fog alone, on the low-power GPU after "low", or one part of it. With "quick", every group on the first
-// GPU of each backend along its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
+// [part]", the fog alone, on the low-power GPU after "low", or one part of it. With "gi", "scenarios" and "gibench
+// [backend] [low]", the light from everywhere: its rooms, its scenarios, and its cost at 1080p. With "quick", every
+// group on the first GPU of each backend along its compute path alone; FLUXION_TEST_GROUPS names the groups a run
+// takes (TestRun).
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -139,6 +141,48 @@ if (mode == "toon")
         if (args.Length <= 2 || args[2].Equals("avatar", StringComparison.OrdinalIgnoreCase))
             ToonAvatar.Run(gpu, path, folder, run.Say);
     }
+    return;
+}
+if (mode == "gi")
+{
+    // The light from everywhere alone, on the first GPU (the low-power one, "low") through Direct3D 12 or the backend
+    // named: its rooms, its reflections, its lightmaps, or all of them.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    var part = args.Skip(2).FirstOrDefault(arg => arg != "low");
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
+    var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+    {
+        if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
+        if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
+        if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
+    }
+    return;
+}
+if (mode == "scenarios")
+{
+    // The light from everywhere and its reflections in many places and views, on the first GPU (the low-power one,
+    // "low") through Direct3D 12 or the backend named: all of them, or one group (views, light, mirrors, robust,
+    // scenes), on both geometry paths or the one named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
+    var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    var only = args.Skip(2).FirstOrDefault(arg => arg is "views" or "light" or "mirrors" or "robust" or "scenes");
+    var pathNamed = args.Skip(2).Select(arg => Enum.TryParse<GeometryPath3D>(arg, ignoreCase: true, out var path) ? path : (GeometryPath3D?)null).FirstOrDefault(path => path is not null);
+    GeometryPath3D[] paths = pathNamed is { } chosen ? [chosen] : meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : [GeometryPath3D.Compute];
+    foreach (var path in paths)
+        GiScenarios.Run(gpu, files, path, folder, run.Say, only);
+    return;
+}
+if (mode == "gibench")
+{
+    // The light from everywhere timed at 1080p, on the first GPU (the low-power one, "low") through Direct3D 12 or
+    // the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
 if (mode == "toonbench")
@@ -359,7 +403,7 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "sky", "shadows",
+    "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "sky", "shadows", "gi", "gi-scenarios",
     "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
@@ -416,6 +460,14 @@ foreach (var (name, _, open) in setups)
                         () => Fog.Run(graphics, files, path, Check));
                 run.Run("sky", place, "the sky's lookups, its sun and moon, and the sky drawn as Cycles draws it", () => SkyTests.Run(graphics, files, path, folder, Check));
                 run.Run("shadows", place, "shadows without acne or peter-panning, kept still, scrolled and moving", () => Shadows.Run(graphics, files, path, Check));
+                run.Run("gi", place, "the light from everywhere: rooms lit as reckoned and closed ones without leaks, reflections, lightmaps", () =>
+                {
+                    GlobalIllumination.Run(graphics, files, path, folder, Check);
+                    Reflections.Run(graphics, files, path, folder, Check);
+                    GlobalIllumination.Lightmapped(graphics, files, path, folder, Check);
+                });
+                run.Run("gi-scenarios", place, "the light from everywhere and its reflections seen from below, edge on and past the screen, by Cycles, in the dark, Sponza and Bistro",
+                        () => GiScenarios.Run(graphics, files, path, folder, Check, null));
             }
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));

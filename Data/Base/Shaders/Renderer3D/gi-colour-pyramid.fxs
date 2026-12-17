@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The colour pyramid's first level for the next frame's screen GI, once the frame is all drawn: each two by two
+// pixels' light over those of them on the nearest surface drawn there - as near as a tenth of its depth - so that
+// what shows through a crack between surfaces, or round an edge, does not lend its light to the surface in front
+// (the screen GI reads a texel as that surface's); where nothing was drawn on any, the light from everywhere. In
+// alpha the nearest of their depths, as colour-pyramid.fxs keeps it. Its other levels are the GPU's own mips of it.
+#include "view.fxs"
+#include "lighting.fxs"
+
+texture2d frame_light : 0;
+texture2d depth : 1;
+image2d rgba16f first_level : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = image_size(first_level);
+    if (at.x < size.x && at.y < size.y) {
+        float nearest = 0.0;
+        vec3 everywhere = vec3(0.0);
+        vec3 around = ambient.rgb * frame_exposure();
+        for (int corner = 0; corner < 4; corner = corner + 1) {
+            ivec2 pixel = ivec2(clamp(vec2(at * 2 + ivec2(corner & 1, corner >> 1)), vec2(0.0), screen.xy - vec2(1.0)));
+            vec4 lit = texel_fetch(frame_light, pixel, 0);
+            everywhere = everywhere + lit.rgb + around * (1.0 - clamp(lit.a, 0.0, 1.0));
+            nearest = max(nearest, texel_fetch(depth, pixel, 0).r);
+        }
+        vec3 drawn = vec3(0.0);
+        float drawn_count = 0.0;
+        for (int corner = 0; corner < 4; corner = corner + 1) {
+            ivec2 pixel = ivec2(clamp(vec2(at * 2 + ivec2(corner & 1, corner >> 1)), vec2(0.0), screen.xy - vec2(1.0)));
+            float depth_value = texel_fetch(depth, pixel, 0).r;
+            if (depth_value > 0.0 && depth_value >= nearest * 0.9) {
+                drawn = drawn + texel_fetch(frame_light, pixel, 0).rgb;
+                drawn_count = drawn_count + 1.0;
+            }
+        }
+        first_level[at] = vec4(drawn_count > 0.0 ? drawn / drawn_count : everywhere * 0.25, nearest);
+    }
+}

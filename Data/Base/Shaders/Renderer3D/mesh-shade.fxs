@@ -52,6 +52,9 @@ varying int material;
 varying int cluster;
 // One where the instance is mirrored: its front faces wind the other way.
 varying int mirrored;
+// Its place on the lightmap, where lightmapped is one.
+varying vec2 lightmap_uv;
+varying int lightmapped;
 
 #include "shade-pixel.fxs"
 
@@ -91,6 +94,8 @@ mesh(32) triangles(64, 124) {
         material[corner] = int(drawn_material);
         cluster[corner] = int(number);
         mirrored[corner] = (flags & instance_mirrored) != 0u ? 1 : 0;
+        lightmapped[corner] = (flags & instance_lightmapped) != 0u ? 1 : 0;
+        lightmap_uv[corner] = lightmap_place_of(lightmap_word(pool[now].lightmap, instances[instance].lightmap));
     }
     group_barrier();
     for (uint corner_set = local_index; corner_set < triangle_count; corner_set += 32u) {
@@ -117,5 +122,9 @@ fragment {
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
+    gi_lightmap_place = lightmapped != 0 ? lightmap_uv : vec2(-1.0);
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
+    // The surface for the next frame's screen reflections: how rough it is, or one where they leave it be, and how far
+    // along the view it is, which tells that frame whether its surface there is this one.
+    target1 = vec4(gi_surface_roughness, dot(view_depth_row.xyz, surface_place) + view_depth_row.w, 0.0, 1.0);
 }

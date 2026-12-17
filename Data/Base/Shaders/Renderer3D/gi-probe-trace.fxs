@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The rays of the probes lit this frame, marched through the world's distance field: a group a probe, a thread a ray.
+// Each ray's end is kept for the shading pass: how far it went, the instance it met, the cascade it ended in, and
+// whether it met a front, a back or nothing.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+#include "gi-trace.fxs"
+#include "gi-owners.fxs"
+
+readonly buffer ProbeState probe_states : 0;
+buffer vec4 probe_rays : 1;
+
+compute(64) {
+    uint update = group_id.x;
+    int cascade = update_cascade(update);
+    uint slot = update_slot(update);
+    uint probe = uint(cascade) * probes_per_cascade() + slot;
+    ivec3 place = probe_world_place(cascade, slot);
+    vec3 offset = probe_state_is(probe_states[probe].place, place) ? probe_states[probe].offset.xyz : vec3(0.0);
+    float spacing = gi_probe_cascades[cascade].w;
+    vec3 origin = vec3(place) * spacing + offset;
+    vec3 dir = probe_ray(local_index);
+    float most = 100000.0;
+    // A probe standing in something has each ray say how far it is out that way, as a back face: the nearest is
+    // the way out.
+    if (field_inside(origin)) {
+        probe_rays[update * gi_probe_rays + local_index] = vec4(field_exit(origin, dir, spacing), -1.0, 0.0, 2.0);
+    } else {
+        vec2 ended = field_march(origin, dir, most);
+        float owner = -1.0;
+        if (ended.y > 0.5 && ended.y < 2.5) {
+            owner = field_owner(field_last_cascade, origin + dir * ended.x);
+        }
+        probe_rays[update * gi_probe_rays + local_index] = vec4(ended.x, owner, float(field_last_cascade), ended.y);
+    }
+}

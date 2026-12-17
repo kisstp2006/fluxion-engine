@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Renderer3D;
+
+static partial class GiScenarios
+{
+    /// <summary>How far the light from everywhere may be from Cycles', cell by cell: on average, and at worst.</summary>
+    private const float CyclesMean = 0.25f, CyclesWorst = 0.75f;
+    /// <summary>The moon's light and the night sky's, as shares of the sun's and the day sky's.</summary>
+    private const float Moonlight = 2.5e-6f;
+    private const float LeakNits = 0.5f;
+    /// <summary>The frames a late field is kept out: past the 30 the probes wait for it.</summary>
+    private const int LateFrames = 60;
+    /// <summary>The most frames a door opened or shut, or a lamp moved, may take to settle, and how near it must come.</summary>
+    private const int MostSettleFrames = 90;
+    private const float Settled = 0.1f;
+    /// <summary>How many times as long as the others the house the carried lamp is held against settles.</summary>
+    private const int SteadyLonger = 4;
+
+    private static void Light(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        var fieldOfView = MathF.PI / 3;
+        // The units: an open floor under a sky of one radiance is that radiance times its colour.
+        AgainstCycles(graphics, files, path, folder, check, new Room("open ground under a sky of 1000 nits",
+            [new Slab("ground", new(-40, -0.2f, -40), new(40, 0, 40), new(0.5f))], [], 1000, new(0, 3, 6), new(0, 0, -2), fieldOfView), indirect: false);
+        AgainstCycles(graphics, files, path, folder, check, CornellBox(), indirect: true);
+        AgainstCycles(graphics, files, path, folder, check, GlowingRoom(), indirect: false);
+        var house = HouseSlabs();
+        var corner = new Vector3(-Width / 2, 1, -Depth / 2);
+        // The sky through a window: its light comes past the window's edges, and off the ground outside.
+        AgainstCycles(graphics, files, path, folder, check, new Room("the house lit by the sky through its window",
+            house, [], SkyNits, new(-1.5f, 1.6f, 3.5f), corner, fieldOfView), indirect: false);
+        // Light only from what glows: the window glazed with a pane as bright as the sky.
+        Slab[] glazed = [.. house, new Slab("glowing pane", new(Width / 2 - 0.02f, WindowLow, -WindowHalf), new(Width / 2 + Wall, WindowHigh, WindowHalf), Vector3.Zero, new(SkyNits))];
+        AgainstCycles(graphics, files, path, folder, check, new Room("the house lit by a glowing pane in its window",
+            glazed, [], 0, new(-1.5f, 1.6f, 3.5f), corner, fieldOfView), indirect: false);
+        AgainstCycles(graphics, files, path, folder, check, new Room("the house lit by the sun through its window",
+            house, [Sun(SunLux)], SkyNits, new(-1.5f, 1.6f, 3.5f), corner, fieldOfView), indirect: false);
+        AgainstCycles(graphics, files, path, folder, check, new Room("the house at night lit by one lamp",
+            house, [new Lamp("POINT", new(-1.5f, 2.2f, -2), Vector3.UnitY, 1000, Width: 0.05f)], 0, new(1.5f, 1.6f, 3.5f), corner, fieldOfView), indirect: false);
+        // The moonlit house is the sunlit one dimmed: its light from everywhere must not be lost to the atlas's halves.
+        AgainstCycles(graphics, files, path, folder, check, new Room("the house lit by the moon through its window",
+            house, [Sun(SunLux * Moonlight)], SkyNits * Moonlight, new(-1.5f, 1.6f, 3.5f), corner, fieldOfView), indirect: false, exposure: 1 / Moonlight);
+        if (!Skipped("shuttered")) Shuttered(graphics, files, path, folder, check);
+        if (!Skipped("shuttered")) Shuttered(graphics, files, path, folder, check, late: true);
+        if (!Skipped("door")) Door(graphics, files, path, folder, check);
+        if (!Skipped("lamp carried")) MovingLamp(graphics, files, path, folder, check);
+    }
+
+    /// <summary>A Cornell box three metres across, open toward the camera, lit by a square under its ceiling.</summary>
+    private static Room CornellBox()
+    {
+        var (white, red, green) = (new Vector3(0.73f), new Vector3(0.63f, 0.065f, 0.05f), new Vector3(0.14f, 0.45f, 0.091f));
+        return new Room("a Cornell box", [
+            new("floor", new(-1.6f, -0.1f, -1.6f), new(1.6f, 0, 1.5f), white),
+            new("ceiling", new(-1.6f, 3, -1.6f), new(1.6f, 3.1f, 1.5f), white),
+            new("back", new(-1.6f, 0, -1.6f), new(1.6f, 3, -1.5f), white),
+            new("left", new(-1.6f, 0, -1.5f), new(-1.5f, 3, 1.5f), red),
+            new("right", new(1.5f, 0, -1.5f), new(1.6f, 3, 1.5f), green),
+            new("tall block", new(-0.9f, 0, -0.9f), new(-0.1f, 1.8f, -0.1f), white),
+            new("short block", new(0.1f, 0, 0), new(0.9f, 0.9f, 0.8f), white),
+        ], [new Lamp("AREA", new(0, 2.98f, 0), -Vector3.UnitY, 1000, Width: 0.8f, Height: 0.8f)], 0, new(0, 1.5f, 5.5f), new(0, 1.5f, 0), MathF.PI / 6, 0.5f);
+    }
+
+    /// <summary>A closed room lit only by a panel in its ceiling that glows.</summary>
+    private static Room GlowingRoom()
+    {
+        var white = new Vector3(0.7f);
+        return new Room("a closed room lit only by a glowing panel", [
+            new("floor", new(-2.2f, -0.2f, -2.7f), new(2.2f, 0, 2.7f), white),
+            new("ceiling", new(-2.2f, 3, -2.7f), new(2.2f, 3.2f, 2.7f), white),
+            new("back", new(-2.2f, 0, -2.7f), new(2.2f, 3, -2.5f), white),
+            new("front", new(-2.2f, 0, 2.5f), new(2.2f, 3, 2.7f), white),
+            new("left", new(-2.2f, 0, -2.5f), new(-2, 3, 2.5f), white),
+            new("right", new(2, 0, -2.5f), new(2.2f, 3, 2.5f), white),
+            new("panel", new(-0.5f, 2.95f, -0.5f), new(0.5f, 3, 0.5f), new(0.7f), new(2000)),
+        ], [], 0, new(0.5f, 1.5f, 2.2f), new(-0.5f, 0.8f, -2.5f), MathF.PI / 3);
+    }
+
+    /// <summary>The room drawn by both and compared: all their light, or the light from everywhere alone (what is left
+    /// of each without the light straight from the lights).</summary>
+    private static void AgainstCycles(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, Room room,
+        bool indirect, float exposure = 1)
+    {
+        if (Skipped(room.Name)) return;
+        var (width, height) = (graphics.Width, graphics.Height);
+        var name = Name(room.Name);
+        var what = $"{graphics.Device.Backend} {path}, {room.Name}";
+        var theirs = Theirs(room, room.Bounces, width, height, folder, $"cycles-{name}");
+        if (theirs is null)
+        {
+            Console.WriteLine($"  {what}: no Blender at {Cycles.Blender}, not compared with Cycles");
+            return;
+        }
+        var ours = Ours(graphics, files, path, room, true, folder, $"ours-{name}", exposure, out var flicker, out var sparks);
+        check(Lighting.Finite(ours), $"{what}: no NaN and nothing infinite");
+        check(Limit.AtMost(sparks, MostSparks * graphics.Width * graphics.Height), $"{what}: no lone bright pixels ({sparks})");
+        check(Limit.AtMost(flicker, MostFlicker), $"{what}: holds still from frame to frame ({flicker:P2} of its light changes)");
+        if (indirect)
+        {
+            var theirDirect = Theirs(room, 0, width, height, folder, $"cycles-{name}-direct")!;
+            var ourDirect = Ours(graphics, files, path, room, false, folder, $"ours-{name}-direct", exposure, out _, out _);
+            var direct = Cells(ourDirect, theirDirect, width, height);
+            Console.WriteLine($"  {what}: the light straight from the lights is within {direct.Mean:P0} of Cycles' a cell on average, {direct.Worst:P0} at worst");
+            (ours, theirs) = (Minus(ours, ourDirect), Minus(theirs, theirDirect));
+        }
+        var (mean, worst, ourLight, theirLight) = Cells(ours, theirs, width, height, indirect ? -1 : room.Sky);
+        if (Environment.GetEnvironmentVariable("FLUXION_GI_DEBUG") == "ratio")
+            for (var row = 0; row < CellsDown; row++)
+            {
+                var line = new System.Text.StringBuilder("   ");
+                for (var column = 0; column < CellsAcross; column++)
+                {
+                    var (mine, other) = (0.0, 0.0);
+                    for (var y = row * (int)height / CellsDown; y < (row + 1) * (int)height / CellsDown; y++)
+                        for (var x = column * (int)width / CellsAcross; x < (column + 1) * (int)width / CellsAcross; x++)
+                        {
+                            mine += GlobalIllumination.Luminance(ours, (y * (int)width + x) * 4);
+                            other += GlobalIllumination.Luminance(theirs, (y * (int)width + x) * 4);
+                        }
+                    line.Append($" {mine / Math.Max(other, 1e-12):0.00}");
+                }
+                Console.WriteLine(line);
+            }
+        if (Environment.GetEnvironmentVariable("FLUXION_GI_DEBUG") == "ratio")
+        {
+            // Ours over Cycles' a pixel, half of white where they agree, white where ours is twice as bright.
+            var ratio = new float[ours.Length];
+            for (var at = 0; at < ours.Length; at += 4)
+            {
+                var share = Math.Clamp(GlobalIllumination.Luminance(ours, at) / MathF.Max(GlobalIllumination.Luminance(theirs, at), 1e-9f), 0, 2) / 2;
+                (ratio[at], ratio[at + 1], ratio[at + 2], ratio[at + 3]) = (share, share, share, 1);
+            }
+            ratio[0] = 1;
+            GlobalIllumination.Save(ratio, width, height, Path.Combine(folder, "gi", $"ratio-{name}.png"));
+        }
+        var light = indirect ? "light from everywhere" : "light";
+        check(Limit.AtMost(mean, CyclesMean) && Limit.AtMost(worst, CyclesWorst),
+            $"{what}: its {light} is within {mean:P0} of Cycles' a cell on average, {worst:P0} at worst ({ourLight:G3} nits on average against {theirLight:G3})");
+    }
+
+    /// <summary>The house with its window shuttered and its door shut, in the sun: no light gets in. Where
+    /// <paramref name="late"/>, its field comes only after the probes stopped waiting for it and saw the sun through
+    /// walls not yet in it, as on a machine too busy to make it quickly: once it is whole they forget what they
+    /// saw.</summary>
+    private static void Shuttered(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, bool late = false)
+    {
+        const float Ev100 = 4;
+        var house = Build(graphics, files, path, Ev100, shutters: true);
+        using var stage = house.Stage;
+        Look(stage, new Vector3(2, 1.6f, 3.5f), new Vector3(-Width / 2, 0.5f, -Depth / 2));
+        var what = $"{graphics.Device.Backend} {path}, the shuttered house in the sun{(late ? ", its field late" : "")}";
+        if (late && stage.Renderer.Gi is null) stage.Draw();
+        if (late && stage.Renderer.Gi is { } gi)
+        {
+            gi.Fields.HoldMade = true;
+            stage.Draw(LateFrames);
+            gi.Fields.HoldMade = false;
+        }
+        var nits = Nits(Inspect(stage, what, folder, late ? "shuttered-late" : "shuttered", check), Ev100);
+        var brightest = Percentile(nits, 0.99f);
+        check(Limit.Below(nits.Average(), LeakNits) && Limit.Below(brightest, LeakNits * 4), $"{what}: no light leaks in ({nits.Average():F3} nits on average, {brightest:F3} at the brightest edges)");
+    }
+
+    /// <summary>The door opened and shut again: the light through it comes within so many frames, and is gone as soon
+    /// after, as near as the house drawn with it so from the start.</summary>
+    private static void Door(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const float Ev100 = 10;
+        var from = new Vector3(1.5f, 1.6f, -1);
+        var at = new Vector3(-Width / 2, 0.8f, Depth / 2 - 1);
+        var open = new Vector3(0, 30, 0);
+        float Steady(bool opened)
+        {
+            var steady = Build(graphics, files, path, Ev100);
+            using var stage = steady.Stage;
+            if (opened) steady.Door.Get<Transform3D>().Value.Position += open;
+            Look(stage, from, at);
+            using var target = new Target(stage);
+            GlobalIllumination.AwaitFields(stage);
+            target.Draw(Settling);
+            return Nits(target.Draw(1), Ev100).Average();
+        }
+        var (shut, opened) = (Steady(false), Steady(true));
+        var house = Build(graphics, files, path, Ev100);
+        using var stage = house.Stage;
+        Look(stage, from, at);
+        using var target = new Target(stage);
+        GlobalIllumination.AwaitFields(stage);
+        target.Draw(Settling);
+        var what = $"{graphics.Device.Backend} {path}, the door";
+        int Until(float goal)
+        {
+            for (var frame = 1; frame <= MostSettleFrames * 2; frame++)
+                if (MathF.Abs(Nits(target.Draw(1), Ev100).Average() - goal) <= Settled * MathF.Abs(opened - shut)) return frame;
+            return int.MaxValue;
+        }
+        house.Door.Get<Transform3D>().Value.Position += open;
+        var opening = Until(opened);
+        check(Limit.AtMost(opening, MostSettleFrames), $"{what} opened: the light through it comes within {opening} frames ({shut:F2} nits shut, {opened:F2} open)");
+        house.Door.Get<Transform3D>().Value.Position -= open;
+        var shutting = Until(shut);
+        check(Limit.AtMost(shutting, MostSettleFrames), $"{what} shut again: its light is gone within {shutting} frames");
+    }
+
+    /// <summary>A lamp carried across the dark house and put down: its light follows it, and none is left where it was.</summary>
+    private static void MovingLamp(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const float Ev100 = 3;
+        const int Carried = 60;
+        var (start, end) = (new Vector3(-2, 1.5f, -3), new Vector3(2, 1.5f, 3));
+        var (from, at) = (new Vector3(0, 1.6f, 4), new Vector3(0, 1, -4));
+        Lamp Lamp(Vector3 place) => new("POINT", place, Vector3.UnitY, 1000, Width: 0.05f);
+        float[] settled;
+        {
+            var steady = Build(graphics, files, path, Ev100, sun: false, sky: 0, lamps: [Lamp(end)]);
+            using var stage = steady.Stage;
+            Look(stage, from, at);
+            using var target = new Target(stage);
+            GlobalIllumination.AwaitFields(stage);
+            // The light bounced round a dark house still creeps up for hundreds of frames, a few hundredths all told.
+            target.Draw(Settling * SteadyLonger);
+            settled = target.Draw(1);
+        }
+        var house = Build(graphics, files, path, Ev100, sun: false, sky: 0);
+        using (var stage = house.Stage)
+        {
+            var lamp = Light(stage, Lamp(start));
+            Look(stage, from, at);
+            using var target = new Target(stage);
+            GlobalIllumination.AwaitFields(stage);
+            target.Draw(Settling);
+            var what = $"{graphics.Device.Backend} {path}, a lamp carried across the dark house";
+            var finite = true;
+            for (var frame = 1; frame <= Carried; frame++)
+            {
+                lamp.Get<Transform3D>().Value.Position = Vector3.Lerp(start, end, frame / (float)Carried);
+                finite &= Lighting.Finite(target.Draw(1));
+            }
+            check(finite, $"{what}: no NaN and nothing infinite while it moves");
+            var last = target.Draw(1);
+            var frames = 1;
+            for (; frames < MostSettleFrames * 2 && Change(last, settled) > Settled; frames++) last = target.Draw(1);
+            var left = Change(last, settled);
+            check(Limit.AtMost(left, Settled) && Limit.AtMost(frames, MostSettleFrames), $"{what} and put down: within {frames} frames its light is as if it had always been there ({left:P1} off)");
+            var (sparks, share) = Sparks(last, (int)graphics.Width, (int)graphics.Height);
+            check(Limit.AtMost(share, MostSparks), $"{what}: no lone bright pixels ({sparks})");
+        }
+    }
+
+    private static float[] Nits(float[] picture, float ev100)
+    {
+        var nits = new float[picture.Length / 4];
+        for (var at = 0; at < nits.Length; at++) nits[at] = GlobalIllumination.Luminance(picture, at * 4) * 1.2f * MathF.Pow(2, ev100);
+        return nits;
+    }
+
+    private static float Percentile(float[] values, float share)
+    {
+        var sorted = values.Where(float.IsFinite).Order().ToArray();
+        return sorted.Length == 0 ? float.NaN : sorted[(int)(share * (sorted.Length - 1))];
+    }
+}

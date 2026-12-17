@@ -308,7 +308,15 @@ internal sealed class GeometryPool : IDisposable
         {
             Position = mesh.Positions[vertex], Normal = PackedNormal(mesh.Normals[vertex]), Uv = mesh.Uvs[vertex], Tangent = mesh.Tangents?[vertex] ?? 0,
             Outline = mesh.OutlineNormals is { } outlines ? PackedNormal(outlines[vertex]) : 0,
+            Lightmap = mesh.LightmapUvs is { } lightmap ? PackedFractions(lightmap[vertex]) : 0,
         };
+
+    /// <summary>A place from nought to one each way as two 16-bit fractions, x in the low half.</summary>
+    internal static uint PackedFractions(Vector2 place)
+    {
+        var clamped = Vector2.Clamp(place, Vector2.Zero, Vector2.One) * ushort.MaxValue;
+        return (uint)MathF.Round(clamped.X) | ((uint)MathF.Round(clamped.Y) << 16);
+    }
 
     private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
 

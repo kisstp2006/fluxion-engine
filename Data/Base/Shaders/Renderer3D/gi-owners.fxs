@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Which instance's surface is nearest a point, by the distance field's owners: one texture a cascade, at texture 4 to 7.
+// Included after gi-block.fxs.
+
+texture3d gi_owners_0 : 4;
+texture3d gi_owners_1 : 5;
+texture3d gi_owners_2 : 6;
+texture3d gi_owners_3 : 7;
+
+// The instance whose surface is nearest p in a cascade's voxel, or below nought for none.
+float field_owner(int cascade, vec3 p) {
+    ivec3 texel = ivec3(uvec3(ivec3(floor(p / gi_field_cascades[cascade].w))) & uvec3(127u));
+    float owner = -1.0;
+    if (cascade == 0) {
+        owner = texel_fetch(gi_owners_0, texel, 0).r;
+    } else if (cascade == 1) {
+        owner = texel_fetch(gi_owners_1, texel, 0).r;
+    } else if (cascade == 2) {
+        owner = texel_fetch(gi_owners_2, texel, 0).r;
+    } else if (cascade == 3) {
+        owner = texel_fetch(gi_owners_3, texel, 0).r;
+    }
+    return owner;
+}

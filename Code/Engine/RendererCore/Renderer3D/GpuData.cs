@@ -16,6 +16,8 @@ internal struct GpuInstance
     public uint Mesh, Material, VertexBase, PreviousVertexBase, Flags, BoundsBase;
     public float Scale;
     public uint Layers;
+    /// <summary>Where its lightmap UVs are on the lightmap: times xy, plus zw, where its flags say it is lightmapped.</summary>
+    public Vector4 Lightmap;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -62,6 +64,8 @@ internal struct GpuVertex
     /// <summary>The normal a toon outline's hull is pushed out along, folded as <see cref="Normal"/> is: smoothed across
     /// the seams where the mesh is cut, so the hull does not split there; nought for the normal itself.</summary>
     public uint Outline;
+    /// <summary>Its lightmap UVs as two 16-bit fractions, u in the low half; nought where its mesh has none.</summary>
+    public uint Lightmap;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -168,6 +172,10 @@ internal enum InstanceFlags : uint
     DoubleSided = 16,
     /// <summary>Its MeshInstance3D casts a shadow.</summary>
     CastsShadow = 32,
+    /// <summary>Its light from everywhere is in the lightmap.</summary>
+    Lightmapped = 64,
+    /// <summary>Its MeshInstance3D is left out of the light from everywhere (<see cref="GiMode3D.Off"/>).</summary>
+    NoGi = 128,
 }
 
 /// <summary>The counters' places, as types.fxs names them.</summary>

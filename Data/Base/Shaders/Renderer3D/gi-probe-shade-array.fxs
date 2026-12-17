@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The probes' rays shaded (gi-probe-shade-body.fxs), their surfaces' pictures from the layers of one array, where
+// there is no table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "features.fxs"
+#include "brdf.fxs"
+#include "lighting.fxs"
+#include "lights.fxs"
+#include "gi-block.fxs"
+#include "gi-fields.fxs"
+
+texture2d_array pictures : 2;
+
+// A picture's number is its layer times eight, plus a sampler the array does without.
+vec4 picture_level(float code, vec2 at, float level) {
+    return sample_level(pictures, vec3(at, floor(code * 0.125)), level);
+}
+
+#include "gi-probe-shade-body.fxs"

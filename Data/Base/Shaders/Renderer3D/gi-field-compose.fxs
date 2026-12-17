@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A cascade of the world's distance field composed again where it changed: a group a brick of eight voxels a side, a
+// thread a voxel, taking the least distance of the instances near the brick from their meshes' own fields, and which
+// instance it was. A point outside a mesh's field is at least as far as the field's box and its margin, and no nearer
+// than the field's edge less the way to it; a distance in the mesh's space is at least it times the instance's least
+// scale in the world's. A mesh with no inside (a plane, or faces that show both sides) is thickened to a voxel of the
+// cascade: a ray stops where the field read between voxels comes near enough nought, and the read of a surface with
+// nothing behind it, between two voxels, never does.
+#include "gi-block.fxs"
+#include "gi-fields.fxs"
+
+struct FieldJob {
+    int brick_x;
+    int brick_y;
+    int brick_z;
+    uint cascade;
+    uint first;
+    uint count;
+    uint unused_x;
+    uint unused_y;
+}
+
+// The cascade's first job and how many it has.
+uniform FieldPass : 1 {
+    uvec4 field_pass;
+}
+
+readonly buffer FieldJob field_jobs : 0;
+readonly buffer uint job_instances : 1;
+texture3d mesh_distances : 0;
+image3d r16f field_distances : 0;
+image3d r32f field_owners : 1;
+
+float instance_distance(uint instance, vec3 p, float side) {
+    uint mesh = field_instances[instance].mesh;
+    vec3 place = mesh_voxel_place(mesh, to_mesh_space(instance, p));
+    vec3 size = mesh_field_size(mesh_fields[mesh].size);
+    vec3 inside = clamp(place, vec3(0.0), size - vec3(1.0));
+    float outside = length((place - inside) * mesh_fields[mesh].voxel.xyz);
+    // Read half a voxel in from the field's outer voxels, in its margin: the filter then never reaches the atlas's
+    // texels beyond the field, which no field wrote. Their memory is as it was left on some devices (Vulkan's), and a
+    // NaN or an infinity there spreads, even weighed at nought, into a ray's hit and from it a material out of the
+    // table.
+    vec3 texel = mesh_field_atlas(mesh) + clamp(inside, vec3(0.5), size - vec3(1.5)) + vec3(0.5);
+    float sampled = sample_level(mesh_distances, texel * gi_field_atlas.xyz, 0.0).r;
+    float far = outside > 0.0 ? max(outside + mesh_field_margin * mesh_fields[mesh].corner.w, sampled - outside) : sampled;
+    float scale = field_instances[instance].scale;
+    float hollow = mesh_fields[mesh].voxel.w > 0.0 ? 0.0 : 1.0;
+    return far * scale - hollow * max(0.5 * (side - mesh_fields[mesh].corner.w * scale), 0.0);
+}
+
+compute(8, 8, 8) {
+    uint job = field_pass.x + group_id.x;
+    ivec3 voxel = ivec3(field_jobs[job].brick_x, field_jobs[job].brick_y, field_jobs[job].brick_z) * 8 + ivec3(local_id);
+    float side = gi_field_cascades[field_jobs[job].cascade].w;
+    uint first = field_jobs[job].first;
+    uint count = field_jobs[job].count;
+    vec3 p = (vec3(voxel) + vec3(0.5)) * side;
+    float band = field_band * side;
+    float best = band;
+    float owner = -1.0;
+    for (uint at = 0u; at < count; at = at + 1u) {
+        uint slot = job_instances[first + at];
+        float distance_to = instance_distance(slot, p, side);
+        if (distance_to < best) {
+            best = distance_to;
+            owner = float(slot);
+        }
+    }
+    ivec3 texel = ivec3(uvec3(voxel) & uvec3(127u));
+    field_distances[texel] = max(best, -band);
+    field_owners[texel] = owner;
+}

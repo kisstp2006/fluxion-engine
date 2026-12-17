@@ -14,6 +14,8 @@ public struct MeshInstance3D
     public uint Layers = 1;
     public bool CastShadow = true;
     public bool Visible = true;
+    /// <summary>How it takes part in the light from everywhere.</summary>
+    public GiMode3D GiMode;
 
     public MeshInstance3D() { }
 

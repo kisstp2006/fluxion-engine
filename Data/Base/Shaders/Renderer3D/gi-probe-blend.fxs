@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The probes lit this frame take in their rays (Majercik et al. 2019): a group a probe, its rays read once into the
+// group. A thread for each of its 6x6 texels of irradiance (the rays' light weighed by how near each comes to the
+// texel's way, and the share of them that saw the sky) and of its 14x14 of distance (the rays' distance and its square,
+// weighed sharply toward the texel's way), each blended into what it kept by the block's hysteresis, or by less where
+// the light changed of late (the block's stirred box: a probe's own rays cannot tell a change from a small bright patch
+// a few of them meet, and followed faster it would keep too little of that patch's light); and one thread that pushes a
+// probe standing in something out through the back faces its rays met, or away from a front face too near. A probe new
+// to its slot keeps nothing of what was there. A probe whose rays came from inside something saw nothing a surface
+// outside would: it keeps its last light, and is unlit (its state's w below nought) until rays from where it was pushed
+// to have lit it, which keep nothing of what it saw inside. A probe only pushed keeps what it saw: from a step away the
+// light is near what it was, and a probe that its rays push about among small things, a different few of them each
+// frame, would otherwise keep one frame's rays alone.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+#include "octahedral.fxs"
+
+buffer ProbeState probe_states : 0;
+readonly buffer vec4 probe_rays : 1;
+buffer vec4 probe_irradiance : 2;
+buffer vec2 probe_moments : 3;
+
+shared vec4 ray_light[64];
+shared vec4 ray_way[64];
+
+const float distance_sharpness = 50.0;
+// Of a probe's rays, the share that may meet back faces before it is pushed out, and how near a front face may be,
+// in spacings; and how far it may be pushed from its place, in spacings.
+const float back_share = 0.25;
+const float nearest_front = 0.2;
+const float most_push = 0.45;
+// How much nearer than the nearest, in spacings, a front face, or a way out of what a probe stands in, is as near.
+const float tie = 0.02;
+// How far past a surface a probe pushed out of it is put, in spacings.
+const float clear_of = 0.125;
+
+compute(256) {
+    uint update = group_id.x;
+    int cascade = update_cascade(update);
+    uint slot = update_slot(update);
+    uint probe = uint(cascade) * probes_per_cascade() + slot;
+    float spacing = gi_probe_cascades[cascade].w;
+    if (local_index < gi_probe_rays) {
+        ray_light[local_index] = probe_rays[update * gi_probe_rays + local_index];
+        ray_way[local_index] = vec4(probe_ray(local_index), 0.0);
+    }
+    // Read before the barrier: the last thread writes the state after it.
+    ivec3 place = probe_world_place(cascade, slot);
+    bool kept = probe_state_is(probe_states[probe].place, place);
+    vec4 was_offset = probe_states[probe].offset;
+    group_barrier();
+    uint backs = 0u;
+    for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
+        backs = backs + (ray_light[ray].w < 0.0 ? 1u : 0u);
+    }
+    bool inside = float(backs) > back_share * float(gi_probe_rays);
+    vec3 probe_middle = vec3(place) * spacing + was_offset.xyz;
+    vec3 past_low = probe_middle - gi_stir_low.xyz;
+    vec3 short_of_high = gi_stir_high.xyz - probe_middle;
+    bool stirred = min(min(past_low.x, past_low.y), min(past_low.z, min(short_of_high.x, min(short_of_high.y, short_of_high.z)))) >= 0.0;
+    float keep = kept && was_offset.w > -0.5 ? (stirred ? gi_stir_low.w : gi_settings.w) : 0.0;
+    float reach = gi_probe_settings.z * spacing;
+    if (local_index < probe_irradiance_texels) {
+        vec2 texel_place = (vec2(float(local_index % 6u), float(local_index / 6u)) + vec2(0.5)) / gi_irradiance_inside;
+        vec3 way = direction_of_octahedral(texel_place);
+        vec4 sum = vec4(0.0);
+        float weights = 0.0;
+        for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
+            vec4 light = ray_light[ray];
+            // A back face's ray brings nothing a surface outside would see.
+            float weight = light.w < 0.0 ? 0.0 : max(dot(way, ray_way[ray].xyz), 0.0);
+            float sky = light.w >= ray_missed ? 1.0 : 0.0;
+            sum = sum + vec4(light.rgb, sky) * weight;
+            weights = weights + weight;
+        }
+        vec4 found = sum / max(weights, 0.0001);
+        uint at = probe * probe_irradiance_texels + local_index;
+        probe_irradiance[at] = mix(found, probe_irradiance[at], inside && keep > 0.0 ? 1.0 : keep);
+    } else if (local_index < probe_irradiance_texels + probe_moment_texels) {
+        uint texel = local_index - probe_irradiance_texels;
+        vec2 texel_place = (vec2(float(texel % 14u), float(texel / 14u)) + vec2(0.5)) / gi_visibility_inside;
+        vec3 way = direction_of_octahedral(texel_place);
+        vec2 sum = vec2(0.0);
+        float weights = 0.0;
+        for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
+            float weight = pow(max(dot(way, ray_way[ray].xyz), 0.0), distance_sharpness);
+            float far = min(abs(ray_light[ray].w), reach);
+            sum = sum + vec2(far, far * far) * weight;
+            weights = weights + weight;
+        }
+        uint at = probe * probe_moment_texels + texel;
+        vec2 before = probe_moments[at];
+        // A texel no ray came near this frame learns nothing.
+        vec2 found = weights > 0.0001 ? sum / weights : (keep > 0.0 ? before : vec2(reach, reach * reach));
+        probe_moments[at] = mix(found, before, inside && keep > 0.0 ? 1.0 : keep);
+    } else if (local_index == 255u) {
+        vec3 offset = kept ? was_offset.xyz : vec3(0.0);
+        float nearest_back = 1000000.0;
+        float nearest_face = 1000000.0;
+        for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
+            float far = ray_light[ray].w;
+            if (far < 0.0) {
+                nearest_back = min(nearest_back, -far * 5.0);
+            } else {
+                nearest_face = min(nearest_face, far);
+            }
+        }
+        // Of the rays that met a back, or a front, about as near as the nearest: the one most toward the camera, and
+        // the one most away from it. A probe standing in a two-sided wall meets it as near every way, and is pushed
+        // out on the camera's side.
+        vec3 probe_place = vec3(place) * spacing + offset;
+        vec3 to_eye = gi_eye.xyz - probe_place;
+        to_eye = to_eye / max(length(to_eye), 0.0001);
+        float exit_reach = nearest_back + tie * spacing;
+        float back_exit = nearest_back;
+        vec3 back_way = vec3(0.0);
+        vec3 face_way = vec3(0.0);
+        float most_toward = -2.0;
+        float most_away = 2.0;
+        for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
+            float far = ray_light[ray].w;
+            float toward = dot(ray_way[ray].xyz, to_eye);
+            if (far < 0.0 && -far * 5.0 <= exit_reach && toward > most_toward) {
+                most_toward = toward;
+                back_way = ray_way[ray].xyz;
+                back_exit = -far * 5.0;
+            }
+            if (far >= 0.0 && far <= nearest_face + tie * spacing && toward < most_away) {
+                most_away = toward;
+                face_way = ray_way[ray].xyz;
+            }
+        }
+        if (inside) {
+            offset = offset + back_way * (back_exit + clear_of * spacing);
+        } else if (nearest_face < nearest_front * spacing) {
+            offset = offset - face_way * (nearest_front * spacing - nearest_face);
+        } else if (nearest_face > length(offset) + nearest_front * spacing) {
+            // Nothing between it and its own place: it goes home, for what pushed it has gone.
+            offset = vec3(0.0);
+        }
+        offset = clamp(offset, vec3(-most_push * spacing), vec3(most_push * spacing));
+        probe_states[probe].offset = vec4(offset, inside ? -1.0 : 1.0);
+        probe_states[probe].place = ivec4(place, 1);
+    }
+}

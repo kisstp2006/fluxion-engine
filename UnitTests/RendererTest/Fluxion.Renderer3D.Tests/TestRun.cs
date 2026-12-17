@@ -4,19 +4,20 @@ using System.Globalization;
 using System.Text;
 
 /// <summary>One run of the suite, in groups. FLUXION_TEST_GROUPS names the groups it runs, apart by commas, or a set of
-/// them (<see cref="Sets"/>); otherwise the mode's. The quick tier runs them on the first GPU of each backend along its
-/// compute path alone; the full one on every device and path. Each group says how long it took and how many checks it
-/// made, and the run ends with a table of seconds by group and device. A group stops at its first failed check, which
-/// says the numbers it compared (<see cref="Limit"/>); the run goes on with the next group and fails at the end, listing
-/// the failures and the checks that passed near their limits.</summary>
+/// them (<see cref="Sets"/>); otherwise the mode's, less those that run only when named (<see cref="Named"/>). The
+/// quick tier runs them on the first GPU of each backend along its compute path alone; the full one on every device and
+/// path. Each group says how long it took and how many checks it made, and the run ends with a table of seconds by
+/// group and device. A group stops at its first failed check, which says the numbers it compared (<see cref="Limit"/>);
+/// the run goes on with the next group and fails at the end, listing the failures and the checks that passed near their
+/// limits.</summary>
 sealed class TestRun
 {
     /// <summary>Every group, in the order a run takes them.</summary>
     public static readonly string[] Groups =
     [
         "cameras", "meshlets", "materialx-import", "surface-reading", "graph",
-        "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows",
-        "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
+        "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "gi",
+        "gi-scenarios", "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
     /// <summary>Groups by the names of the modes that ran them before groups had names: "light", the lighting and what
@@ -26,6 +27,10 @@ sealed class TestRun
         ["light"] = ["cameras", "graph", "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "opengl"],
         ["levels"] = ["cameras", "meshlets", "materialx-import", "surface-reading", "graph", "cluster-levels", "streamed-levels", "streamed-pictures", "opengl"],
     };
+
+    /// <summary>Groups a run takes only when FLUXION_TEST_GROUPS names them: the light from everywhere in its many
+    /// scenarios, which takes twenty minutes and more on each device.</summary>
+    public static readonly string[] Named = ["gi-scenarios"];
 
     /// <summary>Where a group needs no device.</summary>
     public const string NoDevice = "no GPU";
@@ -45,7 +50,7 @@ sealed class TestRun
         Quick = mode == "quick";
         var named = Environment.GetEnvironmentVariable("FLUXION_TEST_GROUPS") is { Length: > 0 } groups
             ? groups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : Sets.TryGetValue(mode, out var set) ? set : Groups;
+            : Sets.TryGetValue(mode, out var set) ? set : Groups.Except(Named).ToArray();
         _wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in named)
         {

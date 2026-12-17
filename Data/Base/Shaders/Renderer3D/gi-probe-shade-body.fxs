@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The rays of the probes lit this frame, shaded where they ended: a ray that met nothing brings the sky's light (its
+// environment blurred, without the sun's disc, which the surfaces' own lighting has) or the ambient light; one that
+// met a back brings none and is kept as a back face for the probe to be pushed out by; one that ran out of steps
+// brings the probes' light where it stopped; one that met a front brings that surface's light (gi-hit.fxs). Each is
+// kept in the atlas's units, no brighter than the block says. Included by gi-probe-shade.fxs and
+// gi-probe-shade-array.fxs once they have declared their pictures.
+#include "gi-probes.fxs"
+
+texture2d sky_atlas : 0;
+texture3d mesh_surfaces : 7;
+texture3d gi_field_0 : 10;
+texture3d gi_field_1 : 11;
+texture3d gi_field_2 : 12;
+texture3d gi_field_3 : 13;
+
+#include "sky-atlas-read.fxs"
+#include "gi-trace.fxs"
+#include "gi.fxs"
+
+readonly buffer ProbeState probe_states : 0;
+buffer vec4 probe_rays : 1;
+
+#include "gi-hit.fxs"
+
+compute(64) {
+    uint update = group_id.x;
+    uint index = update * gi_probe_rays + local_index;
+    int cascade = update_cascade(update);
+    uint slot = update_slot(update);
+    uint probe = uint(cascade) * probes_per_cascade() + slot;
+    ivec3 place = probe_world_place(cascade, slot);
+    vec3 offset = probe_state_is(probe_states[probe].place, place) ? probe_states[probe].offset.xyz : vec3(0.0);
+    vec3 origin = vec3(place) * gi_probe_cascades[cascade].w + offset;
+    vec3 dir = probe_ray(local_index);
+    vec4 ray = probe_rays[index];
+    vec3 radiance = vec3(0.0);
+    float distance_to = ray.x;
+    if (ray.w < 0.5) {
+        radiance = ambient.rgb;
+        if ((light_flags & lighting_has_sky) != 0u) {
+            radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, 0.5);
+        }
+        distance_to = ray_missed;
+    } else if (ray.w > 2.5) {
+        radiance = gi_probe_light(origin + dir * ray.x, -dir, -dir, -dir * ray.x, -dir, vec4(0.0), gi_least_seen_by_rays).rgb;
+    } else {
+        vec3 p = origin + dir * ray.x;
+        int ended = int(ray.z + 0.5);
+        vec3 n = field_normal(ended, p);
+        if (ray.w > 1.5 || dot(n, dir) > 0.0) {
+            distance_to = -0.2 * max(ray.x, 0.001);
+        } else {
+            radiance = hit_light(p, n, dir, ray.x, ray.y, gi_field_cascades[ended].w);
+        }
+    }
+    radiance = min(radiance / gi_settings.y, vec3(gi_settings.z));
+    if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {
+        radiance = vec3(0.0);
+    }
+    probe_rays[index] = vec4(radiance, distance_to);
+}

@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The screen's reflections the distance field followed on (gi-reflect-trace), shaded where they ended and put under
+// what the screen found: a ray that met a surface's front brings its light (gi-hit.fxs); one that met a back, ran out
+// of steps or went as far as reflections go brings the probes' light there; one that met nothing brings the sky's.
+// What the screen found keeps its share, the field's light the rest, and the texel is then wholly found. Included by
+// gi-reflect-shade.fxs and gi-reflect-shade-array.fxs once they have declared their pictures.
+#include "gi-probes.fxs"
+
+texture2d sky_atlas : 0;
+texture3d mesh_surfaces : 7;
+texture3d gi_field_0 : 10;
+texture3d gi_field_1 : 11;
+texture3d gi_field_2 : 12;
+texture3d gi_field_3 : 13;
+
+#include "sky-atlas-read.fxs"
+#include "gi-trace.fxs"
+#include "gi.fxs"
+#include "gi-screen.fxs"
+
+readonly buffer vec4 reflection_rays : 0;
+image2d rgba16f found : 0;
+
+#include "gi-hit.fxs"
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    uint width = uint(gi_screen_size.z);
+    if (at.x < int(gi_screen_size.z) && at.y < int(gi_screen_size.w)) {
+        uint index = uint(at.y) * width + uint(at.x);
+        vec4 ray = reflection_rays[index * 2u];
+        if (ray.w > 0.5) {
+            screen_rays();
+            vec4 texel = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
+            vec3 p = screen_place(screen_uv(vec2(at)), texel.a);
+            vec3 dir = ray.xyz;
+            vec3 origin = field_origin(p, screen_normal(texel.xy), dir);
+            vec4 ended = reflection_rays[index * 2u + 1u];
+            vec3 end = origin + dir * ended.x;
+            vec3 radiance = vec3(0.0);
+            if (ended.w < 0.5 && ended.x < gi_screen_settings.z * 0.999) {
+                radiance = ambient.rgb;
+                if ((light_flags & lighting_has_sky) != 0u) {
+                    radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, texel.b);
+                }
+            } else if (ended.w > 0.5 && ended.w < 1.5) {
+                int cascade = int(ended.z + 0.5);
+                vec3 n = field_normal(cascade, end);
+                if (dot(n, dir) < 0.0) {
+                    radiance = hit_light(end, n, dir, ended.x, ended.y, gi_field_cascades[cascade].w);
+                } else {
+                    radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
+                }
+            } else {
+                radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
+            }
+            radiance = min(radiance / gi_settings.y, vec3(gi_settings.z));
+            if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {
+                radiance = vec3(0.0);
+            }
+            vec4 screen_found = found[at];
+            found[at] = vec4(mix(radiance, screen_found.rgb, screen_found.a), 1.0);
+        }
+    }
+}

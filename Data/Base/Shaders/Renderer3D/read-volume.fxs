@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A 3D texture's red channel as it is, one float a texel, x fastest, then y, then z: what the tests read of the
+// distance fields, past the eight bits the rhi reads a texture back as.
+texture3d volume : 0;
+buffer float reds : 0;
+
+compute(4, 4, 4) {
+    ivec3 size = texture_size(volume, 0);
+    ivec3 at = ivec3(global_id);
+    if (at.x < size.x && at.y < size.y && at.z < size.z) {
+        reds[(at.z * size.y + at.y) * size.x + at.x] = texel_fetch(volume, at, 0).r;
+    }
+}

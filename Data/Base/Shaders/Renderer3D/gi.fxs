@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light from everywhere as GiRenderer3D finds it, read by the lit passes from the GI atlas (texture 8) as its
+// block (uniform 7) says: the probes round the camera, eight round a point weighed by how much they face it and
+// whether they can see it (Majercik et al. 2019), in the finest cascade that holds it and blended into the next at
+// its edge; what the screen found of the light from nearby and how open the point is; and what the screen reflects.
+// Each probe texel's alpha is how much of the sky its rays saw that way: where none, a mirror takes the probes' light
+// in place of the sky's, so a closed room shows no sky. Included by lit.fxs and toon.fxs.
+#include "gi-block.fxs"
+#include "octahedral.fxs"
+
+texture2d gi_atlas : 8;
+
+// Probes along a row of the probes' own texels.
+const uint gi_data_row = 2048u;
+
+// Whether this pixel is one of the opaque surfaces the screen's passes saw: set by the pass before lit_pixel.
+private uint gi_on_screen;
+// The roughness the screen's reflections are traced at for this pixel next frame: one where it reflects nothing.
+private float gi_surface_roughness;
+// The pixel's place on the lightmap, from the shading pass, or below nought where its instance is not lightmapped.
+private vec2 gi_lightmap_place;
+// The probes' light the way a mirror reflects (rgb) and how much sky that way (a), from the last gi_probe_light.
+private vec4 gi_reflected;
+// How much of the probes round the point the last gi_cascade_light read see it.
+private float gi_seen;
+
+vec4 gi_atlas_read(vec2 texel) {
+    return sample_level(gi_atlas, texel * gi_atlas_size.zw, 0.0);
+}
+
+// A probe by its cascade and its place in the cascade's window, in probes from the window's first: its slot is its
+// place in the world wrapped round the grid.
+uint gi_probe_index(int cascade, ivec3 grid) {
+    ivec3 dims = ivec3(gi_probe_grid.xyz);
+    ivec3 world = ivec3(floor(gi_probe_cascades[cascade].xyz / gi_probe_cascades[cascade].w + vec3(0.5))) + grid;
+    ivec3 slot = ivec3(uvec3(world) & uvec3(dims - ivec3(1)));
+    return uint(cascade) * uint(dims.x * dims.y * dims.z) + uint((slot.z * dims.y + slot.y) * dims.x + slot.x);
+}
+
+ivec2 gi_data_texel(uint index) {
+    return ivec2(gi_probe_rows.xy) + ivec2(int(index % gi_data_row), int(index / gi_data_row));
+}
+
+vec4 gi_probe_irradiance(uint index, vec3 dir) {
+    uint per_row = uint(gi_probe_rows.z);
+    vec2 corner = gi_probe_places.xy + vec2(float(index % per_row), float(index / per_row)) * gi_irradiance_side;
+    return gi_atlas_read(corner + vec2(1.0) + octahedral_of(dir) * gi_irradiance_inside);
+}
+
+// The mean distance a probe's rays went toward a way, and its square: two probes a texel.
+vec2 gi_probe_moments(uint index, vec3 dir) {
+    uint pair = index >> 1u;
+    uint per_row = uint(gi_probe_rows.w);
+    vec2 corner = gi_probe_places.zw + vec2(float(pair % per_row), float(pair / per_row)) * gi_visibility_side;
+    vec4 read = gi_atlas_read(corner + vec2(1.0) + octahedral_of(dir) * gi_visibility_inside);
+    return (index & 1u) == 0u ? read.rg : read.ba;
+}
+
+// One cascade's light at p facing n seen from p + to_viewer (rgb, and how much sky in a), and in gi_reflected that
+// toward `mirror`; the probes round p found and weighed by placed_n, the surface's own normal without its normal map,
+// which tilts its pixels apart from their neighbours and would have them weigh the probes as their neighbours do not.
+// The point is read a little off the surface and toward the viewer, which keeps the probes behind the surface out;
+// never further toward the viewer than it is, which for a probe's ray that met a wall near it would carry the point
+// past the probe and through the next wall to probes outside. Each of the eight probes round the point is weighed by
+// the trilinear share, how much it faces the point, and the chance (Chebyshev's, its least share taken as nought) that
+// it sees the point, which keeps a wall's other side out; the means are taken of square roots, which keeps a faint
+// share of a far brighter probe (a sunlit one outside a wall) from bleeding far. gi_seen is how much of the probes
+// round the point see it, from nought to one: what a coarser cascade, whose probes may all stand outside a small room,
+// is blended in by. Black and unseen where none sees the point; `otherwise` (and the same in gi_reflected), and gi_seen
+// nought, where none round it has been placed yet.
+const float gi_unseen_below = 0.3;
+
+vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer, vec3 mirror, vec4 otherwise, float least_seen) {
+    vec4 place = gi_probe_cascades[cascade];
+    float spacing = place.w;
+    float viewer_far = length(to_viewer);
+    vec3 v = to_viewer / max(viewer_far, 0.0001);
+    vec3 biased = p + placed_n * (gi_probe_settings.x * spacing) + v * min(gi_probe_settings.y * spacing, viewer_far);
+    vec3 grid = (biased - place.xyz) / spacing;
+    vec3 base = floor(grid);
+    // The cell is the biased point's, which keeps the probes behind the surface out; the shares are the point's own
+    // within it, so that the light is read as near the surface as the cell lets and not a bias into the room.
+    vec3 alpha = clamp((p - place.xyz) / spacing - base, vec3(0.0), vec3(1.0));
+    vec3 last = gi_probe_grid.xyz - vec3(1.0);
+    vec4 sum = vec4(0.0);
+    vec4 mirrored = vec4(0.0);
+    float weights = 0.0;
+    float placed = 0.0;
+    float open_weights = 0.0;
+    for (int corner = 0; corner < 8; corner = corner + 1) {
+        vec3 offset = vec3(float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1));
+        ivec3 probe_grid = ivec3(clamp(base + offset, vec3(0.0), last));
+        uint index = gi_probe_index(cascade, probe_grid);
+        vec4 data = texel_fetch(gi_atlas, gi_data_texel(index), 0);
+        vec3 probe = place.xyz + vec3(probe_grid) * spacing + data.xyz;
+        vec3 share = mix(vec3(1.0) - alpha, alpha, offset);
+        float trilinear = share.x * share.y * share.z * data.w;
+        vec3 to_probe = probe - p;
+        float facing = (dot(to_probe, placed_n) / max(length(to_probe), 0.0001) + 1.0) * 0.5;
+        // A probe behind the surface's own plane is on its other side: it counts only where none in front does.
+        float weight = (facing * facing + 0.2) * (facing < 0.5 ? 0.05 : 1.0);
+        vec3 from_probe = biased - probe;
+        float far = length(from_probe);
+        vec2 moments = gi_probe_moments(index, from_probe / max(far, 0.0001));
+        float seen = 1.0;
+        if (far > moments.x) {
+            float variance = abs(moments.x * moments.x - moments.y);
+            float beyond = far - moments.x;
+            // The least of Chebyshev's bound is taken as nought (as variance shadow maps cut light bleeding): a coarse
+            // cascade's probe out past a thin wall has a wide spread of distances, and would let a bright outside in.
+            seen = clamp((variance / (variance + beyond * beyond) - gi_unseen_below) / (1.0 - gi_unseen_below), 0.0, 1.0);
+            seen = seen * seen * seen;
+        }
+        placed = placed + trilinear;
+        open_weights = open_weights + weight * trilinear;
+        weight = weight * max(seen, least_seen);
+        // A probe that barely counts counts far less still: what keeps a faint leak from showing.
+        weight = weight < 0.2 ? weight * weight * weight * 25.0 : weight;
+        weight = weight * trilinear;
+        vec4 light = gi_probe_irradiance(index, n);
+        vec4 toward_mirror = gi_probe_irradiance(index, mirror);
+        sum = sum + vec4(sqrt(max(light.rgb, vec3(0.0))), light.a) * weight;
+        mirrored = mirrored + vec4(sqrt(max(toward_mirror.rgb, vec3(0.0))), toward_mirror.a) * weight;
+        weights = weights + weight;
+    }
+    if (placed < 0.000001) {
+        gi_seen = 0.0;
+        gi_reflected = otherwise;
+        return otherwise;
+    }
+    gi_seen = clamp(weights / max(open_weights, 0.000001), 0.0, 1.0);
+    if (weights < 0.000001) {
+        gi_reflected = vec4(0.0);
+        return vec4(0.0);
+    }
+    float scale_back = 1.0 / weights;
+    sum = sum * scale_back;
+    mirrored = mirrored * scale_back;
+    float scale = gi_settings.x * gi_settings.y;
+    gi_reflected = vec4(mirrored.rgb * mirrored.rgb * scale, mirrored.a);
+    return vec4(sum.rgb * sum.rgb * scale, sum.a);
+}
+
+// The least a probe that does not see a point counts for, toward the point's light: a little for what is drawn, where
+// a point no probe sees would be a hole; nothing for what a ray met, which would hand a leak on to the probes.
+const float gi_least_seen = 0.05;
+const float gi_least_seen_by_rays = 0.0;
+
+// One plane of the lightmap at a texel place (its texels' middles at halves), bilinearly, kept off the planes round it.
+vec4 gi_lightmap_plane(vec2 place, float plane) {
+    vec2 inside = clamp(place, vec2(0.5), gi_lightmap.zw - vec2(0.5));
+    return sample_level(gi_atlas, (gi_lightmap.xy + vec2(inside.x, inside.y + plane * gi_lightmap.w)) * gi_atlas_size.zw, 0.0);
+}
+
+// One plane of the lightmap read bicubically from its B-spline's weights' sums (low, high) and places (texels).
+vec4 gi_lightmap_bicubic(float plane, vec2 low, vec2 high, vec2 low_place, vec2 high_place) {
+    return low.y * (low.x * gi_lightmap_plane(low_place, plane) + high.x * gi_lightmap_plane(vec2(high_place.x, low_place.y), plane))
+         + high.y * (low.x * gi_lightmap_plane(vec2(low_place.x, high_place.y), plane) + high.x * gi_lightmap_plane(high_place, plane));
+}
+
+// The lightmap's light from everywhere for a surface facing n at its place uv on it (nought to one), as around_diffuse
+// holds it: each texel keeps linear spherical harmonics of the light coming in (the light from all round, and its
+// lean along x, y and z, a colour each, already as a surface facing a way takes them), read bicubically (a B-spline,
+// four bilinear reads a plane) so its texels do not show.
+vec3 gi_lightmap_light(vec2 uv, vec3 n) {
+    vec2 at = uv * gi_lightmap.zw - vec2(0.5);
+    vec2 base = floor(at);
+    vec2 f = at - base;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (vec2(1.0) - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (vec2(4.0) - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w2 = (vec2(1.0) + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    vec2 low = w0 + w1;
+    vec2 high = w2 + w3;
+    vec2 low_place = base - vec2(0.5) + w1 / low;
+    vec2 high_place = base + vec2(1.5) + w3 / high;
+    vec4 first = gi_lightmap_bicubic(0.0, low, high, low_place, high_place);
+    vec4 second = gi_lightmap_bicubic(1.0, low, high, low_place, high_place);
+    vec4 third = gi_lightmap_bicubic(2.0, low, high, low_place, high_place);
+    vec3 along_x = vec3(first.a, second.r, second.g);
+    vec3 along_y = vec3(second.b, second.a, third.r);
+    vec3 light = first.rgb + along_x * n.x + along_y * n.y + third.gba * n.z;
+    return max(light, vec3(0.0)) * gi_lightmap_settings.x;
+}
+
+// The probes' light at p facing n (its probes found by placed_n), from the finest cascade that holds it, blended into
+// the next over its edge as much as each sees the point; `otherwise` (and the same in gi_reflected) where none does.
+vec4 gi_probe_light(vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer, vec3 mirror, vec4 otherwise, float least_seen) {
+    gi_reflected = otherwise;
+    vec4 found = otherwise;
+    int count = int(gi_probe_grid.w);
+    bool searching = true;
+    for (int cascade = 0; cascade < 4; cascade = cascade + 1) {
+        if (searching && cascade < count) {
+            vec4 place = gi_probe_cascades[cascade];
+            vec3 grid = (p - place.xyz) / place.w;
+            vec3 room = min(grid - vec3(0.5), gi_probe_grid.xyz - vec3(1.5) - grid);
+            float edge = min(room.x, min(room.y, room.z));
+            if (edge > 0.0) {
+                searching = false;
+                found = gi_cascade_light(cascade, p, placed_n, n, to_viewer, mirror, otherwise, least_seen);
+                float kept = clamp(edge / gi_probe_settings.w, 0.0, 1.0);
+                if (kept < 1.0 && cascade + 1 < count) {
+                    float inner_seen = gi_seen;
+                    vec4 inner_reflected = gi_reflected;
+                    vec4 outer = gi_cascade_light(cascade + 1, p, placed_n, n, to_viewer, mirror, otherwise, least_seen);
+                    float inner_share = kept * inner_seen;
+                    float outer_share = (1.0 - kept) * gi_seen;
+                    float toward_outer = inner_share + outer_share > 0.000001 ? outer_share / (inner_share + outer_share) : 0.0;
+                    found = mix(found, outer, toward_outer);
+                    gi_reflected = mix(inner_reflected, gi_reflected, toward_outer);
+                }
+            }
+        }
+    }
+    return found;
+}
+
+// What the screen's passes found at this pixel in the half-sized picture whose corner in the atlas is `corner`: its
+// four texels round the pixel, each as much as its depth is this pixel's (the half-sized depths are their own
+// picture's alpha), so that what lies across an edge does not bleed over it.
+vec4 gi_screen_read(vec2 corner, vec2 pixel, vec3 p) {
+    vec2 half_place = clamp(pixel * 0.5 - vec2(0.5), vec2(0.0), gi_screen_size.zw - vec2(1.0));
+    vec2 base = floor(half_place);
+    vec2 fraction = half_place - base;
+    float depth_here = dot(view_depth_row.xyz, p) + view_depth_row.w;
+    vec4 sum = vec4(0.0);
+    float weights = 0.0;
+    for (int texel = 0; texel < 4; texel = texel + 1) {
+        vec2 offset = vec2(float(texel & 1), float(texel >> 1));
+        vec2 at = min(base + offset, gi_screen_size.zw - vec2(1.0));
+        vec2 share = mix(vec2(1.0) - fraction, fraction, offset);
+        float depth_there = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy + at), 0).a;
+        float near = 1.0 / (1.0 + abs(depth_there - depth_here) * 32.0 / max(depth_here, 0.01));
+        float weight = share.x * share.y * near * near + 0.00001;
+        sum = sum + texel_fetch(gi_atlas, ivec2(corner + at), 0) * weight;
+        weights = weights + weight;
+    }
+    return sum / weights;
+}
+
+// The light from nearby the screen found (rgb) and how open the point is (a).
+vec4 gi_screen_light(vec2 pixel, vec3 p) {
+    vec4 mean = gi_screen_read(gi_screen_places.xy, pixel, p);
+    return vec4(mean.rgb * gi_settings.y * gi_screen_settings.y, mean.a);
+}
+
+// What the screen reflects at this pixel (rgb) and how sure of it it is (a).
+vec4 gi_screen_reflection(vec2 pixel, vec3 p) {
+    vec4 read = gi_screen_read(gi_screen_places.zw, pixel, p);
+    return vec4(read.rgb * gi_settings.y, read.a);
+}
+
+// The light from everywhere for a surface the screen did not see (a toon pixel's or one seen through glass): the
+// probes', or `around` where they do not reach.
+vec3 gi_world_diffuse(vec3 p, vec3 n, vec3 to_viewer, vec3 around) {
+    if ((gi_flags & gi_has_probes) == 0u) {
+        return around;
+    }
+    return gi_probe_light(p, n, n, to_viewer, n, vec4(around, 1.0), gi_least_seen).rgb;
+}

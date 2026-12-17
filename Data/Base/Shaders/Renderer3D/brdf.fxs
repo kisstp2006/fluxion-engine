@@ -4,11 +4,12 @@
 // F82-tint Fresnel; Lambert; Zeltner's microfibre sheen; Belcour's thin film; and specular and horizon occlusion.
 // Included by the lit passes. Reads the lighting tables at slot 6: at the top left, what a surface of a roughness
 // reflects seen from an angle, (scale, bias) of its colour at a glance (Karis's split sum) in red and green; beside
-// it, lights.fxs's gloss transforms for area lights; under both, shadows.fxs's blue noise.
+// it, lights.fxs's gloss transforms for area lights; under both, shadows.fxs's blue noise; under that, a band for each
+// of lights.fxs's IES profiles.
 
 texture2d lighting_tables : 6;
 // The tables' texels across and down (Renderer3D's LightingTables).
-const vec2 lighting_tables_size = vec2(64.0, 96.0);
+const vec2 lighting_tables_size = vec2(64.0, 1120.0);
 
 const float pi = 3.14159265;
 const float inverse_pi = 0.31830989;

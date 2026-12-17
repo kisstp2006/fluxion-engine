@@ -73,5 +73,6 @@ compute(64) {
         pool[target_at].u = pool[source].u;
         pool[target_at].v = pool[source].v;
         pool[target_at].outline = outline_word != 0u ? packed_normal(normalize(outline)) : 0u;
+        pool[target_at].lightmap = pool[source].lightmap;
     }
 }

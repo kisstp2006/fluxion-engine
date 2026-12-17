@@ -4,6 +4,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Uuid = Fluxion.Id.Uuid;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -45,11 +46,31 @@ internal sealed class GpuScene : IDisposable
         public int BoneBase, WeightBase, BoundsBase, RegionA, RegionB;
         public bool UsingB;
         public long BentFrame;
+        /// <summary>The revision of the lightmap's places it was last written with.</summary>
+        public int LightmapRevision;
     }
 
     private readonly GeometryPool _pool;
     private readonly MaterialTable _materials;
     private readonly ResourceManager _resources;
+    private IReadOnlyDictionary<Uuid, Vector4>? _lightmapPlaces;
+    private int _lightmapRevision;
+    private bool _lightmapsChanged;
+
+    /// <summary>Where each lightmapped instance's lightmap UVs go on the world's lightmap (times xy, plus zw), by its
+    /// entity's id: a still instance whose mesh has lightmap UVs and is named here is lit by the lightmap. Every instance
+    /// is looked at again when these change.</summary>
+    internal IReadOnlyDictionary<Uuid, Vector4>? LightmapPlaces
+    {
+        get => _lightmapPlaces;
+        set
+        {
+            if (ReferenceEquals(value, _lightmapPlaces)) return;
+            (_lightmapPlaces, _lightmapsChanged) = (value, true);
+            _lightmapRevision++;
+        }
+    }
+
     private Slot[] _slots = new Slot[FirstInstances];
     private int[] _slotOf = new int[FirstInstances];
     private byte[] _mirror = [];
@@ -122,8 +143,10 @@ internal sealed class GpuScene : IDisposable
         (_maxSkinChunks, _maxBoundsChunks) = (0, 0);
         var transforms = world.ModuleOrAdd<Transforms3D>();
         world.TryGetModule<Deformations3D>(out var deformations);
-        var everything = !ReferenceEquals(world, _world) || world.Entities.Structure != _structure;
-        if (everything) Remap(world);
+        var remapped = !ReferenceEquals(world, _world) || world.Entities.Structure != _structure;
+        if (remapped) Remap(world);
+        var everything = remapped || _lightmapsChanged;
+        _lightmapsChanged = false;
         var mirrorAt = 0;
         foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
         {
@@ -326,9 +349,10 @@ internal sealed class GpuScene : IDisposable
         var matrix = placed.Matrix;
         var moved = kept.Mesh != entry.Index || matrix != kept.World;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
-        var casts = instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0;
+        var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
         if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)
-            && (gpu.Flags & (uint)InstanceFlags.CastsShadow) == casts && (gpu.Flags & CharacterMask) == character) return;
+            && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi)) == casts && (gpu.Flags & CharacterMask) == character
+            && kept.LightmapRevision == _lightmapRevision) return;
         if (moved)
         {
             kept.MovedFrame = _frame;
@@ -350,6 +374,7 @@ internal sealed class GpuScene : IDisposable
             if (material.DoubleSided) flags |= InstanceFlags.DoubleSided;
         }
         if (instance.CastShadow) flags |= InstanceFlags.CastsShadow;
+        if (instance.GiMode == GiMode3D.Off) flags |= InstanceFlags.NoGi;
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.Layers : 0;
         var bent = entry.Bendable && deformations?.Find(entity) is not null;
@@ -363,6 +388,14 @@ internal sealed class GpuScene : IDisposable
         {
             gpu.VertexBase = gpu.PreviousVertexBase = (uint)entry.VertexBase;
             gpu.Sphere = WorldSphere(mesh.Bounds, matrix, scale);
+        }
+        kept.LightmapRevision = _lightmapRevision;
+        gpu.Lightmap = default;
+        if (_lightmapPlaces is { } lightmapPlaces && mesh.LightmapUvs is not null && instance.GiMode == GiMode3D.Static && !bent
+            && lightmapPlaces.TryGetValue(_world!.Tree.UuidOf(entity), out var lightmapPlace))
+        {
+            flags |= InstanceFlags.Lightmapped;
+            gpu.Lightmap = lightmapPlace;
         }
         gpu.Flags = (uint)flags | character;
         Instances.Changed(slot, 1);
