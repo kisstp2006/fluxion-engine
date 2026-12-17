@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A 3D emitter's particles on the GPU (ParticleRenderer3D): what a particle holds, the emitter's numbers at uniform
+// slot 4, and how a particle starts and moves. Its places come first in its buffer, each starting a particle once a
+// cycle at its share of the cycle, then a ring of those let go of at once. Every random number a particle starts with is
+// a hash of the emitter's seed, its place and the cycle it starts in, so the same emitter makes the same particles.
+// Included by particles-move.fxs, particles-light.fxs, particles-sort.fxs and particles-draw.fxs.
+
+// A particle, as ParticleRenderer3D.Particle lays it out: the element of the buffers that hold them, read into the
+// five vectors below while it is worked on.
+struct Particle {
+    // Where it is (the world's, or the emitter's where it moves with it) and how old it is, in seconds.
+    vec4 place;
+    // How fast it goes, in metres a second, and how long it lives: it is alive while its age is under this.
+    vec4 velocity;
+    // How its picture is turned and how fast it turns, in radians; its scale; and a number of its own, from nought to
+    // one, which picks its frame where they do not play.
+    vec4 turning;
+    // Its colour as it starts, linear.
+    vec4 tint;
+    // Its own pushes: along its way, away from the emitter, round its y; and its damping.
+    vec4 pushes;
+}
+
+uniform ParticleEmitter : 4 {
+    // The emitter's rows, where it is now: a point's x in the world is dot(emitter_x, vec4(point, 1.0)).
+    vec4 emitter_x;
+    vec4 emitter_y;
+    vec4 emitter_z;
+    // How it is turned, a quaternion.
+    vec4 emitter_turn;
+    // The starts that spawn this frame are from x seconds into the cycle the frame counts from (particle_cycle_base) to
+    // y seconds into the cycle particle_to_cycle after it, the second not taken: each edge a whole cycle and seconds
+    // into it, the same for the edge two frames share, so that no start falls between them; z is unused, and w how far
+    // the living move on.
+    vec4 particle_window;
+    // The cycle: its lifetime, the share of it the starts are spread over, how much of a life may be lost at random,
+    // and the spread of the ways particles go, in radians.
+    vec4 particle_cycle;
+    // A sphere's or a ring's radius, and half the box's size.
+    vec4 particle_shape;
+    // The way particles go, and the least speed.
+    vec4 particle_direction;
+    // The pull of gravity, the world's way, and the most speed.
+    vec4 particle_gravity;
+    // The least and most pushes along the way and away from the emitter.
+    vec4 particle_linear_radial;
+    // The least and most pushes round its y, and damping.
+    vec4 particle_tangential_damping;
+    // The least and most angle a picture starts turned by, and spin.
+    vec4 particle_turning;
+    // The least and most scale, what it is multiplied by at the end, and the size at a scale of one, in metres.
+    vec4 particle_scales;
+    // Its colours, linear: a particle's first, times a colour between white and the second, and what it is multiplied
+    // by at the end.
+    vec4 particle_colour;
+    vec4 particle_colour_random;
+    vec4 particle_colour_end;
+    // The frames across and down its picture, how many times they play over a life, and how far it fades out before
+    // what is behind it, in metres.
+    vec4 particle_frames;
+    // How much longer a particle lying along its way is a metre a second; its picture's code (a place in the picture
+    // table times eight plus its sampler, or -1 for none); the rest unused.
+    vec4 particle_stretch;
+    uint particle_places;
+    uint particle_seed;
+    // The number of the cycle the window counts from.
+    uint particle_cycle_base;
+    uint particle_flags;
+    // Its places and its burst ring together.
+    uint particle_capacity;
+    // The frame's burst: where in the ring its first goes, how many, and the first's own number.
+    uint particle_burst_first;
+    uint particle_burst_count;
+    uint particle_burst_serial;
+    // How many cycles after the one the frame counts from its window ends in.
+    uint particle_to_cycle;
+}
+
+// particle_flags: the emission shape in its first three bits; then the bits below; the curves of the scale and the
+// colour in two bits each from bit 8; how it faces the camera from bit 12, and how it is blended from bit 14.
+const uint particle_shape_mask = 7u;
+const uint particle_local = 8u;
+const uint particle_one_shot = 16u;
+const uint particle_clear = 32u;
+const uint particle_along_velocity = 64u;
+const uint particle_unshaded = 128u;
+const uint particle_sorted = 65536u;
+const uint particle_no_depth_test = 262144u;
+const uint particle_scale_curve_shift = 8u;
+const uint particle_colour_curve_shift = 10u;
+const uint particle_billboard_shift = 12u;
+const uint particle_blend_shift = 14u;
+const uint shape_point = 0u;
+const uint shape_sphere = 1u;
+const uint shape_sphere_surface = 2u;
+const uint shape_box = 3u;
+const uint shape_ring = 4u;
+const uint billboard_disabled = 0u;
+const uint billboard_enabled = 1u;
+const uint billboard_y_only = 2u;
+const uint blend_alpha = 0u;
+const uint blend_additive = 1u;
+const uint blend_subtractive = 2u;
+const uint blend_multiply = 3u;
+// The longest a step of a particle's moving is, in seconds: a longer time is moved in steps this long.
+const float particle_longest_step = 0.0333333;
+// The most steps a particle is moved in at once: a preprocess of the longest, 600 seconds.
+const uint particle_most_steps = 18000u;
+// What a burst's particles' numbers are told apart from the places' by.
+const uint particle_burst_salt = 2654435769u;
+const float particle_tau = 6.2831853;
+const float particle_pi = 3.1415927;
+
+// A whole number's hash (a step of PCG, Jarzynski and Olano 2020).
+uint particle_hash(uint value) {
+    uint state = value * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// The random numbers a particle starts with: drawn one after another from the hash of its seed, its place and cycle.
+private uint particle_random_state;
+
+void particle_random_begin(uint seed, uint place, uint cycle) {
+    particle_random_state = particle_hash(seed ^ particle_hash(place ^ particle_hash(cycle)));
+}
+
+float particle_random() {
+    particle_random_state = particle_hash(particle_random_state);
+    return float(particle_random_state >> 8u) * (1.0 / 16777216.0);
+}
+
+// The particle worked on: its five vectors as the buffer holds them.
+private vec4 part_place;
+private vec4 part_velocity;
+private vec4 part_turning;
+private vec4 part_tint;
+private vec4 part_pushes;
+
+bool particle_alive() {
+    return part_place.w < part_velocity.w;
+}
+
+vec3 particle_rotated(vec4 turn, vec3 v) {
+    vec3 t = 2.0 * cross(turn.xyz, v);
+    return v + turn.w * t + cross(turn.xyz, t);
+}
+
+vec3 particle_unrotated(vec4 turn, vec3 v) {
+    return particle_rotated(vec4(-turn.xyz, turn.w), v);
+}
+
+// A way within spread radians of way, at random: evenly over the cap of the sphere it cuts.
+vec3 particle_within(vec3 way, float spread) {
+    float way_length = length(way);
+    vec3 axis = way_length > 0.000001 ? way / way_length : vec3(0.0, 1.0, 0.0);
+    float lowest = cos(clamp(spread, 0.0, particle_pi));
+    float z = mix(1.0, lowest, particle_random());
+    float around = particle_random() * particle_tau;
+    float out_of = sqrt(max(1.0 - z * z, 0.0));
+    vec3 side = normalize(abs(axis.x) < 0.9 ? cross(axis, vec3(1.0, 0.0, 0.0)) : cross(axis, vec3(0.0, 1.0, 0.0)));
+    vec3 other = cross(axis, side);
+    return axis * z + side * (out_of * cos(around)) + other * (out_of * sin(around));
+}
+
+// A new particle at the emitter, its random numbers begun, made the one worked on.
+void particle_spawn() {
+    uint shape = particle_flags & particle_shape_mask;
+    vec3 offset = vec3(0.0);
+    if (shape == shape_sphere || shape == shape_sphere_surface) {
+        vec3 way = particle_within(vec3(0.0, 1.0, 0.0), particle_pi);
+        float reach = shape == shape_sphere ? particle_shape.x * pow(particle_random(), 1.0 / 3.0) : particle_shape.x;
+        offset = way * reach;
+    } else if (shape == shape_box) {
+        float x = (particle_random() * 2.0 - 1.0) * particle_shape.y;
+        float y = (particle_random() * 2.0 - 1.0) * particle_shape.z;
+        float z = (particle_random() * 2.0 - 1.0) * particle_shape.w;
+        offset = vec3(x, y, z);
+    } else if (shape == shape_ring) {
+        float angle = particle_random() * particle_tau;
+        offset = vec3(cos(angle), 0.0, sin(angle)) * particle_shape.x;
+    }
+    float speed = mix(particle_direction.w, particle_gravity.w, particle_random());
+    vec3 velocity = particle_within(particle_direction.xyz, particle_cycle.w) * speed;
+    vec3 place = offset;
+    if ((particle_flags & particle_local) == 0u) {
+        place = vec3(dot(emitter_x, vec4(offset, 1.0)), dot(emitter_y, vec4(offset, 1.0)), dot(emitter_z, vec4(offset, 1.0)));
+        velocity = particle_rotated(emitter_turn, velocity);
+    }
+    float rotation = mix(particle_turning.x, particle_turning.y, particle_random());
+    float spin = mix(particle_turning.z, particle_turning.w, particle_random());
+    float life = particle_cycle.x * (1.0 - clamp(particle_cycle.z, 0.0, 1.0) * particle_random());
+    float scale = mix(particle_scales.x, particle_scales.y, particle_random());
+    float shade = particle_random();
+    float along = mix(particle_linear_radial.x, particle_linear_radial.y, particle_random());
+    float radial = mix(particle_linear_radial.z, particle_linear_radial.w, particle_random());
+    float tangential = mix(particle_tangential_damping.x, particle_tangential_damping.y, particle_random());
+    float damping = mix(particle_tangential_damping.z, particle_tangential_damping.w, particle_random());
+    float pick = particle_random();
+    part_place = vec4(place, 0.0);
+    part_velocity = vec4(velocity, life);
+    part_turning = vec4(rotation, spin, scale, pick);
+    part_tint = particle_colour * mix(vec4(1.0), particle_colour_random, vec4(shade));
+    part_pushes = vec4(along, radial, tangential, damping);
+}
+
+// The particle worked on moved on by dt seconds, a step at most: pulled, pushed, slowed, turned and aged.
+void particle_step(float dt) {
+    float age = part_place.w + dt;
+    if (age >= part_velocity.w) {
+        part_place = vec4(part_place.xyz, age);
+    } else {
+        bool local = (particle_flags & particle_local) != 0u;
+        vec3 origin = local ? vec3(0.0) : vec3(emitter_x.w, emitter_y.w, emitter_z.w);
+        // Gravity is the world's: in the emitter's own space, turned into it.
+        vec3 accel = local ? particle_unrotated(emitter_turn, particle_gravity.xyz) : particle_gravity.xyz;
+        vec3 velocity = part_velocity.xyz;
+        float speed = length(velocity);
+        if (part_pushes.x != 0.0 && speed > 0.0) {
+            accel = accel + velocity * (part_pushes.x / speed);
+        }
+        vec3 away = part_place.xyz - origin;
+        float away_length = length(away);
+        if (away_length > 0.0 && part_pushes.y != 0.0) {
+            accel = accel + away * (part_pushes.y / away_length);
+        }
+        float flat_distance = length(vec2(away.x, away.z));
+        if (flat_distance > 0.0 && part_pushes.z != 0.0) {
+            accel = accel + vec3(away.z, 0.0, -away.x) * (part_pushes.z / flat_distance);
+        }
+        velocity = velocity + accel * dt;
+        if (part_pushes.w > 0.0) {
+            float now = length(velocity);
+            if (now > 0.0) {
+                velocity = velocity * (max(now - part_pushes.w * dt, 0.0) / now);
+            }
+        }
+        part_velocity = vec4(velocity, part_velocity.w);
+        part_place = vec4(part_place.xyz + velocity * dt, age);
+        part_turning = vec4(part_turning.x + part_turning.y * dt, part_turning.yzw);
+    }
+}
+
+// The particle worked on moved on by seconds, in steps no longer than particle_longest_step.
+void particle_move(float seconds) {
+    if (seconds > 0.0 && particle_alive()) {
+        uint steps = uint(min(ceil(seconds / particle_longest_step), float(particle_most_steps)));
+        float dt = seconds / max(float(steps), 1.0);
+        [[dont_unroll]] for (uint taken = 0u; taken < steps && particle_alive(); taken = taken + 1u) {
+            particle_step(dt);
+        }
+    }
+}
+
+// How far t is along a curve: 0 even, 1 slowly first, 2 slowly last, 3 slowly at both (the quadratic eases).
+float particle_curve(uint kind, float t) {
+    float result = t;
+    if (kind == 1u) {
+        result = t * t;
+    } else if (kind == 2u) {
+        result = 1.0 - (1.0 - t) * (1.0 - t);
+    } else if (kind == 3u) {
+        result = t < 0.5 ? 2.0 * t * t : 1.0 - 2.0 * (1.0 - t) * (1.0 - t);
+    }
+    return result;
+}
+
+// How far through its life the particle worked on is, from nought to one.
+float particle_progress() {
+    return part_velocity.w > 0.0 ? clamp(part_place.w / part_velocity.w, 0.0, 1.0) : 1.0;
+}
+
+// Its scale as far through its life as it is.
+float particle_scale_now() {
+    float t = particle_curve((particle_flags >> particle_scale_curve_shift) & 3u, particle_progress());
+    return part_turning.z * mix(1.0, particle_scales.z, t);
+}
+
+// Its colour as far through its life as it is.
+vec4 particle_colour_now() {
+    float t = particle_curve((particle_flags >> particle_colour_curve_shift) & 3u, particle_progress());
+    return part_tint * mix(vec4(1.0), particle_colour_end, vec4(t));
+}
+
+// Where it is in the world: its own place, or the emitter's moving it.
+vec3 particle_world_place() {
+    vec3 result = part_place.xyz;
+    if ((particle_flags & particle_local) != 0u) {
+        result = vec3(dot(emitter_x, vec4(part_place.xyz, 1.0)), dot(emitter_y, vec4(part_place.xyz, 1.0)), dot(emitter_z, vec4(part_place.xyz, 1.0)));
+    }
+    return result;
+}

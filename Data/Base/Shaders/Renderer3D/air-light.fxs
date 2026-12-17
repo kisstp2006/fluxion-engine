@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light a lamp sends to a place in the air, before its shadow and before how the air there throws it on: what the
+// fog's cells (fog-inject.fxs) and the particles (particles-light.fxs) both take. Included after lights.fxs and
+// lighting.fxs.
+
+// How much of an area light's face is seen along out_way: a tube's side, or a rectangle's or disc's face at a slant.
+float lamp_face_seen(uint kind, vec3 out_way, vec3 facing, vec3 sides, vec3 rises) {
+    float result = 0.0;
+    if (kind == light_tube) {
+        float half_length = length(rises);
+        float along_axis = dot(out_way, rises) / max(half_length, 0.0001);
+        result = 4.0 * length(sides) * half_length * sqrt(max(1.0 - along_axis * along_axis, 0.0));
+    } else {
+        float face = kind == light_disc ? pi * length(sides) * length(rises) : 4.0 * length(sides) * length(rises);
+        result = face * max(dot(out_way, facing), 0.0);
+    }
+    return result;
+}
+
+// The light binned lamp index sends to p, its colour times what arrives (rgb), and how far away it is (w), or -1 there
+// where it does not reach; spread is a width squared the lamp is taken to be no nearer than.
+vec4 lamp_arriving(uint index, vec3 p, float spread) {
+    vec4 placed = light_at(index, 0u);
+    vec4 shines = light_at(index, 1u);
+    uint kind = uint(shines.w + 0.5);
+    vec3 to_middle = placed.xyz - p;
+    float distance_squared = dot(to_middle, to_middle);
+    vec4 result = vec4(0.0, 0.0, 0.0, -1.0);
+    if (kind < light_probe && distance_squared < placed.w * placed.w) {
+        float reach_distance = sqrt(distance_squared);
+        vec3 toward = to_middle / max(reach_distance, 0.0001);
+        vec4 tint = light_at(index, 2u);
+        vec4 shape = light_at(index, 3u);
+        vec4 sides = light_at(index, 4u);
+        vec4 rises = light_at(index, 5u);
+        // No nearer than a bulb's radius, or half an area light's diagonal.
+        float bulb = kind <= light_spot ? shape.z * shape.z : dot(sides.xyz, sides.xyz) + dot(rises.xyz, rises.xyz);
+        float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, bulb + spread + 0.0001);
+        if (kind == light_spot) {
+            arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
+        }
+        if (kind <= light_spot && (light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
+            arriving = arriving * profile_of(shape.w, -toward, shines.xyz, sides.xyz, rises.xyz);
+        }
+        if (kind >= light_rectangle) {
+            arriving = arriving * lamp_face_seen(kind, -toward, shines.xyz, sides.xyz, rises.xyz);
+        }
+        result = vec4(tint.rgb * arriving, reach_distance);
+    }
+    return result;
+}

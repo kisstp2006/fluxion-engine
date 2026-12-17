@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
+using Fluxion.Renderer2D;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
 
@@ -95,6 +96,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private static readonly DepthState Everything = new(false, false);
     /// <summary>What is drawn after the opaque surfaces is drawn where it is in front of them, and hides nothing after it.</summary>
     private static readonly DepthState InFront = new(true, false, Compare.Greater);
+    private static readonly DepthState CutInFront = new(true, true, Compare.Greater);
+    /// <summary>The farthest the particles' sort keys reach, in metres, where the camera's far plane is farther.</summary>
+    private const float FarthestSort = 10000;
     /// <summary>Light times its opacity over what is behind, and the opacity added to the alpha, which past one is how
     /// reactive the pixel is; light and weights added up; what is behind multiplied by what each lets through.</summary>
     private static readonly BlendState Over = new(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Add);
@@ -128,6 +132,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
     private readonly TransparentDraws3D _after;
+    private readonly ParticleRenderer3D _particles;
+    private readonly BillboardRenderer3D _billboards;
+    private readonly Func<CommandList, float, bool> _drawFlatFartherThan;
+    private readonly Action<CommandList> _rebindTransparent;
+    private int _particlesPass;
+
+    /// <summary>The emitters' particles on the GPU: for the tests.</summary>
+    internal ParticleRenderer3D ParticleRenderer => _particles;
     private readonly ToonRenderer3D _toon;
     /// <summary>Whether the frame's light is written in place by a compute pass too (line art), once a material is toon.</summary>
     private bool _lightStorage;
@@ -290,6 +302,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
             DepthOf = () => _graph!.TextureOf(_gDepth), PyramidOf = () => _graph!.TextureOf(_gPyramid), LightOf = () => _graph!.TextureOf(_gLight),
         };
+        _particles = new ParticleRenderer3D(_device, _shaders, MakeBillboardDraw);
+        _billboards = new BillboardRenderer3D(_device, resources, MakeBillboardDraw);
+        _drawFlatFartherThan = DrawFlatFartherThan;
+        _rebindTransparent = list => BindTransparent(list, _transparent);
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
         if (owner is null) _gi = new GiRenderer3D(_device, _shaders, resources, Materials.Bindless) { BindShading = BindHitShading };
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
@@ -358,7 +374,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
                             bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
-                            Format second = Format.None)
+                            Format second = Format.None, Topology topology = Topology.Triangles)
     {
         var (shader, _) = _shaders.Create(name, features, surfaces);
         var pipeline = _device.CreatePipeline(new PipelineSetup
@@ -366,6 +382,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Shader = shader,
             Attributes = attributes,
             Buffers = attributes.Length > 0 ? [new VertexBufferLayout(stride, step)] : [],
+            Topology = topology,
             Depth = depth,
             Blend = blend,
             Cull = Cull.None,
@@ -739,7 +756,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, _owner is not null,
             _frame, _width, _height);
-        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn;
+        GatherFlat(world, scene, lens, capturing is null && scene.DebugView == DebugView3D.None);
+        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn || _particles.Lighting;
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
@@ -808,7 +826,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_accumulatePass, weighted);
         _graph.SetEnabled(_revealPass, weighted);
         _graph.SetEnabled(_compositePass, weighted);
-        _graph.SetEnabled(_transparentPass, _after.SortedCount > 0);
+        _graph.SetEnabled(_transparentPass, _after.SortedCount > 0 || _particles.Drawing || _billboards.Drawing);
+        _graph.SetEnabled(_particlesPass, _particles.Count > 0);
         _toon.Begin(_camera.ViewProjection, _viewLayers, Pool.Vertices.Buffer);
         if (_toon.Made && _owner is null) Scene.OfferToon(_toon);
         _toon.Finish();
@@ -834,6 +853,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gi?.Enable(_graph);
         _sky.Upload();
         _fog.Upload();
+        _particles.Upload();
+        _billboards.Upload();
         _graph.Execute();
         if (capturing is null) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
@@ -1248,6 +1269,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             pass.Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);
             _shadows.ReadBy(pass);
         });
+        var particlesPass = graph.AddPass("particles", RecordParticles).Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);
+        _shadows.ReadBy(particlesPass);
+        _particlesPass = particlesPass.Index;
         _toonShadowPass = graph.AddPass("toon own shadows", ToonShadows).Reads(_gPool).Reads(_gAfterIndices).Draws(_gToonAtlas).Index;
         // The box decals are bound on the screen and binned with the lights; the mesh decals drawn into their buffer
         // once the depth is known.
@@ -1970,16 +1994,93 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
         list.BeginPass(pass);
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(pipeline);
+        BindTransparent(list, pipeline);
+        if (mode != TransparentDraws3D.Mode.Sorted)
+        {
+            _after.Record(list, mode);
+            list.EndPass();
+            return;
+        }
+        // The sprites cut by their alpha first, as the solid surfaces; then the flat things among the sorted surfaces,
+        // the farthest first.
+        if (_billboards.DrawSolid(list, _characterDecals.Untouched1x1, _linear)) BindTransparent(list, pipeline);
+        _after.Record(list, mode, _drawFlatFartherThan, _rebindTransparent);
+        DrawFlatFartherThan(list, float.NegativeInfinity);
+        list.EndPass();
+    }
+
+    /// <summary>What the surfaces drawn after the opaque ones read, bound with <paramref name="pipeline"/>: again after
+    /// a flat thing drawn among them. A frame with no such surfaces may have no pipeline made for them yet.</summary>
+    private void BindTransparent(CommandList list, Pipeline pipeline)
+    {
+        if (!pipeline.IsNone) list.SetPipeline(pipeline);
         BindView(list);
         BindPictures(list);
         BindLights(list, opaque: false);
         list.SetVertexBuffer(0, Pool.Vertices.Buffer);
         list.SetIndexBuffer(Pool.AfterIndices.Buffer, IndexFormat.U32);
         list.SetTexture(SlotColourPyramid, _colourPyramid, _trilinear);
-        _after.Record(list, mode);
-        list.EndPass();
     }
+
+    /// <summary>The sprites, labels and emitters farther along the view than <paramref name="along"/> not drawn yet, the
+    /// farthest first; whether any was drawn.</summary>
+    private bool DrawFlatFartherThan(CommandList list, float along)
+    {
+        var drew = false;
+        while (true)
+        {
+            var (sprite, emitter) = (_billboards.NextAlong, _particles.NextAlong);
+            var farthest = MathF.Max(sprite, emitter);
+            if (!(farthest > along)) return drew;
+            if (sprite >= emitter) _billboards.DrawNext(list, _characterDecals.Untouched1x1, _linear);
+            else _particles.DrawNext(list, _characterDecals.Untouched1x1, _linear);
+            drew = true;
+        }
+    }
+
+    /// <summary>The frame's sprites, labels and emitters, gathered where the frame is lit and not a probe's: their
+    /// pictures put in the table, and the emitters' blocks written.</summary>
+    private void GatherFlat(GameWorld world, Scene3D scene, in Camera3D lens, bool drawn)
+    {
+        var layers = drawn ? _viewLayers : 0;
+        var row = LightList.ViewDepthRow(_camera.View);
+        var far = float.IsFinite(lens.Far) ? MathF.Min(lens.Far, FarthestSort) : FarthestSort;
+        _particles.Gather(world, scene.Transforms, _camera, world.Time.Alpha, layers, far, Materials, row);
+        _billboards.Gather(world, scene.Transforms, _camera, world.Time.Alpha, layers, Materials, row);
+        _shadows.FrameDepthWanted = _particles.Drawing;
+    }
+
+    /// <summary>The "particles" pass: the emitters moved on, lit and sorted.</summary>
+    private void RecordParticles(CommandList list) => _particles.Record(list, BindParticleFrame, BindParticleLights);
+
+    private void BindParticleFrame(CommandList list)
+    {
+        BindView(list);
+        BindLighting(list);
+    }
+
+    private void BindParticleLights(CommandList list)
+    {
+        BindFogLights(list);
+        _fog.Bind(list);
+    }
+
+    /// <summary>The pipeline sprites, labels and particles are drawn with, an instance a quad, blended as
+    /// <paramref name="blend"/> says.</summary>
+    private Pipeline MakeBillboardDraw(SpriteBlend blend, BillboardRenderer3D.DepthWay depth) =>
+        Raster(Materials.Bindless ? "billboards" : "billboards-array", LightFormat,
+            depth switch { BillboardRenderer3D.DepthWay.Written => CutInFront, BillboardRenderer3D.DepthWay.None => Everything, _ => InFront }, FlatBlend(blend),
+            BillboardRenderer3D.Attributes, stride: BillboardRenderer3D.QuadBytes, step: VertexStep.PerInstance, topology: Topology.TriangleStrip);
+
+    /// <summary>How a flat thing's light meets the frame's: over it, added, taken away, or multiplying it. Alpha adds up as
+    /// the sorted surfaces' does, for how reactive a pixel is.</summary>
+    private static BlendState FlatBlend(SpriteBlend blend) => blend switch
+    {
+        SpriteBlend.Additive => new(true, BlendFactor.One, BlendFactor.One, BlendOp.Add, BlendFactor.One, BlendFactor.One, BlendOp.Add),
+        SpriteBlend.Subtractive => new(true, BlendFactor.One, BlendFactor.One, BlendOp.ReverseSubtract, BlendFactor.Zero, BlendFactor.One, BlendOp.Add),
+        SpriteBlend.Multiply => new(true, BlendFactor.DstColor, BlendFactor.Zero, BlendOp.Add, BlendFactor.Zero, BlendFactor.One, BlendOp.Add),
+        _ => Over,
+    };
 
     /// <summary>The weighted surfaces' light, over their weights, drawn over the frame's as much as they hide it.</summary>
     private void Composite(CommandList list)
@@ -2154,6 +2255,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _device.Destroy(_linear);
         _device.Destroy(_trilinear);
         _after.Dispose();
+        _particles.Dispose();
+        _billboards.Dispose();
         _toon.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();

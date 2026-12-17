@@ -20,6 +20,7 @@
 #include "shadow-moments.fxs"
 #include "sky-ambient.fxs"
 #include "fog.fxs"
+#include "air-light.fxs"
 
 readonly buffer vec4 light_spheres : 0;
 texture2d fog_reach : 2;
@@ -91,22 +92,6 @@ float fog_clumps(vec3 p) {
     return clamp(value * 2.0 - 0.5, 0.0, 1.0);
 }
 
-// How much of an area light is seen from the way out given, its area as it shows that way: what lights the fog as from
-// a point in its middle, times its nits. Its sides and rise are half its width and height (half its width round and
-// half its length for a tube, which shows its side).
-float fog_face_seen(uint kind, vec3 out_way, vec3 facing, vec3 sides, vec3 rises) {
-    float result = 0.0;
-    if (kind == light_tube) {
-        float half_length = length(rises);
-        float along_axis = dot(out_way, rises) / max(half_length, 0.0001);
-        result = 4.0 * length(sides) * half_length * sqrt(max(1.0 - along_axis * along_axis, 0.0));
-    } else {
-        float face = kind == light_disc ? pi * length(sides) * length(rises) : 4.0 * length(sides) * length(rises);
-        result = face * max(dot(out_way, facing), 0.0);
-    }
-    return result;
-}
-
 // A light's dust as texel 5 keeps it, and whether it moves fast (LightList.Dust).
 float fog_dust_of(float kept) {
     return kept < 0.0 ? -kept - 1.0 : kept;
@@ -118,38 +103,18 @@ float fog_dust_of(float kept) {
 private float light_fast;
 
 vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
-    vec4 placed = light_at(index, 0u);
-    vec4 shines = light_at(index, 1u);
-    uint kind = uint(shines.w + 0.5);
+    vec4 rises = light_at(index, 5u);
+    vec3 scattering = scatter + vec3(fog_dust_of(rises.w) * fog_albedo.w);
     vec3 result = vec3(0.0);
     light_fast = 0.0;
-    if (kind < light_probe) {
-        vec3 to_middle = placed.xyz - p;
-        float distance_squared = dot(to_middle, to_middle);
-        vec4 rises = light_at(index, 5u);
-        vec3 scattering = scatter + vec3(fog_dust_of(rises.w) * fog_albedo.w);
-        if (distance_squared < placed.w * placed.w && scattering.r + scattering.g + scattering.b > 0.0) {
+    if (scattering.r + scattering.g + scattering.b > 0.0) {
+        vec4 arriving = lamp_arriving(index, p, spread);
+        if (arriving.w >= 0.0) {
             light_fast = rises.w < 0.0 ? 1.0 : 0.0;
-            float reach_distance = sqrt(distance_squared);
-            vec3 toward = to_middle / max(reach_distance, 0.0001);
-            vec4 tint = light_at(index, 2u);
-            vec4 shape = light_at(index, 3u);
-            vec4 sides = light_at(index, 4u);
-            // No nearer than a bulb's radius, or half an area light's diagonal.
-            float bulb = kind <= light_spot ? shape.z * shape.z : dot(sides.xyz, sides.xyz) + dot(rises.xyz, rises.xyz);
-            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, bulb + spread + 0.0001);
-            if (kind == light_spot) {
-                arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
-            }
-            if (kind <= light_spot && (light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
-                arriving = arriving * profile_of(shape.w, -toward, shines.xyz, sides.xyz, rises.xyz);
-            }
-            if (kind >= light_rectangle) {
-                arriving = arriving * fog_face_seen(kind, -toward, shines.xyz, sides.xyz, rises.xyz);
-            }
-            if (arriving > 0.0) {
+            vec3 toward = (light_at(index, 0u).xyz - p) / max(arriving.w, 0.0001);
+            if (arriving.r + arriving.g + arriving.b > 0.0) {
                 float lit = moment_shadow(index, false, p, toward);
-                result = tint.rgb * scattering * (arriving * lit * fog_phase(dot(toward, ray), fog_height.w));
+                result = arriving.rgb * scattering * (lit * fog_phase(dot(toward, ray), fog_height.w));
             }
         }
     }

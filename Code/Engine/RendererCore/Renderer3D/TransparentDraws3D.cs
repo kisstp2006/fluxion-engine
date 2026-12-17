@@ -130,7 +130,12 @@ internal sealed class TransparentDraws3D : IDisposable
     }
 
     /// <summary>Records the draws of <paramref name="mode"/>, the pass and its pipeline already set.</summary>
-    public void Record(CommandList list, Mode mode)
+    public void Record(CommandList list, Mode mode) => Record(list, mode, null, null);
+
+    /// <summary>The draws of <paramref name="mode"/>; before each sorted one, <paramref name="drawFartherThan"/> draws
+    /// what else is farther along the view, and where it drew anything <paramref name="rebind"/> binds the pass's own
+    /// again.</summary>
+    public void Record(CommandList list, Mode mode, Func<CommandList, float, bool>? drawFartherThan, Action<CommandList>? rebind)
     {
         var (first, count, draws) = mode switch
         {
@@ -140,6 +145,7 @@ internal sealed class TransparentDraws3D : IDisposable
         };
         for (var at = 0; at < count; at++)
         {
+            if (drawFartherThan is not null && drawFartherThan(list, draws[at].Depth)) rebind?.Invoke(list);
             list.SetUniformBuffer(UniformSlot, _buffer, (uint)((first + at) * SlotBytes), SlotBytes);
             list.DrawIndexed(draws[at].IndexCount, 1, draws[at].FirstIndex, (int)draws[at].VertexBase);
         }

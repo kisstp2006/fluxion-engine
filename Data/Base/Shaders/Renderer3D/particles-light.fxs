@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light on each of an emitter's particles mixed by alpha, as the air takes it (particles.fxs): a thread a particle.
+// A mote has no side that faces a light and throws most of what it takes on forward, so each sun and lamp that reaches
+// it past its moment shadow (shadow-moments.fxs, as the fog's cells take them) is weighed by the Henyey-Greenstein phase
+// toward the eye, at g = 0.35 and one on average, as a matte card lit on half its side; the light from everywhere is the
+// sky's mean, or the world's ambient light. Written in exposed light, a colour of one giving it all back.
+#include "lighting.fxs"
+#include "brdf.fxs"
+#include "lights.fxs"
+#include "shadow-moments.fxs"
+#include "sky-ambient.fxs"
+#include "fog.fxs"
+#include "air-light.fxs"
+#include "particles.fxs"
+
+readonly buffer vec4 light_spheres : 0;
+readonly buffer Particle particles : 1;
+buffer vec4 particle_light : 2;
+
+// The phase's g, and the part of the light a mote's lit side gives back.
+const float particle_phase_g = 0.35;
+const float particle_lit_side = 0.5;
+
+// Henyey-Greenstein's phase at g, times four pi: one on average over the sphere.
+float particle_phase(float cosine) {
+    float g = particle_phase_g;
+    return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cosine, 0.0001), 1.5);
+}
+
+compute(64) {
+    uint index = global_id.x;
+    if (index < particle_capacity) {
+        part_place = particles[index].place;
+        part_velocity = particles[index].velocity;
+        vec4 light = vec4(0.0, 0.0, 0.0, 1.0);
+        if (particle_alive()) {
+            vec3 here = particle_world_place();
+            vec3 eye = eye_place.xyz;
+            vec3 look = eye_place.w > 0.5 ? eye_forward.xyz : normalize(here - eye);
+            vec3 around = fog_ambient.rgb;
+            if ((light_flags & lighting_has_sky) != 0u) {
+                ivec2 sky_corner = ivec2(int(sky_block_origin_x), int(sky_block_origin_y));
+                int sky_side = int(sky_block_side);
+                around = (environment_diffuse(sky_corner, sky_side, vec3(0.0, 1.0, 0.0)) + environment_diffuse(sky_corner, sky_side, vec3(0.0, -1.0, 0.0))) * 0.5;
+            }
+            vec3 direct = vec3(0.0);
+            [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
+                vec3 toward = -light_at(sun, 1u).xyz;
+                float lit = moment_shadow(sun, true, here, toward);
+                if (light_at(sun, 5u).x > 0.5) {
+                    lit = lit * cloud_sunlight(here, toward);
+                }
+                direct = direct + light_at(sun, 2u).rgb * (lit * particle_phase(dot(look, toward)));
+            }
+            [[dont_unroll]] for (uint at = 0u; at < binned_count; at = at + 1u) {
+                vec4 sphere = light_spheres[at];
+                vec3 off_middle = here - sphere.xyz;
+                if (dot(off_middle, off_middle) < sphere.w * sphere.w) {
+                    uint lamp = directional_count + at;
+                    vec4 arriving = lamp_arriving(lamp, here, 0.0);
+                    if (arriving.w >= 0.0 && arriving.r + arriving.g + arriving.b > 0.0) {
+                        vec3 toward = (light_at(lamp, 0u).xyz - here) / max(arriving.w, 0.0001);
+                        float lit = moment_shadow(lamp, false, here, toward);
+                        direct = direct + arriving.rgb * (lit * particle_phase(dot(look, toward)));
+                    }
+                }
+            }
+            light = vec4((around + direct * (particle_lit_side / pi)) * frame_exposure(), 1.0);
+        }
+        particle_light[index] = light;
+    }
+}

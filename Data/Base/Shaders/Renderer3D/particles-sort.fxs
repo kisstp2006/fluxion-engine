@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What sorting an emitter's particles from the farthest reads (particles-keys.fxs, particles-sort-local.fxs,
+// particles-sort-step.fxs): a bitonic sort of pairs, a key and a particle's index, two words a pair, the lowest key first.
+// The pairs are a power of two; those past the particles, and the dead, have the highest key and come last.
+
+buffer uint particle_order : 1;
+
+uniform ParticleSort : 6 {
+    // How many pairs, a power of two; the size of the runs being merged and how far apart the pairs compared are (for a
+    // group's own sort, nought: it sorts its runs whole); and how far away the farthest key is, in metres.
+    uint sort_count;
+    uint sort_run;
+    uint sort_apart;
+    float sort_far;
+}
+
+// The highest key: a dead particle's, and a pair past the particles'.
+const uint sort_last = 4294967295u;
+// The keys' steps over sort_far: as many as a float holds whole.
+const float sort_steps = 16777215.0;
+
+// Whether the pair at index belongs before the one at partner, in a run that goes up where its bit of run is nought.
+bool sort_swapped(uint index, uint run, uint first_key, uint second_key) {
+    bool rising = (index & run) == 0u;
+    return rising ? first_key > second_key : first_key < second_key;
+}

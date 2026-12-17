@@ -55,6 +55,7 @@ public sealed class Graphics3D : GameService
     {
         world.ModuleOrAdd<Scene3D>();
         world.ModuleOrAdd<Deformations3D>();
+        world.ModuleOrAdd<Particles3DWorld>();
     }
 
     protected override void Stop()

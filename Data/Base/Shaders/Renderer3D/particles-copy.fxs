@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An emitter's particles copied into its grown buffer (particles.fxs): a thread a particle, as many as both hold.
+#include "particles.fxs"
+
+buffer Particle grown : 0;
+readonly buffer Particle held : 1;
+
+compute(64) {
+    uint index = global_id.x;
+    uint both = buffer_length(grown) < buffer_length(held) ? buffer_length(grown) : buffer_length(held);
+    if (index < both) {
+        grown[index].place = held[index].place;
+        grown[index].velocity = held[index].velocity;
+        grown[index].turning = held[index].turning;
+        grown[index].tint = held[index].tint;
+        grown[index].pushes = held[index].pushes;
+    }
+}

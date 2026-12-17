@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// One step of the bitonic sort (particles-sort.fxs) whose pairs compared are too far apart for a group to hold: a thread
+// a pair, each comparing and swapping with the one sort_apart away.
+#include "particles-sort.fxs"
+
+compute(64) {
+    uint index = global_id.x;
+    uint partner = index ^ sort_apart;
+    if (index < sort_count && partner > index) {
+        uint first_key = particle_order[index * 2u];
+        uint second_key = particle_order[partner * 2u];
+        if (sort_swapped(index, sort_run, first_key, second_key)) {
+            uint first_index = particle_order[index * 2u + 1u];
+            particle_order[index * 2u] = second_key;
+            particle_order[index * 2u + 1u] = particle_order[partner * 2u + 1u];
+            particle_order[partner * 2u] = first_key;
+            particle_order[partner * 2u + 1u] = first_index;
+        }
+    }
+}
