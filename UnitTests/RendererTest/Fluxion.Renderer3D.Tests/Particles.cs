@@ -398,7 +398,8 @@ static class Particles
     }
 
     /// <summary>Debug lines drawn over the world through its camera and its depth at the picture's size: one before a
-    /// wall shows whole, one behind it is hidden, and one behind it drawn in x-ray shows faded over it.</summary>
+    /// wall shows whole, one behind it is hidden, and one behind it drawn in x-ray shows faded over it; and one running
+    /// from before the wall to behind the eye shows where it is before the eye, cut where it passes the eye.</summary>
     private static void DebugLines(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         const float LineWidth = 9;
@@ -410,6 +411,8 @@ static class Particles
         pen.Line(before - Vector3.UnitX, before + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(1, 0, 0, 1));
         pen.Line(behind - Vector3.UnitX, behind + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(0, 1, 0, 1));
         pen.With(depth: Fluxion.DebugDraw.Depth.XRay).Line(seen - Vector3.UnitX, seen + Vector3.UnitX, Fluxion.DebugDraw.Color.Rgba(0, 0, 1, 1));
+        var (pastFrom, pastTo) = (new Vector3(-1.2f, -0.3f, 0), new Vector3(-1.2f, -0.3f, 8));
+        pen.Line(pastFrom, pastTo, Fluxion.DebugDraw.Color.Rgba(1, 1, 0, 1));
         var device = graphics.Device;
         var target = device.CreateTexture(new TextureDesc
         {
@@ -424,13 +427,17 @@ static class Particles
             var view = graphics.World3D!.Value;
             using var lines = new Fluxion.DebugDraw.Renderer(device,
                 new Fluxion.DebugDraw.RendererOptions(Format.Rgba16Float, view.DepthFormat, view.ReversedDepth));
-            lines.Draw(canvas, new Fluxion.DebugDraw.Target(target, default, view.Depth), new Fluxion.DebugDraw.View(view.ViewProjection, graphics.Width, graphics.Height));
+            var clip = Fluxion.DebugDraw.ClipSpace.D3D with { ReverseZ = view.ReversedDepth };
+            lines.Draw(canvas, new Fluxion.DebugDraw.Target(target, default, view.Depth), new Fluxion.DebugDraw.View(view.ViewProjection, graphics.Width, graphics.Height, clip));
             var picture = new float[graphics.Width * graphics.Height * 4];
             stage.Renderer.ReadLinear(target, picture);
             var (shown, hidden, faded) = (Middle(stage, picture, before), Middle(stage, picture, behind), Middle(stage, picture, seen));
             check(Limit.AtMost(Vector3.Distance(shown, new Vector3(1, 0, 0)), 0.02), $"{path}: a debug line before a wall shows whole {Said(shown)}");
             check(Limit.AtMost(Vector3.Distance(hidden, WallColour), 0.02), $"{path}: and one behind it is hidden {Said(hidden)}");
             check(Limit.Above(faded.Z, faded.X + 0.1) && Limit.Above(faded.X, 0.1), $"{path}: and one behind it in x-ray shows faded over it {Said(faded)}");
+            var past = Middle(stage, picture, pastFrom + new Vector3(0, 0, 1));
+            check(Limit.Above(past.X, 0.9) && Limit.Above(past.Y, 0.9) && Limit.Below(past.Z, 0.1),
+                  $"{path}: and one running behind the eye shows where it is before it {Said(past)}");
         }
         finally
         {
