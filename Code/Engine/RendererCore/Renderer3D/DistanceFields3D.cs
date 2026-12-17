@@ -62,7 +62,7 @@ internal sealed class DistanceFields3D : IDisposable
     private const uint JobBytes = 32, PassBytes = 256;
 
     private readonly Device _device;
-    private readonly Pipeline _compose;
+    private readonly Pipeline _compose, _grow;
     private readonly Sampler _linear;
     private readonly ConcurrentQueue<(int Mesh, MeshDistanceField3D? Field)> _made = new();
     private readonly List<MeshDistanceField3D?> _fields = [];
@@ -105,6 +105,7 @@ internal sealed class DistanceFields3D : IDisposable
     {
         _device = device;
         _compose = shaders.CreateCompute("gi-field-compose");
+        _grow = shaders.CreateCompute("gi-mesh-field-grow");
         _linear = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
         // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
         var far = new Half[Side * Side * Side];
@@ -193,12 +194,34 @@ internal sealed class DistanceFields3D : IDisposable
     private (Texture Distances, Texture Surfaces) MakeAtlases(uint depth) =>
         (_device.CreateTexture(new TextureDesc
         {
-            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.R16Float, Usage = Usage.Sampled,
+            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.R16Float,
+            Usage = Usage.Sampled | Usage.Storage,
         }, label: "3D mesh distance fields"),
         _device.CreateTexture(new TextureDesc
         {
-            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rg32Float, Usage = Usage.Sampled,
+            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rg32Float,
+            Usage = Usage.Sampled | Usage.Storage,
         }, label: "3D mesh field surfaces"));
+
+    /// <summary>The atlases as they were, copied on the GPU into the deeper ones made in their place, then let go.</summary>
+    private void Deepen(Texture earlierDistances, Texture earlierSurfaces, uint earlierDepth)
+    {
+        const uint Group = 4;
+        var list = new CommandList(capacity: 12);
+        list.Barrier(MeshDistances, Access.Storage);
+        list.Barrier(MeshSurfaces, Access.Storage);
+        list.SetPipeline(_grow);
+        list.SetTexture(0, earlierDistances, _linear);
+        list.SetTexture(1, earlierSurfaces, _linear);
+        list.SetStorageTexture(0, MeshDistances);
+        list.SetStorageTexture(1, MeshSurfaces);
+        list.Dispatch(AtlasSide / Group, AtlasSide / Group, earlierDepth / Group);
+        list.Barrier(MeshDistances, Access.Read);
+        list.Barrier(MeshSurfaces, Access.Read);
+        _device.Submit(list);
+        _device.Destroy(earlierDistances);
+        _device.Destroy(earlierSurfaces);
+    }
 
     /// <summary>Starts the fields of meshes new to the pool, puts in those made since, follows the instances that moved
     /// or changed, and chooses the bricks composed this frame round <paramref name="eye"/>, whose first cascade's
@@ -276,9 +299,9 @@ internal sealed class DistanceFields3D : IDisposable
         return remade;
     }
 
-    /// <summary>A place in the atlases for mesh <paramref name="mesh"/>'s field, and its texels written there; the
-    /// atlases made deeper, and every field written again, when it does not fit, and the field made coarser when they
-    /// are as deep as they go.</summary>
+    /// <summary>A place in the atlases for mesh <paramref name="mesh"/>'s field, and its texels written there, after
+    /// which the atlas alone holds them; the atlases made deeper when it does not fit, what they hold copied on the GPU
+    /// with every field where it was, and the field made coarser when they are as deep as they go.</summary>
     private bool Allot(int mesh)
     {
         MeshDistanceField3D? field = _fields[mesh]!;
@@ -300,15 +323,11 @@ internal sealed class DistanceFields3D : IDisposable
                 HalvedCount++;
                 continue;
             }
-            _device.Destroy(MeshDistances);
-            _device.Destroy(MeshSurfaces);
+            var (earlierDistances, earlierSurfaces, earlierDepth) = (MeshDistances, MeshSurfaces, _atlasDepth);
             _atlasDepth *= 2;
             (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
+            Deepen(earlierDistances, earlierSurfaces, earlierDepth);
             remade = true;
-            _packer.Clear();
-            for (var other = 0; other < _fields.Count; other++)
-                if (other != mesh && _fields[other] is { } kept && _packer.TryPlace((uint)kept.Width, (uint)kept.Height, (uint)kept.Depth, _atlasDepth, out var again))
-                    Write(other, again);
         }
         Write(mesh, place);
         return remade;
@@ -327,6 +346,7 @@ internal sealed class DistanceFields3D : IDisposable
             AtlasX = place.X, AtlasY = place.Y, AtlasZ = place.Z,
             Size = (uint)field.Width | (uint)field.Height << 8 | (uint)field.Depth << 16, Voxel = new Vector4(field.Voxel, field.Deepest),
         });
+        field.LetGo();
     }
 
     /// <summary>Each cascade's window of bricks round the eye; the bricks that came into a window since last frame are
@@ -634,6 +654,7 @@ internal sealed class DistanceFields3D : IDisposable
     public void Dispose()
     {
         _device.Destroy(_compose);
+        _device.Destroy(_grow);
         _device.Destroy(_linear);
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
@@ -658,8 +679,6 @@ internal sealed class DistanceFields3D : IDisposable
         private const uint Cell = 4;
         private readonly uint _across = width / Cell, _down = height / Cell;
         private readonly uint[] _backs = new uint[width / Cell * (height / Cell)];
-
-        public void Clear() => Array.Clear(_backs);
 
         public bool TryPlace(uint boxWidth, uint boxHeight, uint boxDepth, uint depth, out (uint X, uint Y, uint Z) place)
         {

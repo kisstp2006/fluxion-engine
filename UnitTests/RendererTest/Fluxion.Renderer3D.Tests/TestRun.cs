@@ -152,6 +152,8 @@ sealed class TestRun
         table.Append(Seconds(_times.Sum(time => time.Seconds)).PadLeft(CellWidth + 2)).Append('\n');
         Console.Write(table.ToString());
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The run took {Stopwatch.GetElapsedTime(_started).TotalSeconds:0.0} s."));
+        using (var process = Process.GetCurrentProcess())
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:0.00} GB."));
         if (_near.Count > 0)
         {
             Console.WriteLine($"\nPassed within {Limit.NearShare:P0} of their limits:");

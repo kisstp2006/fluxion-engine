@@ -38,11 +38,15 @@ internal sealed class MeshDistanceField3D
     /// <summary>How far inside it its deepest voxel is, about half the thickness of its thickest part; nought for a mesh
     /// with no inside (a plane, or faces that show both sides), which is thickened where it is read.</summary>
     public float Deepest { get; }
-    /// <summary>x fastest, then y, then z.</summary>
-    public Half[] Distances { get; }
+    /// <summary>x fastest, then y, then z; empty once the atlas holds them.</summary>
+    public Half[] Distances { get; private set; }
     /// <summary>Two floats a voxel, each a whole number: the nearest triangle's material's place in the material table, and
-    /// its picture place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>).</summary>
-    public float[] Surfaces { get; }
+    /// its picture place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>);
+    /// empty once the atlas holds them.</summary>
+    public float[] Surfaces { get; private set; }
+
+    /// <summary>Its voxels let go once the atlas holds them; its size and place stay, for its instances' boxes.</summary>
+    public void LetGo() => (Distances, Surfaces) = ([], []);
 
     /// <summary>The field of <paramref name="mesh"/>, whose surfaces are drawn with the materials at
     /// <paramref name="surfaceMaterials"/>, those that show both faces where <paramref name="surfaceTwoSided"/> says;
