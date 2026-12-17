@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The world's depth at the picture's size, for what is drawn over the world and hidden by it (debug drawing): each
+// pixel takes the depth of the drawn world's pixel it falls in, the world drawn smaller where it is upscaled.
+
+texture2d world_depth : 0;
+
+// Where on the picture, from its top left (0, 0) to its bottom right (1, 1).
+varying vec2 overlay_place;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    overlay_place = vec2(corner.x, 1.0 - corner.y);
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    frag_depth = texel_fetch(world_depth, ivec2(overlay_place * vec2(texture_size(world_depth, 0))), 0).x;
+}

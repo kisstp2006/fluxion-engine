@@ -14,7 +14,7 @@ public struct DebugViews
     public bool Colliders;
     /// <summary>Each moving body's centre of mass, with an arrow as long as a tenth of a second of its travel.</summary>
     public bool Bodies;
-    /// <summary>Each transform's axes, x red and y green, and a line to what it hangs from.</summary>
+    /// <summary>Each transform's axes, x red, y green and z blue, and a line to what it hangs from.</summary>
     public bool Transforms;
     /// <summary>Each visible sprite's outline.</summary>
     public bool Sprites;
@@ -22,8 +22,10 @@ public struct DebugViews
     public bool Cameras;
     /// <summary>The frame's rate and length and what is in the world, in pixels at the top left.</summary>
     public bool Stats;
+    /// <summary>The floor that navigation walks: each region's polygons.</summary>
+    public bool Navigation;
 
-    public readonly bool Any => Colliders || Bodies || Transforms || Sprites || Cameras || Stats;
+    public readonly bool Any => Colliders || Bodies || Transforms || Sprites || Cameras || Stats || Navigation;
 }
 
 /// <summary>Writes a part of the stats view's second line: what a plugin counts.</summary>
@@ -60,6 +62,9 @@ public sealed class DebugDrawing : WorldModule, IScriptCurrent<DebugDrawing>
 
     /// <summary>Draws in the world, for this frame: through the world's camera.</summary>
     public Pen World2D => Frame.Pen();
+    /// <summary>Draws in a 3D world, for this frame: through its camera, hidden by what it drew in front as the pen's
+    /// depth says.</summary>
+    public Pen World3D => Frame.Pen();
     /// <summary>Draws in screen pixels from the top left, for this frame.</summary>
     public Pen Screen => Frame.Pen().Screen();
     /// <summary>Draws in the world from a fixed system: until the next fixed step.</summary>
@@ -99,6 +104,27 @@ public sealed class DebugDrawing : WorldModule, IScriptCurrent<DebugDrawing>
     /// <summary>A dot in the world, <paramref name="size"/> pixels across on the screen, for this frame.</summary>
     [ScriptApi]
     public void Point(Vector2 at, float size, Color color) => World2D.Point2D(at, size, color);
+
+    /// <summary>A line in the 3D world, for this frame.</summary>
+    [ScriptApi]
+    public void Line3D(Vector3 from, Vector3 to, Color color) => World3D.Line(from, to, color);
+
+    /// <summary>An arrow in the 3D world, its head at <paramref name="to"/>, for this frame.</summary>
+    [ScriptApi]
+    public void Arrow3D(Vector3 from, Vector3 to, Color color) => World3D.Arrow(from, to, color);
+
+    /// <summary>A box's edges in the 3D world, from its least corner to its greatest, for this frame.</summary>
+    [ScriptApi]
+    public void Box3D(Vector3 min, Vector3 max, Color color) => World3D.Box(min, max, color);
+
+    /// <summary>A ball's three great circles in the 3D world, for this frame.</summary>
+    [ScriptApi]
+    public void Sphere3D(Vector3 center, float radius, Color color) => World3D.Sphere(center, radius, color);
+
+    /// <summary>Writes <paramref name="text"/> at a place in the 3D world, the same size in pixels however far, for this
+    /// frame.</summary>
+    [ScriptApi]
+    public void Text3D(Vector3 at, ReadOnlySpan<char> text, Color color) => World3D.Text(at, text, color);
 
     /// <summary>Writes <paramref name="text"/> on the screen at <paramref name="at"/> pixels from the top left,
     /// <paramref name="scale"/> times the font's size, for this frame.</summary>

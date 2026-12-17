@@ -97,6 +97,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What is drawn after the opaque surfaces is drawn where it is in front of them, and hides nothing after it.</summary>
     private static readonly DepthState InFront = new(true, false, Compare.Greater);
     private static readonly DepthState CutInFront = new(true, true, Compare.Greater);
+    private static readonly DepthState Overwrite = new(true, true, Compare.Always);
     /// <summary>The farthest the particles' sort keys reach, in metres, where the camera's far plane is farther.</summary>
     private const float FarthestSort = 10000;
     /// <summary>Light times its opacity over what is behind, and the opacity added to the alpha, which past one is how
@@ -237,6 +238,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly int[] _temporalPasses = new int[2];
 
     private RenderTarget _target;
+    // The world's depth at the picture's size, for the layers drawn over it that it hides (GraphicsDevice.World3D).
+    private Texture _overlayDepth;
+    private Pipeline _overlayDepthCopy;
+    private int _overlayDepthPass;
     private Vector4 _background;
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
@@ -855,7 +860,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _fog.Upload();
         _particles.Upload();
         _billboards.Upload();
+        var overlaid = capturing is null && graphics.WorldDepthWanted;
+        if (overlaid) MakeOverlayDepth();
+        _graph.SetEnabled(_overlayDepthPass, overlaid);
         _graph.Execute();
+        if (capturing is null) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
         if (capturing is null) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -1367,6 +1376,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
             .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
         _post.BuildSmaa(graph, () => _target, list => list.Timestamp(MarkShaded));
+        _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
         graph.Compile();
         _built = true;
     }
@@ -2159,6 +2169,44 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The picture into the layer's target, or for SMAA into a picture of the target's format that SMAA
     /// draws into the target: the tone pass's pipeline is made for the format the first time it is drawn into.</summary>
+    /// <summary>A depth at the picture's size for the layers over the world, made again when the picture's size
+    /// changes.</summary>
+    private void MakeOverlayDepth()
+    {
+        if (!_overlayDepth.IsNone)
+        {
+            var info = _device.InfoOf(_overlayDepth);
+            if (info.Width == _outWidth && info.Height == _outHeight) return;
+            _device.Destroy(_overlayDepth);
+        }
+        _overlayDepth = _device.CreateTexture(new TextureDesc
+        {
+            Width = _outWidth, Height = _outHeight, Format = DepthFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "3D depth for overlays");
+    }
+
+    /// <summary>The "depth for overlays" pass: the world's depth drawn at the picture's size (overlay-depth.fxs).</summary>
+    private void OverlayDepth(CommandList list)
+    {
+        if (_overlayDepthCopy.IsNone)
+        {
+            var (shader, _) = _shaders.Create("overlay-depth", depthOnly: true);
+            _overlayDepthCopy = _device.CreatePipeline(new PipelineSetup
+            {
+                Shader = shader, Depth = Overwrite, Cull = Cull.None, ColorFormats = [], DepthFormat = DepthFormat, Label = "overlay-depth",
+            });
+            _device.Destroy(shader);
+        }
+        var pass = new PassDesc();
+        pass.Depth = new DepthAttachment { Texture = _overlayDepth, Load = LoadOp.DontCare };
+        list.BeginPass(pass);
+        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
+        list.SetPipeline(_overlayDepthCopy);
+        list.SetTexture(0, _graph.TextureOf(_gDepth), _point);
+        list.Draw(3);
+        list.EndPass();
+    }
+
     private void Tone(CommandList list)
     {
         var format = ToneFormat();
@@ -2226,7 +2274,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal,
+            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
@@ -2235,7 +2283,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
+        ReadOnlySpan<Texture> textures = [_overlayDepth, _pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();

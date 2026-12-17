@@ -36,6 +36,12 @@ public abstract class RenderLayer
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
 
+/// <summary>A 3D world as its layer drew it this frame, for the layers over it to draw in it: the camera's
+/// view-projection, without the jitter its frames are gathered with, and the world's depth at the target's size, which
+/// is there only while <see cref="GraphicsDevice.WorldDepthWanted"/>. Its depth is reversed where
+/// <paramref name="ReversedDepth"/>: one is the nearest.</summary>
+public readonly record struct WorldView3D(System.Numerics.Matrix4x4 ViewProjection, Texture Depth, Format DepthFormat, bool ReversedDepth);
+
 /// <summary>The orders the engine's own layers are drawn in.</summary>
 public static class RenderOrder
 {
@@ -93,6 +99,11 @@ public sealed class GraphicsDevice : IDisposable
     /// window.</summary>
     public bool Capturing => _surface.IsNone;
     public IReadOnlyList<RenderLayer> Layers => _layers;
+    /// <summary>The 3D world as its layer drew it this frame, for the layers over it; none until one draws, each frame.</summary>
+    public WorldView3D? World3D { get; set; }
+    /// <summary>Whether a layer over the world wants to be hidden by it: the 3D layer then keeps its depth at the target's
+    /// size in <see cref="World3D"/>.</summary>
+    public bool WorldDepthWanted { get; set; }
 
     /// <summary>A device drawing into <paramref name="nativeWindow"/>, <paramref name="width"/> by
     /// <paramref name="height"/> pixels; with <paramref name="capture"/> it draws into a texture instead, for a picture
@@ -198,6 +209,7 @@ public sealed class GraphicsDevice : IDisposable
             _sorted = true;
         }
         Color4? clear = ClearColor;
+        World3D = null;
         foreach (var layer in _layers)
         {
             layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, clear));
@@ -217,6 +229,7 @@ public sealed class GraphicsDevice : IDisposable
     /// can no longer draw.</summary>
     public void DrawOnly(RenderLayer layer)
     {
+        World3D = null;
         layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, Color4.Black));
         if (!_surface.IsNone) Device.Present(_surface);
     }

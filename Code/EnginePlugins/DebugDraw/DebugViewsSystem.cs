@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.DebugDraw;
 using Fluxion.Ecs;
@@ -6,24 +7,26 @@ using Fluxion.Renderer2D;
 
 namespace Fluxion.Plugins.DebugDraw;
 
-/// <summary>Draws the views of <see cref="DebugDrawing.Views"/> that this plugin knows: transforms, sprites, cameras
-/// and the frame's numbers. The physics draws its own.</summary>
+/// <summary>Draws the views of <see cref="DebugDrawing.Views"/> that this plugin knows: transforms, 2D and 3D, sprites,
+/// cameras and the frame's numbers. The physics draws its own.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 public sealed class DrawDebugViews : GameSystem
 {
-    /// <summary>How long the axes are, in world units.</summary>
-    private const float Reach = 16;
+    /// <summary>How long the axes are, in world units; in metres in a 3D world.</summary>
+    private const float Reach = 16, Reach3D = 0.5f;
     private const float StatsScale = 2;
     private const float StatsLeft = 12, StatsTop = 12, StatsLine = 22;
 
     private DebugDrawing _debug = null!;
     private Transforms2D _transforms = null!;
+    private Transforms3D _transforms3D = null!;
     private Scene2D _scene = null!;
 
     protected override void OnAdded()
     {
         _debug = World.ModuleOrAdd<DebugDrawing>();
         _transforms = World.ModuleOrAdd<Transforms2D>();
+        _transforms3D = World.ModuleOrAdd<Transforms3D>();
         _scene = World.ModuleOrAdd<Scene2D>();
     }
 
@@ -32,7 +35,11 @@ public sealed class DrawDebugViews : GameSystem
         if (!_debug.Visible) return;
         ref readonly var views = ref _debug.Views;
         if (!views.Any) return;
-        if (views.Transforms) DrawTransforms();
+        if (views.Transforms)
+        {
+            DrawTransforms();
+            DrawTransforms3D();
+        }
         if (views.Sprites) DrawSprites();
         if (views.Cameras) DrawCameras();
         if (views.Stats) DrawStats();
@@ -57,6 +64,29 @@ public sealed class DrawDebugViews : GameSystem
                 ref var parentLocal = ref World.Entities.Find<Transform2D>(above);
                 if (System.Runtime.CompilerServices.Unsafe.IsNullRef(ref parentLocal)) continue;
                 if (_transforms.TryResolve(above, parentLocal, alpha, out var parent)) pen.Line2D(at, new Vector2(parent.X, parent.Y), Color.Gray);
+            }
+        }
+    }
+
+    /// <summary>Each 3D transform's axes, x red, y green and z blue, and a line to what it hangs from.</summary>
+    private void DrawTransforms3D()
+    {
+        var pen = _debug.World3D;
+        var alpha = Time.Alpha;
+        var tree = World.Tree;
+        foreach (var chunk in World.Entities.Query<Transform3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var entities = chunk.Entities;
+            for (var row = 0; row < places.Length; row++)
+            {
+                if (!_transforms3D.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
+                pen.Axes(placed.Matrix, Reach3D);
+                var above = tree.ParentOf(entities[row]);
+                if (above.IsNone) continue;
+                ref var parentLocal = ref World.Entities.Find<Transform3D>(above);
+                if (System.Runtime.CompilerServices.Unsafe.IsNullRef(ref parentLocal)) continue;
+                if (_transforms3D.TryResolve(above, parentLocal, alpha, out var parent)) pen.Line(placed.Position, parent.Position, Color.Gray);
             }
         }
     }

@@ -2,7 +2,7 @@
 // The 3D physics through a whole application with no window: 3D transforms; a crate falling onto a floor and the
 // contacts it sends; rays, ray casts and shape casts; an area a ball falls through; a character walking, stopped by a
 // wall and walking up a kerb; a pendulum on a joint; hull and mesh colliders made from registered meshes; a joint's
-// other body saved by its UUID; the scripting API; and steps that take no memory.
+// other body saved by its UUID; the scripting API; the debug views; and steps that take no memory.
 using System.Numerics;
 using System.Text;
 using Fluxion.Core.Application;
@@ -12,6 +12,7 @@ using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Plugins.DebugDraw;
 using Fluxion.Plugins.Physics3D;
 
 const float FixedStep = 1f / 60;
@@ -262,6 +263,23 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     var probe = copy.AddSystem(new RayProbe(castRay, new Vector3(0, 9, 0), new Vector3(0, 0, 0)));
     copy.Step();
     Check(probe.Hit.Collider == copy.Find("post").Id, $"and a script's ray meets the post: {probe.Hit}");
+}
+
+// ---- Debug views --------------------------------------------------------------------------------
+
+{
+    using var application = Make();
+    var world = Fresh(application);
+    Floor(world);
+    world.Spawn(Transform3D.At(0, 3, 0), new RigidBody3D(), Collider3D.Box(new Vector3(0.5f)));
+    var debug = world.ModuleOrAdd<DebugDrawing>();
+    Steps(world, 2);
+    Check(debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines == 0, "the views are off until a game turns them on");
+    debug.Views.Colliders = debug.Views.Bodies = true;
+    Steps(world, 2);
+    // Two boxes of twelve edges each, and the falling crate's cross of three lines.
+    var lines = debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines;
+    Check(lines >= 2 * 12 + 3, $"and then each collider's edges and the moving body's cross are drawn: {lines} lines");
 }
 
 // ---- No memory taken by a step --------------------------------------------------------------------

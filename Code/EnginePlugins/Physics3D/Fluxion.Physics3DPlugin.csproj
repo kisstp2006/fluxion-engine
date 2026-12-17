@@ -13,6 +13,7 @@
   <ItemGroup>
     <Using Include="System.Numerics" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
+    <ProjectReference Include="../DebugDraw/Fluxion.DebugDrawing.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-physics3d/Code/EnginePlugins/Physics3D/Managed/Fluxion.Physics3D/Fluxion.Physics3D.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />

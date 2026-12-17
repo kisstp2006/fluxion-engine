@@ -3,8 +3,8 @@
 // a .navmesh written and read back; maps of several meshes joined at their edges and by jumps, and narrowed by
 // blockers; agents keeping out of each other's way. Then through a whole application with no window: a region baked
 // from the colliders and a geometry source hanging from it, agents walking round a pillar, past each other, over a
-// link, through the other doorway and round a cart; a scene that keeps the mesh by its UUID; the scripting API; and
-// steps of walking agents that take no memory.
+// link, through the other doorway and round a cart; the debug view of the floor; a scene that keeps the mesh by its
+// UUID; the scripting API; and steps of walking agents that take no memory.
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -574,6 +574,13 @@ void WantTowardNext(Entity agent, float speed)
     world.Step();
     var other = Doorway();
     Check(changed == 2 && other * side < 0, $"an obstacle standing in it has it find the other: {changed}, {other}");
+    var debug = world.ModuleOrAdd<Fluxion.Plugins.DebugDraw.DebugDrawing>();
+    debug.Views.Navigation = true;
+    world.Step();
+    var edges = debug.Frame.Count(Fluxion.DebugDraw.Space.World).Lines;
+    var mesh = navigation.MeshOf(region.Get<NavigationRegion3D>().Value)!;
+    var corners = mesh.Polygons.Sum(polygon => (int)polygon.Count);
+    Check(edges == corners, $"and the navigation view draws each of its polygons' edges: {edges} of {corners}");
 }
 
 {
