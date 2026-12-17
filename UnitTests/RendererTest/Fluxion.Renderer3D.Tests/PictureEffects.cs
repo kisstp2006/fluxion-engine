@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+
+/// <summary>What is made of the frame's light after it is shaded: the glow keeping the light's sum while it spreads,
+/// the grading as its settings reckon it, depth of field as wide as the lens's circle of confusion and sharp where it
+/// focuses, motion blur as long as the shutter is open, SMAA smoothing a slanted edge and leaving a straight one, and
+/// the world drawn at half the picture's size and upscaled as sharp as it is drawn whole, and each quality preset drawing the
+/// world at its scale with every picture pass on.</summary>
+static class PictureEffects
+{
+    private static readonly Quaternion FacingCamera = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
+    /// <summary>scRGB's one, in nits; the paper white's, as the renderer starts.</summary>
+    private const float ScRgbWhite = 80, PaperWhite = 200;
+    /// <summary>What one of exposed light shows as in scRGB.</summary>
+    private const float Shown = PaperWhite / ScRgbWhite;
+    private const float MiddleGrey = 0.18f;
+    /// <summary>How near a square out of focus keeps to its light, as a share.</summary>
+    private const float FocusKept = 0.15f;
+    /// <summary>How far apart, on average as a share of white, a preset's picture may be from High's.</summary>
+    private const float PresetsApart = 0.05f;
+
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, Smaa, Upscaling, Fsr, Presets];
+        foreach (var part in parts)
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            part(graphics, files, path, check);
+            Console.WriteLine($"  {path}, {part.Method.Name}: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s");
+        }
+    }
+
+    /// <summary>A stage of black lit by nothing, its light shown in scRGB with no curve and far more headroom than it
+    /// needs, so that what a pass does to the light can be read back as light.</summary>
+    private static Stage Linear(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, out Entity environment, out Texture target,
+                                float? frameSeconds = null)
+    {
+        var stage = Lighting.Lit(graphics, files, path, out environment, frameSeconds);
+        stage.Renderer.Output = Output3D.ScRgb;
+        stage.Renderer.Peak = 100_000;
+        target = graphics.Device.CreateTexture(new TextureDesc
+        {
+            Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "picture effects");
+        return stage;
+    }
+
+    private static Handle<Material> Glowing(Stage stage, string name, float nits) =>
+        stage.Resources.Add(name, new Material { Name = name, Color = new Vector4(0, 0, 0, 1), Specular = 0, Emission = new Vector3(nits) });
+
+    /// <summary>The camera set to show <paramref name="nits"/> as <paramref name="aimed"/> of the exposed light.</summary>
+    private static void Expose(Stage stage, float nits, float aimed) => stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(nits / (aimed * 1.2f)));
+
+    private static float Sum(float[] picture, int channel = 1)
+    {
+        var sum = 0.0;
+        for (var at = channel; at < picture.Length; at += 4) sum += picture[at];
+        return (float)sum;
+    }
+
+    private static float At(float[] picture, uint width, int x, int y, int channel = 1) => picture[(y * (int)width + x) * 4 + channel];
+
+    /// <summary>One channel averaged over a block of pixels round a place.</summary>
+    private static float Around(float[] picture, uint width, int x, int y, int half = 2, int channel = 1)
+    {
+        var (sum, count) = (0f, 0);
+        for (var dy = -half; dy <= half; dy++)
+            for (var dx = -half; dx <= half; dx++, count++) sum += At(picture, width, x + dx, y + dy, channel);
+        return sum / count;
+    }
+
+    /// <summary>A row of a picture's channel, averaged over a few rows round it.</summary>
+    private static float[] Row(float[] picture, uint width, int y, int half = 2, int channel = 1)
+    {
+        var row = new float[width];
+        for (var x = 0; x < width; x++)
+        {
+            var sum = 0f;
+            for (var dy = -half; dy <= half; dy++) sum += At(picture, width, x, y + dy, channel);
+            row[x] = sum / (2 * half + 1);
+        }
+        return row;
+    }
+
+    /// <summary>How many pixels a rising or falling edge in <paramref name="row"/> takes from a tenth of the way between
+    /// its lowest and highest to nine tenths, crossings found between pixels.</summary>
+    private static float EdgeWidth(float[] row)
+    {
+        var (low, high) = (row.Min(), row.Max());
+        float Crossing(float share)
+        {
+            var level = low + (high - low) * share;
+            for (var x = 1; x < row.Length; x++)
+            {
+                var (a, b) = (row[x - 1], row[x]);
+                if ((a - level) * (b - level) <= 0 && a != b) return x - 1 + (level - a) / (b - a);
+            }
+            return float.NaN;
+        }
+        return MathF.Abs(Crossing(0.9f) - Crossing(0.1f));
+    }
+
+    // ---- Glow ----------------------------------------------------------------------------------------
+
+    /// <summary>A small bright square on black: the glow spreads its light round it, the farther the less, takes from
+    /// the square what it spreads, and keeps the picture's sum of light.</summary>
+    private static void Glow(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Linear(graphics, files, path, out var environment, out var target);
+        try
+        {
+            const float Nits = 1000, Aimed = 2;
+            stage.Place(stage.Mesh("square", Mesh3D.Plane(0.4f, Glowing(stage, "glowing", Nits))), Vector3.Zero, FacingCamera);
+            Expose(stage, Nits, Aimed);
+            var (middleX, middleY) = ((int)graphics.Width / 2, (int)graphics.Height / 2);
+            var plain = stage.DrawInto(target, 2);
+            environment.Get<Environment3D>().Value.Glow = true;
+            environment.Get<Environment3D>().Value.GlowIntensity = 0.2f;
+            var glowing = stage.DrawInto(target, 2);
+            var (before, after) = (Sum(plain), Sum(glowing));
+            check(Limit.AtMost(MathF.Abs(after - before), before * 0.02f) && Lighting.Finite(glowing),
+                $"{path}: the glow keeps the picture's sum of light ({after:0.#} against {before:0.#})");
+            var (centreBefore, centreAfter) = (Around(plain, graphics.Width, middleX, middleY), Around(glowing, graphics.Width, middleX, middleY));
+            check(Limit.Below(centreAfter, centreBefore * 0.95f) && Limit.Above(centreAfter, centreBefore * 0.7f),
+                $"{path}: the glow takes what it spreads from the square ({centreAfter:0.###} of {centreBefore:0.###})");
+            // The square is about seven pixels across; ten and forty pixels out from its middle.
+            var near = Around(glowing, graphics.Width, middleX + 10, middleY);
+            var far = Around(glowing, graphics.Width, middleX + 40, middleY);
+            var plainNear = Around(plain, graphics.Width, middleX + 10, middleY);
+            check(Limit.Above(near, plainNear + centreBefore * 0.002f) && Limit.Below(far, near) && Limit.Above(far, 0),
+                $"{path}: the glow spreads round the square, the farther the less ({near:0.####} ten pixels out, {far:0.####} forty)");
+            environment.Get<Environment3D>().Value.GlowSpread = 0.2f;
+            var close = stage.DrawInto(target, 2);
+            var closeFar = Around(close, graphics.Width, middleX + 40, middleY);
+            check(Limit.Below(closeFar, far * 0.8f), $"{path}: a smaller spread keeps the glow closer ({closeFar:0.####} forty pixels out)");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    // ---- Grading -------------------------------------------------------------------------------------
+
+    /// <summary>A grey wall exposed to middle grey and to two stops above and four below it and above, graded with
+    /// each setting alone, against what the setting reckons; the settings as they start change nothing.</summary>
+    private static void Grading(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Linear(graphics, files, path, out var environment, out var target);
+        try
+        {
+            const float Nits = 500;
+            stage.Place(stage.Mesh("wall", Mesh3D.Plane(20, Glowing(stage, "lit wall", Nits))), Vector3.Zero, FacingCamera);
+            var (middleX, middleY) = ((int)graphics.Width / 2, (int)graphics.Height / 2);
+            Vector3 Measured(float aimed, Func<Environment3D, Environment3D> grade)
+            {
+                environment.Get<Environment3D>().Value = grade(new Environment3D { AmbientIntensity = 0, Tonemap = Tonemap3D.Clip });
+                Expose(stage, Nits, aimed);
+                var picture = stage.DrawInto(target, 2);
+                return new Vector3(Around(picture, graphics.Width, middleX, middleY, channel: 0), Around(picture, graphics.Width, middleX, middleY),
+                    Around(picture, graphics.Width, middleX, middleY, channel: 2)) / Shown;
+            }
+            bool Near(Vector3 measured, Vector3 expected, float share = 0.03f) =>
+                Limit.AtMost(Vector3.Abs(measured - expected), Vector3.Max(Vector3.Abs(expected) * share, new Vector3(1e-4f)));
+            var plain = Measured(MiddleGrey, settings => settings);
+            check(Near(plain, new Vector3(MiddleGrey)), $"{path}: ungraded, middle grey shows as itself ({plain})");
+            var pivot = Measured(MiddleGrey, settings => settings with { Contrast = 2 });
+            check(Near(pivot, new Vector3(MiddleGrey)), $"{path}: contrast turns about middle grey ({pivot})");
+            var steeper = Measured(MiddleGrey * 4, settings => settings with { Contrast = 2 });
+            check(Near(steeper, new Vector3(MiddleGrey * 16)), $"{path}: a contrast of two shows two stops up as four ({steeper})");
+            var warm = Measured(MiddleGrey, settings => settings with { Temperature = 1 });
+            var white = new Vector3(1.16f, 1.02f, 0.84f);
+            white /= Vector3.Dot(white, new Vector3(0.2126f, 0.7152f, 0.0722f));
+            check(Near(warm, white * MiddleGrey), $"{path}: a warm temperature multiplies white by {white} ({warm / MiddleGrey})");
+            var dark = Measured(MiddleGrey / 16, settings => settings with { ShadowTint = new Color(1, 0.5f, 0.25f) });
+            var darkTint = new Vector3(1, Lighting.Decoded(0.5f), Lighting.Decoded(0.25f));
+            check(Near(dark, darkTint * (MiddleGrey / 16)), $"{path}: the dark takes the shadows' tint ({dark / (MiddleGrey / 16)})");
+            var bright = Measured(MiddleGrey * 16, settings => settings with { HighlightTint = new Color(0.25f, 0.5f, 1) });
+            check(Near(bright, new Vector3(darkTint.Z, darkTint.Y, darkTint.X) * (MiddleGrey * 16)),
+                $"{path}: the bright takes the highlights' tint ({bright / (MiddleGrey * 16)})");
+            // A red wall made grey: every channel its luminance.
+            stage.Place(stage.Mesh("red", Mesh3D.Plane(20, stage.Resources.Add("red", new Material
+            {
+                Name = "red", Color = new Vector4(0, 0, 0, 1), Specular = 0, Emission = new Vector3(Nits, Nits * 0.25f, Nits * 0.25f),
+            }))), new Vector3(0, 0, 0.5f), FacingCamera);
+            var grey = Measured(MiddleGrey, settings => settings with { Saturation = 0 });
+            var luminance = Vector3.Dot(new Vector3(1, 0.25f, 0.25f), new Vector3(0.2126f, 0.7152f, 0.0722f)) * MiddleGrey;
+            check(Near(grey, new Vector3(luminance)), $"{path}: a saturation of nought shows red as its luminance ({grey}, {luminance})");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    // ---- Depth of field ------------------------------------------------------------------------------
+
+    /// <summary>The thin lens's circle of confusion, as a radius in pixels of a picture <paramref name="height"/> high,
+    /// for a point <paramref name="distance"/> from a lens focused at <paramref name="focus"/>.</summary>
+    private static float CircleOf(Camera3D lens, DepthOfField3D settings, float distance, uint height)
+    {
+        var focal = settings.SensorHeight / 2 / MathF.Tan(lens.FieldOfView / 2);
+        var across = focal * focal / (lens.Aperture * (settings.FocusDistance - focal)) * MathF.Abs(distance - settings.FocusDistance) / distance;
+        return across / settings.SensorHeight * height / 2;
+    }
+
+    /// <summary>A long lens at f/1.4 focused five metres away: the edge of a bright plane in focus stays sharp, and
+    /// behind the focus and in front of it blurs as wide as the lens's circle of confusion; a small square out of
+    /// focus keeps its light.</summary>
+    private static void Focus(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Linear(graphics, files, path, out _, out var target);
+        try
+        {
+            const float Nits = 500, Aimed = 1, Distance = 5;
+            var lens = stage.Camera.Get<Camera3D>().Value with { FieldOfView = 12 * MathF.PI / 180, Aperture = 1.4f, Jitter = true };
+            stage.Camera.Get<Camera3D>().Value = lens;
+            var settings = new DepthOfField3D { FocusDistance = Distance, MostBlur = 0.1f };
+            stage.Camera.Add(settings);
+            Expose(stage, Nits, Aimed);
+            // A plane whose left edge is on the picture's middle, at the distance given.
+            var glowing = Glowing(stage, "edge", Nits);
+            var plane = stage.Place(stage.Mesh("edge", Mesh3D.Plane(40, glowing)), Vector3.Zero, FacingCamera);
+            var middleY = (int)graphics.Height / 2;
+            float WidthAt(float distance)
+            {
+                // The camera at z = 5 looks down -z; the plane's left edge on the view's middle at that distance.
+                plane.Get<Transform3D>().Value.Position = new Vector3(20, 0, Distance - distance);
+                var picture = stage.DrawInto(target, 48, averaged: 8);
+                return EdgeWidth(Row(picture, graphics.Width, middleY));
+            }
+            stage.Camera.Remove<DepthOfField3D>();
+            var plain = WidthAt(Distance);
+            stage.Camera.Add(settings);
+            var sharp = WidthAt(Distance);
+            check(Limit.AtMost(sharp, plain + 0.5f),
+                $"{path}: an edge in focus stays as sharp as without depth of field ({sharp:0.##} pixels from a tenth to nine tenths, {plain:0.##} without)");
+            foreach (var distance in (float[])[20, 2.5f])
+            {
+                var circle = CircleOf(lens, settings, distance, graphics.Height);
+                // A disc's edge goes from a tenth to nine tenths over 1.38 of its radius.
+                var expected = 1.38f * circle;
+                var width = WidthAt(distance);
+                check(Limit.AtLeast(width, expected * 0.65f) && Limit.AtMost(width, expected * 1.5f + 1),
+                    $"{path}: an edge {distance} metres away blurs over {width:0.#} pixels, as a circle of {circle:0.#} does ({expected:0.#})");
+            }
+            plane.Destroy();
+            var square = stage.Place(stage.Mesh("square", Mesh3D.Plane(0.1f, glowing)), new Vector3(0, 0, Distance - 20), FacingCamera);
+            stage.Camera.Remove<DepthOfField3D>();
+            var unblurred = stage.DrawInto(target, 48, averaged: 8);
+            stage.Camera.Add(settings);
+            var blurred = stage.DrawInto(target, 48, averaged: 8);
+            var (before, after) = (Sum(unblurred), Sum(blurred));
+            // What is behind reaches no further into what is nearer than its own circle, which keeps a wall's blurred edge
+            // clean; a small square over black keeps a little more than its light by it (13 % measured).
+            check(Limit.AtMost(MathF.Abs(after - before), before * FocusKept) && Lighting.Finite(blurred),
+                $"{path}: a square out of focus keeps its light ({after:0.##} against {before:0.##})");
+            square.Destroy();
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    // ---- Motion blur ---------------------------------------------------------------------------------
+
+    /// <summary>A bright bar moving across at twenty pixels a frame with the shutter open half of it: smeared ten pixels
+    /// wider and keeping its light, and not smeared at all without motion blur or with the bar still.</summary>
+    private static void Blur(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float FrameSeconds = 1f / 30;
+        using var stage = Linear(graphics, files, path, out _, out var target, FrameSeconds);
+        try
+        {
+            const float Nits = 500, Aimed = 1;
+            stage.Renderer.Antialiasing = Antialiasing3D.None;
+            stage.Camera.Get<Camera3D>().Value.Shutter = FrameSeconds / 2;
+            Expose(stage, Nits, Aimed);
+            // The camera at z = 5 with sixty degrees from top to bottom: a metre at z = 0 is this many pixels.
+            var pixelsPerMetre = graphics.Height / (2 * 5 * MathF.Tan(MathF.PI / 6));
+            const float PixelsPerFrame = 20;
+            var step = PixelsPerFrame / pixelsPerMetre;
+            var bar = stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.2f, 3, 0.1f), Glowing(stage, "bar", Nits))), Vector3.Zero);
+            var middleY = (int)graphics.Height / 2;
+            (float Width, float Sum) Smear(bool moving)
+            {
+                float[] picture = [];
+                for (var frame = 0; frame < 4; frame++)
+                {
+                    bar.Get<Transform3D>().Value.Position = new Vector3(moving ? (frame - 3) * step : 0, 0, 0);
+                    picture = stage.DrawInto(target);
+                }
+                var row = Row(picture, graphics.Width, middleY);
+                var peak = row.Max();
+                return (row.Count(value => value > peak * 0.05f), row.Sum());
+            }
+            var still = Smear(false);
+            var unblurred = Smear(true);
+            // Turned on straight after the bar stopped: the bar must be settled where it is through the change to the world.
+            stage.Camera.Add(new MotionBlur3D { MostBlur = 0.25f });
+            var stillBlurred = Smear(false);
+            var blurred = Smear(true);
+            const float Expected = PixelsPerFrame / 2;
+            check(Limit.AtMost(MathF.Abs(unblurred.Width - still.Width), 1) && Limit.AtMost(MathF.Abs(stillBlurred.Width - still.Width), 1),
+                $"{path}: a bar is not smeared without motion blur or while still ({unblurred.Width}, {stillBlurred.Width} pixels against {still.Width})");
+            var wider = blurred.Width - still.Width;
+            check(Limit.AtLeast(wider, Expected * 0.6f) && Limit.AtMost(wider, Expected * 1.4f + 1),
+                $"{path}: a bar moving {PixelsPerFrame} pixels a frame with the shutter open half of it is smeared {wider} pixels wider ({Expected})");
+            check(Limit.AtMost(MathF.Abs(blurred.Sum - still.Sum), still.Sum * 0.1f),
+                $"{path}: the smeared bar keeps its light ({blurred.Sum:0.#} against {still.Sum:0.#})");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    // ---- SMAA ----------------------------------------------------------------------------------------
+
+    /// <summary>A slanted edge of white on black: SMAA puts pixels between the two along it where there were none,
+    /// and leaves a straight edge and the picture's light as they were.</summary>
+    private static void Smaa(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Lighting.Lit(graphics, files, path, out _);
+        const float Nits = 500, Aimed = 0.8f;
+        Expose(stage, Nits, Aimed);
+        var plane = stage.Place(stage.Mesh("edge", Mesh3D.Plane(40, Glowing(stage, "edge", Nits))), new Vector3(20, 0, 0), FacingCamera);
+        (int Between, long Sum) Drawn(Antialiasing3D antialiasing, float turn)
+        {
+            stage.Renderer.Antialiasing = antialiasing;
+            var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn);
+            plane.Get<Transform3D>().Value.Rotation = rotation * FacingCamera;
+            plane.Get<Transform3D>().Value.Position = Vector3.Transform(new Vector3(20, 0, 0), rotation);
+            var picture = stage.Draw(2);
+            var (between, sum) = (0, 0L);
+            for (var at = 1; at < picture.Length; at += 4)
+            {
+                sum += picture[at];
+                if (picture[at] is > 40 and < 215) between++;
+            }
+            return (between, sum);
+        }
+        const float Slant = 0.12f;
+        var hard = Drawn(Antialiasing3D.None, Slant);
+        var smoothed = Drawn(Antialiasing3D.Smaa, Slant);
+        check(Limit.AtLeast(smoothed.Between, graphics.Height / 2) && Limit.Above(smoothed.Between, hard.Between * 4),
+            $"{path}: SMAA puts {smoothed.Between} pixels between black and white along a slanted edge ({hard.Between} without)");
+        check(Limit.AtMost(Math.Abs(smoothed.Sum - hard.Sum), hard.Sum / 100), $"{path}: SMAA keeps the picture's light ({smoothed.Sum} against {hard.Sum})");
+        var straight = Drawn(Antialiasing3D.None, 0);
+        var straightSmoothed = Drawn(Antialiasing3D.Smaa, 0);
+        check(Limit.AtMost(straightSmoothed.Between, straight.Between + graphics.Height / 16),
+            $"{path}: SMAA leaves a straight edge ({straightSmoothed.Between} pixels between, {straight.Between} without)");
+    }
+
+    // ---- Upscaling -----------------------------------------------------------------------------------
+
+    private static void Upscaling(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check) =>
+        Upscaled(graphics, files, path, check, Antialiasing3D.Temporal, "upscaled");
+
+    /// <summary>The same with AMD's FSR 3.1 where the device has it, and with temporal antialiasing where it does not.</summary>
+    private static void Fsr(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var device = graphics.Device;
+        var has = (device.Caps.Features & Features.Upscale) != 0;
+        var library = device.Backend switch
+        {
+            Backend.D3D12 => "amd_fidelityfx_dx12.dll",
+            Backend.Vulkan => "amd_fidelityfx_vk.dll",
+            _ => null,
+        };
+        var beside = library is not null && File.Exists(Path.Combine(AppContext.BaseDirectory, library));
+        check(has == beside, $"{path}: {device.Backend} {(has ? "has" : "has no")} upscaler, with AMD's library {(beside ? "beside it" : "not there")}");
+        Upscaled(graphics, files, path, check, Antialiasing3D.Fsr, has ? "upscaled by FSR" : "upscaled for FSR, by temporal antialiasing");
+    }
+
+    /// <summary>A slanted bright edge drawn whole and gathered, then drawn at half the picture's size and upscaled: the
+    /// two pictures alike, the edge as sharp, whether still or with the camera moving.</summary>
+    private static void Upscaled(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, Antialiasing3D upscaling, string how)
+    {
+        using var stage = Linear(graphics, files, path, out _, out var target);
+        try
+        {
+            const float Nits = 500, Aimed = 1;
+            stage.Camera.Get<Camera3D>().Value.Jitter = true;
+            Expose(stage, Nits, Aimed);
+            var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
+            stage.Place(stage.Mesh("edge", Mesh3D.Plane(40, Glowing(stage, "edge", Nits))), Vector3.Transform(new Vector3(20, 0, 0), rotation), rotation * FacingCamera);
+            stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.05f, 2, 0.05f), Glowing(stage, "bar", Nits * 0.5f))), new Vector3(-1.2f, 0, 0.2f));
+            var middleY = (int)graphics.Height / 2;
+            float[] Drawn(float scale, bool moving)
+            {
+                stage.Renderer.RenderScale = scale;
+                stage.Renderer.Antialiasing = scale < 1 ? upscaling : Antialiasing3D.Temporal;
+                stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 0, 5);
+                var picture = stage.DrawInto(target, 96, averaged: 4);
+                if (!moving) return picture;
+                for (var frame = 0; frame < 24; frame++)
+                {
+                    stage.Camera.Get<Transform3D>().Value.Position = new Vector3(frame * 0.01f, 0, 5);
+                    picture = stage.DrawInto(target);
+                }
+                return picture;
+            }
+            var whole = Drawn(1, false);
+            var half = Drawn(0.5f, false);
+            check(stage.Renderer.DrawnSize == (graphics.Width / 2, graphics.Height / 2), $"{path}: at half scale the world is drawn {stage.Renderer.DrawnSize}");
+            var white = Nits / (Nits / Aimed) * Shown;
+            var differing = 0.0;
+            for (var at = 1; at < whole.Length; at += 4) differing += MathF.Abs(whole[at] - half[at]);
+            differing /= whole.Length / 4 * white;
+            check(Limit.Below(differing, 0.02) && Lighting.Finite(half), $"{path}: {how} from half the size, still, the picture is as drawn whole ({differing:P1} apart on average)");
+            // The slanted edge crosses the middle row at its middle; the bar is a third of the way in from the left.
+            float[] EdgeRow(float[] picture) => Row(picture, graphics.Width, middleY, 0)[(int)(graphics.Width * 0.4f)..(int)(graphics.Width * 0.6f)];
+            var (sharpWhole, sharpHalf) = (EdgeWidth(EdgeRow(whole)), EdgeWidth(EdgeRow(half)));
+            check(Limit.AtMost(sharpHalf, sharpWhole + 1), $"{path}: {how}, the edge is as sharp ({sharpHalf:0.##} pixels against {sharpWhole:0.##})");
+            var wholeMoving = Drawn(1, true);
+            var halfMoving = Drawn(0.5f, true);
+            var apart = 0.0;
+            for (var at = 1; at < whole.Length; at += 4) apart += MathF.Abs(wholeMoving[at] - halfMoving[at]);
+            apart /= whole.Length / 4 * white;
+            check(Limit.Below(apart, 0.04), $"{path}: {how} while the camera moves, the picture is as drawn whole ({apart:P1} apart on average)");
+            stage.Renderer.RenderScale = 1;
+            stage.Renderer.Antialiasing = Antialiasing3D.Temporal;
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+
+    // ---- Presets -------------------------------------------------------------------------------------
+
+    /// <summary>A lit room's floor and a glowing square under each quality preset, with glow, grading, depth of field
+    /// and motion blur on: drawn at the preset's scale, whole, and the same picture within a little.</summary>
+    private static void Presets(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float FrameSeconds = 1f / 60, Nits = 500;
+        using var stage = Linear(graphics, files, path, out var environment, out var target, FrameSeconds);
+        try
+        {
+            environment.Get<Environment3D>().Value = environment.Get<Environment3D>().Value with { Glow = true, Temperature = 0.2f, Contrast = 1.1f };
+            stage.Camera.Get<Camera3D>().Value.Jitter = true;
+            stage.Camera.Add(new DepthOfField3D { FocusDistance = 5 });
+            stage.Camera.Add(new MotionBlur3D());
+            Expose(stage, Nits, 1);
+            stage.Place(stage.Mesh("floor", Mesh3D.Plane(20, Glowing(stage, "floor", Nits / 4))), new Vector3(0, -1, 0));
+            stage.Place(stage.Mesh("square", Mesh3D.Plane(0.5f, Glowing(stage, "square", Nits * 4))), Vector3.Zero, FacingCamera);
+            float[]? high = null;
+            foreach (var quality in (Quality3D[])[Quality3D.High, Quality3D.Low, Quality3D.Medium, Quality3D.Ultra])
+            {
+                stage.Renderer.Quality = quality;
+                var picture = stage.DrawInto(target, 48, averaged: 4);
+                var scale = QualityPreset3D.Of(quality).RenderScale;
+                var drawn = ((uint)MathF.Round(graphics.Width * scale), (uint)MathF.Round(graphics.Height * scale));
+                check(stage.Renderer.DrawnSize == drawn && Lighting.Finite(picture), $"{path}: {quality} draws the world at {drawn}, every pixel a number ({stage.Renderer.DrawnSize})");
+                high ??= picture;
+                var apart = 0.0;
+                for (var at = 1; at < picture.Length; at += 4) apart += MathF.Abs(picture[at] - high[at]);
+                apart /= picture.Length / 4 * Shown;
+                check(Limit.Below(apart, PresetsApart), $"{path}: {quality} shows the picture High does ({apart:P1} apart on average)");
+            }
+            stage.Renderer.Quality = Quality3D.High;
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
+}

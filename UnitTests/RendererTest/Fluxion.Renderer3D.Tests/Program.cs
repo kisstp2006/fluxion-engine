@@ -185,6 +185,16 @@ if (mode == "gibench")
         GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
+if (mode == "qualitybench")
+{
+    // Every quality preset timed at 1080p in Sponza and Bistro, on the first GPU (the low-power one, "low") through
+    // Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    var lowPower = args.Contains("low");
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: lowPower ? Adapter.LowPower : Adapter.HighPerformance);
+    QualityBench.Run(gpu, files, GeometryPath3D.Compute, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), 1920x1080", lowPower, args.Contains("tune"));
+    return;
+}
 if (mode == "toonbench")
 {
     // The toon characters' passes timed alone at 1080p, on the first GPU through Direct3D 12 or the backend named.
@@ -403,7 +413,7 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "lighting", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "sky", "shadows", "gi", "gi-scenarios",
+    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "gi", "gi-scenarios",
     "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
@@ -444,6 +454,8 @@ foreach (var (name, _, open) in setups)
                     () => Transparency.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
+            run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
+                    PictureEffects.Run(graphics, files, path, Check));
             run.Run("toon", place, "toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say", () =>
             {
                 Toon.Run(graphics, files, path, Check);

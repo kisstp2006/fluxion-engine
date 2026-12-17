@@ -307,6 +307,8 @@ internal sealed class GpuScene : IDisposable
         {
             _slots[slot].Listed = _slots[slot].Waiting = false;
             if (_slots[slot].Bent) _bent.Add(slot);
+            // One that moved last frame is still to be settled where it now is, under its new number.
+            if (_slots[slot].Mesh >= 0 && _slots[slot].MovedFrame == _frame - 1) _movedLast.Add(slot);
             MeshletRuns += _slots[slot].Runs;
         }
         Instances.Changed(0, count);

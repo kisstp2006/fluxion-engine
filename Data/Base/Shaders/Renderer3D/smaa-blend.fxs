@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SMAA, last: each pixel of the picture mixed with its neighbours by the shares the weights pass found, its own and
+// those its neighbours below and on its right keep for it, along the edges that run the way its strongest does, so
+// that a corner is not blurred both ways.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d picture : 0;
+texture2d weights : 1;
+
+vec4 picture_at(ivec2 at) {
+    ivec2 last = ivec2(int(output_size.x) - 1, int(output_size.y) - 1);
+    return texel_fetch(picture, ivec2(clamp(vec2(at), vec2(0.0), vec2(last))), 0);
+}
+
+vec4 weights_at(ivec2 at) {
+    ivec2 last = ivec2(int(output_size.x) - 1, int(output_size.y) - 1);
+    return at.x > last.x || at.y > last.y ? vec4(0.0) : texel_fetch(weights, at, 0);
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fragment {
+    ivec2 at = ivec2(frag_coord);
+    vec4 own = weights_at(at);
+    float from_above = own.x;
+    float from_left = own.z;
+    float from_below = weights_at(at + ivec2(0, 1)).y;
+    float from_right = weights_at(at + ivec2(1, 0)).w;
+    vec4 colour = picture_at(at);
+    if (max(from_above, from_below) >= max(from_left, from_right)) {
+        if (from_above + from_below > 0.0) {
+            colour = colour * (1.0 - from_above - from_below) + picture_at(at + ivec2(0, -1)) * from_above
+                + picture_at(at + ivec2(0, 1)) * from_below;
+        }
+    } else {
+        colour = colour * (1.0 - from_left - from_right) + picture_at(at + ivec2(-1, 0)) * from_left
+            + picture_at(at + ivec2(1, 0)) * from_right;
+    }
+    target = colour;
+}

@@ -20,13 +20,22 @@ uint probes_per_cascade() {
     return uint(gi_probe_grid.x * gi_probe_grid.y * gi_probe_grid.z);
 }
 
+// How many of each of the frame's two cascades' probes are lit: all of them, or a share, their pairs taken in turn over
+// as many frames as the share's inverse.
+uint lit_per_cascade() {
+    return gi_probe_update.z / 2u;
+}
+
 // Of this frame's lit probes, the one numbered `update`: its cascade, and its slot in the cascade.
 int update_cascade(uint update) {
-    return update < probes_per_cascade() ? int(gi_probe_update.x) : int(gi_probe_update.y);
+    return update < lit_per_cascade() ? int(gi_probe_update.x) : int(gi_probe_update.y);
 }
 
 uint update_slot(uint update) {
-    return update % probes_per_cascade();
+    uint lit = lit_per_cascade();
+    uint spread = lit < probes_per_cascade() ? probes_per_cascade() / lit : 1u;
+    uint within = update % lit;
+    return ((within >> 1u) * spread + gi_probe_update.w % spread) * 2u + (within & 1u);
 }
 
 // The whole place in the world of the probe in a cascade's slot: the one of the window's that wraps to it.

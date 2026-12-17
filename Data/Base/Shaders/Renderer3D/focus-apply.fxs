@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Depth of field, last: the frame's light written over in place, each pixel the gathered light behind the focus as
+// far as its own circle is wider than a pixel, and the light in front of the focus over that as much as it hides the
+// aperture. The pixel's coverage, in alpha, is kept.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d depth : 0;
+texture2d behind_focus : 1;
+texture2d in_front_focus : 2;
+image2d rgba16f light : 0;
+
+const float far_distance = 1000000.0;
+// The circles, in pixels, over which a pixel goes from sharp to the gathered light.
+const float sharp_until = 0.5;
+const float blurred_from = 1.5;
+// How near, in half-size pixels, a gathered texel's circle counts as the pixel's own.
+const float circle_tolerance = 0.25;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+        vec2 uv = (vec2(at) + vec2(0.5)) * screen.zw;
+        vec4 sharp = light[at];
+        float circle = circle_of_confusion(picture_view_depth(vec2(at) + vec2(0.5), texel_fetch(depth, at, 0).x, far_distance));
+        // The four gathered texels round the pixel, weighed as a bilinear read would, and the more the nearer their
+        // circles are to its own, so that the light gathered behind an edge in focus does not spread onto it.
+        vec2 half_size = vec2(texture_size(behind_focus, 0));
+        vec2 place = uv * half_size - vec2(0.5);
+        vec2 within = place - floor(place);
+        ivec2 corner_at = ivec2(floor(place));
+        float own_half = max(circle, 0.0) * 0.5;
+        vec3 gathered = vec3(0.0);
+        float weights = 0.0;
+        for (int corner = 0; corner < 4; corner = corner + 1) {
+            ivec2 offset = ivec2(corner & 1, corner >> 1);
+            ivec2 texel = ivec2(clamp(vec2(corner_at + offset), vec2(0.0), half_size - vec2(1.0)));
+            vec4 seen = texel_fetch(behind_focus, texel, 0);
+            vec2 share = mix(vec2(1.0) - within, within, vec2(offset));
+            float weight = share.x * share.y / (circle_tolerance + abs(seen.a - own_half));
+            gathered = gathered + seen.rgb * weight;
+            weights = weights + weight;
+        }
+        vec3 behind = gathered / max(weights, 0.0000001);
+        vec4 in_front = sample_level(in_front_focus, uv, 0.0);
+        vec3 colour = mix(sharp.rgb, behind, smoothstep(sharp_until, blurred_from, abs(circle)));
+        colour = mix(colour, in_front.rgb, in_front.a);
+        light[at] = vec4(colour, sharp.a);
+    }
+}

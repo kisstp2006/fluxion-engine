@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>How the edges of the picture are smoothed.</summary>
+public enum Antialiasing3D : byte
+{
+    /// <summary>Not at all: no jitter, no history.</summary>
+    None,
+    /// <summary>Frames of a jittered camera gathered over time, at the picture's size or drawn smaller and upscaled to
+    /// it as <see cref="SceneRenderer3D.RenderScale"/> says.</summary>
+    Temporal,
+    /// <summary>SMAA's edges found in the finished picture and blended across: no jitter and no history.</summary>
+    Smaa,
+    /// <summary>AMD's FSR 3.1 where the device draws with Direct3D 12 or Vulkan, upscaling as
+    /// <see cref="SceneRenderer3D.RenderScale"/> says; temporal antialiasing where it does not.</summary>
+    Fsr,
+}
+
+/// <summary>What the passes after the shading are told, at uniform slot 1 (picture.fxs).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct PictureBlock
+{
+    public const int Size = 208;
+    public Vector4 OutputSize, RenderSize, Jitter, Focus, Bokeh, Shutter, Glow, Grading, Balance, ShadowTint, HighlightTint, Smaa;
+    public uint Flags, Frame, UnusedA, UnusedB;
+}
+
+/// <summary>The passes that make the picture from the frame's light, beside temporal antialiasing and the tone pass:
+/// depth of field from the physical camera, into the light at the size it was drawn before it is gathered; motion
+/// blur along each pixel's motion as the shutter sees it; an energy-conserving glow, a pyramid of the light filtered
+/// down and back up (Jimenez 2014); the grading's lookup, made again when its settings change; and SMAA over the
+/// finished picture (Jimenez et al. 2012). Each texture only its own passes touch is moved between reading and storage
+/// here; those the renderer's other passes read are in the graph.</summary>
+internal sealed class PostRenderer3D : IDisposable
+{
+    private const uint PictureSlot = 1;
+    /// <summary>The bytes between the block's copies, one for each level the glow draws.</summary>
+    private const int BlockStride = 256;
+    internal const int MostGlowLevels = 7;
+    private const int MostGlowStart = 2;
+    private const uint ImageGroup = 8, FocusTile = 8, BlurTile = 16, GradingGroup = 4;
+    private const Format LightFormat = Format.Rgba16Float, EdgeFormat = Format.Rgba8Unorm;
+    /// <summary>The grading's lookup: texels a side, and the stops round middle grey it holds, from 2^-11 of it up.</summary>
+    private const uint GradingSide = 32;
+    private const float GradingLeastStops = -11, GradingStops = 18;
+    /// <summary>SMAA's luma step for an edge, and the share of the largest step round a pixel its own must be.</summary>
+    private const float SmaaThreshold = 0.1f, SmaaLocalContrast = 0.5f;
+    /// <summary>The longest frame the motion blur takes the shutter's share of, in seconds; and the share at most.</summary>
+    private const float LongestFrame = 0.25f, MostShutterShare = 1;
+    /// <summary>How much of each coarser level the glow keeps at a spread of one.</summary>
+    private const float WidestGlowKeep = 0.85f;
+    /// <summary>The nearest a lens may focus, in focal lengths.</summary>
+    private const float NearestFocus = 1.01f;
+
+    private readonly Device _device;
+    private readonly Sampler _point, _linear;
+    private readonly Pipeline _focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading;
+    private readonly Pipeline _smaaEdges, _smaaWeights;
+    private Pipeline _smaaBlend;
+    private Format _smaaFormat;
+    private readonly GpuBuffer _uniform;
+    private readonly byte[] _bytes = new byte[MostGlowLevels * BlockStride];
+    private PictureBlock _block;
+    private readonly Texture _lookup;
+    private Texture _focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _toned, _edges, _weights;
+    private readonly Texture[] _glow = new Texture[2];
+    private uint _width, _height, _outWidth, _outHeight, _glowLevels;
+    private int _glowLevelsAsked, _glowStart = 1;
+    private Format _tonedFormat;
+    private GraphResource _gBlurred, _gLookup, _gToned;
+    private readonly GraphResource[] _gGlow = new GraphResource[2];
+    private int _focusPass, _blurPass, _glowPass, _gradingPass, _smaaPass;
+    private RenderGraph? _graph;
+    private bool _remade;
+    private (float Saturation, float Contrast, float Temperature, Core.Graphics.Color Shadow, Core.Graphics.Color Highlight)? _gradedWith;
+
+    public PostRenderer3D(Device device, ShaderLibrary3D shaders, Sampler point, Sampler linear)
+    {
+        _device = device;
+        (_point, _linear) = (point, linear);
+        _focusPrepare = shaders.CreateCompute("focus-prepare");
+        _focusTiles = shaders.CreateCompute("focus-tiles");
+        _focusGather = shaders.CreateCompute("focus-gather");
+        _focusApply = shaders.CreateCompute("focus-apply");
+        _blurTiles = shaders.CreateCompute("blur-tiles");
+        _blurGather = shaders.CreateCompute("blur-gather");
+        _glowDown = shaders.CreateCompute("glow-down");
+        _glowUp = shaders.CreateCompute("glow-up");
+        _grading = shaders.CreateCompute("grading");
+        _smaaEdges = shaders.CreateCompute("smaa-edges");
+        _smaaWeights = shaders.CreateCompute("smaa-weights");
+        _uniform = device.CreateBuffer(BufferKind.Uniform, (nuint)_bytes.Length, true, "3D picture");
+        _lookup = device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = GradingSide, Height = GradingSide, DepthOrLayers = GradingSide, Format = LightFormat,
+            Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D grading lookup");
+        Resize(1, 1, 1, 1);
+    }
+
+    /// <summary>Binds the light the frame drew and the block of the frame's view and lighting: set by the renderer.</summary>
+    public required Action<CommandList> BindFrame { get; init; }
+    public required Func<Texture> LightOf { get; init; }
+    public required Func<Texture> DepthOf { get; init; }
+    /// <summary>The prepass's normals and motion, motion in zw.</summary>
+    public required Func<Texture> MotionsOf { get; init; }
+    /// <summary>The frame's light as temporal antialiasing left it, or as it was drawn where none ran.</summary>
+    public required Func<Texture> GatheredOf { get; init; }
+
+    public bool FocusOn { get; private set; }
+    public bool BlurOn { get; private set; }
+    public bool GlowOn { get; private set; }
+    public bool GradedOn { get; private set; }
+    public bool SmaaOn { get; private set; }
+
+    /// <summary>Samples each pixel's depth of field and motion blur gather, the levels the glow is spread over, and how
+    /// far SMAA follows an edge: what the quality sets.</summary>
+    public int FocusSamples { get; set; } = 24;
+    public int BlurSamples { get; set; } = 12;
+    public int GlowLevels { get; set; } = 6;
+    /// <summary>How many halvings of the picture's width and height the glow's finest level is: one, half of them; two, a
+    /// quarter, which spreads the least of the glow a little wider for less work.</summary>
+    public int GlowStart { get; set; } = 1;
+    public int SmaaSearch { get; set; } = 32;
+
+    /// <summary>The light after motion blur, at the picture's size.</summary>
+    public Texture Blurred => _blurred;
+    public GraphResource BlurredResource => _gBlurred;
+    public Texture Glow => _glow[0];
+    public GraphResource GlowResource => _gGlow[0];
+    public Texture Lookup => _lookup;
+    public GraphResource LookupResource => _gLookup;
+    /// <summary>The picture the tone pass draws into for SMAA, in the target's format.</summary>
+    public GraphResource TonedResource => _gToned;
+
+    /// <summary>The textures made for a world drawn <paramref name="width"/> by <paramref name="height"/> pixels and a
+    /// picture <paramref name="outWidth"/> by <paramref name="outHeight"/>.</summary>
+    public void Resize(uint width, uint height, uint outWidth, uint outHeight)
+    {
+        (_width, _height, _outWidth, _outHeight) = (width, height, outWidth, outHeight);
+        DestroySized();
+        var (halfWidth, halfHeight) = (Math.Max((width + 1) / 2, 1), Math.Max((height + 1) / 2, 1));
+        _focusHalf = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field, half");
+        _focusTileTexture = Storage(Tiles(halfWidth, FocusTile), Tiles(halfHeight, FocusTile), Format.Rg16Float, "3D depth of field tiles");
+        _behind = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field behind");
+        _inFront = Storage(halfWidth, halfHeight, LightFormat, "3D depth of field in front");
+        _blurTileTexture = Storage(Tiles(width, BlurTile), Tiles(height, BlurTile), LightFormat, "3D motion blur tiles");
+        _blurred = Storage(outWidth, outHeight, LightFormat, "3D motion blurred");
+        _glowStart = Math.Clamp(GlowStart, 1, MostGlowStart);
+        var (glowWidth, glowHeight) = (Math.Max(outWidth >> _glowStart, 1), Math.Max(outHeight >> _glowStart, 1));
+        _glowLevelsAsked = GlowLevels;
+        _glowLevels = (uint)Math.Clamp(GlowLevels, 1, Math.Min(MostGlowLevels, BitOperations.Log2(Math.Max(Math.Min(glowWidth, glowHeight), 1)) + 1));
+        for (var at = 0; at < 2; at++)
+            _glow[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = glowWidth, Height = glowHeight, MipLevels = _glowLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: $"3D glow {at}");
+        _edges = Storage(outWidth, outHeight, EdgeFormat, "3D SMAA edges");
+        _weights = Storage(outWidth, outHeight, EdgeFormat, "3D SMAA weights");
+        MakeToned(_tonedFormat == Format.None ? LightFormat : _tonedFormat);
+        _remade = true;
+    }
+
+    private static uint Tiles(uint pixels, uint side) => Math.Max((pixels + side - 1) / side, 1);
+
+    private Texture Storage(uint width, uint height, Format format, string label) =>
+        _device.CreateTexture(new TextureDesc { Width = width, Height = height, Format = format, Usage = Usage.Storage | Usage.Sampled }, label: label);
+
+    private void MakeToned(Format format)
+    {
+        if (!_toned.IsNone) _device.Destroy(_toned);
+        _tonedFormat = format;
+        _toned = _device.CreateTexture(new TextureDesc
+        {
+            Width = _outWidth, Height = _outHeight, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "3D toned picture");
+    }
+
+    /// <summary>The picture the tone pass draws into for SMAA, made again in the target's
+    /// <paramref name="format"/> when it changes.</summary>
+    public Texture TonedFor(Format format)
+    {
+        if (format != _tonedFormat)
+        {
+            MakeToned(format);
+            _graph?.Replace(_gToned, _toned);
+        }
+        return _toned;
+    }
+
+    /// <summary>Depth of field's pass, which writes the frame's <paramref name="light"/> in place before temporal
+    /// antialiasing gathers it.</summary>
+    public void BuildFocus(RenderGraph graph, GraphResource light, GraphResource depth)
+    {
+        _graph = graph;
+        _gBlurred = graph.Import(_blurred, "motion blurred light", storage: true);
+        for (var at = 0; at < 2; at++) _gGlow[at] = graph.Import(_glow[at], $"glow {at}", storage: true);
+        _gLookup = graph.Import(_lookup, "grading lookup", storage: true);
+        _gToned = graph.Import(_toned, "toned picture");
+        _focusPass = graph.AddPass("depth of field", Focus).Reads(depth).Writes(light).Index;
+    }
+
+    /// <summary>Motion blur's pass, reading what temporal antialiasing <paramref name="gathered"/> (or the light, where
+    /// none ran), the depth and the motion.</summary>
+    public void BuildBlur(RenderGraph graph, ReadOnlySpan<GraphResource> gathered, GraphResource depth, GraphResource motions)
+    {
+        var pass = graph.AddPass("motion blur", Blur).Reads(depth).Reads(motions).Writes(_gBlurred);
+        foreach (var resource in gathered) pass.Reads(resource);
+        _blurPass = pass.Index;
+    }
+
+    /// <summary>The glow's and the grading's passes, before the tone pass reads them.</summary>
+    public void BuildGlowAndGrading(RenderGraph graph, ReadOnlySpan<GraphResource> gathered)
+    {
+        var glow = graph.AddPass("glow", GlowPass).Reads(_gBlurred).Writes(_gGlow[0]).Writes(_gGlow[1]);
+        foreach (var resource in gathered) glow.Reads(resource);
+        _glowPass = glow.Index;
+        _gradingPass = graph.AddPass("grading lookup", Grade).Writes(_gLookup).Index;
+    }
+
+    /// <summary>SMAA's pass, over what the tone pass drew, into <paramref name="target"/>'s target.</summary>
+    public void BuildSmaa(RenderGraph graph, Func<RenderTarget> target, Action<CommandList> afterwards)
+    {
+        _smaaPass = graph.AddPass("SMAA", list =>
+        {
+            Smaa(list, target());
+            afterwards(list);
+        }).Reads(_gToned).Index;
+    }
+
+    /// <summary>What the frame's picture passes are told, from the camera's lens, its depth of field and motion blur,
+    /// the world's environment and the antialiasing asked for; and which of them run.</summary>
+    public void Prepare(in Frame frame)
+    {
+        var lens = frame.Lens;
+        var environment = frame.Environment;
+        FocusOn = frame.Lit && frame.Focus is not null && lens.Projection == Projection3D.Perspective;
+        BlurOn = frame.Lit && frame.Blur is { Scale: > 0 } && frame.Delta > 0;
+        GlowOn = frame.Lit && environment.Glow && environment.GlowIntensity > 0;
+        GradedOn = frame.Lit && environment.Graded;
+        SmaaOn = frame.Lit && frame.Smaa;
+        if (GlowLevels != _glowLevelsAsked || Math.Clamp(GlowStart, 1, MostGlowStart) != _glowStart) Resize(_width, _height, _outWidth, _outHeight);
+        _block = new PictureBlock
+        {
+            OutputSize = new Vector4(_outWidth, _outHeight, 1f / _outWidth, 1f / _outHeight),
+            RenderSize = new Vector4(_width, _height, (float)_width / _outWidth, (float)_height / _outHeight),
+            Jitter = new Vector4(frame.Jitter, (float)_outWidth / _width, (float)_outHeight / _height),
+            Grading = new Vector4(GradingSide, GradingLeastStops, GradingStops, 0),
+            Smaa = new Vector4(SmaaThreshold, Math.Max(SmaaSearch, 1), SmaaLocalContrast, 0),
+            Flags = (frame.Upscaled ? 1u : 0) | (FocusOn ? 2u : 0) | (GlowOn ? 4u : 0) | (BlurOn ? 8u : 0) | (GradedOn ? 16u : 0)
+                | (frame.LinearTarget ? 32u : 0),
+            Frame = (uint)frame.Number,
+        };
+        if (FocusOn)
+        {
+            var focus = frame.Focus!.Value;
+            var sensor = MathF.Max(focus.SensorHeight, 1e-4f);
+            var focal = sensor * 0.5f / MathF.Tan(MathF.Max(lens.FieldOfView, 1e-3f) * 0.5f);
+            var distance = MathF.Max(focus.FocusDistance, focal * NearestFocus);
+            // A point at infinity blurs into a circle the aperture's width times the focal length over the distance
+            // past it: f^2 / (N (S - f)), on the film, over its height, as a radius in the drawn world's pixels.
+            var infinity = focal * focal / (MathF.Max(lens.Aperture, 0.5f) * (distance - focal)) / sensor * _height * 0.5f;
+            _block.Focus = new Vector4(distance, infinity, MathF.Max(focus.MostBlur * _height, 1), Math.Max(FocusSamples, 1));
+            _block.Bokeh = new Vector4(focus.Blades >= 3 ? focus.Blades : 0, focus.BladeRotation, 0, 0);
+        }
+        if (BlurOn)
+        {
+            var blur = frame.Blur!.Value;
+            var share = Math.Clamp(lens.Shutter / MathF.Min(frame.Delta, LongestFrame) * blur.Scale, 0, MostShutterShare);
+            _block.Shutter = new Vector4(share, MathF.Max(blur.MostBlur * _outHeight, 1), Math.Max(BlurSamples, 2), BlurTile);
+            BlurOn = share > 0;
+        }
+        if (GlowOn)
+            _block.Glow = new Vector4(Math.Clamp(environment.GlowIntensity, 0, 1), Math.Clamp(environment.GlowSpread, 0, 1) * WidestGlowKeep, _glowStart, 0);
+        if (GradedOn)
+        {
+            var temperature = Math.Clamp(environment.Temperature, -1, 1);
+            var white = new Vector3(1 + 0.16f * temperature, 1 + 0.02f * temperature, 1 - 0.16f * temperature);
+            white /= Vector3.Dot(white, new Vector3(0.2126f, 0.7152f, 0.0722f));
+            _block.Balance = new Vector4(white, MathF.Max(environment.Contrast, 0));
+            _block.ShadowTint = new Vector4(Linear(environment.ShadowTint), MathF.Max(environment.Saturation, 0));
+            _block.HighlightTint = new Vector4(Linear(environment.HighlightTint), 0);
+        }
+        var grading = (environment.Saturation, environment.Contrast, environment.Temperature, environment.ShadowTint, environment.HighlightTint);
+        var regrade = GradedOn && _gradedWith != grading;
+        if (regrade) _gradedWith = grading;
+        for (var level = 0; level < MostGlowLevels; level++)
+        {
+            var block = _block;
+            block.Glow.W = level;
+            MemoryMarshal.Write(_bytes.AsSpan(level * BlockStride), in block);
+        }
+        _device.UpdateBuffer<byte>(_uniform, 0, _bytes);
+        var graph = _graph!;
+        if (_remade)
+        {
+            graph.Replace(_gBlurred, _blurred);
+            for (var at = 0; at < 2; at++) graph.Replace(_gGlow[at], _glow[at]);
+            graph.Replace(_gToned, _toned);
+            _remade = false;
+        }
+        graph.SetEnabled(_focusPass, FocusOn);
+        graph.SetEnabled(_blurPass, BlurOn);
+        graph.SetEnabled(_glowPass, GlowOn);
+        graph.SetEnabled(_gradingPass, regrade);
+        graph.SetEnabled(_smaaPass, SmaaOn);
+    }
+
+    /// <summary>What <see cref="Prepare"/> is given of a frame.</summary>
+    public readonly record struct Frame(
+        Camera3D Lens, DepthOfField3D? Focus, MotionBlur3D? Blur, Environment3D Environment, Vector2 Jitter, float Delta, long Number,
+        bool Lit, bool Upscaled, bool Smaa, bool LinearTarget);
+
+    private static Vector3 Linear(Core.Graphics.Color colour)
+    {
+        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
+        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
+    }
+
+    /// <summary>The Picture block, the copy for the glow's <paramref name="level"/>.</summary>
+    public void Bind(CommandList list, int level = 0) =>
+        list.SetUniformBuffer(PictureSlot, _uniform, (uint)(level * BlockStride), PictureBlock.Size);
+
+    private static uint Groups(uint pixels, uint group = ImageGroup) => Math.Max((pixels + group - 1) / group, 1);
+
+    private void Begin(CommandList list, Pipeline pipeline)
+    {
+        list.SetPipeline(pipeline);
+        BindFrame(list);
+        Bind(list);
+    }
+
+    /// <summary>The light at half its size with each texel's circle, the largest circles in its tiles, the light
+    /// gathered over the aperture behind the focus and in front of it, and laid back over the light.</summary>
+    private void Focus(CommandList list)
+    {
+        var light = LightOf();
+        var depth = DepthOf();
+        var (halfWidth, halfHeight) = (Math.Max((_width + 1) / 2, 1), Math.Max((_height + 1) / 2, 1));
+        list.Barrier(light, Access.Read);
+        list.Barrier(_focusHalf, Access.Storage);
+        Begin(list, _focusPrepare);
+        list.SetTexture(0, light, _point);
+        list.SetTexture(1, depth, _point);
+        list.SetStorageTexture(0, _focusHalf);
+        list.Dispatch(Groups(halfWidth), Groups(halfHeight));
+        list.Barrier(_focusHalf, Access.Read);
+        list.Barrier(_focusTileTexture, Access.Storage);
+        Begin(list, _focusTiles);
+        list.SetTexture(0, _focusHalf, _point);
+        list.SetStorageTexture(0, _focusTileTexture);
+        list.Dispatch(Groups(halfWidth, FocusTile), Groups(halfHeight, FocusTile));
+        list.Barrier(_focusTileTexture, Access.Read);
+        list.Barrier(_behind, Access.Storage);
+        list.Barrier(_inFront, Access.Storage);
+        Begin(list, _focusGather);
+        list.SetTexture(0, _focusHalf, _point);
+        list.SetTexture(1, _focusTileTexture, _point);
+        list.SetStorageTexture(0, _behind);
+        list.SetStorageTexture(1, _inFront);
+        list.Dispatch(Groups(halfWidth), Groups(halfHeight));
+        list.Barrier(_behind, Access.Read);
+        list.Barrier(_inFront, Access.Read);
+        list.Barrier(light, Access.Storage);
+        Begin(list, _focusApply);
+        list.SetTexture(0, depth, _point);
+        list.SetTexture(1, _behind, _linear);
+        list.SetTexture(2, _inFront, _linear);
+        list.SetStorageTexture(0, light);
+        list.Dispatch(Groups(_width), Groups(_height));
+    }
+
+    /// <summary>The longest motion in each tile, then each pixel gathered along the longest round it.</summary>
+    private void Blur(CommandList list)
+    {
+        var motions = MotionsOf();
+        list.Barrier(_blurTileTexture, Access.Storage);
+        Begin(list, _blurTiles);
+        list.SetTexture(0, motions, _point);
+        list.SetStorageTexture(0, _blurTileTexture);
+        list.Dispatch(Groups(_width, BlurTile), Groups(_height, BlurTile));
+        list.Barrier(_blurTileTexture, Access.Read);
+        Begin(list, _blurGather);
+        list.SetTexture(0, GatheredOf(), _linear);
+        list.SetTexture(1, DepthOf(), _point);
+        list.SetTexture(2, motions, _point);
+        list.SetTexture(3, _blurTileTexture, _point);
+        list.SetStorageTexture(0, _blurred);
+        list.Dispatch(Groups(_outWidth), Groups(_outHeight));
+    }
+
+    /// <summary>The glow's levels, each from the one before, alternating between the two textures; then back up, each
+    /// mixed with the one below it.</summary>
+    private void GlowPass(CommandList list)
+    {
+        var source = BlurOn ? _blurred : GatheredOf();
+        for (var level = 0; level < _glowLevels; level++)
+        {
+            var into = _glow[level & 1];
+            var from = level == 0 ? source : _glow[(level - 1) & 1];
+            if (level > 0) list.Barrier(from, Access.Read);
+            list.Barrier(into, Access.Storage);
+            list.SetPipeline(_glowDown);
+            BindFrame(list);
+            Bind(list, level);
+            list.SetTexture(0, from, _linear);
+            list.SetStorageTexture(0, into, (uint)level);
+            list.Dispatch(Groups(LevelSide(_outWidth, level + _glowStart)), Groups(LevelSide(_outHeight, level + _glowStart)));
+        }
+        for (var level = (int)_glowLevels - 2; level >= 0; level--)
+        {
+            var into = _glow[level & 1];
+            var from = _glow[(level + 1) & 1];
+            list.Barrier(from, Access.Read);
+            list.Barrier(into, Access.Storage);
+            list.SetPipeline(_glowUp);
+            BindFrame(list);
+            Bind(list, level);
+            list.SetTexture(0, from, _linear);
+            list.SetStorageTexture(0, into, (uint)level);
+            list.Dispatch(Groups(LevelSide(_outWidth, level + _glowStart)), Groups(LevelSide(_outHeight, level + _glowStart)));
+        }
+        list.Barrier(_glow[0], Access.Read);
+    }
+
+    /// <summary>A side of the glow's level that many halvings below the picture's.</summary>
+    private static uint LevelSide(uint picture, int halvings) => Math.Max(picture >> halvings, 1);
+
+    private void Grade(CommandList list)
+    {
+        Begin(list, _grading);
+        list.SetStorageTexture(0, _lookup);
+        var groups = Groups(GradingSide, GradingGroup);
+        list.Dispatch(groups, groups, groups);
+    }
+
+    /// <summary>SMAA: the edges, their blending weights, and the picture blended by them into the target.</summary>
+    private void Smaa(CommandList list, RenderTarget target)
+    {
+        var format = _tonedFormat;
+        if (_smaaBlend.IsNone || format != _smaaFormat)
+        {
+            if (!_smaaBlend.IsNone) _device.Destroy(_smaaBlend);
+            _smaaBlend = SmaaBlendFor(format);
+            _smaaFormat = format;
+        }
+        list.Barrier(_edges, Access.Storage);
+        Begin(list, _smaaEdges);
+        list.SetTexture(0, _toned, _point);
+        list.SetStorageTexture(0, _edges);
+        list.Dispatch(Groups(_outWidth), Groups(_outHeight));
+        list.Barrier(_edges, Access.Read);
+        list.Barrier(_weights, Access.Storage);
+        Begin(list, _smaaWeights);
+        list.SetTexture(0, _edges, _point);
+        list.SetStorageTexture(0, _weights);
+        list.Dispatch(Groups(_outWidth), Groups(_outHeight));
+        list.Barrier(_weights, Access.Read);
+        list.BeginPass(target.Pass());
+        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
+        Begin(list, _smaaBlend);
+        list.SetTexture(0, _toned, _point);
+        list.SetTexture(1, _weights, _point);
+        list.Draw(3);
+        list.EndPass();
+    }
+
+    /// <summary>Made by the renderer, which knows how its raster pipelines are made.</summary>
+    public required Func<Format, Pipeline> SmaaBlendFor { get; init; }
+
+    private void DestroySized()
+    {
+        foreach (var texture in (ReadOnlySpan<Texture>)[_focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _glow[0], _glow[1], _edges, _weights])
+            if (!texture.IsNone) _device.Destroy(texture);
+    }
+
+    public void Dispose()
+    {
+        DestroySized();
+        if (!_toned.IsNone) _device.Destroy(_toned);
+        _device.Destroy(_lookup);
+        _device.Destroy(_uniform);
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)
+                 [_focusPrepare, _focusTiles, _focusGather, _focusApply, _blurTiles, _blurGather, _glowDown, _glowUp, _grading, _smaaEdges, _smaaWeights, _smaaBlend])
+            if (!pipeline.IsNone) _device.Destroy(pipeline);
+    }
+}

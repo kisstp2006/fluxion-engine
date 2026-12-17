@@ -159,6 +159,11 @@ internal sealed class ShadowRenderer3D : IDisposable
     public int AtlasSide => _planner.AtlasSide;
     public ShadowFilter3D ShadowFilter { get; set; } = ShadowFilter3D.Soft;
     public int MostShadowedLights { get; set; } = 64;
+    /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
+    public int MostSunCascades { get; set; } = ShadowPlanner.MostSunCascades;
+    /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas, where a light's
+    /// <see cref="Shadow3D.ContactLength"/> asks.</summary>
+    public bool ContactShadows { get; set; } = true;
     /// <summary>Whether a light of the frame casts a shadow.</summary>
     public bool Active => _planner.ViewCount > 0;
     /// <summary>Whether a pass besides the shadows' reads the frame's depth (texture 13), such as one refracting through
@@ -293,7 +298,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             _graph?.Replace(_gMoving, _moving);
         }
         if (_casters.BitsChanged || _casters.AllChanged) _device.UpdateBuffer<uint>(_moving, 0, _casters.Pack());
-        _planner.Plan(lights, camera, cameraNear, _seenNearest, _seenFarthest, MostShadowedLights, _casters, scene);
+        _planner.Plan(lights, camera, cameraNear, _seenNearest, _seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
         if (!Active)
         {
             _stillJobs = _moverJobs = _copyCount = _clearCount = _hizCount = _momentCount = 0;

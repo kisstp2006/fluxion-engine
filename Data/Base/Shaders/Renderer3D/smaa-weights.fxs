@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SMAA, second: for each edge on a pixel's top and its left, how much of the pixel on each side of it is covered by
+// what is on the other. The edge is followed both ways to its ends, up to smaa.y pixels; at each end an edge crossing
+// it on one side or the other says which way the silhouette steps there, half a pixel up or down. The silhouette is
+// taken to run from each end's step to nought at the middle, which makes a Z of two opposite steps one straight line
+// and a U of two alike a dip, and a pixel's share is the area between that line and the edge over its width, worked
+// out here rather than read from a table. The result: how much the pixel takes from the one above (x) and the one
+// above from it (y), and the same with the one on its left (z, w).
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d edges : 0;
+image2d rgba8 weights : 0;
+
+const float step_height = 0.5;
+
+vec2 edge_at(ivec2 at) {
+    ivec2 last = ivec2(int(output_size.x) - 1, int(output_size.y) - 1);
+    if (at.x < 0 || at.y < 0 || at.x > last.x || at.y > last.y) {
+        return vec2(0.0);
+    }
+    return texel_fetch(edges, at, 0).xy;
+}
+
+// Which way the silhouette steps at an end: half a pixel into the other side where only the other side's crossing
+// edge is there, into this pixel's where only its own is, and nought where both or neither are.
+float step_at(float own_side, float other_side) {
+    return own_side != other_side ? (other_side > 0.5 ? step_height : -step_height) : 0.0;
+}
+
+// The pixel `before` pixels from an edge's first end and `after` from its last: how much of it the other side covers
+// (x) and how much of the other side it covers (y), with the silhouette stepping `first` and `last` at the ends.
+vec2 shares_of(float before, float after, float first, float last) {
+    float middle = (before + after + 1.0) * 0.5;
+    float u = before;
+    float v = min(before + 1.0, middle);
+    float first_area = v > u ? first * ((v - u) - (v * v - u * u) / (2.0 * middle)) : 0.0;
+    u = max(before, middle);
+    v = before + 1.0;
+    float last_area = v > u ? last * ((v * v - u * u) / (2.0 * middle) - (v - u)) : 0.0;
+    return vec2(max(-first_area, 0.0) + max(-last_area, 0.0), max(first_area, 0.0) + max(last_area, 0.0));
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
+        vec2 own = edge_at(at);
+        int reach = int(smaa.y);
+        vec4 result = vec4(0.0);
+        if (own.y > 0.5) {
+            int before = 0;
+            [[dont_unroll]] while (before < reach && edge_at(at + ivec2(-(before + 1), 0)).y > 0.5) {
+                before = before + 1;
+            }
+            int after = 0;
+            [[dont_unroll]] while (after < reach && edge_at(at + ivec2(after + 1, 0)).y > 0.5) {
+                after = after + 1;
+            }
+            ivec2 first_end = at + ivec2(-before, 0);
+            ivec2 past_last = at + ivec2(after + 1, 0);
+            float first = step_at(edge_at(first_end).x, edge_at(first_end + ivec2(0, -1)).x);
+            float last = step_at(edge_at(past_last).x, edge_at(past_last + ivec2(0, -1)).x);
+            result.xy = shares_of(float(before), float(after), first, last);
+        }
+        if (own.x > 0.5) {
+            int before = 0;
+            [[dont_unroll]] while (before < reach && edge_at(at + ivec2(0, -(before + 1))).x > 0.5) {
+                before = before + 1;
+            }
+            int after = 0;
+            [[dont_unroll]] while (after < reach && edge_at(at + ivec2(0, after + 1)).x > 0.5) {
+                after = after + 1;
+            }
+            ivec2 first_end = at + ivec2(0, -before);
+            ivec2 past_last = at + ivec2(0, after + 1);
+            float first = step_at(edge_at(first_end).y, edge_at(first_end + ivec2(-1, 0)).y);
+            float last = step_at(edge_at(past_last).y, edge_at(past_last + ivec2(-1, 0)).y);
+            result.zw = shares_of(float(before), float(after), first, last);
+        }
+        weights[at] = result;
+    }
+}

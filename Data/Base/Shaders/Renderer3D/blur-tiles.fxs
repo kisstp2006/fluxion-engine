@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Motion blur, first: the longest motion in each tile of sixteen by sixteen pixels of the drawn world, a group a
+// tile, as the shutter sees it and in the picture's pixels (McGuire et al. 2012).
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d motions : 0;
+image2d rgba16f tiles : 0;
+
+shared vec2 longest[256];
+shared float longest_length[256];
+
+compute(16, 16) {
+    ivec2 at = ivec2(clamp(vec2(global_id.xy), vec2(0.0), screen.xy - vec2(1.0)));
+    vec2 motion = texel_fetch(motions, at, 0).zw * output_size.xy * shutter.x;
+    float length_now = length(motion);
+    if (length_now > shutter.y) {
+        motion = motion * (shutter.y / length_now);
+        length_now = shutter.y;
+    }
+    longest[local_index] = motion;
+    longest_length[local_index] = length_now;
+    group_barrier();
+    for (uint half_count = 128u; half_count > 0u; half_count = half_count / 2u) {
+        if (local_index < half_count && longest_length[local_index + half_count] > longest_length[local_index]) {
+            longest[local_index] = longest[local_index + half_count];
+            longest_length[local_index] = longest_length[local_index + half_count];
+        }
+        group_barrier();
+    }
+    if (local_index == 0u) {
+        tiles[ivec2(group_id.xy)] = vec4(longest[0], longest_length[0], 0.0);
+    }
+}

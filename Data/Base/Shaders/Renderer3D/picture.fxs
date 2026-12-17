@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// What the passes after the shading are told, at uniform slot 1: the picture's size and the size the world was drawn
+// at, the jitter, the camera's focus and shutter, the glow, the grading and the antialiasing. Renderer3D's PictureBlock
+// writes it, a copy for each pass of the glow that names its own level. Included by the passes that make the picture
+// from the frame's light: depth of field, temporal antialiasing, motion blur, glow, grading, the tone pass and SMAA.
+
+uniform Picture : 1 {
+    // The picture's width and height in pixels, and one over each.
+    vec4 output_size;
+    // The size the world was drawn at (xy), and the share of the picture's size it is in each direction (zw).
+    vec4 render_size;
+    // This frame's jitter in the drawn world's pixels (xy), and the picture's pixels a pixel of the drawn world spans
+    // (zw).
+    vec4 picture_jitter;
+    // Depth of field: the distance in focus in metres, the circle a point at infinity blurs into, as a radius in the
+    // drawn world's pixels, the largest radius a pass gathers, and how many samples it takes.
+    vec4 focus;
+    // The aperture's blades (nought: round), their turn in radians, and the frame's turn of the samples.
+    vec4 bokeh;
+    // Motion blur: the share of a frame's motion the shutter is open for, the longest blur in the picture's pixels,
+    // how many samples it takes, and the side of its tiles in the drawn world's pixels.
+    vec4 shutter;
+    // Glow: how much of the light is spread, how much of each coarser level a level keeps, how many halvings of the
+    // picture its finest level is, and the level this pass draws.
+    vec4 glow;
+    // The grading's lookup: its side, the least stops above middle grey it holds, and the stops it spans.
+    vec4 grading;
+    // What white is multiplied by at the temperature asked for (xyz), and the contrast round middle grey (w).
+    vec4 balance;
+    // What the dark is multiplied by (xyz), and the saturation (w).
+    vec4 shadow_tint;
+    // What the bright is multiplied by (xyz).
+    vec4 highlight_tint;
+    // SMAA: the step in luma an edge must have, how many pixels a search goes at most, and the share of the largest
+    // step round a pixel its own must be, so that a soft edge beside a sharp one is left alone.
+    vec4 smaa;
+    uint picture_flags;
+    uint picture_frame;
+    uint picture_unused_a;
+    uint picture_unused_b;
+}
+
+// picture_flags: the frame is upscaled by temporal antialiasing; depth of field, glow, motion blur and the grading are
+// on, and the picture SMAA reads holds linear light rather than encoded values.
+const uint picture_upscaled = 1u;
+const uint picture_focus = 2u;
+const uint picture_glow = 4u;
+const uint picture_blur = 8u;
+const uint picture_graded = 16u;
+const uint picture_linear_target = 32u;
+const float picture_middle_grey = 0.18;
+const float picture_pi = 3.14159265;
+
+// A number from nought to one for a pixel, different each frame and spread as blue noise is (Jimenez 2014).
+float interleaved_noise(vec2 pixel, uint frame) {
+    vec2 moved = pixel + vec2(5.588238) * float(frame % 64u);
+    return fract(52.9829189 * fract(dot(moved, vec2(0.06711056, 0.00583715))));
+}
+
+// How far along the view the point a depth (reversed: one near, nought far) at a pixel of the drawn world is, for a
+// perspective camera; far_distance where nothing was drawn.
+float picture_view_depth(vec2 pixel, float depth_value, float far_distance) {
+    float result = far_distance;
+    if (depth_value > 0.0) {
+        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+        vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+        result = dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+    }
+    return result;
+}
+
+// The circle a point at a distance along the view blurs into, as a radius in the drawn world's pixels: less than
+// nought in front of the distance in focus, more behind it (thin lens: the aperture's width times how far it is from
+// focus, over its distance).
+float circle_of_confusion(float distance_along) {
+    float along = max(distance_along, 0.0001);
+    return clamp(focus.y * (along - focus.x) / along, -focus.z, focus.z);
+}

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Motion blur, last: each pixel of the picture gathers samples along the longest motion in the tiles round it, both
+// ways and jittered (after McGuire et al. 2012). Each moving pixel's light is spread evenly along its own motion as the
+// shutter saw it, so a pixel takes from each moving sample not behind it that reaches it a share of its light, its own
+// included; what is still shows in the share of the shutter nothing moving covered it: the pixel itself where it is
+// still, or what is still behind it round it where it moves. The light moved is kept. What is still and has nothing
+// moving round it is copied as it is.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "picture.fxs"
+
+texture2d frame_light : 0;
+texture2d depth : 1;
+texture2d motions : 2;
+texture2d tiles : 3;
+image2d rgba16f blurred : 0;
+
+const float far_distance = 1000000.0;
+// How much nearer than another a sample must be, as a share of its depth, to be wholly in front of it.
+const float depth_softness = 0.02;
+
+float in_front_of(float nearer, float farther) {
+    return clamp(1.0 - (nearer - farther) / max(depth_softness * farther, 0.0001), 0.0, 1.0);
+}
+
+// Under this many pixels of half its smear, a pixel counts as still.
+const float still_reach = 0.5;
+
+// The drawn world's pixel under a place on the picture: its depth along the view, and half the length of its smear
+// in the picture's pixels as the shutter sees it.
+vec3 depth_and_motion(vec2 uv) {
+    ivec2 pixel = ivec2(clamp(uv * screen.xy, vec2(0.0), screen.xy - vec2(1.0)));
+    float along = picture_view_depth(vec2(pixel) + vec2(0.5), texel_fetch(depth, pixel, 0).x, far_distance);
+    vec2 motion = texel_fetch(motions, pixel, 0).zw * output_size.xy * shutter.x;
+    return vec3(along, 0.5 * (length(motion) < shutter.y ? length(motion) : shutter.y), 0.0);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
+        vec2 uv = (vec2(at) + vec2(0.5)) * output_size.zw;
+        vec4 centre = texel_fetch(frame_light, at, 0);
+        ivec2 tile_count = texture_size(tiles, 0);
+        ivec2 tile = ivec2(clamp(uv * vec2(tile_count), vec2(0.0), vec2(tile_count - ivec2(1))));
+        vec3 longest = vec3(0.0);
+        for (int dy = -1; dy <= 1; dy = dy + 1) {
+            for (int dx = -1; dx <= 1; dx = dx + 1) {
+                ivec2 near = ivec2(clamp(vec2(tile + ivec2(dx, dy)), vec2(0.0), vec2(tile_count - ivec2(1))));
+                vec3 seen = texel_fetch(tiles, near, 0).xyz;
+                if (seen.z > longest.z) {
+                    longest = seen;
+                }
+            }
+        }
+        vec4 result = centre;
+        if (longest.z >= 0.5) {
+            vec3 here = depth_and_motion(uv);
+            bool moving = here.y >= still_reach;
+            float count = max(shutter.z, 2.0);
+            float jitter = interleaved_noise(vec2(at), picture_frame) - 0.5;
+            // Each sample stands for this many pixels of the line; a moving pixel's light is spread over twice its reach.
+            float step_length = longest.z / count;
+            // The pixel's own light comes in by the samples by it, as any other's.
+            vec3 moved = vec3(0.0);
+            float covered = 0.0;
+            vec3 still_behind = vec3(0.0);
+            float still_count = 0.0;
+            [[dont_unroll]] for (float index = 0.0; index < count; index = index + 1.0) {
+                float along = (index + 0.5 + jitter) / count - 0.5;
+                vec2 offset = longest.xy * along;
+                float away = length(offset);
+                vec2 seen_uv = uv + offset * output_size.zw;
+                vec3 there = depth_and_motion(seen_uv);
+                vec3 seen = max(sample_level(frame_light, seen_uv, 0.0).rgb, vec3(0.0));
+                if (there.y >= still_reach) {
+                    float share = clamp(there.y - away + 0.5, 0.0, 1.0) * in_front_of(there.x, here.x) * step_length / (2.0 * there.y);
+                    moved = moved + seen * share;
+                    covered = covered + share;
+                } else if (moving && in_front_of(here.x, there.x) > 0.5) {
+                    still_behind = still_behind + seen;
+                    still_count = still_count + 1.0;
+                }
+            }
+            vec3 still = moving ? (still_count > 0.0 ? still_behind / still_count : vec3(0.0)) : max(centre.rgb, vec3(0.0));
+            vec3 light = covered > 1.0 ? moved / covered : moved + still * (1.0 - covered);
+            result = vec4(light, centre.a);
+        }
+        blurred[at] = result;
+    }
+}

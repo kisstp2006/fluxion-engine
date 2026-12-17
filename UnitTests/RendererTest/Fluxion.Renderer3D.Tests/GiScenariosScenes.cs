@@ -16,7 +16,7 @@ static partial class GiScenarios
     /// <summary>Where Crytek Sponza's glTF is, unless FLUXION_SPONZA says, and where Lumberyard Bistro was unpacked,
     /// unless FLUXION_BISTRO says.</summary>
     private const string SponzaFile = @"D:\FluxionTestScenes\khronos-samples\Models\Sponza\glTF\Sponza.gltf";
-    private const string BistroFolder = @"D:\FluxionTestScenes\Bistro_v5_2";
+    public const string BistroFolder = @"D:\FluxionTestScenes\Bistro_v5_2";
     /// <summary>How much a halo may brighten or darken a wall beside a near edge, against the probes' alone.</summary>
     private const float MostHalo = 0.05f;
     /// <summary>The most a long street's ground may step in light from one row of the picture to the next.</summary>

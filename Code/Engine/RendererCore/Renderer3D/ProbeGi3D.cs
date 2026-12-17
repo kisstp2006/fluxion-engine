@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Fluxion.Rhi;
 
@@ -66,6 +67,22 @@ internal sealed class ProbeGi3D : IDisposable
         _device.WriteTexture(atlas, nought.AsSpan(0, Width * Height * AtlasTexelBytes), new TextureRegion(0, 0, 0, 0, Width, Height, 1));
     }
 
+    private const int MostSpread = 8;
+
+    /// <summary>Over how many frames each probe's update is spread: one lights every probe of the frame's two cascades
+    /// each frame, two half of them, four a quarter and eight an eighth, their pairs taken in turn. The probes keep as
+    /// much of their light a frame as they would.</summary>
+    public int Spread
+    {
+        get => _spread;
+        set => _spread = (int)BitOperations.RoundUpToPowerOf2((uint)Math.Clamp(value, 1, MostSpread));
+    }
+
+    private int _spread = 1;
+
+    /// <summary>How many probes are lit this frame.</summary>
+    private uint LitNow => (uint)(Updated / _spread);
+
     /// <summary>Binds the GI block; and, for the shading pass, what the lit passes bind for the lights, the materials,
     /// their pictures and the sky.</summary>
     public Action<CommandList>? BindBlock, BindShading;
@@ -93,7 +110,7 @@ internal sealed class ProbeGi3D : IDisposable
         block.ProbePlaces = new Vector4(0, top, 0, top + IrradianceHeight);
         block.ProbeRows = new Vector4(0, top + IrradianceHeight + VisibilityHeight, ProbesPerRow, PairsPerRow);
         block.ProbeSettings = new Vector4(normalBias, viewBias, reach, edge);
-        block.ProbeUpdate = new GiWords((uint)_first, (uint)_second, Updated, _frames);
+        block.ProbeUpdate = new GiWords((uint)_first, (uint)_second, LitNow, _frames);
     }
 
     public void Build(RenderGraph graph, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas)
@@ -139,7 +156,7 @@ internal sealed class ProbeGi3D : IDisposable
             list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
             list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), Fields.Owners[cascade], _point);
         }
-        list.Dispatch(Updated);
+        list.Dispatch(LitNow);
     }
 
     private void Shade(CommandList list, DistanceFields3D fields)
@@ -153,7 +170,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(3, fields.MeshFields.Buffer);
         list.SetTexture(7, fields.MeshSurfaces, _point);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _repeat);
-        list.Dispatch(Updated);
+        list.Dispatch(LitNow);
     }
 
     private void Blend(CommandList list)
@@ -164,7 +181,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(1, _rays);
         list.SetStorageBuffer(2, _irradiance);
         list.SetStorageBuffer(3, _moments);
-        list.Dispatch(Updated);
+        list.Dispatch(LitNow);
     }
 
     private void Publish(CommandList list, Texture atlas)
@@ -175,7 +192,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(1, _irradiance);
         list.SetStorageBuffer(2, _moments);
         list.SetStorageTexture(0, atlas);
-        list.Dispatch(Updated / 2);
+        list.Dispatch(LitNow / 2);
     }
 
     public void Dispose()

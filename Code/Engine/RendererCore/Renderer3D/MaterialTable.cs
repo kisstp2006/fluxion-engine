@@ -86,27 +86,50 @@ internal sealed class MaterialTable : IDisposable
         _resources = resources;
         Streaming = new PictureStreaming(device, this);
         _bindless = (device.Caps.Features & Fluxion.Rhi.Features.Bindless) != 0;
-        for (var kind = 0; kind < SamplerKinds; kind++)
-        {
-            var sampling = (PictureSampling)kind;
-            var filter = (sampling & PictureSampling.Nearest) != 0 ? Filter.Nearest : Filter.Linear;
-            _samplers[kind] = device.CreateSampler(new SamplerDesc
-            {
-                MinFilter = filter, MagFilter = filter, MipFilter = MipFilter.Linear, MaxAnisotropy = 8,
-                WrapU = (sampling & PictureSampling.ClampU) != 0 ? Wrap.Clamp : Wrap.Repeat,
-                WrapV = (sampling & PictureSampling.ClampV) != 0 ? Wrap.Clamp : Wrap.Repeat,
-            });
-        }
         MaterialTexture = MakeMaterialTexture();
         if (_bindless)
         {
             _tableSize = (int)Math.Min(device.Caps.Limits.MaxBindlessTextures, MostPictures);
             Table = device.CreateBindless((uint)_tableSize, SamplerKinds, "3D pictures");
-            for (var kind = 0; kind < SamplerKinds; kind++) device.Put(Table, (uint)kind, _samplers[kind]);
         }
+        MakeSamplers();
         Default = new Material { Name = "default" };
         AddPicture(Picture.Solid(255, 255, 255));
         AddMaterial(Default);
+    }
+
+    /// <summary>The levels the materials' pictures are read at moved by this many, finer below nought: the log2 of how
+    /// much smaller than the picture the world is drawn, where it is upscaled, so that a picture is as sharp after.
+    /// Their samplers are made again when it changes.</summary>
+    public float MipBias
+    {
+        get => _mipBias;
+        set
+        {
+            if (value == _mipBias) return;
+            _mipBias = value;
+            MakeSamplers();
+        }
+    }
+
+    private float _mipBias;
+
+    /// <summary>A sampler for each way a picture is read, at the mip bias, into the table where there is one.</summary>
+    private void MakeSamplers()
+    {
+        for (var kind = 0; kind < SamplerKinds; kind++)
+        {
+            var sampling = (PictureSampling)kind;
+            var filter = (sampling & PictureSampling.Nearest) != 0 ? Filter.Nearest : Filter.Linear;
+            if (!_samplers[kind].IsNone) _device.Destroy(_samplers[kind]);
+            _samplers[kind] = _device.CreateSampler(new SamplerDesc
+            {
+                MinFilter = filter, MagFilter = filter, MipFilter = MipFilter.Linear, MaxAnisotropy = 8, LodBias = _mipBias,
+                WrapU = (sampling & PictureSampling.ClampU) != 0 ? Wrap.Clamp : Wrap.Repeat,
+                WrapV = (sampling & PictureSampling.ClampV) != 0 ? Wrap.Clamp : Wrap.Repeat,
+            });
+            if (_bindless) _device.Put(Table, (uint)kind, _samplers[kind]);
+        }
     }
 
     public Material Default { get; }

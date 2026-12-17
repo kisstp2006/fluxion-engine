@@ -79,3 +79,34 @@ public struct World3D
 
     public World3D() { }
 }
+
+/// <summary>Depth of field, on a camera's entity: what is nearer or farther than <see cref="FocusDistance"/> blurred
+/// as the camera's lens blurs it, by its <see cref="Camera3D.Aperture"/> and its focal length, which its field of view
+/// over <see cref="SensorHeight"/> gives, into the shape of an aperture of <see cref="Blades"/> blades.</summary>
+[Component(Name = "DepthOfField3D", SnakeCaseFields = true)]
+public struct DepthOfField3D
+{
+    /// <summary>Metres from the camera.</summary>
+    public float FocusDistance = 10;
+    /// <summary>The film's height in metres: a full frame's 24 millimetres by default.</summary>
+    public float SensorHeight = 0.024f;
+    /// <summary>The aperture's blades, three or more, or nought for a round one; and how far they are turned, in radians.</summary>
+    public int Blades = 6;
+    public float BladeRotation;
+    /// <summary>The widest a point blurs, as a share of the picture's height.</summary>
+    public float MostBlur = 0.02f;
+
+    public DepthOfField3D() { }
+}
+
+/// <summary>Motion blur, on a camera's entity: each pixel smeared along the way what is on it moved, as far as it
+/// moves while the camera's <see cref="Camera3D.Shutter"/> is open, times <see cref="Scale"/>.</summary>
+[Component(Name = "MotionBlur3D", SnakeCaseFields = true)]
+public struct MotionBlur3D
+{
+    public float Scale = 1;
+    /// <summary>The longest blur, as a share of the picture's height.</summary>
+    public float MostBlur = 0.04f;
+
+    public MotionBlur3D() { }
+}
