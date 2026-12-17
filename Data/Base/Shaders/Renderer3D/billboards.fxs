@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Flat pictures in the world (billboards-body.fxs), their pictures from the picture table.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "sky.fxs"
+#include "fog.fxs"
+
+texture2d pictures[];
+sampler samplers[];
+
+// A picture's number is its place in the table times eight, plus its sampler.
+vec4 picture_colour(float code, vec2 at) {
+    float index = floor(code * 0.125);
+    return sample(texture2d(pictures[uint(index)], samplers[uint(code - index * 8.0)]), at);
+}
+
+#include "billboards-body.fxs"

@@ -20,5 +20,6 @@
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite.fxs" LogicalName="Fluxion.Renderer2D.sprite.fxs" />
     <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite-multiply.fxs" LogicalName="Fluxion.Renderer2D.sprite-multiply.fxs" />
+    <InternalsVisibleTo Include="Fluxion.Renderer3D" />
   </ItemGroup>
 </Project>

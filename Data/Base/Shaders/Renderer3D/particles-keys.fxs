@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The pairs an emitter's particles are sorted by (particles-sort.fxs): a thread a pair, its key how near the particle is
+// along the view, so the farthest comes first.
+#include "lighting.fxs"
+#include "particles.fxs"
+#include "particles-sort.fxs"
+
+readonly buffer Particle particles : 0;
+
+compute(64) {
+    uint index = global_id.x;
+    if (index < sort_count) {
+        uint key = sort_last;
+        if (index < particle_capacity) {
+            part_place = particles[index].place;
+            part_velocity = particles[index].velocity;
+            if (particle_alive()) {
+                vec3 here = particle_world_place();
+                float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
+                key = uint((1.0 - clamp(along / sort_far, 0.0, 1.0)) * sort_steps);
+            }
+        }
+        particle_order[index * 2u] = key;
+        particle_order[index * 2u + 1u] = index;
+    }
+}

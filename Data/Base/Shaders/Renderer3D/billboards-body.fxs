@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Flat things in the world, the same with a picture table or an array (billboards.fxs, billboards-array.fxs): each
+// Sprite3D's picture and each Label3D's letters, made into quads on the CPU (BillboardRenderer3D), and each emitter's
+// particles, made into quads on the GPU (particles-expand.fxs): an instance a quad, its corner, its two sides and how
+// it is drawn, a strip of four vertices each. Its picture is read from the picture table, its font's atlas, or is a soft round dot;
+// it is not lit, its colour carrying any light it was lit with. It fades out as it nears what is behind it, where it is
+// soft, read from the frame's depth as the shadows copied it (frame-depth.fxs), and is seen through the fog and the air
+// on the way to it (fog-read.fxs). A sprite cut by its alpha writes its colour whole where its alpha reaches the cut,
+// and nothing elsewhere; what is see-through writes, as it is blended:
+//   alpha     its colour times its opacity, and its opacity, over the frame's light;
+//   additive  its colour times its opacity added, and its opacity added to the alpha, for how reactive the pixel is;
+//   subtract  its colour times its opacity taken away;
+//   multiply  what is behind times its colour, toward white as its opacity and the fog thin it.
+// Included after the picture functions by a pass that includes view.fxs, lighting.fxs, sky.fxs and fog.fxs.
+
+texture2d sky_atlas : 0;
+#include "sky-atlas-read.fxs"
+texture3d fog_integrated : 7;
+#include "fog-read.fxs"
+
+// A quad, as BillboardRenderer3D.Quad lays it out: its bottom left corner in the world, its sides from left to right
+// and from bottom to top, its picture's left, top, right and bottom from nought to one, and its colour in linear light.
+attribute vec4 billboard_corner : 0;
+attribute vec4 billboard_across : 1;
+attribute vec4 billboard_rise : 2;
+attribute vec4 billboard_frame : 3;
+attribute vec4 billboard_tint : 4;
+// Its picture's code (a place in the picture table times eight plus its sampler), billboard_glyph for its font's atlas
+// or billboard_dot for none; the alpha it is cut at, or nought; how it is blended, billboard_alpha and on; and how far it
+// fades out before what is behind it, in metres, or nought.
+attribute vec4 billboard_how : 5;
+
+texture2d glyphs : 8;
+texture2d frame_depth : 13;
+
+const float billboard_glyph = -1.0;
+const float billboard_dot = -2.0;
+const uint billboard_alpha = 0u;
+const uint billboard_additive = 1u;
+const uint billboard_subtractive = 2u;
+const uint billboard_multiply = 3u;
+
+varying vec3 billboard_here;
+varying vec2 billboard_uv;
+varying vec4 billboard_colour;
+varying vec4 billboard_drawn;
+
+vertex {
+    // The square from (0, 0) to (1, 1) as a strip: bottom left, bottom right, top left, top right.
+    uint corner = uint(vertex_index) & 3u;
+    vec2 at = vec2(float(corner & 1u), float(corner >> 1u));
+    vec3 here = billboard_corner.xyz + billboard_across.xyz * at.x + billboard_rise.xyz * at.y;
+    billboard_here = here;
+    billboard_uv = vec2(mix(billboard_frame.x, billboard_frame.z, at.x), mix(billboard_frame.w, billboard_frame.y, at.y));
+    billboard_colour = billboard_tint;
+    billboard_drawn = billboard_how;
+    position = view_projection * vec4(here, 1.0);
+}
+
+fragment {
+    vec4 texel = vec4(1.0);
+    // The code as it was given: interpolated across a quad at a slant, a whole number may come a hair under it.
+    float code = floor(billboard_drawn.x + 0.5);
+    if (code >= 0.0) {
+        texel = picture_colour(code, billboard_uv);
+    } else if (code > billboard_dot + 0.5) {
+        texel = sample(glyphs, billboard_uv);
+    } else {
+        vec2 from_middle = billboard_uv * 2.0 - vec2(1.0);
+        float fade = clamp(1.0 - dot(from_middle, from_middle), 0.0, 1.0);
+        texel = vec4(1.0, 1.0, 1.0, fade * fade);
+    }
+    vec4 colour = texel * billboard_colour;
+    float opacity = clamp(colour.a, 0.0, 1.0);
+    if (billboard_drawn.y > 0.0) {
+        if (opacity < billboard_drawn.y) {
+            discard;
+        }
+        opacity = 1.0;
+    }
+    if (billboard_drawn.w > 0.0) {
+        float depth_behind = texel_fetch(frame_depth, ivec2(frag_coord.xy), 0).x;
+        if (depth_behind > 0.0) {
+            vec2 spot = frag_coord.xy * screen.zw;
+            vec4 world = inverse_view_projection * vec4(spot.x * 2.0 - 1.0, 1.0 - spot.y * 2.0, depth_behind, 1.0);
+            float behind = dot(view_depth_row.xyz, world.xyz / world.w) + view_depth_row.w;
+            float here_along = dot(view_depth_row.xyz, billboard_here) + view_depth_row.w;
+            opacity = opacity * clamp((behind - here_along) / billboard_drawn.w, 0.0, 1.0);
+        }
+    }
+    fog_seen_at(billboard_here, frag_coord.xy);
+    uint blend = uint(billboard_drawn.z + 0.5);
+    vec4 result = vec4((colour.rgb * fog_seen_through + fog_seen_light) * opacity, opacity);
+    if (blend == billboard_additive) {
+        result = vec4(colour.rgb * (fog_seen_through * opacity), opacity);
+    } else if (blend == billboard_subtractive) {
+        result = vec4(colour.rgb * (fog_seen_through * opacity), 0.0);
+    } else if (blend == billboard_multiply) {
+        result = vec4(mix(vec3(1.0), colour.rgb, opacity * fog_seen_through), 1.0);
+    }
+    target = result;
+}

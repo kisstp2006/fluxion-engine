@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An emitter's particles moved on a frame (particles.fxs): a thread a particle. A place whose latest start falls in the
+// frame's window starts a particle, moved on from its start to now; a place in the burst ring the frame lets go of
+// starts one where the emitter is; every other living particle is moved on by the frame's time. All are let go of first
+// when the emitter begins again.
+#include "particles.fxs"
+
+buffer Particle particles : 0;
+
+compute(64) {
+    uint index = global_id.x;
+    if (index < particle_capacity) {
+        part_place = particles[index].place;
+        part_velocity = particles[index].velocity;
+        part_turning = particles[index].turning;
+        part_tint = particles[index].tint;
+        part_pushes = particles[index].pushes;
+        if ((particle_flags & particle_clear) != 0u) {
+            part_place = vec4(0.0);
+            part_velocity = vec4(0.0);
+        }
+        float lifetime = particle_cycle.x;
+        bool started = false;
+        if (index < particle_places) {
+            // The place's latest start before the window's end, a cycle and its share of it, and whether it is in the
+            // window: in a later cycle than the window's first, or past its first edge.
+            float share = float(index) / float(particle_places) * particle_cycle.y;
+            bool before_end = share < particle_window.y || particle_to_cycle > 0u;
+            uint cycle = share < particle_window.y ? particle_to_cycle : particle_to_cycle - 1u;
+            bool once = (particle_flags & particle_one_shot) != 0u;
+            if (before_end && (cycle > 0u || share >= particle_window.x) && (!once || particle_cycle_base + cycle == 0u)) {
+                particle_random_begin(particle_seed, index, particle_cycle_base + cycle);
+                particle_spawn();
+                particle_move(float(particle_to_cycle - cycle) * lifetime + particle_window.y - share);
+                started = true;
+            }
+        } else {
+            uint ring = particle_capacity - particle_places;
+            uint offset = (index - particle_places + ring - particle_burst_first) % (ring > 0u ? ring : 1u);
+            if (offset < particle_burst_count) {
+                particle_random_begin(particle_seed ^ particle_burst_salt, particle_burst_serial + offset, 0u);
+                particle_spawn();
+                started = true;
+            }
+        }
+        if (!started) {
+            particle_move(particle_window.w);
+        }
+        particles[index].place = part_place;
+        particles[index].velocity = part_velocity;
+        particles[index].turning = part_turning;
+        particles[index].tint = part_tint;
+        particles[index].pushes = part_pushes;
+    }
+}

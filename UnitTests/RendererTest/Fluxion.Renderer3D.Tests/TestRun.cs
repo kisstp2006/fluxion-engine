@@ -16,7 +16,7 @@ sealed class TestRun
     public static readonly string[] Groups =
     [
         "cameras", "meshlets", "materialx-import", "surface-reading", "graph",
-        "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "gi",
+        "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "sky", "shadows", "gi",
         "gi-scenarios", "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
@@ -24,7 +24,8 @@ sealed class TestRun
     /// draws with it; "levels", the levels of detail.</summary>
     public static readonly Dictionary<string, string[]> Sets = new()
     {
-        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "opengl"],
+        ["light"] = ["cameras", "graph", "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "sky",
+            "shadows", "opengl"],
         ["levels"] = ["cameras", "meshlets", "materialx-import", "surface-reading", "graph", "cluster-levels", "streamed-levels", "streamed-pictures", "opengl"],
     };
 

@@ -12,7 +12,7 @@
 // levels within the megabytes given after those; with "memory [backend] [low]", where Bistro's memory goes. With
 // "shadows [backend] [low]", the shadows alone, on the first GPU or the low-power one. With "decals [backend]", the
 // decals alone; with "toon [backend] [part]", the toon surfaces alone, or one part of them; with "toonbench [backend]",
-// the toon passes timed alone; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
+// the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
 // it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
 // its cost at 1080p. With "quick", every group on the first GPU of each backend along its compute path alone;
@@ -205,6 +205,18 @@ if (mode == "toonbench")
     var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
         ToonBench.Run(gpu, files, path, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
+    return;
+}
+if (mode == "particlesbench")
+{
+    // 100 000 particles timed at 1080p, on the first GPU (the low-power one after "low") through Direct3D 12 or the
+    // backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    var adapter = args.Length > 2 && args[2] == "low" ? Adapter.LowPower : Adapter.HighPerformance;
+    using var gpu = GraphicsDevice.Offscreen(1920, 1080, software: false, backend: backend, adapter: adapter);
+    var meshShaders = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
+    foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
+        ParticlesBench.Run(gpu, files, path, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
 if (mode == "toonlook")
@@ -424,7 +436,8 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "sky", "shadows", "gi", "gi-scenarios",
+    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "sky", "shadows", "gi",
+    "gi-scenarios",
     "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
@@ -463,6 +476,8 @@ foreach (var (name, _, open) in setups)
             run.Run("lighting", place, "light in physical units, binned, toned, exposed and gathered as it should be", () => Lighting.Run(graphics, files, path, Check));
             run.Run("transparency", place, "blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be",
                     () => Transparency.Run(graphics, files, path, Check));
+            run.Run("particles", place, "particles moved as their cycle says, drawn added, sorted, soft, lit, shadowed and fogged; sprites and labels",
+                    () => Particles.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>

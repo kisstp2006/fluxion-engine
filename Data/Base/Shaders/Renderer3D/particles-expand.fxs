@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// An emitter's particles made into the quads they are drawn as (billboards-body.fxs): a thread a quad, in the order the
+// sort left (particles-sort.fxs) where they are mixed by alpha, the farthest first. Each is its size times its scale
+// across, facing the camera, turned about the camera's way; only round the world's up; lying as the emitter does; or
+// along the way it goes and longer the faster it goes. It shows its picture's frame, or a soft round dot, in its colour
+// as far through its life as it is, times the light it was lit with where it is mixed by alpha and not unshaded
+// (particles-light.fxs). A dead particle's quad has no sides and draws nothing.
+#include "lighting.fxs"
+#include "particles.fxs"
+
+// A quad, as billboards-body.fxs's attributes read it.
+struct ParticleQuad {
+    vec4 corner;
+    vec4 across;
+    vec4 rise;
+    vec4 frame;
+    vec4 tint;
+    vec4 how;
+}
+
+readonly buffer Particle particles : 0;
+readonly buffer uint particle_order : 1;
+readonly buffer vec4 particle_light : 2;
+buffer ParticleQuad particle_quads : 3;
+
+uniform ParticleView : 6 {
+    // The camera's right and up in the world.
+    vec4 view_right;
+    vec4 view_up;
+}
+
+// billboards-body.fxs's code for a quad with no picture: a soft round dot.
+const float particle_dot = -2.0;
+
+compute(64) {
+    uint slot = global_id.x;
+    if (slot < particle_capacity) {
+        uint index = (particle_flags & particle_sorted) != 0u ? particle_order[slot * 2u + 1u] : slot;
+        vec4 corner = vec4(0.0);
+        vec4 across = vec4(0.0);
+        vec4 rise = vec4(0.0);
+        vec4 frame = vec4(0.0, 0.0, 1.0, 1.0);
+        vec4 tint = vec4(0.0);
+        if (index < particle_capacity) {
+            part_place = particles[index].place;
+            part_velocity = particles[index].velocity;
+            part_turning = particles[index].turning;
+            part_tint = particles[index].tint;
+            if (particle_alive()) {
+                vec3 here = particle_world_place();
+                vec3 velocity = part_velocity.xyz;
+                if ((particle_flags & particle_local) != 0u) {
+                    velocity = particle_rotated(emitter_turn, velocity);
+                }
+                float size = particle_scales.w * particle_scale_now();
+                uint billboard = (particle_flags >> particle_billboard_shift) & 3u;
+                vec3 to_eye = eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
+                vec3 right = view_right.xyz;
+                vec3 up = view_up.xyz;
+                if (billboard == billboard_y_only) {
+                    up = vec3(0.0, 1.0, 0.0);
+                    vec3 flat_across = cross(up, to_eye);
+                    right = length(flat_across) > 0.000001 ? normalize(flat_across) : view_right.xyz;
+                } else if (billboard == billboard_disabled) {
+                    right = normalize(vec3(emitter_x.x, emitter_y.x, emitter_z.x));
+                    up = normalize(vec3(emitter_x.y, emitter_y.y, emitter_z.y));
+                }
+                float speed = length(velocity);
+                vec3 sideways = right * size;
+                vec3 upward = up * size;
+                if ((particle_flags & particle_along_velocity) != 0u && speed > 0.000001) {
+                    vec3 along = velocity / speed;
+                    vec3 side = cross(along, to_eye);
+                    sideways = (length(side) > 0.000001 ? normalize(side) : view_right.xyz) * size;
+                    upward = along * (size + particle_stretch.x * speed);
+                } else {
+                    float turn_cos = cos(part_turning.x);
+                    float turn_sin = sin(part_turning.x);
+                    vec3 turned_right = right * turn_cos + up * turn_sin;
+                    vec3 turned_up = up * turn_cos - right * turn_sin;
+                    sideways = turned_right * size;
+                    upward = turned_up * size;
+                }
+                corner = vec4(here - (sideways + upward) * 0.5, 0.0);
+                across = vec4(sideways, 0.0);
+                rise = vec4(upward, 0.0);
+                // Its frame of the sheet, counted across and then down.
+                float across_count = max(particle_frames.x, 1.0);
+                float down_count = max(particle_frames.y, 1.0);
+                float frames = across_count * down_count;
+                float shown = 0.0;
+                if (frames > 1.0) {
+                    float spot = particle_frames.z == 0.0 ? part_turning.w * frames : particle_progress() * particle_frames.z * frames;
+                    shown = mod(floor(spot), frames);
+                }
+                float column = mod(shown, across_count);
+                float row = floor(shown / across_count);
+                frame = vec4(column / across_count, row / down_count, (column + 1.0) / across_count, (row + 1.0) / down_count);
+                tint = particle_colour_now();
+                uint blend = (particle_flags >> particle_blend_shift) & 3u;
+                if (blend == blend_alpha && (particle_flags & particle_unshaded) == 0u) {
+                    tint = vec4(tint.rgb * particle_light[index].rgb, tint.a);
+                }
+            }
+        }
+        float code = particle_stretch.y >= 0.0 ? particle_stretch.y : particle_dot;
+        float soft = (particle_flags & particle_no_depth_test) == 0u ? particle_frames.w : 0.0;
+        particle_quads[slot].corner = corner;
+        particle_quads[slot].across = across;
+        particle_quads[slot].rise = rise;
+        particle_quads[slot].frame = frame;
+        particle_quads[slot].tint = tint;
+        particle_quads[slot].how = vec4(code, 0.0, float((particle_flags >> particle_blend_shift) & 3u), soft);
+    }
+}

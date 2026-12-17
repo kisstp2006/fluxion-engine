@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The steps of the bitonic sort (particles-sort.fxs) a group does in its own memory: 512 threads, 1024 pairs. With a
+// sort_run of nought it sorts its pairs whole, every run up to 1024 long; otherwise it finishes merging runs of
+// sort_run, every step whose pairs compared are under 1024 apart.
+#include "particles-sort.fxs"
+
+const uint sort_group_pairs = 1024u;
+
+shared uint sort_keys[1024];
+shared uint sort_indices[1024];
+
+void sort_merge(uint run, uint apart, uint first_pair, uint lane) {
+    [[dont_unroll]] for (uint stride = apart; stride > 0u; stride = stride >> 1u) {
+        group_barrier();
+        // Each thread compares the pair at its lane with the low bit below stride taken out, and its partner stride away.
+        uint low = lane & (stride - 1u);
+        uint at = (lane - low) * 2u + low;
+        uint partner = at + stride;
+        if (first_pair + partner < sort_count) {
+            uint first_key = sort_keys[at];
+            uint second_key = sort_keys[partner];
+            if (sort_swapped(first_pair + at, run, first_key, second_key)) {
+                uint first_index = sort_indices[at];
+                sort_keys[at] = second_key;
+                sort_indices[at] = sort_indices[partner];
+                sort_keys[partner] = first_key;
+                sort_indices[partner] = first_index;
+            }
+        }
+    }
+}
+
+compute(512) {
+    uint lane = local_index;
+    uint first_pair = group_id.x * sort_group_pairs;
+    [[dont_unroll]] for (uint which = 0u; which < 2u; which = which + 1u) {
+        uint at = lane + which * 512u;
+        if (first_pair + at < sort_count) {
+            sort_keys[at] = particle_order[(first_pair + at) * 2u];
+            sort_indices[at] = particle_order[(first_pair + at) * 2u + 1u];
+        }
+    }
+    if (sort_run == 0u) {
+        uint longest = sort_count < sort_group_pairs ? sort_count : sort_group_pairs;
+        [[dont_unroll]] for (uint run = 2u; run <= longest; run = run << 1u) {
+            sort_merge(run, run >> 1u, first_pair, lane);
+        }
+    } else {
+        sort_merge(sort_run, sort_group_pairs >> 1u, first_pair, lane);
+    }
+    group_barrier();
+    [[dont_unroll]] for (uint which = 0u; which < 2u; which = which + 1u) {
+        uint at = lane + which * 512u;
+        if (first_pair + at < sort_count) {
+            particle_order[(first_pair + at) * 2u] = sort_keys[at];
+            particle_order[(first_pair + at) * 2u + 1u] = sort_indices[at];
+        }
+    }
+}
