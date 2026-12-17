@@ -238,8 +238,8 @@ internal sealed class MaterialTable : IDisposable
                 Log.Warning($"{picture.Name} could not be read for the 3D renderer's picture array: {problem.Message}");
             }
         }
-        texels ??= [255, 255, 255, 255];
-        if (texels.Length < 4) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
+        // A picture that could not be read, or holds fewer texels than it says, is a white one.
+        if (texels is null || texels.Length < width * height * 4) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
         var levels = new List<byte[]> { Picture.Shrunk(texels, width, height, LayerSide, LayerSide) };
         for (var side = LayerSide / 2; side >= 1; side /= 2) levels.Add(Picture.Shrunk(levels[^1], side * 2, side * 2, side, side));
         return [.. levels];

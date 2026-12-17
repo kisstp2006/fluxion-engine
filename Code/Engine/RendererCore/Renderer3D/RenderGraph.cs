@@ -91,14 +91,15 @@ public sealed class RenderGraph
     /// <see cref="PassTimings"/>; none for -1.</summary>
     public void Profile(int firstMark) => (_profiledFrom, _profiledTo) = (firstMark, firstMark);
 
-    /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it.</summary>
-    public List<(string Pass, double Milliseconds)> PassTimings(in Timings marks, int startMark)
+    /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it: the first from
+    /// the mark written just before it, in its own list.</summary>
+    public List<(string Pass, double Milliseconds)> PassTimings(in Timings marks)
     {
         const double NanosecondsPerMillisecond = 1e6;
         var timings = new List<(string, double)>();
-        if (_profiledFrom <= 0 || (marks.Kept & (1u << startMark)) == 0) return timings;
-        var before = marks.Marks[startMark];
-        for (var mark = _profiledFrom; mark < _profiledTo; mark++)
+        if (_profiledFrom <= 0 || (marks.Kept & (1u << _profiledFrom)) == 0) return timings;
+        var before = marks.Marks[_profiledFrom];
+        for (var mark = _profiledFrom + 1; mark < _profiledTo; mark++)
         {
             if ((marks.Kept & (1u << mark)) == 0) continue;
             timings.Add((_profiled[mark], (marks.Marks[mark] - before) / NanosecondsPerMillisecond));
@@ -344,6 +345,12 @@ public sealed class RenderGraph
             if (!pass.Enabled) continue;
             var list = pass.OnComputeQueue ? _compute : at < _split ? _early : _late;
             anyCompute |= pass.OnComputeQueue;
+            if (!pass.OnComputeQueue && _profiledFrom > 0 && _profiledTo == _profiledFrom)
+            {
+                // Where the first timed pass begins: a mark the frame wrote earlier may be in a list that runs after it.
+                _profiled[_profiledTo] = string.Empty;
+                list.Timestamp((uint)_profiledTo++);
+            }
             PlaceBarriers(list, pass);
             pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);

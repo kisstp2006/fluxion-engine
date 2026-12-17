@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The lightmap's three planes, uploaded one under another, put in the GI atlas at gi_lightmap.xy.
+#include "gi-block.fxs"
+
+texture2d planes : 0;
+image2d rgba16f atlas : 0;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = texture_size(planes, 0);
+    if (at.x < size.x && at.y < size.y) {
+        atlas[ivec2(gi_lightmap.xy) + at] = texel_fetch(planes, at, 0);
+    }
+}

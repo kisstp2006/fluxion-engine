@@ -23,7 +23,8 @@ internal sealed class ClusterStreaming
     private const float AheadPart = 0.5f;
     /// <summary>The nearest a page is taken to be, so that the nearest of pages one inside another still asks most.</summary>
     private const float LeastAway = 1e-6f;
-    /// <summary>The budget's part for vertices; the rest is for the meshlets' words.</summary>
+    /// <summary>The budget's part for vertices, the rest for the meshlets' words, until pages are known: then it is the
+    /// part of their bytes their vertices take, which follows the vertex's size.</summary>
     private const float VertexPart = 0.7f;
     /// <summary>Blocks of vertices from 64 to 4,096, and of words from 256 to 4,096: a page has at most 16 meshlets,
     /// each of at most 64 vertices and 124 triangles.</summary>
@@ -65,7 +66,7 @@ internal sealed class ClusterStreaming
     private bool _droppedSince;
     private int[] _placeOf = [], _stampOf = [];
     private int _stamp;
-    private long _frame, _keptBytes, _pagedBytes;
+    private long _frame, _keptBytes, _pagedBytes, _pagedVertexBytes;
     private int _keptCount;
     private Vector3 _eye;
     private bool _orthographic;
@@ -172,9 +173,10 @@ internal sealed class ClusterStreaming
                         _stampOf[vertex] = _stamp;
                         page.VertexCount++;
                     }
-            page.Bytes = BlockArena<GpuVertex>.BlockItems(LeastVertices, page.VertexCount) * Marshal.SizeOf<GpuVertex>()
-                         + BlockArena<uint>.BlockItems(LeastWords, page.WordCount) * sizeof(uint);
+            var vertexBytes = BlockArena<GpuVertex>.BlockItems(LeastVertices, page.VertexCount) * Marshal.SizeOf<GpuVertex>();
+            page.Bytes = vertexBytes + BlockArena<uint>.BlockItems(LeastWords, page.WordCount) * sizeof(uint);
             _pagedBytes += page.Bytes;
+            _pagedVertexBytes += vertexBytes;
             parents.Clear();
             foreach (var output in page.Outputs)
             {
@@ -274,8 +276,9 @@ internal sealed class ClusterStreaming
     /// for a page needed, those only asked for ahead as well; false when there is none.</summary>
     private bool Place(Page page, bool needed, ref int dropped)
     {
-        _vertices ??= new BlockArena<GpuVertex>(_pool.Vertices, LeastVertices, VertexOrders, (long)(Budget * VertexPart / Marshal.SizeOf<GpuVertex>()));
-        _words ??= new BlockArena<uint>(_pool.MeshletData, LeastWords, WordOrders, (long)(Budget * (1 - VertexPart) / sizeof(uint)));
+        var vertexPart = _pagedBytes > 0 ? (double)_pagedVertexBytes / _pagedBytes : VertexPart;
+        _vertices ??= new BlockArena<GpuVertex>(_pool.Vertices, LeastVertices, VertexOrders, (long)(Budget * vertexPart / Marshal.SizeOf<GpuVertex>()));
+        _words ??= new BlockArena<uint>(_pool.MeshletData, LeastWords, WordOrders, (long)(Budget * (1 - vertexPart) / sizeof(uint)));
         while (true)
         {
             var vertexBlock = _vertices.Take(page.VertexCount);

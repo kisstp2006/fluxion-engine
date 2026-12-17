@@ -23,7 +23,7 @@ internal sealed class LightList : IDisposable
     private const int FloatsPerTexel = 4, FloatsPerLight = TexelsPerLight * FloatsPerTexel;
     private const int FirstCapacity = 64;
     private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
-    private const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
+    internal const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
     public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16, HasProbes = 64;
     private const uint KindProbe = 6;
 
@@ -42,19 +42,18 @@ internal sealed class LightList : IDisposable
     private int _rows, _lightRows = 1, _decalRows, _sphereCapacity = FirstCapacity, _requestCount;
     private bool _warned;
 
-    public LightList(Device device, ResourceManager resources, MaterialTable materials)
+    public LightList(Device device, ResourceManager resources, MaterialTable materials, LightingTables tables)
     {
         _device = device;
         _resources = resources;
         _materials = materials;
-        _profiles = new ProfileAtlas(device);
+        _profiles = new ProfileAtlas(tables);
         Texture = MakeTexture(1);
         Spheres = device.CreateBuffer(BufferKind.Storage, (nuint)(FirstCapacity * Marshal.SizeOf<Vector4>()), false, "3D light spheres");
     }
 
     public Texture Texture { get; private set; }
     public GpuBuffer Spheres { get; private set; }
-    public Texture Profiles => _profiles.Texture;
     public int DirectionalCount { get; private set; }
     public int BinnedCount { get; private set; }
     public uint Flags { get; private set; }
@@ -178,6 +177,9 @@ internal sealed class LightList : IDisposable
         if (probes is not null)
             foreach (var probe in probes.Ready) AddProbe(probe, viewRow);
     }
+
+    /// <summary>Light <paramref name="index"/>'s record as the lights texture has it, the suns first: once uploaded.</summary>
+    internal ReadOnlySpan<float> Uploaded(int index) => _texels.AsSpan(index * FloatsPerLight, FloatsPerLight);
 
     /// <summary>The shadows the frame's lights ask for, in the order they were gathered.</summary>
     internal ReadOnlySpan<ShadowRequest> ShadowRequests => _requests.AsSpan(0, _requestCount);
@@ -414,30 +416,28 @@ internal sealed class LightList : IDisposable
     {
         _device.Destroy(Texture);
         _device.Destroy(Spheres);
-        _profiles.Dispose();
     }
 }
 
-/// <summary>Every IES profile a light has used, a band of rows each in one texture: its columns down from the light's
-/// axis, its rows round it.</summary>
-internal sealed class ProfileAtlas : IDisposable
+/// <summary>Every IES profile a light has used, each a band of the lighting tables' rows: its columns down from the
+/// light's axis, its rows round it. The tables have room for so many bands; a light whose profile is past them is
+/// drawn without it, said once.</summary>
+internal sealed class ProfileAtlas(LightingTables tables)
 {
-    private readonly Device _device;
     private readonly List<IesProfile> _profiles = [];
-    private int _bands, _written;
-
-    public ProfileAtlas(Device device)
-    {
-        _device = device;
-        Texture = Make(1);
-    }
-
-    public Texture Texture { get; private set; }
+    private int _written;
+    private bool _warned;
 
     public float BandOf(IesProfile profile)
     {
         if (profile.GpuIndex < 0)
         {
+            if (_profiles.Count >= LightingTables.ProfileBands)
+            {
+                if (!_warned) Log.Warning($"the 3D renderer holds at most {LightingTables.ProfileBands} IES profiles: lights with later ones are drawn without them");
+                _warned = true;
+                return -1;
+            }
             profile.GpuIndex = _profiles.Count;
             _profiles.Add(profile);
         }
@@ -446,31 +446,6 @@ internal sealed class ProfileAtlas : IDisposable
 
     public void Upload()
     {
-        if (_written == _profiles.Count) return;
-        if (_profiles.Count > _bands)
-        {
-            _device.Destroy(Texture);
-            Texture = Make(Math.Max(_profiles.Count, _bands * 2));
-            _written = 0;
-        }
-        Span<Half> band = stackalloc Half[IesProfile.Rows * IesProfile.Columns];
-        for (; _written < _profiles.Count; _written++)
-        {
-            var shares = _profiles[_written].Shares;
-            for (var at = 0; at < band.Length; at++) band[at] = (Half)shares[at];
-            _device.WriteTexture(Texture, MemoryMarshal.AsBytes(band),
-                new TextureRegion(0, 0, (uint)(_written * IesProfile.Rows), 0, IesProfile.Columns, IesProfile.Rows, 1));
-        }
+        for (; _written < _profiles.Count; _written++) tables.WriteProfile(_written, _profiles[_written].Shares);
     }
-
-    private Texture Make(int bands)
-    {
-        _bands = bands;
-        return _device.CreateTexture(new TextureDesc
-        {
-            Width = IesProfile.Columns, Height = (uint)(bands * IesProfile.Rows), Format = Format.R16Float, Usage = Usage.Sampled,
-        }, label: "3D light profiles");
-    }
-
-    public void Dispose() => _device.Destroy(Texture);
 }

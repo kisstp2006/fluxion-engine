@@ -77,6 +77,22 @@ public sealed class Mesh3D
     /// <summary>Each morph's deltas, by morph.</summary>
     public MorphDelta3D[][]? Morphs { get; init; }
 
+    /// <summary>Its lightmap UVs: a second place for each vertex, from nought to one, where no two triangles overlap, so
+    /// that a lightmap holds a light of its own for every part of it; null where it has none (<see cref="Unwrapped"/>
+    /// makes them).</summary>
+    public Vector2[]? LightmapUvs { get; init; }
+    /// <summary>The side of its lightmap UVs' square in its own units, against which an instance's size on the lightmap
+    /// is reckoned.</summary>
+    public float LightmapSide { get; init; }
+    /// <summary>How many texels across its lightmap UVs' square needs at least for the gaps between its charts to keep
+    /// their light apart: as many as it was made for.</summary>
+    public int LightmapTexels { get; init; }
+
+    /// <summary>This mesh with lightmap UVs of its own, its vertices split where its charts meet, made for a lightmap of
+    /// <paramref name="texelsPerUnit"/> texels a unit of it (<see cref="LightmapGI.TexelsPerUnit"/>); itself where it has
+    /// them already.</summary>
+    public Mesh3D Unwrapped(float texelsPerUnit = 8) => LightmapUvs is not null ? this : LightmapUnwrap3D.Unwrap(this, texelsPerUnit);
+
     public bool Skinned => Joints is not null && Weights is not null;
     public int MorphCount => Morphs?.Length ?? 0;
     public int VertexCount => Positions.Length;

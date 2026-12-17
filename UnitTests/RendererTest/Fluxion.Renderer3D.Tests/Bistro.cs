@@ -30,10 +30,7 @@ static class Bistro
 
     public static void Run(GameFiles files, string folder, string pictures, ReadOnlySpan<int> megabytes, int textureMegabytes)
     {
-        var started = Stopwatch.GetTimestamp();
-        var options = new ImportOptions { Flags = new ImportOptions().Flags | ImportFlags.FetchImages, Fetch = name => Fetch(folder, name) };
-        using var model = ImportedModel.Read(File.ReadAllBytes(Path.Combine(folder, Exterior)), options);
-        Console.WriteLine($"Bistro: read in {Stopwatch.GetElapsedTime(started).TotalSeconds:F1} s, {model.Meshes.Count} meshes, {model.Images.Count} pictures");
+        using var model = Read(folder);
         foreach (var (name, backend) in (ReadOnlySpan<(string, Fluxion.Rhi.Backend)>)[("Direct3D 12", Fluxion.Rhi.Backend.D3D12), ("Vulkan", Fluxion.Rhi.Backend.Vulkan)])
         {
             using var graphics = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
@@ -42,6 +39,18 @@ static class Bistro
                 foreach (var budget in megabytes)
                     Walk(graphics, files, path, model, (long)budget << 20, (long)textureMegabytes << 20, $"{name}, {path}", Path.Combine(pictures, "bistro", $"{backend}-{path}-{budget}MB"));
         }
+    }
+
+    /// <summary>The exterior with its pictures from the folder it was unpacked to, or null where it is not there.</summary>
+    public static ImportedModel? ReadIfThere(string folder) => File.Exists(Path.Combine(folder, Exterior)) ? Read(folder) : null;
+
+    private static ImportedModel Read(string folder)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var options = new ImportOptions { Flags = new ImportOptions().Flags | ImportFlags.FetchImages, Fetch = name => Fetch(folder, name) };
+        var model = ImportedModel.Read(File.ReadAllBytes(Path.Combine(folder, Exterior)), options);
+        Console.WriteLine($"Bistro: read in {Stopwatch.GetElapsedTime(started).TotalSeconds:F1} s, {model.Meshes.Count} meshes, {model.Images.Count} pictures");
+        return model;
     }
 
     /// <summary>A picture the FBX names: beside it, in its textures folder, or by its name alone from either.</summary>
@@ -55,7 +64,7 @@ static class Bistro
     }
 
     /// <summary>The box round the middle four fifths of <paramref name="middles"/> on each axis.</summary>
-    private static (Vector3 Low, Vector3 High) Middling(List<Vector3> middles)
+    public static (Vector3 Low, Vector3 High) Middling(List<Vector3> middles)
     {
         const int Outer = 10;
         float[] xs = [.. middles.Select(middle => middle.X)], ys = [.. middles.Select(middle => middle.Y)], zs = [.. middles.Select(middle => middle.Z)];

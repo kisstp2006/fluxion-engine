@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The frame's half-sized depths for the screen's GI, from the prepass: each texel the nearest of the four pixels under
+// it on one square of a chequerboard and the farthest on the other, so that both sides of an edge have texels near
+// them to be read back from, kept in the atlas as its normal folded flat, the roughness the frame before shaded it
+// with, and how far along the view it is (gi-screen.fxs); and the first level of the pyramid of the nearest depths
+// the reflections are traced through. The texel is read back at its middle, so the depth kept is where the chosen
+// pixel's surface, flat as its normal says, crosses the ray through that middle: read back at the pixel's own depth,
+// a slanted floor's texels would stand above and below it by turns and hide the sky over its horizon.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "gi-block.fxs"
+#include "gi-screen.fxs"
+
+texture2d depth : 0;
+texture2d normals : 1;
+texture2d surfaces : 2;
+image2d rgba16f gi_atlas_out : 0;
+image2d r32f nearest : 1;
+
+// How square to its surface the ray through a texel's middle must be (the cosine) for the depth to be moved along the
+// surface to it, and the most it is moved, a share of the depth: a far floor seen nearly edge on is moved too, as far
+// as that lets, or the light from nearby would step where it stops.
+const float least_crossing = 0.01;
+const float most_shift = 0.05;
+// How near along the view the surface the frame before shaded must be, a share of the depth and in metres, to be the
+// same one.
+const float same_surface = 0.05;
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    if (at.x < int(gi_screen_size.z) && at.y < int(gi_screen_size.w)) {
+        bool keeps_nearest = ((at.x + at.y) & 1) == 0;
+        ivec2 chosen = at * 2;
+        float chosen_depth = keeps_nearest ? -1.0 : 2.0;
+        float nearest_depth = 0.0;
+        for (int corner = 0; corner < 4; corner = corner + 1) {
+            ivec2 pixel = ivec2(clamp(vec2(at * 2 + ivec2(corner & 1, corner >> 1)), vec2(0.0), screen.xy - vec2(1.0)));
+            float depth_value = texel_fetch(depth, pixel, 0).r;
+            nearest_depth = max(nearest_depth, depth_value);
+            if (keeps_nearest ? depth_value > chosen_depth : depth_value < chosen_depth) {
+                chosen = pixel;
+                chosen_depth = depth_value;
+            }
+        }
+        nearest[at] = nearest_depth;
+        vec4 written = vec4(0.0, 0.0, 1.0, screen_far);
+        if (chosen_depth > 0.0) {
+            vec2 pixel_place = vec2(chosen) + vec2(0.5);
+            vec4 world = inverse_view_projection * vec4(pixel_place.x * screen.z * 2.0 - 1.0, 1.0 - pixel_place.y * screen.w * 2.0, chosen_depth, 1.0);
+            vec3 p = world.xyz / world.w;
+            vec2 then = screen_before_of(p);
+            // The roughness of the pixel nearest where the point was that shaded this surface the frame before (an
+            // edge's pixel may be its neighbour's, the view jittered). Where none did (the point was behind something
+            // that has moved off it, or off the screen), it is traced as smooth, and the lit pass fades the trace by
+            // its own roughness.
+            float roughness = 0.0;
+            if (screen_inside(then)) {
+                float then_along = dot(previous_view_depth_row.xyz, p) + previous_view_depth_row.w;
+                vec2 then_pixel = min(floor(then * screen.xy), screen.xy - vec2(1.0));
+                float nearest_off = 4.0;
+                [[dont_unroll]] for (int around = 0; around < 9; around = around + 1) {
+                    vec2 offset = vec2(float(around % 3 - 1), float(around / 3 - 1));
+                    vec2 shaded = texel_fetch(surfaces, ivec2(clamp(then_pixel + offset, vec2(0.0), screen.xy - vec2(1.0))), 0).rg;
+                    float off = abs(offset.x) + abs(offset.y);
+                    if (abs(shaded.g - then_along) < same_surface * then_along + same_surface && off < nearest_off) {
+                        roughness = shaded.r;
+                        nearest_off = off;
+                    }
+                }
+            }
+            vec2 folded = texel_fetch(normals, chosen, 0).xy;
+            float along = dot(view_depth_row.xyz, p) + view_depth_row.w;
+            screen_rays();
+            vec2 uv = screen_uv(vec2(at));
+            vec3 middle_ray = screen_corner_ray + screen_across_ray * uv.x + screen_down_ray * uv.y;
+            vec3 n = screen_normal(folded);
+            float crossing = dot(middle_ray, n);
+            if (abs(crossing) > least_crossing * length(middle_ray)) {
+                along = clamp(dot(p - eye_place.xyz, n) / crossing, along * (1.0 - most_shift), along * (1.0 + most_shift));
+            }
+            written = vec4(folded, roughness, along);
+        }
+        gi_atlas_out[ivec2(gi_screen_size.xy) + at] = written;
+    }
+}

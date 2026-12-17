@@ -14,7 +14,6 @@
 //   6  and 7 kept for shadows.
 
 texture2d lights : 3;
-texture2d light_profiles : 8;
 
 const uint texels_per_light = 8u;
 const uint lights_per_row = 512u;
@@ -39,7 +38,9 @@ const uint lights_have_probes = 64u;
 const float area_lobe_left = 32.0;
 const float area_lobe_side = 20.0;
 const float area_lobe_least_roughness = 0.045;
-// A profile's band in the atlas: its rows, round the light, and its columns, down from straight along it.
+// A profile's band in the lighting tables, under their first 96 rows: its rows, round the light, and its columns, down
+// from straight along it.
+const float profile_top = 96.0;
 const float profile_rows = 32.0;
 const float profile_columns = 64.0;
 const uint bit_lanes = 16u;
@@ -77,16 +78,15 @@ float cone_falloff(float cosine, vec4 cone) {
     return inside * inside * (3.0 - 2.0 * inside);
 }
 
-// A light's IES profile toward the way it shines to, from its own frame: its band of the atlas read at the angle down
-// from its axis and round it from its right.
+// A light's IES profile toward the way it shines to, from its own frame: its band of the lighting tables read at the
+// angle down from its axis and round it from its right.
 float profile_of(float band, vec3 toward, vec3 axis, vec3 right, vec3 up) {
     float down = acos(clamp(dot(toward, axis), -1.0, 1.0)) * inverse_pi;
     float around_angle = atan2(dot(toward, up), dot(toward, right)) * (0.5 * inverse_pi);
     around_angle = around_angle < 0.0 ? around_angle + 1.0 : around_angle;
-    vec2 size = vec2(texture_size(light_profiles, 0));
-    float row = band * profile_rows + clamp(around_angle * profile_rows, 0.5, profile_rows - 0.5);
-    vec2 profile_place = vec2((down * (profile_columns - 1.0) + 0.5) / size.x, row / size.y);
-    return sample_level(light_profiles, profile_place, 0.0).r;
+    float row = profile_top + band * profile_rows + clamp(around_angle * profile_rows, 0.5, profile_rows - 0.5);
+    vec2 profile_place = vec2((down * (profile_columns - 1.0) + 0.5), row) / lighting_tables_size;
+    return sample_level(lighting_tables, profile_place, 0.0).r;
 }
 
 // Hill's fit of the integral of the cosine along an arc of the sphere from a to b, over 2 pi: a vector whose z is the

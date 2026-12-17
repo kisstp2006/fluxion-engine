@@ -45,6 +45,8 @@ fragment {
         discard;
     }
     toon_character = draw_character;
+    gi_on_screen = 0u;
+    gi_lightmap_place = vec2(-1.0);
     // No decal is laid on the hull: one would show past the surface's edge, in place of the outline's own colour. Only
     // toon materials have outlines.
     vec4 shaded = lit_pixel(surface_place, normal, vec3(0.0), uv, draw_material | material_no_laid_decals | material_drawn_toon, false,

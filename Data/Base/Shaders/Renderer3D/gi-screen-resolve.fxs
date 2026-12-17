@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The screen's light from nearby and its reflections, gathered over space and frames into the atlas the lit passes
+// read: each texel's unfiltered finds evened over the three by three round it that lie on its surface (as near along
+// the view and facing as it does), a reflection as much as its lobe is wide, then laid over the frame before's, read where the texel's point was then from the
+// texels there that held the same surface. A reflection's history is kept within what its neighbours found now, so
+// that what moved does not trail. Where no texel held it the frame before, the frame's own is all there is.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "gi-block.fxs"
+#include "gi-screen.fxs"
+
+texture2d raw_light : 0;
+texture2d raw_reflections : 1;
+image2d rgba16f gi_atlas_out : 0;
+
+// How much of the frame before a texel with a whole history keeps: of the light from nearby, of the reflections.
+const float light_kept = 0.9;
+const float reflections_kept = 0.85;
+// The lobe's alpha past which the reflections' trace samples it (gi-screen-reflect.fxs), and how much wider it must be
+// for the neighbours to count fully: below it a reflection has no noise to even, and they would only blur a mirror.
+const float lobe_sampled = 0.002;
+const float lobe_evened = 0.02;
+
+// How much a neighbour on a surface `along` and `normal` away counts toward a texel's own.
+float alike(float along, vec3 normal, float other_along, vec3 other_normal) {
+    float nearness = 1.0 - clamp(abs(other_along - along) / (0.03 * along + 0.02), 0.0, 1.0);
+    float facing = clamp(dot(normal, other_normal), 0.0, 1.0);
+    return nearness * facing * facing * facing * facing;
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = ivec2(gi_screen_size.zw);
+    if (at.x < size.x && at.y < size.y) {
+        ivec2 depths = ivec2(gi_screen_size.xy);
+        ivec2 lights = ivec2(gi_screen_places.xy);
+        ivec2 reflections = ivec2(gi_screen_places.zw);
+        vec4 here_texel = gi_atlas_out[depths + at];
+        vec4 light = vec4(0.0, 0.0, 0.0, 1.0);
+        vec4 reflection = vec4(0.0);
+        if (here_texel.a < screen_far * 0.5) {
+            screen_rays();
+            vec3 n = screen_normal(here_texel.xy);
+            vec4 light_sum = vec4(0.0);
+            vec4 reflection_sum = vec4(0.0);
+            vec4 least = vec4(65000.0);
+            vec4 most = vec4(-65000.0);
+            float weights = 0.0;
+            float reflection_weights = 0.0;
+            float spread = clamp((here_texel.b * here_texel.b - lobe_sampled) / lobe_evened, 0.0, 1.0);
+            for (int neighbour = 0; neighbour < 9; neighbour = neighbour + 1) {
+                ivec2 there = at + ivec2(neighbour % 3 - 1, neighbour / 3 - 1);
+                if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
+                    vec4 there_texel = gi_atlas_out[depths + there];
+                    float weight = neighbour == 4 ? 1.0 : alike(here_texel.a, n, there_texel.a, screen_normal(there_texel.xy)) * 0.5;
+                    vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
+                    float reflection_weight = neighbour == 4 ? 1.0 : weight * spread;
+                    light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
+                    reflection_sum = reflection_sum + there_reflection * reflection_weight;
+                    weights = weights + weight;
+                    reflection_weights = reflection_weights + reflection_weight;
+                    if (weight > 0.25) {
+                        least = min(least, there_reflection);
+                        most = max(most, there_reflection);
+                    }
+                }
+            }
+            light = light_sum / weights;
+            reflection = reflection_sum / reflection_weights;
+            // The frame before, where this texel's point was then, from the texels that held the same surface.
+            vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
+            vec2 then = screen_before_of(p);
+            if (screen_inside(then)) {
+                float then_along = dot(previous_view_depth_row.xyz, p) + previous_view_depth_row.w;
+                vec2 place = then * gi_screen_size.zw - vec2(0.5);
+                vec2 base = floor(place);
+                vec2 fraction = place - base;
+                ivec2 depths_before = ivec2(screen_before_corner(gi_screen_size.xy));
+                ivec2 lights_before = ivec2(screen_before_corner(gi_screen_places.xy));
+                ivec2 reflections_before = ivec2(screen_before_corner(gi_screen_places.zw));
+                vec4 light_then = vec4(0.0);
+                vec4 reflection_then = vec4(0.0);
+                float held = 0.0;
+                for (int corner = 0; corner < 4; corner = corner + 1) {
+                    vec2 offset = vec2(float(corner & 1), float(corner >> 1));
+                    ivec2 there = ivec2(base + offset);
+                    if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
+                        vec2 share = mix(vec2(1.0) - fraction, fraction, offset);
+                        vec4 there_texel = gi_atlas_out[depths_before + there];
+                        float weight = share.x * share.y * alike(then_along, n, there_texel.a, screen_normal(there_texel.xy));
+                        light_then = light_then + gi_atlas_out[lights_before + there] * weight;
+                        reflection_then = reflection_then + gi_atlas_out[reflections_before + there] * weight;
+                        held = held + weight;
+                    }
+                }
+                if (held > 0.05) {
+                    float kept = min(held * 1.5, 1.0);
+                    light_then = light_then / held;
+                    reflection_then = clamp(reflection_then / held, least - vec4(0.02), most + vec4(0.02));
+                    light = mix(light, light_then, light_kept * kept);
+                    reflection = mix(reflection, reflection_then, reflections_kept * kept);
+                }
+            }
+            if (!(light.r + light.g + light.b + light.a >= 0.0)) {
+                light = vec4(0.0, 0.0, 0.0, 1.0);
+            }
+            if (!(reflection.r + reflection.g + reflection.b + reflection.a >= 0.0)) {
+                reflection = vec4(0.0);
+            }
+        }
+        gi_atlas_out[lights + at] = light;
+        gi_atlas_out[reflections + at] = reflection;
+    }
+}

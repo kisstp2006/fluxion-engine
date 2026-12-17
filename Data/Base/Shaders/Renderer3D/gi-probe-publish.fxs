@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The probes lit this frame put in the GI atlas the lit passes read: a group two probes (whose distances share a
+// texel), each probe's 6x6 irradiance in an 8x8 block and its 14x14 distances in a 16x16 one, their borders copied
+// from the texels across the octahedron's fold so that a bilinear read wraps as the sphere does; and each probe's own
+// texel, how far it was pushed and whether it is lit: not while its last rays came from inside something.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+
+readonly buffer ProbeState probe_states : 0;
+readonly buffer vec4 probe_irradiance : 1;
+readonly buffer vec2 probe_moments : 2;
+image2d rgba16f gi_atlas_out : 0;
+
+// For a texel of a block with a border of one, the inside texel it holds: its own, or the one across the fold.
+ivec2 border_source(ivec2 texel, int side) {
+    int inside = side - 2;
+    bool left = texel.x == 0;
+    bool right = texel.x == side - 1;
+    bool top = texel.y == 0;
+    bool bottom = texel.y == side - 1;
+    ivec2 at = texel - ivec2(1, 1);
+    if ((left || right) && (top || bottom)) {
+        at = ivec2(left ? inside - 1 : 0, top ? inside - 1 : 0);
+    } else if (top || bottom) {
+        at = ivec2(inside - texel.x, top ? 0 : inside - 1);
+    } else if (left || right) {
+        at = ivec2(left ? 0 : inside - 1, inside - texel.y);
+    }
+    return at;
+}
+
+uint probe_of(uint update) {
+    return uint(update_cascade(update)) * probes_per_cascade() + update_slot(update);
+}
+
+compute(256) {
+    uint first = probe_of(group_id.x * 2u);
+    uint second = probe_of(group_id.x * 2u + 1u);
+    if (local_index < 128u) {
+        uint probe = local_index < 64u ? first : second;
+        uint texel = local_index % 64u;
+        ivec2 at = ivec2(int(texel % 8u), int(texel / 8u));
+        ivec2 source = border_source(at, 8);
+        uint per_row = uint(gi_probe_rows.z);
+        ivec2 corner = ivec2(gi_probe_places.xy) + ivec2(int(probe % per_row), int(probe / per_row)) * 8;
+        gi_atlas_out[corner + at] = probe_irradiance[probe * probe_irradiance_texels + uint(source.y * 6 + source.x)];
+    } else if (local_index < 130u) {
+        uint probe = local_index == 128u ? first : second;
+        gi_atlas_out[ivec2(gi_probe_rows.xy) + ivec2(int(probe % 2048u), int(probe / 2048u))] = vec4(probe_states[probe].offset.xyz, probe_states[probe].offset.w < -0.5 ? 0.0 : 1.0);
+    }
+    // Every thread a texel of the pair's distances.
+    ivec2 at = ivec2(int(local_index % 16u), int(local_index / 16u));
+    ivec2 source = border_source(at, 16);
+    uint inside = uint(source.y * 14 + source.x);
+    uint pair = first >> 1u;
+    uint pairs_per_row = uint(gi_probe_rows.w);
+    ivec2 corner = ivec2(gi_probe_places.zw) + ivec2(int(pair % pairs_per_row), int(pair / pairs_per_row)) * 16;
+    gi_atlas_out[corner + at] = vec4(probe_moments[first * probe_moment_texels + inside], probe_moments[second * probe_moment_texels + inside]);
+}

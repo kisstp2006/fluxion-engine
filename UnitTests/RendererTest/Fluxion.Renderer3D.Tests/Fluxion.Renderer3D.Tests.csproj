@@ -18,6 +18,7 @@
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.fbx" Link="models/animated.fbx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/morphs.glb" Link="models/morphs.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="cycles-spheres.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="cycles-rooms.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="materialx-spheres.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="openpbr-cycles.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="cycles-sky.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

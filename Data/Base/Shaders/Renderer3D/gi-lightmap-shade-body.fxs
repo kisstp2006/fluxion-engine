@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A lightmap bake's step: each texel's rays shaded where they ended, as the probes' are (gi-probe-shade-body.fxs), and
+// added to the texel's sums: the light, the light times each axis of its way, the rays and those that met a back
+// (a texel inside something, which the bake fills from its neighbours). Over the whole half sphere, half the mean
+// light is what a surface facing the texel's way takes from all round, and the mean of the light times its way its
+// lean: Lightmap3D's linear spherical harmonics. Included by gi-lightmap-shade.fxs and gi-lightmap-shade-array.fxs once
+// they have declared their pictures.
+#include "gi-probes.fxs"
+
+texture2d sky_atlas : 0;
+texture3d mesh_surfaces : 7;
+texture3d gi_field_0 : 10;
+texture3d gi_field_1 : 11;
+texture3d gi_field_2 : 12;
+texture3d gi_field_3 : 13;
+
+#include "sky-atlas-read.fxs"
+#include "gi-trace.fxs"
+#include "gi.fxs"
+#include "gi-lightmap-rays.fxs"
+
+readonly buffer vec4 lightmap_rays : 1;
+
+// How far off the texel's surface its rays' ends are seen from, a share of the finest probes' spacing.
+const float texel_lift = 0.5;
+buffer vec4 lightmap_sums : 4;
+
+#include "gi-hit.fxs"
+
+compute(64) {
+    uint at = lightmap_item(group_id, local_index);
+    if (at < lightmap_step.y) {
+        uint texel = lightmap_step.x + at;
+        vec3 p = lightmap_texels[texel * 2u].xyz;
+        vec3 n = lightmap_texels[texel * 2u + 1u].xyz;
+        float brightest = gi_settings.z * gi_settings.y;
+        vec3 all_round = vec3(0.0);
+        vec3 along_x = vec3(0.0);
+        vec3 along_y = vec3(0.0);
+        vec3 along_z = vec3(0.0);
+        float backs = 0.0;
+        // Where the probes at the rays' ends are read from: off the texel's surface as a camera in the room would be.
+        // From the texel itself, the ray that met the next wall a hair away from a corner would read them pressed
+        // into the corner, among those outside its walls.
+        vec3 seen_from = p + n * (texel_lift * gi_probe_cascades[0].w);
+        [[dont_unroll]] for (uint index = 0u; index < lightmap_step.z; index = index + 1u) {
+            vec3 dir = lightmap_ray(texel, lightmap_step.w + index, n);
+            vec4 ray = lightmap_rays[at * lightmap_step.z + index];
+            vec3 radiance = vec3(0.0);
+            if (ray.w < 0.5) {
+                radiance = ambient.rgb;
+                if ((light_flags & lighting_has_sky) != 0u) {
+                    radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, 0.5);
+                }
+            } else {
+                vec3 origin = field_origin(p, n, dir);
+                if (ray.w > 2.5) {
+                    radiance = gi_probe_light(origin + dir * ray.x, -dir, -dir, -dir * ray.x, -dir, vec4(0.0), gi_least_seen_by_rays).rgb;
+                } else {
+                    vec3 end = origin + dir * ray.x;
+                    int ended = int(ray.z + 0.5);
+                    vec3 facing = field_normal(ended, end);
+                    if (ray.w > 1.5 || dot(facing, dir) > 0.0) {
+                        backs = backs + 1.0;
+                    } else {
+                        radiance = hit_light_seen(end, facing, seen_from - end, ray.y, gi_field_cascades[ended].w);
+                    }
+                }
+            }
+            radiance = min(radiance, vec3(brightest));
+            if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {
+                radiance = vec3(0.0);
+            }
+            all_round = all_round + radiance;
+            along_x = along_x + radiance * dir.x;
+            along_y = along_y + radiance * dir.y;
+            along_z = along_z + radiance * dir.z;
+        }
+        uint sums = texel * 4u;
+        lightmap_sums[sums] = lightmap_sums[sums] + vec4(all_round, along_x.r);
+        lightmap_sums[sums + 1u] = lightmap_sums[sums + 1u] + vec4(along_x.g, along_x.b, along_y.r, along_y.g);
+        lightmap_sums[sums + 2u] = lightmap_sums[sums + 2u] + vec4(along_y.b, along_z);
+        lightmap_sums[sums + 3u] = lightmap_sums[sums + 3u] + vec4(float(lightmap_step.z), backs, 0.0, 0.0);
+    }
+}

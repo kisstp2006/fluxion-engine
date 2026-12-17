@@ -52,8 +52,10 @@ bool cut_out(uint chosen, vec2 picture_place) {
 
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
+    gi_surface_roughness = 1.0;
     if (debug_view == view_lit || debug_view == view_exposure) {
         toon_character = (number >> character_shift) & character_bits;
+        gi_on_screen = 1u;
         result = subsurface_split(lit_pixel(here, vertex_normal, axis_u, picture_place, chosen, back_face, pixel), pixel);
         if (debug_view == view_exposure) {
             // How far each pixel is from the middle grey exposure aims at, a colour a stop.

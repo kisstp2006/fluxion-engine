@@ -6,8 +6,9 @@ using Noise = Fluxion.Smooth.Noise;
 namespace Fluxion.Renderer3D;
 
 /// <summary>The tables every lit pass reads, made once a renderer, in one texture: what a surface reflects of light
-/// from everywhere by roughness and angle (brdf.fxs's split sum), right of it the area lights' transformed cosines, and
-/// under them blue noise for the shadows' dithering; and the blue noise on its own for the passes after.</summary>
+/// from everywhere by roughness and angle (brdf.fxs's split sum), right of it the area lights' transformed cosines,
+/// under them blue noise for the shadows' dithering, and under that a band for each IES profile a light has used
+/// (lights.fxs's profile_of); and the blue noise on its own for the passes after.</summary>
 internal sealed class LightingTables : IDisposable
 {
     public const int ReflectanceSide = 32;
@@ -15,7 +16,9 @@ internal sealed class LightingTables : IDisposable
     /// and the noise's; and down, the reflectance's, then the noise's.</summary>
     private const int LobesRight = ReflectanceSide + AreaLobes3D.Side;
     private const int TablesWidth = LobesRight > Noise.Size ? LobesRight : Noise.Size, FloatsPerTexel = 4;
-    private const int TablesHeight = ReflectanceSide + Noise.Size;
+    /// <summary>The first profile band's row, and how many bands there are room for.</summary>
+    public const int ProfileTop = ReflectanceSide + Noise.Size, ProfileBands = 32;
+    private const int TablesHeight = ProfileTop + ProfileBands * IesProfile.Rows;
     private const float NoiseSteps = byte.MaxValue;
     private const int GlossSamples = 1024;
 
@@ -47,6 +50,16 @@ internal sealed class LightingTables : IDisposable
     /// noise (under the reflectance).</summary>
     public Texture Tables { get; }
     public Texture BlueNoise { get; }
+
+    /// <summary>Writes profile <paramref name="band"/>'s shares, a row round the light at a time, into its band's red.</summary>
+    public void WriteProfile(int band, ReadOnlySpan<float> shares)
+    {
+        var texels = new float[IesProfile.Rows * TablesWidth * FloatsPerTexel];
+        for (var row = 0; row < IesProfile.Rows; row++)
+            for (var column = 0; column < IesProfile.Columns; column++) texels[(row * TablesWidth + column) * FloatsPerTexel] = shares[row * IesProfile.Columns + column];
+        _device.WriteTexture(Tables, MemoryMarshal.AsBytes(texels.AsSpan()),
+            new TextureRegion(0, 0, (uint)(ProfileTop + band * IesProfile.Rows), 0, TablesWidth, IesProfile.Rows, 1));
+    }
 
     /// <summary>For each roughness (down) and n.v (across), at the middles of the cells: the scale and bias of f0 in
     /// what GGX with height-correlated Smith reflects of light from everywhere (Karis 2013's split sum), by importance

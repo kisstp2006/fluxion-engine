@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Rays marched through the world's distance field (gi-fields.fxs): from the finest cascade that holds the point to the
+// coarser as the ray leaves each, a step as long as the distance read, until a surface is nearer than a share of a
+// voxel or the ray leaves the last cascade or goes as far as it may. The includer declares the cascades' distances,
+// `texture3d gi_field_0` to `gi_field_3`, read with a linear sampler that repeats. Included after gi-block.fxs.
+
+// Where the last field_march ended: its cascade.
+private int field_last_cascade;
+
+// The distance read at p from a cascade, in metres: a texel holds the voxel at its whole place, wrapped.
+float field_sample(int cascade, vec3 p) {
+    vec3 place = p / (gi_field_cascades[cascade].w * gi_field_grid.x);
+    float read = 0.0;
+    if (cascade == 0) {
+        read = sample_level(gi_field_0, place, 0.0).r;
+    } else if (cascade == 1) {
+        read = sample_level(gi_field_1, place, 0.0).r;
+    } else if (cascade == 2) {
+        read = sample_level(gi_field_2, place, 0.0).r;
+    } else {
+        read = sample_level(gi_field_3, place, 0.0).r;
+    }
+    return read;
+}
+
+// How far in from its window's nearest side p is, in the cascade's voxels.
+float field_room(int cascade, vec3 p) {
+    vec4 window = gi_field_cascades[cascade];
+    vec3 voxels = (p - window.xyz) / window.w - vec3(0.5);
+    vec3 room = min(voxels, vec3(gi_field_grid.x - 1.0) - voxels);
+    return min(room.x, min(room.y, room.z));
+}
+
+// The finest cascade p is well inside, or the count of them where none.
+int field_cascade_of(vec3 p) {
+    int found = int(gi_field_grid.y);
+    for (int cascade = 3; cascade >= 0; cascade = cascade - 1) {
+        if (cascade < int(gi_field_grid.y) && field_room(cascade, p) > 2.0) {
+            found = cascade;
+        }
+    }
+    return found;
+}
+
+// A ray from origin along dir, no further than `most`: how far it went (x), and whether it met a surface's front (y
+// one), its back (y two: it began or ended inside something), nothing (y nought) or ran out of steps first (y
+// three); field_last_cascade is the cascade it ended in. A step lands on a surface it comes to as near as the field's
+// blend lets, a little inside it as often as not: inside by more than a ray stops at is a back.
+vec2 field_march(vec3 origin, vec3 dir, float most) {
+    float along = 0.0;
+    float met = 0.0;
+    int cascade = field_cascade_of(origin);
+    int count = int(gi_field_grid.y);
+    [[dont_unroll]] for (int step_count = 0; step_count < int(gi_field_grid.w); step_count = step_count + 1) {
+        if (met == 0.0 && cascade < count && along <= most) {
+            vec3 p = origin + dir * along;
+            if (field_room(cascade, p) < 2.0) {
+                cascade = cascade + 1;
+            } else {
+                float voxel = gi_field_cascades[cascade].w;
+                float distance_to = field_sample(cascade, p);
+                if (distance_to < gi_field_grid.z * voxel) {
+                    met = distance_to < -gi_field_grid.z * voxel ? 2.0 : 1.0;
+                } else {
+                    along = along + max(distance_to, voxel * gi_field_grid.z);
+                }
+            }
+        }
+    }
+    if (met == 0.0 && cascade < count && along <= most) {
+        met = 3.0;
+    }
+    field_last_cascade = cascade < count ? cascade : count - 1;
+    return vec2(min(along, most), met);
+}
+
+// Whether p is inside something, or nearer a surface than a ray stops at.
+bool field_inside(vec3 p) {
+    int cascade = field_cascade_of(p);
+    return cascade < int(gi_field_grid.y) && field_sample(cascade, p) < gi_field_grid.z * gi_field_cascades[cascade].w;
+}
+
+// How far a ray from inside something (or nearer a surface than a ray stops at) goes before it is out, no further
+// than `most`: shortest straight out through the nearest side, and as far as `most` along a wall it stands in.
+float field_exit(vec3 origin, vec3 dir, float most) {
+    float along = 0.0;
+    bool inside = true;
+    int cascade = field_cascade_of(origin);
+    [[dont_unroll]] for (int step_count = 0; step_count < 32; step_count = step_count + 1) {
+        if (inside && along <= most) {
+            float voxel = gi_field_cascades[cascade].w;
+            float distance_to = field_sample(cascade, origin + dir * along);
+            if (distance_to >= gi_field_grid.z * voxel) {
+                inside = false;
+            } else {
+                along = along + max(abs(distance_to), voxel * 0.25);
+            }
+        }
+    }
+    return min(along, most);
+}
+
+// Whether a light from dir reaches p over a distance (most): one or nought, as nothing or something is nearer the ray
+// than a share of a voxel. Hard: a soft edge, read from how near the ray passes things, lets a bright sun through a
+// thin wall, and the light a probe gathers needs no penumbra.
+float field_shadow(vec3 p, vec3 dir, float most) {
+    float along = 0.0;
+    float lit = 1.0;
+    int cascade = field_cascade_of(p);
+    int count = int(gi_field_grid.y);
+    [[dont_unroll]] for (int step_count = 0; step_count < 32; step_count = step_count + 1) {
+        if (lit > 0.02 && cascade < count && along <= most) {
+            vec3 at = p + dir * along;
+            if (field_room(cascade, at) < 2.0) {
+                cascade = cascade + 1;
+            } else {
+                float voxel = gi_field_cascades[cascade].w;
+                float distance_to = field_sample(cascade, at);
+                if (distance_to < gi_field_grid.z * voxel) {
+                    lit = 0.0;
+                }
+                along = along + max(distance_to, voxel * gi_field_grid.z);
+            }
+        }
+    }
+    return lit;
+}
+
+// The field's slope at p in a cascade: the way out of the nearest surface.
+vec3 field_normal(int cascade, vec3 p) {
+    float step_by = gi_field_cascades[cascade].w * 0.5;
+    vec2 k = vec2(1.0, -1.0);
+    vec3 slope = k.xyy * field_sample(cascade, p + k.xyy * step_by) + k.yyx * field_sample(cascade, p + k.yyx * step_by)
+               + k.yxy * field_sample(cascade, p + k.yxy * step_by) + k.xxx * field_sample(cascade, p + k.xxx * step_by);
+    return slope / max(length(slope), 0.000001);
+}
+
+// Where a ray along dir from a surface at p (its normal n) begins in the field: off the surface by more than a ray
+// stops at in the cascade there, so that it does not meet the surface it leaves; and out along the normal past the
+// thickness the field gives the surface, which for a large flat mesh's coarse field is more, a step at a time.
+vec3 field_origin(vec3 p, vec3 n, vec3 dir) {
+    int cascade = field_cascade_of(p);
+    int count = int(gi_field_grid.y);
+    float clear = gi_field_cascades[cascade < count ? cascade : count - 1].w * gi_field_grid.z * 2.0;
+    vec3 origin = p + (n + dir) * clear;
+    [[dont_unroll]] for (int step_count = 0; step_count < 4; step_count = step_count + 1) {
+        if (cascade < count) {
+            float distance_to = field_sample(cascade, origin);
+            if (distance_to < clear) {
+                origin = origin + n * min(clear - distance_to, clear);
+            }
+        }
+    }
+    return origin;
+}

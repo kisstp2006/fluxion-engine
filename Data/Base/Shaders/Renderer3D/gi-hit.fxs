@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light a ray that met a surface of the distance field brings back: the surface's material found from the
+// instance its voxel names and the nearest voxel of its mesh's own field (its picture place and material), lit by the
+// suns and the GI's lights (gi_lights), each shadowed by a ray through the field, and by the probes' light of the frame
+// before for the bounces after the first; plus what it gives off. Area lights count as points of their size. The
+// includer declares picture_level(code, uv, level), the cascades (gi-trace.fxs), the mesh surfaces atlas as
+// `texture3d mesh_surfaces`; and includes types.fxs, look.fxs,
+// brdf.fxs, lighting.fxs, lights.fxs, gi-fields.fxs, gi-trace.fxs and gi.fxs first.
+
+// A coarse level of a picture: a ray's footprint is wide, and a coarse read is cheap.
+const float hit_picture_level = 4.0;
+
+// The surface a ray met: its diffuse colour (rgb), and in hit_emitted what it gives off, in nits.
+private vec3 hit_emitted;
+
+vec3 hit_albedo(float owner, vec3 p) {
+    vec3 albedo = vec3(0.5);
+    hit_emitted = vec3(0.0);
+    if (owner >= 0.0) {
+        uint instance = uint(owner);
+        uint mesh = field_instances[instance].mesh;
+        if (mesh != no_field_mesh) {
+            vec3 place = mesh_voxel_place(mesh, to_mesh_space(instance, p));
+            vec3 nearest = clamp(floor(place + vec3(0.5)), vec3(0.0), mesh_field_size(mesh_fields[mesh].size) - vec3(1.0));
+            vec4 surface = texel_fetch(mesh_surfaces, ivec3(mesh_field_atlas(mesh) + nearest), 0);
+            uint own = field_instances[instance].material;
+            uint material = own != no_material ? own : uint(surface.r + 0.5);
+            float v_steps = floor(surface.g / field_picture_shift);
+            vec2 uv = material_uv(material, vec2(surface.g - v_steps * field_picture_shift, v_steps) / field_picture_steps);
+            vec4 first = material_at(material, 0u);
+            vec4 details = material_at(material, 1u);
+            vec4 base = first * picture_level(details.x * 8.0 + details.y, uv, hit_picture_level);
+            float metallic = clamp(material_at(material, 2u).x, 0.0, 1.0);
+            albedo = base.rgb * (1.0 - metallic);
+            vec4 maps = material_at(material, 3u);
+            vec3 emitting = material_at(material, 4u).rgb;
+            if (maps.w >= 0.0) {
+                emitting = emitting * picture_level(maps.w, uv, hit_picture_level).rgb;
+            }
+            hit_emitted = emitting;
+        }
+    }
+    return albedo;
+}
+
+// The light reaching a surface at p facing n, as irradiance in lux.
+vec3 hit_irradiance(vec3 p, vec3 n, float voxel) {
+    vec3 lifted = p + n * voxel * 1.5;
+    vec3 irradiance = vec3(0.0);
+    [[dont_unroll]] for (uint light = 0u; light < directional_count; light = light + 1u) {
+        vec3 toward = -light_at(light, 1u).xyz;
+        float n_l = dot(n, toward);
+        if (n_l > 0.0) {
+            irradiance = irradiance + light_at(light, 2u).rgb * (n_l * field_shadow(lifted, toward, 100000.0));
+        }
+    }
+    [[dont_unroll]] for (uint at = 0u; at < gi_light_count; at = at + 1u) {
+        uvec4 row = gi_lights[at / 4u];
+        uint lane = at % 4u;
+        uint light = lane == 0u ? row.x : (lane == 1u ? row.y : (lane == 2u ? row.z : row.w));
+        vec4 placed = light_at(light, 0u);
+        vec3 to_middle = placed.xyz - p;
+        float distance_squared = dot(to_middle, to_middle);
+        if (distance_squared < placed.w * placed.w) {
+            float far = sqrt(distance_squared);
+            vec3 toward = to_middle / max(far, 0.0001);
+            float n_l = dot(n, toward);
+            if (n_l > 0.0) {
+                vec4 shines = light_at(light, 1u);
+                vec4 shape = light_at(light, 3u);
+                uint kind = uint(shines.w + 0.5);
+                float arriving = reach_window(distance_squared, placed.w);
+                if (kind <= light_spot) {
+                    arriving = arriving / max(distance_squared, shape.z * shape.z + 0.0001);
+                    if (kind == light_spot) {
+                        arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
+                    }
+                    if ((light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
+                        arriving = arriving * profile_of(shape.w, -toward, shines.xyz, light_at(light, 4u).xyz, light_at(light, 5u).xyz);
+                    }
+                } else {
+                    // An area as a point of its size: nits times its area, seen at its angle (a tube from all round).
+                    float area = 4.0 * length(light_at(light, 4u).xyz) * length(light_at(light, 5u).xyz);
+                    float seen_at = kind == light_tube ? 1.0 : max(dot(shines.xyz, -toward), 0.0);
+                    arriving = arriving * area * seen_at / max(distance_squared, area + 0.0001);
+                }
+                if (arriving > 0.0) {
+                    // The shadow ray stops short of the light by a few voxels: a lamp is often within a voxel of a ceiling.
+                    float to_light = far - max(shape.z, voxel * 3.0);
+                    irradiance = irradiance + light_at(light, 2u).rgb * (arriving * n_l * field_shadow(lifted, toward, to_light));
+                }
+            }
+        }
+    }
+    return irradiance;
+}
+
+// The light a ray along dir brings back from where it met a surface at p, its probes' light read as seen from
+// p + to_viewer, in nits.
+vec3 hit_light_seen(vec3 p, vec3 n, vec3 to_viewer, float owner, float voxel) {
+    vec3 albedo = hit_albedo(owner, p);
+    vec3 bounce = vec3(0.0);
+    if ((gi_flags & gi_bounces) != 0u) {
+        bounce = gi_probe_light(p, n, n, to_viewer, n, vec4(0.0), gi_least_seen_by_rays).rgb;
+    }
+    return albedo * (hit_irradiance(p, n, voxel) * inverse_pi + bounce) + hit_emitted;
+}
+
+// The light a ray along dir brings back from where it met a surface at p, `reach` from where it began, in nits.
+vec3 hit_light(vec3 p, vec3 n, vec3 dir, float reach, float owner, float voxel) {
+    return hit_light_seen(p, n, -dir * reach, owner, voxel);
+}

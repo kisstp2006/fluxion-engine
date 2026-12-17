@@ -1,0 +1,687 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Rhi;
+
+namespace Fluxion.Renderer3D;
+
+/// <summary>A mesh's place in the mesh field atlases, as gi-fields.fxs's MeshField has it.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMeshField
+{
+    /// <summary>The middle of its first voxel in the mesh's space (xyz) and a voxel's least side (w).</summary>
+    public Vector4 Corner;
+    /// <summary>Its first texel in the atlases, and its size (width, height times 256, depth times 65536).</summary>
+    public uint AtlasX, AtlasY, AtlasZ, Size;
+    /// <summary>A voxel's sides along x, y and z, and how far inside the mesh its deepest voxel is (w, nought where it
+    /// has no inside).</summary>
+    public Vector4 Voxel;
+}
+
+/// <summary>An instance as the distance field composes and shades it, by its slot in the scene: the rows that take a
+/// point of the world into its mesh's space, its mesh (<see cref="DistanceFields3D.NoMesh"/> when it is left out), the
+/// material it draws every surface with (or none), and the least of its scales, which a distance in its mesh's space
+/// is at least.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuFieldInstance
+{
+    public Vector4 InverseX, InverseY, InverseZ;
+    public uint Mesh, Material;
+    public float Scale;
+    public uint Unused;
+}
+
+/// <summary>A brick of a cascade to compose again: its place in the world's grid of that cascade's bricks, and the
+/// run of instances near it in the job instances.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuFieldJob
+{
+    public int BrickX, BrickY, BrickZ;
+    public uint Cascade, First, Count, UnusedX, UnusedY;
+}
+
+/// <summary>The distance field the light from everywhere is traced through: each unbent mesh's own field, made once on
+/// the CPU (<see cref="MeshDistanceField3D"/>) and kept in two 3D atlases (the distances, and each voxel's material and
+/// picture place); and the world's, in cascades of voxels round the camera, each twice the last's size, composed from
+/// the instances near each brick of eight voxels a side. A cascade is kept wrapped round in its texture, so when the
+/// camera moves only the bricks that came into it are composed, and when an instance moves only the bricks round
+/// where it was and where it is; a frame composes so many bricks at most, the nearest cascade's first, and leaves the
+/// rest for the next. Each voxel holds the distance to the nearest surface (no further than a band of voxels) and
+/// which instance that surface is.</summary>
+internal sealed class DistanceFields3D : IDisposable
+{
+    public const int Cascades = 4, Side = 128, Brick = 8, BricksAcross = Side / Brick, BricksPerCascade = BricksAcross * BricksAcross * BricksAcross;
+    /// <summary>How far a cascade's distances reach, in its voxels, and the margin round a mesh's own field.</summary>
+    public const float Band = Brick, MeshMargin = MeshDistanceField3D.Margin;
+    public const uint NoMesh = uint.MaxValue;
+    /// <summary>The most bricks composed in a frame.</summary>
+    public const int MostJobs = 1024;
+    private const uint AtlasSide = 256, FirstAtlasDepth = 64, MostAtlasDepth = 2048;
+    private const int FirstInstances = 1024, FirstJobInstances = 4096;
+    private const uint JobBytes = 32, PassBytes = 256;
+
+    private readonly Device _device;
+    private readonly Pipeline _compose;
+    private readonly Sampler _linear;
+    private readonly ConcurrentQueue<(int Mesh, MeshDistanceField3D? Field)> _made = new();
+    private readonly List<MeshDistanceField3D?> _fields = [];
+    private readonly SkylinePacker3D _packer = new(AtlasSide, AtlasSide);
+    private int _considered, _pending;
+    private uint _atlasDepth = FirstAtlasDepth;
+    private bool _warnedFull;
+
+    // What each slot was composed as: its rows, mesh and material, whether it took part, and its box in the world.
+    private Vector4[] _keptRows = new Vector4[FirstInstances * 3];
+    private uint[] _keptMesh = new uint[FirstInstances], _keptMaterial = new uint[FirstInstances];
+    private bool[] _keptIn = new bool[FirstInstances];
+    private Vector3[] _keptLow = new Vector3[FirstInstances], _keptHigh = new Vector3[FirstInstances];
+    private int _keptCount, _layout = -1;
+
+    private readonly Int3[] _origins = new Int3[Cascades];
+    private bool _placed;
+    private readonly bool[][] _dirty = new bool[Cascades][];
+    private readonly int[] _dirtyCount = new int[Cascades];
+    private readonly int[][] _jobOf = new int[Cascades][];
+    private readonly List<GpuFieldJob> _jobs = [];
+    private readonly int[] _cascadeJobs = new int[Cascades], _cascadeFirst = new int[Cascades];
+    private readonly Int3[] _jobLow = new Int3[Cascades], _jobHigh = new Int3[Cascades];
+    private int[] _jobInstances = new int[FirstJobInstances];
+    private GpuBuffer _jobBuffer, _jobInstanceBuffer;
+    private readonly GpuBuffer _passes;
+    private readonly uint[] _passWords = new uint[Cascades * PassBytes / sizeof(uint)];
+    private uint _jobCapacity = MostJobs, _jobInstanceCapacity = FirstJobInstances;
+    private float _firstVoxel = 0.125f;
+    private readonly int[] _composePasses = new int[Cascades];
+    private readonly GraphResource[] _gDistances = new GraphResource[Cascades], _gOwners = new GraphResource[Cascades];
+    private GraphResource _gMeshDistances, _gMeshSurfaces, _gInstances, _gMeshFields, _gJobs, _gJobInstances;
+
+    private readonly record struct Int3(int X, int Y, int Z);
+
+    /// <summary>What a voxel not yet composed holds: farther than any window.</summary>
+    private static readonly Half Unbuilt = (Half)60000f;
+
+    public DistanceFields3D(Device device, ShaderLibrary3D shaders)
+    {
+        _device = device;
+        _compose = shaders.CreateCompute("gi-field-compose");
+        _linear = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
+        // Far and no one's until composed: a ray through a brick not yet composed goes on as through empty air.
+        var far = new Half[Side * Side * Side];
+        Array.Fill(far, Unbuilt);
+        var noOne = new float[Side * Side * Side];
+        Array.Fill(noOne, -1f);
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            Distances[cascade] = device.CreateTexture(new TextureDesc
+            {
+                Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R16Float, Usage = Usage.Sampled | Usage.Storage,
+            }, MemoryMarshal.AsBytes(far.AsSpan()), $"3D distance field {cascade}");
+            Owners[cascade] = device.CreateTexture(new TextureDesc
+            {
+                Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R32Float, Usage = Usage.Sampled | Usage.Storage,
+            }, MemoryMarshal.AsBytes(noOne.AsSpan()), $"3D distance field owners {cascade}");
+            _dirty[cascade] = new bool[BricksPerCascade];
+            _jobOf[cascade] = new int[BricksPerCascade];
+            Array.Fill(_jobOf[cascade], -1);
+        }
+        (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
+        Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances);
+        MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256);
+        _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
+        _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
+        _passes = device.CreateBuffer(BufferKind.Uniform, Cascades * PassBytes, true, "3D field passes");
+    }
+
+    public Texture[] Distances { get; } = new Texture[Cascades];
+    public Texture[] Owners { get; } = new Texture[Cascades];
+    public Texture MeshDistances { get; private set; }
+    public Texture MeshSurfaces { get; private set; }
+    public Sampler Linear => _linear;
+    public GpuList<GpuFieldInstance> Instances { get; }
+    public GpuList<GpuMeshField> MeshFields { get; }
+    /// <summary>Mesh fields still being made on the CPU.</summary>
+    public int Pending => _pending;
+    /// <summary>Bricks composed this frame, and those still waiting.</summary>
+    public int Composed => _jobs.Count;
+    public int Waiting => _dirtyCount.Sum();
+
+    /// <summary>The box of the world round what moved, changed, came or went in the field this frame, where it was and
+    /// where it is: low above high if nothing did.</summary>
+    public Vector3 MovedLow { get; private set; }
+    public Vector3 MovedHigh { get; private set; }
+
+    private void Moved(Vector3 low, Vector3 high)
+    {
+        MovedLow = Vector3.Min(MovedLow, low);
+        MovedHigh = Vector3.Max(MovedHigh, high);
+    }
+    /// <summary>Meshes with a field, and instances in the field, for the tests to look into; and how many times a field
+    /// was halved to fit the atlas, and the fields that could not be.</summary>
+    internal int MadeCount => _fields.Count(made => made is not null);
+    internal int HalvedCount { get; private set; }
+    internal int LeftOutCount { get; private set; }
+    internal long AskedVoxels { get; private set; }
+    internal long PlacedVoxels { get; private set; }
+    internal long AtlasVoxels => (long)AtlasSide * AtlasSide * _atlasDepth;
+    internal int TakenCount => _keptIn.Take(_keptCount).Count(taken => taken);
+    internal long AssignedTotal, JobsTotal;
+    internal (Vector3 Low, Vector3 High) KeptBox(int slot) => (_keptLow[slot], _keptHigh[slot]);
+    /// <summary>One over the mesh atlases' width, height and depth.</summary>
+    public Vector4 AtlasScale => new(1f / AtlasSide, 1f / AtlasSide, 1f / _atlasDepth, 0);
+    public GraphResource DistancesResource(int cascade) => _gDistances[cascade];
+    public GraphResource OwnersResource(int cascade) => _gOwners[cascade];
+    public GraphResource InstancesResource => _gInstances;
+    public GraphResource MeshFieldsResource => _gMeshFields;
+    public GraphResource MeshSurfacesResource => _gMeshSurfaces;
+    public GraphResource MeshDistancesResource => _gMeshDistances;
+
+    /// <summary>Binds the GI block for the compose passes: set by the renderer that owns this.</summary>
+    public Action<CommandList>? BindBlock;
+
+    /// <summary>The side of a voxel of <paramref name="cascade"/>.</summary>
+    public float VoxelOf(int cascade) => _firstVoxel * (1 << cascade);
+
+    /// <summary>Where <paramref name="cascade"/>'s window of voxels begins in the world (xyz) and its voxels' side (w).</summary>
+    public Vector4 CascadeCorner(int cascade)
+    {
+        var voxel = VoxelOf(cascade);
+        var origin = _origins[cascade];
+        return new Vector4(new Vector3(origin.X, origin.Y, origin.Z) * (voxel * Brick), voxel);
+    }
+
+    private (Texture Distances, Texture Surfaces) MakeAtlases(uint depth) =>
+        (_device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.R16Float, Usage = Usage.Sampled,
+        }, label: "3D mesh distance fields"),
+        _device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rg32Float, Usage = Usage.Sampled,
+        }, label: "3D mesh field surfaces"));
+
+    /// <summary>Starts the fields of meshes new to the pool, puts in those made since, follows the instances that moved
+    /// or changed, and chooses the bricks composed this frame round <paramref name="eye"/>, whose first cascade's
+    /// voxels are <paramref name="firstVoxel"/> across. Returns whether a texture or buffer was made again.</summary>
+    public bool Update(GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, float firstVoxel)
+    {
+        StartFields(pool, materials);
+        var remade = PutMadeFields();
+        var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > 1e-6f;
+        if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
+        (MovedLow, MovedHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
+        foreach (var job in _jobs) _jobOf[job.Cascade][SlotOf(new Int3(job.BrickX, job.BrickY, job.BrickZ))] = -1;
+        _jobs.Clear();
+        Place(eye);
+        Follow(scene, everything);
+        TakeJobs();
+        remade |= Instances.Upload();
+        remade |= MeshFields.Upload();
+        remade |= WriteJobs();
+        return remade;
+    }
+
+    private void StartFields(GeometryPool pool, MaterialTable materials)
+    {
+        for (; _considered < pool.Entries.Count; _considered++)
+        {
+            var entry = pool.Entries[_considered];
+            while (_fields.Count <= entry.Index)
+            {
+                _fields.Add(null);
+                MeshFields.Add(new GpuMeshField());
+            }
+            if (entry.Bendable) continue;
+            var mesh = entry.Mesh;
+            var surfaceMaterials = new int[mesh.Surfaces.Length];
+            var surfaceTwoSided = new bool[mesh.Surfaces.Length];
+            for (var surface = 0; surface < surfaceMaterials.Length; surface++)
+            {
+                var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
+                (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.DoubleSided);
+            }
+            var meshIndex = entry.Index;
+            _pending++;
+            Task.Run(() =>
+            {
+                MeshDistanceField3D? field = null;
+                try
+                {
+                    field = MeshDistanceField3D.Make(mesh, surfaceMaterials, surfaceTwoSided);
+                }
+                finally
+                {
+                    _made.Enqueue((meshIndex, field));
+                }
+            });
+        }
+    }
+
+    /// <summary>For the tests: while set, the fields made are kept out of the atlas, as if making them were
+    /// slow.</summary>
+    internal bool HoldMade { get; set; }
+
+    private bool PutMadeFields()
+    {
+        var remade = false;
+        if (HoldMade) return remade;
+        while (_made.TryDequeue(out var made))
+        {
+            _pending--;
+            if (made.Field is not { } field) continue;
+            _fields[made.Mesh] = field;
+            AskedVoxels += (long)field.Width * field.Height * field.Depth;
+            remade |= Allot(made.Mesh);
+        }
+        return remade;
+    }
+
+    /// <summary>A place in the atlases for mesh <paramref name="mesh"/>'s field, and its texels written there; the
+    /// atlases made deeper, and every field written again, when it does not fit, and the field made coarser when they
+    /// are as deep as they go.</summary>
+    private bool Allot(int mesh)
+    {
+        MeshDistanceField3D? field = _fields[mesh]!;
+        var remade = false;
+        (uint X, uint Y, uint Z) place;
+        while (!_packer.TryPlace((uint)field.Width, (uint)field.Height, (uint)field.Depth, _atlasDepth, out place))
+        {
+            if (_atlasDepth >= MostAtlasDepth)
+            {
+                // Full as deep as it goes: the field is made coarser until it fits, and left out only where it cannot be.
+                if (!_warnedFull) Log.Warning("the 3D renderer's mesh distance field atlas is full: later meshes' fields are made coarser to fit");
+                _warnedFull = true;
+                _fields[mesh] = field = field.Halved();
+                if (field is null)
+                {
+                    LeftOutCount++;
+                    return remade;
+                }
+                HalvedCount++;
+                continue;
+            }
+            _device.Destroy(MeshDistances);
+            _device.Destroy(MeshSurfaces);
+            _atlasDepth *= 2;
+            (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
+            remade = true;
+            _packer.Clear();
+            for (var other = 0; other < _fields.Count; other++)
+                if (other != mesh && _fields[other] is { } kept && _packer.TryPlace((uint)kept.Width, (uint)kept.Height, (uint)kept.Depth, _atlasDepth, out var again))
+                    Write(other, again);
+        }
+        Write(mesh, place);
+        return remade;
+    }
+
+    private void Write(int mesh, (uint X, uint Y, uint Z) place)
+    {
+        var field = _fields[mesh]!;
+        PlacedVoxels += (long)field.Width * field.Height * field.Depth;
+        var region = new TextureRegion(0, place.X, place.Y, place.Z, (uint)field.Width, (uint)field.Height, (uint)field.Depth);
+        _device.WriteTexture(MeshDistances, MemoryMarshal.AsBytes(field.Distances.AsSpan()), region);
+        _device.WriteTexture(MeshSurfaces, MemoryMarshal.AsBytes(field.Surfaces.AsSpan()), region);
+        MeshFields.Set(mesh, new GpuMeshField
+        {
+            Corner = new Vector4(field.Corner, MathF.Min(field.Voxel.X, MathF.Min(field.Voxel.Y, field.Voxel.Z))),
+            AtlasX = place.X, AtlasY = place.Y, AtlasZ = place.Z,
+            Size = (uint)field.Width | (uint)field.Height << 8 | (uint)field.Depth << 16, Voxel = new Vector4(field.Voxel, field.Deepest),
+        });
+    }
+
+    /// <summary>Each cascade's window of bricks round the eye; the bricks that came into a window since last frame are
+    /// to be composed.</summary>
+    private void Place(Vector3 eye)
+    {
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            var brick = VoxelOf(cascade) * Brick;
+            var origin = new Int3((int)MathF.Floor(eye.X / brick) - BricksAcross / 2, (int)MathF.Floor(eye.Y / brick) - BricksAcross / 2,
+                (int)MathF.Floor(eye.Z / brick) - BricksAcross / 2);
+            var before = _origins[cascade];
+            _origins[cascade] = origin;
+            if (_placed && origin == before) continue;
+            for (var z = 0; z < BricksAcross; z++)
+                for (var y = 0; y < BricksAcross; y++)
+                    for (var x = 0; x < BricksAcross; x++)
+                    {
+                        var world = new Int3(origin.X + x, origin.Y + y, origin.Z + z);
+                        if (!_placed || !Inside(world, before)) Dirty(cascade, world);
+                    }
+        }
+        _placed = true;
+    }
+
+    private static bool Inside(Int3 brick, Int3 origin) =>
+        brick.X >= origin.X && brick.Y >= origin.Y && brick.Z >= origin.Z
+        && brick.X < origin.X + BricksAcross && brick.Y < origin.Y + BricksAcross && brick.Z < origin.Z + BricksAcross;
+
+    private static int SlotOf(Int3 brick) => ((brick.Z & (BricksAcross - 1)) * BricksAcross + (brick.Y & (BricksAcross - 1))) * BricksAcross + (brick.X & (BricksAcross - 1));
+
+    /// <summary>The brick of the cascade's window whose wrapped place is <paramref name="slot"/>.</summary>
+    private Int3 BrickAt(int cascade, int slot)
+    {
+        var origin = _origins[cascade];
+        static int Along(int origin, int wrapped) => origin + ((wrapped - origin) & (BricksAcross - 1));
+        return new Int3(Along(origin.X, slot % BricksAcross), Along(origin.Y, slot / BricksAcross % BricksAcross), Along(origin.Z, slot / (BricksAcross * BricksAcross)));
+    }
+
+    private void Dirty(int cascade, Int3 brick)
+    {
+        ref var dirty = ref _dirty[cascade][SlotOf(brick)];
+        if (dirty) return;
+        dirty = true;
+        _dirtyCount[cascade]++;
+    }
+
+    /// <summary>The bricks of every cascade's window within a band of a box of the world.</summary>
+    private void DirtyBox(Vector3 low, Vector3 high)
+    {
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            var (from, to) = BricksOver(cascade, low, high);
+            for (var z = from.Z; z <= to.Z; z++)
+                for (var y = from.Y; y <= to.Y; y++)
+                    for (var x = from.X; x <= to.X; x++) Dirty(cascade, new Int3(x, y, z));
+        }
+    }
+
+    /// <summary>The bricks of a cascade's window a box reaches, its band round it and all.</summary>
+    private (Int3 From, Int3 To) BricksOver(int cascade, Vector3 low, Vector3 high)
+    {
+        var voxel = VoxelOf(cascade);
+        var brick = voxel * Brick;
+        var band = voxel * Band;
+        var origin = _origins[cascade];
+        static int Floor(float value) => (int)MathF.Max(MathF.Min(MathF.Floor(value), int.MaxValue / 2), int.MinValue / 2);
+        var from = new Int3(Math.Max(Floor((low.X - band) / brick), origin.X), Math.Max(Floor((low.Y - band) / brick), origin.Y),
+            Math.Max(Floor((low.Z - band) / brick), origin.Z));
+        var to = new Int3(Math.Min(Floor((high.X + band) / brick), origin.X + BricksAcross - 1),
+            Math.Min(Floor((high.Y + band) / brick), origin.Y + BricksAcross - 1), Math.Min(Floor((high.Z + band) / brick), origin.Z + BricksAcross - 1));
+        return (from, to);
+    }
+
+    /// <summary>Every slot against what it was composed as: one that moved, changed or came or went has the bricks round
+    /// where it was and where it is composed again.</summary>
+    private void Follow(GpuScene scene, bool everything)
+    {
+        var count = scene.Count;
+        Grow(count);
+        for (var slot = 0; slot < Math.Max(count, _keptCount); slot++)
+        {
+            if (slot >= count)
+            {
+                if (_keptIn[slot]) DirtyBox(_keptLow[slot], _keptHigh[slot]);
+                if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
+                _keptIn[slot] = false;
+                continue;
+            }
+            ref var gpu = ref scene.Instances[slot];
+            var mesh = gpu.Mesh;
+            var taking = gpu.Layers != 0 && (gpu.Flags & (uint)(InstanceFlags.Bent | InstanceFlags.NoGi)) == 0 && mesh < _fields.Count && _fields[(int)mesh] is not null;
+            if (!everything && taking == _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot]
+                && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
+                continue;
+            if (_keptIn[slot]) DirtyBox(_keptLow[slot], _keptHigh[slot]);
+            // All of it placed again is no move: what was there is where it was.
+            if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
+            (_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+            (_keptMesh[slot], _keptMaterial[slot], _keptIn[slot]) = (mesh, gpu.Material, taking);
+            if (!taking)
+            {
+                Instances.Set(slot, new GpuFieldInstance { Mesh = NoMesh });
+                continue;
+            }
+            var world = MatrixOf(gpu.WorldX, gpu.WorldY, gpu.WorldZ);
+            Matrix4x4.Invert(world, out var inverse);
+            GpuScene.Rows(inverse, out var inverseX, out var inverseY, out var inverseZ);
+            var least = MathF.Min(new Vector3(world.M11, world.M12, world.M13).Length(),
+                MathF.Min(new Vector3(world.M21, world.M22, world.M23).Length(), new Vector3(world.M31, world.M32, world.M33).Length()));
+            Instances.Set(slot, new GpuFieldInstance { InverseX = inverseX, InverseY = inverseY, InverseZ = inverseZ, Mesh = mesh, Material = gpu.Material, Scale = least });
+            var field = _fields[(int)mesh]!;
+            var size = new Vector3(field.Width - 1, field.Height - 1, field.Depth - 1) * field.Voxel;
+            var (low, high) = WorldBox(world, field.Corner, field.Corner + size);
+            (_keptLow[slot], _keptHigh[slot]) = (low, high);
+            DirtyBox(low, high);
+            if (!everything) Moved(low, high);
+        }
+        _keptCount = count;
+    }
+
+    private void Grow(int count)
+    {
+        if (count > _keptIn.Length)
+        {
+            var size = Math.Max(count, _keptIn.Length * 2);
+            Array.Resize(ref _keptRows, size * 3);
+            Array.Resize(ref _keptMesh, size);
+            Array.Resize(ref _keptMaterial, size);
+            Array.Resize(ref _keptIn, size);
+            Array.Resize(ref _keptLow, size);
+            Array.Resize(ref _keptHigh, size);
+        }
+        if (Instances.Count < count) Instances.Reserve(count - Instances.Count);
+    }
+
+    /// <summary>A row-vector matrix whose x, y and z rows (as the shaders read them) are these.</summary>
+    internal static Matrix4x4 MatrixOf(Vector4 x, Vector4 y, Vector4 z) =>
+        new(x.X, y.X, z.X, 0, x.Y, y.Y, z.Y, 0, x.Z, y.Z, z.Z, 0, x.W, y.W, z.W, 1);
+
+    /// <summary>A box of a mesh's space, from <paramref name="low"/> to <paramref name="high"/>, as a box of the world.</summary>
+    internal static (Vector3 Low, Vector3 High) WorldBox(in Matrix4x4 world, Vector3 low, Vector3 high)
+    {
+        var middle = Vector3.Transform((low + high) / 2, world);
+        var half = (high - low) / 2;
+        var reach = new Vector3(
+            MathF.Abs(world.M11) * half.X + MathF.Abs(world.M21) * half.Y + MathF.Abs(world.M31) * half.Z,
+            MathF.Abs(world.M12) * half.X + MathF.Abs(world.M22) * half.Y + MathF.Abs(world.M32) * half.Z,
+            MathF.Abs(world.M13) * half.X + MathF.Abs(world.M23) * half.Y + MathF.Abs(world.M33) * half.Z);
+        return (middle - reach, middle + reach);
+    }
+
+    /// <summary>This frame's bricks: the waiting ones, the nearest cascade's first, so many at most.</summary>
+    private void TakeJobs()
+    {
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            _cascadeFirst[cascade] = _jobs.Count;
+            _jobLow[cascade] = new Int3(int.MaxValue, int.MaxValue, int.MaxValue);
+            _jobHigh[cascade] = new Int3(int.MinValue, int.MinValue, int.MinValue);
+            var dirty = _dirty[cascade];
+            for (var slot = 0; slot < BricksPerCascade && _dirtyCount[cascade] > 0 && _jobs.Count < MostJobs; slot++)
+            {
+                if (!dirty[slot]) continue;
+                dirty[slot] = false;
+                _dirtyCount[cascade]--;
+                var brick = BrickAt(cascade, slot);
+                _jobOf[cascade][slot] = _jobs.Count;
+                _jobs.Add(new GpuFieldJob { BrickX = brick.X, BrickY = brick.Y, BrickZ = brick.Z, Cascade = (uint)cascade });
+                _jobLow[cascade] = new Int3(Math.Min(_jobLow[cascade].X, brick.X), Math.Min(_jobLow[cascade].Y, brick.Y), Math.Min(_jobLow[cascade].Z, brick.Z));
+                _jobHigh[cascade] = new Int3(Math.Max(_jobHigh[cascade].X, brick.X), Math.Max(_jobHigh[cascade].Y, brick.Y), Math.Max(_jobHigh[cascade].Z, brick.Z));
+            }
+            _cascadeJobs[cascade] = _jobs.Count - _cascadeFirst[cascade];
+        }
+    }
+
+    /// <summary>Each brick's instances, those whose box and band reach it, in runs: counted, then filled. An instance
+    /// covering fewer bricks than its cascade has jobs looks its bricks up; else it tests each job.</summary>
+    private bool WriteJobs()
+    {
+        if (_jobs.Count == 0) return false;
+        var jobs = CollectionsMarshal.AsSpan(_jobs);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            if (pass == 1)
+            {
+                var total = 0;
+                for (var at = 0; at < jobs.Length; at++)
+                {
+                    jobs[at].First = (uint)total;
+                    total += (int)jobs[at].Count;
+                    jobs[at].Count = 0;
+                }
+                if (total > _jobInstances.Length) Array.Resize(ref _jobInstances, Math.Max(total, _jobInstances.Length * 2));
+            }
+            for (var slot = 0; slot < _keptCount; slot++)
+            {
+                if (!_keptIn[slot]) continue;
+                for (var cascade = 0; cascade < Cascades; cascade++)
+                {
+                    if (_cascadeJobs[cascade] == 0) continue;
+                    var (from, to) = BricksOver(cascade, _keptLow[slot], _keptHigh[slot]);
+                    from = new Int3(Math.Max(from.X, _jobLow[cascade].X), Math.Max(from.Y, _jobLow[cascade].Y), Math.Max(from.Z, _jobLow[cascade].Z));
+                    to = new Int3(Math.Min(to.X, _jobHigh[cascade].X), Math.Min(to.Y, _jobHigh[cascade].Y), Math.Min(to.Z, _jobHigh[cascade].Z));
+                    if (from.X > to.X || from.Y > to.Y || from.Z > to.Z) continue;
+                    var covered = (long)(to.X - from.X + 1) * (to.Y - from.Y + 1) * (to.Z - from.Z + 1);
+                    if (covered <= _cascadeJobs[cascade])
+                    {
+                        for (var z = from.Z; z <= to.Z; z++)
+                            for (var y = from.Y; y <= to.Y; y++)
+                                for (var x = from.X; x <= to.X; x++)
+                                {
+                                    var job = _jobOf[cascade][SlotOf(new Int3(x, y, z))];
+                                    if (job >= 0) Assign(jobs, job, slot, pass);
+                                }
+                        continue;
+                    }
+                    for (var job = _cascadeFirst[cascade]; job < _cascadeFirst[cascade] + _cascadeJobs[cascade]; job++)
+                    {
+                        ref var brick = ref jobs[job];
+                        if (brick.BrickX >= from.X && brick.BrickX <= to.X && brick.BrickY >= from.Y && brick.BrickY <= to.Y
+                            && brick.BrickZ >= from.Z && brick.BrickZ <= to.Z) Assign(jobs, job, slot, pass);
+                    }
+                }
+            }
+        }
+        var remade = false;
+        var instanceCount = (int)(jobs[^1].First + jobs[^1].Count);
+        AssignedTotal += instanceCount;
+        JobsTotal += jobs.Length;
+        if ((uint)instanceCount > _jobInstanceCapacity)
+        {
+            _device.Destroy(_jobInstanceBuffer);
+            _jobInstanceCapacity = Math.Max((uint)instanceCount, _jobInstanceCapacity * 2);
+            _jobInstanceBuffer = _device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
+            remade = true;
+        }
+        _device.UpdateBuffer<GpuFieldJob>(_jobBuffer, 0, jobs);
+        if (instanceCount > 0) _device.UpdateBuffer<int>(_jobInstanceBuffer, 0, _jobInstances.AsSpan(0, instanceCount));
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            var at = cascade * (int)PassBytes / sizeof(uint);
+            (_passWords[at], _passWords[at + 1], _passWords[at + 2]) = ((uint)_cascadeFirst[cascade], (uint)_cascadeJobs[cascade], (uint)cascade);
+        }
+        _device.UpdateBuffer<uint>(_passes, 0, _passWords);
+        return remade;
+    }
+
+    private void Assign(Span<GpuFieldJob> jobs, int job, int slot, int pass)
+    {
+        if (pass == 1) _jobInstances[jobs[job].First + jobs[job].Count] = slot;
+        jobs[job].Count++;
+    }
+
+    public void Build(RenderGraph graph)
+    {
+        _gMeshDistances = graph.Import(MeshDistances, "mesh distance fields");
+        _gMeshSurfaces = graph.Import(MeshSurfaces, "mesh field surfaces");
+        _gInstances = graph.Import(Instances.Buffer, "field instances");
+        _gMeshFields = graph.Import(MeshFields.Buffer, "mesh fields");
+        _gJobs = graph.Import(_jobBuffer, "field jobs");
+        _gJobInstances = graph.Import(_jobInstanceBuffer, "field job instances");
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            _gDistances[cascade] = graph.Import(Distances[cascade], $"distance field {cascade}", storage: true);
+            _gOwners[cascade] = graph.Import(Owners[cascade], $"distance field owners {cascade}", storage: true);
+            var at = cascade;
+            _composePasses[cascade] = graph.AddPass($"compose distance field {cascade}", list => Compose(list, at))
+                .Binds(_gJobs).Binds(_gJobInstances).Binds(_gInstances).Binds(_gMeshFields).Reads(_gMeshDistances)
+                .Writes(_gDistances[cascade]).Writes(_gOwners[cascade]).Index;
+        }
+    }
+
+    /// <summary>The buffers and atlases made again this frame, put in the graph's place of the old.</summary>
+    public void Reimport(RenderGraph graph)
+    {
+        graph.Replace(_gMeshDistances, MeshDistances);
+        graph.Replace(_gMeshSurfaces, MeshSurfaces);
+        graph.Replace(_gInstances, Instances.Buffer);
+        graph.Replace(_gMeshFields, MeshFields.Buffer);
+        graph.Replace(_gJobs, _jobBuffer);
+        graph.Replace(_gJobInstances, _jobInstanceBuffer);
+    }
+
+    public void Enable(RenderGraph graph, bool on)
+    {
+        for (var cascade = 0; cascade < Cascades; cascade++) graph.SetEnabled(_composePasses[cascade], on && _cascadeJobs[cascade] > 0);
+    }
+
+    private void Compose(CommandList list, int cascade)
+    {
+        list.SetPipeline(_compose);
+        BindBlock?.Invoke(list);
+        list.SetUniformBuffer(1, _passes, (uint)cascade * PassBytes, PassBytes);
+        list.SetStorageBuffer(0, _jobBuffer);
+        list.SetStorageBuffer(1, _jobInstanceBuffer);
+        list.SetStorageBuffer(2, Instances.Buffer);
+        list.SetStorageBuffer(3, MeshFields.Buffer);
+        list.SetTexture(0, MeshDistances, _linear);
+        list.SetStorageTexture(0, Distances[cascade]);
+        list.SetStorageTexture(1, Owners[cascade]);
+        list.Dispatch((uint)_cascadeJobs[cascade]);
+    }
+
+    public void Dispose()
+    {
+        _device.Destroy(_compose);
+        _device.Destroy(_linear);
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            _device.Destroy(Distances[cascade]);
+            _device.Destroy(Owners[cascade]);
+        }
+        _device.Destroy(MeshDistances);
+        _device.Destroy(MeshSurfaces);
+        _device.Destroy(_jobBuffer);
+        _device.Destroy(_jobInstanceBuffer);
+        _device.Destroy(_passes);
+        Instances.Dispose();
+        MeshFields.Dispose();
+    }
+
+    /// <summary>Boxes placed in a 3D atlas of a fixed width and height over a grid of columns, each box where the
+    /// columns under its footprint are lowest and those columns then as deep as its back: a shallow box beside deep
+    /// ones leaves no slab of room behind it unused, as rows and slabs would.</summary>
+    private sealed class SkylinePacker3D(uint width, uint height)
+    {
+        /// <summary>A column's side, in texels.</summary>
+        private const uint Cell = 4;
+        private readonly uint _across = width / Cell, _down = height / Cell;
+        private readonly uint[] _backs = new uint[width / Cell * (height / Cell)];
+
+        public void Clear() => Array.Clear(_backs);
+
+        public bool TryPlace(uint boxWidth, uint boxHeight, uint boxDepth, uint depth, out (uint X, uint Y, uint Z) place)
+        {
+            place = default;
+            var (cellsAcross, cellsDown) = ((boxWidth + Cell - 1) / Cell, (boxHeight + Cell - 1) / Cell);
+            if (cellsAcross > _across || cellsDown > _down) return false;
+            var (lowest, lowestX, lowestY) = (uint.MaxValue, 0u, 0u);
+            for (var y = 0u; y + cellsDown <= _down; y++)
+                for (var x = 0u; x + cellsAcross <= _across; x++)
+                {
+                    var back = 0u;
+                    for (var row = y; row < y + cellsDown && back < lowest; row++)
+                        for (var column = x; column < x + cellsAcross && back < lowest; column++)
+                            back = Math.Max(back, _backs[row * _across + column]);
+                    if (back < lowest) (lowest, lowestX, lowestY) = (back, x, y);
+                }
+            if (lowest + boxDepth > depth) return false;
+            for (var row = lowestY; row < lowestY + cellsDown; row++)
+                for (var column = lowestX; column < lowestX + cellsAcross; column++)
+                    _backs[row * _across + column] = lowest + boxDepth;
+            place = (lowestX * Cell, lowestY * Cell, lowest);
+            return true;
+        }
+    }
+}

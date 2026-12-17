@@ -27,6 +27,8 @@ struct Instance {
     float scale;
     // The render layers it is on.
     uint layers;
+    // Where its lightmap UVs are on the lightmap: times xy, plus zw (where instance_lightmapped says it has a place).
+    vec4 lightmap;
 }
 
 // A mesh: its bounds, its meshlets (those of solid materials first, then the alpha-tested ones) and its vertices.
@@ -104,6 +106,8 @@ struct Vertex {
     uint tangent;
     // The normal a toon outline is pushed out along, smoothed across the mesh's seams; nought for the normal itself.
     uint outline;
+    // Its lightmap UVs as two 16-bit fractions, u in the low half; nought where its mesh has none.
+    uint lightmap;
 }
 
 // A run of up to 32 meshlets of one instance, and which of them are still to be tested.
@@ -139,6 +143,8 @@ struct ClusterVertex {
     uint cluster;
     // The folded tangent with the low bit reserved for mirrored instances.
     uint tangent_facing;
+    // Its place on the lightmap, as lightmap_word packs it, or no_lightmap.
+    uint lightmap;
 }
 
 // One instance's vertices to bend this frame: its morphs first, then its bones.
@@ -227,6 +233,9 @@ const uint instance_mirrored = 4u;
 // Its own material is alpha-tested, or shows both faces.
 const uint instance_masked = 8u;
 const uint instance_double_sided = 16u;
+// Its light from everywhere is the lightmap's, at Instance.lightmap.
+const uint instance_lightmapped = 64u;
+const uint no_lightmap = 4294967295u;
 // Bits 24 to 30: the toon character the instance belongs to, plus one (GpuInstance.Flags), which the shading passes
 // carry in the cluster's number.
 const uint instance_character = 2130706432u;
@@ -299,3 +308,14 @@ const uint dispatch_width = 1024u;
 // The most vertices a meshlet has, and the most of its triangles.
 const uint meshlet_vertex_limit = 64u;
 const uint meshlet_triangle_limit = 124u;
+
+// A vertex's lightmap UVs (Vertex.lightmap) put in its instance's place on the lightmap, packed as two 16-bit fractions.
+uint lightmap_word(uint uvs, vec4 place) {
+    vec2 at = clamp(vec2(float(uvs & 65535u), float(uvs >> 16u)) / 65535.0 * place.xy + place.zw, vec2(0.0), vec2(1.0));
+    return uint(at.x * 65535.0 + 0.5) | (uint(at.y * 65535.0 + 0.5) << 16u);
+}
+
+// A place on the lightmap from lightmap_word's packing.
+vec2 lightmap_place_of(uint word) {
+    return vec2(float(word & 65535u), float(word >> 16u)) / 65535.0;
+}

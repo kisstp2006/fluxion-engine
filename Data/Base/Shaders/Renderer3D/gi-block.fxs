@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The light from everywhere that GiRenderer3D keeps, at uniform slot 7 (GiBlock): where each part is in the GI atlas
+// (texture 8 in the lit passes), the probe cascades round the camera and the distance field's, the screen's passes,
+// the lightmap and the baked probe volumes. Light in the atlas and the probes' buffers is kept at gi_settings.y of a
+// nit, so a half float holds a noon wall and a candle's corner alike. Included by gi.fxs and the GI passes.
+
+uniform GlobalIllumination : 7 {
+    // The atlas's width and height, and one over each.
+    vec4 gi_atlas_size;
+    // The light from everywhere's strength, how many nits a unit of the atlas and the probes' buffers is, the most a
+    // ray's light may be (in those units, against fireflies), and how much of their last light the probes keep.
+    vec4 gi_settings;
+    // The probe cascades round the camera: each one's first probe's place in the world (xyz) and how far apart its probes
+    // are (w).
+    vec4 gi_probe_cascades[4];
+    // A cascade's probes along x, y and z, and how many cascades there are.
+    vec4 gi_probe_grid;
+    // Where in the atlas the probes' irradiance begins (xy) and their visibility (zw), each a row of probes after
+    // another.
+    vec4 gi_probe_places;
+    // Where the probes' own texels begin (xy: one texel a probe, its push out of the walls and whether it is lit), the
+    // probes along an atlas row of irradiance (z), and of visibility (w, two probes a texel).
+    vec4 gi_probe_rows;
+    // How far a point is moved along its normal and toward the eye before it reads the probes (in spacings), how far
+    // a probe's visibility reaches (in spacings: a ray that meets nothing counts as going so far), and how many probes
+    // in from its edge a cascade blends into the next.
+    vec4 gi_probe_settings;
+    // The cascades whose probes are lit this frame (the first's probes come first), how many probes that is, and the
+    // frames lit since the probes began.
+    uvec4 gi_probe_update;
+    // The distance field's cascades: each one's first voxel's middle in the world (xyz) and the side of its voxels (w).
+    vec4 gi_field_cascades[4];
+    // Voxels along a cascade's side, how many cascades, how near a ray must come to stop (in voxels), and the most steps
+    // a ray takes.
+    vec4 gi_field_grid;
+    // One over the mesh field atlases' width, height and depth.
+    vec4 gi_field_atlas;
+    // The screen's half-sized pictures in the atlas: the light and visibility's corner (xy) and the reflections' (zw).
+    vec4 gi_screen_places;
+    // The bent normals' corner (xy), and the half-sized picture's width and height (zw).
+    vec4 gi_screen_size;
+    // How far the screen-space GI looks (metres), its strength, how far reflections reach (metres), and the roughest
+    // surface the screen reflects (rougher reads the probes alone).
+    vec4 gi_screen_settings;
+    // The lightmap's first plane's corner in the atlas (xy) and its width and height (zw); the planes are one under
+    // another.
+    vec4 gi_lightmap;
+    // The lightmap's strength, and nought.
+    vec4 gi_lightmap_settings;
+    // Each baked probe volume: its first probe's place (xyz) and spacing (w); its probes along x, y and z and its first
+    // probe in the atlas's volume rows (w); its strength, and nought.
+    vec4 gi_volume_corners[8];
+    vec4 gi_volume_counts[8];
+    vec4 gi_volume_settings[8];
+    // The rays' turn this frame, as three rows of a rotation: what keeps the probes from seeing the same few ways.
+    vec4 gi_ray_turn[3];
+    // The lights beside the suns that light what a ray meets, by their place in the lights texture: four a vector.
+    uvec4 gi_lights[4];
+    // Where the camera the probes are placed round is.
+    vec4 gi_eye;
+    // The screen's reflections' pyramid of nearest depths: its levels; how thick a surface the screen shows is taken
+    // to be, for the light from nearby and for the reflections, in metres; and the most steps a reflection takes.
+    vec4 gi_screen_trace;
+    // Where the light changed of late (a box of the world, xyz of each; low above high for nowhere), and what the probes
+    // in it keep of their last light (low's w) against the hysteresis elsewhere (gi_settings.w).
+    vec4 gi_stir_low;
+    vec4 gi_stir_high;
+    uint gi_flags;
+    uint gi_frame;
+    uint gi_volume_count;
+    uint gi_light_count;
+}
+
+// gi_flags: what the frame has.
+const uint gi_has_probes = 1u;
+const uint gi_has_screen = 2u;
+const uint gi_has_reflections = 4u;
+const uint gi_has_lightmap = 8u;
+const uint gi_has_volumes = 16u;
+const uint gi_bounces = 32u;
+const uint gi_has_field = 64u;
+// A probe's texels: its irradiance is a block of 8 (6 inside a border of 1), its visibility one of 16 (14 inside).
+const float gi_irradiance_side = 8.0;
+const float gi_irradiance_inside = 6.0;
+const float gi_visibility_side = 16.0;
+const float gi_visibility_inside = 14.0;
+// How many rays a probe sends a frame it is lit.
+const uint gi_probe_rays = 64u;

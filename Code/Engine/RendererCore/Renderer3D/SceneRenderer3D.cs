@@ -50,17 +50,20 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint ItemsAtLeast = 4096, InstancesAtLeast = 1024, ClustersAtLeast = 1 << 14;
     private const uint ClusterLimit = 1 << 21, VertexLimit = 1 << 22, IndexLimit = 1 << 23;
     private const uint RegionCount = 4, KindCount = 2;
-    private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 48;
+    private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
     private const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
     // The texture and uniform slots the lit passes read, as lighting.fxs, lights.fxs and brdf.fxs name them.
     private const uint SlotLighting = 2, SlotMaterials = 1, SlotLights = 3, SlotTiles = 4, SlotBins = 5, SlotTables = 6;
-    private const uint SlotMeshDecals = 7, SlotProfiles = 8, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
+    private const uint SlotMeshDecals = 7, SlotExposure = 9, SlotColourPyramid = 14, SlotSheets = 15;
     /// <summary>The colour pyramid's most levels, the first at half the picture's size: the last blurs the frame over
     /// 2^7 pixels, as far as a rough surface that lets light through blurs what is behind it (transparent-draw.fxs).</summary>
     private const uint ColourPyramidLevels = 7;
+    /// <summary>The bytes of a texel of <see cref="ScreenGi3D.SurfaceFormat"/> and of
+    /// <see cref="LightFormat"/>.</summary>
+    private const int SurfaceBytes = 4, LightBytes = 8;
     /// <summary>What weighted blending keeps of what is behind: one channel.</summary>
     private const Format RevealFormat = Format.R16Float;
     /// <summary>The seconds after which the shaders' clock begins again: an hour, kept to the millisecond by a float.</summary>
@@ -99,10 +102,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private static readonly VertexAttribute Place = new(0, VertexFormat.Float3, 0), PreviousPlace = new(1, VertexFormat.Float3, 12);
     private static readonly VertexAttribute Normal = new(2, VertexFormat.UInt, 24), PicturePlace = new(3, VertexFormat.Float2, 28);
     private static readonly VertexAttribute MaterialNumber = new(4, VertexFormat.UInt, 36), ClusterNumber = new(5, VertexFormat.UInt, 40);
-    private static readonly VertexAttribute Facing = new(6, VertexFormat.UInt, 44);
+    private static readonly VertexAttribute Facing = new(6, VertexFormat.UInt, 44), LightmapPlace = new(7, VertexFormat.UInt, 48);
     private static readonly VertexAttribute[] PrepassAttributes = [Place, PreviousPlace, Normal, Facing];
     private static readonly VertexAttribute[] MaskedAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, Facing];
-    private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, ClusterNumber, Facing];
+    private static readonly VertexAttribute[] ShadeAttributes = [Place, PreviousPlace, Normal, PicturePlace, MaterialNumber, ClusterNumber, Facing, LightmapPlace];
     /// <summary>The pool's vertices as the surfaces drawn after the opaque ones read them: a place, a folded normal and a
     /// place on the pictures (GpuVertex).</summary>
     private static readonly VertexAttribute[] PoolAttributes =
@@ -118,8 +121,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _meshPrepass, _meshPrepassMasked;
     private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal;
     private readonly Pipeline _boundDecals, _binDecalTiles;
-    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels;
-    private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _composite;
+    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels, _readVolume;
+    private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
     private readonly TransparentDraws3D _after;
     private readonly ToonRenderer3D _toon;
@@ -128,6 +131,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The opaque frame's light blurred level by level, each pixel's depth along the view in its alpha, for what
     /// is drawn after to read what is behind it from.</summary>
     private Texture _colourPyramid;
+    /// <summary>The surfaces the shading pass hands the next frame's screen reflections: their roughness.</summary>
+    private Texture _surfaces;
     /// <summary>The materials' subsurface profiles, a texel each, as the subsurface pass reads them; the revision of
     /// <see cref="MaterialTable.Profiles"/> they were written from, and the floats they were written through.</summary>
     private Texture _profiles;
@@ -155,6 +160,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly SkyRenderer3D _sky;
     private readonly FogRenderer3D _fog;
     private readonly ProbeRenderer3D? _probes;
+    /// <summary>The light from everywhere, for a renderer that draws a camera's frames; a probe's faces are drawn with
+    /// an empty block and atlas in its place.</summary>
+    private readonly GiRenderer3D? _gi;
+    /// <summary>The light from everywhere, for the tests to look into.</summary>
+    internal GiRenderer3D? Gi => _gi;
+
+    /// <summary>Starts baking <paramref name="world"/>'s lightmap with <paramref name="settings"/>, over its still
+    /// instances whose meshes have lightmap UVs: each frame drawn after takes it further while the world has a
+    /// <see cref="GlobalIllumination3D"/>, until <see cref="LightmapBake3D.Result"/> holds it.</summary>
+    public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI settings) =>
+        _gi?.BakeLightmap(world, settings) ?? throw new InvalidOperationException("only a scene's own renderer bakes, not a capture's");
+    private readonly GpuBuffer _noGiBlock;
+    private readonly Texture _noGiAtlas;
     /// <summary>The renderer whose scene this one draws a probe's faces of, or none.</summary>
     private readonly SceneRenderer3D? _owner;
     private int _tonePass, _probeCopyPass;
@@ -182,7 +200,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private GraphResource _gLevels, _gAfterIndices, _gSubsurfaceDraws, _gSubsurfaceTiles;
     private GraphResource _gCounters, _gArguments, _gItems, _gRetests, _gClusters, _gClusterVertices, _gClusterIndices;
     private GraphResource _gPyramid, _gDepth, _gPrepass, _gChanged, _gTargets;
-    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed;
+    private GraphResource _gLight, _gBins, _gTiles, _gSpheres, _gMeshDecals, _gSheets, _gScattered, _gColourPyramid, _gAccumulated, _gRevealed, _gSurfaces;
     private GraphResource _gDecalBounds, _gDecalGroups;
     private readonly GraphResource[] _gHistory = new GraphResource[2], _gHistoryDepth = new GraphResource[2], _gHistoryToon = new GraphResource[2];
     private GraphResource _gExposure, _gHistogram, _gLocalCounts, _gLocalBlurred;
@@ -190,7 +208,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private int _skyDrawPass;
     private int _binDepthPass, _binTilesPass, _histogramPass, _localSplatPass, _localBlurPass, _adaptPass, _subsurfacePass, _subsurfaceBackPass;
     private int _boundDecalsPass, _binDecalTilesPass;
-    private int _colourPyramidPass, _colourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
+    private int _colourPyramidPass, _colourLevelsPass, _giColourPass, _giColourLevelsPass, _accumulatePass, _revealPass, _compositePass, _transparentPass;
     private int _toonShadowPass, _outlinePrepassPass, _outlinePass, _lineArtPass;
     private GraphResource _gToonAtlas;
     private readonly int[] _temporalPasses = new int[2];
@@ -246,12 +264,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _toon = new ToonRenderer3D(_device, _shaders);
         if (owner is null) Scene.CharacterOf = _toon.CharacterOf;
         _uniforms = _device.CreateBuffer(BufferKind.Uniform, UniformBufferBytes, true, "3D view");
-        _lights = new LightList(_device, resources, Materials);
+        _tables = new LightingTables(_device);
+        _lights = new LightList(_device, resources, Materials, _tables);
         _decals = new DecalList3D(_device, resources, Materials);
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
-        _tables = new LightingTables(_device);
         _sky = new SkyRenderer3D(_device, _shaders) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _fog = new FogRenderer3D(_device, _shaders, LightFormat)
         {
@@ -259,6 +277,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             DepthOf = () => _graph!.TextureOf(_gDepth), PyramidOf = () => _graph!.TextureOf(_gPyramid), LightOf = () => _graph!.TextureOf(_gLight),
         };
         _probes = owner is null ? new ProbeRenderer3D(_device, _shaders, _sky, resources, Path, this) : null;
+        if (owner is null) _gi = new GiRenderer3D(_device, _shaders, resources, Materials.Bindless) { BindShading = BindHitShading };
+        _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
+        _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
+            new byte[8], "3D no GI atlas");
         _reset = _shaders.CreateCompute("reset");
         _scatter = _shaders.CreateCompute("scatter");
         _cullInstances = _shaders.CreateCompute("cull-instances");
@@ -279,6 +301,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _temporal = _shaders.CreateCompute("taa");
         _subsurface = _shaders.CreateCompute("subsurface");
         _colourPyramidFirst = _shaders.CreateCompute("colour-pyramid");
+        _giColourFirst = _shaders.CreateCompute("gi-colour-pyramid");
         if (Path == GeometryPath3D.Compute)
         {
             _cullMeshlets = _shaders.CreateCompute("cull-meshlets");
@@ -311,7 +334,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
-                            bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex)
+                            bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
+                            Format second = Format.None)
     {
         var (shader, _) = _shaders.Create(name, features, surfaces);
         var pipeline = _device.CreatePipeline(new PipelineSetup
@@ -322,7 +346,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Depth = depth,
             Blend = blend,
             Cull = Cull.None,
-            ColorFormats = [color],
+            ColorFormats = second == Format.None ? [color] : [color, second],
             DepthFormat = depthTarget ? DepthFormat : Format.None,
             Label = name,
         });
@@ -356,13 +380,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (Path == GeometryPath3D.Compute)
         {
             var name = Materials.Bindless ? "shade" : "shade-array";
-            Replace(ref _shade, Raster(name, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces));
-            Replace(ref _overdraw, Raster(name, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces));
+            Replace(ref _shade, Raster(name, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _overdraw, Raster(name, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
         }
         else
         {
-            Replace(ref _meshShade, Raster("mesh-shade", LightFormat, Shading, default, [], features, surfaces: surfaces));
-            Replace(ref _meshOverdraw, Raster("mesh-shade", LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces));
+            Replace(ref _meshShade, Raster("mesh-shade", LightFormat, Shading, default, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _meshOverdraw, Raster("mesh-shade", LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
         }
         if ((features & (uint)MaterialFeatures.Toon) != 0)
             _toon.MakePipelines(features, surfaces, Materials.Bindless, PrepassFormat, LightFormat, DepthFormat);
@@ -465,7 +489,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The GPU's time over each pass of the frame <see cref="ReadStats"/> last read, while
     /// <see cref="ProfilePasses"/>.</summary>
-    public List<(string Pass, double Milliseconds)> ReadPassTimings() => _graph.PassTimings(_timings, (int)MarkStart);
+    public List<(string Pass, double Milliseconds)> ReadPassTimings() => _graph.PassTimings(_timings);
 
     /// <summary>The depth pyramid's levels and the size of its first, for the tests.</summary>
     internal (uint Width, uint Height, uint Levels) PyramidSize => (_pyramidWidth, _pyramidHeight, _pyramidLevels);
@@ -493,6 +517,27 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _device.Submit(list);
         _device.ReadBuffer(floats, 0, into[..(int)count]);
         _device.Destroy(floats);
+    }
+
+    /// <summary>A 3D texture's red channel as it is, a float a texel, x fastest, then y, then z: for the tests.</summary>
+    internal float[] ReadVolume(Texture texture)
+    {
+        var info = _device.InfoOf(texture);
+        var count = info.Width * info.Height * info.DepthOrLayers;
+        if (_readVolume.IsNone) _readVolume = _shaders.CreateCompute("read-volume");
+        var floats = _device.CreateBuffer(BufferKind.Storage, count * sizeof(float), false, "3D volume read");
+        var list = new CommandList(capacity: 8);
+        list.Barrier(floats, Access.Storage);
+        list.SetPipeline(_readVolume);
+        list.SetTexture(0, texture, _point);
+        list.SetStorageBuffer(0, floats);
+        list.Dispatch((info.Width + 3) / 4, (info.Height + 3) / 4, (info.DepthOrLayers + 3) / 4);
+        list.Barrier(floats, Access.Read);
+        _device.Submit(list);
+        var into = new float[count];
+        _device.ReadBuffer(floats, 0, into.AsSpan());
+        _device.Destroy(floats);
+        return into;
     }
 
     /// <summary>The render graph's passes in the order they run.</summary>
@@ -560,6 +605,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var remade = capturing is not null;
         if (capturing is null)
         {
+            if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
@@ -596,6 +642,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
+        if (_gi is not null && capturing is null && _gi.Update(world, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic, (uint)_frame)) _gi.Reimport(_graph);
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (capturing is null) Materials.WritePictures();
@@ -645,6 +692,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var weighted = _after.WeightedCount > 0;
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
+        var screenGi = capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);
+        _graph.SetEnabled(_giColourPass, screenGi);
+        _graph.SetEnabled(_giColourLevelsPass, screenGi);
         _graph.SetEnabled(_accumulatePass, weighted);
         _graph.SetEnabled(_revealPass, weighted);
         _graph.SetEnabled(_compositePass, weighted);
@@ -670,6 +720,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _sky.Enable(_graph);
         _fog.Enable(_graph);
         _probes?.Enable(_graph);
+        _gi?.Enable(_graph);
         _sky.Upload();
         _fog.Upload();
         _graph.Execute();
@@ -839,17 +890,31 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (!_subsurfaceTiles.IsNone) _device.Destroy(_subsurfaceTiles);
         var tiles = ((_width + SubsurfaceTileSide - 1) / SubsurfaceTileSide) * ((_height + SubsurfaceTileSide - 1) / SubsurfaceTileSide);
         _subsurfaceTiles = _device.CreateBuffer(BufferKind.Vertex, tiles * sizeof(uint), false, "3D subsurface tiles", BufferUsage.Storage);
+        // The next frame reads both as the frame before's. Only Direct3D 12 begins a texture at nought, and elsewhere a
+        // texture's memory may still hold what another renderer left: light, or a NaN, laid into the GI's history.
+        var (pyramidWidth, pyramidHeight) = ((_width + 1) / 2, (_height + 1) / 2);
+        var nought = new byte[Math.Max(_width * _height * SurfaceBytes, pyramidWidth * pyramidHeight * LightBytes)];
+        if (!_surfaces.IsNone) _device.Destroy(_surfaces);
+        _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), nought.AsSpan(0, (int)(_width * _height * SurfaceBytes)), "3D surfaces");
+        _gi?.Resize((int)_width, (int)_height);
         if (!_colourPyramid.IsNone) _device.Destroy(_colourPyramid);
+        var colourLevels = Math.Min((uint)BitOperations.Log2(Math.Max(pyramidWidth, pyramidHeight)) + 1, ColourPyramidLevels);
         _colourPyramid = _device.CreateTexture(new TextureDesc
         {
-            Width = (_width + 1) / 2, Height = (_height + 1) / 2,
-            MipLevels = Math.Min((uint)BitOperations.Log2(Math.Max((_width + 1) / 2, (_height + 1) / 2)) + 1, ColourPyramidLevels),
-            Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+            Width = pyramidWidth, Height = pyramidHeight, MipLevels = colourLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
         }, label: "3D colour pyramid");
+        for (var level = 0; level < colourLevels; level++)
+        {
+            var (levelWidth, levelHeight) = (Math.Max(pyramidWidth >> level, 1), Math.Max(pyramidHeight >> level, 1));
+            _device.WriteTexture(_colourPyramid, nought.AsSpan(0, (int)(levelWidth * levelHeight * LightBytes)),
+                new TextureRegion((uint)level, 0, 0, 0, levelWidth, levelHeight, 1));
+        }
         MakeHistory();
         if (!_built) return;
         _graph.Replace(_gPyramid, _pyramid);
         _graph.Replace(_gColourPyramid, _colourPyramid);
+        _graph.Replace(_gSurfaces, _surfaces);
+        _gi?.Reimport(_graph);
         _graph.Replace(_gSubsurfaceTiles, _subsurfaceTiles);
         _graph.Resize(_gAccumulated, Attachment(LightFormat));
         _graph.Resize(_gRevealed, Attachment(RevealFormat));
@@ -985,6 +1050,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
         _gSubsurfaceTiles = graph.Import(_subsurfaceTiles, "subsurface tiles");
         _gColourPyramid = graph.Import(_colourPyramid, "colour pyramid", storage: true);
+        _gSurfaces = graph.Import(_surfaces, "surfaces");
         _gAccumulated = graph.Transient(Attachment(LightFormat), "weighted light");
         _gRevealed = graph.Transient(Attachment(RevealFormat), "weighted revealage");
         _gBins = graph.Transient(new TextureDesc { Width = DepthBins, Height = 1, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled },
@@ -997,6 +1063,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _gSheets = graph.Import(_characterDecals.Sheets, "decal sheets");
         _sky.Build(graph);
         _probes?.Build(graph);
+        _gi?.Build(graph, _sky.AtlasResource);
         for (var at = 0; at < 2; at++)
         {
             _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
@@ -1070,6 +1137,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
             .Reads(_gPool).Draws(_gSheets).Index;
+        _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
@@ -1088,8 +1156,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
-        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas);
-        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas);
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Draws(_gSurfaces);
+        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Draws(_gSurfaces);
         _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
             .Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
             .Draws(_gDepth).Draws(_gLight).Index;
@@ -1103,7 +1171,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
             .Draws(_gLight).Index;
         _fog.BuildApply(graph, _gLight, _gDepth, pass => pass.Reads(_gExposure).Reads(_sky.AtlasResource));
-        _colourPyramidPass = graph.AddPass("colour pyramid", ColourPyramid).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
+        _colourPyramidPass = graph.AddPass("colour pyramid", list => ColourPyramid(list, _colourPyramidFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
         _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
         // The weighted surfaces first, then the sorted ones over them.
         _accumulatePass = graph.AddPass("weighted transparency", list => DrawAfter(list, TransparentDraws3D.Mode.Accumulate))
@@ -1115,11 +1183,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
+        if (_gi is not null)
+            foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
+                new RenderGraph.PassBuilder(graph, pass).Reads(_gi.AtlasResource);
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
         foreach (var pass in (ReadOnlySpan<int>)[_accumulatePass, _revealPass, _transparentPass]) _fog.ReadBy(new RenderGraph.PassBuilder(graph, pass));
+        // The colour pyramid again once all is drawn, for the next frame's screen GI to read what this one showed.
+        _giColourPass = graph.AddPass("colour pyramid for the GI", list => ColourPyramid(list, _giColourFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
+        _giColourLevelsPass = graph.AddPass("colour pyramid levels for the GI", ColourLevels).Reads(_gColourPyramid).Index;
         // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
         _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
         // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
@@ -1404,13 +1478,23 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The frame's light, cleared to nothing drawn, over the prepass's depth.</summary>
     private PassDesc ShadeTarget()
     {
-        var pass = new PassDesc { ColorCount = 1 };
+        var pass = new PassDesc { ColorCount = 2 };
         pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gLight), Load = LoadOp.Clear, ClearColor = new Color4(0, 0, 0, 0) };
+        // Where nothing is drawn nothing is reflected: as rough as a surface goes.
+        pass.Colors[1] = new ColorAttachment { Texture = _surfaces, Load = LoadOp.Clear, ClearColor = new Color4(1, 1, 1, 1) };
         pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = LoadOp.Keep };
         return pass;
     }
 
     private void BindLighting(CommandList list) => list.SetUniformBuffer(SlotLighting, _uniforms, LightingOffset, LightingBlock.Size);
+
+    /// <summary>What the screen's GI passes read of the frame: the View and Lighting blocks and the exposure.</summary>
+    private void BindScreenFrame(CommandList list)
+    {
+        BindView(list);
+        BindLighting(list);
+        list.SetTexture(SlotExposure, _exposureState, _point);
+    }
 
     /// <summary>What the lit passes read besides the materials: the lights and their bins, the tables, the exposure,
     /// for the <paramref name="opaque"/> ones the frame's mesh decals, and for the others the fog.</summary>
@@ -1423,7 +1507,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(SlotTables, _tables.Tables, _linear);
         if (opaque) list.SetTexture(SlotMeshDecals, _meshDecalsOn ? _graph.TextureOf(_gMeshDecals) : _meshDecals.Untouched1x1, _point);
         list.SetTexture(SlotSheets, opaque ? _characterDecals.Sheets : _characterDecals.Untouched1x1, _linear);
-        list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
+        BindGi(list);
         list.SetTexture(SlotExposure, _exposureState, _point);
         _shadows.Bind(list);
         _sky.Bind(list);
@@ -1431,14 +1515,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (!opaque) _fog.BindTransparent(list);
     }
 
-    /// <summary>What the fog's cells are lit with: the lights, their spheres, the tables, the profiles, the exposure, the
-    /// shadows and the sky.</summary>
+    /// <summary>What the fog's cells are lit with: the lights, their spheres, the tables (with the profiles in them), the
+    /// exposure, the shadows and the sky.</summary>
     private void BindFogLights(CommandList list)
     {
         list.SetStorageBuffer(0, _lights.Spheres);
         list.SetTexture(SlotLights, _lights.Texture, _point);
         list.SetTexture(SlotTables, _tables.Tables, _linear);
-        list.SetTexture(SlotProfiles, _lights.Profiles, _linear);
         BindAir(list);
         _shadows.Bind(list);
     }
@@ -1447,6 +1530,29 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private void BindAir(CommandList list)
     {
         list.SetTexture(SlotExposure, _exposureState, _point);
+        _sky.Bind(list);
+    }
+
+    /// <summary>The light from everywhere the lit passes read: the world's, or an empty block for a probe's faces.</summary>
+    private void BindGi(CommandList list)
+    {
+        if (_gi is not null)
+        {
+            _gi.Bind(list);
+            return;
+        }
+        list.SetUniformBuffer(GiRenderer3D.UniformSlot, _noGiBlock, 0, GiBlock.Size);
+        list.SetTexture(GiRenderer3D.AtlasSlot, _noGiAtlas, _linear);
+    }
+
+    /// <summary>What the probes' rays are shaded with: what the lit passes bind for the lights, the materials and the sky.</summary>
+    private void BindHitShading(CommandList list)
+    {
+        BindView(list);
+        BindLighting(list);
+        BindPictures(list);
+        list.SetTexture(SlotLights, _lights.Texture, _point);
+        list.SetTexture(SlotTables, _tables.Tables, _linear);
         _sky.Bind(list);
     }
 
@@ -1652,10 +1758,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.EndPass();
     }
 
-    /// <summary>The colour pyramid's first level from the opaque frame's light and depth; the GPU makes the others.</summary>
-    private void ColourPyramid(CommandList list)
+    /// <summary>The colour pyramid's first level from the frame's light and depth by <paramref name="first"/>: the opaque
+    /// frame's for the surfaces drawn after, or the whole frame's for the next frame's screen GI. The GPU makes the others.</summary>
+    private void ColourPyramid(CommandList list, Pipeline first)
     {
-        list.SetPipeline(_colourPyramidFirst);
+        list.SetPipeline(first);
         BindView(list);
         BindLighting(list);
         list.SetTexture(0, _graph.TextureOf(_gLight), _point);
@@ -1824,9 +1931,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
-            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _tone, _readTexels, _subsurface, _subsurfaceBack,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _composite, _transparent, _accumulate, _reveal,
+            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
@@ -1835,7 +1942,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid];
+        ReadOnlySpan<Texture> textures = [_pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();
@@ -1845,6 +1952,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _shadows.Dispose();
         _tables.Dispose();
         _probes?.Dispose();
+        _gi?.Dispose();
+        _device.Destroy(_noGiBlock);
+        _device.Destroy(_noGiAtlas);
         _sky.Dispose();
         _fog.Dispose();
         _device.Destroy(_point);
