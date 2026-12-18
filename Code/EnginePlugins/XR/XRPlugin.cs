@@ -59,12 +59,12 @@ public sealed class XrService(GameApplication application) : GameService
 
     private void TakeFrame(XrHeadset headset, XrTracking3D? tracking)
     {
-        // The play space is placed as the origin asked last frame, before this frame locates anything in it.
+        // The play space is placed as the origin asked, before this frame locates anything in it. A recentring waits
+        // until the head can be found.
         if (tracking is not null)
         {
             headset.UseFloor(tracking.FloorWanted);
-            if (tracking.RecenterWanted) headset.Recenter();
-            tracking.RecenterWanted = false;
+            if (tracking.RecenterWanted && headset.Recenter()) tracking.RecenterWanted = false;
         }
         headset.BeginFrame();
         if (headset.IsLost)

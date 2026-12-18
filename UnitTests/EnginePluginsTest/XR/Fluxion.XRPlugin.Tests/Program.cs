@@ -2,7 +2,8 @@
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
 // no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes, the rig following
-// the head and the hands, seated, standing and recentred, and a lost session handing the game back.
+// the head and the hands, seated, standing and recentred, and a lost session handing the game back, its own camera
+// included.
 using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
@@ -390,6 +391,102 @@ using (var run = WithHeadset())
     var placed = Placed(HeadOf(camera));
     Check(MathF.Abs(placed.Position.Y - XrHeadset.GuessedEyeHeight) < Tolerance, $"a standing origin is on the floor, the head above it: {placed.Position}");
     Check(run.Simulated.LastFrame.Layers[0].Space == ReferenceSpaceType.Stage, "in the stage space the runtime offers");
+}
+
+// ---- ALostHeadsetGivesTheGameItsCameraBack -------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    run.Simulated.Head = Yawed(new Vector3(0.3f, 0.2f, -0.1f), 30);
+    RunFrames(run.Application, StartingFrames);
+    var scene = run.World.Module<Scene3D>();
+    Check(scene.TryFindCamera(out var current, out _, out _) && current == HeadOf(camera), "the head is the camera while the headset runs");
+    run.Simulated.Lose();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is null, $"the lost headset is let go of: {run.Service.MonitorReason}");
+    Check(scene.TryFindCamera(out current, out _, out var placed) && current == camera && Close(placed, Transform3D.At(rigPlace)),
+          $"and the game's own camera is current again, at its own place: {current}, {placed.Position}");
+    Check(!camera.Has<XrOrigin3D>() && camera.Children.Count == 0, "the rig made for it gone");
+}
+
+// ---- ASteadyRigFrameAllocatesNothing -------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    XrController3D[] controllers = [new() { Hand = XrHand.Left, Pose = XrHandPose.Grip }, new() { Hand = XrHand.Right, Pose = XrHandPose.Aim }];
+    foreach (var controller in controllers) run.World.Spawn(new Transform3D(), controller).SetParent(camera);
+    RunFrames(run.Application, StartingFrames);
+    var headset = run.Service.Headset!;
+    var tracking = run.World.Module<XrTracking3D>();
+    // The world's whole step, the rig's system among its systems, between the headset's frame calls.
+    long allocated = 0;
+    for (var frame = 0; frame < 2 * SteadyFrames; frame++)
+    {
+        if (frame == SteadyFrames) allocated = GC.GetAllocatedBytesForCurrentThread();
+        headset.BeginFrame();
+        tracking.Fill(headset);
+        run.World.Step();
+        headset.EndFrame(drawn: false, 0, 0);
+    }
+    allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+    Check(allocated == 0, $"a steady frame of a rig with two controllers takes no memory: {allocated} bytes");
+    var tracked = 0;
+    foreach (var child in camera.Children) tracked += child.TryGet<XrController3D>(out var held) && held.Value.Tracked ? 1 : 0;
+    Check(HeadOf(camera).IsAlive && tracked == controllers.Length, $"while the head and both controllers are followed: {tracked} tracked");
+}
+
+// ---- AGameRigIsFollowedAndLetGo ------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var world = run.World;
+    var monitor = world.Spawn(Transform3D.At(0, 1, 5), Camera3D.Perspective(MathF.PI / 3, Near, Far));
+    var origin = world.Spawn(Transform3D.At(rigPlace), new XrOrigin3D());
+    var head = world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far) with { Priority = 1 });
+    head.SetParent(origin);
+    var pose = Yawed(new Vector3(0.3f, 0.2f, -0.1f), 30);
+    run.Simulated.Head = pose;
+    RunFrames(run.Application, StartingFrames);
+    var scene = world.Module<Scene3D>();
+    Check(scene.TryFindCamera(out var current, out _, out _) && current == head && Close(Placed(head), Transform3D.Compose(Transform3D.At(rigPlace), AsTransform(pose))),
+          $"a game's own rig is followed, its head the camera: {current}");
+    Check(!monitor.Has<XrOrigin3D>() && monitor.Children.Count == 0 && origin.Children.Count == 1, "and no rig is made beside it");
+    run.Simulated.Lose();
+    RunFrames(run.Application, OneFrame);
+    Check(scene.TryFindCamera(out current, out _, out _) && current == monitor, $"once the headset is lost the game's own camera is current again: {current}");
+    Check(origin.Has<XrOrigin3D>() && head.Has<XrCamera3D>() && head.Has<Camera3D>() && head.Parent == origin, "and the game's rig keeps its components");
+}
+
+// ---- ARecentringAskedEarlyWaitsForTheHead --------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var origin = run.World.Spawn(Transform3D.At(rigPlace), new XrOrigin3D { Recenter = true });
+    var head = run.World.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far));
+    head.SetParent(origin);
+    run.Simulated.Head = Yawed(new Vector3(0.5f, 0, 0.5f), 90);
+    // The first frame takes the request before any frame has a time to find the head at; the second finds it; the third
+    // recentres.
+    RunFrames(run.Application, StartingFrames + OneFrame);
+    var placed = Placed(head);
+    Check(Close(placed, Transform3D.At(rigPlace)), $"a recentring asked before the first frame is done once the head is found: {placed.Position}, {placed.Rotation}");
+}
+
+// ---- RecentringLookingDownKeepsTheTurn -----------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    var down = new Posef { Position = new Vector3(0.5f, 0, 0.5f), Orientation = Quaternion.CreateFromYawPitchRoll(MathF.PI / 2, -MathF.PI / 2, 0) };
+    run.Simulated.Head = down;
+    RunFrames(run.Application, StartingFrames);
+    camera.Get<XrOrigin3D>().Value.Recenter = true;
+    RunFrames(run.Application, RecenterFrames);
+    var placed = Placed(HeadOf(camera));
+    Check(Close(placed, Transform3D.At(rigPlace) with { Rotation = down.Orientation }),
+          $"recentring while looking straight down moves the origin under the head and keeps its turn: {placed.Position}, {placed.Rotation}");
 }
 
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------
