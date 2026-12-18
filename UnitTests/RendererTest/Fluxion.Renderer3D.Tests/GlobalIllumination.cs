@@ -34,12 +34,19 @@ static class GlobalIllumination
     /// <summary>The ball's radius, its lightmap's texels a metre, the ambient light, how far in from its outline its
     /// pixels are taken, and how much larger its steps may be lightmapped, as a factor and over that.</summary>
     private const float BallRadius = 0.5f, BallTexels = 48, BallAmbient = 100, BallInside = 0.8f, SeamGrowth = 1.5f, SeamFloor = 0.005f;
+    /// <summary>Where the side wall is seen from and toward; the heights whose rows of pixels it is read along, from how
+    /// far along to how far, and how near the floor and the ceiling; and the most its light's change from a pixel to the
+    /// next may differ from the change before, as a share of the light.</summary>
+    private static readonly Vector3 BandsEye = new(0, 1.5f, 3.5f), BandsAt = new(RoomWidth / 2, 1.25f, -1);
+    private static readonly float[] BandHeights = [0.75f, 1.25f, 1.75f, 2.25f];
+    private const float BandsFrom = -3.5f, BandsTo = 2, BandsLow = 0.3f, BandStep = 0.015f;
     /// <summary>The longest the meshes' fields may take to be made.</summary>
     private const double MostFieldSeconds = 120;
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
     {
         Lamp(graphics, files, path, folder, check);
+        Bands(graphics, files, path, folder, check);
         Sunlit(graphics, files, path, folder, check, Environment.GetEnvironmentVariable("FLUXION_GI_WALL") is { } wall ? float.Parse(wall, System.Globalization.CultureInfo.InvariantCulture) : WallThickness);
         Sunlit(graphics, files, path, folder, check, 0);
     }
@@ -64,6 +71,50 @@ static class GlobalIllumination
             if (on) check(Limit.Below(MathF.Abs(measured / expected - 1), LampTolerance), $"{what}: the ceiling takes the room's light ({measured:0.000} nits, {expected:0.000} reckoned)");
             else check(Limit.Below(measured, expected * 0.02f), $"{what}: the ceiling is dark ({measured:0.0000} nits)");
         }
+    }
+
+    /// <summary>The lamp's room lit by its probes alone, its side wall seen aslant, so that the point the probes are read
+    /// round is moved toward the viewer along the wall: along rows of its pixels, its light changes from a pixel to the
+    /// next as it did from the pixel before, as a smooth light does, with no step where the wall goes from one cell of
+    /// the probes into the next.</summary>
+    private static void Bands(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        using var stage = Room(graphics, files, path, false, 0, WallThickness);
+        stage.World.Spawn(new GlobalIllumination3D { ScreenSpace = false, Reflections = false });
+        stage.World.Spawn(Transform3D.At(0, RoomHeight - 0.1f, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+            new SpotLight3D { Intensity = SpotLumens, Angle = SpotAngle, Blend = SpotBlend, Range = 20, Radius = 0.05f });
+        Look(stage, BandsEye, BandsAt);
+        Measure(stage, BandsAt, out var picture, folder, "gi-bands");
+        var what = $"{graphics.Device.Backend} {path}, a lamp's room by its probes alone";
+        check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
+        // Where each pixel's ray meets the side wall's plane.
+        var (width, height) = ((int)graphics.Width, (int)graphics.Height);
+        Matrix4x4.Invert(CameraView3D.From(stage.Lens, stage.Camera.Get<Transform3D>().Value, graphics.Width, graphics.Height, 0).PlainViewProjection, out var back);
+        Vector3 OnWall(int x, int y)
+        {
+            var far = Vector4.Transform(new Vector4((x + 0.5f) / width * 2 - 1, 1 - (y + 0.5f) / height * 2, 0.5f, 1), back);
+            var way = new Vector3(far.X, far.Y, far.Z) / far.W - BandsEye;
+            return BandsEye + way * ((RoomWidth / 2 - BandsEye.X) / way.X);
+        }
+        var (worst, worstAt) = (0f, Vector3.Zero);
+        foreach (var up in BandHeights)
+        {
+            var row = stage.PixelOf(new Vector3(RoomWidth / 2, up, BandsAt.Z)).Y;
+            var lights = new List<(float Light, Vector3 At)>();
+            for (var x = 0; x < width; x++)
+            {
+                var at = OnWall(x, row);
+                if (at.Z < BandsFrom || at.Z > BandsTo || at.Y < BandsLow || at.Y > RoomHeight - BandsLow) continue;
+                lights.Add((Luminance(picture, (row * width + x) * 4), at));
+            }
+            for (var at = 1; at < lights.Count - 1; at++)
+            {
+                var bend = MathF.Abs(lights[at + 1].Light + lights[at - 1].Light - 2 * lights[at].Light) / lights[at].Light;
+                if (bend > worst) (worst, worstAt) = (bend, lights[at].At);
+            }
+        }
+        check(Limit.Below(worst, BandStep),
+              $"{what}: along its side wall the light changes from a pixel to the next as from the pixel before, to within {worst:P1} of it ({worstAt.Z:0.00} m along, {worstAt.Y:0.00} up)");
     }
 
     /// <summary>The nits of a point of the ceiling over the spot: the spot's candela is its lumens over the whole sphere,
@@ -435,10 +486,11 @@ static class GlobalIllumination
         var spacing = place.W;
         var origin = new Vector3(place.X, place.Y, place.Z);
         var view = Vector3.Normalize(eye - point);
-        var biased = point + (normal * 0.15f + view * 0.6f) * spacing;
-        var grid = (biased - origin) / spacing;
+        var lifted = point + normal * 0.15f * spacing;
+        var biased = lifted + view * 0.6f * spacing;
+        var grid = (lifted - origin) / spacing;
         var baseCorner = new Vector3(MathF.Floor(grid.X), MathF.Floor(grid.Y), MathF.Floor(grid.Z));
-        var alpha = Vector3.Clamp((point - origin) / spacing - baseCorner, Vector3.Zero, Vector3.One);
+        var alpha = grid - baseCorner;
         static (int X, int Y) Octahedral(Vector3 way, int side)
         {
             var on = way / (MathF.Abs(way.X) + MathF.Abs(way.Y) + MathF.Abs(way.Z));
