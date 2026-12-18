@@ -9,9 +9,11 @@ namespace Fluxion.Plugins.XR;
 
 /// <summary>
 /// An OpenXR headset on the game's own graphics device: the instance, system, session, spaces and swapchains, each eye's
-/// images wrapped for the renderer, and the frame loop. <see cref="BeginFrame"/> takes the runtime's events and begins a
-/// frame, acquiring the eyes' images when the headset shows the game; <see cref="EndFrame"/> hands them back and ends it.
-/// The frame calls never throw for the runtime's answers: a loss shows as <see cref="IsLost"/>.
+/// images wrapped for the renderer, the hands' actions, and the frame loop. <see cref="BeginFrame"/> takes the runtime's
+/// events and begins a frame, reading the hands while the game has the focus and acquiring the eyes' images when the
+/// headset shows the game; <see cref="EndFrame"/> hands them back and ends it. The head, the hands and the eyes are read in
+/// the play space, which <see cref="UseFloor"/> and <see cref="Recenter"/> place. The frame calls never throw for the
+/// runtime's answers: a loss shows as <see cref="IsLost"/>.
 /// </summary>
 public sealed class XrHeadset : IDisposable
 {
@@ -19,6 +21,16 @@ public sealed class XrHeadset : IDisposable
 
     /// <summary>The display's refresh rate asked for when the runtime offers it, in hertz.</summary>
     public const float WantedRefreshRate = 72f;
+
+    /// <summary>How far above the floor a standing player's eyes are taken to be where the runtime has no stage, in
+    /// metres: the play space is then the local one moved this far down.</summary>
+    public const float GuessedEyeHeight = 1.6f;
+
+    /// <summary>A pose for each hand's aim and grip.</summary>
+    internal const int HandSlots = 4;
+
+    private const string HandActions = "fluxion-rig";
+    private const string AimPath = "/input/aim/pose", GripPath = "/input/grip/pose";
 
     /// <summary>The eyes' colour formats, best first: sRGB before UNORM.</summary>
     internal static readonly Format[] ColorFormats = [Format.Rgba8UnormSrgb, Format.Bgra8UnormSrgb, Format.Rgba8Unorm, Format.Bgra8Unorm];
@@ -34,11 +46,11 @@ public sealed class XrHeadset : IDisposable
     private const string SessionLost = "the runtime lost the session";
     private const string Exiting = "the runtime asked the game to leave the headset (exiting)";
 
-    /// <summary>What the runtime must vouch for before the eyes and the head are read: their orientation and their
-    /// position. A runtime keeps a position valid while it only infers it, so this misses frames only where the runtime
-    /// says the pose must not be read.</summary>
+    /// <summary>What the runtime must vouch for before the eyes, the head and the hands are read: their orientation and
+    /// their position. A runtime keeps a position valid while it only infers it, so this misses frames only where the
+    /// runtime says the pose must not be read.</summary>
     private const ViewStateFlags ViewsValid = ViewStateFlags.OrientationValid | ViewStateFlags.PositionValid;
-    private const SpaceLocationFlags HeadValid = SpaceLocationFlags.OrientationValid | SpaceLocationFlags.PositionValid;
+    private const SpaceLocationFlags PlacedValid = SpaceLocationFlags.OrientationValid | SpaceLocationFlags.PositionValid;
 
     private readonly Device _device;
     private readonly XrInstance _instance;
@@ -48,8 +60,20 @@ public sealed class XrHeadset : IDisposable
     private readonly ProjectionView[] _projection = new ProjectionView[EyeCount];
     private readonly StereoEye3D[] _eyes = new StereoEye3D[EyeCount];
     private readonly CommandList _clear = new(capacity: 2 * EyeCount);
+    /// <summary>Each hand's aim and grip, as <see cref="SlotOf"/> numbers them: their spaces, and where this frame found
+    /// them.</summary>
+    private readonly XrSpace?[] _handSpaces = new XrSpace?[HandSlots];
+    private readonly Posef[] _hands = new Posef[HandSlots];
+    private readonly bool[] _handsTracked = new bool[HandSlots];
     private XrSession? _session;
-    private XrSpace? _local, _view;
+    /// <summary>The play space, where the head, the hands and the eyes are read and the eyes are shown.</summary>
+    private XrSpace? _play;
+    private XrSpace? _view;
+    /// <summary>The hands' one action set, in an array as syncing takes it.</summary>
+    private XrActionSet[]? _handSet;
+    private XrFloor _floor = XrFloor.Seated;
+    /// <summary>Where recentring put the play space's origin, in the space its floor is measured from.</summary>
+    private Posef _centre = Posef.Identity;
     private EnvironmentBlendMode _blendMode;
     private FrameState _frame;
     private bool _frameBegun;
@@ -83,7 +107,7 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The display's refresh rate now, in hertz; 0 where the runtime does not say.</summary>
     public float RefreshRate => _disposed || _session is null ? 0f : _session.RefreshRate;
 
-    /// <summary>The head in the <c>Local</c> space, at this frame's predicted display time.</summary>
+    /// <summary>The head in the play space, at the predicted display time of the last frame that showed the game.</summary>
     public Posef Head { get; private set; } = Posef.Identity;
 
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
@@ -141,7 +165,10 @@ public sealed class XrHeadset : IDisposable
 
     /// <summary>Whether the eyes and the head may be read this frame: the runtime vouches for their orientations and
     /// positions. A frame without draws nothing and shows no layer.</summary>
-    internal static bool Tracked(ViewStateFlags views, SpaceLocationFlags head) => (views & ViewsValid) == ViewsValid && (head & HeadValid) == HeadValid;
+    internal static bool Tracked(ViewStateFlags views, SpaceLocationFlags head) => (views & ViewsValid) == ViewsValid && (head & PlacedValid) == PlacedValid;
+
+    /// <summary>Where a hand's pose is kept among the <see cref="HandSlots"/>.</summary>
+    internal static int SlotOf(XrHand hand, XrHandPose pose) => 2 * (int)hand + (int)pose;
 
     private static GraphicsBinding? BindingOf(Backend backend, NativeDevice native) => backend switch
     {
@@ -181,10 +208,31 @@ public sealed class XrHeadset : IDisposable
             _eyes[eye].Width = view.RecommendedWidth;
             _eyes[eye].Height = view.RecommendedHeight;
         }
-        _local = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
+        _play = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
         _view = session.CreateReferenceSpace(ReferenceSpaceType.View, Posef.Identity);
         _blendMode = system.BlendModes[0];
+        MakeHands(session);
         return null;
+    }
+
+    /// <summary>The hands: one action set with an aim and a grip pose for each hand, bound on Touch controllers and attached
+    /// for good, and a space for each hand's aim and grip.</summary>
+    private void MakeHands(XrSession session)
+    {
+        var set = _instance.CreateActionSet(HandActions, "Fluxion rig");
+        _handSet = [set];
+        ulong[] hands = [_instance.StringToPath(XrPaths.LeftHand), _instance.StringToPath(XrPaths.RightHand)];
+        var aim = set.CreateAction("aim", "Aim", ActionType.PoseInput, hands);
+        var grip = set.CreateAction("grip", "Grip", ActionType.PoseInput, hands);
+        _instance.SuggestBindings(XrPaths.OculusTouch,
+        [
+            new(aim, XrPaths.LeftHand + AimPath), new(aim, XrPaths.RightHand + AimPath),
+            new(grip, XrPaths.LeftHand + GripPath), new(grip, XrPaths.RightHand + GripPath),
+        ]);
+        session.AttachActionSets(_handSet);
+        for (var hand = XrHand.Left; hand <= XrHand.Right; hand++)
+            for (var pose = XrHandPose.Aim; pose <= XrHandPose.Grip; pose++)
+                _handSpaces[SlotOf(hand, pose)] = session.CreateActionSpace(pose == XrHandPose.Aim ? aim : grip, hands[(int)hand], Posef.Identity);
     }
 
     /// <summary>A swapchain of one layer at the eye's recommended size, kept at <paramref name="slot"/> before its images are
@@ -209,13 +257,15 @@ public sealed class XrHeadset : IDisposable
     private Chain ColorOf(int eye) => _chains[eye]!;
 
     /// <summary>
-    /// Takes the runtime's events and, while the session runs, waits for and begins the next frame. When the headset shows the
-    /// game it locates the eyes and the head, acquires and waits for the four images and fills <see cref="Eye"/>, and
-    /// <see cref="IsDrawing"/> turns true. A call the runtime refuses means no drawing this frame.
+    /// Takes the runtime's events and, while the session runs, waits for and begins the next frame. While the game has the
+    /// focus it reads the hands. When the headset shows the game it locates the eyes and the head, acquires and waits for
+    /// the four images and fills <see cref="Eye"/>, and <see cref="IsDrawing"/> turns true. A call the runtime refuses
+    /// means no drawing this frame.
     /// </summary>
     public void BeginFrame()
     {
         IsDrawing = false;
+        Array.Clear(_handsTracked);
         if (IsLost || _session is not { } session) return;
         TakeEvents(session);
         if (_instance.IsLost) Lose(InstanceLost);
@@ -224,10 +274,11 @@ public sealed class XrHeadset : IDisposable
 
         if (session.WaitFrame(out _frame) < 0 || session.BeginFrame() < 0) return;
         _frameBegun = true;
+        if (session.State == SessionState.Focused) LocateHands(session);
         if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
 
         var time = _frame.PredictedDisplayTime;
-        if (session.LocateViews(time, _local!, _views, out var viewsFound) < 0 || _view!.Locate(_local!, time, out var head) < 0 ||
+        if (session.LocateViews(time, _play!, _views, out var viewsFound) < 0 || _view!.Locate(_play!, time, out var head) < 0 ||
             !Tracked(viewsFound, head.Flags)) return;
         Head = head.Pose;
         for (var slot = 0; slot < _chains.Length; slot++)
@@ -278,13 +329,86 @@ public sealed class XrHeadset : IDisposable
         session.EndFrame(_frame.PredictedDisplayTime, _blendMode);
     }
 
-    /// <summary>Lets go of the wrapped images, then the swapchains, the spaces, the session and the instance. Disposing
-    /// again does nothing.</summary>
+    /// <summary>Where a hand aims or is held in the play space this frame; false unless the game has the focus and the
+    /// runtime tracks the hand.</summary>
+    public bool Hand(XrHand hand, XrHandPose pose, out Posef placed)
+    {
+        var slot = SlotOf(hand, pose);
+        placed = _hands[slot];
+        return _handsTracked[slot];
+    }
+
+    /// <summary>Places the play space on <paramref name="floor"/>, forgetting any recentring, between frames. Seated, it is
+    /// the local space, whose origin is where the head started; standing, the stage, whose origin is on the room's floor,
+    /// where the runtime offers one, and otherwise the local space moved <see cref="GuessedEyeHeight"/> down.</summary>
+    public void UseFloor(XrFloor floor)
+    {
+        if (floor == _floor || IsLost || _session is null) return;
+        _floor = floor;
+        _centre = Posef.Identity;
+        PlaceThePlaySpace();
+    }
+
+    /// <summary>Remakes the play space, between frames, so that the point on its floor under the head is its origin and
+    /// the way the head faces, turned level, is its -z. Nothing happens before the first frame, nor while the runtime
+    /// cannot say where the head is.</summary>
+    public void Recenter()
+    {
+        var time = _frame.PredictedDisplayTime;
+        if (IsLost || _session is null || time <= 0 || _view!.Locate(_play!, time, out var head) < 0 || (head.Flags & PlacedValid) != PlacedValid) return;
+        var facing = Vector3.Transform(-Vector3.UnitZ, head.Pose.Orientation);
+        var level = new Posef
+        {
+            Position = head.Pose.Position with { Y = 0 },
+            Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-facing.X, -facing.Z)),
+        };
+        _centre = Compose(_centre, level);
+        PlaceThePlaySpace();
+    }
+
+    /// <summary>The play space made again where <see cref="_floor"/> and <see cref="_centre"/> put it; one the runtime
+    /// refuses leaves it where it was.</summary>
+    private void PlaceThePlaySpace()
+    {
+        var standing = _floor == XrFloor.Standing;
+        var stage = standing && _session!.ReferenceSpaces.Contains(ReferenceSpaceType.Stage);
+        var floor = standing && !stage ? new Posef { Orientation = Quaternion.Identity, Position = new Vector3(0, -GuessedEyeHeight, 0) } : Posef.Identity;
+        try
+        {
+            var placed = _session!.CreateReferenceSpace(stage ? ReferenceSpaceType.Stage : ReferenceSpaceType.Local, Compose(floor, _centre));
+            _play!.Dispose();
+            _play = placed;
+        }
+        catch (XrException refused)
+        {
+            Log.Warning($"The play space stays where it was: {refused.Message}");
+        }
+    }
+
+    /// <summary><paramref name="inner"/>, a pose in the space <paramref name="outer"/> places, in the space outer is in.</summary>
+    private static Posef Compose(in Posef outer, in Posef inner) => new()
+    {
+        Orientation = Quaternion.Normalize(outer.Orientation * inner.Orientation),
+        Position = outer.Position + Vector3.Transform(inner.Position, outer.Orientation),
+    };
+
+    /// <summary>Reads the hands' actions and finds each hand's aim and grip in the play space at this frame's time.</summary>
+    private void LocateHands(XrSession session)
+    {
+        if (_handSet is null || session.SyncActions(_handSet) < 0) return;
+        for (var slot = 0; slot < HandSlots; slot++)
+            if (_handSpaces[slot]!.Locate(_play!, _frame.PredictedDisplayTime, out var hand) >= 0 && (hand.Flags & PlacedValid) == PlacedValid)
+                (_hands[slot], _handsTracked[slot]) = (hand.Pose, true);
+    }
+
+    /// <summary>Lets go of the wrapped images, then the swapchains, the spaces, the session, the hands' actions and the
+    /// instance. Disposing again does nothing.</summary>
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         IsDrawing = false;
+        Array.Clear(_handsTracked);
         foreach (var chain in _chains)
             for (var index = 0; index < (chain?.Images.Length ?? 0); index++)
             {
@@ -292,9 +416,11 @@ public sealed class XrHeadset : IDisposable
                 chain.Images[index] = default;
             }
         foreach (var chain in _chains) chain?.Swapchain.Dispose();
+        foreach (var hand in _handSpaces) hand?.Dispose();
         _view?.Dispose();
-        _local?.Dispose();
+        _play?.Dispose();
         _session?.Dispose();
+        if (_handSet is [var set]) set.Dispose();
         _instance.Dispose();
     }
 
@@ -382,7 +508,7 @@ public sealed class XrHeadset : IDisposable
             view.NearZ = far;
             view.FarZ = near;
         }
-        session.Layers.AddProjection(_local!, _projection);
+        session.Layers.AddProjection(_play!, _projection);
     }
 
     /// <summary>A swapchain, its images as the device's textures, and the one acquired this frame.</summary>

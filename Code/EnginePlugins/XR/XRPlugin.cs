@@ -10,15 +10,16 @@ namespace Fluxion.Plugins.XR;
 /// <summary>The 3D world in an OpenXR headset. Turned on by <c>"XR"</c> in <c>plugins.enabled</c> or by
 /// <c>--plugin XR</c>; <see cref="XrService"/> opens the headset and says why when the game stays on the monitor.</summary>
 [Plugin("XR", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "The 3D world in an OpenXR headset: both eyes drawn by the 3D renderer into the runtime's images at the headset's pace, the monitor mirroring the left eye.")]
+        Description = "The 3D world in an OpenXR headset: both eyes drawn by the 3D renderer into the runtime's images at the headset's pace, the monitor mirroring the left eye, and the camera and controllers following the head and hands.")]
 [DependsOn(typeof(Renderer3DPlugin))]
 public sealed class XRPlugin : GamePlugin;
 
 /// <summary>
 /// The headset while the game runs: opened at the first frame on the game's own device, which lets the headset set the pace
 /// while its session runs, and taken round each frame, begun as the frame starts and ended once the 3D renderer has drawn
-/// the eyes. With no runtime, no headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/>
-/// and the log say why.
+/// the eyes. As each frame starts, the play space is placed as the rig's origin asked, and what the headset saw goes into
+/// the world's <see cref="XrTracking3D"/> for the rig to follow. With no runtime, no headset or a session that ends, the
+/// game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -46,13 +47,25 @@ public sealed class XrService(GameApplication application) : GameService
 
     private void FrameStarting()
     {
+        var tracking = application.State?.World.ModuleOrAdd<XrTracking3D>();
         if (!_tried)
         {
             _tried = true;
             Open();
-            return;
         }
-        if (Headset is not { } headset) return;
+        else if (Headset is { } headset) TakeFrame(headset, tracking);
+        tracking?.Fill(Headset);
+    }
+
+    private void TakeFrame(XrHeadset headset, XrTracking3D? tracking)
+    {
+        // The play space is placed as the origin asked last frame, before this frame locates anything in it.
+        if (tracking is not null)
+        {
+            headset.UseFloor(tracking.FloorWanted);
+            if (tracking.RecenterWanted) headset.Recenter();
+            tracking.RecenterWanted = false;
+        }
         headset.BeginFrame();
         if (headset.IsLost)
         {
