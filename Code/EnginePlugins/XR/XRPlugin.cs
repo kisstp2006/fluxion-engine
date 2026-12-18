@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Plugins;
+using Fluxion.Renderer3D;
+using Fluxion.Xr;
+
+namespace Fluxion.Plugins.XR;
+
+/// <summary>The 3D world in an OpenXR headset. Turned on by <c>"XR"</c> in <c>plugins.enabled</c> or by
+/// <c>--plugin XR</c>; <see cref="XrService"/> opens the headset and says why when the game stays on the monitor.</summary>
+[Plugin("XR", Version = "1.0.0", MinimumEngine = "0.5",
+        Description = "The 3D world in an OpenXR headset: both eyes drawn by the 3D renderer into the runtime's images at the headset's pace, the monitor mirroring the left eye.")]
+[DependsOn(typeof(Renderer3DPlugin))]
+public sealed class XRPlugin : GamePlugin;
+
+/// <summary>
+/// The headset while the game runs: opened at the first frame on the game's own device, which then lets the headset set the
+/// pace, and taken round each frame, begun as the frame starts and ended once it is drawn. With no runtime, no headset or a
+/// session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
+/// </summary>
+public sealed class XrService(GameApplication application) : GameService
+{
+    private const string SessionEnded = "the headset's session ended";
+    private const string NoGraphics = "the game has no graphics device";
+
+    private bool _tried;
+
+    /// <summary>The runtime to open instead of the installed one: the simulated runtime, which names a card no machine has.</summary>
+    internal static XrRuntime? RuntimeForTests { get; set; }
+
+    /// <summary>The open headset; null while the game is on the monitor.</summary>
+    public XrHeadset? Headset { get; private set; }
+
+    /// <summary>Why the game is on the monitor; null while the headset shows it, and before the first frame.</summary>
+    public string? MonitorReason { get; private set; }
+
+    protected override void Start()
+    {
+        application.FrameStarting += FrameStarting;
+        application.FrameDrawn += FrameDrawn;
+    }
+
+    private void FrameStarting()
+    {
+        if (!_tried)
+        {
+            _tried = true;
+            Open();
+            return;
+        }
+        if (Headset is not { } headset) return;
+        headset.BeginFrame();
+        if (!headset.IsLost) return;
+        Close();
+        OnMonitor(SessionEnded);
+    }
+
+    // The eyes are drawn here, once the 3D renderer can.
+    private void FrameDrawn() => Headset?.EndFrame(drawn: false, 0, 0);
+
+    private void Open()
+    {
+        if (application.Graphics is not { } graphics)
+        {
+            OnMonitor(NoGraphics);
+            return;
+        }
+        var runtime = RuntimeForTests;
+        if (runtime is null && !XrRuntime.TryLoad(out runtime, out var missing))
+        {
+            OnMonitor(missing);
+            return;
+        }
+        Headset = XrHeadset.TryOpen(graphics, runtime, out var why, sameCard: RuntimeForTests is null);
+        if (Headset is null)
+        {
+            OnMonitor(why);
+            return;
+        }
+        graphics.PacedElsewhere = true;
+        MonitorReason = null;
+        Log.Info("The game shows in the headset, which sets the pace.");
+    }
+
+    private void OnMonitor(string why)
+    {
+        MonitorReason = why;
+        Log.Warning($"The game runs on the monitor: {why}");
+    }
+
+    /// <summary>Lets go of the headset, its images first, and gives the pace back to the game.</summary>
+    private void Close()
+    {
+        Headset?.Dispose();
+        Headset = null;
+        if (application.Graphics is { } graphics) graphics.PacedElsewhere = false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!disposing) return;
+        application.FrameStarting -= FrameStarting;
+        application.FrameDrawn -= FrameDrawn;
+        Close();
+    }
+}

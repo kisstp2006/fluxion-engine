@@ -15,6 +15,7 @@
     <Project Path="Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
     <Project Path="Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
     <Project Path="Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+    <Project Path="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
   </Folder>
   <Folder Name="/Samples/">
     <Project Path="Code/Samples/Crates/Fluxion.Samples.Crates.csproj" />
@@ -37,6 +38,7 @@
     <Project Path="UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests/Fluxion.Physics3DPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests/Fluxion.ScriptingPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests/Fluxion.Interface.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests/Fluxion.XRPlugin.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer2D.Tests/Fluxion.Renderer2D.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer3D.Tests/Fluxion.Renderer3D.Tests.csproj" />
   </Folder>
@@ -71,5 +73,7 @@
     <Project Path="../fluxion-shader/Code/ShaderCompiler/Managed/Fluxion.ShaderCompiler.csproj" />
     <Project Path="../fluxion-ui/Code/RendererCore/UI/Managed/Fluxion.UI.csproj" />
     <Project Path="../fluxion-vfs/Code/Foundation/FileSystem/Managed/Fluxion.Vfs/Fluxion.Vfs.csproj" />
+    <Project Path="../fluxion-xr/Code/XR/Fluxion.Xr.Simulation/Fluxion.Xr.Simulation.csproj" />
+    <Project Path="../fluxion-xr/Code/XR/Fluxion.Xr/Fluxion.Xr.csproj" />
   </Folder>
 </Solution>

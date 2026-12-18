@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Graphics;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+using Fluxion.Xr;
+
+namespace Fluxion.Plugins.XR;
+
+/// <summary>
+/// An OpenXR headset on the game's own graphics device: the instance, system, session, spaces and swapchains, each eye's
+/// images wrapped for the renderer, and the frame loop. <see cref="BeginFrame"/> takes the runtime's events and begins a
+/// frame, acquiring the eyes' images when the headset shows the game; <see cref="EndFrame"/> hands them back and ends it.
+/// The frame calls never throw for the runtime's answers: a loss shows as <see cref="IsLost"/>.
+/// </summary>
+public sealed class XrHeadset : IDisposable
+{
+    public const int Left = 0, Right = 1, EyeCount = 2;
+
+    /// <summary>The display's refresh rate asked for when the runtime offers it, in hertz.</summary>
+    public const float WantedRefreshRate = 72f;
+
+    /// <summary>The eyes' colour formats, best first: sRGB before UNORM.</summary>
+    internal static readonly Format[] ColorFormats = [Format.Rgba8UnormSrgb, Format.Bgra8UnormSrgb, Format.Rgba8Unorm, Format.Bgra8Unorm];
+
+    /// <summary>The only depth format handed to the runtime.</summary>
+    internal const Format DepthFormat = Format.Depth32Float;
+
+    private const string NoBinding = "the eyes need Direct3D 11, Direct3D 12 or Vulkan";
+    private const string VulkanRefused = "Vulkan in a headset needs a device made through the runtime; run with --backend d3d12";
+
+    private readonly Device _device;
+    private readonly XrInstance _instance;
+    /// <summary>Each eye's colour swapchain, then each eye's depth one, which are null without depth.</summary>
+    private readonly Chain?[] _chains = new Chain?[2 * EyeCount];
+    private readonly View[] _views = new View[EyeCount];
+    private readonly ProjectionView[] _projection = new ProjectionView[EyeCount];
+    private readonly StereoEye3D[] _eyes = new StereoEye3D[EyeCount];
+    private readonly CommandList _clear = new(capacity: 2 * EyeCount);
+    private XrSession? _session;
+    private XrSpace? _local, _view;
+    private EnvironmentBlendMode _blendMode;
+    private FrameState _frame;
+    private bool _frameBegun;
+    private bool _disposed;
+
+    private XrHeadset(Device device, XrInstance instance)
+    {
+        _device = device;
+        _instance = instance;
+    }
+
+    /// <summary>The state the runtime last told the session.</summary>
+    public SessionState State => _session?.State ?? SessionState.Unknown;
+
+    /// <summary>The session or the instance was lost, or the runtime asked the game to stop: the headset is done with.</summary>
+    public bool IsLost { get; private set; }
+
+    /// <summary>Between <see cref="BeginFrame"/> and <see cref="EndFrame"/>: the four images are acquired and waited for.</summary>
+    public bool IsDrawing { get; private set; }
+
+    /// <summary>Whether the eyes have depth images to hand to the runtime.</summary>
+    public bool HasDepth { get; private set; }
+
+    /// <summary>The display's refresh rate now, in hertz; 0 where the runtime does not say.</summary>
+    public float RefreshRate => _disposed || _session is null ? 0f : _session.RefreshRate;
+
+    /// <summary>The head in the <c>Local</c> space, at this frame's predicted display time.</summary>
+    public Posef Head { get; private set; } = Posef.Identity;
+
+    /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
+    internal int LiveWrappers => _chains.Sum(chain => chain?.Images.Count(image => !image.IsNone) ?? 0);
+
+    /// <summary>One eye, valid while <see cref="IsDrawing"/>: its pose in the head's space, its lens and this frame's images.</summary>
+    public ref readonly StereoEye3D Eye(int eye) => ref _eyes[eye];
+
+    /// <summary>
+    /// Opens the headset on <paramref name="graphics"/>'s device, or answers null and says why: a backend with no XR binding,
+    /// a runtime that refuses, no headset, a headset on another card, no colour format the eyes can be drawn in. Nothing
+    /// throws; whatever was made before the failure is let go of. Without <paramref name="sameCard"/> the runtime's card is
+    /// not compared with the device's, as for the simulated runtime, which names a card no machine has.
+    /// </summary>
+    public static XrHeadset? TryOpen(GraphicsDevice graphics, XrRuntime runtime, out string why, bool sameCard = true)
+    {
+        var device = graphics.Device;
+        if (device.Native is not { } native || BindingOf(device.Backend, native) is not { } binding)
+        {
+            why = NoBinding;
+            return null;
+        }
+        XrHeadset? headset = null;
+        try
+        {
+            var instance = XrInstance.Create(runtime, new InstanceOptions
+            {
+                RequiredExtensions = [binding.Extension], Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate],
+            });
+            headset = new XrHeadset(device, instance);
+            if (headset.Open(binding, native, sameCard) is not { } refused)
+            {
+                why = "";
+                return headset;
+            }
+            why = refused;
+        }
+        catch (Exception failure)
+        {
+            why = failure.Message;
+        }
+        headset?.Dispose();
+        return null;
+    }
+
+    /// <summary>The first of <paramref name="wanted"/> whose number on <paramref name="device"/> is among
+    /// <paramref name="offered"/>; null when none is.</summary>
+    internal static Format? PickFormat(Device device, ReadOnlySpan<long> offered, ReadOnlySpan<Format> wanted)
+    {
+        foreach (var format in wanted)
+            if (offered.Contains(device.NativeFormat(format)))
+                return format;
+        return null;
+    }
+
+    private static GraphicsBinding? BindingOf(Backend backend, NativeDevice native) => backend switch
+    {
+        Backend.D3D11 => GraphicsBinding.D3D11(native.Device),
+        Backend.D3D12 => GraphicsBinding.D3D12(native.Device, native.Queue),
+        Backend.Vulkan => GraphicsBinding.Vulkan(native.Instance, native.PhysicalDevice, native.Device, native.QueueFamily, native.QueueIndex),
+        _ => null,
+    };
+
+    /// <summary>Everything after the instance, in the order the specification asks; null when it worked, else why not.</summary>
+    private string? Open(GraphicsBinding binding, NativeDevice native, bool sameCard)
+    {
+        if (!_instance.TryGetSystem(FormFactor.HeadMountedDisplay, out var system, out var result))
+            return $"the runtime has no headset ({result})";
+        var requirements = binding.Api switch
+        {
+            GraphicsApi.D3D11 => system.D3D11Requirements(),
+            GraphicsApi.D3D12 => system.D3D12Requirements(),
+            _ => system.VulkanRequirements(),
+        };
+        if (sameCard && binding.Api == GraphicsApi.Vulkan) return VulkanRefused;
+        if (sameCard && requirements.AdapterLuid != native.AdapterLuid)
+            return $"the headset is on the card with LUID {requirements.AdapterLuid:X} and the game draws on the one with LUID {native.AdapterLuid:X}";
+
+        var session = _session = system.CreateSession(binding);
+        if (PickFormat(_device, session.SwapchainFormats, ColorFormats) is not { } color)
+            return $"the runtime offers no colour format the eyes can be drawn in, only {string.Join(", ", session.SwapchainFormats.ToArray())}";
+        HasDepth = _instance.Has(XrExtensions.Depth) && PickFormat(_device, session.SwapchainFormats, [DepthFormat]) is not null;
+
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            var view = system.Views[eye];
+            MakeChain(eye, session, SwapchainUsageFlags.ColorAttachment, color, OutsideState.RenderTarget, view);
+            if (HasDepth) MakeChain(EyeCount + eye, session, SwapchainUsageFlags.DepthStencilAttachment, DepthFormat, OutsideState.DepthWrite, view);
+            var whole = new Rect2Di { Extent = new Extent2Di { Width = (int)view.RecommendedWidth, Height = (int)view.RecommendedHeight } };
+            _projection[eye].Color = new SwapchainSubImage { Swapchain = ColorOf(eye).Swapchain, Rect = whole };
+            _eyes[eye].Width = view.RecommendedWidth;
+            _eyes[eye].Height = view.RecommendedHeight;
+        }
+        _local = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
+        _view = session.CreateReferenceSpace(ReferenceSpaceType.View, Posef.Identity);
+        _blendMode = system.BlendModes[0];
+        return null;
+    }
+
+    /// <summary>A swapchain of one layer at the eye's recommended size, kept at <paramref name="slot"/> before its images are
+    /// wrapped as the device's textures, so that a wrap that fails still leaves everything to <see cref="Dispose"/>.</summary>
+    private void MakeChain(int slot, XrSession session, SwapchainUsageFlags usage, Format format, OutsideState state, ViewConfigurationView view)
+    {
+        var swapchain = session.CreateSwapchain(new SwapchainDesc
+        {
+            Usage = usage, Format = _device.NativeFormat(format), Width = view.RecommendedWidth, Height = view.RecommendedHeight,
+            SampleCount = 1, FaceCount = 1, ArraySize = 1, MipCount = 1,
+        });
+        var chain = _chains[slot] = new Chain(swapchain, new Texture[swapchain.Images.Length]);
+        for (var index = 0; index < chain.Images.Length; index++)
+            chain.Images[index] = _device.Wrap(new OutsideTextureDesc
+            {
+                Image = swapchain.Images[index],
+                Texture = new TextureDesc { Dimension = Dimension.D2, Width = view.RecommendedWidth, Height = view.RecommendedHeight, Format = format, Usage = Usage.RenderTarget },
+                State = state,
+            }, "headset image");
+    }
+
+    private Chain ColorOf(int eye) => _chains[eye]!;
+
+    /// <summary>
+    /// Takes the runtime's events and, while the session runs, waits for and begins the next frame. When the headset shows the
+    /// game it locates the eyes and the head, acquires and waits for the four images and fills <see cref="Eye"/>, and
+    /// <see cref="IsDrawing"/> turns true. A call the runtime refuses means no drawing this frame.
+    /// </summary>
+    public void BeginFrame()
+    {
+        IsDrawing = false;
+        if (IsLost || _session is not { } session) return;
+        TakeEvents(session);
+        if (_instance.IsLost || session.IsLost) IsLost = true;
+        if (IsLost || !session.IsRunning) return;
+
+        if (session.WaitFrame(out _frame) < 0 || session.BeginFrame() < 0) return;
+        _frameBegun = true;
+        if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
+
+        var time = _frame.PredictedDisplayTime;
+        if (session.LocateViews(time, _local!, _views, out _) < 0 || _view!.Locate(_local!, time, out var head) < 0) return;
+        Head = head.Pose;
+        for (var slot = 0; slot < _chains.Length; slot++)
+            if (_chains[slot] is { } chain && !Acquire(chain))
+            {
+                // The images taken so far go back, so that the next frame finds them.
+                for (var taken = 0; taken < slot; taken++) _chains[taken]?.Swapchain.Release();
+                return;
+            }
+
+        var toHead = Quaternion.Inverse(Head.Orientation);
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            ref var drawn = ref _eyes[eye];
+            var pose = _views[eye].Pose;
+            var fov = _views[eye].Fov;
+            drawn.Position = Vector3.Transform(pose.Position - Head.Position, toHead);
+            drawn.Rotation = toHead * pose.Orientation;
+            drawn.Lens = new FieldOfView3D(fov.AngleLeft, fov.AngleRight, fov.AngleUp, fov.AngleDown);
+            drawn.Color = ColorOf(eye).Current;
+            drawn.Depth = _chains[EyeCount + eye]?.Current ?? default;
+        }
+        IsDrawing = true;
+    }
+
+    /// <summary>
+    /// Ends the frame <see cref="BeginFrame"/> began, and nothing when it began none. While drawing, the colour images are
+    /// cleared black unless <paramref name="drawn"/>, the device's work is handed to the GPU once, the images go back to the
+    /// runtime and the eyes are shown as a projection layer, with their depth when drawn, the camera's planes
+    /// <paramref name="near"/> and <paramref name="far"/> metres away.
+    /// </summary>
+    public void EndFrame(bool drawn, float near, float far)
+    {
+        if (!_frameBegun || _session is not { } session) return;
+        _frameBegun = false;
+        session.Layers.Clear();
+        if (IsDrawing)
+        {
+            IsDrawing = false;
+            if (!drawn) ClearColor();
+            _device.Flush();
+            var released = true;
+            foreach (var chain in _chains)
+                if (chain is not null)
+                    released &= chain.Swapchain.Release() >= 0;
+            if (released) AddProjection(session, drawn && HasDepth, near, far);
+        }
+        session.EndFrame(_frame.PredictedDisplayTime, _blendMode);
+    }
+
+    /// <summary>Lets go of the wrapped images, then the swapchains, the spaces, the session and the instance. Disposing
+    /// again does nothing.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        IsDrawing = false;
+        foreach (var chain in _chains)
+            for (var index = 0; index < (chain?.Images.Length ?? 0); index++)
+            {
+                if (!chain!.Images[index].IsNone) _device.Destroy(chain.Images[index]);
+                chain.Images[index] = default;
+            }
+        foreach (var chain in _chains) chain?.Swapchain.Dispose();
+        _view?.Dispose();
+        _local?.Dispose();
+        _session?.Dispose();
+        _instance.Dispose();
+    }
+
+    /// <summary>Begins the session when the runtime is ready for it and ends it when told to stop; an exit, a loss or the
+    /// instance's loss announced is the end of the headset.</summary>
+    private void TakeEvents(XrSession session)
+    {
+        try
+        {
+            while (_instance.PollEvent(out var happened))
+            {
+                if (happened.Kind == XrEventKind.InstanceLossPending) IsLost = true;
+                if (happened.Kind != XrEventKind.SessionStateChanged || happened.Session != session) continue;
+                switch (happened.State)
+                {
+                    case SessionState.Ready:
+                        session.Begin();
+                        if (session.RefreshRates.Contains(WantedRefreshRate)) session.RequestRefreshRate(WantedRefreshRate);
+                        break;
+                    case SessionState.Stopping:
+                        session.End();
+                        break;
+                    case SessionState.Exiting or SessionState.LossPending:
+                        IsLost = true;
+                        break;
+                }
+            }
+        }
+        catch (XrException)
+        {
+            // The session was begun or ended just as the runtime lost it: it is done with all the same.
+            IsLost = true;
+        }
+    }
+
+    private static bool Acquire(Chain chain) =>
+        chain.Swapchain.Acquire(out chain.Index) >= 0 && chain.Swapchain.Wait() == XrResult.Success;
+
+    private void ClearColor()
+    {
+        _clear.Clear();
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            _clear.BeginPass(PassDesc.To(ColorOf(eye).Current));
+            _clear.EndPass();
+        }
+        _device.Submit(_clear);
+    }
+
+    private void AddProjection(XrSession session, bool withDepth, float near, float far)
+    {
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            ref var view = ref _projection[eye];
+            view.Pose = _views[eye].Pose;
+            view.Fov = _views[eye].Fov;
+            view.Depth = withDepth ? new SwapchainSubImage { Swapchain = _chains[EyeCount + eye]!.Swapchain, Rect = view.Color.Rect } : default;
+            view.MaxDepth = 1f;
+            // Depth is reversed, one at the near plane, so the runtime's near end of the range is the camera's far plane.
+            view.NearZ = far;
+            view.FarZ = near;
+        }
+        session.Layers.AddProjection(_local!, _projection);
+    }
+
+    /// <summary>A swapchain, its images as the device's textures, and the one acquired this frame.</summary>
+    private sealed class Chain(XrSwapchain swapchain, Texture[] images)
+    {
+        public XrSwapchain Swapchain { get; } = swapchain;
+        public Texture[] Images { get; } = images;
+        public uint Index;
+        public Texture Current => Images[Index];
+    }
+}

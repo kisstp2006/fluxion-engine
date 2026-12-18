@@ -78,18 +78,36 @@ public sealed class GraphicsDevice : IDisposable
         _glContext = glContext;
         Width = Math.Max(width, 1);
         Height = Math.Max(height, 1);
-        _syncChanged = _ =>
-        {
-            if (_surface.IsNone) return;
-            Device.SetPresentMode(_surface, PresentModeNow);
-            _glContext?.SetVerticalSync(VerticalSync.Value);
-        };
+        _syncChanged = _ => ApplyPresentMode();
         VerticalSync.Changed += _syncChanged;
     }
 
     private readonly Action<CVar> _syncChanged;
 
-    private static PresentMode PresentModeNow => VerticalSync.Value ? PresentMode.Enabled : PresentMode.Disabled;
+    /// <summary>Whether something other than the screen sets the pace, as a headset does: the picture is then shown
+    /// without waiting for the screen and the game does not pace itself, while the saved <c>renderer.vsync</c> is left as
+    /// it is for when the pace comes back.</summary>
+    public bool PacedElsewhere
+    {
+        get => _pacedElsewhere;
+        set
+        {
+            if (_pacedElsewhere == value) return;
+            _pacedElsewhere = value;
+            ApplyPresentMode();
+        }
+    }
+
+    private bool _pacedElsewhere;
+
+    private PresentMode PresentModeNow => !PacedElsewhere && VerticalSync.Value ? PresentMode.Enabled : PresentMode.Disabled;
+
+    private void ApplyPresentMode()
+    {
+        if (_surface.IsNone) return;
+        Device.SetPresentMode(_surface, PresentModeNow);
+        _glContext?.SetVerticalSync(PresentModeNow == PresentMode.Enabled);
+    }
 
     public Device Device { get; }
     public uint Width { get; private set; }
@@ -119,7 +137,7 @@ public sealed class GraphicsDevice : IDisposable
             if (capture) graphics.MakeOffscreen();
             else graphics._surface = device.CreateSurface(new SurfaceDesc
             {
-                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = PresentModeNow,
+                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = graphics.PresentModeNow,
             });
         }
         catch
@@ -148,8 +166,8 @@ public sealed class GraphicsDevice : IDisposable
             else
             {
                 // The device's own surface is the context's default framebuffer, which the window swaps.
-                graphics._surface = device.CreateSurface(new SurfaceDesc { Width = graphics.Width, Height = graphics.Height, PresentMode = PresentModeNow });
-                context.SetVerticalSync(VerticalSync.Value);
+                graphics._surface = device.CreateSurface(new SurfaceDesc { Width = graphics.Width, Height = graphics.Height, PresentMode = graphics.PresentModeNow });
+                context.SetVerticalSync(graphics.PresentModeNow == PresentMode.Enabled);
             }
             return graphics;
         }
