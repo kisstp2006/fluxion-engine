@@ -6,7 +6,8 @@ using Fluxion.Core.Spatial;
 using Fluxion.Renderer3D;
 
 /// <summary>A mesh's levels of detail: a ball far away drawn from coarser meshlets than near, and at every distance
-/// between its outline the finest level's to within a pixel, so that no change of level shows.</summary>
+/// between its outline the finest level's to within a pixel, so that no change of level shows; and drawn smaller to be
+/// upscaled, from the levels of the picture's own size.</summary>
 static class ClusterLevels
 {
     private const float Near = 2.5f, Middle = 16, Far = 120;
@@ -14,6 +15,8 @@ static class ClusterLevels
     /// <summary>An error no level is below on the screen: the finest level everywhere.</summary>
     private const float FinestOnly = Scene3D.LeastLodErrorPixels;
     private const int Lit = 128;
+    /// <summary>The share of the picture's size the world is drawn at to be upscaled.</summary>
+    private const float Upscaled = 0.5f;
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
@@ -39,6 +42,18 @@ static class ClusterLevels
             if (differing * worstRing >= worst * ring) (worst, worstRing, worstAt) = (differing, ring, distance);
         }
         check(Limit.AtMost(worst, worstRing), $"{path}: at every distance its outline is the finest level's to within a pixel (at worst {worst} pixels of a ring of {worstRing}, {worstAt:F1} away)");
+        // Drawn smaller and upscaled, the picture still shows its own pixels: the levels are chosen for its size, as when
+        // drawn whole. A ball alone hides none of its meshlets behind others, so the culling tests each meshlet of the
+        // chosen levels once.
+        stage.Scene.DebugView = DebugView3D.None;
+        stage.Camera.Get<Camera3D>().Value.Jitter = true;
+        var full = Drawn(stage, Middle, 1).Stats;
+        stage.Renderer.RenderScale = Upscaled;
+        var upscaled = Drawn(stage, Middle, 1).Stats;
+        var drawn = stage.Renderer.DrawnSize;
+        stage.Renderer.RenderScale = 1;
+        check(drawn.Height < stage.Graphics.Height && Limit.AtMost(Math.Abs(upscaled.MeshletsTested - full.MeshletsTested), 0),
+              $"{path}: drawn at {drawn.Width}x{drawn.Height} and upscaled, a ball {Middle} away is drawn from the levels its picture's size shows: {upscaled.MeshletsTested} meshlets, against {full.MeshletsTested} drawn whole");
     }
 
     /// <summary>The ball seen from <paramref name="distance"/> away, its levels chosen for an error of

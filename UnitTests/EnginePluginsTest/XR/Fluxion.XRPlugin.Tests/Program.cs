@@ -323,11 +323,12 @@ using (var run = WithHeadset())
 
 // ---- TheHeadsetKeepsTheGamesQuality --------------------------------------------------------------
 
-// A game that set a high quality and left its antialiasing as it comes, which is temporal.
+// A game that set a high quality and turned its antialiasing off, which a headset that chose its own would turn on.
 using (var run = WithHeadset())
 {
     var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
     renderer.Quality = Quality3D.High;
+    renderer.Antialiasing = Antialiasing3D.None;
     var scale = renderer.RenderScale;
     var shadowAtlas = renderer.ShadowAtlasSize;
     var antialiasing = renderer.Antialiasing;
