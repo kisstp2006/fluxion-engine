@@ -2,3 +2,6 @@
 # core.autocrlf=true would otherwise hand a fresh Windows clone CRLF files.
 *.zig text eol=lf
 *.zon text eol=lf
+
+# cmd reads a batch file by its CRLF line ends, whatever core.autocrlf says.
+*.bat text eol=crlf

@@ -18,9 +18,11 @@
     <Project Path="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
   </Folder>
   <Folder Name="/Samples/">
+    <Project Path="Code/Samples/Bistro/Fluxion.Samples.Bistro.csproj" />
     <Project Path="Code/Samples/Crates/Fluxion.Samples.Crates.csproj" />
     <Project Path="Code/Samples/Creatures/Fluxion.Samples.Creatures.csproj" />
     <Project Path="Code/Samples/Pong/Fluxion.Samples.Pong.csproj" />
+    <Project Path="Code/Samples/Sponza/Fluxion.Samples.Sponza.csproj" />
     <Project Path="Code/Samples/Tiles/Fluxion.Samples.Tiles.csproj" />
     <Project Path="Code/Samples/VrRoom/Fluxion.Samples.VrRoom.csproj" />
   </Folder>

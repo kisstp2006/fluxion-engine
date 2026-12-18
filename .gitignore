@@ -8,3 +8,8 @@ zig-pkg/
 
 # What Visual Studio keeps beside a solution or a project it opens.
 .vs/
+
+# What Scenes/download-sponza.bat and Scenes/download-bistro.bat download, and what they leave while they do.
+/Scenes/Sponza/
+/Scenes/Bistro/
+/Scenes/*.download/
