@@ -582,6 +582,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _post.SmaaSearch = preset.SmaaSearch;
     }
 
+    /// <summary>What <see cref="Use"/> sets, as the renderer holds it now, to be used again: a renderer with no GI of its
+    /// own says none for the GI's three.</summary>
+    public QualityPreset3D InUse => new(RenderScale, ShadowAtlasSize, ShadowFilter, MostShadowedLights, MostSunCascades, ContactShadows,
+        _gi?.Probes.Spread ?? 0, _gi?.ScreenLightAllowed ?? false, _gi?.ScreenReflectionsAllowed ?? false, _fog.CellPixels, _post.FocusSamples,
+        _post.BlurSamples, _post.GlowLevels, _post.GlowStart, _post.SmaaSearch);
+
     /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
     public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
 
@@ -924,7 +930,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
             (_transparent.IsNone && Pool.AfterIndices.Count > 0))
             MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
-        var focus = capturing is null && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
+        // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
+        // smear the world as the head turns.
+        var focus = capturing is null && !_stereo && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
         if ((_toon.Made || focus is not null) && !_lightStorage)
         {
             _lightStorage = true;
@@ -993,7 +1001,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var environment = EnvironmentOf(world);
         if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
         WriteLighting(world, environment, cameraEntity, lens);
-        var blur = capturing is null && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        var blur = capturing is null && !_stereo && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
         _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
             _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget()));
         var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;

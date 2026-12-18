@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
-// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes, the rig following
-// the head and the hands, seated, standing and recentred, and a lost session handing the game back, its own camera
-// included.
+// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes from the VR preset,
+// the rig following the head and the hands, seated, standing and recentred, and a lost session handing the game back,
+// its own camera and quality included.
 using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
@@ -26,6 +26,7 @@ const string RuntimeVariable = "XR_RUNTIME_JSON";
 const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 const int RecenterFrames = 2;
 const float Tolerance = 1e-4f, RigExposure = 1.5f;
+const float VrScale = 0.7f;
 var rigPlace = new Vector3(2, 0, 0);
 var checks = 0;
 void Check(bool condition, string what)
@@ -273,6 +274,29 @@ using (var run = WithHeadset())
     RunFrames(run.Application, OneFrame);
     Check(run.Service.Headset is { State: SessionState.Idle } && !renderer.Mirroring, $"and draws the world once the runtime stops the session: {run.Service.Headset?.State}");
     Check(renderer.SecondEye is not null, "keeping the second eye for the headset's return");
+}
+
+// ---- TheHeadsetUsesTheVrPreset -------------------------------------------------------------------
+
+// A game that set a quality and one that set none, each drawing without antialiasing on the monitor.
+foreach (var quality in (Quality3D?[])[Quality3D.High, null])
+{
+    using var run = WithHeadset();
+    var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    renderer.Quality = quality;
+    renderer.Antialiasing = Antialiasing3D.None;
+    var before = renderer.InUse;
+    RunFrames(run.Application, StartingFrames);
+    Check(run.Service.Headset?.State == SessionState.Focused && renderer.Mirroring, $"the headset shows the game: {run.Service.MonitorReason}");
+    Check(renderer.RenderScale == VrScale && renderer.InUse == QualityPreset3D.Vr && renderer.Antialiasing == Antialiasing3D.Temporal,
+          $"its eyes are drawn from the VR preset at {renderer.RenderScale} of their size, upscaled by the temporal gathering: {renderer.Antialiasing}");
+    var second = renderer.SecondEye;
+    Check(second is not null && second.InUse == QualityPreset3D.Vr with { ProbeSpread = 0, ScreenLight = false, ScreenReflections = false } &&
+          second.Antialiasing == Antialiasing3D.Temporal, $"the second eye is drawn as the first, whose GI it reads: {second?.InUse}");
+    run.Simulated.Lose();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is null && renderer.Quality == quality && renderer.InUse == before && renderer.Antialiasing == Antialiasing3D.None,
+          $"a lost headset gives the game the quality it had, {quality?.ToString() ?? "none"}: {renderer.InUse}, {renderer.Antialiasing}");
 }
 
 // ---- TheServiceDrawsTheWorldIntoTheEyes ----------------------------------------------------------
