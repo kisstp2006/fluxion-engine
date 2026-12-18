@@ -118,14 +118,19 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The head in the play space, at the predicted display time of the last frame that showed the game.</summary>
     public Posef Head { get; private set; } = Posef.Identity;
 
-    /// <summary>How the frames came since the headset opened, with the eyes' GPU times <see cref="TimeEyes"/> took.</summary>
+    /// <summary>How the frames came since the headset opened, with the GPU times <see cref="TimeFrame"/> took.</summary>
     public XrFrameTiming Timing => _record.Read(RefreshRate);
 
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
     internal int LiveWrappers => _chains.Sum(chain => chain?.Images.Count(image => !image.IsNone) ?? 0);
 
-    /// <summary>One eye, valid while <see cref="IsDrawing"/>: its pose in the head's space, its lens and this frame's images.</summary>
+    /// <summary>One eye: its size from the opening on, and while <see cref="IsDrawing"/> its pose in the head's space, its
+    /// lens and this frame's images.</summary>
     public ref readonly StereoEye3D Eye(int eye) => ref _eyes[eye];
+
+    /// <summary>Raised as the runtime begins the session, before its first frame is waited for: the time to make ready
+    /// what drawing the eyes needs, which no frame of the headset's then waits on.</summary>
+    public event Action? Began;
 
     /// <summary>
     /// Opens the headset on <paramref name="graphics"/>'s device, or answers null and says why: a backend with no XR binding,
@@ -354,11 +359,11 @@ public sealed class XrHeadset : IDisposable
         return rate > 0 ? 1d / rate : _frame.PredictedDisplayPeriod / NanosecondsPerSecond;
     }
 
-    /// <summary>Adds to <see cref="Timing"/> the GPU's time over both eyes of the newest frame <paramref name="renderer"/>
-    /// drew for them that the GPU has finished, read without waiting: called once after each frame whose eyes were drawn.</summary>
-    public void TimeEyes(SceneRenderer3D renderer)
+    /// <summary>Adds to <see cref="Timing"/> the GPU's time over the newest frame <paramref name="renderer"/> drew for the
+    /// eyes that the GPU has finished, read without waiting: called once after each frame whose eyes were drawn.</summary>
+    public void TimeFrame(SceneRenderer3D renderer)
     {
-        if (renderer.TryReadEyesMilliseconds(out var milliseconds)) _record.EyesTook(milliseconds);
+        if (renderer.TryReadStereoMilliseconds(out var frame, out _)) _record.FrameTook(frame);
     }
 
     /// <summary>Where a hand aims or is held in the play space this frame; false unless the game has the focus and the
@@ -469,6 +474,7 @@ public sealed class XrHeadset : IDisposable
                     case SessionState.Ready:
                         session.Begin();
                         AskForRefreshRate(session);
+                        Began?.Invoke();
                         break;
                     case SessionState.Stopping:
                         session.End();

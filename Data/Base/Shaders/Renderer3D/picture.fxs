@@ -36,18 +36,20 @@ uniform Picture : 1 {
     vec4 smaa;
     uint picture_flags;
     uint picture_frame;
-    uint picture_unused_a;
-    uint picture_unused_b;
+    // The size of the window's mirror of the picture, which its copy of the block tones at.
+    uint mirror_width;
+    uint mirror_height;
 }
 
 // picture_flags: the frame is upscaled by temporal antialiasing; depth of field, glow, motion blur and the grading are
-// on, and the picture SMAA reads holds linear light rather than encoded values.
+// on; the picture SMAA reads holds linear light rather than encoded values; and the tone pass draws the window's mirror.
 const uint picture_upscaled = 1u;
 const uint picture_focus = 2u;
 const uint picture_glow = 4u;
 const uint picture_blur = 8u;
 const uint picture_graded = 16u;
 const uint picture_linear_target = 32u;
+const uint picture_mirror = 64u;
 const float picture_middle_grey = 0.18;
 const float picture_pi = 3.14159265;
 

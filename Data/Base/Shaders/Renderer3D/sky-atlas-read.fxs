@@ -50,8 +50,9 @@ void aerial_perspective(vec2 uv, float kilometres) {
     float high = min(low + 1.0, aerial_slices - 1.0);
     float across = clamp(between - low, 0.0, 1.0);
     vec2 atlas_size = vec2(atlas_width, atlas_height);
-    vec4 first = sample_level(sky_atlas, (vec2(aerial_origin_x + low * aerial_side, aerial_origin_y) + inside) / atlas_size, 0.0);
-    vec4 second = sample_level(sky_atlas, (vec2(aerial_origin_x + high * aerial_side, aerial_origin_y) + inside) / atlas_size, 0.0);
+    float top = float(sky_aerial_top);
+    vec4 first = sample_level(sky_atlas, (vec2(aerial_origin_x + low * aerial_side, top) + inside) / atlas_size, 0.0);
+    vec4 second = sample_level(sky_atlas, (vec2(aerial_origin_x + high * aerial_side, top) + inside) / atlas_size, 0.0);
     // Nothing yet at the camera's own place: the first half slice fades in.
     vec4 result = mix(vec4(0.0, 0.0, 0.0, 1.0), mix(first, second, across), clamp(depth_slice * 2.0, 0.0, 1.0));
     aerial_light = result.rgb;

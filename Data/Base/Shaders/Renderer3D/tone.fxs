@@ -7,7 +7,8 @@
 // drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
 // triangular blue noise added before it is quantised. An eight-bit target that encodes sRGB itself, as a headset's eye
 // does, takes linear values dithered in sRGB; an eye's linear eight-bit image takes linear values dithered as they
-// are. A debug view's colours pass straight through.
+// are. A debug view's colours pass straight through. The window's mirror of an eye is toned at the size the window
+// shows it, each of its pixels reading the light where it falls on the eye's picture.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -175,8 +176,10 @@ vertex {
 }
 
 fragment {
-    ivec2 at = ivec2(frag_coord);
-    vec4 light = texel_fetch(frame_light, at, 0);
+    bool mirror = (picture_flags & picture_mirror) != 0u;
+    vec2 pixel = mirror ? frag_coord * output_size.xy / vec2(float(mirror_width), float(mirror_height)) : frag_coord;
+    ivec2 at = ivec2(pixel);
+    vec4 light = mirror ? sample_level(frame_light, pixel * output_size.zw, 0.0) : texel_fetch(frame_light, at, 0);
     // A toon surface's pixel is marked past its coverage, until temporal antialiasing keeps its share apart.
     float mark = toon_of_alpha(light.a);
     float coverage = clamp(light.a - toon_alpha * mark, 0.0, 1.0);
@@ -189,9 +192,9 @@ fragment {
     bool raw = debug_view == view_overdraw;
     if (debug_view == view_lit) {
         if ((picture_flags & picture_glow) != 0u) {
-            colour = mix(colour, sample_level(glow_light, frag_coord * output_size.zw, 0.0).rgb, glow.x);
+            colour = mix(colour, sample_level(glow_light, pixel * output_size.zw, 0.0).rgb, glow.x);
         }
-        colour = pictured(colour, toon, headroom, frag_coord);
+        colour = pictured(colour, toon, headroom, pixel);
     }
     // The light is its coverage's share of what covers the pixel: blended over, gathered so by temporal antialiasing,
     // and spread past what covers it by the glow, depth of field and motion blur. The background shows in the share
@@ -200,7 +203,7 @@ fragment {
     vec3 under = raw ? background.rgb : vec3(0.0);
     vec3 shown = vec3(0.0);
     // Debug views stay exactly as they are drawn.
-    float noise = debug_view == view_lit ? dither_at(at) : 0.0;
+    float noise = debug_view == view_lit ? dither_at(ivec2(frag_coord)) : 0.0;
     if (output_kind == output_hdr10) {
         shown = pq(rec2020_of(max(colour + under, vec3(0.0))) * (white / pq_peak_nits)) + vec3(noise / 1023.0);
     } else if (output_kind == output_scrgb) {

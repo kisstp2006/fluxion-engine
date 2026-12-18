@@ -21,7 +21,8 @@ public sealed class XRPlugin : GamePlugin;
 /// a lighter picture for a headset may choose <see cref="QualityPreset3D.Vr"/>. As each frame starts, the play space is placed as the rig's origin asked,
 /// and what the headset saw goes into the world's <see cref="XrTracking3D"/> for the rig to follow. With no runtime, no
 /// headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why. The
-/// eyes are timed on the GPU as the frames go, and the log says how the frames came when the headset closes.
+/// renderer is made ready for the eyes as the session begins, the frames are timed on the GPU as they go, and the log says
+/// how they came when the headset closes.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -77,10 +78,17 @@ public sealed class XrService(GameApplication application) : GameService
             return;
         }
         // Frames are waited for only while the session runs: before the runtime readies it, and once it is stopped, the
-        // game paces itself. The window mirrors the eyes only while the headset shows the game, and draws the world
-        // itself before and once the headset is taken off.
+        // game paces itself. The window mirrors the eyes while the session runs, so that the renderer stays at the eyes'
+        // size, and draws the world itself before and once the session stops.
         application.Graphics!.PacedElsewhere = headset.IsRunning;
-        _renderer!.Mirroring = headset.State is SessionState.Visible or SessionState.Focused;
+        _renderer!.Mirroring = headset.IsRunning;
+    }
+
+    /// <summary>The renderer sized for the eyes and its second eye made as the session begins, before its first frame.</summary>
+    private void Began()
+    {
+        if (Headset is { } headset && _renderer is { } renderer && application.Graphics is { } graphics)
+            renderer.PrepareEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right));
     }
 
     private void FrameDrawn()
@@ -90,7 +98,7 @@ public sealed class XrService(GameApplication application) : GameService
         var drawn = headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics &&
                     renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
         headset.EndFrame(drawn, near, far);
-        if (drawn) headset.TimeEyes(_renderer!);
+        if (drawn) headset.TimeFrame(_renderer!);
     }
 
     private void Open()
@@ -118,6 +126,7 @@ public sealed class XrService(GameApplication application) : GameService
             return;
         }
         _renderer = renderer;
+        Headset.Began += Began;
         MonitorReason = null;
         Log.Info("The game shows in the headset, which sets the pace while its session runs.");
     }

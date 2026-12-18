@@ -14,7 +14,7 @@ using Fluxion.Xr.Simulation;
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
 /// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
 /// exposed as set or metered, and without depth of field or motion blur, the VR preset holding its floor, and the box
-/// drawn through the simulated headset into the images its runtime shows, both eyes timed on the GPU.</summary>
+/// drawn through the simulated headset into the images its runtime shows, the frame timed on the GPU.</summary>
 static class Xr
 {
     /// <summary>Each eye's side in pixels.</summary>
@@ -44,6 +44,8 @@ static class Xr
     private static readonly (int X, int Y) BarPixel = (5, 96);
     private const float BoxSide = 0.1f, BoxThickness = 0.001f, GreySide = 0.3f, Grey = 0.8f, SunLux = 2000;
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
+    /// <summary>A point of the sky, far beyond the grey box up and to the right, that both eyes see the same way.</summary>
+    private static readonly Vector3 SkyPoint = new(3000, 4000, -10000);
     /// <summary>An unlit mid-grey wall behind the red box, linear, which an eye encoded twice would show far lighter, and
     /// a point on it away from the box.</summary>
     private const float WallGrey = 0.2f, WallSide = 4;
@@ -158,7 +160,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -223,14 +225,39 @@ static class Xr
         }
     }
 
-    /// <summary>The matte grey box lit by the sun from above and in front, before a camera at the origin exposed as set.</summary>
-    private static Stage LitBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    /// <summary>TheEyesShareTheSky: under a clear sky the second eye reads its owner's sky lookups, environment and atlas,
+    /// keeping only its aerial perspective apart, and both eyes show the lit box and the sky alike.</summary>
+    private static void TheEyesShareTheSky(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = LitBox(graphics, files, path, sky: true);
+        using var eyes = new Eyes(graphics.Device);
+        Draw(stage, eyes, AgreeingFrames, out _, out _);
+        var (sky, second) = (stage.Renderer.Sky, stage.Renderer.SecondEye?.Sky);
+        check(second is not null && second.SkyViewLut == sky.SkyViewLut && second.TransmittanceLut == sky.TransmittanceLut && second.Atlas == sky.Atlas
+              && second.Block.AerialTop != sky.Block.AerialTop,
+              $"{path}: the second eye reads its owner's sky, its aerial perspective in a row of its own: {second?.Block.AerialTop} and {sky.Block.AerialTop}");
+        var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
+        foreach (var (what, point) in (ReadOnlySpan<(string, Vector3)>)[("lit box", GreyPlace), ("sky", SkyPoint)])
+        {
+            var (leftAt, rightAt) = (Expected(point, LeftPlace, LeftLens), Expected(point, RightPlace, RightLens));
+            var (inLeft, inRight) = (Pictures.At(left, EyeSide, ((int)leftAt.X, (int)leftAt.Y)), Pictures.At(right, EyeSide, ((int)rightAt.X, (int)rightAt.Y)));
+            var apart = Math.Max(Math.Abs(inLeft.R - inRight.R), Math.Max(Math.Abs(inLeft.G - inRight.G), Math.Abs(inLeft.B - inRight.B)));
+            check(inLeft.B is >= LeastMidTone and <= MostMidTone && Limit.AtMost(apart, ColourTolerance),
+                  $"{path}: under the sky the eyes show the {what} alike: {inLeft} and {inRight}");
+        }
+    }
+
+    /// <summary>The matte grey box lit by the sun from above and in front, before a camera at the origin exposed as set;
+    /// under a clear sky whose sun it is where <paramref name="sky"/>.</summary>
+    private static Stage LitBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool sky = false)
     {
         var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
         stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
         var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
         stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
-        stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux });
+        stage.World.Spawn(new Transform3D { Rotation = SunTurn },
+            new DirectionalLight3D { Illuminance = SunLux, Body = sky ? CelestialBody3D.Sun : CelestialBody3D.None });
+        if (sky) stage.World.Spawn(Sky3D.Clear);
         return stage;
     }
 
@@ -323,9 +350,9 @@ static class Xr
         }
     }
 
-    /// <summary>TheMirrorShowsTheLeftEye: while mirroring, the window shows the left eye last drawn, scaled to the
-    /// window's height and centred between black bars, a mid-grey wall in the colour the eye shows it; without, the
-    /// world as before, from the camera's own place.</summary>
+    /// <summary>TheMirrorShowsTheLeftEye: while mirroring, the window shows the left eye last drawn, toned at the size the
+    /// window shows it, the window's height, and centred between black bars, a mid-grey wall in the colour the eye shows
+    /// it; without, the world as before, from the camera's own place.</summary>
     private static void TheMirrorShowsTheLeftEye(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = RedBox(graphics, files, path);
@@ -340,10 +367,15 @@ static class Xr
         {
             var target = new RenderTarget(default, window, WindowWidth, WindowHeight, Color4.Black);
             var rgba = new byte[WindowWidth * WindowHeight * 4];
+            // As the plugin's frames go: the window, then the eyes, then the window again.
             stage.Renderer.Mirroring = true;
+            stage.Renderer.Render(graphics, target);
             Draw(stage, eyes, 1, out _, out _);
             stage.Renderer.Render(graphics, target);
             graphics.Device.ReadTexture(window, rgba);
+            var picture = graphics.Device.InfoOf(stage.Renderer.MirrorPicture);
+            check(picture.Width == WindowHeight && picture.Height == WindowHeight,
+                  $"{path}: the mirror is toned at the size the window shows it, {WindowHeight} square, not {picture.Width} by {picture.Height}");
             var scale = (float)WindowHeight / EyeSide;
             var mirrored = Expected(RedPlace, LeftPlace, LeftLens) * scale + new Vector2((WindowWidth - EyeSide * scale) / 2, 0);
             var seen = RedMiddle(rgba, WindowWidth, WindowHeight);
@@ -376,7 +408,7 @@ static class Xr
     /// <summary>The red box through the simulated headset, which each part opens on the device and lets go of before
     /// its runtime: nothing drawn until the headset is visible, each eye's picture where it should be in the image the
     /// runtime shows, the eyes' depth in the layer and none without the extension, a lost session letting go of its
-    /// images before their swapchains, a steady headset frame taking no memory, and the GPU's time over both eyes read.</summary>
+    /// images before their swapchains, a steady headset frame taking no memory, and the GPU's time over the frame read.</summary>
     public static void Headset(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         NothingIsDrawnUntilVisible(graphics, files, path, check);
@@ -385,7 +417,7 @@ static class Xr
         WithoutTheDepthExtensionTheLayerHasNoDepth(graphics, files, path, check);
         ALostSessionLetsGoInOrder(graphics, files, path, check);
         ASteadyXrFrameAllocatesNothing(graphics, files, path, check);
-        TheEyesAreTimed(graphics, files, path, check);
+        TheFrameIsTimed(graphics, files, path, check);
     }
 
     private static void NothingIsDrawnUntilVisible(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -505,17 +537,26 @@ static class Xr
         check(drawn == SteadyFrames && allocated == 0, $"{path}: a steady headset frame takes no memory: {allocated} bytes over {drawn} drawn frames");
     }
 
-    private static void TheEyesAreTimed(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    /// <summary>TheFrameIsTimed: the GPU's time over the frame is read through the headset, and holds both eyes' own.</summary>
+    private static void TheFrameIsTimed(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var run = HeadsetRun.Open(graphics, files, path, check);
         var drawing = true;
         run.Frame();
         for (var frame = 0; frame < ShownFrames; frame++) drawing &= run.Frame();
-        // The eyes' times are read without waiting: reading an image waits for the GPU, so the next frame finds them.
-        graphics.Device.ReadTexture(run.Headset.Eye(XrHeadset.Left).Color, new byte[EyeSide * EyeSide * 4]);
+        // The frame's times are read without waiting: reading an image waits for the GPU, so the next frame finds them.
+        var rgba = new byte[EyeSide * EyeSide * 4];
+        graphics.Device.ReadTexture(run.Headset.Eye(XrHeadset.Left).Color, rgba);
         drawing &= run.Frame();
         var timing = run.Headset.Timing;
-        check(drawing && timing.EyesTimed > 0 && timing.MedianEyesMilliseconds > 0, $"{path}: the GPU's time over both eyes is read through the headset: {timing}");
+        check(drawing && timing.FramesTimed > 0 && timing.MedianFrameMilliseconds > 0, $"{path}: the GPU's time over the frame is read through the headset: {timing}");
+        // A frame drawn and waited for, read here: from the left eye's first pass to the right eye's last.
+        run.Headset.BeginFrame();
+        drawing = run.Headset.IsDrawing;
+        run.Finish(drawing, timed: false);
+        graphics.Device.ReadTexture(run.Headset.Eye(XrHeadset.Right).Color, rgba);
+        var read = run.Stage.Renderer.TryReadStereoMilliseconds(out var whole, out var eyes);
+        check(drawing && read && eyes > 0 && whole >= eyes, $"{path}: the frame's time holds both eyes' own: {whole:0.000} ms over the frame, {eyes:0.000} ms over the eyes");
     }
 
     /// <summary>The unlit red box before a camera at the origin.</summary>
@@ -623,14 +664,14 @@ static class Xr
         }
 
         /// <summary>The rest of a frame begun: the world stepped, the eyes drawn where <paramref name="drawing"/>, the
-        /// frame ended, and the eyes timed where they were drawn.</summary>
-        public void Finish(bool drawing)
+        /// frame ended, and timed where its eyes were drawn and <paramref name="timed"/>.</summary>
+        public void Finish(bool drawing, bool timed = true)
         {
             Stage.Step();
             var (near, far) = (0f, 0f);
             var drawn = drawing && Stage.Renderer.RenderEyes(Stage.Graphics, Headset.Eye(XrHeadset.Left), Headset.Eye(XrHeadset.Right), out near, out far);
             Headset.EndFrame(drawn, near, far);
-            if (drawn) Headset.TimeEyes(Stage.Renderer);
+            if (drawn && timed) Headset.TimeFrame(Stage.Renderer);
         }
 
         public void Dispose()

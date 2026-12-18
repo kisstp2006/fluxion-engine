@@ -10,7 +10,8 @@ namespace Fluxion.Renderer3D;
 /// atmosphere's lookups (made when the air changes), the sky-view lookup and aerial perspective (made each frame the
 /// sun or the camera moves), the sun and the moon as the lights that say they are, and the atlas that lights the lit
 /// passes. The renderer calls <see cref="Update"/> once a frame, then <see cref="Build"/>'s passes run, and the lit
-/// passes <see cref="Bind"/> what they read.</summary>
+/// passes <see cref="Bind"/> what they read. A headset's second eye reads its first eye's lookups, environment and atlas,
+/// and makes only its own aerial perspective, in the atlas's row under the first eye's, and its own clouds.</summary>
 internal sealed class SkyRenderer3D : IDisposable
 {
     public const uint UniformSlot = 5, AtlasSlot = 0;
@@ -39,6 +40,8 @@ internal sealed class SkyRenderer3D : IDisposable
     private static readonly Vector3 AirglowColour = new(0.85f, 1.06f, 0.9f);
 
     private readonly Device _device;
+    /// <summary>The first eye's sky, whose lookups, environment and atlas this one reads; none for a sky of its own.</summary>
+    private readonly SkyRenderer3D? _leader;
     private readonly Pipeline _transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch;
     private readonly Texture _transmittanceLut, _multiscatterLut, _skyViewLut, _scratch, _noise;
     private readonly Texture[] _clouds = new Texture[2];
@@ -66,9 +69,10 @@ internal sealed class SkyRenderer3D : IDisposable
     /// <summary>The frame's depth, for the clouds' pass: set by the renderer that owns it.</summary>
     public Func<Texture>? DepthOf;
 
-    public SkyRenderer3D(Device device, ShaderLibrary3D shaders)
+    public SkyRenderer3D(Device device, ShaderLibrary3D shaders, SkyRenderer3D? leader = null)
     {
         _device = device;
+        _leader = leader;
         _transmittance = shaders.CreateCompute("sky-transmittance");
         _multiscatter = shaders.CreateCompute("sky-multiscatter");
         _skyView = shaders.CreateCompute("sky-view");
@@ -94,14 +98,20 @@ internal sealed class SkyRenderer3D : IDisposable
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat,
         });
-        _noise = Lookup(NoiseSide, NoiseSide, "3D cloud noise");
         for (var at = 0; at < 2; at++) _clouds[at] = Lookup(1, 1, "3D clouds");
+        _uniform = device.CreateBuffer(BufferKind.Uniform, SkyBlock.Size, true, "3D sky");
+        if (leader is not null)
+        {
+            (_noise, _transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _jobs) =
+                (leader._noise, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut, leader.Atlas, leader._scratch, leader._jobs);
+            return;
+        }
+        _noise = Lookup(NoiseSide, NoiseSide, "3D cloud noise");
         _transmittanceLut = Lookup(TransmittanceWidth, TransmittanceHeight, "3D sky transmittance");
         _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
         _skyViewLut = Lookup(SkyViewWidth, SkyViewHeight * 2, "3D sky view");
         Atlas = Lookup(AtlasWidth, AtlasHeight, "3D sky atlas");
         _scratch = Lookup(ScratchWidth, SkyBlockSide, "3D sky environment scratch");
-        _uniform = device.CreateBuffer(BufferKind.Uniform, SkyBlock.Size, true, "3D sky");
         // Job 0 makes the sky's block; the next ones each a probe slot's, in the order the atlas lays them out.
         _jobs = device.CreateBuffer(BufferKind.Uniform, JobStride * (1 + ProbeSlots), true, "3D sky jobs");
         Span<Vector4> job = [new Vector4(0, 0, SkyBlockSide, FilterSamples)];
@@ -169,6 +179,7 @@ internal sealed class SkyRenderer3D : IDisposable
             Clock = new Vector4((float)(seconds % 86_400), 0, 0, 0),
             Flags = SkyBlock.HasSky,
             Frame = (uint)frame,
+            AerialTop = _leader is null ? 0 : AerialSide,
         };
         PlanClouds(ref block, sky, seconds, width, height);
         Vector3 sunToward = Vector3.UnitY, moonToward = -Vector3.UnitY;
@@ -308,23 +319,24 @@ internal sealed class SkyRenderer3D : IDisposable
     }
 
     /// <summary>Turns the passes on for a frame: the air's lookups only when the air changed, the environment's when it did or when
-    /// it is time to follow the clouds.</summary>
+    /// it is time to follow the clouds; for a second eye only its aerial perspective and its clouds.</summary>
     public void Enable(RenderGraph graph)
     {
-        graph.SetEnabled(_transmittancePass, _active && _airChanged);
-        graph.SetEnabled(_multiscatterPass, _active && _airChanged);
-        graph.SetEnabled(_skyViewPass, _active);
+        var leads = _leader is null;
+        graph.SetEnabled(_transmittancePass, leads && _active && _airChanged);
+        graph.SetEnabled(_multiscatterPass, leads && _active && _airChanged);
+        graph.SetEnabled(_skyViewPass, leads && _active);
         graph.SetEnabled(_aerialPass, _active);
         if (_cloudsResized)
         {
             for (var at = 0; at < 2; at++) graph.Replace(_gClouds[at], _clouds[at]);
             _cloudsResized = false;
         }
-        graph.SetEnabled(_noisePass, _active && _cloudsOn && !_noiseMade);
+        graph.SetEnabled(_noisePass, leads && _active && _cloudsOn && !_noiseMade);
         for (var at = 0; at < 2; at++) graph.SetEnabled(_cloudPasses[at], _active && _cloudsOn && at == _cloudNow);
         if (_active && _cloudsOn) _noiseMade = true;
         _cloudHistory = _active && _cloudsOn;
-        var environment = _active && RefreshEnvironment();
+        var environment = leads && _active && RefreshEnvironment();
         graph.SetEnabled(_capturePass, environment);
         graph.SetEnabled(_mipsPass, environment);
         graph.SetEnabled(_filterPass, environment);
@@ -486,9 +498,13 @@ internal sealed class SkyRenderer3D : IDisposable
     public void Dispose()
     {
         foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch]) _device.Destroy(pipeline);
-        foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _noise, _clouds[0], _clouds[1]]) _device.Destroy(texture);
-        _device.Destroy(_jobs);
+        foreach (var texture in _clouds) _device.Destroy(texture);
         _device.Destroy(_uniform);
+        if (_leader is null)
+        {
+            foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _noise]) _device.Destroy(texture);
+            _device.Destroy(_jobs);
+        }
         _device.Destroy(_linear);
         _device.Destroy(_point);
         _device.Destroy(_repeat);

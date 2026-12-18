@@ -167,9 +167,7 @@ internal sealed class FogRenderer3D : IDisposable
             return;
         }
 
-        var across = (width + CellPixels - 1) / CellPixels;
-        var down = (height + CellPixels - 1) / CellPixels;
-        if (GridOn) Make(across, down);
+        if (GridOn) MakeFor(width, height);
         // The grid begins at the eye: the fog nearer than the near plane hides what is behind it too.
         var slices = new Vector4(0, far, SliceKnee, MathF.Log2(1 + far / SliceKnee));
         var pixelAngle = 2 / (MathF.Max(MathF.Abs(camera.Projection.M22), 1e-6f) * height);
@@ -231,6 +229,10 @@ internal sealed class FogRenderer3D : IDisposable
         }
         return count;
     }
+
+    /// <summary>The grid for a picture <paramref name="width"/> by <paramref name="height"/>, made where it is not yet:
+    /// each frame with fog, or ahead of the frames to come at that size.</summary>
+    public void MakeFor(uint width, uint height) => Make((width + CellPixels - 1) / CellPixels, (height + CellPixels - 1) / CellPixels);
 
     /// <summary>The grid's textures, made when it is first wanted and again when the picture's size changes them.</summary>
     private void Make(uint across, uint down)

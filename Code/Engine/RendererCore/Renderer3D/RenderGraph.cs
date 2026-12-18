@@ -330,13 +330,15 @@ public sealed class RenderGraph
         && a.Samples == b.Samples && a.Format == b.Format && a.Usage == b.Usage;
 
     /// <summary>Records and submits the frame: the compute queue's list, then the drawing queue's work before the split
-    /// and after it, the second waiting for the compute queue.</summary>
-    public void Execute()
+    /// and after it, the second waiting for the compute queue. Timing marks <paramref name="firstMark"/> and
+    /// <paramref name="lastMark"/>, where not -1, go before the drawing queue's first pass and after its last.</summary>
+    public void Execute(int firstMark = -1, int lastMark = -1)
     {
         if (!_compiled) Compile();
         _early.Clear();
         _late.Clear();
         _compute.Clear();
+        if (firstMark >= 0) _early.Timestamp((uint)firstMark);
         _profiledTo = _profiledFrom;
         var anyCompute = false;
         for (var at = 0; at < _ordered.Count; at++)
@@ -361,6 +363,7 @@ public sealed class RenderGraph
             }
         }
         if (RestsImports) Rest(_late);
+        if (lastMark >= 0) _late.Timestamp((uint)lastMark);
         if (anyCompute)
         {
             // The compute queue waits for the frame before to be drawn, so what it writes is read by no frame still
