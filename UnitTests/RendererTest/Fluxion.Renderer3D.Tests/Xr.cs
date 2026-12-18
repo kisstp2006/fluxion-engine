@@ -13,7 +13,8 @@ using Fluxion.Xr.Simulation;
 
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
 /// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
-/// exposed as set or metered, and the box drawn through the simulated headset into the images its runtime shows.</summary>
+/// exposed as set or metered, and without depth of field or motion blur, the VR preset holding its floor, and the box
+/// drawn through the simulated headset into the images its runtime shows.</summary>
 static class Xr
 {
     /// <summary>Each eye's side in pixels.</summary>
@@ -51,6 +52,16 @@ static class Xr
     private const int LeastMidTone = 30, MostMidTone = 225;
     /// <summary>The sun's way: down and away from the eyes, so it lights the box from above and in front.</summary>
     private static readonly Quaternion SunTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 4);
+    /// <summary>The camera's steps sideways while the eyes are drawn with and without depth of field and motion blur, how
+    /// far each goes, the focus nearer than the box, and how far apart the two may show any channel.</summary>
+    private const int MovingFrames = 8;
+    private const float MovingStep = 0.05f, NearFocus = 0.3f;
+    private const int EffectTolerance = 1;
+    /// <summary>A lens that blurs what is out of focus by pixels even through an eye's wide field of view, the default's
+    /// blurring the box by less than a tenth of one: a wide aperture and a film ten times a full frame's height.</summary>
+    private const float WideAperture = 1, LargeFilm = 0.24f;
+    /// <summary>The least share of the headset's size the VR preset draws at.</summary>
+    private const float LeastVrScale = 0.7f;
 
     /// <summary>The pixel, from the top left, where <paramref name="point"/> lands for an eye at <paramref name="eye"/>
     /// looking down −z through <paramref name="lens"/>.</summary>
@@ -135,9 +146,19 @@ static class Xr
         }
     }
 
+    /// <summary>TheVrPresetHoldsTheFloor: the preset both eyes start from in a headset draws at seven tenths of its size
+    /// or more, and leaves the screen's light and reflections out.</summary>
+    public static void TheVrPresetHoldsTheFloor(Action<bool, string> check)
+    {
+        var vr = QualityPreset3D.Vr;
+        check(Limit.AtLeast(vr.RenderScale, LeastVrScale) && !vr.ScreenLight && !vr.ScreenReflections,
+              $"the VR preset draws at {vr.RenderScale} of the headset's size, the screen's light {vr.ScreenLight} and reflections {vr.ScreenReflections}");
+    }
+
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheMirrorShowsTheLeftEye, Headset];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
+            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, StereoLeavesOutFocusAndBlur, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -179,12 +200,8 @@ static class Xr
     {
         foreach (var metered in (bool[])[false, true])
         {
-            using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
-            stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+            using var stage = LitBox(graphics, files, path);
             if (metered) stage.Camera.Get<Exposure3D>().Value = new Exposure3D { Metering = Metering3D.Average, Local = false, AdaptToBright = 4, AdaptToDark = 4 };
-            var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
-            stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
-            stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux });
             using var eyes = new Eyes(graphics.Device);
             Draw(stage, eyes, AgreeingFrames, out _, out _);
             var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
@@ -204,6 +221,60 @@ static class Xr
             check(Limit.AtMost(apart, ColourTolerance),
                   $"{path}: the left eye shows the lit box as the monitor does: ({left[leftIndex]}, {left[leftIndex + 1]}, {left[leftIndex + 2]}) and ({monitor[middle]}, {monitor[middle + 1]}, {monitor[middle + 2]})");
         }
+    }
+
+    /// <summary>The matte grey box lit by the sun from above and in front, before a camera at the origin exposed as set.</summary>
+    private static Stage LitBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    {
+        var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
+        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
+        stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
+        stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux });
+        return stage;
+    }
+
+    /// <summary>StereoLeavesOutFocusAndBlur: the lit box seen by a camera stepping sideways shows in each eye as it does
+    /// without a focus nearer than the box and motion blur on the camera, which a headset's eyes leave out.</summary>
+    private static void StereoLeavesOutFocusAndBlur(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var (plainLeft, plainRight) = Moving(graphics, files, path, effects: false);
+        var (effectLeft, effectRight) = Moving(graphics, files, path, effects: true);
+        foreach (var (eye, plain, effected) in (ReadOnlySpan<(string, byte[], byte[])>)[("left", plainLeft, effectLeft), ("right", plainRight, effectRight)])
+        {
+            var (apart, at) = (0, 0);
+            for (var channel = 0; channel < plain.Length; channel++)
+            {
+                var difference = Math.Abs(plain[channel] - effected[channel]);
+                if (difference > apart) (apart, at) = (difference, channel);
+            }
+            var (across, down) = (at / 4 % (int)EyeSide, at / 4 / (int)EyeSide);
+            check(Limit.AtMost(apart, EffectTolerance),
+                  $"{path}: the {eye} eye shows the moving box without depth of field or motion blur: {apart} apart at ({across}, {down}), channel {at % 4}");
+        }
+    }
+
+    /// <summary>Both eyes' pictures of the lit box after the camera stepped sideways <see cref="MovingFrames"/> times, on a
+    /// fresh stage, with a near focus and motion blur on the camera where <paramref name="effects"/> asks.</summary>
+    private static (byte[] Left, byte[] Right) Moving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool effects)
+    {
+        using var stage = LitBox(graphics, files, path);
+        // The lens alike on both stages, its shutter open the whole frame: under a fixed exposure only the depth of
+        // field and the motion blur read it.
+        stage.Camera.Get<Camera3D>().Value.Aperture = WideAperture;
+        stage.Camera.Get<Camera3D>().Value.Shutter = FrameSeconds;
+        if (effects)
+        {
+            stage.Camera.Add(new DepthOfField3D { FocusDistance = NearFocus, SensorHeight = LargeFilm });
+            stage.Camera.Add(new MotionBlur3D());
+        }
+        using var eyes = new Eyes(graphics.Device);
+        for (var frame = 0; frame < MovingFrames; frame++)
+        {
+            stage.Camera.Get<Transform3D>().Value.Position = new Vector3(frame * MovingStep, 0, 0);
+            Draw(stage, eyes, 1, out _, out _);
+        }
+        return (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
     }
 
     /// <summary>The stage's world drawn <paramref name="frames"/> times as the monitor shows it, into an eight-bit picture
