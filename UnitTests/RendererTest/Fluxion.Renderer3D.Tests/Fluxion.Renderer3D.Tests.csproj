@@ -19,6 +19,9 @@
     <ProjectReference Include="../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <ProjectReference Include="../../../Code/Engine/Animation/Fluxion.Animation.csproj" />
     <ProjectReference Include="../../../Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+    <ProjectReference Include="../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-xr/Code/XR/Fluxion.Xr.Simulation/Fluxion.Xr.Simulation.csproj" />
+    <Compile Include="../../EnginePluginsTest/XR/Fluxion.XRPlugin.Tests/RhiSwapchainImages.cs" Link="RhiSwapchainImages.cs" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.glb" Link="models/animated.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/animated.fbx" Link="models/animated.fbx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(FluxionDeps)fluxion-import/Data/UnitTests/Import/Fbx/morphs.glb" Link="models/morphs.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
