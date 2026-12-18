@@ -178,6 +178,12 @@ internal sealed class GiRenderer3D : IDisposable
         var (atlasWidth, atlasHeight) = (Math.Max(Math.Max(ProbeGi3D.Width, Screen.AtlasWidth), lightmapWidth), ProbeGi3D.Height + Screen.AtlasHeight + lightmapHeight);
         if (atlasWidth == AtlasWidth && atlasHeight == AtlasHeight) return;
         (AtlasWidth, AtlasHeight) = (atlasWidth, atlasHeight);
+        // Resized again after the copy, the frame before: the one between holds the probes, and the first goes.
+        if (_copied)
+        {
+            _device.Destroy(_earlier);
+            (_earlier, _copied) = (default, false);
+        }
         // Resized again before the copy: the first atlas still holds the probes, the one between nothing.
         if (_earlier.IsNone) _earlier = Atlas;
         else _device.Destroy(Atlas);
