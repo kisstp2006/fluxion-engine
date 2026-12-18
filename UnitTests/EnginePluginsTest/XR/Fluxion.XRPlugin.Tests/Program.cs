@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
-// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes from the VR preset,
+// no runtime or no headset, the simulated headset taking the frames and timing them, the 3D world drawn into its eyes from the VR preset,
 // the rig following the head and the hands, seated, standing and recentred, and a lost session handing the game back,
 // its own camera and quality included.
 using System.Numerics;
@@ -27,6 +27,8 @@ const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 const int RecenterFrames = 2;
 const float Tolerance = 1e-4f, RigExposure = 1.5f;
 const float VrScale = 0.7f;
+// How many display periods the test waits between frames it wants late.
+const double WaitedPeriods = 3;
 var rigPlace = new Vector3(2, 0, 0);
 var checks = 0;
 void Check(bool condition, string what)
@@ -239,6 +241,50 @@ using (var run = WithHeadset())
           "the steady frames read the hands");
 }
 
+// ---- TheHeadsetTimesItsFrames --------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    RunFrames(run.Application, StartingFrames);
+    var headset = run.Service.Headset!;
+    var before = headset.Timing;
+    Check(before.Ended == run.Simulated.EndFrameCalls && before.ToRender > 0, $"the headset counts the frames it ends and those to draw: {before}");
+    run.Simulated.Hide();
+    RunFrames(run.Application, Frames);
+    run.Simulated.Show();
+    RunFrames(run.Application, Frames);
+    var counted = headset.Timing;
+    Check(counted.Ended - before.Ended == 2 * Frames && counted.Ended == run.Simulated.EndFrameCalls && counted.ToRender - before.ToRender == Frames,
+          $"every frame is ended, and only those the headset shows are to draw: {counted}");
+    // The simulated runtime answers at once, so the frames come as late as the test waits between them.
+    var period = 1 / (double)headset.RefreshRate;
+    var waited = TimeSpan.FromSeconds(WaitedPeriods * period);
+    for (var frame = 0; frame < Frames; frame++)
+    {
+        Thread.Sleep(waited);
+        RunFrames(run.Application, OneFrame);
+    }
+    var late = headset.Timing;
+    Check(late.Late - counted.Late == Frames && late.LongestGapMilliseconds > XrFrameRecord.LatePeriods * period * 1000,
+          $"a frame to draw that comes over a refresh after the one before is late: {late}");
+    run.Simulated.Hide();
+    RunFrames(run.Application, OneFrame);
+    Thread.Sleep(waited);
+    run.Simulated.Show();
+    RunFrames(run.Application, OneFrame);
+    Check(headset.Timing.Late == late.Late, $"and the first after frames not to draw is not, however long they took: {headset.Timing}");
+}
+
+// ---- TheEyesTimesGiveTheirMedian -----------------------------------------------------------------
+
+{
+    var record = new XrFrameRecord();
+    Check(record.Read(0) is { EyesTimed: 0, MedianEyesMilliseconds: 0 }, "a headset with no eyes timed has no median");
+    foreach (var milliseconds in (ReadOnlySpan<double>)[9, 5, 30, 7, 6]) record.EyesTook(milliseconds);
+    var median = record.Read(0).MedianEyesMilliseconds;
+    Check(Math.Abs(median - 7) <= XrFrameRecord.BucketMilliseconds, $"the eyes' times give their median to a bucket's width: {median}");
+}
+
 // ---- TheHeadsetPacesOnlyWhileItsSessionRuns -----------------------------------------------------
 
 using (var run = WithHeadset())
@@ -333,6 +379,9 @@ using (var run = WithHeadset())
         Check(views[eye].DepthPresent && views[eye].NearZ == Far && views[eye].FarZ == Near,
               $"eye {eye} hands over its depth, reversed between the camera's planes: {views[eye].DepthPresent}, {views[eye].NearZ}, {views[eye].FarZ}");
     Check(graphics3D.Renderer?.Mirroring == true, "the window's 3D layer leaves the world to the eyes");
+    // The eyes' times are read without waiting: the image read above waited for the GPU, so the next frame finds them.
+    RunFrames(run.Application, OneFrame);
+    Check(headset.Timing is { EyesTimed: > 0, MedianEyesMilliseconds: > 0 }, $"and the GPU's time over both eyes is read as the frames go: {headset.Timing}");
 }
 
 // ---- NoRigMakesOneOnTheCamera --------------------------------------------------------------------
@@ -444,8 +493,11 @@ using (var run = WithHeadset())
     RunFrames(run.Application, StartingFrames);
     var headset = run.Service.Headset!;
     var tracking = run.World.Module<XrTracking3D>();
-    // The world's whole step, the rig's system among its systems, between the headset's frame calls.
+    var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    // The world's whole step, the rig's system among its systems, between the headset's frame calls, with the frames
+    // timed and their timing read.
     long allocated = 0;
+    var timing = headset.Timing;
     for (var frame = 0; frame < 2 * SteadyFrames; frame++)
     {
         if (frame == SteadyFrames) allocated = GC.GetAllocatedBytesForCurrentThread();
@@ -453,9 +505,12 @@ using (var run = WithHeadset())
         tracking.Fill(headset);
         run.World.Step();
         headset.EndFrame(drawn: false, 0, 0);
+        headset.TimeEyes(renderer);
+        timing = headset.Timing;
     }
     allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-    Check(allocated == 0, $"a steady frame of a rig with two controllers takes no memory: {allocated} bytes");
+    Check(allocated == 0, $"a steady frame of a rig with two controllers takes no memory, timed: {allocated} bytes");
+    Check(timing.Ended == run.Simulated.EndFrameCalls, $"and its frames are counted: {timing}");
     var tracked = 0;
     foreach (var child in camera.Children) tracked += child.TryGet<XrController3D>(out var held) && held.Value.Tracked ? 1 : 0;
     Check(HeadOf(camera).IsAlive && tracked == controllers.Length, $"while the head and both controllers are followed: {tracked} tracked");

@@ -20,7 +20,8 @@ public sealed class XRPlugin : GamePlugin;
 /// the eyes. Both eyes start from <see cref="QualityPreset3D.Vr"/>, upscaled by the temporal gathering, and the game gets
 /// its own quality back when the headset closes. As each frame starts, the play space is placed as the rig's origin asked,
 /// and what the headset saw goes into the world's <see cref="XrTracking3D"/> for the rig to follow. With no runtime, no
-/// headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
+/// headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why. The
+/// eyes are timed on the GPU as the frames go, and the log says how the frames came when the headset closes.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -91,6 +92,7 @@ public sealed class XrService(GameApplication application) : GameService
         var drawn = headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics &&
                     renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
         headset.EndFrame(drawn, near, far);
+        if (drawn) headset.TimeEyes(_renderer!);
     }
 
     private void Open()
@@ -132,11 +134,12 @@ public sealed class XrService(GameApplication application) : GameService
         Log.Warning($"The game runs on the monitor: {why}");
     }
 
-    /// <summary>Lets go of the headset, its images first, and of what the renderer made to draw for it, and gives the
-    /// pace and the window's world back to the game, and its quality while <paramref name="gameGoesOn"/>: a game that
-    /// ends takes its renderer with it.</summary>
+    /// <summary>Says in the log how the headset's frames came, lets go of the headset, its images first, and of what the
+    /// renderer made to draw for it, and gives the pace and the window's world back to the game, and its quality while
+    /// <paramref name="gameGoesOn"/>: a game that ends takes its renderer with it.</summary>
     private void Close(bool gameGoesOn = true)
     {
+        if (Headset is { } headset) Log.Info(headset.Timing.ToString());
         Headset?.Dispose();
         Headset = null;
         if (application.Graphics is { } graphics) graphics.PacedElsewhere = false;

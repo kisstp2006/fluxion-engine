@@ -3,9 +3,10 @@
 // in matte, glossy and unlit materials, under the sky, with the sun's shadow, the light from everywhere and a haze of fog.
 //
 // The play space's origin is where a seated player's eyes are, 1.2 m over the floor and 3 m back from the middle,
-// facing the doorway, and the camera is its head. With the XR plugin on and a headset found, the head follows the
-// headset, both eyes are drawn into it and the window mirrors the left one; with none, the same camera shows the room on
-// the monitor, and the log says why. R recentres the room on where the head is. Everything is made in code.
+// facing the doorway, and the camera is its head; each hand has a small box where it is held and a thin pointer where it
+// aims. With the XR plugin on and a headset found, the head and the hands follow the headset, both eyes are drawn into it
+// and the window mirrors the left one; with none, the same camera shows the room on the monitor, and the log says why.
+// R recentres the room on where the head is. Everything is made in code.
 using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Resources;
@@ -27,7 +28,15 @@ internal static class Room
     public const float SunLux = 128_000, Ev100 = 15;
     /// <summary>Where the sunlight goes: down, toward the doorway and a little left.</summary>
     public static readonly Vector3 SunWay = new(-0.3f, -0.8f, -0.5f);
+    /// <summary>How far from the eyes the sun's shadow reaches, in metres: past every wall, so that its nearest view
+    /// covers the room near the player finely.</summary>
+    public const float ShadowReach = 2 * Side;
     public const float FogDensity = 0.015f;
+    /// <summary>A controller's box, a few centimetres across and as long as a grip, and the thin pointer along where it
+    /// aims, in metres.</summary>
+    public static readonly Vector3 HandBox = new(0.04f, 0.04f, 0.1f), Pointer = new(0.004f, 0.004f, 0.15f);
+    /// <summary>Where the right hand rests about the eyes until the headset finds it, the left mirrored: low and ahead.</summary>
+    public static readonly Vector3 RestingHand = new(0.2f, -0.45f, -0.3f);
 }
 
 /// <summary>The room, its things, its light and the seated player's place.</summary>
@@ -74,7 +83,7 @@ public sealed class VrRoomGame : GameState
 
         World.Spawn(Sky3D.Clear);
         World.Spawn(new Transform3D { Rotation = Transform3D.Facing(Room.SunWay, Vector3.UnitY) ?? Quaternion.Identity },
-            new DirectionalLight3D { Illuminance = Room.SunLux, Body = CelestialBody3D.Sun }, new Shadow3D());
+            new DirectionalLight3D { Illuminance = Room.SunLux, Body = CelestialBody3D.Sun }, new Shadow3D { MaxDistance = Room.ShadowReach });
         World.Spawn(new Environment3D { Tonemap = Tonemap3D.AgX });
         World.Spawn(new GlobalIllumination3D());
         World.Spawn(Transform3D.At(0, middle, 0), new FogVolume { Size = new Vector3(Room.Side, Room.WallHeight, Room.Side), Density = Room.FogDensity });
@@ -83,6 +92,18 @@ public sealed class VrRoomGame : GameState
         _origin = World.Spawn(Transform3D.At(Room.Eyes), new XrOrigin3D { Floor = XrFloor.Seated });
         World.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far),
             Exposure3D.At(Room.Ev100)).SetParent(_origin);
+
+        // The hands, beside the head: a box where each is held, and a pointer along where it aims.
+        var hand = Box("hand", Room.HandBox, Surface("controller", new Vector3(0.6f, 0.62f, 0.66f)));
+        var pointer = Box("pointer", Room.Pointer, Surface("pointer", new Vector3(0.2f, 0.9f, 1), unlit: true));
+        for (var side = XrHand.Left; side <= XrHand.Right; side++)
+        {
+            var rest = Transform3D.At(Room.RestingHand with { X = side == XrHand.Left ? -Room.RestingHand.X : Room.RestingHand.X });
+            World.Spawn(rest, new XrController3D { Hand = side, Pose = XrHandPose.Grip }, MeshInstance3D.Of(hand)).SetParent(_origin);
+            var aim = World.Spawn(rest, new XrController3D { Hand = side, Pose = XrHandPose.Aim });
+            aim.SetParent(_origin);
+            World.Spawn(Transform3D.At(0, 0, -Room.Pointer.Z / 2), MeshInstance3D.Of(pointer)).SetParent(aim);
+        }
     }
 
     protected override void ProcessInput()
