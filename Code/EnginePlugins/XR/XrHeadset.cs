@@ -112,6 +112,9 @@ public sealed class XrHeadset : IDisposable
     /// <summary>Whether the eyes have depth images to hand to the runtime.</summary>
     public bool HasDepth { get; private set; }
 
+    /// <summary>The format of the eyes' colour images.</summary>
+    public Format EyeFormat { get; private set; }
+
     /// <summary>The display's refresh rate now, in hertz; 0 where the runtime does not say.</summary>
     public float RefreshRate => _disposed || _session is null ? 0f : _session.RefreshRate;
 
@@ -212,6 +215,7 @@ public sealed class XrHeadset : IDisposable
         var session = _session = system.CreateSession(binding);
         if (PickFormat(_device, session.SwapchainFormats, ColorFormats) is not { } color)
             return $"the runtime offers no colour format the eyes can be drawn in, only {string.Join(", ", session.SwapchainFormats.ToArray())}";
+        EyeFormat = color;
         HasDepth = _instance.Has(XrExtensions.Depth) && PickFormat(_device, session.SwapchainFormats, [DepthFormat]) is not null;
 
         for (var eye = 0; eye < EyeCount; eye++)

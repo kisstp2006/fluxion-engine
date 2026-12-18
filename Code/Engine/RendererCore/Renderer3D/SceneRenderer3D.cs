@@ -275,7 +275,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Pipeline _mirror;
     private Format _mirrorFormat;
     private int _mirrorPass;
-    private uint _mirrorWindowWidth, _mirrorWindowHeight;
+    private uint _windowWidth, _windowHeight;
+    private Format _windowFormat;
     private Vector4 _background;
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
@@ -750,12 +751,24 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
     internal int Resizes { get; private set; }
 
+    /// <summary>How many times the tone pass's pipeline, the mirror's pipeline or the mirror's picture was made, for the
+    /// tests.</summary>
+    internal int OutputsMade { get; private set; }
+
+    /// <summary>The passes the last frame turned on, for the tests.</summary>
+    internal IEnumerable<string> PassesOn => _graph.Enabled;
+
     /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
-    /// it at, or the eye's before any window was: none until an eye is drawn while <see cref="Mirroring"/>.</summary>
+    /// it at, or the eye's before any window was: none until the eyes are prepared, or drawn while
+    /// <see cref="Mirroring"/>.</summary>
     internal Texture MirrorPicture => _mirrorPicture;
 
+    /// <summary>The frame into the window, or its mirror of the left eye while <see cref="Mirroring"/>: the window's size
+    /// and format kept for the mirror to be made for.</summary>
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
     {
+        (_windowWidth, _windowHeight) = (target.Width, target.Height);
+        _windowFormat = !target.Texture.IsNone ? _device.InfoOf(target.Texture).Format : GraphicsDevice.ColorFormat;
         if (Mirroring) DrawMirror(target);
         else Draw(graphics, target);
     }
@@ -771,11 +784,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         return new Viewport((windowWidth - width) / 2, (windowHeight - height) / 2, width, height);
     }
 
-    /// <summary>The window cleared black and the left eye last drawn shown in it, keeping its shape (mirror.fxs); the
-    /// window's size kept for the next eye's mirror to be toned at.</summary>
+    /// <summary>The window cleared black and the left eye last drawn shown in it, keeping its shape (mirror.fxs).</summary>
     private void DrawMirror(in RenderTarget target)
     {
-        (_mirrorWindowWidth, _mirrorWindowHeight) = (target.Width, target.Height);
         _clearOnly.Clear();
         var pass = target.Pass();
         (pass.Colors[0].Load, pass.Colors[0].ClearColor) = (LoadOp.Clear, Color4.Black);
@@ -784,17 +795,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var place = MirrorPlace(target.Width, target.Height, info.Width, info.Height);
         if (place.Width > 0 && place.Height > 0)
         {
-            var format = !target.Texture.IsNone ? _device.InfoOf(target.Texture).Format : GraphicsDevice.ColorFormat;
-            if (_mirror.IsNone || format != _mirrorFormat)
-            {
-                var (shader, _) = _shaders.Create("mirror");
-                Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
-                {
-                    Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [format], Label = "mirror",
-                }));
-                _device.Destroy(shader);
-                _mirrorFormat = format;
-            }
+            MakeMirrorPipeline(_windowFormat);
             _clearOnly.SetViewport(place);
             _clearOnly.SetPipeline(_mirror);
             _clearOnly.SetTexture(0, _mirrorPicture, _linear);
@@ -802,6 +803,20 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         }
         _clearOnly.EndPass();
         _device.Submit(_clearOnly);
+    }
+
+    /// <summary>The pipeline that draws the mirror into a window of <paramref name="format"/>, made where it is not yet.</summary>
+    private void MakeMirrorPipeline(Format format)
+    {
+        if (!_mirror.IsNone && format == _mirrorFormat) return;
+        var (shader, _) = _shaders.Create("mirror");
+        Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
+        {
+            Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [format], Label = "mirror",
+        }));
+        _device.Destroy(shader);
+        _mirrorFormat = format;
+        OutputsMade++;
     }
 
     /// <summary>Draws the current camera's scene for two eyes, this renderer the left, <see cref="SecondEye"/> the
@@ -815,13 +830,18 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>Makes ready what <see cref="RenderEyes"/> draws eyes of <paramref name="left"/>'s and
-    /// <paramref name="right"/>'s sizes with, so that the first frame drawn for them waits on none of it: the second eye,
-    /// and both renderers sized to their eyes with their passes' targets made. Their images are not read.</summary>
-    public void PrepareEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right)
+    /// <paramref name="right"/>'s sizes, in images of <paramref name="format"/>, with, so that the first frame drawn for
+    /// them waits on none of it: the second eye; both renderers sized to their eyes with their passes' targets made and
+    /// their tone pass's pipeline for the eyes' format; and, for the window last drawn, the mirror's picture, black until
+    /// an eye is drawn, and its pipeline. The eyes' images are not read.</summary>
+    public void PrepareEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, Format format)
     {
         var second = MakeSecondEye(graphics);
-        SizeForEye(left);
-        second.SizeForEye(right);
+        SizeForEye(left, format);
+        second.SizeForEye(right, format);
+        if (_windowWidth == 0 || _windowHeight == 0) return;
+        MakeMirrorPicture(format);
+        MakeMirrorPipeline(_windowFormat);
     }
 
     /// <summary><see cref="SecondEye"/>, made the first time, with this renderer's world and settings.</summary>
@@ -837,15 +857,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         return SecondEye;
     }
 
-    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, its graph's targets made,
-    /// and the fog's grid where the world drew one last.</summary>
-    private void SizeForEye(in StereoEye3D eye)
+    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, its graph's targets made
+    /// where that changed them, the fog's grid where the world drew one last, and the tone pass's pipeline for images of
+    /// <paramref name="format"/>.</summary>
+    private void SizeForEye(in StereoEye3D eye, Format format)
     {
         var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
         // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
         SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
         if ((_owner ?? this)._fog.GridOn) _fog.MakeFor(_width, _height);
-        _graph.Compile();
+        if (!_graph.Compiled) _graph.Compile();
+        MakeTone(format);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
@@ -1054,7 +1076,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var blur = capturing is null && !_stereo && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
         var mirrored = _stereo && _owner is null && Mirroring;
-        if (mirrored) MakeMirrorPicture();
+        if (mirrored) MakeMirrorPicture(ToneFormat());
         var mirror = mirrored ? _device.InfoOf(_mirrorPicture) : default;
         _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
             _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget(), mirror.Width, mirror.Height));
@@ -2511,11 +2533,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private void Tone(CommandList list)
     {
         var format = ToneFormat();
-        if (_tone.IsNone || format != _toneFormat)
-        {
-            Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
-            _toneFormat = format;
-        }
+        MakeTone(format);
         if (_post.SmaaOn)
         {
             var pass = new PassDesc { ColorCount = 1 };
@@ -2529,6 +2547,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.Draw(3);
         list.EndPass();
         if (!_post.SmaaOn) MarkShadedIn(list);
+    }
+
+    /// <summary>The tone pass's pipeline for pictures of <paramref name="format"/>, made where it is not yet.</summary>
+    private void MakeTone(Format format)
+    {
+        if (!_tone.IsNone && format == _toneFormat) return;
+        Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
+        _toneFormat = format;
+        OutputsMade++;
     }
 
     /// <summary>Where the frame's picture is done: for the first eye of two, also as that eye's own end.</summary>
@@ -2571,12 +2598,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _toon.BindBlock(list);
     }
 
-    /// <summary>The picture the window mirrors the left eye from, of the eye's format and the size the window last drawn
-    /// shows it at, or the eye's before any window was, made again when either changes.</summary>
-    private void MakeMirrorPicture()
+    /// <summary>The picture the window mirrors the left eye from, of the eye's <paramref name="format"/> and the size the
+    /// window last drawn shows it at, or the eye's before any window was, made again when either changes, and black until
+    /// the mirror pass draws it.</summary>
+    private void MakeMirrorPicture(Format format)
     {
-        var format = ToneFormat();
-        var place = MirrorPlace(_mirrorWindowWidth, _mirrorWindowHeight, _outWidth, _outHeight);
+        var place = MirrorPlace(_windowWidth, _windowHeight, _outWidth, _outHeight);
         var (width, height) = place.Width > 0 && place.Height > 0
             ? ((uint)Math.Max(MathF.Round(place.Width), 1), (uint)Math.Max(MathF.Round(place.Height), 1))
             : (_outWidth, _outHeight);
@@ -2590,6 +2617,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             Width = width, Height = height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
         }, label: "3D mirror");
+        OutputsMade++;
+        _clearOnly.Clear();
+        _clearOnly.BeginPass(new RenderTarget(default, _mirrorPicture, width, height, Color4.Black).Pass());
+        _clearOnly.EndPass();
+        _device.Submit(_clearOnly);
     }
 
     // --- What the frame did --------------------------------------------------------

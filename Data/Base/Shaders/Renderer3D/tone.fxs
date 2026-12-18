@@ -179,7 +179,9 @@ fragment {
     bool mirror = (picture_flags & picture_mirror) != 0u;
     vec2 pixel = mirror ? frag_coord * output_size.xy / vec2(float(mirror_width), float(mirror_height)) : frag_coord;
     ivec2 at = ivec2(pixel);
-    vec4 light = mirror ? sample_level(frame_light, pixel * output_size.zw, 0.0) : texel_fetch(frame_light, at, 0);
+    vec4 fetched = texel_fetch(frame_light, at, 0);
+    // The mirror filters the light between its pixels, but not the alpha, which marks toon surfaces past their coverage.
+    vec4 light = mirror ? vec4(sample_level(frame_light, pixel * output_size.zw, 0.0).rgb, fetched.a) : fetched;
     // A toon surface's pixel is marked past its coverage, until temporal antialiasing keeps its share apart.
     float mark = toon_of_alpha(light.a);
     float coverage = clamp(light.a - toon_alpha * mark, 0.0, 1.0);

@@ -22,7 +22,9 @@ public sealed class XRPlugin : GamePlugin;
 /// and what the headset saw goes into the world's <see cref="XrTracking3D"/> for the rig to follow. With no runtime, no
 /// headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why. The
 /// renderer is made ready for the eyes as the session begins, the frames are timed on the GPU as they go, and the log says
-/// how they came when the headset closes.
+/// how they came when the headset closes. While the session runs the window only mirrors the left eye: it is black from
+/// the session's beginning until the first eye is drawn, and stays black on a runtime that keeps the session from being
+/// shown; a session begun again shows the last one's last eye until it draws its own.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -84,11 +86,11 @@ public sealed class XrService(GameApplication application) : GameService
         _renderer!.Mirroring = headset.IsRunning;
     }
 
-    /// <summary>The renderer sized for the eyes and its second eye made as the session begins, before its first frame.</summary>
+    /// <summary>The renderer made ready for the eyes as the session begins, before its first frame.</summary>
     private void Began()
     {
         if (Headset is { } headset && _renderer is { } renderer && application.Graphics is { } graphics)
-            renderer.PrepareEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right));
+            renderer.PrepareEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), headset.EyeFormat);
     }
 
     private void FrameDrawn()

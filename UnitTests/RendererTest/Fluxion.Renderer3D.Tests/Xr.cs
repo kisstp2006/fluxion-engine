@@ -46,6 +46,9 @@ static class Xr
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
     /// <summary>A point of the sky, far beyond the grey box up and to the right, that both eyes see the same way.</summary>
     private static readonly Vector3 SkyPoint = new(3000, 4000, -10000);
+    /// <summary>The passes that make the sky a second eye reads from its owner.</summary>
+    private static readonly string[] OwnersSkyPasses =
+        ["sky transmittance", "sky multiple scattering", "sky view", "cloud noise", "sky environment", "sky environment mips", "sky environment filter"];
     /// <summary>An unlit mid-grey wall behind the red box, linear, which an eye encoded twice would show far lighter, and
     /// a point on it away from the box.</summary>
     private const float WallGrey = 0.2f, WallSide = 4;
@@ -226,7 +229,8 @@ static class Xr
     }
 
     /// <summary>TheEyesShareTheSky: under a clear sky the second eye reads its owner's sky lookups, environment and atlas,
-    /// keeping only its aerial perspective apart, and both eyes show the lit box and the sky alike.</summary>
+    /// runs none of the passes that make them and keeps only its aerial perspective apart, and both eyes show the lit box
+    /// and the sky alike.</summary>
     private static void TheEyesShareTheSky(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = LitBox(graphics, files, path, sky: true);
@@ -236,6 +240,11 @@ static class Xr
         check(second is not null && second.SkyViewLut == sky.SkyViewLut && second.TransmittanceLut == sky.TransmittanceLut && second.Atlas == sky.Atlas
               && second.Block.AerialTop != sky.Block.AerialTop,
               $"{path}: the second eye reads its owner's sky, its aerial perspective in a row of its own: {second?.Block.AerialTop} and {sky.Block.AerialTop}");
+        var ownersOn = stage.Renderer.PassesOn.ToList();
+        var secondOn = stage.Renderer.SecondEye?.PassesOn.ToList() ?? [];
+        var made = secondOn.Intersect(OwnersSkyPasses).ToList();
+        check(ownersOn.Contains("sky view") && secondOn.Contains("aerial perspective") && made.Count == 0,
+              $"{path}: the second eye makes its aerial perspective but none of the sky its owner makes: {string.Join(", ", made)}");
         var (left, right) = (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
         foreach (var (what, point) in (ReadOnlySpan<(string, Vector3)>)[("lit box", GreyPlace), ("sky", SkyPoint)])
         {
