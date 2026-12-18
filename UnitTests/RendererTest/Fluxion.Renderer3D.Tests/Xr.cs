@@ -158,7 +158,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, StereoLeavesOutFocusAndBlur, TheMirrorShowsTheLeftEye, Headset];
+            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -252,6 +252,25 @@ static class Xr
             check(Limit.AtMost(apart, EffectTolerance),
                   $"{path}: the {eye} eye shows the moving box without depth of field or motion blur: {apart} apart at ({across}, {down}), channel {at % 4}");
         }
+    }
+
+    /// <summary>TheEyesAreUpscaled: under the VR preset both eyes of a camera that leaves its jitter off are drawn at the
+    /// preset's share of the eye's size and upscaled, while the same camera on the monitor is drawn at its full size.</summary>
+    private static void TheEyesAreUpscaled(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        // Lit, as a debug view is drawn at the picture's size.
+        using var stage = LitBox(graphics, files, path);
+        stage.Camera.Get<Camera3D>().Value.Jitter = false;
+        stage.Renderer.Use(QualityPreset3D.Vr);
+        stage.Renderer.Antialiasing = Antialiasing3D.Temporal;
+        using var eyes = new Eyes(graphics.Device);
+        Draw(stage, eyes, 1, out _, out _);
+        var side = (uint)MathF.Round(EyeSide * QualityPreset3D.Vr.RenderScale);
+        var (left, right) = (stage.Renderer.DrawnSize, stage.Renderer.SecondEye?.DrawnSize);
+        check(left == (side, side) && right == (side, side),
+              $"{path}: an unjittered camera's {EyeSide} pixel eyes are drawn at {left} and {right}, the VR preset's {side}, and upscaled");
+        Monitor(stage, EyeSide, EyeSide, 1);
+        check(stage.Renderer.DrawnSize == (EyeSide, EyeSide), $"{path}: on the monitor the same camera is drawn at its full size: {stage.Renderer.DrawnSize}");
     }
 
     /// <summary>Both eyes' pictures of the lit box after the camera stepped sideways <see cref="MovingFrames"/> times, on a

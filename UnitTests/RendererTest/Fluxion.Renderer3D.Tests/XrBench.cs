@@ -15,7 +15,8 @@ using Fluxion.Xr.Simulation;
 /// <summary>The GPU's time both eyes take through the simulated headset at the VR preset, at a Quest 2's and a Quest 3's
 /// eye size, in the games' scenes: Sponza from its court and Bistro along its street, lit as the quality bench lights them,
 /// with a thin fog round the whole scene and the head turning a little each frame. Each eye's median and both eyes'
-/// together, one markdown line a scene and size, held to the time a frame has at 80 Hz.</summary>
+/// together, one markdown line a scene and size, held to the time a frame has at 80 Hz. The left eye's time holds the
+/// work done once a frame for both, such as the light from everywhere.</summary>
 static class XrBench
 {
     /// <summary>What both eyes may take together, in milliseconds.</summary>
@@ -28,13 +29,15 @@ static class XrBench
     private const double Believed = 1000, NanosecondsPerMillisecond = 1e6;
     /// <summary>The marks put down before the left eye and after the right one, above those the renderer writes. Both eyes
     /// write the renderer's own marks, the right eye last, so a frame keeps where the right eye starts: the left eye is
-    /// timed from the first mark to there, the right eye from there to the second.</summary>
+    /// timed from the first mark to there, the right eye from there to the second. Profiling the passes would put its
+    /// marks over these, so it stays off.</summary>
     private const uint BeforeEyes = Rhi.MaxTimestamps - 2, AfterEyes = Rhi.MaxTimestamps - 1;
     private const uint Needed = 1u << (int)BeforeEyes | 1u << (int)AfterEyes | 1u << (int)SceneRenderer3D.MarkStart;
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
     {
-        var (headed, reads) = (false, new List<string>());
+        // The table is printed once every scene is timed, apart from what reading a scene says.
+        var (rows, reads) = (new List<string>(), new List<string>());
         void TimeScenes(ImportedModel? sponza, ImportedModel? bistro, long started)
         {
             foreach (var scene in QualityBench.Scenes(sponza, bistro))
@@ -43,14 +46,8 @@ static class XrBench
                 foreach (var size in Sizes)
                 {
                     var (left, right, both, timed) = Time(graphics, files, path, scene, size);
-                    if (!headed)
-                    {
-                        Console.WriteLine($"| scene | size | WxH | GPU | left ms | right ms | both ms | within {Budget} ms or OVER |");
-                        Console.WriteLine("|---|---|---|---|---|---|---|---|");
-                        headed = true;
-                    }
                     var held = timed == 0 ? "no GPU timings" : both <= Budget ? $"within {Budget} ms" : "OVER";
-                    Console.WriteLine($"| {scene.Name} | {size.Name} | {size.Width}x{size.Height} | {label} | {left:F2} | {right:F2} | {both:F2} | {held} |");
+                    rows.Add($"| {scene.Name} | {size.Name} | {size.Width}x{size.Height} | {label} | {left:F2} | {right:F2} | {both:F2} | {held} |");
                 }
             }
         }
@@ -59,7 +56,11 @@ static class XrBench
         using (var sponza = QualityBench.ReadSponza(label)) TimeScenes(sponza, null, started);
         started = Stopwatch.GetTimestamp();
         using (var bistro = QualityBench.ReadBistro(label)) TimeScenes(null, bistro, started);
-        if (reads.Count > 0) Console.WriteLine($"{label}: read {string.Join(", ", reads)}");
+        if (rows.Count == 0) return;
+        Console.WriteLine($"| scene | size | WxH | GPU | left ms | right ms | both ms | within {Budget} ms or OVER |");
+        Console.WriteLine("|---|---|---|---|---|---|---|---|");
+        foreach (var row in rows) Console.WriteLine(row);
+        Console.WriteLine($"{label}: read {string.Join(", ", reads)}");
     }
 
     /// <summary>Both eyes of <paramref name="scene"/> drawn through a simulated headset of <paramref name="size"/>, settled,

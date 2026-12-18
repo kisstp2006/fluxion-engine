@@ -81,7 +81,7 @@ public sealed class VrRoomGame : GameState
 
         // The play space's origin, seated, with the head under it: the camera, which the headset moves while it shows the room.
         _origin = World.Spawn(Transform3D.At(Room.Eyes), new XrOrigin3D { Floor = XrFloor.Seated });
-        World.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far) with { Jitter = true },
+        World.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far),
             Exposure3D.At(Room.Ev100)).SetParent(_origin);
     }
 

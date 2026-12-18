@@ -64,7 +64,8 @@ public struct Camera3D
     public short Priority;
     /// <summary>The render layers it draws.</summary>
     public uint CullMask = uint.MaxValue;
-    /// <summary>Moved by a part of a pixel each frame, a different part each, for temporal antialiasing to gather.</summary>
+    /// <summary>Moved by a part of a pixel each frame, a different part each, for temporal antialiasing to gather; a
+    /// headset's eyes always are.</summary>
     public bool Jitter;
     /// <summary>The f-number, the shutter's time in seconds and the film's ISO, which an <see cref="Exposure3D"/> of
     /// <see cref="ExposureMode3D.Camera"/> exposes with: the sunny sixteen rule by default.</summary>
