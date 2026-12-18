@@ -589,12 +589,6 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _post.SmaaSearch = preset.SmaaSearch;
     }
 
-    /// <summary>What <see cref="Use"/> sets, as the renderer holds it now, to be used again: a renderer with no GI of its
-    /// own says none for the GI's three.</summary>
-    public QualityPreset3D InUse => new(RenderScale, ShadowAtlasSize, ShadowFilter, MostShadowedLights, MostSunCascades, ContactShadows,
-        _gi?.Probes.Spread ?? 0, _gi?.ScreenLightAllowed ?? false, _gi?.ScreenReflectionsAllowed ?? false, _fog.CellPixels, _post.FocusSamples,
-        _post.BlurSamples, _post.GlowLevels, _post.GlowStart, _post.SmaaSearch);
-
     /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
     public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
 

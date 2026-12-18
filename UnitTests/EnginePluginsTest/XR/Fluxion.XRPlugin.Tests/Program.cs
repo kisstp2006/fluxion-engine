@@ -26,7 +26,6 @@ const string RuntimeVariable = "XR_RUNTIME_JSON";
 const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 const int RecenterFrames = 2;
 const float Tolerance = 1e-4f, RigExposure = 1.5f;
-const float VrScale = 0.7f;
 // How many display periods the test waits between frames it wants late.
 const double WaitedPeriods = 3;
 var rigPlace = new Vector3(2, 0, 0);
@@ -322,27 +321,27 @@ using (var run = WithHeadset())
     Check(renderer.SecondEye is not null, "keeping the second eye for the headset's return");
 }
 
-// ---- TheHeadsetUsesTheVrPreset -------------------------------------------------------------------
+// ---- TheHeadsetKeepsTheGamesQuality --------------------------------------------------------------
 
-// A game that set a quality and one that set none, each drawing without antialiasing on the monitor.
-foreach (var quality in (Quality3D?[])[Quality3D.High, null])
+// A game that set a high quality and left its antialiasing as it comes, which is temporal.
+using (var run = WithHeadset())
 {
-    using var run = WithHeadset();
     var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
-    renderer.Quality = quality;
-    renderer.Antialiasing = Antialiasing3D.None;
-    var before = renderer.InUse;
+    renderer.Quality = Quality3D.High;
+    var scale = renderer.RenderScale;
+    var shadowAtlas = renderer.ShadowAtlasSize;
+    var antialiasing = renderer.Antialiasing;
     RunFrames(run.Application, StartingFrames);
     Check(run.Service.Headset?.State == SessionState.Focused && renderer.Mirroring, $"the headset shows the game: {run.Service.MonitorReason}");
-    Check(renderer.RenderScale == VrScale && renderer.InUse == QualityPreset3D.Vr && renderer.Antialiasing == Antialiasing3D.Temporal,
-          $"its eyes are drawn from the VR preset at {renderer.RenderScale} of their size, upscaled by the temporal gathering: {renderer.Antialiasing}");
+    Check(renderer.Quality == Quality3D.High && renderer.RenderScale == scale && renderer.ShadowAtlasSize == shadowAtlas && renderer.Antialiasing == antialiasing,
+          $"its eyes are drawn as the game set them, not from a VR preset: {renderer.Quality}, {renderer.RenderScale}, {renderer.Antialiasing}");
     var second = renderer.SecondEye;
-    Check(second is not null && second.InUse == QualityPreset3D.Vr with { ProbeSpread = 0, ScreenLight = false, ScreenReflections = false } &&
-          second.Antialiasing == Antialiasing3D.Temporal, $"the second eye is drawn as the first, whose GI it reads: {second?.InUse}");
+    Check(second is not null && second.RenderScale == scale && second.ShadowAtlasSize == shadowAtlas && second.Antialiasing == antialiasing,
+          $"the second eye has the settings of the left: {second?.RenderScale}, {second?.Antialiasing}");
     run.Simulated.Lose();
     RunFrames(run.Application, OneFrame);
-    Check(run.Service.Headset is null && renderer.Quality == quality && renderer.InUse == before && renderer.Antialiasing == Antialiasing3D.None,
-          $"a lost headset gives the game the quality it had, {quality?.ToString() ?? "none"}: {renderer.InUse}, {renderer.Antialiasing}");
+    Check(run.Service.Headset is null && renderer.Quality == Quality3D.High && renderer.RenderScale == scale && renderer.ShadowAtlasSize == shadowAtlas && renderer.Antialiasing == antialiasing,
+          $"a lost headset changes nothing: {renderer.Quality}, {renderer.RenderScale}, {renderer.Antialiasing}");
 }
 
 // ---- TheServiceDrawsTheWorldIntoTheEyes ----------------------------------------------------------
