@@ -15,6 +15,7 @@ using Fluxion.Rhi;
 using Fluxion.Xr;
 using Fluxion.Xr.Simulation;
 
+const int OneFrame = 1;
 const int Frames = 3;
 const int StartingFrames = 2;
 const int FocusedFrames = 5;
@@ -190,6 +191,22 @@ using (var run = WithHeadset())
     }
     allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
     Check(allocated == 0 && !headset.IsDrawing && !headset.IsLost, $"a steady headset frame takes no memory: {allocated} bytes");
+}
+
+// ---- TheHeadsetPacesOnlyWhileItsSessionRuns -----------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var graphics = run.Application.Graphics!;
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is not null && !graphics.PacedElsewhere,
+          "an open headset whose session the runtime has not readied yet leaves the game its own pace");
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset?.State == SessionState.Focused && graphics.PacedElsewhere, "the headset sets the pace once its session runs");
+    run.Simulated.Stop();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is { State: SessionState.Idle, IsLost: false } && !graphics.PacedElsewhere,
+          $"and gives it back when the runtime stops the session: {run.Service.Headset?.State}");
 }
 
 // ---- TheServiceDrawsTheWorldIntoTheEyes ----------------------------------------------------------

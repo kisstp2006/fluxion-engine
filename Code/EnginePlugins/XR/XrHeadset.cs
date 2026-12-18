@@ -49,8 +49,12 @@ public sealed class XrHeadset : IDisposable
         _instance = instance;
     }
 
-    /// <summary>The state the runtime last told the session.</summary>
-    public SessionState State => _session?.State ?? SessionState.Unknown;
+    /// <summary>The state the runtime last told the session; <see cref="SessionState.Unknown"/> once disposed.</summary>
+    public SessionState State => _disposed || _session is null ? SessionState.Unknown : _session.State;
+
+    /// <summary>Whether the session runs: begun once the runtime readied it, and not yet ended. Only then are frames waited for,
+    /// so only then does the headset set the pace.</summary>
+    public bool IsRunning => !_disposed && _session is { IsRunning: true };
 
     /// <summary>The session or the instance was lost, or the runtime asked the game to stop: the headset is done with.</summary>
     public bool IsLost { get; private set; }

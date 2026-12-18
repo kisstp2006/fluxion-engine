@@ -15,9 +15,10 @@ namespace Fluxion.Plugins.XR;
 public sealed class XRPlugin : GamePlugin;
 
 /// <summary>
-/// The headset while the game runs: opened at the first frame on the game's own device, which then lets the headset set the
-/// pace, and taken round each frame, begun as the frame starts and ended once the 3D renderer has drawn the eyes. With no
-/// runtime, no headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
+/// The headset while the game runs: opened at the first frame on the game's own device, which lets the headset set the pace
+/// while its session runs, and taken round each frame, begun as the frame starts and ended once the 3D renderer has drawn
+/// the eyes. With no runtime, no headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/>
+/// and the log say why.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -53,9 +54,15 @@ public sealed class XrService(GameApplication application) : GameService
         }
         if (Headset is not { } headset) return;
         headset.BeginFrame();
-        if (!headset.IsLost) return;
-        Close();
-        OnMonitor(SessionEnded);
+        if (headset.IsLost)
+        {
+            Close();
+            OnMonitor(SessionEnded);
+            return;
+        }
+        // Frames are waited for only while the session runs: before the runtime readies it, and once it is stopped, the
+        // game paces itself.
+        application.Graphics!.PacedElsewhere = headset.IsRunning;
     }
 
     private void FrameDrawn()
@@ -86,11 +93,10 @@ public sealed class XrService(GameApplication application) : GameService
             OnMonitor(why);
             return;
         }
-        graphics.PacedElsewhere = true;
         _renderer = application.Plugins.Service<Graphics3D>().Renderer;
         if (_renderer is not null) _renderer.Mirroring = true;
         MonitorReason = null;
-        Log.Info("The game shows in the headset, which sets the pace.");
+        Log.Info("The game shows in the headset, which sets the pace while its session runs.");
     }
 
     private void OnMonitor(string why)
