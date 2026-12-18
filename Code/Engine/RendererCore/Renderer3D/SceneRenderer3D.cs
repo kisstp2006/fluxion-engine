@@ -898,6 +898,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             // The eye where the runtime puts it about the head, which is the camera, seeing through its own angles.
             placed = Core.Spatial.Transform3D.Compose(placed, Core.Spatial.Transform3D.At(_eye.Position) with { Rotation = _eye.Rotation });
             lens.FieldOfView = _eye.Lens.Up - _eye.Lens.Down;
+            // A headset's eyes are gathered over frames whatever the camera says, so that the render scale draws them
+            // smaller and upscales them.
+            lens.Jitter = true;
         }
         FieldOfView3D? offAxis = _stereo ? _eye.Lens : null;
         // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
