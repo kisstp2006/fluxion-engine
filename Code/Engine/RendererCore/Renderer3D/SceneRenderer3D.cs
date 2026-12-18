@@ -195,7 +195,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly SceneRenderer3D? _owner;
     private int _tonePass, _probeCopyPass;
     private readonly Texture[] _history = new Texture[2], _historyDepth = new Texture[2], _historyToon = new Texture[2];
-    private readonly Texture _exposureState;
+    /// <summary>The exposure read and metered into: the renderer's own, or for a second eye its owner's, which it reads
+    /// without metering.</summary>
+    private Texture _exposureState;
+    private readonly ResourceManager _resources;
+    /// <summary>Whether the frame is drawn for <see cref="_eye"/>, as <see cref="RenderEyes"/> draws it.</summary>
+    private bool _stereo;
+    private StereoEye3D _eye;
     private Texture _localBlurred;
     private uint _texelsPerTile = 1, _decalTexelsPerTile = 1, _localWidth, _localHeight;
     /// <summary>Whether the tiles hold the box decals' rows under the lights'.</summary>
@@ -284,6 +290,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         Path = path ?? (meshShaders ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute);
         if (Path == GeometryPath3D.MeshShaders && !meshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");
         Resources3D.MakeKeepable(resources);
+        _resources = resources;
         _owner = owner;
         Pool = owner?.Pool ?? new GeometryPool(_device);
         Materials = owner?.Materials ?? new MaterialTable(_device, resources);
@@ -708,7 +715,85 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What the last frame streamed of materials' pictures.</summary>
     public PictureStreaming3D TextureStreaming => Materials.Streaming.Stats;
 
+    /// <summary>While true the layer draws no world into its window, only clearing it: the eyes are drawn by
+    /// <see cref="RenderEyes"/>, so that the world is drawn once a frame for the left eye, whose frames it gathers.</summary>
+    public bool Mirroring { get; set; }
+
+    /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere and
+    /// this one's exposure: made at the first <see cref="RenderEyes"/>.</summary>
+    internal SceneRenderer3D? SecondEye { get; private set; }
+
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
+    {
+        if (Mirroring) ClearOnly(target);
+        else Draw(graphics, target);
+    }
+
+    /// <summary>Draws the current camera's scene for two eyes, this renderer the left, <see cref="SecondEye"/> the
+    /// right; false with no world or camera, when the eyes are cleared. <paramref name="near"/> and
+    /// <paramref name="far"/> are the planes the eyes were projected with.</summary>
+    public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
+    {
+        var drawn = DrawEye(graphics, left);
+        (near, far) = (_camera.Near, _camera.Far);
+        if (SecondEye is null)
+        {
+            SecondEye = new SceneRenderer3D(graphics, _resources, Path, this);
+            SecondEye.ReadExposureOf(this);
+        }
+        SecondEye.World = World;
+        CopySettingsTo(SecondEye);
+        return SecondEye.DrawEye(graphics, right) && drawn;
+    }
+
+    private bool DrawEye(GraphicsDevice graphics, in StereoEye3D eye)
+    {
+        (_stereo, _eye) = (true, eye);
+        try
+        {
+            return Draw(graphics, new RenderTarget(default, eye.Color, eye.Width, eye.Height, Color4.Black));
+        }
+        finally
+        {
+            (_stereo, _eye) = (false, default);
+        }
+    }
+
+    /// <summary>Reads <paramref name="owner"/>'s exposure in place of this renderer's own, as a second eye does: the
+    /// eyes shown alike.</summary>
+    private void ReadExposureOf(SceneRenderer3D owner)
+    {
+        _device.Destroy(_exposureState);
+        _exposureState = owner._exposureState;
+        _graph.Replace(_gExposure, _exposureState);
+    }
+
+    /// <summary>Gives <paramref name="other"/> what <see cref="Use"/> sets, but for the light from everywhere's, which
+    /// it reads from this renderer, and the antialiasing and output: a setter that makes something again does so only on
+    /// a change.</summary>
+    private void CopySettingsTo(SceneRenderer3D other)
+    {
+        other.RenderScale = RenderScale;
+        other.ShadowAtlasSize = ShadowAtlasSize;
+        other.ShadowFilter = ShadowFilter;
+        other.MostShadowedLights = MostShadowedLights;
+        other.MostSunCascades = MostSunCascades;
+        other.ContactShadows = ContactShadows;
+        other._fog.CellPixels = _fog.CellPixels;
+        other._post.FocusSamples = _post.FocusSamples;
+        other._post.BlurSamples = _post.BlurSamples;
+        other._post.GlowLevels = _post.GlowLevels;
+        other._post.GlowStart = _post.GlowStart;
+        other._post.SmaaSearch = _post.SmaaSearch;
+        // The antialiasing says whether frames are gathered too: TemporalAntialiasing is read from it.
+        other.Antialiasing = Antialiasing;
+        other.Output = Output;
+        other.PaperWhite = PaperWhite;
+        other.Peak = Peak;
+    }
+
+    /// <summary>The frame into <paramref name="target"/>; false with no world or camera, when it is only cleared.</summary>
+    private bool Draw(GraphicsDevice graphics, in RenderTarget target)
     {
         var started = Stopwatch.GetTimestamp();
         _frame++;
@@ -721,8 +806,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var capturing = Capture;
         _viewPictures = graphics.Views;
         var viewing = !ViewOf.IsNone;
-        // The world's own frame: it gathers and uploads the scene, which captures and views draw as it stands.
-        var main = capturing is null && !viewing;
+        // The world's own frame: it gathers and uploads the scene, which captures, views and a second eye draw as it stands.
+        var main = capturing is null && !viewing && _owner is null;
         var hasCamera = capturing is not null ? scene is not null
             : viewing ? scene is not null && scene.TryCamera(ViewOf, out cameraEntity, out lens, out placed)
             : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
@@ -731,8 +816,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (world is null || scene is null || !hasCamera)
         {
             ClearOnly(target);
-            return;
+            return false;
         }
+        if (_stereo)
+        {
+            // The eye where the runtime puts it about the head, which is the camera, seeing through its own angles.
+            placed = Core.Spatial.Transform3D.Compose(placed, Core.Spatial.Transform3D.At(_eye.Position) with { Rotation = _eye.Rotation });
+            lens.FieldOfView = _eye.Lens.Up - _eye.Lens.Down;
+        }
+        FieldOfView3D? offAxis = _stereo ? _eye.Lens : null;
         // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
         _upscaled = capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && scene.DebugView == DebugView3D.None;
         var (width, height) = _upscaled
@@ -755,7 +847,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
-            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength), scene.LodErrorPixels, _height);
+            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis), scene.LodErrorPixels, _height);
             remade = Pool.Upload();
             remade |= Scene.Upload();
             Materials.PlaceLive(graphics.Views);
@@ -775,17 +867,18 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
         _viewLayers = lens.CullMask;
-        _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength);
-        if (main)
+        _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
+        if (main) scene.Seen = _camera;
+        if (main && !_stereo)
         {
-            scene.Seen = _camera;
             var mouse = world.Input.Mouse;
             PointScreens(world, scene, mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
         }
         WriteView(scene);
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
-        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _probes, capturing?.Shadows ?? true);
+        // In stereo the reflection probes are left out: the second eye has none.
+        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true);
         if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, capturing is not null,
@@ -796,7 +889,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
-        if (_gi is not null && capturing is null && _gi.Update(world, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic, (uint)_frame)) _gi.Reimport(_graph);
+        // In stereo the screen's light is left out too: the second eye would see the left eye's.
+        if (_gi is not null && capturing is null && _gi.Update(world, Scene, Pool, Materials, _lights, _camera.Eye, _camera.Orthographic || _stereo, (uint)_frame))
+            _gi.Reimport(_graph);
         _decals.Upload(_lights);
         _characterDecals.Upload(_lights, _lights.DecalFirstRow + _decals.Rows);
         if (capturing is null) Materials.WritePictures();
@@ -823,6 +918,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && capturing is null;
         (_fsrNear, _fsrFar, _fsrFov, _frameSeconds) = (lens.Near, lens.Far, lens.FieldOfView, world.Time.Delta);
         _meteredOn = lit && capturing is null;
+        // A second eye reads the exposure its owner metered.
+        if (_stereo) _meteredOn &= _owner is null;
         if (!_temporalOn) _temporalFrames = 0;
         if (_temporalOn) _parity ^= 1;
         _stillFrames = _hasPrevious && _camera.PlainViewProjection == _previousPlain ? Math.Min(_stillFrames + 1, MostTemporalFrames) : 0;
@@ -890,11 +987,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _fog.Upload();
         _particles.Upload();
         _billboards.Upload();
-        var overlaid = main && graphics.WorldDepthWanted;
-        if (overlaid) MakeOverlayDepth();
+        // An eye's depth goes to its own image, for the headset.
+        var overlaid = _stereo ? !_eye.Depth.IsNone : main && graphics.WorldDepthWanted;
+        if (overlaid && !_stereo) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
         _graph.Execute();
-        if (main) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
+        if (main && !_stereo) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
         if (main) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
         CpuMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -908,6 +1006,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _probes?.FrameDone();
         _probes?.Capture(graphics, world);
         _views?.Render(graphics, world);
+        return true;
     }
 
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
@@ -953,7 +1052,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
         // The world's sky lights what the ambient colour would: with one there is no stand-in.
         var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
-        var flags = _lights.Flags | (exposure.Local ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
+        // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
+        var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0);
         var block = new LightingBlock
         {
@@ -1734,12 +1834,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _sky.Bind(list);
     }
 
-    /// <summary>The light from everywhere the lit passes read: the world's, or an empty block for a probe's faces.</summary>
+    /// <summary>The light from everywhere the lit passes read: the world's, a second eye's from its owner, or an empty
+    /// block for a probe's faces.</summary>
     private void BindGi(CommandList list)
     {
-        if (_gi is not null)
+        if ((_stereo ? _gi ?? _owner?._gi : _gi) is { } gi)
         {
-            _gi.Bind(list);
+            gi.Bind(list);
             return;
         }
         list.SetUniformBuffer(GiRenderer3D.UniformSlot, _noGiBlock, 0, GiBlock.Size);
@@ -2249,7 +2350,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _device.Destroy(shader);
         }
         var pass = new PassDesc();
-        pass.Depth = new DepthAttachment { Texture = _overlayDepth, Load = LoadOp.DontCare };
+        pass.Depth = new DepthAttachment { Texture = _stereo ? _eye.Depth : _overlayDepth, Load = LoadOp.DontCare };
         list.BeginPass(pass);
         list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
         list.SetPipeline(_overlayDepthCopy);
@@ -2320,6 +2421,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     public void Dispose()
     {
+        SecondEye?.Dispose();
+        // A second eye's exposure is its owner's, let go of there.
+        if (_owner?.SecondEye == this) _exposureState = default;
         _graph.Dispose();
         ReadOnlySpan<Pipeline> pipelines =
         [
