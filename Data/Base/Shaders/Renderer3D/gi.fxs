@@ -59,9 +59,9 @@ vec2 gi_probe_moments(uint index, vec3 dir) {
 // One cascade's light at p facing n seen from p + to_viewer (rgb, and how much sky in a), and in gi_reflected that
 // toward `mirror`; the probes round p found and weighed by placed_n, the surface's own normal without its normal map,
 // which tilts its pixels apart from their neighbours and would have them weigh the probes as their neighbours do not.
-// The point is read a little off the surface and toward the viewer, which keeps the probes behind the surface out;
-// never further toward the viewer than it is, which for a probe's ray that met a wall near it would carry the point
-// past the probe and through the next wall to probes outside. Each of the eight probes round the point is weighed by
+// The probes are those round the point lifted a little off the surface, which keeps those behind it out; whether each
+// sees it is tested from there and toward the viewer, never past the viewer, which for a probe's ray that met a wall
+// near it would carry the point past the probe and through the next wall to probes outside. Each is weighed by
 // the trilinear share, how much it faces the point, and the chance (Chebyshev's, its least share taken as nought) that
 // it sees the point, which keeps a wall's other side out; the means are taken of square roots, which keeps a faint
 // share of a far brighter probe (a sunlit one outside a wall) from bleeding far. gi_seen is how much of the probes
@@ -75,12 +75,13 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
     float spacing = place.w;
     float viewer_far = length(to_viewer);
     vec3 v = to_viewer / max(viewer_far, 0.0001);
-    vec3 biased = p + placed_n * (gi_probe_settings.x * spacing) + v * min(gi_probe_settings.y * spacing, viewer_far);
-    vec3 grid = (biased - place.xyz) / spacing;
+    // The cell and the shares within it are both the lifted point's, so that they go smoothly from one cell into the
+    // next; the view's bias, which would read the light up to its length into the room, moves only the visibility test.
+    vec3 lifted = p + placed_n * (gi_probe_settings.x * spacing);
+    vec3 biased = lifted + v * min(gi_probe_settings.y * spacing, viewer_far);
+    vec3 grid = (lifted - place.xyz) / spacing;
     vec3 base = floor(grid);
-    // The cell is the biased point's, which keeps the probes behind the surface out; the shares are the point's own
-    // within it, so that the light is read as near the surface as the cell lets and not a bias into the room.
-    vec3 alpha = clamp((p - place.xyz) / spacing - base, vec3(0.0), vec3(1.0));
+    vec3 alpha = grid - base;
     vec3 last = gi_probe_grid.xyz - vec3(1.0);
     vec4 sum = vec4(0.0);
     vec4 mirrored = vec4(0.0);
