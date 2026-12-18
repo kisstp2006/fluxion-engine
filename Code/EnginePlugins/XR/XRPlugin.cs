@@ -17,8 +17,8 @@ public sealed class XRPlugin : GamePlugin;
 /// <summary>
 /// The headset while the game runs: opened at the first frame on the game's own device, which lets the headset set the pace
 /// while its session runs, and taken round each frame, begun as the frame starts and ended once the 3D renderer has drawn
-/// the eyes. Both eyes start from <see cref="QualityPreset3D.Vr"/>, upscaled by the temporal gathering, and the game gets
-/// its own quality back when the headset closes. As each frame starts, the play space is placed as the rig's origin asked,
+/// the eyes. Both eyes are drawn with the quality and antialiasing the game set, as the monitor is, and a game that wants
+/// a lighter picture for a headset may choose <see cref="QualityPreset3D.Vr"/>. As each frame starts, the play space is placed as the rig's origin asked,
 /// and what the headset saw goes into the world's <see cref="XrTracking3D"/> for the rig to follow. With no runtime, no
 /// headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why. The
 /// eyes are timed on the GPU as the frames go, and the log says how the frames came when the headset closes.
@@ -31,8 +31,6 @@ public sealed class XrService(GameApplication application) : GameService
     private bool _tried;
     /// <summary>The 3D world's renderer, which draws the eyes while the headset is open; null with none.</summary>
     private SceneRenderer3D? _renderer;
-    /// <summary>What the renderer drew with before the headset opened, set again when it closes.</summary>
-    private (Quality3D? Quality, QualityPreset3D Preset, Antialiasing3D Antialiasing) _kept;
 
     /// <summary>The runtime to open instead of the installed one: the simulated runtime, which names a card no machine has.</summary>
     internal static XrRuntime? RuntimeForTests { get; set; }
@@ -120,10 +118,6 @@ public sealed class XrService(GameApplication application) : GameService
             return;
         }
         _renderer = renderer;
-        // A world drawn smaller is upscaled by the temporal gathering; FSR is left until it proves cheaper in a headset.
-        _kept = (renderer.Quality, renderer.InUse, renderer.Antialiasing);
-        renderer.Use(QualityPreset3D.Vr);
-        renderer.Antialiasing = Antialiasing3D.Temporal;
         MonitorReason = null;
         Log.Info("The game shows in the headset, which sets the pace while its session runs.");
     }
@@ -135,9 +129,8 @@ public sealed class XrService(GameApplication application) : GameService
     }
 
     /// <summary>Says in the log how the headset's frames came, lets go of the headset, its images first, and of what the
-    /// renderer made to draw for it, and gives the pace and the window's world back to the game, and its quality while
-    /// <paramref name="gameGoesOn"/>: a game that ends takes its renderer with it.</summary>
-    private void Close(bool gameGoesOn = true)
+    /// renderer made to draw for it, and gives the pace and the window's world back to the game.</summary>
+    private void Close()
     {
         if (Headset is { } headset) Log.Info(headset.Timing.ToString());
         Headset?.Dispose();
@@ -147,13 +140,6 @@ public sealed class XrService(GameApplication application) : GameService
         {
             _renderer.Mirroring = false;
             _renderer.ReleaseEyes();
-            if (gameGoesOn)
-            {
-                // The quality first, as its setter uses its own preset, then the settings as the game had them.
-                _renderer.Quality = _kept.Quality;
-                _renderer.Use(_kept.Preset);
-                _renderer.Antialiasing = _kept.Antialiasing;
-            }
         }
         _renderer = null;
     }
@@ -163,6 +149,6 @@ public sealed class XrService(GameApplication application) : GameService
         if (!disposing) return;
         application.FrameStarting -= FrameStarting;
         application.FrameDrawn -= FrameDrawn;
-        Close(gameGoesOn: false);
+        Close();
     }
 }
