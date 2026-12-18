@@ -4,16 +4,12 @@
 // read smoothly. A view draws as the screen shows it, its texels sRGB-encoded in a linear format; the target is sRGB,
 // so each is decoded here and encoded again on the way in, and the materials read it as light.
 
+#include "encoding.fxs"
+
 texture2d drawn : 0;
 
 // Where on the target, from its top left (0, 0) to its bottom right (1, 1).
 varying vec2 layer_place;
-
-vec3 decoded(vec3 encoded) {
-    vec3 low = encoded / 12.92;
-    vec3 high = pow((encoded + vec3(0.055)) / 1.055, vec3(2.4));
-    return mix(low, high, step(vec3(0.04045), encoded));
-}
 
 vertex {
     vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The sRGB encoding eight-bit pictures keep colours in, and its inverse.
+
+// A linear colour as the eight-bit picture keeps it.
+vec3 encoded(vec3 linear_colour) {
+    vec3 low = linear_colour * 12.92;
+    vec3 high = vec3(1.055) * pow(max(linear_colour, vec3(0.0031308)), vec3(1.0 / 2.4)) - vec3(0.055);
+    return vec3(linear_colour.x <= 0.0031308 ? low.x : high.x, linear_colour.y <= 0.0031308 ? low.y : high.y,
+                linear_colour.z <= 0.0031308 ? low.z : high.z);
+}
+
+// An encoded colour as light again.
+vec3 decoded(vec3 encoded_colour) {
+    vec3 low = encoded_colour / 12.92;
+    vec3 high = pow((encoded_colour + vec3(0.055)) / 1.055, vec3(2.4));
+    return mix(low, high, step(vec3(0.04045), encoded_colour));
+}
