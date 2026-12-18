@@ -16,8 +16,8 @@ public sealed class XRPlugin : GamePlugin;
 
 /// <summary>
 /// The headset while the game runs: opened at the first frame on the game's own device, which then lets the headset set the
-/// pace, and taken round each frame, begun as the frame starts and ended once it is drawn. With no runtime, no headset or a
-/// session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
+/// pace, and taken round each frame, begun as the frame starts and ended once the 3D renderer has drawn the eyes. With no
+/// runtime, no headset or a session that ends, the game runs on the monitor and <see cref="MonitorReason"/> and the log say why.
 /// </summary>
 public sealed class XrService(GameApplication application) : GameService
 {
@@ -25,6 +25,8 @@ public sealed class XrService(GameApplication application) : GameService
     private const string NoGraphics = "the game has no graphics device";
 
     private bool _tried;
+    /// <summary>The 3D world's renderer, which draws the eyes while the headset is open; null with none.</summary>
+    private SceneRenderer3D? _renderer;
 
     /// <summary>The runtime to open instead of the installed one: the simulated runtime, which names a card no machine has.</summary>
     internal static XrRuntime? RuntimeForTests { get; set; }
@@ -56,8 +58,14 @@ public sealed class XrService(GameApplication application) : GameService
         OnMonitor(SessionEnded);
     }
 
-    // The eyes are drawn here, once the 3D renderer can.
-    private void FrameDrawn() => Headset?.EndFrame(drawn: false, 0, 0);
+    private void FrameDrawn()
+    {
+        if (Headset is not { } headset) return;
+        float near = 0, far = 0;
+        var drawn = headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics &&
+                    renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
+        headset.EndFrame(drawn, near, far);
+    }
 
     private void Open()
     {
@@ -79,6 +87,8 @@ public sealed class XrService(GameApplication application) : GameService
             return;
         }
         graphics.PacedElsewhere = true;
+        _renderer = application.Plugins.Service<Graphics3D>().Renderer;
+        if (_renderer is not null) _renderer.Mirroring = true;
         MonitorReason = null;
         Log.Info("The game shows in the headset, which sets the pace.");
     }
@@ -89,12 +99,14 @@ public sealed class XrService(GameApplication application) : GameService
         Log.Warning($"The game runs on the monitor: {why}");
     }
 
-    /// <summary>Lets go of the headset, its images first, and gives the pace back to the game.</summary>
+    /// <summary>Lets go of the headset, its images first, and gives the pace and the window's world back to the game.</summary>
     private void Close()
     {
         Headset?.Dispose();
         Headset = null;
         if (application.Graphics is { } graphics) graphics.PacedElsewhere = false;
+        if (_renderer is not null) _renderer.Mirroring = false;
+        _renderer = null;
     }
 
     protected override void Dispose(bool disposing)

@@ -24,6 +24,9 @@ public readonly struct CameraView3D
     public Vector3 Forward { get; init; }
     public bool Orthographic { get; init; }
     public Vector2 Jitter { get; init; }
+    /// <summary>The planes projected with: the lens's, kept apart and in front.</summary>
+    public float Near { get; init; }
+    public float Far { get; init; }
 
     /// <summary>The frames of the jitter's cycle for a world drawn <paramref name="drawn"/> pixels across and upscaled to
     /// <paramref name="picture"/>: eight times the square of the upscale, as FSR has it, so that the samples fall on as
@@ -36,15 +39,19 @@ public readonly struct CameraView3D
 
     /// <summary><paramref name="lens"/> placed at <paramref name="placed"/>, on a picture <paramref name="width"/> by
     /// <paramref name="height"/> pixels, jittered for frame <paramref name="frame"/> when it asks, through a cycle of
-    /// <paramref name="jitterLength"/> frames.</summary>
-    public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame, int jitterLength = JitterLength)
+    /// <paramref name="jitterLength"/> frames. A perspective lens seen through <paramref name="offAxis"/>, as a headset's
+    /// eye is, takes its angles in place of the field of view and the picture's aspect.</summary>
+    public static CameraView3D From(in Camera3D lens, in Transform3D placed, float width, float height, long frame,
+                                    int jitterLength = JitterLength, FieldOfView3D? offAxis = null)
     {
         var aspect = width / MathF.Max(height, 1);
         var near = MathF.Max(lens.Near, 1e-4f);
         var far = MathF.Max(lens.Far, near * 2);
         var projection = lens.Projection == Projection3D.Orthographic
             ? Matrix4x4.CreateOrthographic(lens.Size * aspect, lens.Size, near, far)
-            : Matrix4x4.CreatePerspectiveFieldOfView(Math.Clamp(lens.FieldOfView, 1e-3f, MathF.PI - 1e-3f), aspect, near, far);
+            : offAxis is { } eye
+                ? Matrix4x4.CreatePerspectiveOffCenter(near * MathF.Tan(eye.Left), near * MathF.Tan(eye.Right), near * MathF.Tan(eye.Down), near * MathF.Tan(eye.Up), near, far)
+                : Matrix4x4.CreatePerspectiveFieldOfView(Math.Clamp(lens.FieldOfView, 1e-3f, MathF.PI - 1e-3f), aspect, near, far);
         projection *= Reversed;
         var world = Matrix4x4.CreateFromQuaternion(placed.Rotation) * Matrix4x4.CreateTranslation(placed.Position);
         Matrix4x4.Invert(world, out var view);
@@ -58,7 +65,7 @@ public readonly struct CameraView3D
             View = view, Projection = projection, PlainViewProjection = plain,
             ViewProjection = lens.Jitter ? Jittered(plain, shift) : plain,
             Eye = placed.Position, Forward = Vector3.Transform(-Vector3.UnitZ, placed.Rotation),
-            Orthographic = lens.Projection == Projection3D.Orthographic, Jitter = jitter,
+            Orthographic = lens.Projection == Projection3D.Orthographic, Jitter = jitter, Near = near, Far = far,
         };
     }
 

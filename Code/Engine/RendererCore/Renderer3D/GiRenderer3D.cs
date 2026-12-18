@@ -235,8 +235,9 @@ internal sealed class GiRenderer3D : IDisposable
         }, new byte[AtlasWidth * AtlasHeight * 8], "3D GI atlas");
 
     /// <summary>Reads the world's settings and readies the frame's fields, probes and block round
-    /// <paramref name="eye"/>. Returns whether a texture or buffer the graph holds was made again.</summary>
-    public bool Update(GameWorld world, GpuScene scene, GeometryPool pool, MaterialTable materials, LightList lights, Vector3 eye, bool orthographic, uint frame)
+    /// <paramref name="eye"/>, the screen's passes left out where <paramref name="noScreen"/>. Returns whether a texture
+    /// or buffer the graph holds was made again.</summary>
+    public bool Update(GameWorld world, GpuScene scene, GeometryPool pool, MaterialTable materials, LightList lights, Vector3 eye, bool noScreen, uint frame)
     {
         var remade = false;
         if (_copied)
@@ -291,9 +292,9 @@ internal sealed class GiRenderer3D : IDisposable
         ChooseHitLights(lights, eye);
         var flags = GiFlags.Probes | GiFlags.Field;
         if (settings.Bounce) flags |= GiFlags.Bounces;
-        // The screen's passes take the view as a perspective camera's.
-        ScreenLight = settings.ScreenSpace && ScreenLightAllowed && !orthographic;
-        ScreenReflections = settings.Reflections && ScreenReflectionsAllowed && !orthographic;
+        // The screen's passes take the view as a perspective camera's, and a picture no other view of the frame shares.
+        ScreenLight = settings.ScreenSpace && ScreenLightAllowed && !noScreen;
+        ScreenReflections = settings.Reflections && ScreenReflectionsAllowed && !noScreen;
         if (ScreenLight) flags |= GiFlags.Screen;
         if (ScreenReflections) flags |= GiFlags.Reflections;
         if (_lightmap is not null) flags |= GiFlags.Lightmap;

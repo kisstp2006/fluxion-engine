@@ -393,8 +393,10 @@ internal sealed class ShadowPlanner
         var up0 = MathF.Abs(way.Y) > 0.9f ? Vector3.UnitZ : Vector3.UnitY;
         var right = Vector3.Normalize(Vector3.Cross(up0, -way));
         var up = Vector3.Cross(-way, right);
-        // The camera's half width and height a unit away (a perspective one's) or anywhere (an orthographic one's).
-        var (tanX, tanY) = (1 / camera.Projection.M11, 1 / camera.Projection.M22);
+        // The camera's half width and height a unit away (a perspective one's) or anywhere (an orthographic one's), to
+        // the farther edge of an off-axis one, so that the slices hold its corners.
+        var projection = camera.Projection;
+        var (tanX, tanY) = ((1 + MathF.Abs(projection.M31)) / projection.M11, (1 + MathF.Abs(projection.M32)) / projection.M22);
         var first = ViewCount;
         for (var cascade = 0; cascade < count; cascade++)
         {

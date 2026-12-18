@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
-// no runtime or no headset, the simulated headset taking the frames, and a lost session handing the game back.
+// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes, and a lost session
+// handing the game back.
+using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Plugins.XR;
 using Fluxion.Plugins.XR.Testing;
+using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 using Fluxion.Xr;
 using Fluxion.Xr.Simulation;
@@ -17,6 +21,7 @@ const int FocusedFrames = 5;
 const int SteadyFrames = 10;
 const long NotAFormat = 999;
 const string RuntimeVariable = "XR_RUNTIME_JSON";
+const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 var checks = 0;
 void Check(bool condition, string what)
 {
@@ -57,6 +62,15 @@ void RunFrames(GameApplication application, int count)
 
 bool SameFov(Fovf one, Fovf other) =>
     one.AngleLeft == other.AngleLeft && one.AngleRight == other.AngleRight && one.AngleUp == other.AngleUp && one.AngleDown == other.AngleDown;
+
+// The pixel, from the top left, where a point lands for an eye looking down -z through a lens.
+(int X, int Y) Expected(Vector3 point, Vector3 eye, Fovf lens)
+{
+    var tanX = (point.X - eye.X) / (eye.Z - point.Z);
+    var tanY = (point.Y - eye.Y) / (eye.Z - point.Z);
+    var (tanLeft, tanRight, tanUp, tanDown) = (MathF.Tan(lens.AngleLeft), MathF.Tan(lens.AngleRight), MathF.Tan(lens.AngleUp), MathF.Tan(lens.AngleDown));
+    return ((int)((tanX - tanLeft) / (tanRight - tanLeft) * RhiSwapchainImages.EyeSize), (int)((tanUp - tanY) / (tanUp - tanDown) * RhiSwapchainImages.EyeSize));
+}
 
 // ---- FrameDrawnFollowsTheDraw --------------------------------------------------------------------
 
@@ -178,6 +192,41 @@ using (var run = WithHeadset())
     Check(allocated == 0 && !headset.IsDrawing && !headset.IsLost, $"a steady headset frame takes no memory: {allocated} bytes");
 }
 
+// ---- TheServiceDrawsTheWorldIntoTheEyes ----------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var world = run.Application.State!.World;
+    world.ModuleOrAdd<Scene3D>();
+    var graphics3D = run.Application.Plugins.Service<Graphics3D>();
+    var red = graphics3D.AddMaterial("red", new Material { Name = "red", Color = new Vector4(1, 0, 0, 1), Unlit = true });
+    var box = new Vector3(0, 0, -0.6f);
+    // Clipped rather than AgX's curve, so that a red of one shows as red; exposed at one.
+    world.Spawn(new Environment3D { Tonemap = Tonemap3D.Clip });
+    world.Spawn(Transform3D.At(0, 0, 0), Camera3D.Perspective(MathF.PI / 3, Near, Far), Exposure3D.At(MathF.Log2(1 / 1.2f)));
+    world.Spawn(Transform3D.At(box), MeshInstance3D.Of(graphics3D.AddMesh("red box", Mesh3D.Box(new Vector3(0.1f, 0.1f, 0.001f), red))));
+    RunFrames(run.Application, StartingFrames);
+    run.Simulated.Show();
+    run.Simulated.Focus();
+    RunFrames(run.Application, Frames);
+    var headset = run.Service.Headset;
+    Check(headset is not null, $"the headset is open: {run.Service.MonitorReason}");
+    var device = run.Application.Graphics!.Device;
+    var image = headset!.Eye(XrHeadset.Left).Color;
+    var (redAt, blueAt) = device.InfoOf(image).Format is Format.Bgra8UnormSrgb or Format.Bgra8Unorm ? (2, 0) : (0, 2);
+    var pixels = new byte[RhiSwapchainImages.EyeSize * RhiSwapchainImages.EyeSize * 4];
+    device.ReadTexture(image, pixels);
+    var (x, y) = Expected(box, new Vector3(-HalfEyes, 0, 0), RhiSwapchainImages.TestHeadset.LeftFov);
+    var at = (y * (int)RhiSwapchainImages.EyeSize + x) * 4;
+    Check(pixels[at + redAt] > 200 && pixels[at + 1] < 60 && pixels[at + blueAt] < 60,
+          $"the left eye's image shows the red box at ({x}, {y}): ({pixels[at + redAt]}, {pixels[at + 1]}, {pixels[at + blueAt]})");
+    var views = run.Simulated.LastFrame.Layers[0].Views;
+    for (var eye = 0; eye < XrHeadset.EyeCount; eye++)
+        Check(views[eye].DepthPresent && views[eye].NearZ == Far && views[eye].FarZ == Near,
+              $"eye {eye} hands over its depth, reversed between the camera's planes: {views[eye].DepthPresent}, {views[eye].NearZ}, {views[eye].FarZ}");
+    Check(graphics3D.Renderer?.Mirroring == true, "the window's 3D layer leaves the world to the eyes");
+}
+
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------
 
 using (var run = WithHeadset())
@@ -192,6 +241,7 @@ using (var run = WithHeadset())
     RunFrames(run.Application, StartingFrames);
     Check(run.Service.Headset is null && run.Service.MonitorReason is not null, $"a lost session lets the headset go: {run.Service.MonitorReason}");
     Check(!run.Application.Graphics!.PacedElsewhere, "and gives the pace back to the game");
+    Check(run.Application.Plugins.Service<Graphics3D>().Renderer?.Mirroring == false, "and the world back to the window");
     Check(run.Simulated.LiveSessionCount == 0 && run.Simulated.LiveInstanceCount == 0, "and leaves no session or instance behind");
     Check(run.Images.MostWrappersAtDestroy == 0, $"its wrappers went before their swapchains: {run.Images.MostWrappersAtDestroy} were alive");
 }
