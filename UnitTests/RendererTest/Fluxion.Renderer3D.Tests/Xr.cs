@@ -14,7 +14,7 @@ using Fluxion.Xr.Simulation;
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
 /// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
 /// exposed as set or metered, and without depth of field or motion blur, the VR preset holding its floor, and the box
-/// drawn through the simulated headset into the images its runtime shows.</summary>
+/// drawn through the simulated headset into the images its runtime shows, both eyes timed on the GPU.</summary>
 static class Xr
 {
     /// <summary>Each eye's side in pixels.</summary>
@@ -147,12 +147,12 @@ static class Xr
     }
 
     /// <summary>TheVrPresetHoldsTheFloor: the preset both eyes start from in a headset draws at seven tenths of its size
-    /// or more, and leaves the screen's light and reflections out.</summary>
+    /// or more, with soft shadows, and leaves the screen's light and reflections out.</summary>
     public static void TheVrPresetHoldsTheFloor(Action<bool, string> check)
     {
         var vr = QualityPreset3D.Vr;
-        check(Limit.AtLeast(vr.RenderScale, LeastVrScale) && !vr.ScreenLight && !vr.ScreenReflections,
-              $"the VR preset draws at {vr.RenderScale} of the headset's size, the screen's light {vr.ScreenLight} and reflections {vr.ScreenReflections}");
+        check(Limit.AtLeast(vr.RenderScale, LeastVrScale) && vr.ShadowFilter == ShadowFilter3D.Soft && !vr.ScreenLight && !vr.ScreenReflections,
+              $"the VR preset draws at {vr.RenderScale} of the headset's size, its shadows {vr.ShadowFilter}, the screen's light {vr.ScreenLight} and reflections {vr.ScreenReflections}");
     }
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -376,7 +376,7 @@ static class Xr
     /// <summary>The red box through the simulated headset, which each part opens on the device and lets go of before
     /// its runtime: nothing drawn until the headset is visible, each eye's picture where it should be in the image the
     /// runtime shows, the eyes' depth in the layer and none without the extension, a lost session letting go of its
-    /// images before their swapchains, and a steady headset frame taking no memory.</summary>
+    /// images before their swapchains, a steady headset frame taking no memory, and the GPU's time over both eyes read.</summary>
     public static void Headset(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         NothingIsDrawnUntilVisible(graphics, files, path, check);
@@ -385,6 +385,7 @@ static class Xr
         WithoutTheDepthExtensionTheLayerHasNoDepth(graphics, files, path, check);
         ALostSessionLetsGoInOrder(graphics, files, path, check);
         ASteadyXrFrameAllocatesNothing(graphics, files, path, check);
+        TheEyesAreTimed(graphics, files, path, check);
     }
 
     private static void NothingIsDrawnUntilVisible(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -504,6 +505,19 @@ static class Xr
         check(drawn == SteadyFrames && allocated == 0, $"{path}: a steady headset frame takes no memory: {allocated} bytes over {drawn} drawn frames");
     }
 
+    private static void TheEyesAreTimed(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        var drawing = true;
+        run.Frame();
+        for (var frame = 0; frame < ShownFrames; frame++) drawing &= run.Frame();
+        // The eyes' times are read without waiting: reading an image waits for the GPU, so the next frame finds them.
+        graphics.Device.ReadTexture(run.Headset.Eye(XrHeadset.Left).Color, new byte[EyeSide * EyeSide * 4]);
+        drawing &= run.Frame();
+        var timing = run.Headset.Timing;
+        check(drawing && timing.EyesTimed > 0 && timing.MedianEyesMilliseconds > 0, $"{path}: the GPU's time over both eyes is read through the headset: {timing}");
+    }
+
     /// <summary>The unlit red box before a camera at the origin.</summary>
     private static Stage RedBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
     {
@@ -608,14 +622,15 @@ static class Xr
             return drawing;
         }
 
-        /// <summary>The rest of a frame begun: the world stepped, the eyes drawn where <paramref name="drawing"/>, and the
-        /// frame ended.</summary>
+        /// <summary>The rest of a frame begun: the world stepped, the eyes drawn where <paramref name="drawing"/>, the
+        /// frame ended, and the eyes timed where they were drawn.</summary>
         public void Finish(bool drawing)
         {
             Stage.Step();
             var (near, far) = (0f, 0f);
             var drawn = drawing && Stage.Renderer.RenderEyes(Stage.Graphics, Headset.Eye(XrHeadset.Left), Headset.Eye(XrHeadset.Right), out near, out far);
             Headset.EndFrame(drawn, near, far);
+            if (drawn) Headset.TimeEyes(Stage.Renderer);
         }
 
         public void Dispose()

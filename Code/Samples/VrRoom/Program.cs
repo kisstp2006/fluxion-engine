@@ -13,6 +13,8 @@ Console.WriteLine("Put the headset on to stand in the room, or watch it here. R 
 application.SetState(new VrRoomGame());
 application.Run();
 
+// Written while the headset is still open, with how its frames came: the runtime's own log of its shutdown follows the
+// application's end.
 var xr = application.Plugins.Service<XrService>();
-Console.WriteLine($"{application.FrameCount} frames, {(xr.Headset is not null ? "in the headset" : $"on the monitor: {xr.MonitorReason}")}");
+Console.WriteLine($"{application.FrameCount} frames, {(xr.Headset is { } headset ? $"in the headset. {headset.Timing}" : $"on the monitor: {xr.MonitorReason}")}");
 if (options.CapturePath is { } capture) Console.WriteLine($"wrote {capture}");

@@ -54,8 +54,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint RegionCount = 4, KindCount = 2;
     private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
     /// <summary>The GPU timing marks a frame puts down, which <see cref="ReadStats"/> reads: a second eye puts down the same
-    /// ones after the first eye's, so a frame of two eyes keeps the second eye's.</summary>
-    internal const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
+    /// ones after the first eye's, so a frame of two eyes keeps the second eye's. The first eye of two also puts down its
+    /// start and its picture's end as its own, for <see cref="TryReadEyesMilliseconds"/>; the passes are timed after them.</summary>
+    internal const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstEyeStart = 3, MarkFirstEyeShaded = 4, MarkFirstPass = 5;
+    /// <summary>The marks <see cref="TryReadEyesMilliseconds"/> needs.</summary>
+    private const uint EyeMarks = 1u << (int)MarkStart | 1u << (int)MarkShaded | 1u << (int)MarkFirstEyeStart | 1u << (int)MarkFirstEyeShaded;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
@@ -207,6 +210,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Whether the frame is drawn for <see cref="_eye"/>, as <see cref="RenderEyes"/> draws it.</summary>
     private bool _stereo;
     private StereoEye3D _eye;
+    /// <summary>Whether the frame is the first eye <see cref="RenderEyes"/> draws: this renderer's, not its second eye's.</summary>
+    private bool FirstEye => _stereo && _owner is null;
     private Texture _localBlurred;
     private uint _texelsPerTile = 1, _decalTexelsPerTile = 1, _localWidth, _localHeight;
     /// <summary>Whether the tiles hold the box decals' rows under the lights'.</summary>
@@ -1593,7 +1598,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
         _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
             .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
-        _post.BuildSmaa(graph, () => _target, list => list.Timestamp(MarkShaded));
+        _post.BuildSmaa(graph, () => _target, MarkShadedIn);
         _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
         graph.Compile();
         _built = true;
@@ -1652,6 +1657,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private void Reset(CommandList list)
     {
         list.Timestamp(MarkStart);
+        if (FirstEye) list.Timestamp(MarkFirstEyeStart);
         list.SetPipeline(_reset);
         list.SetStorageBuffer(0, _counters);
         list.Dispatch(Counter.Words / Counter.ResetGroup);
@@ -2479,7 +2485,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         BindTone(list);
         list.Draw(3);
         list.EndPass();
-        if (!_post.SmaaOn) list.Timestamp(MarkShaded);
+        if (!_post.SmaaOn) MarkShadedIn(list);
+    }
+
+    /// <summary>Where the frame's picture is done: for the first eye of two, also as that eye's own end.</summary>
+    private void MarkShadedIn(CommandList list)
+    {
+        list.Timestamp(MarkShaded);
+        if (FirstEye) list.Timestamp(MarkFirstEyeShaded);
     }
 
     /// <summary>The "mirror" pass: the left eye toned again, into the picture the window shows while a headset shows
@@ -2552,6 +2565,21 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             read[Counter.MeshletsDropped + (int)CullResult.OutsideFrustum], read[Counter.MeshletsDropped + (int)CullResult.FacingAway],
             read[Counter.MeshletsDropped + (int)CullResult.TooSmall], read[Counter.MeshletsDropped + (int)CullResult.Hidden],
             read[Counter.Clusters], read[Counter.Triangles], read[Counter.Overflow], culling, frame);
+    }
+
+    /// <summary>The GPU's time over both eyes of the newest frame <see cref="RenderEyes"/> drew that the GPU has finished,
+    /// each eye's from its start to its picture as <see cref="ReadStats"/> times a frame, added together, in milliseconds.
+    /// It never waits: false where the device keeps no timings or the frames finished since the device's timings were last
+    /// read were not drawn for two eyes. Reading closes the timings of the frames drawn since, so it is read once a frame,
+    /// after the eyes.</summary>
+    public bool TryReadEyesMilliseconds(out double milliseconds)
+    {
+        milliseconds = 0;
+        if (!_device.TryGetTimings(out var timings) || (timings.Kept & EyeMarks) != EyeMarks) return false;
+        var first = timings.Marks[(int)MarkFirstEyeShaded] - timings.Marks[(int)MarkFirstEyeStart];
+        var second = timings.Marks[(int)MarkShaded] - timings.Marks[(int)MarkStart];
+        milliseconds = (first + second) / NanosecondsPerMillisecond;
+        return true;
     }
 
     public void Dispose()

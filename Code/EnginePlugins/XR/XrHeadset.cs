@@ -11,9 +11,10 @@ namespace Fluxion.Plugins.XR;
 /// An OpenXR headset on the game's own graphics device: the instance, system, session, spaces and swapchains, each eye's
 /// images wrapped for the renderer, the hands' actions, and the frame loop. <see cref="BeginFrame"/> takes the runtime's
 /// events and begins a frame, reading the hands while the game has the focus and acquiring the eyes' images when the
-/// headset shows the game; <see cref="EndFrame"/> hands them back and ends it. The head, the hands and the eyes are read in
-/// the play space, which <see cref="UseFloor"/> and <see cref="Recenter"/> place. The frame calls never throw for the
-/// runtime's answers: a loss shows as <see cref="IsLost"/>.
+/// headset shows the game; <see cref="EndFrame"/> hands them back and ends it; <see cref="Timing"/> says how the frames
+/// came. The head, the hands and the eyes are read in the play space, which <see cref="UseFloor"/> and
+/// <see cref="Recenter"/> place. The frame calls never throw for the runtime's answers: a loss shows as
+/// <see cref="IsLost"/>.
 /// </summary>
 public sealed class XrHeadset : IDisposable
 {
@@ -32,6 +33,8 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The least squared length of the head's facing along the floor that says which way it faces: below it the
     /// head looks less than a tenth of a degree from straight up or down.</summary>
     private const float LeastLevelFacing = 1e-6f;
+
+    private const double NanosecondsPerSecond = 1e9;
 
     private const string HandActions = "fluxion-rig";
     private const string AimPath = "/input/aim/pose", GripPath = "/input/grip/pose";
@@ -69,6 +72,7 @@ public sealed class XrHeadset : IDisposable
     private readonly XrSpace?[] _handSpaces = new XrSpace?[HandSlots];
     private readonly Posef[] _hands = new Posef[HandSlots];
     private readonly bool[] _handsTracked = new bool[HandSlots];
+    private readonly XrFrameRecord _record = new();
     private XrSession? _session;
     /// <summary>The play space, where the head, the hands and the eyes are read and the eyes are shown.</summary>
     private XrSpace? _play;
@@ -113,6 +117,9 @@ public sealed class XrHeadset : IDisposable
 
     /// <summary>The head in the play space, at the predicted display time of the last frame that showed the game.</summary>
     public Posef Head { get; private set; } = Posef.Identity;
+
+    /// <summary>How the frames came since the headset opened, with the eyes' GPU times <see cref="TimeEyes"/> took.</summary>
+    public XrFrameTiming Timing => _record.Read(RefreshRate);
 
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
     internal int LiveWrappers => _chains.Sum(chain => chain?.Images.Count(image => !image.IsNone) ?? 0);
@@ -261,7 +268,8 @@ public sealed class XrHeadset : IDisposable
     private Chain ColorOf(int eye) => _chains[eye]!;
 
     /// <summary>
-    /// Takes the runtime's events and, while the session runs, waits for and begins the next frame. While the game has the
+    /// Takes the runtime's events and, while the session runs, waits for and begins the next frame, noting for
+    /// <see cref="Timing"/> when it came and whether it is to draw. While the game has the
     /// focus it reads the hands. When the headset shows the game it locates the eyes and the head, acquires and waits for
     /// the four images and fills <see cref="Eye"/>, and <see cref="IsDrawing"/> turns true. A call the runtime refuses
     /// means no drawing this frame.
@@ -274,9 +282,13 @@ public sealed class XrHeadset : IDisposable
         TakeEvents(session);
         if (_instance.IsLost) Lose(InstanceLost);
         else if (session.IsLost) Lose(SessionLost);
-        if (IsLost || !session.IsRunning) return;
-
-        if (session.WaitFrame(out _frame) < 0 || session.BeginFrame() < 0) return;
+        if (IsLost || !session.IsRunning || session.WaitFrame(out _frame) < 0)
+        {
+            _record.Paused();
+            return;
+        }
+        _record.Waited(System.Diagnostics.Stopwatch.GetTimestamp(), _frame.ShouldRender, DisplayPeriod(session));
+        if (session.BeginFrame() < 0) return;
         _frameBegun = true;
         if (session.State == SessionState.Focused) LocateHands(session);
         if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
@@ -331,6 +343,22 @@ public sealed class XrHeadset : IDisposable
             if (released) AddProjection(session, drawn && HasDepth, near, far);
         }
         session.EndFrame(_frame.PredictedDisplayTime, _blendMode);
+        _record.Ended();
+    }
+
+    /// <summary>The display's period in seconds, from the session's refresh rate, or as the runtime predicted it for this
+    /// frame where it says no rate.</summary>
+    private double DisplayPeriod(XrSession session)
+    {
+        var rate = session.RefreshRate;
+        return rate > 0 ? 1d / rate : _frame.PredictedDisplayPeriod / NanosecondsPerSecond;
+    }
+
+    /// <summary>Adds to <see cref="Timing"/> the GPU's time over both eyes of the newest frame <paramref name="renderer"/>
+    /// drew for them that the GPU has finished, read without waiting: called once after each frame whose eyes were drawn.</summary>
+    public void TimeEyes(SceneRenderer3D renderer)
+    {
+        if (renderer.TryReadEyesMilliseconds(out var milliseconds)) _record.EyesTook(milliseconds);
     }
 
     /// <summary>Where a hand aims or is held in the play space this frame; false unless the game has the focus and the
