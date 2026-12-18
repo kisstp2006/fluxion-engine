@@ -87,6 +87,13 @@ public sealed class RenderGraph
     /// <summary>The passes in the order they run.</summary>
     public IEnumerable<string> Order => _ordered.Select(pass => pass.Name);
 
+    /// <summary>The passes turned on for the frame, in the order they run.</summary>
+    public IEnumerable<string> Enabled => _ordered.Where(pass => pass.Enabled).Select(pass => pass.Name);
+
+    /// <summary>Whether the passes and their targets are laid out as they are now: false after a pass or a target is
+    /// added or a target resized, until <see cref="Compile"/>.</summary>
+    public bool Compiled => _compiled;
+
     /// <summary>A timestamp after each pass on the drawing queue, from mark <paramref name="firstMark"/> on, for
     /// <see cref="PassTimings"/>; none for -1.</summary>
     public void Profile(int firstMark) => (_profiledFrom, _profiledTo) = (firstMark, firstMark);

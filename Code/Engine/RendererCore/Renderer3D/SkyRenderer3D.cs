@@ -73,14 +73,7 @@ internal sealed class SkyRenderer3D : IDisposable
     {
         _device = device;
         _leader = leader;
-        _transmittance = shaders.CreateCompute("sky-transmittance");
-        _multiscatter = shaders.CreateCompute("sky-multiscatter");
-        _skyView = shaders.CreateCompute("sky-view");
         _aerial = shaders.CreateCompute("sky-aerial");
-        _capture = shaders.CreateCompute("sky-env-capture");
-        _mips = shaders.CreateCompute("env-mips");
-        _filter = shaders.CreateCompute("env-filter");
-        _cloudNoiseMaker = shaders.CreateCompute("cloud-noise");
         _cloudMarch = shaders.CreateCompute("cloud-march");
         var (drawShader, _) = shaders.Create("sky-draw");
         _draw = device.CreatePipeline(new PipelineSetup
@@ -106,6 +99,14 @@ internal sealed class SkyRenderer3D : IDisposable
                 (leader._noise, leader._transmittanceLut, leader._multiscatterLut, leader._skyViewLut, leader.Atlas, leader._scratch, leader._jobs);
             return;
         }
+        // What only a sky of its own runs: the lookups, the environment and the clouds' noise.
+        _transmittance = shaders.CreateCompute("sky-transmittance");
+        _multiscatter = shaders.CreateCompute("sky-multiscatter");
+        _skyView = shaders.CreateCompute("sky-view");
+        _capture = shaders.CreateCompute("sky-env-capture");
+        _mips = shaders.CreateCompute("env-mips");
+        _filter = shaders.CreateCompute("env-filter");
+        _cloudNoiseMaker = shaders.CreateCompute("cloud-noise");
         _noise = Lookup(NoiseSide, NoiseSide, "3D cloud noise");
         _transmittanceLut = Lookup(TransmittanceWidth, TransmittanceHeight, "3D sky transmittance");
         _multiscatterLut = Lookup(MultiscatterSide, MultiscatterSide, "3D sky multiple scattering");
@@ -497,11 +498,12 @@ internal sealed class SkyRenderer3D : IDisposable
 
     public void Dispose()
     {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _aerial, _draw, _capture, _mips, _filter, _cloudNoiseMaker, _cloudMarch]) _device.Destroy(pipeline);
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_aerial, _draw, _cloudMarch]) _device.Destroy(pipeline);
         foreach (var texture in _clouds) _device.Destroy(texture);
         _device.Destroy(_uniform);
         if (_leader is null)
         {
+            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_transmittance, _multiscatter, _skyView, _capture, _mips, _filter, _cloudNoiseMaker]) _device.Destroy(pipeline);
             foreach (var texture in (ReadOnlySpan<Texture>)[_transmittanceLut, _multiscatterLut, _skyViewLut, Atlas, _scratch, _noise]) _device.Destroy(texture);
             _device.Destroy(_jobs);
         }
