@@ -1,7 +1,8 @@
 @echo off
 rem SPDX-License-Identifier: BSD-3-Clause
 rem Downloads Crytek Sponza into Sponza\ beside this script, for the Sponza sample: a sparse, blob-less clone of
-rem KhronosGroup/glTF-Sample-Assets that holds only Models/Sponza, moved into place. It needs git.
+rem KhronosGroup/glTF-Sample-Assets that holds only Models/Sponza, moved into place. It needs git. Paths are echoed in
+rem quotes and no block holds one, so a folder named with ) or & reads as it is.
 setlocal
 set "SOURCE=https://github.com/KhronosGroup/glTF-Sample-Assets.git"
 set "TARGET=%~dp0Sponza"
@@ -9,10 +10,7 @@ set "CLONE=%~dp0Sponza.download"
 
 echo Crytek Sponza, (c) 2016 Crytek, under the CRYENGINE Limited License Agreement: https://www.cryengine.com/ce-terms
 echo From KhronosGroup/glTF-Sample-Assets, whose LICENSE.md for it says so: %SOURCE%
-if exist "%TARGET%\glTF\Sponza.gltf" (
-    echo Sponza is already in %TARGET%.
-    exit /b 0
-)
+if exist "%TARGET%\glTF\Sponza.gltf" goto :present
 where git >nul 2>nul || goto :no_git
 if exist "%CLONE%" rmdir /s /q "%CLONE%"
 git clone --depth 1 --filter=blob:none --sparse "%SOURCE%" "%CLONE%" || goto :failed
@@ -21,7 +19,11 @@ if not exist "%CLONE%\Models\Sponza\glTF\Sponza.gltf" goto :failed
 if exist "%TARGET%" rmdir /s /q "%TARGET%"
 move "%CLONE%\Models\Sponza" "%TARGET%" >nul || goto :failed
 rmdir /s /q "%CLONE%"
-echo Sponza is in %TARGET%.
+echo Sponza is in "%TARGET%".
+exit /b 0
+
+:present
+echo Sponza is already in "%TARGET%".
 exit /b 0
 
 :no_git
