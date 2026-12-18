@@ -39,13 +39,23 @@ public sealed record ViewedModel
     public required Vector3 SunWay { get; init; }
 
     /// <summary>The model's file, where <see cref="Variable"/> names it or its folder, else where <see cref="Script"/>
-    /// downloads it; null where it is not there.</summary>
+    /// downloads it; null where it is not there. A variable naming no model is said and passed over.</summary>
     public string? Find()
     {
-        var place = Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } given ? given
-            : ScenesFolder() is { } scenes ? Path.Combine(scenes, DownloadFolder) : null;
-        var file = place is not null && Directory.Exists(place) ? Path.Combine(place, FileName) : place;
-        return file is not null && File.Exists(file) ? file : null;
+        if (Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } given)
+        {
+            if (FileAt(given) is { } named) return named;
+            Console.Error.WriteLine($"{Variable} names {given}, where there is no {FileName}, so it is ignored.");
+        }
+        return ScenesFolder() is { } scenes ? FileAt(Path.Combine(scenes, DownloadFolder)) : null;
+    }
+
+    /// <summary>The model's file at <paramref name="place"/>, the file itself or the folder it is in; null where it is
+    /// not there.</summary>
+    private string? FileAt(string place)
+    {
+        var file = Directory.Exists(place) ? Path.Combine(place, FileName) : place;
+        return File.Exists(file) ? file : null;
     }
 
     /// <summary>What to do to get it.</summary>
@@ -90,7 +100,8 @@ public static class ModelViewer
             GraphicsBackend = Fluxion.Rhi.Backend.D3D12,
         });
         Console.WriteLine($"Reading {file}");
-        var model = Read(file);
+        // Given back once the renderer has its own, or here when the game never got as far.
+        using var model = Read(file);
         using var application = new GameApplication(options);
         Console.WriteLine("Hold the right mouse button to look round. WASD moves, Q and E go down and up, Shift is faster. In a headset the " +
                           "same keys move you and R recentres you on the headset. Escape leaves.");
@@ -152,7 +163,7 @@ public sealed class ModelViewerGame(ViewedModel viewed, ImportedModel model) : G
             Matrix4x4.Decompose(Placed(node), out var scale, out var rotation, out var position);
             World.Spawn(new Transform3D { Position = position, Rotation = rotation, Scale = scale }, MeshInstance3D.Of(meshes[mesh]));
         }
-        // The renderer has its own of every mesh and picture now.
+        // The renderer has its own of every mesh and picture now, so the model is given back at once.
         model.Dispose();
 
         World.Spawn(Sky3D.Clear);

@@ -22,9 +22,10 @@ exits with code 1 and says why when the download fails.
   through `https://developer.nvidia.com/downloads/bistro`, which hands out
   a signed link that expires. A zip already saved is unpacked instead:
   the one given as the argument, `download-bistro.bat D:\Bistro_v5_2.zip`,
-  or `Bistro_v5_2.zip` in the Downloads folder. If the link stops leading
-  to the zip without a browser, the `.bat` opens the page in the browser,
-  and once the zip is saved there, running it again unpacks it.
+  or `Bistro_v5_2.zip` in the Downloads folder, for which a fresh one is
+  downloaded if it does not unpack. If the link stops leading to the zip
+  without a browser, the `.bat` opens the page in the browser, and once
+  the zip is saved there, running it again unpacks it.
 
 ## The samples
 
@@ -37,7 +38,8 @@ Each reads its model at run time and lights it as the renderer's
 benchmarks do: the sun with its shadow, the sky, the light from
 everywhere and AgX. `FLUXION_SPONZA` (the glTF or its folder) and
 `FLUXION_BISTRO` (the folder Bistro was unpacked to) name a model kept
-elsewhere, as for the renderer's tests. Without its model a sample says
+elsewhere, as for the renderer's tests; one that names no model is said
+and passed over for the download here. Without its model a sample says
 which `.bat` to run and exits with code 2.
 
 - **On the monitor:** hold the right mouse button to look round. WASD
