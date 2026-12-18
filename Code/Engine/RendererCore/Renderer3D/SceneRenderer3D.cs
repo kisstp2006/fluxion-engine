@@ -275,7 +275,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
     private Vector3 _cullingEye, _cullingForward;
-    /// <summary>How many pixels a unit of error covers a unit from the culling camera, over how many are too many.</summary>
+    /// <summary>How many of the picture's pixels a unit of error covers a unit from the culling camera, over how many are
+    /// too many: the levels are chosen for the picture an upscale shows, as the streamed levels and the pictures' mip bias
+    /// are, not for the smaller world drawn into it.</summary>
     private float _cullingDetail;
     private bool _cullingOrthographic, _hasPrevious;
     private uint _viewLayers = uint.MaxValue;
@@ -924,7 +926,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
-            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis), scene.LodErrorPixels, _height);
+            Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis), scene.LodErrorPixels, _outHeight);
             remade = Pool.Upload();
             remade |= Scene.Upload();
             Materials.PlaceLive(graphics.Views);
@@ -1607,7 +1609,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         {
             _cullingPrevious = _hasPrevious ? _cullingPlain : plain;
             (_cullingPlain, _cullingEye, _cullingForward, _cullingOrthographic) = (plain, _camera.Eye, _camera.Forward, _camera.Orthographic);
-            _cullingDetail = _camera.Projection.M22 * _height / 2 / MathF.Max(scene.LodErrorPixels, Scene3D.LeastLodErrorPixels);
+            _cullingDetail = _camera.Projection.M22 * _outHeight / 2 / MathF.Max(scene.LodErrorPixels, Scene3D.LeastLodErrorPixels);
         }
         else _cullingPrevious = _cullingPlain;
         var view = new ViewBlock
