@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.XR</RootNamespace>
+    <Description>The 3D world in an OpenXR headset: the plugin opens a session on the game's own graphics device at its first frame, lets the headset set the pace, wraps each eye's swapchain images for the 3D renderer and ends every frame it begins; with no runtime, no headset or a lost session the game stays on the monitor and the log says why.</Description>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-xr/Code/XR/Fluxion.Xr/Fluxion.Xr.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <InternalsVisibleTo Include="Fluxion.XRPlugin.Tests" />
+    <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
+  </ItemGroup>
+</Project>

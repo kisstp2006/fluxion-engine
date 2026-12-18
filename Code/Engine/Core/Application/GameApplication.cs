@@ -59,7 +59,8 @@ public sealed class GameApplicationOptions
     /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl|gles</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
     /// window, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
-    /// each frame cost goes. Anything else is the game's own.</summary>
+    /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's.
+    /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
         var options = defaults ?? new GameApplicationOptions();
@@ -109,6 +110,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--stats" when next is not null:
                     options.StatsPath = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--plugin" when next is not null:
+                    options.Plugins = [.. options.Plugins, next];
                     at++;
                     break;
                 case "--backend" when next is not null && Enum.TryParse<Fluxion.Rhi.Backend>(next, ignoreCase: true, out var backend):
@@ -246,6 +251,9 @@ public class GameApplication : IDisposable
     /// <summary>At the start of each frame, before anything of it runs: where code is swapped between frames.</summary>
     public event Action? FrameStarting;
 
+    /// <summary>After the frame is drawn, every frame, minimised too: where what draws beside the window ends its frame.</summary>
+    public event Action? FrameDrawn;
+
     private readonly DiagnosticsLayer? _diagnostics;
     private readonly ConsoleLogForwarder? _forwarder;
 
@@ -319,6 +327,7 @@ public class GameApplication : IDisposable
     {
         Plugins.SwapCode(reload);
         FrameStarting = reload.Remake(FrameStarting);
+        FrameDrawn = reload.Remake(FrameDrawn);
         Console.SwapCode(reload);
         Resources.SwapCode(reload);
         if (State is not { } state) return;
@@ -402,8 +411,9 @@ public class GameApplication : IDisposable
         FrameCount++;
         FrameStarting?.Invoke();
         Input.BeginFrame();
-        // A minimised game wakes for the window's events, or a few times a second to carry on.
-        if (Window?.IsIconified == true) Context.PumpWait(MinimizedWaitMilliseconds);
+        // A minimised game wakes for the window's events, or a few times a second to carry on; one paced elsewhere
+        // keeps that pace.
+        if (Window?.IsIconified == true && Graphics?.PacedElsewhere != true) Context.PumpWait(MinimizedWaitMilliseconds);
         else Context.Pump();
         while (Context.Poll(out var happened)) HandleEvent(happened);
         Input.Pads.Read(Context.Gamepads);
@@ -414,16 +424,17 @@ public class GameApplication : IDisposable
         State?.Update();
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         if (Graphics is not null && Window?.IsIconified != true) Graphics.DrawFrame();
+        FrameDrawn?.Invoke();
         if (_stats is not null)
         {
             var worked = System.Diagnostics.Stopwatch.GetTimestamp();
             _stats.Add(new FrameStats.Frame((float)(LastFrameSeconds * MillisecondsPerSecond), Milliseconds(now, worked),
                 Milliseconds(systemsStarted, drawStarted), Milliseconds(drawStarted, worked)));
         }
-        // A run of a set number of frames, or a capture, goes as fast as it can.
+        // A run of a set number of frames, or a capture, goes as fast as it can, and one paced elsewhere at that pace.
         // Each frame is due a frame after the last was due, not after it ended, so the timer's lateness does not add
         // up; one that fell behind starts the count again.
-        if (FramePacer.FrameTicks is > 0 and var least && _frameLimit is null && _capturePath is null)
+        if (FramePacer.FrameTicks is > 0 and var least && _frameLimit is null && _capturePath is null && Graphics?.PacedElsewhere != true)
         {
             _frameDue = Math.Max(_frameDue + least, now);
             _pacer.WaitUntil(_frameDue);
