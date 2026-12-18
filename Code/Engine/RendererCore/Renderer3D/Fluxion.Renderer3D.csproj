@@ -22,5 +22,6 @@
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer3D/*.fxs" LogicalName="Fluxion.Renderer3D.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
+    <InternalsVisibleTo Include="Fluxion.XRPlugin.Tests" />
   </ItemGroup>
 </Project>

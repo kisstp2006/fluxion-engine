@@ -43,6 +43,12 @@ static class Xr
     private static readonly (int X, int Y) BarPixel = (5, 96);
     private const float BoxSide = 0.1f, BoxThickness = 0.001f, GreySide = 0.3f, Grey = 0.8f, SunLux = 2000;
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
+    /// <summary>An unlit mid-grey wall behind the red box, linear, which an eye encoded twice would show far lighter, and
+    /// a point on it away from the box.</summary>
+    private const float WallGrey = 0.2f, WallSide = 4;
+    private static readonly Vector3 WallPlace = new(0, 0, -2), WallPoint = new(0.6f, 0.6f, -2);
+    /// <summary>The least and the most a mid-tone shows as in eight-bit sRGB.</summary>
+    private const int LeastMidTone = 30, MostMidTone = 225;
     /// <summary>The sun's way: down and away from the eyes, so it lights the box from above and in front.</summary>
     private static readonly Quaternion SunTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 4);
 
@@ -189,14 +195,52 @@ static class Xr
             var said = metered ? "metered" : "exposed as set";
             check(left[leftIndex + 1] > 0 && Limit.AtMost(apart, ColourTolerance),
                   $"{path}: the eyes show the lit box alike, {said}: ({left[leftIndex]}, {left[leftIndex + 1]}, {left[leftIndex + 2]}) and ({right[rightIndex]}, {right[rightIndex + 1]}, {right[rightIndex + 2]})");
+            if (metered) continue;
+            // The eye's sRGB image holds what the monitor's eight-bit picture of the same view shows, encoded once.
+            var monitor = Monitor(stage, EyeSide, EyeSide, AgreeingFrames);
+            var middle = ((int)EyeSide / 2 * (int)EyeSide + (int)EyeSide / 2) * 4;
+            apart = 0;
+            for (var channel = 0; channel < 3; channel++) apart = Math.Max(apart, Math.Abs(left[leftIndex + channel] - monitor[middle + channel]));
+            check(Limit.AtMost(apart, ColourTolerance),
+                  $"{path}: the left eye shows the lit box as the monitor does: ({left[leftIndex]}, {left[leftIndex + 1]}, {left[leftIndex + 2]}) and ({monitor[middle]}, {monitor[middle + 1]}, {monitor[middle + 2]})");
+        }
+    }
+
+    /// <summary>The stage's world drawn <paramref name="frames"/> times as the monitor shows it, into an eight-bit picture
+    /// <paramref name="width"/> by <paramref name="height"/>, read back.</summary>
+    private static byte[] Monitor(Stage stage, uint width, uint height, int frames)
+    {
+        var device = stage.Graphics.Device;
+        var window = device.CreateTexture(new TextureDesc
+        {
+            Width = width, Height = height, Format = Format.Rgba8Unorm, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "monitor");
+        try
+        {
+            var target = new RenderTarget(default, window, width, height, Color4.Black);
+            for (var frame = 0; frame < frames; frame++)
+            {
+                stage.Step();
+                stage.Renderer.Render(stage.Graphics, target);
+            }
+            var rgba = new byte[width * height * 4];
+            device.ReadTexture(window, rgba);
+            return rgba;
+        }
+        finally
+        {
+            device.Destroy(window);
         }
     }
 
     /// <summary>TheMirrorShowsTheLeftEye: while mirroring, the window shows the left eye last drawn, scaled to the
-    /// window's height and centred between black bars; without, the world as before, from the camera's own place.</summary>
+    /// window's height and centred between black bars, a mid-grey wall in the colour the eye shows it; without, the
+    /// world as before, from the camera's own place.</summary>
     private static void TheMirrorShowsTheLeftEye(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = RedBox(graphics, files, path);
+        var wall = stage.Resources.Add("wall", new Material { Name = "wall", Color = new Vector4(WallGrey, WallGrey, WallGrey, 1), Unlit = true });
+        stage.Place(stage.Mesh("wall", Mesh3D.Box(new Vector3(WallSide, WallSide, BoxThickness), wall)), WallPlace);
         using var eyes = new Eyes(graphics.Device);
         var window = graphics.Device.CreateTexture(new TextureDesc
         {
@@ -216,6 +260,13 @@ static class Xr
             check(Limit.AtMost(Vector2.Distance(seen, mirrored), MirrorTolerance), $"{path}: the window mirrors the left eye, the box at {seen}, not {mirrored}");
             var bar = Pictures.At(rgba, WindowWidth, BarPixel);
             check(bar == (0, 0, 0), $"{path}: beside it the window is black: {bar}");
+            var eyeAt = Expected(WallPoint, LeftPlace, LeftLens);
+            var windowAt = eyeAt * scale + new Vector2((WindowWidth - EyeSide * scale) / 2, 0);
+            var inEye = Pictures.At(eyes.Read(eyes.Left), EyeSide, ((int)eyeAt.X, (int)eyeAt.Y));
+            var inWindow = Pictures.At(rgba, WindowWidth, ((int)windowAt.X, (int)windowAt.Y));
+            var colourApart = Math.Max(Math.Abs(inEye.R - inWindow.R), Math.Max(Math.Abs(inEye.G - inWindow.G), Math.Abs(inEye.B - inWindow.B)));
+            check(inEye.G is >= LeastMidTone and <= MostMidTone && Limit.AtMost(colourApart, ColourTolerance),
+                  $"{path}: and shows the wall in the eye's colour: {inWindow} and {inEye}");
 
             stage.Renderer.Mirroring = false;
             stage.Renderer.Render(graphics, target);

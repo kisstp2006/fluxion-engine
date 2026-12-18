@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The left eye as the window shows it while a headset shows the game: the picture toned for the window beside the
-// eye, read smoothly over the place it is drawn in, which keeps the eye's shape. The picture is encoded as the window
-// is, so it goes in as it is.
+// The left eye as the window shows it while a headset shows the game: the picture toned beside the eye, of the eye's
+// format, read smoothly over the place it is drawn in, which keeps the eye's shape. The picture reads as light, as the
+// eye's does, and goes into the window encoded, as the monitor's picture does.
+#include "encoding.fxs"
 
 texture2d eye : 0;
 
@@ -15,5 +16,5 @@ vertex {
 }
 
 fragment {
-    target = sample_level(eye, place, 0.0);
+    target = vec4(encoded(sample_level(eye, place, 0.0).rgb), 1.0);
 }

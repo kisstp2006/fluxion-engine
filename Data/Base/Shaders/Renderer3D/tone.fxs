@@ -5,7 +5,9 @@
 // own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps apart so
 // that the jitter does not switch the curve of a pixel on a toon surface's edge), the background where little was
 // drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
-// triangular blue noise added before it is quantised. A debug view's colours pass straight through.
+// triangular blue noise added before it is quantised. An eight-bit target that encodes sRGB itself, as a headset's eye
+// does, takes linear values dithered in sRGB; an eye's linear eight-bit image takes linear values dithered as they
+// are. A debug view's colours pass straight through.
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -27,6 +29,8 @@ const uint curve_aces = 2u;
 const uint curve_filmic = 3u;
 const uint output_scrgb = 1u;
 const uint output_hdr10 = 2u;
+const uint output_into_srgb = 3u;
+const uint output_linear = 4u;
 const float scrgb_white_nits = 80.0;
 const float pq_peak_nits = 10000.0;
 const float middle_grey = 0.18;
@@ -180,7 +184,7 @@ fragment {
     toon = toon_settings.z >= 0.0 ? toon : 0.0;
     uint output_kind = uint(picture_settings.y + 0.5);
     float white = picture_settings.z;
-    float headroom = output_kind == 0u ? 1.0 : max(picture_settings.w / white, 1.0);
+    float headroom = output_kind == output_scrgb || output_kind == output_hdr10 ? max(picture_settings.w / white, 1.0) : 1.0;
     vec3 colour = light.rgb;
     bool raw = debug_view == view_overdraw;
     if (debug_view == view_lit) {
@@ -203,7 +207,14 @@ fragment {
         vec3 linear_light = (colour + under) * (white / scrgb_white_nits);
         shown = linear_light + linear_light * (noise / 2048.0);
     } else {
-        shown = (raw ? encoded(clamp(under, vec3(0.0), vec3(1.0))) + colour : encoded(clamp(colour, vec3(0.0), vec3(1.0)))) + vec3(noise / 255.0);
+        vec3 kept = raw ? encoded(clamp(under, vec3(0.0), vec3(1.0))) + colour : encoded(clamp(colour, vec3(0.0), vec3(1.0)));
+        if (output_kind == output_linear) {
+            shown = decoded(clamp(kept, vec3(0.0), vec3(1.0))) + vec3(noise / 255.0);
+        } else {
+            shown = kept + vec3(noise / 255.0);
+            // The target encodes what it is given: it is given light, dithered as it keeps it.
+            shown = output_kind == output_into_srgb ? decoded(clamp(shown, vec3(0.0), vec3(1.0))) : shown;
+        }
     }
     target = vec4(shown, 1.0);
 }
