@@ -22,6 +22,7 @@
     <Project Path="Code/Samples/Creatures/Fluxion.Samples.Creatures.csproj" />
     <Project Path="Code/Samples/Pong/Fluxion.Samples.Pong.csproj" />
     <Project Path="Code/Samples/Tiles/Fluxion.Samples.Tiles.csproj" />
+    <Project Path="Code/Samples/VrRoom/Fluxion.Samples.VrRoom.csproj" />
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Code/Tools/AreaLobeFitter/Fluxion.AreaLobeFitter.csproj" />
