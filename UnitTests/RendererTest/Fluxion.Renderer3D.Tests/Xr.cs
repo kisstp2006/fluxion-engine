@@ -4,12 +4,16 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
+using Fluxion.Plugins.XR;
+using Fluxion.Plugins.XR.Testing;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
+using Fluxion.Xr;
+using Fluxion.Xr.Simulation;
 
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
-/// seeing a box from its own place and leaving its depth beside its colour, and the two eyes showing a lit box alike,
-/// exposed as set or metered.</summary>
+/// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
+/// exposed as set or metered, and the box drawn through the simulated headset into the images its runtime shows.</summary>
 static class Xr
 {
     /// <summary>Each eye's side in pixels.</summary>
@@ -22,10 +26,14 @@ static class Xr
     public static readonly Vector3 LeftPlace = new(-HalfEyes, 0, 0), RightPlace = new(HalfEyes, 0, 0);
 
     private const float Near = 0.1f, Far = 200;
-    private const float MatrixTolerance = 1e-5f, DepthTolerance = 1e-4f, PixelTolerance = 0.75f;
+    private const float MatrixTolerance = 1e-5f, DepthTolerance = 1e-4f, PixelTolerance = 0.75f, PlaceTolerance = 1e-5f;
     /// <summary>How far apart in eight-bit sRGB the eyes may show the same lit face, the dither aside.</summary>
     private const int ColourTolerance = 4;
     private const int AgreeingFrames = 16;
+    /// <summary>The headset's frames while it is not visible, and while it shows the box.</summary>
+    private const int HiddenFrames = 3, ShownFrames = 3;
+    /// <summary>The frames drawn before the headset's own frames are weighed, and how many are.</summary>
+    private const int WarmFrames = 10, SteadyFrames = 100;
     private const float FrameSeconds = 1f / 30;
     private const float BoxSide = 0.1f, BoxThickness = 0.001f, GreySide = 0.3f, Grey = 0.8f, SunLux = 2000;
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
@@ -96,7 +104,7 @@ static class Xr
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [EachEyeSeesFromItsOwnPlace, TheEyesAgree];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [EachEyeSeesFromItsOwnPlace, TheEyesAgree, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -110,10 +118,7 @@ static class Xr
     /// where it is and nought around it.</summary>
     private static void EachEyeSeesFromItsOwnPlace(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        using var stage = new Stage(graphics, files, path);
-        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
-        var red = stage.Resources.Add("red", new Material { Name = "red", Color = new Vector4(1, 0, 0, 1), Unlit = true });
-        stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(BoxSide, BoxSide, BoxThickness), red)), RedPlace);
+        using var stage = RedBox(graphics, files, path);
         using var eyes = new Eyes(graphics.Device);
         var drawn = Draw(stage, eyes, 1, out var near, out var far);
         check(drawn && near == Near && far == Far, $"{path}: the eyes are drawn, through the camera's planes: {drawn}, {near}, {far}");
@@ -158,6 +163,144 @@ static class Xr
             check(left[leftIndex + 1] > 0 && Limit.AtMost(apart, ColourTolerance),
                   $"{path}: the eyes show the lit box alike, {said}: ({left[leftIndex]}, {left[leftIndex + 1]}, {left[leftIndex + 2]}) and ({right[rightIndex]}, {right[rightIndex + 1]}, {right[rightIndex + 2]})");
         }
+    }
+
+    /// <summary>The red box through the simulated headset, which each part opens on the device and lets go of before
+    /// its runtime: nothing drawn until the headset is visible, each eye's picture where it should be in the image the
+    /// runtime shows, the eyes' depth in the layer and none without the extension, a lost session letting go of its
+    /// images before their swapchains, and a steady headset frame taking no memory.</summary>
+    public static void Headset(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        NothingIsDrawnUntilVisible(graphics, files, path, check);
+        TheHeadsetShowsTheEyes(graphics, files, path, check);
+        DepthReachesTheLayer(graphics, files, path, check);
+        WithoutTheDepthExtensionTheLayerHasNoDepth(graphics, files, path, check);
+        ALostSessionLetsGoInOrder(graphics, files, path, check);
+        ASteadyXrFrameAllocatesNothing(graphics, files, path, check);
+    }
+
+    private static void NothingIsDrawnUntilVisible(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        // The first frame begins the session the runtime readied, which the simulated runtime shows at once; then the
+        // headset is taken off, and the frames before it is shown again are the ones weighed.
+        run.Frame();
+        run.Simulated.Hide();
+        var (drawing, before) = (false, run.Simulated.EndFrameCalls);
+        for (var frame = 0; frame < HiddenFrames; frame++) drawing |= run.Frame();
+        var (ended, layers) = (run.Simulated.EndFrameCalls - before, run.Simulated.LastFrame.LayerCount);
+        check(!drawing && ended == HiddenFrames && layers == 0, $"{path}: nothing is drawn while the headset is not visible, yet every frame ends: {drawing}, {ended} ended, {layers} layers");
+        run.Simulated.Show();
+        check(run.Frame(), $"{path}: and the eyes are drawn once it is");
+    }
+
+    private static void TheHeadsetShowsTheEyes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        run.Frame();
+        run.Simulated.Show();
+        run.Simulated.Focus();
+        var drawing = true;
+        for (var frame = 0; frame < ShownFrames; frame++) drawing &= run.Frame();
+        check(drawing && run.Headset.State == SessionState.Focused, $"{path}: the focused headset draws every frame: {drawing}, {run.Headset.State}");
+        var rgba = new byte[EyeSide * EyeSide * 4];
+        foreach (var (eye, place, lens) in (ReadOnlySpan<(int, Vector3, FieldOfView3D)>)[(XrHeadset.Left, LeftPlace, LeftLens), (XrHeadset.Right, RightPlace, RightLens)])
+        {
+            graphics.Device.ReadTexture(run.Headset.Eye(eye).Color, rgba);
+            var (seen, wanted) = (RedMiddle(rgba, EyeSide), Expected(RedPlace, place, lens));
+            check(Limit.AtMost(Vector2.Distance(seen, wanted), PixelTolerance), $"{path}: eye {eye} shows the box in the headset's image at {seen}, not {wanted}");
+        }
+    }
+
+    private static void DepthReachesTheLayer(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        run.Frame();
+        var drawing = run.Frame();
+        var frame = run.Simulated.LastFrame;
+        check(drawing && frame.LayerCount == 1 && frame.Layers[0].ViewCount == XrHeadset.EyeCount,
+              $"{path}: a drawn frame shows one layer of both eyes: {drawing}, {frame.LayerCount} layers");
+        var views = frame.Layers[0].Views;
+        foreach (var (eye, place, lens) in (ReadOnlySpan<(int, Vector3, Fovf)>)[(XrHeadset.Left, LeftPlace, RhiSwapchainImages.TestHeadset.LeftFov),
+                                                                                  (XrHeadset.Right, RightPlace, RhiSwapchainImages.TestHeadset.RightFov)])
+        {
+            var view = views[eye];
+            check(view is { DepthPresent: true, MinDepth: 0, MaxDepth: 1, NearZ: Far, FarZ: Near },
+                  $"{path}: eye {eye} hands over its depth, reversed between the camera's planes: {view.DepthPresent}, {view.MinDepth}..{view.MaxDepth}, {view.NearZ}, {view.FarZ}");
+            check(Limit.AtMost(Vector3.Distance(view.Pose.Position, place), PlaceTolerance), $"{path}: eye {eye} is shown from {view.Pose.Position}, not {place}");
+            check(view.Fov.AngleLeft == lens.AngleLeft && view.Fov.AngleRight == lens.AngleRight && view.Fov.AngleUp == lens.AngleUp && view.Fov.AngleDown == lens.AngleDown,
+                  $"{path}: eye {eye} is shown through the headset's field of view");
+        }
+    }
+
+    private static void WithoutTheDepthExtensionTheLayerHasNoDepth(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check, depth: false);
+        check(!run.Headset.HasDepth, $"{path}: a runtime without the depth extension gives the eyes no depth images");
+        run.Frame();
+        var drawing = run.Frame();
+        var frame = run.Simulated.LastFrame;
+        check(drawing && frame.LayerCount == 1 && !frame.Layers[0].Views[XrHeadset.Left].DepthPresent && !frame.Layers[0].Views[XrHeadset.Right].DepthPresent,
+              $"{path}: and its drawn layer hands over none: {drawing}, {frame.LayerCount} layers");
+    }
+
+    private static void ALostSessionLetsGoInOrder(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        var headset = run.Headset;
+        run.Images.LiveWrappers = () => headset.LiveWrappers;
+        run.Frame();
+        headset.BeginFrame();
+        var drawing = headset.IsDrawing;
+        run.Simulated.Lose();
+        Exception? thrown = null;
+        try
+        {
+            run.Finish(drawing);
+        }
+        catch (Exception failure)
+        {
+            thrown = failure;
+        }
+        check(drawing && thrown is null, $"{path}: a session lost mid-frame is drawn and ended without a throw: {drawing}, {thrown?.Message}");
+        headset.BeginFrame();
+        check(headset is { IsLost: true, IsDrawing: false }, $"{path}: the next frame finds the headset lost");
+        headset.Dispose();
+        var destroyed = run.Simulated.Destroyed;
+        string[] order = ["xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySpace", "xrDestroySpace", "xrDestroySession", "xrDestroyInstance"];
+        check(destroyed.SequenceEqual(order), $"{path}: the swapchains go before the spaces, the session and the instance: {string.Join(", ", destroyed)}");
+        check(run.Images.MostWrappersAtDestroy == 0, $"{path}: and the wrapped images before their swapchains: {run.Images.MostWrappersAtDestroy} were alive");
+    }
+
+    private static void ASteadyXrFrameAllocatesNothing(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var run = HeadsetRun.Open(graphics, files, path, check);
+        var headset = run.Headset;
+        var drawing = true;
+        run.Frame();
+        for (var frame = 0; frame < WarmFrames; frame++) drawing &= run.Frame();
+        check(drawing, $"{path}: the headset draws the frames before the steady ones");
+        // The renderer's own frame is left out: only the headset's calls are weighed.
+        var drawn = 0;
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        for (var frame = 0; frame < SteadyFrames; frame++)
+        {
+            headset.BeginFrame();
+            drawn += headset.IsDrawing ? 1 : 0;
+            headset.EndFrame(drawn: true, Near, Far);
+        }
+        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        check(drawn == SteadyFrames && allocated == 0, $"{path}: a steady headset frame takes no memory: {allocated} bytes over {drawn} drawn frames");
+    }
+
+    /// <summary>The unlit red box before a camera at the origin.</summary>
+    private static Stage RedBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    {
+        var stage = new Stage(graphics, files, path);
+        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+        var red = stage.Resources.Add("red", new Material { Name = "red", Color = new Vector4(1, 0, 0, 1), Unlit = true });
+        stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(BoxSide, BoxSide, BoxThickness), red)), RedPlace);
+        return stage;
     }
 
     /// <summary>Frames of the stage's world stepped as <see cref="Stage.Draw"/> steps them, each drawn for the two eyes;
@@ -211,6 +354,70 @@ static class Xr
         public void Dispose()
         {
             foreach (var texture in (ReadOnlySpan<Texture>)[Left.Color, Left.Depth, Right.Color, Right.Depth]) _device.Destroy(texture);
+        }
+    }
+
+    /// <summary>The red box's stage with a simulated headset opened on its device, the head at the origin; the headset
+    /// is let go of first, then its runtime, then the stage.</summary>
+    private sealed class HeadsetRun : IDisposable
+    {
+        private HeadsetRun(Stage stage, RhiSwapchainImages images, SimulatedRuntime simulated)
+        {
+            Stage = stage;
+            Images = images;
+            Simulated = simulated;
+        }
+
+        public Stage Stage { get; }
+        public RhiSwapchainImages Images { get; }
+        public SimulatedRuntime Simulated { get; }
+        public XrHeadset Headset { get; private set; } = null!;
+
+        /// <summary>Opens the headset, without the depth extension unless <paramref name="depth"/>; a check fails where it
+        /// does not open.</summary>
+        public static HeadsetRun Open(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, bool depth = true)
+        {
+            var images = new RhiSwapchainImages(graphics.Device);
+            var run = new HeadsetRun(RedBox(graphics, files, path), images,
+                                     new SimulatedRuntime(RhiSwapchainImages.TestHeadset, images) { Head = new Posef { Orientation = Quaternion.Identity } });
+            if (!depth) run.Simulated.Extensions.Remove(XrExtensions.Depth);
+            var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, out var why, sameCard: false);
+            if (headset is null) run.Dispose();
+            check(headset is not null, $"{path}: the simulated headset opens on the device: {why}");
+            run.Headset = headset!;
+            return run;
+        }
+
+        /// <summary>One frame as the plugin runs it; whether the headset drew it.</summary>
+        public bool Frame()
+        {
+            Headset.BeginFrame();
+            var drawing = Headset.IsDrawing;
+            Finish(drawing);
+            return drawing;
+        }
+
+        /// <summary>The rest of a frame begun: the world stepped, the eyes drawn where <paramref name="drawing"/>, and the
+        /// frame ended.</summary>
+        public void Finish(bool drawing)
+        {
+            Stage.Step();
+            var (near, far) = (0f, 0f);
+            var drawn = drawing && Stage.Renderer.RenderEyes(Stage.Graphics, Headset.Eye(XrHeadset.Left), Headset.Eye(XrHeadset.Right), out near, out far);
+            Headset.EndFrame(drawn, near, far);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Headset?.Dispose();
+                Simulated.Dispose();
+            }
+            finally
+            {
+                Stage.Dispose();
+            }
         }
     }
 }
