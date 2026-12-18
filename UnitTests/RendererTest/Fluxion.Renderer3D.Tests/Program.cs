@@ -15,8 +15,9 @@
 // the toon passes timed alone; with "particlesbench [backend] [low]", 100 000 particles timed; with "mergebench [backend]", the grid as instances and merged; with "toonlook [backend]", the test avatar drawn as plain MToon draws it, its cameras
 // written beside it; with "fog [backend] [low] [part]", the fog alone, on the low-power GPU after "low", or one part of
 // it. With "gi", "scenarios" and "gibench [backend] [low]", the light from everywhere: its rooms, its scenarios, and
-// its cost at 1080p. With "quick", every group on the first GPU of each backend along its compute path alone;
-// FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
+// its cost at 1080p. With "xrbench [backend]", both eyes through the simulated headset at the VR preset, timed in Sponza
+// and Bistro at a Quest 2's and a Quest 3's eye size. With "quick", every group on the first GPU of each backend along
+// its compute path alone; FLUXION_TEST_GROUPS names the groups a run takes (TestRun).
 using System.Diagnostics;
 using System.Numerics;
 using Fluxion.Animation.Animators;
@@ -195,6 +196,17 @@ if (mode == "qualitybench")
     QualityBench.Run(gpu, files, GeometryPath3D.Compute, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), 1920x1080", lowPower, args.Contains("tune"));
     using var process = Process.GetCurrentProcess();
     Console.WriteLine($"qualitybench: the most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:F2} GB");
+    return;
+}
+if (mode == "xrbench")
+{
+    // Both eyes timed through the simulated headset at the VR preset in Sponza and Bistro, on the first GPU through
+    // Direct3D 12 or the backend named.
+    var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend);
+    XrBench.Run(gpu, files, GeometryPath3D.Compute, $"{gpu.Device.Backend} {gpu.Device.Info.Renderer}");
+    using var process = Process.GetCurrentProcess();
+    Console.WriteLine($"xrbench: the most the process held was {process.PeakWorkingSet64 / MemoryUse.Gigabyte:F2} GB");
     return;
 }
 if (mode == "toonbench")

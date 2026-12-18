@@ -53,7 +53,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint ClusterLimit = 1 << 21, VertexLimit = 1 << 22, IndexLimit = 1 << 23;
     private const uint RegionCount = 4, KindCount = 2;
     private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
-    private const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
+    /// <summary>The GPU timing marks a frame puts down, which <see cref="ReadStats"/> reads: a second eye puts down the same
+    /// ones after the first eye's, so a frame of two eyes keeps the second eye's.</summary>
+    internal const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstPass = 3;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.R32Float, StateFormat = Format.Rgba32Float;

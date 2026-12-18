@@ -17,7 +17,7 @@ static class QualityBench
     /// <summary>The budgets, in milliseconds: High's on a GTX 1660 Ti, Low's on a Vega 10.</summary>
     public const double HighBudget = 8.3, LowBudget = 1000.0 / 60;
     private const int SettleFrames = 240, Frames = 96, ListedPasses = 12;
-    private const float SunLux = 100_000, SkyNits = 8000, Ev100 = 12;
+    internal const float SunLux = 100_000, SkyNits = 8000, Ev100 = 12;
     /// <summary>How far the camera turns each frame, in radians, and back again: enough that every pixel moves.</summary>
     private const float TurnPerFrame = 0.002f;
     private const int TurnFrames = 30;
@@ -27,7 +27,7 @@ static class QualityBench
     [Flags]
     private enum Without { Nothing = 0, Gi = 1, Glow = 2, SunShadow = 4 }
 
-    private sealed record Scene(string Name, ImportedModel Model, string File, Vector3 SunWay, Func<Models.Spawned, (Vector3 From, Vector3 At)> PlaceOf);
+    internal sealed record Scene(string Name, ImportedModel Model, string File, Vector3 SunWay, Func<Models.Spawned, (Vector3 From, Vector3 At)> PlaceOf);
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, string label, bool lowPower, bool tuning = false)
     {
@@ -48,14 +48,14 @@ static class QualityBench
             foreach (var scene in Scenes(null, bistro)) TimeScene(graphics, files, path, folder, label, scene, lowPower, target, budget);
     }
 
-    private static ImportedModel? ReadSponza(string label)
+    internal static ImportedModel? ReadSponza(string label)
     {
         var sponza = GiScenarios.ReadSponza(out var file);
         if (sponza is null) Console.WriteLine($"{label}: no Sponza at {file}");
         return sponza;
     }
 
-    private static ImportedModel? ReadBistro(string label)
+    internal static ImportedModel? ReadBistro(string label)
     {
         var folder = Environment.GetEnvironmentVariable("FLUXION_BISTRO") is { Length: > 0 } given ? given : GiScenarios.BistroFolder;
         var bistro = Bistro.ReadIfThere(folder);
@@ -64,7 +64,7 @@ static class QualityBench
     }
 
     /// <summary>The scenes of the models there are: Sponza from its court, Bistro along its street.</summary>
-    private static IEnumerable<Scene> Scenes(ImportedModel? sponza, ImportedModel? bistro)
+    internal static IEnumerable<Scene> Scenes(ImportedModel? sponza, ImportedModel? bistro)
     {
         if (sponza is not null)
             yield return new Scene("Sponza", sponza, "sponza", new Vector3(0.25f, -1, 0.15f), _ => (new Vector3(-9, 1.7f, 0), new Vector3(9, 3, 0)));
