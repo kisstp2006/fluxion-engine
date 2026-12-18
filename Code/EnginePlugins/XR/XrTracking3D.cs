@@ -21,7 +21,8 @@ public sealed class XrTracking3D : WorldModule
     /// <summary>Whether a headset is open: only then is a game without a rig given one.</summary>
     public bool HeadsetOpen { get; internal set; }
 
-    /// <summary>The floor the origin asks for, and whether it asks to be recentred, taken as the next frame starts.</summary>
+    /// <summary>The floor the origin asks for, taken as the next frame starts, and whether it asks to be recentred, kept
+    /// until the headset has.</summary>
     internal XrFloor FloorWanted;
     internal bool RecenterWanted;
 

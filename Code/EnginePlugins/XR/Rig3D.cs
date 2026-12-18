@@ -17,7 +17,7 @@ public enum XrHandPose : byte { Aim, Grip }
 /// <summary>The play space in the world: its entity is where the room's origin is, and the head's camera and the
 /// controllers are its children. Setting <see cref="Recenter"/> moves the room's origin under the head, turned the way
 /// the head faces: <see cref="FollowXrRig3D"/> takes the request in the next frame, and the headset carries it out as
-/// the frame after starts.</summary>
+/// the frame after starts, or once it can find the head.</summary>
 [Component(Name = "XrOrigin3D", SnakeCaseFields = true)]
 public struct XrOrigin3D
 {
@@ -42,19 +42,57 @@ public struct XrController3D
 
 /// <summary>Places the rig where the headset saw the head and the hands, and passes the origin's floor and recentring on
 /// to the headset. A game with no <see cref="XrOrigin3D"/> gets one on its camera once a headset is open, with a head
-/// under it that becomes the camera. It runs paused too, for a paused game's camera still follows the head.</summary>
+/// under it that becomes the camera, and loses them when the headset closes. It runs paused too, for a paused game's
+/// camera still follows the head.</summary>
 [RunIn(Phase.Input, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
 public sealed class FollowXrRig3D : GameSystem
 {
     private XrTracking3D _tracking = null!;
+    /// <summary>The head of the rig made for a game without one, which goes when the headset does.</summary>
+    private Entity _madeHead;
+    /// <summary>Whether a headset was open last frame.</summary>
+    private bool _following;
 
     protected override void OnAdded() => _tracking = World.ModuleOrAdd<XrTracking3D>();
 
     protected override void Update()
     {
         if (_tracking.HeadsetOpen) TakeTheOrigin();
+        else if (_following) LetGoOfTheRig();
+        _following = _tracking.HeadsetOpen;
         if (_tracking.Running) PlaceTheHead();
         PlaceTheHands();
+    }
+
+    /// <summary>The headset is gone: the rig made for the game goes with it, which leaves the game's own camera current
+    /// where it always was. A rig the game placed keeps its components, but its heads stop being current where the game
+    /// has a camera of its own to show the screen; with none, the head stays the game's camera.</summary>
+    private void LetGoOfTheRig()
+    {
+        if (_madeHead.IsAlive)
+        {
+            _madeHead.Parent.Remove<XrOrigin3D>();
+            _madeHead.Destroy();
+        }
+        _madeHead = default;
+        if (!HasOwnCamera()) return;
+        foreach (var chunk in World.Entities.Query<XrCamera3D, Camera3D>())
+            foreach (ref var lens in chunk.Column<Camera3D>(1))
+                lens.Current = false;
+    }
+
+    /// <summary>Whether the world has a current camera that is not a head and draws the screen, not a picture of its own.</summary>
+    private bool HasOwnCamera()
+    {
+        var entities = World.Entities;
+        foreach (var chunk in entities.Query<Camera3D>())
+        {
+            if (!chunk.Optional<RenderView3D>().IsEmpty) continue;
+            var cameras = chunk.Column<Camera3D>(0);
+            for (var row = 0; row < cameras.Length; row++)
+                if (cameras[row].Current && !entities.Has<XrCamera3D>(chunk.Entities[row])) return true;
+        }
+        return false;
     }
 
     /// <summary>The first origin's floor and recentring, for the headset; a game without one gets one on its camera.</summary>
@@ -81,6 +119,7 @@ public sealed class FollowXrRig3D : GameSystem
         camera.Add(new XrOrigin3D { Floor = XrFloor.Seated });
         var head = World.Spawn(new Transform3D(), new XrCamera3D(), lens with { Current = true, Priority = (short)Math.Min(lens.Priority + 1, short.MaxValue) });
         head.SetParent(camera);
+        _madeHead = head;
         if (camera.TryGet<Exposure3D>(out var exposure)) head.Add(exposure.Value);
         if (camera.TryGet<DepthOfField3D>(out var focus)) head.Add(focus.Value);
         if (camera.TryGet<MotionBlur3D>(out var blur)) head.Add(blur.Value);

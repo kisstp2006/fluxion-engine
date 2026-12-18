@@ -29,6 +29,10 @@ public sealed class XrHeadset : IDisposable
     /// <summary>A pose for each hand's aim and grip.</summary>
     internal const int HandSlots = 4;
 
+    /// <summary>The least squared length of the head's facing along the floor that says which way it faces: below it the
+    /// head looks less than a tenth of a degree from straight up or down.</summary>
+    private const float LeastLevelFacing = 1e-6f;
+
     private const string HandActions = "fluxion-rig";
     private const string AimPath = "/input/aim/pose", GripPath = "/input/grip/pose";
 
@@ -350,20 +354,18 @@ public sealed class XrHeadset : IDisposable
     }
 
     /// <summary>Remakes the play space, between frames, so that the point on its floor under the head is its origin and
-    /// the way the head faces, turned level, is its -z. Nothing happens before the first frame, nor while the runtime
-    /// cannot say where the head is.</summary>
-    public void Recenter()
+    /// the way the head faces, turned level, is its -z; looking straight up or down, the head faces no way, and the turn
+    /// is kept. False, with nothing done, before the first frame and while the runtime cannot say where the head is.</summary>
+    public bool Recenter()
     {
         var time = _frame.PredictedDisplayTime;
-        if (IsLost || _session is null || time <= 0 || _view!.Locate(_play!, time, out var head) < 0 || (head.Flags & PlacedValid) != PlacedValid) return;
+        if (IsLost || _session is null || time <= 0 || _view!.Locate(_play!, time, out var head) < 0 || (head.Flags & PlacedValid) != PlacedValid) return false;
         var facing = Vector3.Transform(-Vector3.UnitZ, head.Pose.Orientation);
-        var level = new Posef
-        {
-            Position = head.Pose.Position with { Y = 0 },
-            Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-facing.X, -facing.Z)),
-        };
+        var turn = facing.X * facing.X + facing.Z * facing.Z < LeastLevelFacing ? 0 : MathF.Atan2(-facing.X, -facing.Z);
+        var level = new Posef { Position = head.Pose.Position with { Y = 0 }, Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn) };
         _centre = Compose(_centre, level);
         PlaceThePlaySpace();
+        return true;
     }
 
     /// <summary>The play space made again where <see cref="_floor"/> and <see cref="_centre"/> put it; one the runtime
