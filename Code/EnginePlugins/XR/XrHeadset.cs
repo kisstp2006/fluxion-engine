@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
@@ -27,6 +28,17 @@ public sealed class XrHeadset : IDisposable
 
     private const string NoBinding = "the eyes need Direct3D 11, Direct3D 12 or Vulkan";
     private const string VulkanRefused = "Vulkan in a headset needs a device made through the runtime; run with --backend d3d12";
+    private const string InstanceGoing = "the runtime is going away (instance loss pending)";
+    private const string InstanceLost = "the runtime lost the instance";
+    private const string SessionGoing = "the runtime is losing the session (loss pending)";
+    private const string SessionLost = "the runtime lost the session";
+    private const string Exiting = "the runtime asked the game to leave the headset (exiting)";
+
+    /// <summary>What the runtime must vouch for before the eyes and the head are read: their orientation and their
+    /// position. A runtime keeps a position valid while it only infers it, so this misses frames only where the runtime
+    /// says the pose must not be read.</summary>
+    private const ViewStateFlags ViewsValid = ViewStateFlags.OrientationValid | ViewStateFlags.PositionValid;
+    private const SpaceLocationFlags HeadValid = SpaceLocationFlags.OrientationValid | SpaceLocationFlags.PositionValid;
 
     private readonly Device _device;
     private readonly XrInstance _instance;
@@ -58,6 +70,9 @@ public sealed class XrHeadset : IDisposable
 
     /// <summary>The session or the instance was lost, or the runtime asked the game to stop: the headset is done with.</summary>
     public bool IsLost { get; private set; }
+
+    /// <summary>Why the headset is done with, as first found; null while it is not.</summary>
+    public string? LossReason { get; private set; }
 
     /// <summary>Between <see cref="BeginFrame"/> and <see cref="EndFrame"/>: the four images are acquired and waited for.</summary>
     public bool IsDrawing { get; private set; }
@@ -123,6 +138,10 @@ public sealed class XrHeadset : IDisposable
                 return format;
         return null;
     }
+
+    /// <summary>Whether the eyes and the head may be read this frame: the runtime vouches for their orientations and
+    /// positions. A frame without draws nothing and shows no layer.</summary>
+    internal static bool Tracked(ViewStateFlags views, SpaceLocationFlags head) => (views & ViewsValid) == ViewsValid && (head & HeadValid) == HeadValid;
 
     private static GraphicsBinding? BindingOf(Backend backend, NativeDevice native) => backend switch
     {
@@ -199,7 +218,8 @@ public sealed class XrHeadset : IDisposable
         IsDrawing = false;
         if (IsLost || _session is not { } session) return;
         TakeEvents(session);
-        if (_instance.IsLost || session.IsLost) IsLost = true;
+        if (_instance.IsLost) Lose(InstanceLost);
+        else if (session.IsLost) Lose(SessionLost);
         if (IsLost || !session.IsRunning) return;
 
         if (session.WaitFrame(out _frame) < 0 || session.BeginFrame() < 0) return;
@@ -207,7 +227,8 @@ public sealed class XrHeadset : IDisposable
         if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
 
         var time = _frame.PredictedDisplayTime;
-        if (session.LocateViews(time, _local!, _views, out _) < 0 || _view!.Locate(_local!, time, out var head) < 0) return;
+        if (session.LocateViews(time, _local!, _views, out var viewsFound) < 0 || _view!.Locate(_local!, time, out var head) < 0 ||
+            !Tracked(viewsFound, head.Flags)) return;
         Head = head.Pose;
         for (var slot = 0; slot < _chains.Length; slot++)
             if (_chains[slot] is { } chain && !Acquire(chain))
@@ -285,27 +306,52 @@ public sealed class XrHeadset : IDisposable
         {
             while (_instance.PollEvent(out var happened))
             {
-                if (happened.Kind == XrEventKind.InstanceLossPending) IsLost = true;
+                if (happened.Kind == XrEventKind.InstanceLossPending) Lose(InstanceGoing);
                 if (happened.Kind != XrEventKind.SessionStateChanged || happened.Session != session) continue;
                 switch (happened.State)
                 {
                     case SessionState.Ready:
                         session.Begin();
-                        if (session.RefreshRates.Contains(WantedRefreshRate)) session.RequestRefreshRate(WantedRefreshRate);
+                        AskForRefreshRate(session);
                         break;
                     case SessionState.Stopping:
                         session.End();
                         break;
-                    case SessionState.Exiting or SessionState.LossPending:
-                        IsLost = true;
+                    case SessionState.Exiting:
+                        Lose(Exiting);
+                        break;
+                    case SessionState.LossPending:
+                        Lose(SessionGoing);
                         break;
                 }
             }
         }
-        catch (XrException)
+        catch (XrException failure)
         {
             // The session was begun or ended just as the runtime lost it: it is done with all the same.
-            IsLost = true;
+            Lose($"a call to the runtime failed: {failure.Message}");
+        }
+    }
+
+    /// <summary>The headset done with, for <paramref name="why"/> unless it already was for another reason.</summary>
+    private void Lose(string why)
+    {
+        LossReason ??= why;
+        IsLost = true;
+    }
+
+    /// <summary>Asks for <see cref="WantedRefreshRate"/> where the runtime offers it; a refusal leaves the display at the
+    /// runtime's rate and the session as it is.</summary>
+    private static void AskForRefreshRate(XrSession session)
+    {
+        if (!session.RefreshRates.Contains(WantedRefreshRate)) return;
+        try
+        {
+            session.RequestRefreshRate(WantedRefreshRate);
+        }
+        catch (XrException refused)
+        {
+            Log.Warning($"The headset keeps the runtime's refresh rate: {refused.Message}");
         }
     }
 

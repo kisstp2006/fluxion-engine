@@ -115,6 +115,18 @@ using (var application = Make())
     Check(XrHeadset.PickFormat(device, [NotAFormat], XrHeadset.ColorFormats) is null, "none is picked when none is offered");
 }
 
+// ---- TheEyesAreDrawnOnlyFromPosesTheRuntimeVouchesFor ---------------------------------------------
+
+{
+    const ViewStateFlags views = ViewStateFlags.OrientationValid | ViewStateFlags.PositionValid;
+    const SpaceLocationFlags head = SpaceLocationFlags.OrientationValid | SpaceLocationFlags.PositionValid;
+    Check(XrHeadset.Tracked(views, head), "eyes and a head whose orientations and positions are valid are drawn from");
+    Check(!XrHeadset.Tracked(ViewStateFlags.PositionValid, head), "eyes whose orientation is not valid are not");
+    Check(!XrHeadset.Tracked(views, SpaceLocationFlags.PositionValid), "nor is a head whose orientation is not");
+    Check(!XrHeadset.Tracked(ViewStateFlags.OrientationValid, head) && !XrHeadset.Tracked(views, SpaceLocationFlags.OrientationValid),
+          "nor eyes or a head whose position is not valid");
+}
+
 // ---- NoRuntimeLeavesTheGameOnTheMonitor ----------------------------------------------------------
 
 {
@@ -209,6 +221,27 @@ using (var run = WithHeadset())
           $"and gives it back when the runtime stops the session: {run.Service.Headset?.State}");
 }
 
+// ---- TheWindowMirrorsOnlyWhileTheHeadsetShowsTheGame ---------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is not null && !renderer.Mirroring, "an open headset that does not show the game yet leaves the world to the window");
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset?.State == SessionState.Focused && renderer.Mirroring, "the window mirrors the eyes once the headset shows the game");
+    run.Simulated.Hide();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset?.State == SessionState.Synchronized && !renderer.Mirroring, "and draws the world itself while the headset hides it");
+    run.Simulated.Show();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset?.State == SessionState.Visible && renderer.Mirroring, "and mirrors a visible headset again");
+    run.Simulated.Stop();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset is { State: SessionState.Idle } && !renderer.Mirroring, $"and draws the world once the runtime stops the session: {run.Service.Headset?.State}");
+    Check(renderer.SecondEye is not null, "keeping the second eye for the headset's return");
+}
+
 // ---- TheServiceDrawsTheWorldIntoTheEyes ----------------------------------------------------------
 
 using (var run = WithHeadset())
@@ -218,8 +251,7 @@ using (var run = WithHeadset())
     var graphics3D = run.Application.Plugins.Service<Graphics3D>();
     var red = graphics3D.AddMaterial("red", new Material { Name = "red", Color = new Vector4(1, 0, 0, 1), Unlit = true });
     var box = new Vector3(0, 0, -0.6f);
-    // Clipped rather than AgX's curve, so that a red of one shows as red; exposed at one.
-    world.Spawn(new Environment3D { Tonemap = Tonemap3D.Clip });
+    // Exposed at one, under the default curve.
     world.Spawn(Transform3D.At(0, 0, 0), Camera3D.Perspective(MathF.PI / 3, Near, Far), Exposure3D.At(MathF.Log2(1 / 1.2f)));
     world.Spawn(Transform3D.At(box), MeshInstance3D.Of(graphics3D.AddMesh("red box", Mesh3D.Box(new Vector3(0.1f, 0.1f, 0.001f), red))));
     RunFrames(run.Application, StartingFrames);
@@ -254,13 +286,26 @@ using (var run = WithHeadset())
     run.Simulated.Focus();
     RunFrames(run.Application, Frames);
     Check(run.Service.Headset is { LiveWrappers: > 0 }, "the headset keeps its images wrapped while it is open");
+    var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    Check(renderer.SecondEye is not null, "the renderer draws the second eye while the headset is open");
     run.Simulated.Lose();
     RunFrames(run.Application, StartingFrames);
-    Check(run.Service.Headset is null && run.Service.MonitorReason is not null, $"a lost session lets the headset go: {run.Service.MonitorReason}");
+    Check(run.Service.Headset is null && run.Service.MonitorReason?.Contains("loss pending") == true, $"a lost session lets the headset go, saying so: {run.Service.MonitorReason}");
     Check(!run.Application.Graphics!.PacedElsewhere, "and gives the pace back to the game");
-    Check(run.Application.Plugins.Service<Graphics3D>().Renderer?.Mirroring == false, "and the world back to the window");
+    Check(!renderer.Mirroring, "and the world back to the window");
+    Check(renderer.SecondEye is null && renderer.MirrorPicture.IsNone, "and the renderer lets go of the second eye and the mirror's picture");
     Check(run.Simulated.LiveSessionCount == 0 && run.Simulated.LiveInstanceCount == 0, "and leaves no session or instance behind");
     Check(run.Images.MostWrappersAtDestroy == 0, $"its wrappers went before their swapchains: {run.Images.MostWrappersAtDestroy} were alive");
+}
+
+// ---- ALostInstanceSaysSo -------------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    RunFrames(run.Application, StartingFrames);
+    run.Simulated.LoseInstance();
+    RunFrames(run.Application, StartingFrames);
+    Check(run.Service.Headset is null && run.Service.MonitorReason?.Contains("instance") == true, $"a lost instance lets the headset go, saying so: {run.Service.MonitorReason}");
 }
 
 Console.WriteLine($"Fluxion.XRPlugin: {checks} checks passed");
