@@ -37,8 +37,9 @@ uniform Sky : 5 {
     vec4 sky_clock;
     uint sky_flags;
     uint sky_frame;
-    uint sky_reserved_x;
-    uint sky_reserved_y;
+    // The atlas's row the camera's aerial perspective is in: a headset's second eye keeps its own under the first's.
+    uint sky_aerial_top;
+    uint sky_reserved;
 }
 
 const uint sky_has_sky = 1u;
@@ -49,8 +50,8 @@ const uint sky_has_clouds = 8u;
 const float sky_pi = 3.14159265;
 
 // The atlas the lit passes read the sky and the probes from, in texels. It is 2048 across: the sky's own block at the
-// corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side; and below them the probes'
-// blocks, each a slot of its own.
+// corner; aerial perspective's thirty-two slices of thirty-two by thirty-two, side by side, and a second eye's under
+// them; and below them the probes' blocks, each a slot of its own.
 //
 // A block holds a map of the light round a point, octahedral (Engelhardt and Dachsbacher's folding, +y its pole), its
 // roughness levels each half as wide as the one before, and a small map of what a surface facing each way is lit with:
@@ -63,7 +64,6 @@ const float probe_block_side = 64.0;
 const float sky_block_origin_x = 0.0;
 const float sky_block_origin_y = 0.0;
 const float aerial_origin_x = 192.0;
-const float aerial_origin_y = 0.0;
 const float aerial_side = 32.0;
 const float aerial_slices = 32.0;
 // The clouds' coverage over a stretch of the ground, 128 across, for what the clouds shade (cloud-noise.fxs makes it).

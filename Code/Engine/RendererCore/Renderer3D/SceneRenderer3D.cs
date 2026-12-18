@@ -54,11 +54,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private const uint RegionCount = 4, KindCount = 2;
     private const uint WorkItemBytes = 16, ClusterBytes = 16, ClusterVertexStride = 52;
     /// <summary>The GPU timing marks a frame puts down, which <see cref="ReadStats"/> reads: a second eye puts down the same
-    /// ones after the first eye's, so a frame of two eyes keeps the second eye's. The first eye of two also puts down its
-    /// start and its picture's end as its own, for <see cref="TryReadEyesMilliseconds"/>; the passes are timed after them.</summary>
-    internal const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstEyeStart = 3, MarkFirstEyeShaded = 4, MarkFirstPass = 5;
-    /// <summary>The marks <see cref="TryReadEyesMilliseconds"/> needs.</summary>
-    private const uint EyeMarks = 1u << (int)MarkStart | 1u << (int)MarkShaded | 1u << (int)MarkFirstEyeStart | 1u << (int)MarkFirstEyeShaded;
+    /// ones after the first eye's, so a frame of two eyes keeps the second eye's. For <see cref="TryReadStereoMilliseconds"/>
+    /// the first eye of two also puts down its start and its picture's end as its own, and before its graph's first pass
+    /// where the frame starts, and the second eye after its graph's last pass where the frame ends; the passes are timed
+    /// after them.</summary>
+    internal const uint MarkStart = 0, MarkCulled = 1, MarkShaded = 2, MarkFirstEyeStart = 3, MarkFirstEyeShaded = 4, MarkFrameStart = 5, MarkFrameEnd = 6,
+        MarkFirstPass = 7;
+    /// <summary>The marks <see cref="TryReadStereoMilliseconds"/> needs.</summary>
+    private const uint StereoMarks = 1u << (int)MarkStart | 1u << (int)MarkShaded | 1u << (int)MarkFirstEyeStart | 1u << (int)MarkFirstEyeShaded
+        | 1u << (int)MarkFrameStart | 1u << (int)MarkFrameEnd;
     private const double NanosecondsPerMillisecond = 1e6;
     private const Format DepthFormat = Format.Depth32Float, PrepassFormat = Format.Rgba16Float, PyramidFormat = Format.R32Float;
     private const Format LightFormat = Format.Rgba16Float, HistoryDepthFormat = Format.R32Float, HistoryToonFormat = Format.R32Float, StateFormat = Format.Rgba32Float;
@@ -265,12 +269,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Texture _overlayDepth;
     private Pipeline _overlayDepthCopy;
     private int _overlayDepthPass;
-    // While a headset shows the game, the left eye toned again beside it ("mirror"), and that picture drawn into the
-    // window (mirror.fxs), the pipeline made for the window's format.
+    // While a headset shows the game, the left eye toned again beside it ("mirror") at the size the window last drawn
+    // shows it, and that picture drawn into the window (mirror.fxs), the pipeline made for the window's format.
     private Texture _mirrorPicture;
     private Pipeline _mirror;
     private Format _mirrorFormat;
     private int _mirrorPass;
+    private uint _mirrorWindowWidth, _mirrorWindowHeight;
     private Vector4 _background;
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
@@ -296,8 +301,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>A renderer that draws the faces of reflection probes for <paramref name="owner"/>'s <see cref="ProbeRenderer3D"/>: it draws
     /// the owner's meshes, materials and pictures where they stand (the owner has gathered and uploaded them this frame), reads no
-    /// probes and keeps none of its own.</summary>
-    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner)
+    /// probes and keeps none of its own. As the owner's <paramref name="secondEye"/> it also reads the owner's sky.</summary>
+    internal SceneRenderer3D(GraphicsDevice graphics, ResourceManager resources, GeometryPath3D? path, SceneRenderer3D? owner, bool secondEye = false)
     {
         _device = graphics.Device;
         var features = _device.Caps.Features;
@@ -333,7 +338,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _meshDecals = new MeshDecalRenderer3D(_device, _shaders, resources, Materials);
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
-        _sky = new SkyRenderer3D(_device, _shaders) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
+        _sky = new SkyRenderer3D(_device, _shaders, secondEye ? owner!._sky : null) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
         _fog = new FogRenderer3D(_device, _shaders, LightFormat)
         {
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
@@ -738,12 +743,15 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// toned beside it for the window, which shows it a frame late, letterboxed.</summary>
     public bool Mirroring { get; set; }
 
-    /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere and
-    /// this one's exposure: made at the first <see cref="RenderEyes"/>.</summary>
+    /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere, this
+    /// one's sky and exposure: made by <see cref="PrepareEyes"/>, or else at the first <see cref="RenderEyes"/>.</summary>
     internal SceneRenderer3D? SecondEye { get; private set; }
 
-    /// <summary>The left eye toned again for the window, of the eye's format and size: none until an eye is drawn while
-    /// <see cref="Mirroring"/>.</summary>
+    /// <summary>How many times the renderer was sized again, for the tests.</summary>
+    internal int Resizes { get; private set; }
+
+    /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
+    /// it at, or the eye's before any window was: none until an eye is drawn while <see cref="Mirroring"/>.</summary>
     internal Texture MirrorPicture => _mirrorPicture;
 
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
@@ -763,9 +771,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         return new Viewport((windowWidth - width) / 2, (windowHeight - height) / 2, width, height);
     }
 
-    /// <summary>The window cleared black and the left eye last drawn shown in it, keeping its shape (mirror.fxs).</summary>
+    /// <summary>The window cleared black and the left eye last drawn shown in it, keeping its shape (mirror.fxs); the
+    /// window's size kept for the next eye's mirror to be toned at.</summary>
     private void DrawMirror(in RenderTarget target)
     {
+        (_mirrorWindowWidth, _mirrorWindowHeight) = (target.Width, target.Height);
         _clearOnly.Clear();
         var pass = target.Pass();
         (pass.Colors[0].Load, pass.Colors[0].ClearColor) = (LoadOp.Clear, Color4.Black);
@@ -801,14 +811,53 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     {
         var drawn = DrawEye(graphics, left);
         (near, far) = (_camera.Near, _camera.Far);
+        return MakeSecondEye(graphics).DrawEye(graphics, right) && drawn;
+    }
+
+    /// <summary>Makes ready what <see cref="RenderEyes"/> draws eyes of <paramref name="left"/>'s and
+    /// <paramref name="right"/>'s sizes with, so that the first frame drawn for them waits on none of it: the second eye,
+    /// and both renderers sized to their eyes with their passes' targets made. Their images are not read.</summary>
+    public void PrepareEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right)
+    {
+        var second = MakeSecondEye(graphics);
+        SizeForEye(left);
+        second.SizeForEye(right);
+    }
+
+    /// <summary><see cref="SecondEye"/>, made the first time, with this renderer's world and settings.</summary>
+    private SceneRenderer3D MakeSecondEye(GraphicsDevice graphics)
+    {
         if (SecondEye is null)
         {
-            SecondEye = new SceneRenderer3D(graphics, _resources, Path, this);
+            SecondEye = new SceneRenderer3D(graphics, _resources, Path, this, secondEye: true);
             SecondEye.ReadExposureOf(this);
         }
         SecondEye.World = World;
         CopySettingsTo(SecondEye);
-        return SecondEye.DrawEye(graphics, right) && drawn;
+        return SecondEye;
+    }
+
+    /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, its graph's targets made,
+    /// and the fog's grid where the world drew one last.</summary>
+    private void SizeForEye(in StereoEye3D eye)
+    {
+        var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
+        // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
+        SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
+        if ((_owner ?? this)._fog.GridOn) _fog.MakeFor(_width, _height);
+        _graph.Compile();
+    }
+
+    /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
+    /// smaller by the render scale where <paramref name="upscaled"/>; nothing is made again for the same sizes.</summary>
+    private void SizeTo(uint outWidth, uint outHeight, bool upscaled)
+    {
+        _upscaled = upscaled;
+        var (width, height) = upscaled
+            ? ((uint)Math.Max(MathF.Round(outWidth * _renderScale), 1), (uint)Math.Max(MathF.Round(outHeight * _renderScale), 1))
+            : (outWidth, outHeight);
+        if (width != _width || height != _height || outWidth != _outWidth || outHeight != _outHeight)
+            Resize(width, height, outWidth, outHeight);
     }
 
     /// <summary>Lets go of what <see cref="RenderEyes"/> made: the second eye's renderer and the window's mirror
@@ -905,12 +954,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         }
         FieldOfView3D? offAxis = _stereo ? _eye.Lens : null;
         // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
-        _upscaled = capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && scene.DebugView == DebugView3D.None;
-        var (width, height) = _upscaled
-            ? ((uint)Math.Max(MathF.Round(target.Width * _renderScale), 1), (uint)Math.Max(MathF.Round(target.Height * _renderScale), 1))
-            : (target.Width, target.Height);
-        if (width != _width || height != _height || target.Width != _outWidth || target.Height != _outHeight)
-            Resize(width, height, target.Width, target.Height);
+        SizeTo(target.Width, target.Height, capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && scene.DebugView == DebugView3D.None);
         if (_owner is null) Materials.MipBias = _upscaled ? MathF.Log2((float)_width / _outWidth) : 0;
         // Only gathering needs the jitter; the longer the cycle, the more of each picture pixel's places the drawn
         // world's samples fall on (FSR's eight times the square of the upscale).
@@ -1008,8 +1052,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
         WriteLighting(world, environment, cameraEntity, lens);
         var blur = capturing is null && !_stereo && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
+        var mirrored = _stereo && _owner is null && Mirroring;
+        if (mirrored) MakeMirrorPicture();
+        var mirror = mirrored ? _device.InfoOf(_mirrorPicture) : default;
         _post.Prepare(new PostRenderer3D.Frame(lens, focus, blur, environment, _camera.Jitter, world.Time.Delta, _frame, lit && capturing is null,
-            _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget()));
+            _upscaled && _temporalOn, capturing is null && Antialiasing == Antialiasing3D.Smaa, LinearTarget(), mirror.Width, mirror.Height));
         var binned = _lights.BinnedCount > 0 || _decals.VisibleCount > 0;
         _graph.SetEnabled(_scatterPass, main && Scene.Instances.ScatteredCount > 0);
         _graph.SetEnabled(_skinPass, main && Scene.SkinJobs.Count > 0);
@@ -1050,9 +1098,6 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_lineArtPass, lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0);
         _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
         _graph.SetEnabled(_tonePass, capturing is null);
-        // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
-        var mirrored = _stereo && _owner is null && Mirroring;
-        if (mirrored) MakeMirrorPicture();
         _graph.SetEnabled(_mirrorPass, mirrored);
         _graph.SetEnabled(_probeCopyPass, capturing is not null);
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
@@ -1076,7 +1121,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var overlaid = _stereo ? !_eye.Depth.IsNone : main && graphics.WorldDepthWanted;
         if (overlaid && !_stereo) MakeOverlayDepth();
         _graph.SetEnabled(_overlayDepthPass, overlaid);
-        _graph.Execute();
+        // A frame of two eyes is timed from the first eye's first pass to the second eye's last.
+        _graph.Execute(FirstEye ? (int)MarkFrameStart : -1, _stereo && _owner is not null ? (int)MarkFrameEnd : -1);
         if (main && !_stereo) graphics.World3D = new WorldView3D(_camera.PlainViewProjection, overlaid ? _overlayDepth : default, DepthFormat, ReversedDepth: true);
         if (main) Materials.Streaming.Read(_counters, _camera.Projection, _height, Materials.MaterialCount);
         _shadows.AfterFrame();
@@ -1235,6 +1281,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private void Resize(uint width, uint height, uint outWidth, uint outHeight)
     {
+        Resizes++;
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
         (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
         _post.Resize(_width, _height, _outWidth, _outHeight);
@@ -2492,26 +2539,30 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>The "mirror" pass: the left eye toned again, into the picture the window shows while a headset shows
-    /// the game, of the eye's format, through the tone pass's own pipeline: the picture holds what the eye does.</summary>
+    /// the game, of the eye's format and the size the window shows it at, through the tone pass's own pipeline: the
+    /// picture holds what the eye does.</summary>
     private void Mirror(CommandList list)
     {
+        var size = _device.InfoOf(_mirrorPicture);
         var pass = new PassDesc { ColorCount = 1 };
         pass.Colors[0] = new ColorAttachment { Texture = _mirrorPicture, Load = LoadOp.DontCare };
         list.BeginPass(pass);
-        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
+        list.SetViewport(new Viewport(0, 0, size.Width, size.Height));
         list.SetPipeline(_tone);
-        BindTone(list);
+        BindTone(list, mirror: true);
         list.Draw(3);
         list.EndPass();
     }
 
-    /// <summary>What the tone pass reads, for the picture and the mirror alike (tone.fxs).</summary>
-    private void BindTone(CommandList list)
+    /// <summary>What the tone pass reads, for the picture and the mirror alike (tone.fxs): the mirror reads the light
+    /// filtered, between its pixels.</summary>
+    private void BindTone(CommandList list, bool mirror = false)
     {
         BindView(list);
         BindLighting(list);
-        _post.Bind(list);
-        list.SetTexture(0, FrameLight, _point);
+        if (mirror) _post.BindMirror(list);
+        else _post.Bind(list);
+        list.SetTexture(0, FrameLight, mirror ? _linear : _point);
         list.SetTexture(2, _tables.BlueNoise, _point);
         list.SetTexture(3, _localBlurred, _linear);
         list.SetTexture(4, _historyToon[_parity], _point);
@@ -2520,20 +2571,24 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _toon.BindBlock(list);
     }
 
-    /// <summary>The picture the window mirrors the left eye from, of the eye's size and format, made again when either
-    /// changes.</summary>
+    /// <summary>The picture the window mirrors the left eye from, of the eye's format and the size the window last drawn
+    /// shows it at, or the eye's before any window was, made again when either changes.</summary>
     private void MakeMirrorPicture()
     {
         var format = ToneFormat();
+        var place = MirrorPlace(_mirrorWindowWidth, _mirrorWindowHeight, _outWidth, _outHeight);
+        var (width, height) = place.Width > 0 && place.Height > 0
+            ? ((uint)Math.Max(MathF.Round(place.Width), 1), (uint)Math.Max(MathF.Round(place.Height), 1))
+            : (_outWidth, _outHeight);
         if (!_mirrorPicture.IsNone)
         {
             var info = _device.InfoOf(_mirrorPicture);
-            if (info.Width == _outWidth && info.Height == _outHeight && info.Format == format) return;
+            if (info.Width == width && info.Height == height && info.Format == format) return;
             _device.Destroy(_mirrorPicture);
         }
         _mirrorPicture = _device.CreateTexture(new TextureDesc
         {
-            Width = _outWidth, Height = _outHeight, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
+            Width = width, Height = height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
         }, label: "3D mirror");
     }
 
@@ -2563,18 +2618,20 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             read[Counter.Clusters], read[Counter.Triangles], read[Counter.Overflow], culling, frame);
     }
 
-    /// <summary>The GPU's time over both eyes of the newest frame <see cref="RenderEyes"/> drew that the GPU has finished,
-    /// each eye's from its start to its picture as <see cref="ReadStats"/> times a frame, added together, in milliseconds.
-    /// It never waits: false where the device keeps no timings or the frames finished since the device's timings were last
-    /// read were not drawn for two eyes. Reading closes the timings of the frames drawn since, so it is read once a frame,
-    /// after the eyes.</summary>
-    public bool TryReadEyesMilliseconds(out double milliseconds)
+    /// <summary>The GPU's time over the newest frame <see cref="RenderEyes"/> drew that the GPU has finished, in
+    /// milliseconds: <paramref name="frame"/> from the first pass of the left eye's graph, the light from everywhere and
+    /// the sky made once a frame among them, to the last of the right eye's, the window's mirror between; and
+    /// <paramref name="eyes"/>, each eye's own from its start to its picture as <see cref="ReadStats"/> times a frame, added
+    /// together. It never waits: false where the device keeps no timings or the frames finished since the device's timings
+    /// were last read were not drawn for two eyes. Reading closes the timings of the frames drawn since, so it is read once
+    /// a frame, after the eyes.</summary>
+    public bool TryReadStereoMilliseconds(out double frame, out double eyes)
     {
-        milliseconds = 0;
-        if (!_device.TryGetTimings(out var timings) || (timings.Kept & EyeMarks) != EyeMarks) return false;
-        var first = timings.Marks[(int)MarkFirstEyeShaded] - timings.Marks[(int)MarkFirstEyeStart];
-        var second = timings.Marks[(int)MarkShaded] - timings.Marks[(int)MarkStart];
-        milliseconds = (first + second) / NanosecondsPerMillisecond;
+        (frame, eyes) = (0, 0);
+        if (!_device.TryGetTimings(out var timings) || (timings.Kept & StereoMarks) != StereoMarks) return false;
+        var marks = timings.Marks;
+        frame = (marks[(int)MarkFrameEnd] - marks[(int)MarkFrameStart]) / NanosecondsPerMillisecond;
+        eyes = (marks[(int)MarkFirstEyeShaded] - marks[(int)MarkFirstEyeStart] + marks[(int)MarkShaded] - marks[(int)MarkStart]) / NanosecondsPerMillisecond;
         return true;
     }
 

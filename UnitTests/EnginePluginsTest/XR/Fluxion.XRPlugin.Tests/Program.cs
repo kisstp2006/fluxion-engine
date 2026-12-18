@@ -274,14 +274,17 @@ using (var run = WithHeadset())
     Check(headset.Timing.Late == late.Late, $"and the first after frames not to draw is not, however long they took: {headset.Timing}");
 }
 
-// ---- TheEyesTimesGiveTheirMedian -----------------------------------------------------------------
+// ---- TheFramesTimesGiveTheirMedian ---------------------------------------------------------------
 
 {
     var record = new XrFrameRecord();
-    Check(record.Read(0) is { EyesTimed: 0, MedianEyesMilliseconds: 0 }, "a headset with no eyes timed has no median");
-    foreach (var milliseconds in (ReadOnlySpan<double>)[9, 5, 30, 7, 6]) record.EyesTook(milliseconds);
-    var median = record.Read(0).MedianEyesMilliseconds;
-    Check(Math.Abs(median - 7) <= XrFrameRecord.BucketMilliseconds, $"the eyes' times give their median to a bucket's width: {median}");
+    Check(record.Read(0) is { FramesTimed: 0, MedianFrameMilliseconds: 0 }, "a headset with no frames timed has no median");
+    foreach (var milliseconds in (ReadOnlySpan<double>)[9, 5, 30, 7, 6]) record.FrameTook(milliseconds);
+    var median = record.Read(0).MedianFrameMilliseconds;
+    Check(Math.Abs(median - 7) <= XrFrameRecord.BucketMilliseconds, $"the frames' times give their median to a bucket's width: {median}");
+    var line = record.Read(0).ToString();
+    Check(line.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"the frame took {median:0.0} ms of the GPU in the median of 5 frames timed")),
+          $"and the line says so: {line}");
 }
 
 // ---- TheHeadsetPacesOnlyWhileItsSessionRuns -----------------------------------------------------
@@ -300,25 +303,49 @@ using (var run = WithHeadset())
           $"and gives it back when the runtime stops the session: {run.Service.Headset?.State}");
 }
 
-// ---- TheWindowMirrorsOnlyWhileTheHeadsetShowsTheGame ---------------------------------------------
+// ---- TheWindowMirrorsWhileTheSessionRuns ---------------------------------------------------------
 
 using (var run = WithHeadset())
 {
     var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
     RunFrames(run.Application, OneFrame);
-    Check(run.Service.Headset is not null && !renderer.Mirroring, "an open headset that does not show the game yet leaves the world to the window");
+    Check(run.Service.Headset is not null && !renderer.Mirroring, "an open headset whose session has not begun leaves the world to the window");
     RunFrames(run.Application, OneFrame);
     Check(run.Service.Headset?.State == SessionState.Focused && renderer.Mirroring, "the window mirrors the eyes once the headset shows the game");
+    var (size, resizes) = (renderer.DrawnSize, renderer.Resizes);
     run.Simulated.Hide();
     RunFrames(run.Application, OneFrame);
-    Check(run.Service.Headset?.State == SessionState.Synchronized && !renderer.Mirroring, "and draws the world itself while the headset hides it");
+    Check(run.Service.Headset?.State == SessionState.Synchronized && renderer.Mirroring, "and keeps mirroring while the headset hides the game");
     run.Simulated.Show();
     RunFrames(run.Application, OneFrame);
-    Check(run.Service.Headset?.State == SessionState.Visible && renderer.Mirroring, "and mirrors a visible headset again");
+    Check(run.Service.Headset?.State == SessionState.Visible && renderer.Mirroring, "and while it shows it again");
+    Check(renderer.DrawnSize == size && renderer.Resizes == resizes, $"the renderer staying at the eyes' size all the while: {renderer.DrawnSize}, {renderer.Resizes - resizes} resizes");
     run.Simulated.Stop();
     RunFrames(run.Application, OneFrame);
     Check(run.Service.Headset is { State: SessionState.Idle } && !renderer.Mirroring, $"and draws the world once the runtime stops the session: {run.Service.Headset?.State}");
     Check(renderer.SecondEye is not null, "keeping the second eye for the headset's return");
+}
+
+// ---- TheEyesAreReadyBeforeTheHeadsetsFirstFrame -------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
+    RunFrames(run.Application, OneFrame);
+    var headset = run.Service.Headset!;
+    // Taken as the session begins, after the plugin has made the renderer ready: the simulated runtime shows the game
+    // at once, so the headset's first frame is drawn in the same frame.
+    (int Resizes, SceneRenderer3D? Second, int SecondResizes) began = default;
+    headset.Began += () => began = (renderer.Resizes, renderer.SecondEye, renderer.SecondEye?.Resizes ?? 0);
+    RunFrames(run.Application, OneFrame);
+    Check(headset.Timing.Ended == 1 && run.Simulated.LastFrame.LayerCount > 0, $"the session began and its first frame was drawn: {headset.Timing}");
+    Check(began.Second is not null, "the second eye was made as the session began");
+    Check(renderer.SecondEye == began.Second && renderer.Resizes == began.Resizes && began.Second!.Resizes == began.SecondResizes,
+          $"and the headset's first frame made no renderer and sized none again: {renderer.Resizes - began.Resizes}, {began.Second?.Resizes - began.SecondResizes} resizes");
 }
 
 // ---- TheHeadsetKeepsTheGamesQuality --------------------------------------------------------------
@@ -381,7 +408,7 @@ using (var run = WithHeadset())
     Check(graphics3D.Renderer?.Mirroring == true, "the window's 3D layer leaves the world to the eyes");
     // The eyes' times are read without waiting: the image read above waited for the GPU, so the next frame finds them.
     RunFrames(run.Application, OneFrame);
-    Check(headset.Timing is { EyesTimed: > 0, MedianEyesMilliseconds: > 0 }, $"and the GPU's time over both eyes is read as the frames go: {headset.Timing}");
+    Check(headset.Timing is { FramesTimed: > 0, MedianFrameMilliseconds: > 0 }, $"and the GPU's time over the frame is read as the frames go: {headset.Timing}");
 }
 
 // ---- NoRigMakesOneOnTheCamera --------------------------------------------------------------------
@@ -505,7 +532,7 @@ using (var run = WithHeadset())
         tracking.Fill(headset);
         run.World.Step();
         headset.EndFrame(drawn: false, 0, 0);
-        headset.TimeEyes(renderer);
+        headset.TimeFrame(renderer);
         timing = headset.Timing;
     }
     allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;

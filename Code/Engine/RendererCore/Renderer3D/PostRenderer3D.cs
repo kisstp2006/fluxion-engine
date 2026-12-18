@@ -27,7 +27,7 @@ internal struct PictureBlock
 {
     public const int Size = 208;
     public Vector4 OutputSize, RenderSize, Jitter, Focus, Bokeh, Shutter, Glow, Grading, Balance, ShadowTint, HighlightTint, Smaa;
-    public uint Flags, Frame, UnusedA, UnusedB;
+    public uint Flags, Frame, MirrorWidth, MirrorHeight;
 }
 
 /// <summary>The passes that make the picture from the frame's light, beside temporal antialiasing and the tone pass:
@@ -39,9 +39,13 @@ internal struct PictureBlock
 internal sealed class PostRenderer3D : IDisposable
 {
     private const uint PictureSlot = 1;
-    /// <summary>The bytes between the block's copies, one for each level the glow draws.</summary>
+    /// <summary>The bytes between the block's copies, one for each level the glow draws and the last for the window's
+    /// mirror.</summary>
     private const int BlockStride = 256;
     internal const int MostGlowLevels = 7;
+    private const int MirrorCopy = MostGlowLevels;
+    /// <summary>The block's flag that the tone pass draws the window's mirror (picture.fxs).</summary>
+    private const uint MirrorFlag = 64;
     private const int MostGlowStart = 2;
     private const uint ImageGroup = 8, FocusTile = 8, BlurTile = 16, GradingGroup = 4;
     private const Format LightFormat = Format.Rgba16Float, EdgeFormat = Format.Rgba8Unorm;
@@ -64,7 +68,7 @@ internal sealed class PostRenderer3D : IDisposable
     private Pipeline _smaaBlend;
     private Format _smaaFormat;
     private readonly GpuBuffer _uniform;
-    private readonly byte[] _bytes = new byte[MostGlowLevels * BlockStride];
+    private readonly byte[] _bytes = new byte[(MirrorCopy + 1) * BlockStride];
     private PictureBlock _block;
     private readonly Texture _lookup;
     private Texture _focusHalf, _focusTileTexture, _behind, _inFront, _blurTileTexture, _blurred, _toned, _edges, _weights;
@@ -295,6 +299,8 @@ internal sealed class PostRenderer3D : IDisposable
             block.Glow.W = level;
             MemoryMarshal.Write(_bytes.AsSpan(level * BlockStride), in block);
         }
+        var mirror = _block with { Flags = _block.Flags | MirrorFlag, MirrorWidth = frame.MirrorWidth, MirrorHeight = frame.MirrorHeight };
+        MemoryMarshal.Write(_bytes.AsSpan(MirrorCopy * BlockStride), in mirror);
         _device.UpdateBuffer<byte>(_uniform, 0, _bytes);
         var graph = _graph!;
         if (_remade)
@@ -311,10 +317,11 @@ internal sealed class PostRenderer3D : IDisposable
         graph.SetEnabled(_smaaPass, SmaaOn);
     }
 
-    /// <summary>What <see cref="Prepare"/> is given of a frame.</summary>
+    /// <summary>What <see cref="Prepare"/> is given of a frame: with the size the window's mirror of it is toned at,
+    /// where it has one.</summary>
     public readonly record struct Frame(
         Camera3D Lens, DepthOfField3D? Focus, MotionBlur3D? Blur, Environment3D Environment, Vector2 Jitter, float Delta, long Number,
-        bool Lit, bool Upscaled, bool Smaa, bool LinearTarget);
+        bool Lit, bool Upscaled, bool Smaa, bool LinearTarget, uint MirrorWidth = 0, uint MirrorHeight = 0);
 
     private static Vector3 Linear(Core.Graphics.Color colour)
     {
@@ -325,6 +332,9 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>The Picture block, the copy for the glow's <paramref name="level"/>.</summary>
     public void Bind(CommandList list, int level = 0) =>
         list.SetUniformBuffer(PictureSlot, _uniform, (uint)(level * BlockStride), PictureBlock.Size);
+
+    /// <summary>The Picture block's copy the tone pass draws the window's mirror with.</summary>
+    public void BindMirror(CommandList list) => Bind(list, MirrorCopy);
 
     private static uint Groups(uint pixels, uint group = ImageGroup) => Math.Max((pixels + group - 1) / group, 1);
 

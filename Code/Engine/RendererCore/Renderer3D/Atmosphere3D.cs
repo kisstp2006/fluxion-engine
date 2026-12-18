@@ -149,7 +149,8 @@ internal struct SkyBlock
     public Vector4 CloudLayer, CloudWind, CloudMarch;
     /// <summary>The time in seconds, and the cloud picture's width and height in texels.</summary>
     public Vector4 Clock;
-    public uint Flags, Frame, Reserved0, Reserved1;
+    /// <summary>The frame's flags and number, and the atlas's row the camera's aerial perspective is in.</summary>
+    public uint Flags, Frame, AerialTop, Reserved;
 
     /// <summary>Whether the world has a sky at all, the sun's disc is drawn, the moon's is, clouds are, and stars are.</summary>
     public const uint HasSky = 1, SunDrawn = 2, MoonDrawn = 4, HasClouds = 8;

@@ -52,7 +52,7 @@ compute(8, 8) {
             }
             before = reached;
             float mean_through = (through.r + through.g + through.b) / 3.0;
-            ivec2 where = ivec2(int(aerial_origin_x) + int(slice) * int(aerial_side) + column.x, int(aerial_origin_y) + column.y);
+            ivec2 where = ivec2(int(aerial_origin_x) + int(slice) * int(aerial_side) + column.x, int(sky_aerial_top) + column.y);
             sky_atlas_out[where] = vec4(light, mean_through);
         }
     }
