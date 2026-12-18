@@ -361,7 +361,11 @@ run.Run("cameras", TestRun.NoDevice, "cameras with depth reversed, their frusta 
     Check(MathF.Abs(CameraView3D.Halton(1, 2) - 0.5f) < 1e-6f && MathF.Abs(CameraView3D.Halton(2, 3) - 2f / 3) < 1e-6f, "the Halton sequence");
 });
 
-run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of view's edges", () => Xr.Projection(Check));
+run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of view's edges, and the window keeps the eye's shape", () =>
+{
+    Xr.Projection(Check);
+    Xr.TheMirrorKeepsItsShape(Check);
+});
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
@@ -492,7 +496,7 @@ foreach (var (name, _, open) in setups)
                     () => Particles.Run(graphics, files, path, Check));
             run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
                     () => Views.Run(graphics, files, path, Check));
-            run.Run("xr", place, "two eyes, each from its own place, with its depth", () => Xr.Run(graphics, files, path, Check));
+            run.Run("xr", place, "two eyes, each from its own place, with its depth, the left mirrored in the window", () => Xr.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The left eye as the window shows it while a headset shows the game: the picture toned for the window beside the
+// eye, read smoothly over the place it is drawn in, which keeps the eye's shape. The picture is encoded as the window
+// is, so it goes in as it is.
+
+texture2d eye : 0;
+
+// Where on the eye's picture, from its top left (0, 0) to its bottom right (1, 1).
+varying vec2 place;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    place = vec2(corner.x, 1.0 - corner.y);
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = sample_level(eye, place, 0.0);
+}

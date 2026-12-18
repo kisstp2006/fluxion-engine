@@ -255,6 +255,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Texture _overlayDepth;
     private Pipeline _overlayDepthCopy;
     private int _overlayDepthPass;
+    // While a headset shows the game, the left eye toned again for the window ("mirror"), and that picture drawn into
+    // the window (mirror.fxs), the pipeline made for the window's format.
+    private Texture _mirrorPicture;
+    private Pipeline _mirrorTone, _mirror;
+    private Format _mirrorFormat;
+    private int _mirrorPass;
     private Vector4 _background;
     private CameraView3D _camera;
     private Matrix4x4 _previousPlain, _cullingPlain, _cullingPrevious;
@@ -715,18 +721,65 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What the last frame streamed of materials' pictures.</summary>
     public PictureStreaming3D TextureStreaming => Materials.Streaming.Stats;
 
-    /// <summary>While true the layer draws no world into its window, only clearing it: the eyes are drawn by
-    /// <see cref="RenderEyes"/>, so that the world is drawn once a frame for the left eye, whose frames it gathers.</summary>
+    /// <summary>While true the layer draws no world into its window but mirrors the left eye: the eyes are drawn by
+    /// <see cref="RenderEyes"/>, so that the world is drawn once a frame for the left eye, whose frames it gathers, and
+    /// toned beside it for the window, which shows it a frame late, letterboxed.</summary>
     public bool Mirroring { get; set; }
 
     /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere and
     /// this one's exposure: made at the first <see cref="RenderEyes"/>.</summary>
     internal SceneRenderer3D? SecondEye { get; private set; }
 
+    /// <summary>The left eye toned for the window, of its format and the eye's size: none until an eye is drawn while
+    /// <see cref="Mirroring"/>.</summary>
+    internal Texture MirrorPicture => _mirrorPicture;
+
     public override void Render(GraphicsDevice graphics, in RenderTarget target)
     {
-        if (Mirroring) ClearOnly(target);
+        if (Mirroring) DrawMirror(target);
         else Draw(graphics, target);
+    }
+
+    /// <summary>The largest rectangle of the eye's shape centred in the window; empty when either has no area.</summary>
+    internal static Viewport MirrorPlace(uint windowWidth, uint windowHeight, uint eyeWidth, uint eyeHeight)
+    {
+        if (windowWidth == 0 || windowHeight == 0 || eyeWidth == 0 || eyeHeight == 0) return default;
+        // As wide as the window where the window is the taller in shape, else as tall.
+        var (width, height) = (ulong)windowWidth * eyeHeight <= (ulong)windowHeight * eyeWidth
+            ? ((float)windowWidth, (float)((double)windowWidth * eyeHeight / eyeWidth))
+            : ((float)((double)windowHeight * eyeWidth / eyeHeight), (float)windowHeight);
+        return new Viewport((windowWidth - width) / 2, (windowHeight - height) / 2, width, height);
+    }
+
+    /// <summary>The window cleared black and the left eye last drawn shown in it, keeping its shape (mirror.fxs).</summary>
+    private void DrawMirror(in RenderTarget target)
+    {
+        _clearOnly.Clear();
+        var pass = target.Pass();
+        (pass.Colors[0].Load, pass.Colors[0].ClearColor) = (LoadOp.Clear, Color4.Black);
+        _clearOnly.BeginPass(pass);
+        var info = _mirrorPicture.IsNone ? default : _device.InfoOf(_mirrorPicture);
+        var place = MirrorPlace(target.Width, target.Height, info.Width, info.Height);
+        if (place.Width > 0 && place.Height > 0)
+        {
+            var format = !target.Texture.IsNone ? _device.InfoOf(target.Texture).Format : GraphicsDevice.ColorFormat;
+            if (_mirror.IsNone || format != _mirrorFormat)
+            {
+                var (shader, _) = _shaders.Create("mirror");
+                Replace(ref _mirror, _device.CreatePipeline(new PipelineSetup
+                {
+                    Shader = shader, Depth = Everything, Cull = Cull.None, ColorFormats = [format], Label = "mirror",
+                }));
+                _device.Destroy(shader);
+                _mirrorFormat = format;
+            }
+            _clearOnly.SetViewport(place);
+            _clearOnly.SetPipeline(_mirror);
+            _clearOnly.SetTexture(0, _mirrorPicture, _linear);
+            _clearOnly.Draw(3);
+        }
+        _clearOnly.EndPass();
+        _device.Submit(_clearOnly);
     }
 
     /// <summary>Draws the current camera's scene for two eyes, this renderer the left, <see cref="SecondEye"/> the
@@ -969,6 +1022,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_lineArtPass, lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0);
         _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
         _graph.SetEnabled(_tonePass, capturing is null);
+        // The window shows the left eye a frame late, when its light is gone: it is toned for the window now.
+        var mirrored = _stereo && _owner is null && Mirroring;
+        if (mirrored) MakeMirrorPicture();
+        _graph.SetEnabled(_mirrorPass, mirrored);
         _graph.SetEnabled(_probeCopyPass, capturing is not null);
         _graph.SetEnabled(_temporalPasses[0], _temporalOn && _parity == 0);
         _graph.SetEnabled(_temporalPasses[1], _temporalOn && _parity == 1);
@@ -1069,7 +1126,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             Adaptation = new Vector4(exposure.AdaptToBright, exposure.AdaptToDark, _meteredBefore ? world.Time.UnscaledDelta : 0, (float)exposure.Metering),
             LocalExposure = new Vector4(exposure.HighlightContrast, exposure.ShadowContrast, exposure.Detail, LocalStops),
             LocalGrid = new Vector4(_localWidth, _localHeight, LocalDepth, _localWidth * _localHeight * LocalDepth * 2),
-            PictureSettings = new Vector4((float)environment.Tonemap, (float)Output, PaperWhite, MathF.Max(Peak, PaperWhite)),
+            PictureSettings = new Vector4((float)environment.Tonemap, (float)Toned, PaperWhite, MathF.Max(Peak, PaperWhite)),
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
             Clock = new Vector4((float)(world.Time.Elapsed % ClockSeconds), 0, 0, 0),
@@ -1507,6 +1564,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _post.BuildGlowAndGrading(graph, gathered);
         _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
             .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
+        _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
+            .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
         _post.BuildSmaa(graph, () => _target, list => list.Timestamp(MarkShaded));
         _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
         graph.Compile();
@@ -2246,10 +2305,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Texture FrameLight => _post.BlurOn ? _post.Blurred : GatheredLight;
 
     /// <summary>Whether the picture's target holds linear light, which SMAA finds edges in after a square root.</summary>
-    private bool LinearTarget() => Output == Output3D.ScRgb || ToneFormat() is Format.Rgba8UnormSrgb or Format.Bgra8UnormSrgb;
+    private bool LinearTarget() => Toned == Output3D.ScRgb || ToneFormat() is Format.Rgba8UnormSrgb or Format.Bgra8UnormSrgb;
+
+    /// <summary>The output the frame is toned for: an eye's, like the window's mirror of it, is eight-bit.</summary>
+    private Output3D Toned => _stereo ? Output3D.Sdr : Output;
 
     /// <summary>The format the tone pass writes: the output's, or the target's.</summary>
-    private Format ToneFormat() => Output switch
+    private Format ToneFormat() => Toned switch
     {
         Output3D.ScRgb => Format.Rgba16Float,
         Output3D.Hdr10 => Format.Rgb10A2Unorm,
@@ -2378,6 +2440,30 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         else list.BeginPass(_target.Pass());
         list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
         list.SetPipeline(_tone);
+        BindTone(list);
+        list.Draw(3);
+        list.EndPass();
+        if (!_post.SmaaOn) list.Timestamp(MarkShaded);
+    }
+
+    /// <summary>The "mirror" pass: the left eye toned again, into the picture the window shows while a headset shows
+    /// the game, of the window's format.</summary>
+    private void Mirror(CommandList list)
+    {
+        if (_mirrorTone.IsNone) _mirrorTone = Raster("tone", GraphicsDevice.ColorFormat, Everything, default, [], depthTarget: false);
+        var pass = new PassDesc { ColorCount = 1 };
+        pass.Colors[0] = new ColorAttachment { Texture = _mirrorPicture, Load = LoadOp.DontCare };
+        list.BeginPass(pass);
+        list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
+        list.SetPipeline(_mirrorTone);
+        BindTone(list);
+        list.Draw(3);
+        list.EndPass();
+    }
+
+    /// <summary>What the tone pass reads, for the picture and the mirror alike (tone.fxs).</summary>
+    private void BindTone(CommandList list)
+    {
         BindView(list);
         BindLighting(list);
         _post.Bind(list);
@@ -2388,9 +2474,21 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetTexture(5, _post.Glow, _linear);
         list.SetTexture(6, _post.Lookup, _linear);
         _toon.BindBlock(list);
-        list.Draw(3);
-        list.EndPass();
-        if (!_post.SmaaOn) list.Timestamp(MarkShaded);
+    }
+
+    /// <summary>The picture the window mirrors the left eye from, at the eye's size, made again when it changes.</summary>
+    private void MakeMirrorPicture()
+    {
+        if (!_mirrorPicture.IsNone)
+        {
+            var info = _device.InfoOf(_mirrorPicture);
+            if (info.Width == _outWidth && info.Height == _outHeight) return;
+            _device.Destroy(_mirrorPicture);
+        }
+        _mirrorPicture = _device.CreateTexture(new TextureDesc
+        {
+            Width = _outWidth, Height = _outHeight, Format = GraphicsDevice.ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "3D mirror");
     }
 
     // --- What the frame did --------------------------------------------------------
@@ -2431,7 +2529,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
-            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer,
+            _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer, _mirrorTone, _mirror,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
@@ -2440,7 +2538,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
              _subsurfaceDraws, _subsurfaceTiles];
         foreach (var buffer in buffers)
             if (!buffer.IsNone) _device.Destroy(buffer);
-        ReadOnlySpan<Texture> textures = [_overlayDepth, _pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
+        ReadOnlySpan<Texture> textures = [_overlayDepth, _mirrorPicture, _pyramid, _history[0], _history[1], _historyDepth[0], _historyDepth[1], _historyToon[0], _historyToon[1], _exposureState, _localBlurred, _profiles, _colourPyramid, _surfaces];
         foreach (var texture in textures)
             if (!texture.IsNone) _device.Destroy(texture);
         _lights.Dispose();

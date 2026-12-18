@@ -35,6 +35,12 @@ static class Xr
     /// <summary>The frames drawn before the headset's own frames are weighed, and how many are.</summary>
     private const int WarmFrames = 10, SteadyFrames = 100;
     private const float FrameSeconds = 1f / 30;
+    /// <summary>The window the left eye is mirrored into, and how near the box must be to where the eye's picture,
+    /// scaled and centred, puts it.</summary>
+    private const uint WindowWidth = 256, WindowHeight = 192;
+    private const float MirrorTolerance = 1.5f, MirrorPlaceTolerance = 1e-4f;
+    /// <summary>A pixel of the window's bar beside the mirrored eye.</summary>
+    private static readonly (int X, int Y) BarPixel = (5, 96);
     private const float BoxSide = 0.1f, BoxThickness = 0.001f, GreySide = 0.3f, Grey = 0.8f, SunLux = 2000;
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
     /// <summary>The sun's way: down and away from the eyes, so it lights the box from above and in front.</summary>
@@ -50,15 +56,15 @@ static class Xr
         return new Vector2((tanX - tanLeft) / (tanRight - tanLeft) * EyeSide, (tanUp - tanY) / (tanUp - tanDown) * EyeSide);
     }
 
-    /// <summary>The mean of the centres of the red pixels of an eight-bit RGBA picture <paramref name="side"/> pixels
-    /// square; not a number where none is red.</summary>
-    public static Vector2 RedMiddle(byte[] rgba, uint side)
+    /// <summary>The mean of the centres of the red pixels of an eight-bit RGBA picture <paramref name="width"/> pixels
+    /// across and <paramref name="height"/> down, square where no height is given; not a number where none is red.</summary>
+    public static Vector2 RedMiddle(byte[] rgba, uint width, uint? height = null)
     {
         var (sum, count) = (Vector2.Zero, 0);
-        for (var y = 0; y < side; y++)
-            for (var x = 0; x < side; x++)
+        for (var y = 0; y < (height ?? width); y++)
+            for (var x = 0; x < width; x++)
             {
-                var at = (y * (int)side + x) * 4;
+                var at = (y * (int)width + x) * 4;
                 if (rgba[at] <= 200 || rgba[at + 1] >= 60 || rgba[at + 2] >= 60) continue;
                 sum += new Vector2(x + 0.5f, y + 0.5f);
                 count++;
@@ -102,9 +108,30 @@ static class Xr
         check(Limit.AtMost(apart, MatrixTolerance), "symmetric angles give the plain perspective of the same field of view and aspect");
     }
 
+    /// <summary>TheMirrorKeepsItsShape: the left eye's place in the window is the largest rectangle of its shape centred
+    /// there, and empty where the window or the eye has no area.</summary>
+    public static void TheMirrorKeepsItsShape(Action<bool, string> check)
+    {
+        ReadOnlySpan<(uint Width, uint Height, uint EyeWidth, uint EyeHeight, Viewport Wanted)> cases =
+        [
+            (256, 192, 160, 160, new Viewport(32, 0, 192, 192)),
+            (100, 400, 160, 200, new Viewport(0, 137.5f, 100, 125)),
+            (0, 0, 160, 160, default),
+            (256, 192, 0, 0, default),
+        ];
+        foreach (var (width, height, eyeWidth, eyeHeight, wanted) in cases)
+        {
+            var place = SceneRenderer3D.MirrorPlace(width, height, eyeWidth, eyeHeight);
+            var apart = MathF.Max(MathF.Max(MathF.Abs(place.X - wanted.X), MathF.Abs(place.Y - wanted.Y)),
+                                  MathF.Max(MathF.Abs(place.Width - wanted.Width), MathF.Abs(place.Height - wanted.Height)));
+            check(Limit.AtMost(apart, MirrorPlaceTolerance),
+                  $"a {eyeWidth} by {eyeHeight} eye in a {width} by {height} window is shown at ({place.X}, {place.Y}), {place.Width} by {place.Height}, not ({wanted.X}, {wanted.Y}), {wanted.Width} by {wanted.Height}");
+        }
+    }
+
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [EachEyeSeesFromItsOwnPlace, TheEyesAgree, Headset];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -162,6 +189,46 @@ static class Xr
             var said = metered ? "metered" : "exposed as set";
             check(left[leftIndex + 1] > 0 && Limit.AtMost(apart, ColourTolerance),
                   $"{path}: the eyes show the lit box alike, {said}: ({left[leftIndex]}, {left[leftIndex + 1]}, {left[leftIndex + 2]}) and ({right[rightIndex]}, {right[rightIndex + 1]}, {right[rightIndex + 2]})");
+        }
+    }
+
+    /// <summary>TheMirrorShowsTheLeftEye: while mirroring, the window shows the left eye last drawn, scaled to the
+    /// window's height and centred between black bars; without, the world as before, from the camera's own place.</summary>
+    private static void TheMirrorShowsTheLeftEye(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = RedBox(graphics, files, path);
+        using var eyes = new Eyes(graphics.Device);
+        var window = graphics.Device.CreateTexture(new TextureDesc
+        {
+            Width = WindowWidth, Height = WindowHeight, Format = Format.Rgba8Unorm, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "mirroring window");
+        try
+        {
+            var target = new RenderTarget(default, window, WindowWidth, WindowHeight, Color4.Black);
+            var rgba = new byte[WindowWidth * WindowHeight * 4];
+            stage.Renderer.Mirroring = true;
+            Draw(stage, eyes, 1, out _, out _);
+            stage.Renderer.Render(graphics, target);
+            graphics.Device.ReadTexture(window, rgba);
+            var scale = (float)WindowHeight / EyeSide;
+            var mirrored = Expected(RedPlace, LeftPlace, LeftLens) * scale + new Vector2((WindowWidth - EyeSide * scale) / 2, 0);
+            var seen = RedMiddle(rgba, WindowWidth, WindowHeight);
+            check(Limit.AtMost(Vector2.Distance(seen, mirrored), MirrorTolerance), $"{path}: the window mirrors the left eye, the box at {seen}, not {mirrored}");
+            var bar = Pictures.At(rgba, WindowWidth, BarPixel);
+            check(bar == (0, 0, 0), $"{path}: beside it the window is black: {bar}");
+
+            stage.Renderer.Mirroring = false;
+            stage.Renderer.Render(graphics, target);
+            graphics.Device.ReadTexture(window, rgba);
+            var view = CameraView3D.From(stage.Lens, stage.Camera.Get<Transform3D>().Value, WindowWidth, WindowHeight, 0);
+            var clip = Vector4.Transform(new Vector4(RedPlace, 1), view.PlainViewProjection);
+            var own = new Vector2((clip.X / clip.W + 1) / 2 * WindowWidth, (1 - clip.Y / clip.W) / 2 * WindowHeight);
+            seen = RedMiddle(rgba, WindowWidth, WindowHeight);
+            check(Limit.AtMost(Vector2.Distance(seen, own), MirrorTolerance), $"{path}: without mirroring the window shows the world from the camera, the box at {seen}, not {own}");
+        }
+        finally
+        {
+            graphics.Device.Destroy(window);
         }
     }
 
