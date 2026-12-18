@@ -385,8 +385,11 @@ static class Xr
         check(headset is { IsLost: true, IsDrawing: false }, $"{path}: the next frame finds the headset lost");
         headset.Dispose();
         var destroyed = run.Simulated.Destroyed;
-        string[] order = ["xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySpace", "xrDestroySpace", "xrDestroySession", "xrDestroyInstance"];
-        check(destroyed.SequenceEqual(order), $"{path}: the swapchains go before the spaces, the session and the instance: {string.Join(", ", destroyed)}");
+        // Four swapchains, then the hands' four spaces, the head's and the play space, then the session, the hands' two
+        // actions and their set, and the instance.
+        string[] order = ["xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySpace", "xrDestroySpace", "xrDestroySpace",
+                          "xrDestroySpace", "xrDestroySpace", "xrDestroySpace", "xrDestroySession", "xrDestroyAction", "xrDestroyAction", "xrDestroyActionSet", "xrDestroyInstance"];
+        check(destroyed.SequenceEqual(order), $"{path}: the swapchains go before the spaces, the session, the actions and the instance: {string.Join(", ", destroyed)}");
         check(run.Images.MostWrappersAtDestroy == 0, $"{path}: and the wrapped images before their swapchains: {run.Images.MostWrappersAtDestroy} were alive");
     }
 

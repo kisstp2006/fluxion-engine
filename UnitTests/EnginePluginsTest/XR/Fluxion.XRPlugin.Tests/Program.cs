@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
-// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes, and a lost session
-// handing the game back.
+// no runtime or no headset, the simulated headset taking the frames, the 3D world drawn into its eyes, the rig following
+// the head and the hands, seated, standing and recentred, and a lost session handing the game back.
 using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
@@ -23,6 +23,9 @@ const int SteadyFrames = 10;
 const long NotAFormat = 999;
 const string RuntimeVariable = "XR_RUNTIME_JSON";
 const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
+const int RecenterFrames = 2;
+const float Tolerance = 1e-4f, RigExposure = 1.5f;
+var rigPlace = new Vector3(2, 0, 0);
 var checks = 0;
 void Check(bool condition, string what)
 {
@@ -72,6 +75,28 @@ bool SameFov(Fovf one, Fovf other) =>
     var (tanLeft, tanRight, tanUp, tanDown) = (MathF.Tan(lens.AngleLeft), MathF.Tan(lens.AngleRight), MathF.Tan(lens.AngleUp), MathF.Tan(lens.AngleDown));
     return ((int)((tanX - tanLeft) / (tanRight - tanLeft) * RhiSwapchainImages.EyeSize), (int)((tanUp - tanY) / (tanUp - tanDown) * RhiSwapchainImages.EyeSize));
 }
+
+// The rig's checks see a world with a camera at (2, 0, 0), exposed as set.
+Entity CameraOf(GameWorld world) => world.Spawn(Transform3D.At(rigPlace), Camera3D.Perspective(MathF.PI / 3, Near, Far), Exposure3D.At(RigExposure));
+
+Entity HeadOf(Entity origin)
+{
+    foreach (var child in origin.Children)
+        if (child.Has<XrCamera3D>()) return child;
+    return Entity.None;
+}
+
+Transform3D Placed(Entity entity) =>
+    entity.World.ModuleOrAdd<Transforms3D>().TryWorldTransform(entity.Id, out var placed) ? placed : throw new Exception($"{entity} has no place");
+
+Transform3D AsTransform(Posef pose) => Transform3D.At(pose.Position) with { Rotation = pose.Orientation };
+
+bool Close(in Transform3D one, in Transform3D other) =>
+    Vector3.Distance(one.Position, other.Position) < Tolerance &&
+    MathF.Min((one.Rotation - other.Rotation).Length(), (one.Rotation + other.Rotation).Length()) < Tolerance;
+
+Posef Yawed(Vector3 position, float degrees) =>
+    new() { Position = position, Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, float.DegreesToRadians(degrees)) };
 
 // ---- FrameDrawnFollowsTheDraw --------------------------------------------------------------------
 
@@ -137,11 +162,13 @@ using (var application = Make())
     {
         XrService.RuntimeForTests = null;
         using var application = Make();
+        var camera = CameraOf(application.State!.World);
         RunFrames(application, Frames);
         var service = application.Plugins.Service<XrService>();
         Check(service.Headset is null, "with no runtime there is no headset");
         Check(service.MonitorReason?.Contains(manifest) == true, $"and the reason names the missing manifest: {service.MonitorReason}");
         Check(!application.Graphics!.PacedElsewhere, "and the game keeps its own pace");
+        Check(!camera.Has<XrOrigin3D>() && camera.Children.Count == 0, "and its camera as it is, with no rig");
     }
     finally
     {
@@ -189,20 +216,25 @@ using (var run = WithHeadset())
         Check(!view.DepthPresent, $"eye {eye} hands over no depth while nothing is drawn");
     }
 
-    // A steady frame of the headset takes no memory.
+    // A steady frame of the headset, the hands read and what it saw handed to the rig, takes no memory.
+    var tracking = run.World.ModuleOrAdd<XrTracking3D>();
     for (var warming = 0; warming < SteadyFrames; warming++)
     {
         headset.BeginFrame();
+        tracking.Fill(headset);
         headset.EndFrame(drawn: false, 0, 0);
     }
     var allocated = GC.GetAllocatedBytesForCurrentThread();
     for (var steady = 0; steady < SteadyFrames; steady++)
     {
         headset.BeginFrame();
+        tracking.Fill(headset);
         headset.EndFrame(drawn: false, 0, 0);
     }
     allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
     Check(allocated == 0 && !headset.IsDrawing && !headset.IsLost, $"a steady headset frame takes no memory: {allocated} bytes");
+    Check(headset.Hand(XrHand.Left, XrHandPose.Grip, out _) && tracking.TryHand(XrHand.Right, XrHandPose.Aim, out _),
+          "the steady frames read the hands");
 }
 
 // ---- TheHeadsetPacesOnlyWhileItsSessionRuns -----------------------------------------------------
@@ -251,6 +283,8 @@ using (var run = WithHeadset())
     var graphics3D = run.Application.Plugins.Service<Graphics3D>();
     var red = graphics3D.AddMaterial("red", new Material { Name = "red", Color = new Vector4(1, 0, 0, 1), Unlit = true });
     var box = new Vector3(0, 0, -0.6f);
+    // The camera follows the head, which stands where the camera is.
+    run.Simulated.Head = Posef.Identity;
     // Exposed at one, under the default curve.
     world.Spawn(Transform3D.At(0, 0, 0), Camera3D.Perspective(MathF.PI / 3, Near, Far), Exposure3D.At(MathF.Log2(1 / 1.2f)));
     world.Spawn(Transform3D.At(box), MeshInstance3D.Of(graphics3D.AddMesh("red box", Mesh3D.Box(new Vector3(0.1f, 0.1f, 0.001f), red))));
@@ -274,6 +308,88 @@ using (var run = WithHeadset())
         Check(views[eye].DepthPresent && views[eye].NearZ == Far && views[eye].FarZ == Near,
               $"eye {eye} hands over its depth, reversed between the camera's planes: {views[eye].DepthPresent}, {views[eye].NearZ}, {views[eye].FarZ}");
     Check(graphics3D.Renderer?.Mirroring == true, "the window's 3D layer leaves the world to the eyes");
+}
+
+// ---- NoRigMakesOneOnTheCamera --------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    RunFrames(run.Application, OneFrame);
+    Check(camera.Has<XrOrigin3D>() && camera.Get<XrOrigin3D>().Value.Floor == XrFloor.Seated, "a game with no rig gets a seated origin on its camera");
+    RunFrames(run.Application, StartingFrames);
+    var heads = 0;
+    foreach (var child in camera.Children) heads += child.Has<XrCamera3D>() ? 1 : 0;
+    var head = HeadOf(camera);
+    Check(heads == 1, $"and exactly one head under it: {heads}");
+    Check(run.World.Module<Scene3D>().TryFindCamera(out var current, out var lens, out _) && current == head,
+          $"which is the current camera: {current}");
+    Check(lens.Near == Near && lens.Far == Far && head.Get<Exposure3D>().Value.Ev100 == RigExposure,
+          "seeing through the camera's lens, exposed as the camera was");
+}
+
+// ---- TheCameraFollowsTheHead ---------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    var pose = Yawed(new Vector3(0.3f, 0.2f, -0.1f), 30);
+    run.Simulated.Head = pose;
+    RunFrames(run.Application, StartingFrames);
+    var placed = Placed(HeadOf(camera));
+    var expected = Transform3D.Compose(Transform3D.At(rigPlace), AsTransform(pose));
+    Check(Close(placed, expected), $"the head is the camera's place composed with the head's pose: {placed.Position}, {placed.Rotation}");
+    Check(run.World.Module<XrTracking3D>() is { Running: true, HeadsetOpen: true }, "while the headset runs");
+}
+
+// ---- ControllersFollowTheHandsWhileFocused -------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    var hand = run.World.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Left, Pose = XrHandPose.Aim });
+    hand.SetParent(camera);
+    var grip = Yawed(new Vector3(-0.2f, 1.1f, -0.3f), -20);
+    var aim = new Posef { Position = new Vector3(-0.25f, 1.15f, -0.4f), Orientation = Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3(1, 1, 0)), 0.5f) };
+    run.Simulated.SetHand(left: true, grip, aim);
+    RunFrames(run.Application, StartingFrames);
+    var placed = Placed(hand);
+    Check(hand.Get<XrController3D>().Value.Tracked && Close(placed, Transform3D.Compose(Transform3D.At(rigPlace), AsTransform(aim))),
+          $"a controller is where its hand aims, in the origin's space: {placed.Position}");
+    run.Simulated.Unfocus();
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Headset?.State == SessionState.Visible && !hand.Get<XrController3D>().Value.Tracked,
+          "and no longer tracked once the game loses the focus");
+}
+
+// ---- RecenteringPutsTheHeadAtTheOrigin -----------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    run.Simulated.Head = Yawed(new Vector3(0.5f, 0, 0.5f), 90);
+    RunFrames(run.Application, StartingFrames);
+    Check(!Close(Placed(HeadOf(camera)), Transform3D.At(rigPlace)), "the head is off the origin before recentring");
+    camera.Get<XrOrigin3D>().Value.Recenter = true;
+    RunFrames(run.Application, RecenterFrames);
+    var placed = Placed(HeadOf(camera));
+    Check(Close(placed, Transform3D.At(rigPlace)), $"recentring puts the head at the origin, facing its way: {placed.Position}, {placed.Rotation}");
+    Check(!camera.Get<XrOrigin3D>().Value.Recenter, "and the request is taken");
+}
+
+// ---- StandingPutsTheFloorAtTheOrigin -------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    run.Simulated.Head = new Posef { Position = new Vector3(0, XrHeadset.GuessedEyeHeight, 0), Orientation = Quaternion.Identity };
+    RunFrames(run.Application, StartingFrames);
+    Check(run.Simulated.LastFrame.Layers[0].Space == ReferenceSpaceType.Local, "a seated origin shows the eyes in the local space");
+    camera.Get<XrOrigin3D>().Value.Floor = XrFloor.Standing;
+    RunFrames(run.Application, RecenterFrames);
+    var placed = Placed(HeadOf(camera));
+    Check(MathF.Abs(placed.Position.Y - XrHeadset.GuessedEyeHeight) < Tolerance, $"a standing origin is on the floor, the head above it: {placed.Position}");
+    Check(run.Simulated.LastFrame.Layers[0].Space == ReferenceSpaceType.Stage, "in the stage space the runtime offers");
 }
 
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------
@@ -320,6 +436,7 @@ internal sealed class HeadsetRun(GameApplication application, SimulatedRuntime s
     public SimulatedRuntime Simulated => simulated;
     public RhiSwapchainImages Images => images;
     public XrService Service => application.Plugins.Service<XrService>();
+    public GameWorld World => application.State!.World;
 
     public void Dispose()
     {
