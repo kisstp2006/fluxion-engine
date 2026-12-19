@@ -334,7 +334,7 @@ static class Xr
 
     /// <summary>The stage's world drawn <paramref name="frames"/> times as the monitor shows it, into an eight-bit picture
     /// <paramref name="width"/> by <paramref name="height"/>, read back.</summary>
-    private static byte[] Monitor(Stage stage, uint width, uint height, int frames)
+    internal static byte[] Monitor(Stage stage, uint width, uint height, int frames)
     {
         var device = stage.Graphics.Device;
         var window = device.CreateTexture(new TextureDesc
@@ -417,7 +417,8 @@ static class Xr
     /// <summary>The red box through the simulated headset, which each part opens on the device and lets go of before
     /// its runtime: nothing drawn until the headset is visible, each eye's picture where it should be in the image the
     /// runtime shows, the eyes' depth in the layer and none without the extension, a lost session letting go of its
-    /// images before their swapchains, a steady headset frame taking no memory, and the GPU's time over the frame read.</summary>
+    /// images before their swapchains, a steady headset frame taking no memory, the GPU's time over the frame read, and what
+    /// the lenses hide left unshaded and black (<see cref="XrLens"/>).</summary>
     public static void Headset(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         NothingIsDrawnUntilVisible(graphics, files, path, check);
@@ -427,6 +428,7 @@ static class Xr
         ALostSessionLetsGoInOrder(graphics, files, path, check);
         ASteadyXrFrameAllocatesNothing(graphics, files, path, check);
         TheFrameIsTimed(graphics, files, path, check);
+        XrLens.Run(graphics, files, path, check);
     }
 
     private static void NothingIsDrawnUntilVisible(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
@@ -593,37 +595,39 @@ static class Xr
     }
 
     /// <summary>The two eyes' images, made here as a headset's would be: sRGB colour and 32-bit depth, each
-    /// <see cref="EyeSide"/> square.</summary>
-    private sealed class Eyes : IDisposable
+    /// <see cref="Side"/> square, <see cref="EyeSide"/> unless said.</summary>
+    internal sealed class Eyes : IDisposable
     {
         private readonly Device _device;
 
-        public Eyes(Device device)
+        public Eyes(Device device, uint side = EyeSide)
         {
             _device = device;
+            Side = side;
             Left = Make(LeftPlace, LeftLens, "left");
             Right = Make(RightPlace, RightLens, "right");
         }
 
+        public uint Side { get; }
         public StereoEye3D Left { get; }
         public StereoEye3D Right { get; }
 
         public byte[] Read(in StereoEye3D eye)
         {
-            var rgba = new byte[EyeSide * EyeSide * 4];
+            var rgba = new byte[Side * Side * 4];
             _device.ReadTexture(eye.Color, rgba);
             return rgba;
         }
 
         private StereoEye3D Make(Vector3 place, FieldOfView3D lens, string name) => new()
         {
-            Position = place, Rotation = Quaternion.Identity, Lens = lens, Width = EyeSide, Height = EyeSide,
+            Position = place, Rotation = Quaternion.Identity, Lens = lens, Width = Side, Height = Side,
             Color = Image(Format.Rgba8UnormSrgb, $"{name} eye"), Depth = Image(Format.Depth32Float, $"{name} eye's depth"),
         };
 
         private Texture Image(Format format, string label) => _device.CreateTexture(new TextureDesc
         {
-            Width = EyeSide, Height = EyeSide, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
+            Width = Side, Height = Side, Format = format, Usage = Usage.RenderTarget | Usage.Sampled,
         }, label: label);
 
         public void Dispose()
@@ -634,7 +638,7 @@ static class Xr
 
     /// <summary>The red box's stage with a simulated headset opened on its device, the head at the origin; the headset
     /// is let go of first, then its runtime, then the stage.</summary>
-    private sealed class HeadsetRun : IDisposable
+    internal sealed class HeadsetRun : IDisposable
     {
         private HeadsetRun(Stage stage, RhiSwapchainImages images, SimulatedRuntime simulated)
         {
@@ -648,14 +652,16 @@ static class Xr
         public SimulatedRuntime Simulated { get; }
         public XrHeadset Headset { get; private set; } = null!;
 
-        /// <summary>Opens the headset, without the depth extension unless <paramref name="depth"/>; a check fails where it
-        /// does not open.</summary>
-        public static HeadsetRun Open(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, bool depth = true)
+        /// <summary>Opens the headset, without the depth extension unless <paramref name="depth"/> and without the
+        /// visibility mask's unless <paramref name="mask"/>; a check fails where it does not open.</summary>
+        public static HeadsetRun Open(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, bool depth = true,
+                                      bool mask = true)
         {
             var images = new RhiSwapchainImages(graphics.Device);
             var run = new HeadsetRun(RedBox(graphics, files, path), images,
                                      new SimulatedRuntime(RhiSwapchainImages.TestHeadset, images) { Head = new Posef { Orientation = Quaternion.Identity } });
             if (!depth) run.Simulated.Extensions.Remove(XrExtensions.Depth);
+            if (!mask) run.Simulated.Extensions.Remove(XrExtensions.VisibilityMask);
             var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, out var why, sameCard: false);
             if (headset is null) run.Dispose();
             check(headset is not null, $"{path}: the simulated headset opens on the device: {why}");

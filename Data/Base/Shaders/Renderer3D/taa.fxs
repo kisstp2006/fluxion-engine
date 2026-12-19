@@ -115,7 +115,14 @@ compute(8, 8) {
         tile_toon[texel] = toon_of_alpha(lit.a);
     }
     group_barrier();
-    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+    bool on_screen = at.x < int(screen.x) && at.y < int(screen.y);
+    // Under the tiles the lens hides nothing was shaded and nothing is seen: no light is kept, and no surface, so that a
+    // pixel whose history comes from there takes none.
+    if (on_screen && lens_prefilled(texel_fetch(depth, at, 0).x)) {
+        resolved[at] = vec4(0.0);
+        resolved_depth[at] = far_away;
+        resolved_toon[at] = 0.0;
+    } else if (on_screen) {
         vec4 centre = texel_fetch(frame_light, at, 0);
         // A toon surface's pixel is marked past its coverage (toon-alpha.fxs).
         float toon = toon_of_alpha(centre.a);
@@ -144,12 +151,14 @@ compute(8, 8) {
                 largest = max(largest, colour);
                 mean = mean + colour;
                 square = square + colour * colour;
+                // The lens's filled tiles are not surfaces: a pixel beside them moves and is revealed as its own do.
                 float depth_value = seen.w;
-                if (depth_value > nearest) {
+                bool surface = !lens_prefilled(depth_value);
+                if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;
                 }
-                if (depth_value < farthest) {
+                if (surface && depth_value < farthest) {
                     farthest = depth_value;
                     farthest_at = near;
                 }
