@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // What a thousand animated characters cost a frame: each a skeleton of 32 bones whose player plays a blend space of two
 // clips half way between them, with a layer over it playing a third clip at half weight on the half of the bones its
-// mask has, and every bone's place in the skeleton worked out after; as tools/Bench/animation_bench.zig measures them
-// in the Zig engine on the same scene. Then the same thousand driven by animators instead: a controller whose base
-// layer's state is a blend tree of the two clips half way between them, and whose second layer plays the third at
-// half weight through the same mask. A frame is a step of the world, with nothing drawn. The best of several runs.
+// mask has, and every bone's place in the skeleton worked out after. Then the same thousand driven by animators
+// instead: a controller whose base layer's state is a blend tree of the two clips half way between them, and whose
+// second layer plays the third at half weight through the same mask. A frame is a step of the world, with nothing
+// drawn. The best of several runs.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
 using System.Globalization;

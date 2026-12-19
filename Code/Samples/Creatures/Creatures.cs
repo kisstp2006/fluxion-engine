@@ -184,7 +184,7 @@ public sealed class CreaturesGame : GameState
         World.Spawn(Transform2D.At(Rules.FieldWidth / 2, Rules.FieldHeight / 2),
             Sprite.Solid(Theme.Ground, Rules.FieldWidth, Rules.FieldHeight) with { Layer = Rules.GroundLayer });
 
-        var random = new ZigRandom(Rules.Seed);
+        var random = new Xoshiro256PlusPlus(Rules.Seed);
         for (var index = 0; index < Rules.Herd; index++)
         {
             var isPlayer = index == 0;
@@ -433,11 +433,11 @@ public sealed class CreaturesGame : GameState
 
 /// <summary>xoshiro256++ seeded through SplitMix64, with a float made as <see cref="NextSingle"/> says: the same
 /// numbers from the same seed, so the herd stands in the same places on every run.</summary>
-internal sealed class ZigRandom
+internal sealed class Xoshiro256PlusPlus
 {
     private ulong _s0, _s1, _s2, _s3;
 
-    public ZigRandom(ulong seed)
+    public Xoshiro256PlusPlus(ulong seed)
     {
         _s0 = SplitMix(ref seed);
         _s1 = SplitMix(ref seed);

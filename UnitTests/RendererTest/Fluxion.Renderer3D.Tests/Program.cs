@@ -47,7 +47,7 @@ Directory.CreateDirectory(folder);
 using var files = new GameFiles(folder, Path.Combine(folder, "user"));
 if (mode is "rooms" or "shadow-bench")
 {
-    // Match stress --frames 600 at 720p. Report means alongside the usual medians.
+    // The rooms for six hundred frames at 720p, as a game run with --frames 600 draws them; means beside the usual medians.
     Bench.Run(files, args.Length > 1 ? args[1] : null, roomsOnly: true, profileShadows: mode == "shadow-bench");
     return;
 }
@@ -1195,8 +1195,8 @@ static class Bench
                         if (!roomsOnly && height == 1080) MaterialsBench.Run(graphics, files, path, label);
                         if (!roomsOnly && height == 1080) ToonBench.Run(graphics, files, path, label);
                         if (!roomsOnly) StressRooms(graphics, files, path, label, lit: false);
-                        var litFrame = StressRooms(graphics, files, path, label, lit: true, matchZig: roomsOnly);
-                        if (!roomsOnly || profileShadows) StressRooms(graphics, files, path, label, lit: true, shadowed: true, litFrame, matchZig: roomsOnly);
+                        var litFrame = StressRooms(graphics, files, path, label, lit: true, sixHundredFrames: roomsOnly);
+                        if (!roomsOnly || profileShadows) StressRooms(graphics, files, path, label, lit: true, shadowed: true, litFrame, sixHundredFrames: roomsOnly);
                     }
                 }
             }
@@ -1305,7 +1305,7 @@ static class Bench
     /// <c>Shadow3D</c>'s defaults, and what that adds to <paramref name="litFrame"/>, the same walk's frame lit alone.
     /// The GPU's frame, the median.</summary>
     private static double StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit, bool shadowed = false,
-                                      double litFrame = 0, bool matchZig = false)
+                                      double litFrame = 0, bool sixHundredFrames = false)
     {
         using var stage = new Stage(graphics, files, path);
         if (lit)
@@ -1371,12 +1371,12 @@ static class Bench
             eye.LookAt(eye.Position + new Vector3(MathF.Cos(turn), -0.05f, MathF.Sin(turn)), Vector3.UnitY);
             foreach (var spun in balls) spun.Get<Transform3D>().Value.RotateY(0.5f / FramesPerSecond);
         }
-        for (var frame = 0; frame < (matchZig ? 10 : Warmup); frame++)
+        for (var frame = 0; frame < (sixHundredFrames ? 10 : Warmup); frame++)
         {
             Walk();
             stage.Draw();
         }
-        var (cpu, gpu, whole) = Measure(stage, _ => Walk(), matchZig);
+        var (cpu, gpu, whole) = Measure(stage, _ => Walk(), sixHundredFrames);
         var stats = stage.Renderer.ReadStats();
         var lighting = shadowed ? "-shadowed" : lit ? "-lit" : "";
         graphics.SaveCapture(Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests", $"rooms{lighting}-{graphics.Device.Backend}-{path}-{graphics.Height}.png"));
@@ -1401,9 +1401,9 @@ static class Bench
     /// <summary>The medians of the CPU's time over the renderer's frame, the GPU's over culling, the prepass and the
     /// pyramid, and the GPU's over the whole frame, each frame read back: the GPU done before the next begins, so the
     /// CPU's time has none of its waiting for the GPU.</summary>
-    private static (double CpuMilliseconds, double GpuMilliseconds, double FrameMilliseconds) Measure(Stage stage, Action<int> move, bool matchZig = false)
+    private static (double CpuMilliseconds, double GpuMilliseconds, double FrameMilliseconds) Measure(Stage stage, Action<int> move, bool sixHundredFrames = false)
     {
-        var frames = matchZig ? 590 : Timed;
+        var frames = sixHundredFrames ? 590 : Timed;
         var cpu = new List<double>(frames);
         var gpu = new List<double>(frames);
         var whole = new List<double>(frames);
@@ -1416,7 +1416,7 @@ static class Bench
             if (stats.CullingMilliseconds > 0) gpu.Add(stats.CullingMilliseconds);
             if (stats.FrameMilliseconds > 0) whole.Add(stats.FrameMilliseconds);
         }
-        if (matchZig)
+        if (sixHundredFrames)
             Console.WriteLine($"Mean over {cpu.Count} CPU and {whole.Count} GPU samples: CPU {cpu.Average():F3} ms, GPU {whole.Average():F3} ms");
         return (Median(cpu), Median(gpu), Median(whole));
     }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // What the core costs a frame: systems called, scripts' hooks, messages heard, fixed steps,
 // the input with its actions, and the application's frame on the headless platform;
-// then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine, and a scene
-// of scripted entities read with the frame that starts them, and written.
+// then the tree, and a scene of scripted entities read with the frame that starts them,
+// and written.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
 using System.Numerics;
@@ -35,7 +35,7 @@ using (var empty = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"an empty frame (no systems):              {emptyFrame,8:F1} ns");
 }
 
-// What tools/Bench/core_bench.zig measures of Flux scripts: a field of the script's own moved on each frame.
+// A script's update: a field of the script's own moved on each frame.
 using (var scripted = new GameWorld(new FrameTime(FrameSeconds)))
 {
     var movers = new Mover[ScriptCount];
@@ -53,7 +53,7 @@ using (var checking = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"a script's update that asks its entity:     {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({checkers[^1].X:F1} s)");
 }
 
-// And what it measures of a Flux task: a loop that moves a field and awaits the next frame.
+// A script's task: a loop that moves a field and awaits the next frame.
 using (var waiting = new GameWorld(new FrameTime(FrameSeconds)))
 {
     var waiters = new Waiter[ScriptCount];
@@ -62,7 +62,7 @@ using (var waiting = new GameWorld(new FrameTime(FrameSeconds)))
     Console.WriteLine($"an await of the next frame, of {ScriptCount}:   {(frame - emptyFrame) / ScriptCount,8:F2} ns  ({waiters[^1].X:F0} frames)");
 }
 
-// And what it measures of a scene of Flux scripts with their exports: each entity's script made, given five fields
+// A scene of scripted entities: each entity's script made, given five fields
 // and started by the first frame; and the world written back.
 {
     var scene = new StringBuilder("{ \"fluxion_scene\": 3, \"entities\": [\n");
@@ -189,7 +189,7 @@ internal sealed class Waiter : Script
     }
 }
 
-/// <summary>What the Zig bench's Flux `Guard` holds: five fields a scene gives, one seen as it starts.</summary>
+/// <summary>The script each entity of the scene holds: five fields a scene gives, one seen as it starts.</summary>
 internal sealed class Guard : Script
 {
     public static int Started;
