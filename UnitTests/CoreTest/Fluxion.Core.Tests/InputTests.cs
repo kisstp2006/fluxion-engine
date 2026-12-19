@@ -211,7 +211,7 @@ internal static partial class Program
     }
 
     // An input map file of these actions, a player's own keys and one action this build does not have.
-    private const string ZigInputMap = """
+    private const string PlayerInputMap = """
         {
           "fluxion_input_map": 1,
           "actions": [
@@ -233,7 +233,7 @@ internal static partial class Program
     {
         var input = new InputManager();
         input.Actions.Reset([new("jump", []), new("move_left", []), new("use", [])]);
-        Check(input.Actions.Read(ZigInputMap) == 3, "the actions this game has are taken; one it has not is passed over");
+        Check(input.Actions.Read(PlayerInputMap) == 3, "the actions this game has are taken; one it has not is passed over");
         var moveLeft = input.Actions["move_left"];
         Check(Near(moveLeft.Deadzone, 0.2f) && moveLeft.Bindings[1] == InputBinding.OfPadAxis(GamepadAxis.LeftX, AxisDirection.Negative, 1),
               "a dead zone, a stick's way and its pad");

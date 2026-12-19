@@ -340,12 +340,12 @@ static class Decals
     /// normal map through one shared picture.</summary>
     public static void LayForBench(Stage stage, int count, int rooms, float room)
     {
-        const int ZigMost = 48, Abreast = 3, PictureSide = 64;
-        const float ZigSide = 1.5f, Apart = 1.5f, Depth = 0.5f, Covered = 0.8f;
+        const int MostDots = 48, Abreast = 3, PictureSide = 64;
+        const float DotSide = 1.5f, Apart = 1.5f, Depth = 0.5f, Covered = 0.8f;
         var down = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
         var row = MathF.Floor(rooms / 2f) * room + room / 2;
         var span = rooms * room;
-        if (count <= ZigMost)
+        if (count <= MostDots)
         {
             var red = new Color(0xC0 / 255f, 0x30 / 255f, 0x20 / 255f);
             var places = (count + Abreast - 1) / Abreast;
@@ -353,7 +353,7 @@ static class Decals
             {
                 var along = (at / Abreast + 0.5f) / places * (span - 2) + 1;
                 stage.World.Spawn(new Transform3D { Position = new Vector3(along, 0, row + (at % Abreast - 1) * Apart), Rotation = down, Scale = Vector3.One },
-                    new Decal { Color = red, Size = new Vector3(ZigSide, ZigSide, Depth) });
+                    new Decal { Color = red, Size = new Vector3(DotSide, DotSide, Depth) });
             }
             return;
         }

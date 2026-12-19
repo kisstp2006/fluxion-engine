@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The tree as tools/Bench/core_bench.zig measures it in the Zig engine: a
-// hundred named roots with ninety-nine named children each, built, walked,
-// looked up by path and by name, read by entity, hung elsewhere and despawned.
+// The tree: a hundred named roots with ninety-nine named children each,
+// built, walked, looked up by path and by name, read by entity, hung
+// elsewhere and despawned.
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
-// Laid out as the Zig engine's Transform2D, which its side reads; only X is written, the rest is size.
+// A 2D transform's fields: position, rotation, scale and three flags; only X is written, the rest is size.
 #pragma warning disable CS0649
 [Component] internal struct Placement { public float X, Y, Rotation, ScaleX, ScaleY; public bool InheritRotation, InheritScale, Interpolate; }
 #pragma warning restore CS0649
@@ -51,8 +51,8 @@ internal static class TreeBench
         return seen;
     }
 
-    /// <summary>Every entity's X added up, found through the world by its id, as the Zig engine's bench reads: its
-    /// own method, as a system's would be, not a loop in a long one.</summary>
+    /// <summary>Every entity's X added up, found through the world by its id: its own method, as a system's would
+    /// be, not a loop in a long one.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static float ReadAll(Fluxion.Ecs.World entities, EntityId[] ids)
     {

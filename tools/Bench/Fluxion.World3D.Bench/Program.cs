@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // What the 3D world costs: frames of boxes falling into a pile, rays cast down onto it, a level of pillars baked into
-// a navigation mesh, ways found across it, and frames of agents following their ways and keeping out of each other's;
-// as tools/Bench/world3d_bench.zig measures them in the Zig engine on the same scene. A frame is a step of the world:
-// what the Zig engine's headless frame does, with nothing drawn. Each case is the best of several runs.
+// a navigation mesh, ways found across it, and frames of agents following their ways and keeping out of each other's.
+// A frame is a step of the world, with nothing drawn. Each case is the best of several runs.
 // dotnet publish -c Release, then run the exe pinned to one core.
 using System.Diagnostics;
 using System.Numerics;
