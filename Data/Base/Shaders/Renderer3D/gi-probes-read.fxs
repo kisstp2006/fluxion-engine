@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// For the passes that read the probes where a ray ended in the open, not on a surface: the probes gi_probe_light reads
+// there are marked with the frame after this one (nought is never), and gi-probe-wake lights them while they are read,
+// as it lights those a surface may read. Included after gi.fxs.
+
+buffer uint probes_read : 5;
+
+void gi_probes_read_in(int cascade, vec3 p, vec3 placed_n) {
+    vec4 place = gi_probe_cascades[cascade];
+    vec3 base = floor((p + placed_n * (gi_probe_settings.x * place.w) - place.xyz) / place.w);
+    for (int corner = 0; corner < 8; corner = corner + 1) {
+        vec3 offset = vec3(float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1));
+        probes_read[gi_probe_index(cascade, ivec3(clamp(base + offset, vec3(0.0), gi_probe_grid.xyz - vec3(1.0))))] = gi_frame + 1u;
+    }
+}
+
+// The probes gi_probe_light reads at p facing placed_n: the finest cascade's that holds p, and over its edge the next's.
+void gi_probes_read(vec3 p, vec3 placed_n) {
+    int count = int(gi_probe_grid.w);
+    int found = -1;
+    bool next = false;
+    for (int cascade = 0; cascade < 4; cascade = cascade + 1) {
+        if (found < 0 && cascade < count) {
+            vec3 grid = (p - gi_probe_cascades[cascade].xyz) / gi_probe_cascades[cascade].w;
+            vec3 room = min(grid - vec3(0.5), gi_probe_grid.xyz - vec3(1.5) - grid);
+            float edge = min(room.x, min(room.y, room.z));
+            if (edge > 0.0) {
+                found = cascade;
+                next = edge < gi_probe_settings.w && cascade + 1 < count;
+            }
+        }
+    }
+    if (found >= 0) {
+        gi_probes_read_in(found, p, placed_n);
+        if (next) {
+            gi_probes_read_in(found + 1, p, placed_n);
+        }
+    }
+}

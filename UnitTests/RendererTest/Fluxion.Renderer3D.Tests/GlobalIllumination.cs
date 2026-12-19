@@ -42,6 +42,14 @@ static class GlobalIllumination
     private const float BandsFrom = -3.5f, BandsTo = 2, BandsLow = 0.3f, BandStep = 0.015f;
     /// <summary>The longest the meshes' fields may take to be made.</summary>
     private const double MostFieldSeconds = 120;
+    /// <summary>The floor the idle probes are found over, its side and thickness, and the boxes' side; how far a point
+    /// is lifted off its surface before its probes are found, and how far from every surface a probe is taken to be no
+    /// surface's, both in spacings.</summary>
+    private const float IdleFloor = 8, IdleFloorThickness = 0.2f, IdleBox = 0.5f, Lift = 0.15f, FarFromSurfaces = 2.5f;
+    /// <summary>Where the eye is over the floor; where a box rests on it; where one left out of the GI hangs in the air,
+    /// and where one is set down in the air later.</summary>
+    private static readonly Vector3 IdleEye = new(0.5f, 1.5f, 0.5f), RestingAt = new(-3, IdleBox / 2, 3), HeldAt = new(-2.5f, 3.5f, -2.5f),
+        WokenAt = new(2.5f, 3.5f, 2.5f), MovedTo = new(2.5f, 3.5f, -1.5f);
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
     {
@@ -49,7 +57,113 @@ static class GlobalIllumination
         Bands(graphics, files, path, folder, check);
         Sunlit(graphics, files, path, folder, check, Environment.GetEnvironmentVariable("FLUXION_GI_WALL") is { } wall ? float.Parse(wall, System.Globalization.CultureInfo.InvariantCulture) : WallThickness);
         Sunlit(graphics, files, path, folder, check, 0);
+        IdleProbes(graphics, files, path, check);
     }
+
+    /// <summary>Probes no surface reads are not lit. Over a floor in the open, every probe of the nearest cascade a
+    /// point of the floor reads is lit, none far from every surface is, and fewer than half of them are lit a frame;
+    /// those round a box left out of the GI, which the distance field does not hold, are lit as its surfaces read them;
+    /// and a box set down in the air, or moved through it, wakes the probes round it the first time their cascade is lit
+    /// once the field holds it there.</summary>
+    private static void IdleProbes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Lighting.Lit(graphics, files, path, out _);
+        stage.World.Spawn(new GlobalIllumination3D());
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Reflectance, Reflectance, Reflectance, 1));
+        stage.Place(stage.Mesh("floor", Mesh3D.Box(new Vector3(IdleFloor, IdleFloorThickness, IdleFloor), grey)), new Vector3(0, -IdleFloorThickness / 2, 0));
+        var box = stage.Mesh("box", Mesh3D.Box(new Vector3(IdleBox), grey));
+        stage.Place(box, RestingAt);
+        stage.Place(box, HeldAt).Get<MeshInstance3D>().Value.GiMode = GiMode3D.Off;
+        Look(stage, IdleEye, new Vector3(0, 0, -IdleFloor));
+        AwaitFields(stage);
+        stage.Draw(ProbeGi3D.Cascades);
+        var what = $"{graphics.Device.Backend} {path}, probes over a floor in the open";
+        var nearest = stage.Renderer.Gi!.Probes.CascadePlace(0);
+        var (spacing, first) = (nearest.W, Vector3.Round(new Vector3(nearest.X, nearest.Y, nearest.Z) / nearest.W));
+        var half = new Vector3(IdleBox / 2);
+        (Vector3 Low, Vector3 High)[] surfaces =
+        [
+            (new Vector3(-IdleFloor / 2, -IdleFloorThickness, -IdleFloor / 2), new Vector3(IdleFloor / 2, 0, IdleFloor / 2)),
+            (RestingAt - half, RestingAt + half), (HeldAt - half, HeldAt + half),
+        ];
+        var listed = NearestListed(stage);
+        var (read, readLit, far, farLit, lit) = (0, 0, 0, 0, 0);
+        for (var z = 0; z < ProbeGi3D.Deep; z++)
+            for (var y = 0; y < ProbeGi3D.Up; y++)
+                for (var x = 0; x < ProbeGi3D.Across; x++)
+                {
+                    var place = first + new Vector3(x, y, z);
+                    var isLit = listed[Slot(place)];
+                    lit += isLit ? 1 : 0;
+                    // A point of the floor's top, lifted off it, within a spacing of the probe along each axis.
+                    var reach = IdleFloor / 2 / spacing + 1;
+                    if (MathF.Abs(place.X) < reach && MathF.Abs(place.Z) < reach && MathF.Abs(place.Y - Lift) < 1) (read, readLit) = (read + 1, readLit + (isLit ? 1 : 0));
+                    if (surfaces.All(surface => Distance(place * spacing, surface.Low, surface.High) > FarFromSurfaces * spacing)) (far, farLit) = (far + 1, farLit + (isLit ? 1 : 0));
+                }
+        check(read > 0 && readLit == read, $"{what}: every probe a point of the floor reads is lit ({readLit} of {read})");
+        check(far > 0 && farLit == 0, $"{what}: none farther than {FarFromSurfaces} spacings from every surface is lit ({farLit} of {far})");
+        check(Limit.Below(lit, ProbeGi3D.PerCascade / 2), $"{what}: fewer than half the nearest cascade's probes are lit a frame ({lit})");
+        var round = Round(HeldAt, spacing);
+        check(round.All(place => listed[Slot(place)]), $"{what}: the probes round a box left out of the GI are lit");
+        check(!Round(WokenAt, spacing).Any(place => listed[Slot(place)]), $"{what}: the probes round where a box will be set down are not lit");
+        // A new instance has the whole field composed again, and the probes wait for it: they are lit again in the frame
+        // it is whole.
+        var woken = stage.Place(box, WokenAt);
+        AwaitFields(stage);
+        Wakes(WokenAt, "a box set down in the air");
+        check(!Round(MovedTo, spacing).Any(place => NearestListed(stage)[Slot(place)]), $"{what}: the probes round where it will be moved are not lit");
+        // A moved one has only the field round where it was and where it is composed again, the same frame.
+        woken.Get<Transform3D>().Value = Transform3D.At(MovedTo);
+        stage.Draw();
+        Wakes(MovedTo, "the box moved");
+        check(!Round(WokenAt, spacing).Any(place => NearestListed(stage)[Slot(place)]), $"{what}: the probes round where it was are no longer lit");
+
+        // The nearest cascade's probes round the box are lit now; the next cascade's have been once it has been lit.
+        void Wakes(Vector3 at, string which)
+        {
+            check(Round(at, spacing).All(place => NearestListed(stage)[Slot(place)]), $"{what}: {which} wakes the nearest cascade's probes round it");
+            stage.Draw(ProbeGi3D.Cascades - 1);
+            check(Round(at, spacing * 2).All(place => HasBeenLit(stage, 1, place)), $"{what}: {which} wakes the next cascade's the next time that is lit");
+        }
+    }
+
+    /// <summary>The eight probes <paramref name="spacing"/> apart round <paramref name="point"/>, in spacings: each
+    /// within a spacing of it along every axis, as a surface there reads them.</summary>
+    private static Vector3[] Round(Vector3 point, float spacing)
+    {
+        var low = new Vector3(MathF.Floor(point.X / spacing), MathF.Floor(point.Y / spacing), MathF.Floor(point.Z / spacing));
+        return [.. Enumerable.Range(0, 8).Select(corner => low + new Vector3(corner & 1, (corner >> 1) & 1, corner >> 2))];
+    }
+
+    private static float Distance(Vector3 point, Vector3 low, Vector3 high) => Vector3.Distance(point, Vector3.Clamp(point, low, high));
+
+    /// <summary>Which of the nearest cascade's slots were lit the last frame. The probes' updates are not spread, so its
+    /// probes come first in the frame's list, an update a slot.</summary>
+    private static bool[] NearestListed(Stage stage)
+    {
+        var probes = stage.Renderer.Gi!.Probes;
+        var counted = new uint[4];
+        stage.Graphics.Device.ReadBuffer(probes.LitArguments, 0, counted.AsSpan());
+        var updates = new uint[ProbeGi3D.Updated];
+        stage.Graphics.Device.ReadBuffer(probes.Listed, 0, updates.AsSpan());
+        var listed = new bool[ProbeGi3D.PerCascade];
+        foreach (var update in updates.AsSpan(0, (int)counted[0]))
+            if (update < ProbeGi3D.PerCascade) listed[update] = true;
+        return listed;
+    }
+
+    /// <summary>Whether a cascade's probe at a whole place of the world has been lit for it: its state, the fifth to
+    /// eighth of its eight words, is that place and whether it has been.</summary>
+    private static bool HasBeenLit(Stage stage, int cascade, Vector3 place)
+    {
+        var state = new int[4];
+        stage.Graphics.Device.ReadBuffer(stage.Renderer.Gi!.Probes.States, (nuint)(((cascade * ProbeGi3D.PerCascade + Slot(place)) * 8 + 4) * sizeof(int)), state.AsSpan());
+        return state[3] != 0 && state[0] == (int)place.X && state[1] == (int)place.Y && state[2] == (int)place.Z;
+    }
+
+    /// <summary>The slot a probe at a whole place of the world is kept in, in its cascade.</summary>
+    private static int Slot(Vector3 place) =>
+        (((int)place.Z & (ProbeGi3D.Deep - 1)) * ProbeGi3D.Up + ((int)place.Y & (ProbeGi3D.Up - 1))) * ProbeGi3D.Across + ((int)place.X & (ProbeGi3D.Across - 1));
 
     /// <summary>A spot light shines down on the floor; the ceiling has only what the room passes on: what the floor's
     /// lit patch sends it, summed over the patch, and an integrating sphere's share for the bounces after the first.</summary>

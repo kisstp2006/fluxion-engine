@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Of the probes lit this frame, those a surface may read are listed for the passes that light them, a thread a probe,
+// the list's length the groups of their indirect dispatches. The rest are not lit: each keeps its last light, which no
+// surface reads, and goes on from it once something comes near it; one whose slot has moved on to another place stands
+// as if it had never been anywhere.
+//
+// A surface reads a probe only where its point, lifted off it by the normal bias, is within a spacing of the probe
+// along every axis (gi_cascade_light). That cube, two spacings across, is taken as 4x4x4 smaller ones: a point lifted
+// into one is within half its diagonal (a quarter of the root of three spacings) of its middle, and the point itself is
+// within that and the bias. The field at that middle is then no farther than this, plus what the field reads beyond the
+// surface: its blend between voxels and the meshes' own fields' at a corner, allowed two of the field's voxels. A
+// probe is woken where the field at any middle is nearer. The field is the next coarser cascade's, whose band of
+// distances (eight of its voxels, two spacings) reaches past that; the last cascade's own band, a spacing, still does.
+// Each middle is kept inside where the cascade holds the field: every point that reads the probe is in there, and is
+// as near the middle so kept as the middle itself.
+//
+// What the field leaves out (a bent mesh, one left out of the GI, one whose field is not made yet) reads the probes
+// round it too: those near its sphere are held awake by the CPU. And a ray that ended in the open reads the probes
+// there (gi-probes-read.fxs): those read in the last frames are lit too, at the latest when their cascade is next lit
+// however its probes' updates are spread.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+#include "gi-trace.fxs"
+
+buffer ProbeState probe_states : 0;
+buffer uint probe_arguments : 1;
+buffer uint probe_list : 2;
+readonly buffer uint probes_held : 3;
+readonly buffer uint probes_read : 4;
+
+// Half the diagonal of a cube half a spacing across, in spacings; and the field's voxels allowed for what it reads
+// beyond a surface.
+const float half_diagonal = 0.4330127;
+const float field_error_voxels = 2.0;
+// How far in from its window a field is read, in its voxels, as field_cascade_of has it.
+const float field_kept_in = 2.5;
+// How many frames after it was read in the open a probe is still lit: its cascade's turn comes again within them, three
+// cascades taking turns and their updates spread over eight frames at most.
+const uint read_frames = 24u;
+
+bool probe_near_surface(int cascade, ivec3 place) {
+    float spacing = gi_probe_cascades[cascade].w;
+    int field = cascade + 1 < int(gi_field_grid.y) ? cascade + 1 : cascade;
+    vec4 window = gi_field_cascades[field];
+    float near = (half_diagonal + gi_probe_settings.x) * spacing + field_error_voxels * window.w;
+    vec3 low = window.xyz + vec3(field_kept_in * window.w);
+    vec3 high = window.xyz + vec3((gi_field_grid.x - field_kept_in) * window.w);
+    vec3 middle = vec3(place) * spacing;
+    bool found = false;
+    [[dont_unroll]] for (uint at = 0u; at < 64u && !found; at = at + 1u) {
+        vec3 cube = vec3(float(at % 4u), float((at / 4u) % 4u), float(at / 16u)) - vec3(1.5);
+        found = field_sample(field, clamp(middle + cube * (0.5 * spacing), low, high)) < near;
+    }
+    return found;
+}
+
+compute(64) {
+    uint update = group_id.x * 64u + local_index;
+    if (update < gi_probe_update.z) {
+        int cascade = update_cascade(update);
+        uint slot = update_slot(update);
+        uint probe = uint(cascade) * probes_per_cascade() + slot;
+        ivec3 place = probe_world_place(cascade, slot);
+        uint read = probes_read[probe];
+        bool held = (probes_held[probe / 32u] & (1u << (probe % 32u))) != 0u || (read != 0u && gi_frame + 1u - read <= read_frames);
+        if (held || probe_near_surface(cascade, place)) {
+            uint at = atomic_add(probe_arguments[0], 1u);
+            probe_list[at] = update;
+        } else if (!probe_state_is(probe_states[probe].place, place)) {
+            probe_states[probe].offset = vec4(0.0, 0.0, 0.0, -1.0);
+            probe_states[probe].place = ivec4(place, 0);
+        }
+    }
+}

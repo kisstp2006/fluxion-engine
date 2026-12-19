@@ -321,7 +321,7 @@ internal sealed class LightmapBaker3D : IDisposable
         return Vector2.Distance(point, from + along * share);
     }
 
-    public void Build(RenderGraph graph, DistanceFields3D fields, GraphResource atlas, GraphResource skyAtlas)
+    public void Build(RenderGraph graph, DistanceFields3D fields, GraphResource atlas, GraphResource skyAtlas, GraphResource probesRead)
     {
         _gTexels = graph.Import(_texels, "lightmap bake texels");
         _gRays = graph.Import(_rays, "lightmap bake rays");
@@ -330,7 +330,7 @@ internal sealed class LightmapBaker3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("shade the lightmap", list => Shade(list, fields)).Binds(_gTexels).Binds(_gRays).Writes(_gSums)
-            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas);
+            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Writes(probesRead);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
     }

@@ -138,7 +138,8 @@ internal sealed class GiRenderer3D : IDisposable
     internal ProbeStir3D Stir => _stir;
 
     /// <summary>For the probes' and reflections' shading passes: binds what the lit passes bind for the lights, the
-    /// materials and the sky; the atlas, which what a ray met is lit by for the bounces after the first, beside it.</summary>
+    /// materials and the sky; the atlas, which what a ray met is lit by for the bounces after the first, beside it; and
+    /// where the probes read where a ray ended in the open are marked.</summary>
     public Action<CommandList>? BindShading
     {
         get => _bindShading;
@@ -149,6 +150,7 @@ internal sealed class GiRenderer3D : IDisposable
             {
                 value?.Invoke(list);
                 list.SetTexture(AtlasSlot, Atlas, _linear);
+                list.SetStorageBuffer(ProbeGi3D.ReadSlot, Probes.ReadMarks);
             };
         }
     }
@@ -281,7 +283,7 @@ internal sealed class GiRenderer3D : IDisposable
         var settings = Settings;
         var spacing = MathF.Max(settings.ProbeSpacing, 0.05f);
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
-        Probes.Update(eye, spacing);
+        Probes.Update(eye, spacing, Fields.LeftOut, NormalBias);
         _block = default;
         _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, 0.995f);
@@ -406,13 +408,13 @@ internal sealed class GiRenderer3D : IDisposable
         _lightmapPass = graph.AddPass("put the lightmap in the GI atlas", CopyLightmap).Reads(_gLightmapPlanes).Writes(_gAtlas).Index;
         Fields.Build(graph);
         Probes.Build(graph, _gAtlas, Fields, skyAtlas);
-        Baker.Build(graph, Fields, _gAtlas, skyAtlas);
+        Baker.Build(graph, Fields, _gAtlas, skyAtlas, Probes.ReadResource);
     }
 
     private GraphResource _skyAtlas;
 
     /// <summary>The screen's passes, where the frame's depth is drawn and before it is shaded.</summary>
-    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, _gAtlas, Fields, _skyAtlas);
+    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, _gAtlas, Fields, _skyAtlas, Probes.ReadResource);
 
     private void CopyProbes(CommandList list)
     {

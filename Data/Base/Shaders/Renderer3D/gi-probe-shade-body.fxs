@@ -17,14 +17,16 @@ texture3d gi_field_3 : 13;
 #include "sky-atlas-read.fxs"
 #include "gi-trace.fxs"
 #include "gi.fxs"
+#include "gi-probes-read.fxs"
 
 readonly buffer ProbeState probe_states : 0;
 buffer vec4 probe_rays : 1;
+readonly buffer uint probe_list : 4;
 
 #include "gi-hit.fxs"
 
 compute(64) {
-    uint update = group_id.x;
+    uint update = probe_list[group_id.x];
     uint index = update * gi_probe_rays + local_index;
     int cascade = update_cascade(update);
     uint slot = update_slot(update);
@@ -43,6 +45,7 @@ compute(64) {
         }
         distance_to = ray_missed;
     } else if (ray.w > 2.5) {
+        gi_probes_read(origin + dir * ray.x, -dir);
         radiance = gi_probe_light(origin + dir * ray.x, -dir, -dir, -dir * ray.x, -dir, vec4(0.0), gi_least_seen_by_rays).rgb;
     } else {
         vec3 p = origin + dir * ray.x;
