@@ -152,6 +152,11 @@ internal sealed class DistanceFields3D : IDisposable
     public Vector3 MovedLow { get; private set; }
     public Vector3 MovedHigh { get; private set; }
 
+    /// <summary>The spheres in the world of what is drawn but left out of the field this frame (bent, left out of the
+    /// GI, or with no field made yet), whose surfaces read the probes as the field's do.</summary>
+    public ReadOnlySpan<Vector4> LeftOut => CollectionsMarshal.AsSpan(_leftOut);
+    private readonly List<Vector4> _leftOut = [];
+
     private void Moved(Vector3 low, Vector3 high)
     {
         MovedLow = Vector3.Min(MovedLow, low);
@@ -233,6 +238,7 @@ internal sealed class DistanceFields3D : IDisposable
         var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > 1e-6f;
         if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
         (MovedLow, MovedHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
+        _leftOut.Clear();
         foreach (var job in _jobs) _jobOf[job.Cascade][SlotOf(new Int3(job.BrickX, job.BrickY, job.BrickZ))] = -1;
         _jobs.Clear();
         Place(eye);
@@ -439,6 +445,7 @@ internal sealed class DistanceFields3D : IDisposable
             ref var gpu = ref scene.Instances[slot];
             var mesh = gpu.Mesh;
             var taking = gpu.Layers != 0 && (gpu.Flags & (uint)(InstanceFlags.Bent | InstanceFlags.NoGi)) == 0 && mesh < _fields.Count && _fields[(int)mesh] is not null;
+            if (gpu.Layers != 0 && !taking) _leftOut.Add(gpu.Sphere);
             if (!everything && taking == _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot]
                 && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
                 continue;

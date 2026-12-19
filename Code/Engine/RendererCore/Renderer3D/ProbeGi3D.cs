@@ -8,9 +8,11 @@ namespace Fluxion.Renderer3D;
 /// <summary>The probes round the camera that hold the light from everywhere (Majercik et al. 2019's dynamic diffuse
 /// global illumination): cascades of 16x8x16 probes, each twice as far apart as the last, kept wrapped round in their
 /// slots so that a probe stays put in the world as the camera moves. Each frame the nearest cascade and one of the
-/// others are lit again: every probe sends 64 rays through the distance field (gi-probe-trace), each shaded where it
-/// ended (gi-probe-shade), and the probe takes them into its irradiance and distances and is pushed out of what it
-/// stands in (gi-probe-blend); then they are put in the GI atlas (gi-probe-publish).</summary>
+/// others are lit again: those a surface may read, or a ray that ended in the open read of late, are listed
+/// (gi-probe-wake), the rest left with their last light; every listed probe sends 64 rays through the distance field
+/// (gi-probe-trace), each shaded where it ended (gi-probe-shade), and the probe takes them into its irradiance and
+/// distances and is pushed out of what it stands in (gi-probe-blend); then they are put in the GI atlas
+/// (gi-probe-publish).</summary>
 internal sealed class ProbeGi3D : IDisposable
 {
     public const int Cascades = 4, Across = 16, Up = 8, Deep = 16, PerCascade = Across * Up * Deep, Count = PerCascade * Cascades, Rays = 64;
@@ -23,26 +25,41 @@ internal sealed class ProbeGi3D : IDisposable
     /// <summary>Probes lit a frame: the nearest cascade's and one other's.</summary>
     public const int Updated = 2 * PerCascade;
     private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, AtlasTexelBytes = 8;
+    /// <summary>The probes woken a group, and the words of a bit for each probe.</summary>
+    private const int WakeGroup = 64, HeldWords = Count / 32;
+    /// <summary>Where the passes that read the probes where a ray ended in the open find <see cref="ReadMarks"/>.</summary>
+    public const uint ReadSlot = 5;
 
     private readonly Device _device;
-    private readonly Pipeline _trace, _shade, _blend, _publish;
+    private readonly Pipeline _reset, _wake, _trace, _shade, _blend, _publish;
     private readonly Sampler _repeat, _point;
-    private readonly GpuBuffer _states, _rays, _irradiance, _moments;
-    /// <summary>The probes' states, rays and irradiance, for the tests to look into.</summary>
+    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _list, _arguments, _held, _read;
+    /// <summary>The probes' states, rays and irradiance, the frame's probes to light and the indirect dispatch they are
+    /// lit by, whose first word is how many were lit, for the tests to look into.</summary>
     internal GpuBuffer States => _states;
     internal GpuBuffer RayResults => _rays;
     internal GpuBuffer Irradiance => _irradiance;
     internal GpuBuffer Moments => _moments;
+    internal GpuBuffer Listed => _list;
+    internal GpuBuffer LitArguments => _arguments;
     internal Vector4 CascadePlace(int cascade) => _cascades[cascade];
+    /// <summary>The frame after the one each probe was last read in, where a ray ended in the open (gi-probes-read.fxs),
+    /// and the buffer in the graph.</summary>
+    public GpuBuffer ReadMarks => _read;
+    public GraphResource ReadResource { get; private set; }
     private readonly Vector4[] _cascades = new Vector4[Cascades];
+    /// <summary>A bit for each probe held awake by what the field leaves out, and the bits last uploaded.</summary>
+    private readonly uint[] _heldWords = new uint[HeldWords], _heldUploaded = new uint[HeldWords];
     private int _first, _second;
     private uint _frames;
-    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments;
-    private int _tracePass, _shadePass, _blendPass, _publishPass;
+    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gList, _gArguments, _gHeld;
+    private int _resetPass, _wakePass, _tracePass, _shadePass, _blendPass, _publishPass;
 
     public ProbeGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
         _device = device;
+        _reset = shaders.CreateCompute("gi-probe-list-reset");
+        _wake = shaders.CreateCompute("gi-probe-wake");
         _trace = shaders.CreateCompute("gi-probe-trace");
         _shade = shaders.CreateCompute(bindless ? "gi-probe-shade" : "gi-probe-shade-array");
         _blend = shaders.CreateCompute("gi-probe-blend");
@@ -54,6 +71,10 @@ internal sealed class ProbeGi3D : IDisposable
         _rays = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * Rays * RayBytes), label: "3D probe rays");
         _irradiance = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * IrradianceTexels * IrradianceBytes], label: "3D probe irradiance");
         _moments = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * MomentTexels * MomentBytes], label: "3D probe distances");
+        _list = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * sizeof(uint)), label: "3D probes to light");
+        _arguments = device.CreateBuffer<uint>(BufferKind.Storage, [0, 1, 1, 0], label: "3D probes to light, counted", usage: BufferUsage.Indirect);
+        _held = device.CreateBuffer<uint>(BufferKind.Storage, _heldWords, label: "3D probes held awake");
+        _read = device.CreateBuffer<uint>(BufferKind.Storage, new uint[Count], label: "3D probes read in the open");
     }
 
     /// <summary>Forgets every probe's light, distances and place, and their texels in <paramref name="atlas"/> (its
@@ -88,8 +109,10 @@ internal sealed class ProbeGi3D : IDisposable
     public Action<CommandList>? BindBlock, BindShading;
 
     /// <summary>Each cascade's first probe in the world and its spacing, and the frame's lit cascades, round
-    /// <paramref name="eye"/> with the nearest probes <paramref name="spacing"/> apart.</summary>
-    public void Update(Vector3 eye, float spacing)
+    /// <paramref name="eye"/> with the nearest probes <paramref name="spacing"/> apart; and the probes held awake by
+    /// <paramref name="leftOut"/>, the spheres of what the field leaves out, whose surfaces read the probes too, lifted
+    /// off them by <paramref name="normalBias"/> spacings.</summary>
+    public void Update(Vector3 eye, float spacing, ReadOnlySpan<Vector4> leftOut, float normalBias)
     {
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
@@ -100,6 +123,38 @@ internal sealed class ProbeGi3D : IDisposable
         }
         (_first, _second) = (0, 1 + (int)(_frames % (Cascades - 1)));
         _frames++;
+        Hold(leftOut, normalBias);
+    }
+
+    /// <summary>Holds awake every probe a point of a sphere may read: one within a spacing of the probe along each axis
+    /// once lifted off its surface by the bias.</summary>
+    private void Hold(ReadOnlySpan<Vector4> spheres, float normalBias)
+    {
+        Array.Clear(_heldWords);
+        foreach (var sphere in spheres)
+        {
+            if (!float.IsFinite(sphere.X + sphere.Y + sphere.Z + sphere.W)) continue;
+            var centre = new Vector3(sphere.X, sphere.Y, sphere.Z);
+            for (var cascade = 0; cascade < Cascades; cascade++)
+            {
+                var apart = _cascades[cascade].W;
+                var first = new Vector3(_cascades[cascade].X, _cascades[cascade].Y, _cascades[cascade].Z) / apart;
+                var reach = new Vector3(sphere.W + (1 + normalBias) * apart);
+                var low = Vector3.Max((centre - reach) / apart, first);
+                var high = Vector3.Min((centre + reach) / apart, first + new Vector3(Across - 1, Up - 1, Deep - 1));
+                if (low.X > high.X || low.Y > high.Y || low.Z > high.Z) continue;
+                for (var z = (int)MathF.Ceiling(low.Z); z <= (int)MathF.Floor(high.Z); z++)
+                    for (var y = (int)MathF.Ceiling(low.Y); y <= (int)MathF.Floor(high.Y); y++)
+                        for (var x = (int)MathF.Ceiling(low.X); x <= (int)MathF.Floor(high.X); x++)
+                        {
+                            var probe = cascade * PerCascade + ((z & (Deep - 1)) * Up + (y & (Up - 1))) * Across + (x & (Across - 1));
+                            _heldWords[probe / 32] |= 1u << (probe % 32);
+                        }
+            }
+        }
+        if (_heldWords.AsSpan().SequenceEqual(_heldUploaded)) return;
+        _device.UpdateBuffer<uint>(_held, 0, _heldWords);
+        _heldWords.CopyTo(_heldUploaded.AsSpan());
     }
 
     /// <summary>The probes' part of the GI block, their texels from row <paramref name="top"/> of the atlas.</summary>
@@ -119,14 +174,22 @@ internal sealed class ProbeGi3D : IDisposable
         _gRays = graph.Import(_rays, "probe rays");
         _gIrradiance = graph.Import(_irradiance, "probe irradiance");
         _gMoments = graph.Import(_moments, "probe distances");
-        var trace = graph.AddPass("trace probes", Trace).Binds(_gStates).Writes(_gRays);
+        _gList = graph.Import(_list, "probes to light");
+        _gArguments = graph.Import(_arguments, "probes to light, counted");
+        _gHeld = graph.Import(_held, "probes held awake");
+        ReadResource = graph.Import(_read, "probes read in the open");
+        _resetPass = graph.AddPass("empty the probes to light", ResetList).Writes(_gArguments).Index;
+        var wake = graph.AddPass("wake probes", Wake).Writes(_gStates).Writes(_gArguments).Writes(_gList).Binds(_gHeld).Binds(ReadResource);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) wake.Reads(fields.DistancesResource(cascade));
+        _wakePass = wake.Index;
+        var trace = graph.AddPass("trace probes", Trace).Binds(_gStates).Writes(_gRays).Binds(_gList).Reads(_gArguments);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("shade probe rays", list => Shade(list, fields)).Binds(_gStates).Writes(_gRays).Binds(fields.InstancesResource)
-            .Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas);
+            .Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Binds(_gList).Reads(_gArguments).Writes(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
-        _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Index;
+        _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Binds(_gList).Reads(_gArguments).Index;
         _publishPass = graph.AddPass("publish probes", list => Publish(list, graph.TextureOf(atlas)))
             .Binds(_gStates).Binds(_gIrradiance).Binds(_gMoments).Writes(atlas).Index;
         Fields = fields;
@@ -136,6 +199,8 @@ internal sealed class ProbeGi3D : IDisposable
 
     public void Enable(RenderGraph graph, bool on)
     {
+        graph.SetEnabled(_resetPass, on);
+        graph.SetEnabled(_wakePass, on);
         graph.SetEnabled(_tracePass, on);
         graph.SetEnabled(_shadePass, on && !TraceOnly);
         graph.SetEnabled(_blendPass, on && !TraceOnly);
@@ -144,6 +209,26 @@ internal sealed class ProbeGi3D : IDisposable
 
     /// <summary>Whether the rays are only traced, their ends left in the rays buffer: for the tests to look into.</summary>
     internal bool TraceOnly { get; set; }
+
+    private void ResetList(CommandList list)
+    {
+        list.SetPipeline(_reset);
+        list.SetStorageBuffer(0, _arguments);
+        list.Dispatch(1);
+    }
+
+    private void Wake(CommandList list)
+    {
+        list.SetPipeline(_wake);
+        BindBlock?.Invoke(list);
+        list.SetStorageBuffer(0, _states);
+        list.SetStorageBuffer(1, _arguments);
+        list.SetStorageBuffer(2, _list);
+        list.SetStorageBuffer(3, _held);
+        list.SetStorageBuffer(4, _read);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
+        list.Dispatch((LitNow + WakeGroup - 1) / WakeGroup);
+    }
 
     private void Trace(CommandList list)
     {
@@ -156,7 +241,8 @@ internal sealed class ProbeGi3D : IDisposable
             list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
             list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), Fields.Owners[cascade], _point);
         }
-        list.Dispatch(LitNow);
+        list.SetStorageBuffer(4, _list);
+        list.DispatchIndirect(_arguments);
     }
 
     private void Shade(CommandList list, DistanceFields3D fields)
@@ -170,7 +256,8 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(3, fields.MeshFields.Buffer);
         list.SetTexture(7, fields.MeshSurfaces, _point);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _repeat);
-        list.Dispatch(LitNow);
+        list.SetStorageBuffer(4, _list);
+        list.DispatchIndirect(_arguments);
     }
 
     private void Blend(CommandList list)
@@ -181,7 +268,8 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(1, _rays);
         list.SetStorageBuffer(2, _irradiance);
         list.SetStorageBuffer(3, _moments);
-        list.Dispatch(LitNow);
+        list.SetStorageBuffer(4, _list);
+        list.DispatchIndirect(_arguments);
     }
 
     private void Publish(CommandList list, Texture atlas)
@@ -197,6 +285,8 @@ internal sealed class ProbeGi3D : IDisposable
 
     public void Dispose()
     {
+        _device.Destroy(_reset);
+        _device.Destroy(_wake);
         _device.Destroy(_trace);
         _device.Destroy(_shade);
         _device.Destroy(_blend);
@@ -207,5 +297,9 @@ internal sealed class ProbeGi3D : IDisposable
         _device.Destroy(_rays);
         _device.Destroy(_irradiance);
         _device.Destroy(_moments);
+        _device.Destroy(_list);
+        _device.Destroy(_arguments);
+        _device.Destroy(_held);
+        _device.Destroy(_read);
     }
 }

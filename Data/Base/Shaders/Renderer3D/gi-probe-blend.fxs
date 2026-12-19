@@ -10,7 +10,7 @@
 // outside would: it keeps its last light, and is unlit (its state's w below nought) until rays from where it was pushed
 // to have lit it, which keep nothing of what it saw inside. A probe only pushed keeps what it saw: from a step away the
 // light is near what it was, and a probe that its rays push about among small things, a different few of them each
-// frame, would otherwise keep one frame's rays alone.
+// frame, would otherwise keep one frame's rays alone. The probes are those gi-probe-wake listed.
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 #include "octahedral.fxs"
@@ -19,6 +19,7 @@ buffer ProbeState probe_states : 0;
 readonly buffer vec4 probe_rays : 1;
 buffer vec4 probe_irradiance : 2;
 buffer vec2 probe_moments : 3;
+readonly buffer uint probe_list : 4;
 
 shared vec4 ray_light[64];
 shared vec4 ray_way[64];
@@ -35,7 +36,7 @@ const float tie = 0.02;
 const float clear_of = 0.125;
 
 compute(256) {
-    uint update = group_id.x;
+    uint update = probe_list[group_id.x];
     int cascade = update_cascade(update);
     uint slot = update_slot(update);
     uint probe = uint(cascade) * probes_per_cascade() + slot;

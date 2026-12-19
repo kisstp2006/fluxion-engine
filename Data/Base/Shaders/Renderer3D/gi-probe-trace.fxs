@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The rays of the probes lit this frame, marched through the world's distance field: a group a probe, a thread a ray.
 // Each ray's end is kept for the shading pass: how far it went, the instance it met, the cascade it ended in, and
-// whether it met a front, a back or nothing.
+// whether it met a front, a back or nothing. The probes are those gi-probe-wake listed.
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 
@@ -14,9 +14,10 @@ texture3d gi_field_3 : 3;
 
 readonly buffer ProbeState probe_states : 0;
 buffer vec4 probe_rays : 1;
+readonly buffer uint probe_list : 4;
 
 compute(64) {
-    uint update = group_id.x;
+    uint update = probe_list[group_id.x];
     int cascade = update_cascade(update);
     uint slot = update_slot(update);
     uint probe = uint(cascade) * probes_per_cascade() + slot;

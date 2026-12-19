@@ -112,7 +112,7 @@ internal sealed class ScreenGi3D : IDisposable
         block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
     }
 
-    public void Build(RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas)
+    public void Build(RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas, GraphResource probesRead)
     {
         _gNearest = graph.Import(_nearest, "GI nearest depths", storage: true);
         _gRawLight = graph.Import(_rawLight, "GI light from nearby", storage: true);
@@ -129,7 +129,7 @@ internal sealed class ScreenGi3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("GI shade reflections", list => Shade(list, graph, atlas, fields)).Reads(atlas).Binds(_gRays).Writes(_gRawReflections)
-            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas);
+            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probesRead);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
         _resolvePass = graph.AddPass("GI screen resolve", list => Resolve(list, graph, inputs, atlas))
