@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Signals and methods found by name, for what was not compiled against the
 //! game: an editor, a console, a scene. A signal is the one a component of

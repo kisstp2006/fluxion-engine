@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an editor does to a project's files - moving one, or putting it in
 //! the trash - done so that nothing the engine holds is left pointing at the

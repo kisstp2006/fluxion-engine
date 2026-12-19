@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // How a toon surface's pixel is marked in the frame's light: its alpha toon_alpha past a physical one's (one plus how
 // reactive it is), from which temporal antialiasing keeps the share of each pixel that is toon surfaces in a history of
 // its own. Included by toon-block.fxs and taa.fxs.

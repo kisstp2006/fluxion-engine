@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Renders a scene the 3D renderer's tests describe in Blender Cycles, as the references its material spheres are
 # compared with: blender --background --factory-startup --python cycles-spheres.py -- scene.json picture.bin
 # The scene is in the tests' space (y up, the camera looking along -z); the picture is linear light, four floats a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A frame drawn, layer by layer: the render views' pictures first, then
 //! the 3D world, the 2D world over it, the interface over that and `debug`

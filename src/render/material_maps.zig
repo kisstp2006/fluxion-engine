@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The pictures a material reads past its five, as layers of one: a surface has
 //! one slot for all of them, however many it has. A shading says which they are

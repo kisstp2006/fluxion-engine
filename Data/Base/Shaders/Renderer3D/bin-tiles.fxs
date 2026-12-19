@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light tiles: for each tile of the screen, a bit for each binned light whose sphere reaches into it, sixteen to a
 // word and four words to a texel, a thread for each texel; bin-decal-tiles.fxs writes the box decals' under them. A
 // tile is the part of the view between its four sides and no farther than the farthest depth the pyramid holds under

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Rigid bodies: a floor, a ramp, a pile of crates, a ball on a rod, and a
 //! basket that counts what falls into it.

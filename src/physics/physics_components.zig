@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The components the physics reads and writes: `RigidBody2D`,
 //! `CharacterBody2D`, `Collider2D`, `Area2D` and `RayCast2D`. See

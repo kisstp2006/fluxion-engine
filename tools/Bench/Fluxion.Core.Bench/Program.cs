@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the core costs a frame: systems called, scripts' hooks, messages heard, fixed steps,
 // the input with its actions, and the application's frame on the headless platform;
 // then the tree, and a scene of scripted entities read with the frame that starts them,

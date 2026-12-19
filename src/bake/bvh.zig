@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A bounding volume hierarchy over triangles, and rays traced through it:
 //! the nearest triangle a ray meets, and whether anything stands between a

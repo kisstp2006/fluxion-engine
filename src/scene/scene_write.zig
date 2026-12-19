@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A world written down as a scene: every entity, its UUID, name, parent and
 //! groups, and each registered component, a field at its default left out.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Of the probes whose turn it is this frame, those a surface may read are listed for the passes that light them, a
 // thread a probe, the list's length the groups of their indirect dispatches. So are those new to their place, which
 // are lit at their first turn there as before, and every probe one turn in refresh_turns, which keeps the light of

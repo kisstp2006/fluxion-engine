@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A skin of more bones than one draw is bent by: its mesh's surfaces drawn
 //! in pieces, each with a set of at most `mesh.max_draw_bones` of the

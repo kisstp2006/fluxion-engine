@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A character's own sharp shadow: its toon surfaces but its face's, seen from its main light through its tile of the
 // toon atlas (toon-draw.fxs's rows), depth alone: each texel how far along the light, from nought at the near side of
 // the sphere round the character to one at its far side, the nearest of them is; one where nothing is. Included after

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Sprite frames: named animations of pictures - each a texture, or a piece
 //! of one - kept in a `.frames` file, and the `AnimatedSprite2D` that plays

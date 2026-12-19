@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What reading a model costs this engine, and what it reads of it, to hold
 //! beside fluxion-import's bench: each file read - its document, its meshes

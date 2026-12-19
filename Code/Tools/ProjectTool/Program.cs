@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // fluxion new <Name> [<folder>] [--engine <folder>]: a new game, built against
 // the engine this tool came from unless --engine says another.
 // fluxion run [<folder>] [-- <game's arguments>]: the game in the folder, built

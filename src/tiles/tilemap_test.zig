@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Tile maps through a whole app, headless: chunks, solid tiles and their bodies,
 //! used cells, tile data and shapes.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a surface that lets light through sees: the world as it was drawn when
 //! the first such surface comes, its smaller levels what a rough one reads.

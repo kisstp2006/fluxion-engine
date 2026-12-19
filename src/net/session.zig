@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Networked play: the game a server its players join over UDP, or a
 //! player joined to one - fluxion-session's server and client, made by the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The outlines made polygons: each cut into triangles by its ears, the
 //! triangles joined into convex polygons of up to `max_vertices` corners,

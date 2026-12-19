@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The fog and the air over what the opaque passes drew (fog-read.fxs), drawn over the frame's light: its colour what
 // the way to the surface gives off, its alpha how much of the surface still shows (the blend keeps the frame's alpha).
 // Where nothing was drawn the fog's way runs on to fog_sky_metres; where there is no sky either, a second draw lays the

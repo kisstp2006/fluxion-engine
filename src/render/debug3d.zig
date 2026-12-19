@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the 3D layer can show of itself while a game runs, to find which
 //! of its steps makes what is on the picture: a view in place of the

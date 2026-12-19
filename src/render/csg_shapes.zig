@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Solids joined, cut and met, in the scene: a level's walls with their
 //! doors and windows cut out, an arch, a pillar's round top. A `CSGShape3D`

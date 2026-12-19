@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light subsurface.fxs spread under the surfaces put back into the frame's light: a square over each tile it
 // listed, an instance a tile, drawn into the light where it wrote a pixel's, the light being a target the shading
 // draws into and not an image a pass can write.

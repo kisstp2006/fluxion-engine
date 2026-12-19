@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A model file is a scene: `app.loadScene("res://models/robot.glb")` - or
 //! `app.instantiate` with it, or a scene that has one as an instance - gives

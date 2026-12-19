@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Sprite frames and the animated sprites that play them, headless: a
 //! quarter of a second a frame, at four frames a second, so a pass is one

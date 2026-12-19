@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Rays cast into the 3D physics: each `RayCast3D`'s, after every step and
 //! when asked.

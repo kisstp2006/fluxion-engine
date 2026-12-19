@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Which entity holds each chunk of each map, so painting a tile finds its
 //! chunk without walking every chunk in the world, and the tile calls that

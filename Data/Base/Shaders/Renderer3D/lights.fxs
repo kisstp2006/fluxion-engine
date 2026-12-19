@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The frame's lights as the lit passes read them, and how each kind's light reaches a point: the sun as a disc in the
 // sky, point and spot lights as spheres, rectangles, discs and tubes through linearly transformed cosines (Heitz et
 // al. 2016), IES profiles and cookies; light-bins.fxs has the bins that say which lights reach a pixel, and the walk

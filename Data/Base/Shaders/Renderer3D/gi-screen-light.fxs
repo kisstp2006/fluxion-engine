@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light from nearby that the screen shows, and how open each point is, at half size (Therrien, Levesque and
 // Gilet 2023): round each texel, a few slices of the half circle over its surface, each walked both ways across the
 // screen; what a step finds hides the sectors between its front and its back, a surface `thickness` deep, and brings

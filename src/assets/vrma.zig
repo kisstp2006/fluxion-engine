@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A VRM animation - a `.vrma` - is a glTF whose `VRMC_vrm_animation`
 //! extension says which of its nodes stand for a person's bones, which for

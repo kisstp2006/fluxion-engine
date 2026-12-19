@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A shading pass's pixel, the same on the compute and mesh paths: lit, or the colour a debug view gives it. Lit, it is
 // the light toward the eye, exposed, and alpha one plus how reactive the surface is; a debug view's colour is already
 // as the screen shows it (linear), and the tone pass passes it on; light under a surface whose material spreads it is

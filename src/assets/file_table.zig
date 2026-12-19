@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Files a game keeps as the bytes they were read as, each found by a handle
 //! of its kind's own: scenes, which are read into the world anew each time

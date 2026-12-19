@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What a thousand animated characters cost a frame: each a skeleton of 32 bones whose player plays a blend space of two
 // clips half way between them, with a layer over it playing a third clip at half weight on the half of the bones its
 // mask has, and every bone's place in the skeleton worked out after. Then the same thousand driven by animators

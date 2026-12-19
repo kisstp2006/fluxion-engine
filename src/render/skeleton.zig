@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Skeletons: the bones a mesh is bent by. A skeleton is kept by the app
 //! under a `SkeletonHandle` - a model's, read with it as

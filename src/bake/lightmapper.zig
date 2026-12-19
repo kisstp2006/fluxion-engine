@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The lightmap baker: the light from everywhere on a world's still meshes,
 //! worked out by tracing rays, into a picture of their lightmap UVs side by

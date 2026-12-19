@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Uniform blocks laid one after another in one buffer, each where the device
 //! binds a block from, and bound by range: a frame's numbers go up in one

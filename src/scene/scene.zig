@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A world written down, and read back: as JSON to read and to diff, or as
 //! CBOR, the same scene in fewer bytes. Reading tells the two apart itself.

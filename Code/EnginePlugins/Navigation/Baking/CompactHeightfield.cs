@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Navigation;
 
 /// <summary>The places to stand: one span for each top of the heightfield that can be stood on, with how much air is

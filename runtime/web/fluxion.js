@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-1-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // What a page runs a game exported for the web with: it downloads the game's
 // module, its pack and a font, showing how far it has got, and runs the
@@ -26,7 +26,7 @@
 // and when it ends or fails; `fluxion-done`, a bar whose width is how much has
 // come; `fluxion-say`, where it says what it is doing.
 //
-// This file is under the BSD 1-Clause licence, as the runtime is.
+// This file is under MIT OR Apache-2.0, at your option, as the runtime is.
 
 import { Platform } from "./fluxion-platform.js";
 import { Fluxion } from "./fluxion-webgl.js";

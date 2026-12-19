@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Scenes made as things in the world: `App.instantiate`, and the instances
 //! the world holds, each by its root.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! One thing the player did, as one value of its own kind: a key, a mouse
 //! button, the pointer moving, the wheel turning, a finger on a touch screen

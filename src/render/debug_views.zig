@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the engine can draw into `app.debug` by itself: the shapes the
 //! physics sees, where bodies are heading, which way things face and what

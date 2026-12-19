@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An environment's last step: the scratch map's light filtered into the atlas block, level by level (the group's z):
 // level 0 as it is, levels 1 to 4 the light a GGX lobe of roughness a quarter, a half, three quarters and one gathers
 // (importance sampled, each sample read from the scratch level its lobe's width asks for, Krivanek and Colbert 2008),

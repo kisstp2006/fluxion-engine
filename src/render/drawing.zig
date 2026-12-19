@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A `Drawing2D`: lines, boxes, circles, arcs, polygons, pictures and words a
 //! game draws in an entity's own space - a health bar, a path, a laser, a

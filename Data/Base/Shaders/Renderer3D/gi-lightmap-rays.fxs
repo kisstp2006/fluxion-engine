@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A lightmap bake's step (LightmapBaker3D) and its rays. Each texel the bake lights is a place and a normal in
 // lightmap_texels, two vectors a texel. A step takes lightmap_step.y texels from lightmap_step.x, each sending
 // lightmap_step.z rays, numbered on from lightmap_step.w across the steps: they go out over the half of the sphere the

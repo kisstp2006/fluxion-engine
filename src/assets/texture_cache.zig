@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The chains of levels made of a project's pictures, kept on disc in its
 //! `.fluxion/imported/textures/` folder: a 3D surface's picture is decoded,

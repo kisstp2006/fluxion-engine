@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's emission: a group of 64 for each cluster this phase kept. Its vertices are placed in the world,
 // now and last frame, into the vertex buffer the draws read as attributes; the triangles that face the eye (all of a
 // two-sided material's) are written as indices into the region of its kind, so a draw of each kind draws them all.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The components of navigation in 3D: `NavigationRegion3D`, where agents
 //! may walk, baked from the world into a navigation mesh, and

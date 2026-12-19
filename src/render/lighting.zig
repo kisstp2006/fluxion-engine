@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! How the 2D world is lit: `lights.zig` says what a game puts in it, and
 //! this is how the renderer draws it.

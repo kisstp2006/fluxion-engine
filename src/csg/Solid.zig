@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A solid as the polygons round it, facing out - and joined to another,
 //! cut by it, or met with it, by binary space partitioning: each solid's

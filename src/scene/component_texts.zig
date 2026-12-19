@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Words a component keeps beside it rather than in it: a label's, a
 //! button's, a field's and its placeholder, a tooltip - as long as they need

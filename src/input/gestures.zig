@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the fingers make from frame to frame: a tap, a double tap, a long
 //! press and a swipe of one finger alone, two fingers' pinch, pan and turn,

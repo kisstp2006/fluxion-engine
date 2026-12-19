@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Physics object picking in 3D: what the pointer is over, seen through the
 //! current `Camera3D`, and what it did there - as `physics/picking.zig`

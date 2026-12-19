@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The PBR fast path: glTF 2.0's metal and roughness with the Khronos extensions (clearcoat, sheen, transmission, volume,
 // ior, specular, iridescence, anisotropy, emissive_strength, dispersion), lit by the suns, by every
 // binned light that reaches the pixel and by the light from everywhere, and exposed. Each extension is compiled in only

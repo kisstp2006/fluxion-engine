@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Clips;
 
 /// <summary>How a track's values change between its keys: smoothly, or each held until the next.</summary>

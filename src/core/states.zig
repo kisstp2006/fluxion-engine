@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game's own states - menu, playing, paused, game over - each an enum
 //! holding one value at a time, and each changed between frames.

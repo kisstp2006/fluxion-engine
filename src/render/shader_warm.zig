@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The game's shaders compiled before they are drawn, on every core at
 //! once: a start with no shader cache compiles what it will draw here, where

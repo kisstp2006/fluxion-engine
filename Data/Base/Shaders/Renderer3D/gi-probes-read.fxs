@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // For the passes that read the probes where gi-probe-wake may not take a surface to be: where a ray ended in the open,
 // or on a surface a field coarser than gi-probe-wake's met, which may stop that much off it. The probes gi_probe_light
 // reads there are marked with their cascade's turn (one more: nought is never), and gi-probe-wake lights them at that

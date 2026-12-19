@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 3D physics through a whole app, headless: bodies falling and resting,
 //! compounds, colliders made from meshes, characters walking, areas, rays,

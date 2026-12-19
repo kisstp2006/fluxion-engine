@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The sky's light along a direction, from the sky-view lookup (slot 0) and the transmittance lookup (slot 1): what the
 // air scatters toward the camera of the sun's light and of the moon's, the ground's bounce of the sky's own light (from
 // the atlas at slot 2), and the night's own glow. Included by the passes that draw the sky and the ones that fold it

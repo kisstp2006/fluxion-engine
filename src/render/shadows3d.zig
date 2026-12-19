@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Shadows: every light that casts one sees the world from where it shines,
 //! and how near it each thing is - its depth - is drawn into one picture,

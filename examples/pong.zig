@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game: two paddles, a ball, and a scoreboard made of the same sprites as
 //! everything else.

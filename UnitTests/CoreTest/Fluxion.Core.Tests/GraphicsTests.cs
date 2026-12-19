@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The GPU with no window: frames drawn on the CPU into a texture, layers in
 // their order, the first clearing, and the last frame saved as a PNG; and
 // Direct3D 11's compiled shaders and a driver's pipelines kept on disk and

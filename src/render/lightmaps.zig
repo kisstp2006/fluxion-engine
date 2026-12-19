@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Lightmaps as files: what a `LightmapGI` bakes - the light from
 //! everywhere on the world's still meshes, a picture of their lightmap UVs

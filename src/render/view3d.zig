@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a 3D camera sees: where it is, which way it looks and how its
 //! picture is made - and what follows from that: the matrix the 3D layer

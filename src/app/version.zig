@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! How far along a version is, and how it is written with it: `0.3.2-alpha`,
 //! `0.3.2-beta`, `0.3.2-rc`, and `0.3.2` once it is released. The engine

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The rays of the probes lit this frame, marched through the world's distance field: a group a probe, a thread a ray.
 // Each ray's end is kept for the shading pass: how far it went, the instance it met, the cascade it ended in, and
 // whether it met a front, a back or nothing. The probes are those gi-probe-wake listed.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Light in the 2D world: lamps, torches, a moon through a window, and the
 //! shadows walls cast from them.

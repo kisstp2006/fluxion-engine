@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Meshes: the triangles a `MeshInstance3D` draws, kept by the app under a
 //! `MeshHandle` - made in code, read from a `.mesh` file, or worked out from

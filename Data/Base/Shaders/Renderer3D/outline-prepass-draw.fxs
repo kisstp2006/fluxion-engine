@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The toon outlines' prepass: each outlined toon surface's inverted hull (toon-draw.fxs) drawn into the frame's depth
 // and the prepass's target, its normal and its motion, only its faces turned away from the eye, so that it shows only
 // past the surface's edge and line art and temporal antialiasing take it as they take the surfaces. Its shading is

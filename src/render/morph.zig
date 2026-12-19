@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Morphs: the shapes a mesh takes beside the one it was made in - a face's
 //! smile, a blink, a mouth open on "aa" - each a weight away. A mesh's

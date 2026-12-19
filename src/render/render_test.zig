@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 2D layer, headless: sprites drawn through a `.shader`'s fragment
 //! stage, the frame copied for a shader that reads it, a control's box left

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's shading as shade.fxs does it, its pictures from the layers of one array, where there is no table.
 #include "types.fxs"
 #include "view.fxs"

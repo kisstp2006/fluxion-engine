@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the C# core's bench (tools/Bench/Fluxion.Core.Bench) measures of the
 //! tree, done by this engine: a tree of entities built, named and walked,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Glow, going down: a level of the glow's pyramid, at half the size of the one before (the first at half the
 // picture's, or at a quarter with its reads spread as far apart as its texels), each texel the light round it through
 // thirteen bilinear reads weighted to one (Jimenez 2014), so that the light is spread and none is made or lost.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the C# tiles bench (tools/Bench/Fluxion.Tiles.Bench) measures of tile
 //! maps, done by this engine: cells painted and read, a chunk's solid tiles

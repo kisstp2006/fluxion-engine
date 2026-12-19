@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Solids joined, cut and met: constructive solid geometry. A box, a
 //! cylinder, a ball, an outline drawn out or a closed mesh is a `Solid` -

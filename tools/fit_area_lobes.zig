@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Fits what `src/render/area_lobes.zig` holds: for each roughness and each
 //! way a surface is seen from, the linear transform that turns the engine's
@@ -419,7 +419,7 @@ pub fn main(init: std.process.Init) !u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     const w = &out.writer;
     try w.writeAll(
-        \\// SPDX-License-Identifier: BSD-3-Clause
+        \\// SPDX-License-Identifier: MIT OR Apache-2.0
         \\
         \\//! Written by tools/fit_area_lobes.zig: for each roughness and each way a
         \\//! surface is seen from, the transform that makes the gloss a cosine lobe

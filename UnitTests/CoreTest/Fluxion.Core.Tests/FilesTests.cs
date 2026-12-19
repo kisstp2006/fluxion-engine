@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The game's files: res://, user:// made when first written to, program://,
 // uid:// through the asset database, the system's own paths, and the player's
 // settings file read as the application starts and written back as it ends.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.AreaLobeFitter;
 
 /// <summary>Nelder and Mead's downhill simplex: a few numbers moved until what they cost stops falling.</summary>

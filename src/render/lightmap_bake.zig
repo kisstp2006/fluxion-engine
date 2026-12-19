@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Baking a `LightmapGI`'s light. What the world's still meshes, their
 //! materials and pictures, and its lights are now is gathered on the app's

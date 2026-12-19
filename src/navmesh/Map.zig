@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Several navigation meshes as one map: each put into the world by its own
 //! transform, joined where their edges meet - doorways - and joined by

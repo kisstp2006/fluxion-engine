@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script's VM is told of the engine, in one place: the types a
 //! script can name, how a value crosses between the two, the members a

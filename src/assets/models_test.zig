@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Models through a whole app, headless: a glTF read as a scene and made
 //! into entities, its parts kept under its name, read in the background

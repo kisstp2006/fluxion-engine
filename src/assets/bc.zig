@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A picture as BC's compressed blocks, made on the CPU as it is read: what a
 //! desktop GPU samples straight from, at a quarter or an eighth of the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A picture drawn into another of a format, texel for texel where they are of
 //! one size: the rows stay the rows, whichever way up what is drawn into has them.

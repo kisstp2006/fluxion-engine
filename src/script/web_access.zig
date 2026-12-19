@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `web`: pages and web APIs, asked without the
 //! game waiting. Each call gives a task its answer ends: `await` it for the

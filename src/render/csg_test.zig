@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Solids in the scene, through a whole app, headless: a wall with a door
 //! cut from it drawn as one mesh, collided with through the door's hole,

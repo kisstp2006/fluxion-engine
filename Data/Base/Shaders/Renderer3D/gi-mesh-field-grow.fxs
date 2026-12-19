@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh field atlases copied into the deeper ones made in their place when a field no longer fits: every field
 // stays where it was, so none is kept on the CPU to be written again.
 

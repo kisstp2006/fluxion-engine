@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Input, alone and through a whole app, headless: keys, the pointer and
 //! pads against frames and fixed steps, fingers and their gestures, dropped

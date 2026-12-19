@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The still casters' coarse depth where the still atlas was drawn this frame: each texel the farthest of the eight by
 // eight under it (the least, as depth is reversed), a layer of groups for each piece drawn. The levels above it are
 // made by hiz-reduce.fxs.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The distance fields the light from everywhere is traced through, as DistanceFields3D keeps them: each mesh's own
 // field in the mesh atlases, and the world's cascades, each wrapped round in its texture (a voxel at a whole place v
 // of the world is at v modulo the side), holding the distance to the nearest surface, at most a band of voxels, and

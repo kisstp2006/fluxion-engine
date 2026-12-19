@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The web from a script, against a server on this machine: an answer
 //! awaited, a form posted, a file downloaded, a failure caught. And what

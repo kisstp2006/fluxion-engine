@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The tests both drawing paths cull with, the task stage's and the compute pass's alike: a meshlet's level of detail
 // against the error the screen shows, a sphere against the frustum, a meshlet's cone against the eye, and a box on the
 // screen against the pixels it covers and the depth pyramid. Included after types.fxs, view.fxs and placing.fxs, by

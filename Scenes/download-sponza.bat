@@ -1,5 +1,5 @@
 @echo off
-rem SPDX-License-Identifier: BSD-3-Clause
+rem SPDX-License-Identifier: MIT OR Apache-2.0
 rem Downloads Crytek Sponza into Sponza\ beside this script, for the Sponza sample: a sparse, blob-less clone of
 rem KhronosGroup/glTF-Sample-Assets that holds only Models/Sponza, moved into place. It needs git. Paths are echoed in
 rem quotes and no block holds one, so a folder named with ) or & reads as it is.

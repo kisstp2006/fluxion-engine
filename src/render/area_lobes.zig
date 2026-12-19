@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Written by tools/fit_area_lobes.zig: for each roughness and each way a
 //! surface is seen from, the transform that makes the gloss a cosine lobe

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A mesh decal drawn into a layer of the decal buffer, its pictures read from the picture array (mesh-decal-draw.fxs).
 #include "types.fxs"
 #include "view.fxs"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light from everywhere as GiRenderer3D finds it, read by the lit passes from the GI atlas (texture 8) as its
 // block (uniform 7) says: the probes round the camera, eight round a point weighed by how much they face it and
 // whether they can see it (Majercik et al. 2019), in the finest cascade that holds it and blended into the next at

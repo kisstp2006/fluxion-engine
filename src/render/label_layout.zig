@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Where a `Text2D`'s letters go, from its fonts' measurements alone: its
 //! words broken into lines - where they say, and with a `wrap_width` between

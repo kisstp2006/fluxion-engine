@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The languages a game's scripts are written in, by the endings of their
 //! files: what a `Script` can name, what `App.loadScript` reads with which

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Controllers: each slot's buttons and axes as they stood at the top of
 //! the frame, with the same levels and edges as a key, and one controller -

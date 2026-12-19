@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a VRM avatar's meta allows and asks, in words a person reads before
 //! the avatar comes into a project: each permission that allows less than

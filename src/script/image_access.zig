@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `images`, and an image it holds: pixels to read
 //! and change, read from a file, captured from the frame or a texture, and

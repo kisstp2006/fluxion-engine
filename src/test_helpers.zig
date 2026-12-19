@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What more than one test file uses: a key press as the platform sends it, a
 //! component to count with, systems that count while paused, a long text, and a

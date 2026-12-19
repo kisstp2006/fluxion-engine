@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Local exposure's grid blurred, a thread a cell: a tent of three cells each way over its sums and counts, written
 // as what the tone pass slices (the count times the mean place, and the count), so that cells few pixels fell in
 // weigh little when it reads between them.

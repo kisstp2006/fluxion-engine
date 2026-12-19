@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the 3D layer leaves out, under load: a building of rooms - a grid
 //! of them, their walls with doorways - each full of things big and small,

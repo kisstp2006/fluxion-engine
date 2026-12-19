@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's reflections that went where the screen does not show, followed on through the world's distance field:
 // a thread a half-sized texel, for those gi-screen-reflect kept a ray for. Each ray's end is kept beside it for the
 // shading pass (gi-reflect-shade): how far it went, the instance it met, the cascade it ended in, and whether it met a

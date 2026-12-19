@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A picture laid onto whatever is inside a box: each `Decal` the camera
 //! sees some of - the forty-eight nearest it - in one uniform block, and

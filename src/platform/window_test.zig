@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The window through a whole app, headless: what it says with no display, the
 //! pointer's shape, the size and the vsync mode.

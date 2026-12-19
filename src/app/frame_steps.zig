@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! One frame, in order: the engine's own passes and the game's stages
 //! between them, as lists `App.step` runs. Read top to bottom, they are

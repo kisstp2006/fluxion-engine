@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A model's pictures and materials as files of the project's own, to edit
 //! with whatever edits a picture or a material: each picture as the PNG or

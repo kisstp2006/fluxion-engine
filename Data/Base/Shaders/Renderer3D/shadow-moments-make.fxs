@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The moment atlas where the atlas was drawn this frame: each texel, a quarter of the atlas's side, the first four
 // powers of how far from its light the four by four texels under it are (nought at the view's near, one at its far),
 // averaged, for what reads a shadow through itself (shadow-moments.fxs): fog and what lets light through. A layer of

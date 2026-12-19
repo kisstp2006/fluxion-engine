@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's reflections the distance field followed on (gi-reflect-trace), shaded where they ended and put under
 // what the screen found: a ray that met a surface's front brings its light (gi-hit.fxs); one that met a back, ran out
 // of steps or went as far as reflections go brings the probes' light there; one that met nothing brings the sky's.

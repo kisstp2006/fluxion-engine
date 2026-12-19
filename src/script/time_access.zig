@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `time`: this moment, dates and spans of time
 //! written in the game's culture, and clocks of the game's own.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the screen's GI passes share. Their half-sized pictures sit in the GI atlas under the probes, this frame's beside
 // the frame before's, the two swapping sides each frame: the light from nearby and how open each point is, the
 // reflections, and the depths - each texel's normal folded flat (rg), its roughness as the frame before shaded it (b)

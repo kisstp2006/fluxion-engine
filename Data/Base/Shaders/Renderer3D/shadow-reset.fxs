@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The shadow counters back to nought before the frame's shadows and its depth are counted, the nearest the camera saw
 // to as far as can be. Told the still round's uniform block: whether a list ran out stays until the lists are made
 // larger, and what the still round drew until it runs again, so a read back now and then misses neither.

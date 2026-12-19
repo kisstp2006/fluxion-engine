@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Navigation: where an agent can walk, worked out from a world's
 //! triangles, and the way across it.

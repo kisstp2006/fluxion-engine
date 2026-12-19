@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the toon draws share: the outlines' prepass and shading and the characters' own shadows. Each draw is a toon
 // surface of an instance, the pool's vertices (types.fxs's Vertex) drawn by its corners' indices from where its
 // instance's vertices start, and its numbers in a slot of their own of a uniform buffer. An outline's vertex is

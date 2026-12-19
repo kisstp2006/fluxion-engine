@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The interface layer: fluxion-ui, fed from `Input` before the game's
 //! systems run, laid out by `.ui` systems, and drawn over the 2D layer.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The toon model: VRM's MToon 1.0, so an avatar looks as UniVRM and three-vrm draw it, with the anime extras over it.
 // Each light is stepped between the shade and the lit colour by the shading shift and the toony factor and times its
 // shadow; the light from everywhere is taken times the lit colour, evened out between the normal's and the mean of

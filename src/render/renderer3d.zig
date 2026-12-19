@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 3D layer: every `MeshInstance3D` a camera sees, lit as real surfaces
 //! are, drawn with a depth test before the 2D world and the interface go

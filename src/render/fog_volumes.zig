@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Fog in a box: each `FogVolume` the camera sees some of - the eight
 //! nearest it - in one uniform block, and what the surfaces' shader does

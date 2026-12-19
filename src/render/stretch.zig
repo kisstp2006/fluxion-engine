@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game made at one size, shown in a window of any: `display.stretch_mode`
 //! and `display.stretch_aspect` in the project file, over the size it says

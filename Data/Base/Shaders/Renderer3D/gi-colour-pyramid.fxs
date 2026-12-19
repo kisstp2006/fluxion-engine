@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The colour pyramid's first level for the next frame's screen GI, once the frame is all drawn: each two by two
 // pixels' light over those of them on the nearest surface drawn there - as near as a tenth of its depth - so that
 // what shows through a crack between surfaces, or round an edge, does not lend its light to the surface in front

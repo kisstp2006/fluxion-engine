@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Words kept in a buffer of a fixed size, ending at its first nought: the
 //! names a component holds in itself - an animation's, a bus's, an

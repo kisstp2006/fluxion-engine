@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light of the sky as the lit passes take it: the sky's environment (its roughness levels for what a surface mirrors,
 // its irradiance map for what scatters) read from the atlas at texture 0, and aerial perspective, the air's own
 // scattering and dimming between the camera and a surface. Included by lit.fxs; the passes that include it bind the sky

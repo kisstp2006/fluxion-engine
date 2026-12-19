@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Fingers and the gestures they make, the pointer's events for picking,
 // drops and dialog answers, an axis binding kept in a component, and an
 // action said in words.

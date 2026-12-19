@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Particles, headless: the cycle of places, a one-shot's end, a burst, what
 //! moves with its emitter and what stays where it was let go of, and what is

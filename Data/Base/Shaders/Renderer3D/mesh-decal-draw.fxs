@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A mesh decal drawn into one layer of the decal buffer, the same with a picture table or an array (mesh-decal.fxs,
 // mesh-decal-array.fxs): its triangles where they lie on or just above what the prepass left, its material read as a
 // lit pass reads it, and laid over the layer as decals.fxs reads it: each value premultiplied by how much it covers,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A level of the depth pyramid from the one below it: each texel the farthest of the four under it, the last row and
 // column of a level of odd size folded into those beside them, so that a texel covers every pixel under it.
 

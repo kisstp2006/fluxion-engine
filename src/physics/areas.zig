@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What is inside each `Area2D`: the shape pairs the physics found, the
 //! signals that say one began or ended, and the questions a game asks

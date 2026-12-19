@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The multiple scattering lookup (Hillaire 2020): for a unit of light at each height and each steepness of the light,
 // how much of it is scattered more than once, all the orders as a geometric series of the second. A group of sixty-four
 // threads for each texel, a direction of the sphere each, added together in shared memory. The transmittance lookup is

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Flux scripts through a whole app, frame by frame: when each script is
 //! called, what it reaches, what happens when one fails, a script read

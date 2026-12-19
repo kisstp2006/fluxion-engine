@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! OpenPBR Surface (specification 1.1.1) for drawing in real time. The slabs are
 //! layered as the specification says, by albedo scaling:

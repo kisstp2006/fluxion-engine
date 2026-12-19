@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes round the camera as the GI passes keep them: a cascade's probes in a grid wrapped round in its slots (a
 // probe at a whole place g of the world is in slot g modulo the grid), what each was last (where in the world, and
 // how far it was pushed out of what it stood in), and the rays each sends, the same 64 ways turned together each

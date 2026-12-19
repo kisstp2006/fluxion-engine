@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Scenes as things a game makes: instances, instances inside scenes and
 //! what a scene says of them, a scene changed for another, what a project

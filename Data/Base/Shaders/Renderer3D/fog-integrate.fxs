@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The fog's cells integrated along the view (fog.fxs) in full floats: a group eight columns of cells, each column cut
 // into eight runs of slices, a thread a run. Each slice adds what its cell gives off on the way through it, dimmed by
 // all before it, and takes away what it hides (Hillaire 2015's integration over a cell of even fog), and where the

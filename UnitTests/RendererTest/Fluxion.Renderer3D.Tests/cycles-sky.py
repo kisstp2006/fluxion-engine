@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Renders a scene the 3D renderer's sky tests describe in Blender Cycles under its Sky Texture (Nishita's multiple
 # scattering sky, its sun disc on, all of it as strong as the scene says: the night's moonlit sky is the day's sky turned
 # down), as the reference the sky is compared with:

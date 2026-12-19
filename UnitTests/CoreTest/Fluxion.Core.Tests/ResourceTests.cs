@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Resources: loaded at once and in the background, shared by path and by id,
 // handles that find nothing once let go, a loader with a half for each
 // thread, failures said in words, and the loading report.

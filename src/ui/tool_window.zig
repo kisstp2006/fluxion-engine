@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A window of the program's beside its main one, with an interface of its
 //! own: an editor's panel torn off into a window of its own, a game's debug

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Depth of field, first: the frame's light at half its size, each texel the four under it, and in alpha the circle
 // each blurs into (circle_of_confusion, in half-size pixels): the nearest of the four where one is in front of the
 // focus, so that what is in front spreads from its edge, else their mean. The light is the out-of-focus pixels' where there are any.

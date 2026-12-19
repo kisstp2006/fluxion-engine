@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an entity takes from what it hangs from: whether it runs while the
 //! game is paused, and how it shows.

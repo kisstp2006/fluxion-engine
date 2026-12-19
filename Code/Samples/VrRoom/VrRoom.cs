@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A room to stand in with a headset on: a floor ten metres across, four walls with a doorway out, and boxes and spheres
 // in matte, glossy and unlit materials, under the sky, with the sun's shadow, the light from everywhere and a haze of fog.
 //

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A `Tween`: properties moved from what they hold to what they are given,
 //! over time, along a curve - a panel faded in, a menu slid over - on an

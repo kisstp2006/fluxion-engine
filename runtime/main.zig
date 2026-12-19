@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-1-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The program a game is shipped as. The editor's export takes a copy of it
 //! for each platform, named after the game, and puts the game's pack beside
@@ -34,10 +34,10 @@
 //! Its command line and the page's address come in as WASI's arguments and
 //! environment: see the web template's `fluxion.js`.
 //!
-//! This file is under the BSD 1-Clause licence, and so is the program built
-//! from it: a game shipped with it owes nobody a notice for it. The engine
-//! and the libraries built into it are under their own - the export writes
-//! theirs beside the game, in `LICENSES.txt`.
+//! This file is under the engine's licence, MIT OR Apache-2.0, at your
+//! option, and so is the program built from it. The libraries built into it
+//! are under their own - the export writes the engine's and theirs beside the
+//! game, in `LICENSES.txt`.
 
 const std = @import("std");
 const builtin = @import("builtin");

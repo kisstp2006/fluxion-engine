@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Bodies the game moves in 3D: `CharacterBody3D`. A player walking a
 //! level, a guard on a round - moved where the game says, stopping at what

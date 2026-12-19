@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Aerial perspective (Hillaire 2020): for each of thirty-two by thirty-two columns of the view, the light the air
 // scatters toward the camera, and how much of what is beyond gets through, as far as each of thirty-two slices whose
 // distances grow with the square of their number, up to the range the sky says. A thread a column, marching through

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the 3D layer leaves out beyond what the camera's frustum does: a
 //! tree of the still meshes' boxes, tested against a frustum a branch at a

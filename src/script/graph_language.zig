@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Scripts drawn as graphs of nodes - fluxion-graph's `.fxgraph` - as a
 //! language of the Flux VM's: each made Flux as it is read, and run as Flux

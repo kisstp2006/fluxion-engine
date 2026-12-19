@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Navigation meshes as files: what a `NavigationRegion3D` bakes - where an
 //! agent's middle may go on the floor, as convex polygons in the region's

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Scene components that declare Fluxion UI. `Control` is the common box;
 //! the other components add layout, appearance or behaviour to it.

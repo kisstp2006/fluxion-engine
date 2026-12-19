@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Physics object picking: what the pointer is over, and what it
 //! did there. Once a frame, after the `.input` stage and before the first

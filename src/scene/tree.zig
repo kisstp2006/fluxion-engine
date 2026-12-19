@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The tree: each parent's children in their order, the roots as one family
 //! of their own, and what goes through it - a path of names, a new parent,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Where a shipped game's program finds its pack: beside it, named after
 //! it with `.fxpack` for its ending - `Game.fxpack` by `Game.exe`,

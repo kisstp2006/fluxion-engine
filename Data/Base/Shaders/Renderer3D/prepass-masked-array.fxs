@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's prepass of alpha-tested surfaces, as prepass-masked.fxs draws them, their pictures from the
 // layers of one array, where there is no table.
 #include "types.fxs"

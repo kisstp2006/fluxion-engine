@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The components the 3D layer draws from: `MeshInstance3D` and what gives
 //! it a mesh and a material - `PrimitiveMesh3D`, `Material3D`, and

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Shaders from `.shader` files, and the numbers each `Material` gives the
 //! one it names.

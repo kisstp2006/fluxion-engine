@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's shading: the clusters drawn again where the prepass left their depth and cut as it cut them, each
 // pixel lit (lit.fxs) or a debug view's colour, into the frame's light.
 #include "types.fxs"

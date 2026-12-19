@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Animation as a library: tracks sampled between their keys by their curves, .anim libraries read and written back,
 // tracks thinned, blend spaces weighed, a person's bones fitted to an avatar, an avatar's look, expressions and spring
 // bones. Then through a whole application with no window, a quarter of a second a frame: players that play, loop,

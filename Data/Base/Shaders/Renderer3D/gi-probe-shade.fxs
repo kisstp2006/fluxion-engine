@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes' rays shaded (gi-probe-shade-body.fxs), their surfaces' pictures from the table.
 #include "types.fxs"
 #include "view.fxs"

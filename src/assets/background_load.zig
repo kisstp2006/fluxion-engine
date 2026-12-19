@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Files read while the game goes on, in steps shared out among a few
 //! loading threads of the engine's own - or on a page, which has none, a few

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! `project.fluxion`: how a project is called, opened, drawn and moved, at
 //! the root of its folder.

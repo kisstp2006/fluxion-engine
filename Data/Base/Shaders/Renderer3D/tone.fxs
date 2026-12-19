@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The picture: the frame's light, mixed with its glow (as much of it spread wide as the glow's intensity says, which
 // keeps its sum), local exposure's grid sliced where each pixel's light falls (Unreal's bilateral local exposure), the
 // grading's lookup, a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'

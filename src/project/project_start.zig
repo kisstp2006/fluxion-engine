@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a project says a game opens with, opened: its boot splash while it
 //! reads, its autoloads - each named after its file and kept when the scene

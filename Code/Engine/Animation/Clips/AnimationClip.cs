@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Clips;
 
 /// <summary>Whether a clip ends at its end, goes round again, or goes back and forth.</summary>

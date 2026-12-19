@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Fog in froxels (Wronski 2014, Hillaire 2015): the fog volumes worked out
 //! in a grid fitted to the camera's view - a cell for every eight by eight

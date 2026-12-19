@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an `App` is made with: the backend it draws with, the window it
 //! opens, the frame and the clock - what a game says in `Options`, over what

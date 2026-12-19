@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Avatars: a model that is a person, as one - which of its bones is which
 //! of a person's, and where it looks.

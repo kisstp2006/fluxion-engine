@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `files`: the game's own files to read, the
 //! player's to read and write, and no others - and a `Config` of sections

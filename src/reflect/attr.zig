@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a field means, for an inspector to show it by: the five attributes
 //! fluxion-reflect spells for every Fluxion tool, and the ones a game's

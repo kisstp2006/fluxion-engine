@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `self.entity`, or as any entity it is handed:
 //! the entity, its components found by their type, and every call of the

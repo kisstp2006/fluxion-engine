@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The solid of a world in columns: a grid over the ground, `cell_size` a
 //! side, and in each column the spans the triangles fill, `cell_height` a

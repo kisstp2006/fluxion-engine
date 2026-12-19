@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Agents keeping out of each other's way, on the ground: each says the
 //! velocity it wants, and is given the nearest velocity that will not run

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Text kept packed in a file: compressed, and - given a password - sealed,
 //! so a player can neither read a save nor change it and have the game take
 //! it. What `App.writeCompressed`, `App.writeSecret` and their readers, and

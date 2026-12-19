@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a shadow has to get right, set out where it can be measured: a box
 //! standing on the floor, a can-sized cylinder, a thin pole, a ball, a box

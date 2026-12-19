@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The card's memory, watched where its driver says how full it is
 //! (`rhi.Device.memory`). A card shared with another program - an editor

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Temporal antialiasing, after fluxion-smooth's resolve: each pixel's history read where its motion says it was, by a
 // Catmull-Rom filter, its exposure brought to this frame's, and clamped to a box round its neighbourhood in YCoCg (its
 // moments, and every colour round it as well once the view has held still); then blended with this frame, more of

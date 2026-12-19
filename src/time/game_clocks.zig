@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game's own clocks: a date and time that runs at a rate of its own - a
 //! night from midnight to six in six minutes, a farm's days - with no entity

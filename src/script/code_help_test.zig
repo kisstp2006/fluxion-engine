@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an editor's code help shows a script of the engine's, checked
 //! whole: every call of `app`'s, every component's fields, methods and

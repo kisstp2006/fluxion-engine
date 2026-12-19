@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The materials, 64 texels each in a texture of floats, and the colours each debug view gives a pixel. Included
 // after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests. Renderer3D's MaterialTable
 // writes the texels in this order:

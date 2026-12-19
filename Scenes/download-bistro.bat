@@ -1,5 +1,5 @@
 @echo off
-rem SPDX-License-Identifier: BSD-3-Clause
+rem SPDX-License-Identifier: MIT OR Apache-2.0
 rem Downloads Amazon Lumberyard Bistro into Bistro\ beside this script, for the Bistro sample: Bistro_v5_2.zip from
 rem NVIDIA ORCA, about 850 MB, unpacked. A zip already saved is unpacked instead: the one given as the argument, or the
 rem one in the Downloads folder, for which a fresh one is downloaded if it does not unpack. Paths are echoed in quotes
