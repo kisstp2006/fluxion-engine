@@ -50,10 +50,11 @@ compute(8, 8) {
                 if (dot(n, dir) < 0.0) {
                     radiance = hit_light(end, n, dir, ended.x, ended.y, gi_field_cascades[cascade].w);
                 } else {
+                    gi_probes_read(end, -dir, gi_field_cascades[cascade].w);
                     radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
                 }
             } else {
-                gi_probes_read(end, -dir);
+                gi_probes_read(end, -dir, gi_read_in_the_open);
                 radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
             }
             radiance = min(radiance / gi_settings.y, vec3(gi_settings.z));

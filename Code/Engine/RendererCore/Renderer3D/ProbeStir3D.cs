@@ -15,7 +15,7 @@ namespace Fluxion.Renderer3D;
 internal sealed class ProbeStir3D
 {
     /// <summary>What the probes round a change keep of their last light while it changes, eased back to the hysteresis
-    /// elsewhere over so many frames after it stops.</summary>
+    /// elsewhere over so many frames after it stops; and what a probe lit again after it missed a turn keeps.</summary>
     public const float Hysteresis = 0.85f;
     public const int Frames = 30;
     /// <summary>How far past what moved its probes are stirred, as much as it is large, and at least, in metres.</summary>
@@ -122,12 +122,12 @@ internal sealed class ProbeStir3D
     /// <summary>The frames the stirred box has left, and the box, for the tests to look into.</summary>
     internal (int Frames, Vector3 Low, Vector3 High) Stirred => (_frames, _low, _high);
 
-    /// <summary>The block's stirred box, and what the probes in it keep of their last light against
-    /// <paramref name="hysteresis"/> elsewhere.</summary>
+    /// <summary>The block's stirred box, what the probes in it keep of their last light against
+    /// <paramref name="hysteresis"/> elsewhere, and what a probe that missed a turn keeps.</summary>
     public void Fill(ref GiBlock block, float hysteresis)
     {
         var eased = MathF.Min(float.Lerp(hysteresis, Hysteresis, _frames / (float)Frames), hysteresis);
         block.StirLow = new Vector4(Vector3.Clamp(_low, new Vector3(-Everywhere), new Vector3(Everywhere)), eased);
-        block.StirHigh = new Vector4(Vector3.Clamp(_high, new Vector3(-Everywhere), new Vector3(Everywhere)), 0);
+        block.StirHigh = new Vector4(Vector3.Clamp(_high, new Vector3(-Everywhere), new Vector3(Everywhere)), Hysteresis);
     }
 }

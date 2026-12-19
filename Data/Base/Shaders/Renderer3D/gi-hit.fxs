@@ -5,7 +5,7 @@
 // before for the bounces after the first; plus what it gives off. Area lights count as points of their size. The
 // includer declares picture_level(code, uv, level), the cascades (gi-trace.fxs), the mesh surfaces atlas as
 // `texture3d mesh_surfaces`; and includes types.fxs, look.fxs,
-// brdf.fxs, lighting.fxs, lights.fxs, gi-fields.fxs, gi-trace.fxs and gi.fxs first.
+// brdf.fxs, lighting.fxs, lights.fxs, gi-fields.fxs, gi-trace.fxs, gi.fxs and gi-probes-read.fxs first.
 
 // A coarse level of a picture: a ray's footprint is wide, and a coarse read is cheap.
 const float hit_picture_level = 4.0;
@@ -95,12 +95,13 @@ vec3 hit_irradiance(vec3 p, vec3 n, float voxel) {
     return irradiance;
 }
 
-// The light a ray along dir brings back from where it met a surface at p, its probes' light read as seen from
-// p + to_viewer, in nits.
+// The light a ray along dir brings back from where it met a surface at p, in a field of `voxel` voxels, its probes'
+// light read as seen from p + to_viewer, in nits.
 vec3 hit_light_seen(vec3 p, vec3 n, vec3 to_viewer, float owner, float voxel) {
     vec3 albedo = hit_albedo(owner, p);
     vec3 bounce = vec3(0.0);
     if ((gi_flags & gi_bounces) != 0u) {
+        gi_probes_read(p, n, voxel);
         bounce = gi_probe_light(p, n, n, to_viewer, n, vec4(0.0), gi_least_seen_by_rays).rgb;
     }
     return albedo * (hit_irradiance(p, n, voxel) * inverse_pi + bounce) + hit_emitted;

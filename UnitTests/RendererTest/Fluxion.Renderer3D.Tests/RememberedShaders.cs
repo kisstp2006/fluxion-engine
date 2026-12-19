@@ -28,12 +28,14 @@ sealed class RememberedShaders
     }
 
     /// <summary>What the groups the run wants asked for on <paramref name="backends"/>, compiled ahead; said with how
-    /// long it took.</summary>
+    /// long it took. A shader this tree does not have (another tree's, run with the same references) is left out: this
+    /// is only a warm-up.</summary>
     public void CompileAhead(IReadOnlySet<Backend> backends)
     {
         List<(Backend, ShaderLibrary3D.Variant)> wanted;
         lock (_asked)
-            wanted = [.. _asked.Keys.Where(asked => _run.Wants(asked.Group) && backends.Contains(asked.Backend))
+            wanted = [.. _asked.Keys.Where(asked => _run.Wants(asked.Group) && backends.Contains(asked.Backend)
+                                                    && ShaderLibrary3D.Embeds(asked.Variant.Name))
                                     .Select(asked => (asked.Backend, asked.Variant)).Distinct()];
         if (wanted.Count == 0) return;
         var started = Stopwatch.GetTimestamp();

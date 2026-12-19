@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Of the probes lit this frame, those a surface may read are listed for the passes that light them, a thread a probe,
-// the list's length the groups of their indirect dispatches. The rest are not lit: each keeps its last light, which no
-// surface reads, and goes on from it once something comes near it; one whose slot has moved on to another place stands
-// as if it had never been anywhere.
+// Of the probes whose turn it is this frame, those a surface may read are listed for the passes that light them, a
+// thread a probe, the list's length the groups of their indirect dispatches. So are those new to their place, which
+// are lit at their first turn there as before, and every probe one turn in refresh_turns, which keeps the light of
+// those nothing reads near what it is. The rest keep their last light, and one lit again after it missed turns catches
+// up (gi-probe-blend).
 //
 // A surface reads a probe only where its point, lifted off it by the normal bias, is within a spacing of the probe
 // along every axis (gi_cascade_light). That cube, two spacings across, is taken as 4x4x4 smaller ones: a point lifted
@@ -15,9 +16,9 @@
 // as near the middle so kept as the middle itself.
 //
 // What the field leaves out (a bent mesh, one left out of the GI, one whose field is not made yet) reads the probes
-// round it too: those near its sphere are held awake by the CPU. And a ray that ended in the open reads the probes
-// there (gi-probes-read.fxs): those read in the last frames are lit too, at the latest when their cascade is next lit
-// however its probes' updates are spread.
+// round it too: those near its sphere are held awake by the CPU. And a ray that ended in the open, or on a surface a
+// coarser field met, reads the probes there (gi-probes-read.fxs): those read since their last turn are lit. While a
+// lightmap bakes, every probe is.
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 
@@ -27,7 +28,7 @@ texture3d gi_field_2 : 2;
 texture3d gi_field_3 : 3;
 #include "gi-trace.fxs"
 
-buffer ProbeState probe_states : 0;
+readonly buffer ProbeState probe_states : 0;
 buffer uint probe_arguments : 1;
 buffer uint probe_list : 2;
 readonly buffer uint probes_held : 3;
@@ -39,9 +40,8 @@ const float half_diagonal = 0.4330127;
 const float field_error_voxels = 2.0;
 // How far in from its window a field is read, in its voxels, as field_cascade_of has it.
 const float field_kept_in = 2.5;
-// How many frames after it was read in the open a probe is still lit: its cascade's turn comes again within them, three
-// cascades taking turns and their updates spread over eight frames at most.
-const uint read_frames = 24u;
+// One turn in this many a probe is lit whatever reads it.
+const uint refresh_turns = 8u;
 
 bool probe_near_surface(int cascade, ivec3 place) {
     float spacing = gi_probe_cascades[cascade].w;
@@ -66,14 +66,14 @@ compute(64) {
         uint slot = update_slot(update);
         uint probe = uint(cascade) * probes_per_cascade() + slot;
         ivec3 place = probe_world_place(cascade, slot);
+        uint turn = probe_turn(cascade);
         uint read = probes_read[probe];
-        bool held = (probes_held[probe / 32u] & (1u << (probe % 32u))) != 0u || (read != 0u && gi_frame + 1u - read <= read_frames);
-        if (held || probe_near_surface(cascade, place)) {
+        bool lit = (gi_flags & gi_lights_every_probe) != 0u || !probe_state_is(probe_states[probe].place, place)
+            || (turn + probe) % refresh_turns == 0u || (probes_held[probe / 32u] & (1u << (probe % 32u))) != 0u
+            || (read != 0u && turn + 1u - read <= 1u);
+        if (lit || probe_near_surface(cascade, place)) {
             uint at = atomic_add(probe_arguments[0], 1u);
             probe_list[at] = update;
-        } else if (!probe_state_is(probe_states[probe].place, place)) {
-            probe_states[probe].offset = vec4(0.0, 0.0, 0.0, -1.0);
-            probe_states[probe].place = ivec4(place, 0);
         }
     }
 }
