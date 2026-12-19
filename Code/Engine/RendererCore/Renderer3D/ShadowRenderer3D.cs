@@ -94,6 +94,9 @@ internal sealed class ShadowRenderer3D : IDisposable
     private bool _hizHolds, _grow, _momentsValid;
     private uint _width = 1, _height = 1;
     private float _seenNearest, _seenFarthest;
+
+    /// <summary>The views planned for the last frame, for the tests.</summary>
+    internal int PlannedViews => _planner.ViewCount;
     private RenderGraph? _graph;
     private GraphResource _gStill, _gLive, _gHiz, _gMoments, _gFrameDepth, _gCounters, _gArguments, _gItems, _gSorted, _gClusters;
     private GraphResource _gVertices, _gIndices, _gJobs, _gMoving, _gHizPieces, _gMomentPieces;
@@ -270,8 +273,10 @@ internal sealed class ShadowRenderer3D : IDisposable
     // --- The frame's plan ------------------------------------------------------
 
     /// <summary>The frame's views, jobs and pieces for the lights' requests, written into their records, the uniforms
-    /// and the job list; then which passes run.</summary>
-    public void Plan(LightList lights, GpuScene scene, in CameraView3D camera, float cameraNear, bool temporal, long frame)
+    /// and the job list; then which passes run. The lamps are those <paramref name="seen"/> sees, where it is given, and
+    /// the sun's cascades reach as far as <paramref name="alsoSeen"/>'s camera saw too.</summary>
+    public void Plan(LightList lights, GpuScene scene, in CameraView3D camera, float cameraNear, bool temporal, long frame,
+                     in CameraView3D? seen = null, ShadowRenderer3D? alsoSeen = null)
     {
         _planned++;
         TakeReadBack();
@@ -298,7 +303,9 @@ internal sealed class ShadowRenderer3D : IDisposable
             _graph?.Replace(_gMoving, _moving);
         }
         if (_casters.BitsChanged || _casters.AllChanged) _device.UpdateBuffer<uint>(_moving, 0, _casters.Pack());
-        _planner.Plan(lights, camera, cameraNear, _seenNearest, _seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
+        var (seenNearest, seenFarthest) = alsoSeen is { _seenFarthest: > 0 } other
+            ? (MathF.Min(_seenNearest, other._seenNearest), MathF.Max(_seenFarthest, other._seenFarthest)) : (_seenNearest, _seenFarthest);
+        _planner.Plan(lights, camera, seen ?? camera, cameraNear, seenNearest, seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
         if (!Active)
         {
             _stillJobs = _moverJobs = _copyCount = _clearCount = _hizCount = _momentCount = 0;

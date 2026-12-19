@@ -748,8 +748,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     public bool Mirroring { get; set; }
 
     /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere, this
-    /// one's sky, exposure and fog grid: made by <see cref="PrepareEyes"/>, or else at the first <see cref="RenderEyes"/>.</summary>
+    /// one's sky, exposure and fog's cells: made by <see cref="PrepareEyes"/>, or else at the first <see cref="RenderEyes"/>.</summary>
     internal SceneRenderer3D? SecondEye { get; private set; }
+
+    /// <summary>How many times the fog's grid's textures were made, for the tests.</summary>
+    internal int FogGridsMade => _fog.GridsMade;
+
+    /// <summary>The shadow views planned for the last frame, for the tests.</summary>
+    internal int ShadowViews => _shadows.PlannedViews;
 
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
     internal int Resizes { get; private set; }
@@ -761,8 +767,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The passes the last frame turned on, for the tests.</summary>
     internal IEnumerable<string> PassesOn => _graph.Enabled;
 
-    /// <summary>Whether the second eye, when it is made, reads this renderer's fog grid, seen around both eyes, rather
-    /// than working out one of its own: for the tests to weigh the one against the other.</summary>
+    /// <summary>Whether the second eye, when it is made, integrates this renderer's fog cells, seen around both eyes,
+    /// rather than working out cells of its own: for the tests to weigh the one against the other.</summary>
     internal bool ShareFogGrid { get; set; } = true;
 
     /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
@@ -831,9 +837,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <paramref name="far"/> are the planes the eyes were projected with.</summary>
     public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
     {
-        // The second eye first, so that the left eye knows whether its fog's grid is read by both.
+        // The second eye first, so that the left eye knows whether its fog's cells can be read by both.
         var second = MakeSecondEye(graphics);
-        var drawn = DrawEye(graphics, left, second._fog.Follows ? right : null);
+        var drawn = DrawEye(graphics, left, second._fog.HasPartner ? right : null);
         (near, far) = (_camera.Near, _camera.Far);
         return second.DrawEye(graphics, right) && drawn;
     }
@@ -848,15 +854,13 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var second = MakeSecondEye(graphics);
         SizeForEye(left, format);
         second.SizeForEye(right, format);
-        // The fog's grid, where the world drew one last: the one both eyes read, its size theirs alone once the runtime
-        // has said what they see, or each eye's own.
-        if (_fog.GridOn && second._fog.Follows)
+        // The fog's grid, where the world drew one last: each eye's integrated grid and the cells both read, or each eye's
+        // own grid whole.
+        if (_fog.GridOn && second._fog.HasPartner && SharedFogCells(left, right) is { } cells)
         {
-            if (FogView.Sees(left) && FogView.Sees(right))
-            {
-                var view = FogView.Between(new Camera3D(), Core.Spatial.Transform3D.At(Vector3.Zero), left, right, DrawnShare, _frame);
-                _fog.MakeFor(view.Width, view.Height);
-            }
+            _fog.MakeIntegratedFor(_width, _height);
+            second._fog.MakeIntegratedFor(second._width, second._height);
+            _fog.HoldCells(cells.Across, cells.Down);
         }
         else if (_fog.GridOn)
         {
@@ -880,6 +884,21 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         CopySettingsTo(SecondEye);
         return SecondEye;
     }
+
+    /// <summary>The cells of the fog both eyes read, made ahead of their frames: those of their view where the runtime has
+    /// said what <paramref name="left"/> and <paramref name="right"/> see, and none where that view is too wide to share;
+    /// before it has, as many as a headset's eyes are likely to want, the view worked out once all the same for eyes that
+    /// look ahead and see a right angle, so that the first frame runs none of it for the first time.</summary>
+    private (uint Across, uint Down)? SharedFogCells(in StereoEye3D left, in StereoEye3D right)
+    {
+        var seen = FogView.Sees(left) && FogView.Sees(right);
+        var view = FogView.Between(new Camera3D(), Core.Spatial.Transform3D.At(Vector3.Zero), seen ? left : left with { Lens = RightAngle, Rotation = Quaternion.Identity },
+            seen ? right : right with { Lens = RightAngle, Rotation = Quaternion.Identity }, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels);
+        return seen ? view?.Cells : FogView.Likely(_width, _height, _fog.CellPixels);
+    }
+
+    /// <summary>A lens that sees a right angle across and down.</summary>
+    private static readonly FieldOfView3D RightAngle = new(-MathF.PI / 4, MathF.PI / 4, MathF.PI / 4, -MathF.PI / 4);
 
     /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, its graph's targets made
     /// where that changed them, and the tone pass's pipeline for images of <paramref name="format"/>.</summary>
@@ -1056,13 +1075,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true);
         if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
-        // Two eyes read one fog grid, seen from behind them both.
-        FogView? sharedFog = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame) : null;
+        // Two eyes read the fog's cells seen from behind them both, where their view is not too wide for that.
+        FogView? sharedFog = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, capturing is not null,
             _frame, _width, _height, sharedFog);
         GatherFlat(world, scene, lens, capturing is null && scene.DebugView == DebugView3D.None);
-        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn || _particles.Lighting;
-        _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);
+        _shadows.MomentsWanted = ShadowMomentsWanted || _fog.CellsOn || _particles.Lighting;
+        // Cells seen around both eyes are lit by lamps either eye sees and by the sun as far as either sees; the sun's
+        // cascades still fit this eye.
+        CameraView3D? seen = _fog.SharesCells && sharedFog is { } union ? union.Camera : null;
+        _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame,
+            seen, seen is null ? null : SecondEye?._shadows);
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();
