@@ -303,7 +303,7 @@ public class GameApplication : IDisposable
     public PluginManager Plugins { get; } = new();
 
     /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against.</summary>
-    public const string EngineVersion = "0.5.10";
+    public const string EngineVersion = "1.0.0-alpha";
     /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
     public IReadOnlyList<string> SettingsProblems { get; }
 
