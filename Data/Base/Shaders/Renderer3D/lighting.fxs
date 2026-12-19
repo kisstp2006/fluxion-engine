@@ -50,11 +50,13 @@ uniform Lighting : 2 {
 }
 
 // light_flags past the kinds of light lights.fxs names: whether local exposure is on, whether the world has a sky
-// (sky.fxs) to light the surfaces with and to put aerial perspective on them, and whether temporal antialiasing
-// resolves the frame.
+// (sky.fxs) to light the surfaces with and to put aerial perspective on them, whether temporal antialiasing
+// resolves the frame, and whether a headset's lens hides tiles of the eye drawn, their depth filled at the near plane
+// before the prepass (lens-depth.fxs).
 const uint lighting_local_exposure = 8u;
 const uint lighting_has_sky = 32u;
 const uint lighting_temporal = 512u;
+const uint lighting_lens = 1024u;
 // Pixels along a tile's side, and the pixels along a local exposure cell's side.
 const float tile_pixels = 16.0;
 const uint local_cell_pixels = 32u;
@@ -73,4 +75,10 @@ float exposure_of(vec4 state) {
 
 float frame_exposure() {
     return exposure_of(texel_fetch(exposure_state, ivec2(0, 0), 0));
+}
+
+// Whether a pixel of depth_value is under the tiles the lens hides: nothing was drawn or shaded there, and nothing is
+// seen.
+bool lens_prefilled(float depth_value) {
+    return (light_flags & lighting_lens) != 0u && depth_value >= 1.0;
 }

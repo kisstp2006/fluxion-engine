@@ -45,7 +45,7 @@ fragment {
     float depth_value = texel_fetch(depth, at, 0).x;
     bool sky_pixel = depth_value <= 0.0;
     bool backdrop = sky_pixel && (light_flags & lighting_has_sky) == 0u;
-    if (backdrop != (fog_backdrop_draw != 0u)) {
+    if (backdrop != (fog_backdrop_draw != 0u) || lens_prefilled(depth_value)) {
         discard;
     }
     vec2 pixel = vec2(at) + vec2(0.5);

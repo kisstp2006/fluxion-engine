@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The depth of what a headset's lens hides, written whatever was there: its tiles filled at the near plane (one, as
+// depth is reversed) before the prepass, so that no surface is drawn or shaded there, and its triangles at nothing
+// (nought) in the depth handed to the headset. The corners come placed on the picture with their depth.
+
+attribute vec3 place : 0;
+
+vertex {
+    position = vec4(place, 1.0);
+}
+
+fragment {
+}
