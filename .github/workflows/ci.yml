@@ -4,7 +4,8 @@
 # native core builds it first with Zig, as its project expects. Then the solution is built and the tests that need no
 # GPU and no headset run, drawing on WARP: the core, animation, the plugins, the 2D renderer, the XR plugin through
 # the simulated headset, and the 3D renderer's quick tier. Left to local runs: the 3D renderer on real GPUs, its full
-# tier and its other modes, Vulkan, and headsets.
+# tier and its other modes, its refusal of OpenGL (the runner has no OpenGL 3.3 driver to refuse), Vulkan, and
+# headsets.
 
 name: ci
 
@@ -108,4 +109,5 @@ jobs:
       - name: 2D renderer
         run: dotnet run --project UnitTests/RendererTest/Fluxion.Renderer2D.Tests -c Release --no-build
       - name: 3D renderer, quick tier on WARP
+        env: { FLUXION_TEST_GROUPS: "-opengl" }
         run: dotnet run --project UnitTests/RendererTest/Fluxion.Renderer3D.Tests -c Release --no-build -- quick
