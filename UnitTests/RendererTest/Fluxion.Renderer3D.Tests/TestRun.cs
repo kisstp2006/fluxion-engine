@@ -4,7 +4,8 @@ using System.Globalization;
 using System.Text;
 
 /// <summary>One run of the suite, in groups. FLUXION_TEST_GROUPS names the groups it runs, apart by commas, or a set of
-/// them (<see cref="Sets"/>); otherwise the mode's, less those that run only when named (<see cref="Named"/>). The
+/// them (<see cref="Sets"/>); otherwise the mode's, less those that run only when named (<see cref="Named"/>). A name
+/// there with <see cref="LeaveOut"/> before it leaves that group or set out, of the mode's when no other is named. The
 /// quick tier runs them on the first GPU of each backend along its compute path alone; the full one on every device and
 /// path. Each group says how long it took and how many checks it made, and the run ends with a table of seconds by
 /// group and device. A group stops at its first failed check, which says the numbers it compared (<see cref="Limit"/>);
@@ -36,6 +37,9 @@ sealed class TestRun
     /// <summary>Where a group needs no device.</summary>
     public const string NoDevice = "no GPU";
 
+    /// <summary>Before a name in FLUXION_TEST_GROUPS, it leaves that group or set out of the run.</summary>
+    public const char LeaveOut = '-';
+
     /// <summary>The least width of a column of seconds.</summary>
     private const int CellWidth = 6;
 
@@ -49,17 +53,21 @@ sealed class TestRun
     public TestRun(string mode)
     {
         Quick = mode == "quick";
-        var named = Environment.GetEnvironmentVariable("FLUXION_TEST_GROUPS") is { Length: > 0 } groups
+        string[] given = Environment.GetEnvironmentVariable("FLUXION_TEST_GROUPS") is { Length: > 0 } groups
             ? groups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            : Sets.TryGetValue(mode, out var set) ? set : Groups.Except(Named).ToArray();
+            : [];
+        var taken = given.Where(name => name[0] != LeaveOut).ToArray();
+        var named = taken.Length > 0 ? taken : Sets.TryGetValue(mode, out var set) ? set : Groups.Except(Named).ToArray();
         _wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in named)
-        {
-            if (Sets.TryGetValue(name, out var members)) _wanted.UnionWith(members);
-            else if (Groups.Contains(name, StringComparer.OrdinalIgnoreCase)) _wanted.Add(name);
-            else throw new ArgumentException($"FLUXION_TEST_GROUPS: no group {name}; the groups are {string.Join(", ", Groups)}, and the sets {string.Join(", ", Sets.Keys)}");
-        }
+        foreach (var name in named) _wanted.UnionWith(GroupsOf(name));
+        foreach (var name in given.Where(name => name[0] == LeaveOut)) _wanted.ExceptWith(GroupsOf(name[1..]));
     }
+
+    /// <summary>The groups a name in FLUXION_TEST_GROUPS stands for: a set's, or the one it names.</summary>
+    private static string[] GroupsOf(string name) =>
+        Sets.TryGetValue(name, out var members) ? members
+        : Groups.Contains(name, StringComparer.OrdinalIgnoreCase) ? [name]
+        : throw new ArgumentException($"FLUXION_TEST_GROUPS: no group {name}; the groups are {string.Join(", ", Groups)}, and the sets {string.Join(", ", Sets.Keys)}");
 
     /// <summary>The quick tier: the first GPU of each backend, along its compute path.</summary>
     public bool Quick { get; }
