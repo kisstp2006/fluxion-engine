@@ -14,7 +14,8 @@ namespace Fluxion.Renderer3D;
 /// air's aerial perspective, and all of it, with the fog past the grid, drawn over the opaque frame. The renderer calls
 /// <see cref="Update"/> once a frame, before the shadows are planned (the grid reads the moment shadows), then
 /// <see cref="Enable"/> and <see cref="Upload"/>; <see cref="Build"/>'s passes run after the shadows, and the apply pass
-/// after the opaque passes.</summary>
+/// after the opaque passes. For two eyes the first eye's grid is seen through a <see cref="FogView"/> that holds both
+/// eyes' frusta, and the second eye's fog follows it: it makes no grid and draws the first's.</summary>
 internal sealed class FogRenderer3D : IDisposable
 {
     public const uint UniformSlot = 8;
@@ -49,6 +50,8 @@ internal sealed class FogRenderer3D : IDisposable
     private const double DriftSeconds = 3600;
 
     private readonly Device _device;
+    /// <summary>The fog whose grid this one draws, for a second eye: it makes none of its own.</summary>
+    private readonly FogRenderer3D? _leader;
     private readonly Pipeline _reach, _cells, _integrate, _apply, _backdrop;
     private readonly GpuBuffer _uniform, _draws;
     private readonly Sampler _point, _linear;
@@ -61,9 +64,12 @@ internal sealed class FogRenderer3D : IDisposable
     private RenderGraph? _graph;
     private FogBlock _block;
     private uint _across = 1, _down = 1, _width = 1, _height = 1;
-    private bool _made, _remade, _hasHistory, _sky;
+    private bool _made, _remade, _hasHistory, _sky, _shared;
     private int _now;
-    private Vector4 _slicesBefore;
+    private Vector4 _slicesBefore, _rowBefore;
+    private Matrix4x4 _projectBefore;
+    /// <summary>The leader's integrated grid as a follower's graph has it.</summary>
+    private Texture _followed;
     private uint _volumeCount;
 
     /// <summary>Binds the frame's view and lighting blocks: set by the renderer that owns it.</summary>
@@ -81,12 +87,12 @@ internal sealed class FogRenderer3D : IDisposable
     /// owns it.</summary>
     public Func<Texture>? DepthOf, PyramidOf, LightOf;
 
-    public FogRenderer3D(Device device, ShaderLibrary3D shaders, Format lightFormat)
+    /// <summary>The fog of a renderer drawing into light of <paramref name="lightFormat"/>; one that follows
+    /// <paramref name="leader"/>'s grid where one is given.</summary>
+    public FogRenderer3D(Device device, ShaderLibrary3D shaders, Format lightFormat, FogRenderer3D? leader = null)
     {
         _device = device;
-        _reach = shaders.CreateCompute("fog-reach");
-        _cells = shaders.CreateCompute("fog-inject");
-        _integrate = shaders.CreateCompute("fog-integrate");
+        _leader = leader;
         var (applyShader, _) = shaders.Create("fog-apply");
         // What the way to the surface gives off is added; the surface is dimmed by how much still shows; the frame's alpha,
         // which marks toon and subsurface pixels and the temporal pass's reactive ones, is kept. Over the backdrop the fog's
@@ -99,12 +105,17 @@ internal sealed class FogRenderer3D : IDisposable
         {
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
         });
-        _uniform = device.CreateBuffer(BufferKind.Uniform, FogBlock.Size, true, "3D fog");
         _draws = device.CreateBuffer(BufferKind.Uniform, DrawStride * 2, true, "3D fog draws");
         Span<uint> draw = [0, 0, 0, 0];
         device.UpdateBuffer<uint>(_draws, 0, draw);
         draw[0] = 1;
         device.UpdateBuffer<uint>(_draws, DrawStride, draw);
+        // A follower draws its leader's grid with its leader's block.
+        if (leader is not null) return;
+        _reach = shaders.CreateCompute("fog-reach");
+        _cells = shaders.CreateCompute("fog-inject");
+        _integrate = shaders.CreateCompute("fog-integrate");
+        _uniform = device.CreateBuffer(BufferKind.Uniform, FogBlock.Size, true, "3D fog");
         _reachMap = Reach(1, 1);
         _integrated = Grid(1, 1, 1, "3D fog integrated");
         for (var at = 0; at < 2; at++) _history[at] = Grid(1, 1, 1, "3D fog cells");
@@ -119,6 +130,10 @@ internal sealed class FogRenderer3D : IDisposable
 
     /// <summary>The volumes drawn this frame, for the tests.</summary>
     internal uint VolumeCount => _volumeCount;
+
+    /// <summary>Whether this fog draws another's grid, and the grid's cells across and down, for the tests.</summary>
+    internal bool Follows => _leader is not null;
+    internal (uint Across, uint Down) GridCells => (_across, _down);
 
     internal Texture Integrated => _integrated;
     internal ref readonly FogBlock Block => ref _block;
@@ -140,10 +155,22 @@ internal sealed class FogRenderer3D : IDisposable
     }, label: label);
 
     /// <summary>Reads the world's fog and its volumes and the frame's suns, and says which passes run: before the shadows are
-    /// planned, after the lights are gathered.</summary>
+    /// planned, after the lights are gathered. The grid is seen through <paramref name="camera"/>, on a picture
+    /// <paramref name="width"/> by <paramref name="height"/>, or through <paramref name="shared"/> where two eyes read
+    /// it. A follower takes what its leader found this frame.</summary>
     public void Update(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, LightList lights, bool sky,
-                       bool lit, bool probe, long frame, uint width, uint height)
+                       bool lit, bool probe, long frame, uint width, uint height, in FogView? shared = null)
     {
+        (_width, _height, _sky) = (width, height, sky);
+        if (_leader is not null)
+        {
+            (GridOn, ApplyOn, _volumeCount) = (false, _leader.ApplyOn, _leader._volumeCount);
+            return;
+        }
+        var (view, gridWidth, gridHeight, back) = shared is { } both ? (both.Camera, both.Width, both.Height, both.Back) : (camera, width, height, 0f);
+        // A grid seen from elsewhere is mapped otherwise: its history is not this one's.
+        if (_shared != shared.HasValue) _hasHistory = false;
+        _shared = shared.HasValue;
         var environment = new Environment3D();
         foreach (var chunk in world.Entities.Query<Environment3D>())
             if (chunk.Length > 0)
@@ -153,13 +180,11 @@ internal sealed class FogRenderer3D : IDisposable
             }
         var heightFog = environment.Fog && (environment.FogDensity > 0 || environment.FogHeightDensity > 0);
         var far = MathF.Max(environment.FogDistance, SliceKnee);
-        _volumeCount = lit ? GatherVolumes(world, transforms, camera.Eye, far, alpha, world.Time.Elapsed) : 0;
+        _volumeCount = lit ? GatherVolumes(world, transforms, view.Eye, far + back, alpha, world.Time.Elapsed) : 0;
         var dust = lights.HasVolumetric;
-        GridOn = lit && !probe && !camera.Orthographic && (heightFog || dust || _volumeCount > 0);
+        GridOn = lit && !probe && !view.Orthographic && (heightFog || dust || _volumeCount > 0);
         ApplyOn = lit && (GridOn || heightFog || sky);
-        _sky = sky;
         if (!GridOn) _hasHistory = false;
-        (_width, _height) = (width, height);
         if (!ApplyOn)
         {
             // What is drawn after the opaque passes reads the block whatever: it says there is no fog.
@@ -167,11 +192,23 @@ internal sealed class FogRenderer3D : IDisposable
             return;
         }
 
-        if (GridOn) MakeFor(width, height);
-        // The grid begins at the eye: the fog nearer than the near plane hides what is behind it too.
-        var slices = new Vector4(0, far, SliceKnee, MathF.Log2(1 + far / SliceKnee));
-        var pixelAngle = 2 / (MathF.Max(MathF.Abs(camera.Projection.M22), 1e-6f) * height);
+        if (GridOn) MakeFor(gridWidth, gridHeight);
+        // The grid begins at the eye, or for two at the eyes, as far from its own place as that was set back: the fog
+        // nearer than the near plane hides what is behind it too. Its slices lie along the eyes as along an eye's own.
+        var slices = new Vector4(back, far + back, SliceKnee, MathF.Log2(1 + far / SliceKnee));
+        var pixelAngle = 2 / (MathF.Max(MathF.Abs(view.Projection.M22), 1e-6f) * gridHeight);
+        var plain = view.PlainViewProjection;
+        Matrix4x4.Invert(plain, out var unproject);
+        var row = LightList.ViewDepthRow(view.View);
         ref var block = ref _block;
+        block.Unproject = unproject;
+        block.Project = plain;
+        block.ProjectBefore = _hasHistory ? _projectBefore : plain;
+        block.DepthRow = row;
+        block.DepthRowBefore = _hasHistory ? _rowBefore : row;
+        block.Eye = new Vector4(view.Eye, 0);
+        block.Forward = new Vector4(view.Forward, 0);
+        block.Screen = new Vector4(gridWidth, gridHeight, 1f / gridWidth, 1f / gridHeight);
         block.Grid = new Vector4(_across, _down, Slices, CellPixels);
         block.Slices = slices;
         block.SlicesBefore = _hasHistory ? _slicesBefore : slices;
@@ -180,7 +217,8 @@ internal sealed class FogRenderer3D : IDisposable
         block.Albedo = new Vector4(LightList.Linear(environment.FogColor), DustPerVolumetric);
         block.Ambient = new Vector4(sky ? Vector3.Zero : LightList.Linear(environment.AmbientColor) * environment.AmbientIntensity, pixelAngle * CellPixels);
         block.Temporal = new Vector4(SettledShare, FastShare, (float)(frame * NoiseTurn % 1.0), _hasHistory ? 1 : 0);
-        block.Flags = (GridOn ? FogBlock.HasGrid : 0) | (heightFog ? FogBlock.HasHeight : 0) | (_volumeCount > 0 ? FogBlock.HasVolumes : 0) | (dust ? FogBlock.HasDust : 0);
+        block.Flags = (GridOn ? FogBlock.HasGrid : 0) | (heightFog ? FogBlock.HasHeight : 0) | (_volumeCount > 0 ? FogBlock.HasVolumes : 0) | (dust ? FogBlock.HasDust : 0)
+            | (_shared ? FogBlock.Shared : 0);
         block.VolumeCount = _volumeCount;
         block.Frame = (uint)frame;
         var suns = Math.Min(lights.DirectionalCount, (int)MostSuns);
@@ -191,7 +229,7 @@ internal sealed class FogRenderer3D : IDisposable
             block.Suns[at * 2] = new Vector4(-forward, 0);
             block.Suns[at * 2 + 1] = new Vector4(lux, 0);
         }
-        _slicesBefore = slices;
+        (_slicesBefore, _projectBefore, _rowBefore) = (slices, plain, row);
     }
 
     /// <summary>The volumes within the fog's reach of the eye, the first <see cref="MostVolumes"/> of them, into the block.</summary>
@@ -232,7 +270,10 @@ internal sealed class FogRenderer3D : IDisposable
 
     /// <summary>The grid for a picture <paramref name="width"/> by <paramref name="height"/>, made where it is not yet:
     /// each frame with fog, or ahead of the frames to come at that size.</summary>
-    public void MakeFor(uint width, uint height) => Make((width + CellPixels - 1) / CellPixels, (height + CellPixels - 1) / CellPixels);
+    public void MakeFor(uint width, uint height)
+    {
+        if (_leader is null) Make((width + CellPixels - 1) / CellPixels, (height + CellPixels - 1) / CellPixels);
+    }
 
     /// <summary>The grid's textures, made when it is first wanted and again when the picture's size changes them.</summary>
     private void Make(uint across, uint down)
@@ -255,6 +296,13 @@ internal sealed class FogRenderer3D : IDisposable
     public void Build(RenderGraph graph, GraphResource pyramid, Action<RenderGraph.PassBuilder> reads)
     {
         _graph = graph;
+        if (_leader is not null)
+        {
+            // The leader's graph runs first and leaves its grid to be read.
+            _followed = _leader._integrated;
+            _gIntegrated = graph.Import(_followed, "fog integrated");
+            return;
+        }
         _gReach = graph.Import(_reachMap, "fog reach", storage: true);
         _gIntegrated = graph.Import(_integrated, "fog integrated", storage: true);
         for (var at = 0; at < 2; at++) _gHistory[at] = graph.Import(_history[at], $"fog cells {at}", storage: true);
@@ -283,6 +331,12 @@ internal sealed class FogRenderer3D : IDisposable
     /// <summary>Turns the passes on for a frame, the cells' and the integration's of the history written this frame.</summary>
     public void Enable(RenderGraph graph)
     {
+        if (_leader is not null)
+        {
+            if (_followed != _leader._integrated) graph.Replace(_gIntegrated, _followed = _leader._integrated);
+            graph.SetEnabled(_applyPass, ApplyOn);
+            return;
+        }
         if (_remade)
         {
             graph.Replace(_gReach, _reachMap);
@@ -291,7 +345,8 @@ internal sealed class FogRenderer3D : IDisposable
             _remade = false;
         }
         if (GridOn) _now ^= 1;
-        graph.SetEnabled(_reachPass, GridOn);
+        // A grid seen from behind two eyes is worked out to its end: one eye's depth does not say how far the other sees.
+        graph.SetEnabled(_reachPass, GridOn && !_shared);
         for (var at = 0; at < 2; at++)
         {
             graph.SetEnabled(_cellPasses[at], GridOn && at == _now);
@@ -304,19 +359,20 @@ internal sealed class FogRenderer3D : IDisposable
     /// cells are a history the next frame gathers with.</summary>
     public void Upload()
     {
+        if (_leader is not null) return;
         var bytes = MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref _block, 1));
         _device.UpdateBuffer<byte>(_uniform, 0, bytes[..(FogBlock.VolumesAt + (int)_volumeCount * FogBlock.VolumeBytes)]);
         _hasHistory = GridOn;
     }
 
     /// <summary>The Fog block, at uniform slot 8.</summary>
-    public void Bind(CommandList list) => list.SetUniformBuffer(UniformSlot, _uniform, 0, FogBlock.Size);
+    public void Bind(CommandList list) => list.SetUniformBuffer(UniformSlot, (_leader ?? this)._uniform, 0, FogBlock.Size);
 
     /// <summary>What a transparent pass reads of the fog: the Fog block and the integrated grid (fog-read.fxs).</summary>
     public void BindTransparent(CommandList list)
     {
         Bind(list);
-        list.SetTexture(TransparentGridSlot, _integrated, _linear);
+        list.SetTexture(TransparentGridSlot, (_leader ?? this)._integrated, _linear);
     }
 
     /// <summary>Marks <paramref name="pass"/>, a transparent one, as reading the integrated grid.</summary>
@@ -370,7 +426,7 @@ internal sealed class FogRenderer3D : IDisposable
         BindAir!(list);
         Bind(list);
         list.SetTexture(1, DepthOf!(), _point);
-        list.SetTexture(4, _integrated, _linear);
+        list.SetTexture(4, (_leader ?? this)._integrated, _linear);
         list.SetUniformBuffer(DrawSlot, _draws, 0, DrawBlockBytes);
         list.Draw(3);
         // Where there is no sky, a second draw lays the fog over the backdrop alone (fog-apply.fxs).
@@ -385,12 +441,14 @@ internal sealed class FogRenderer3D : IDisposable
 
     public void Dispose()
     {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reach, _cells, _integrate, _apply, _backdrop]) _device.Destroy(pipeline);
-        foreach (var texture in (ReadOnlySpan<Texture>)[_reachMap, _integrated, _history[0], _history[1]]) _device.Destroy(texture);
-        _device.Destroy(_uniform);
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_apply, _backdrop]) _device.Destroy(pipeline);
         _device.Destroy(_draws);
         _device.Destroy(_point);
         _device.Destroy(_linear);
+        if (_leader is not null) return;
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reach, _cells, _integrate]) _device.Destroy(pipeline);
+        foreach (var texture in (ReadOnlySpan<Texture>)[_reachMap, _integrated, _history[0], _history[1]]) _device.Destroy(texture);
+        _device.Destroy(_uniform);
     }
 }
 
@@ -398,10 +456,16 @@ internal sealed class FogRenderer3D : IDisposable
 [StructLayout(LayoutKind.Sequential)]
 internal struct FogBlock
 {
-    public const int Size = 4352, VolumesAt = 256, VolumeVectors = 8, VolumeBytes = VolumeVectors * 16;
-    public const uint HasGrid = 1, HasHeight = 2, HasVolumes = 4, HasDust = 8;
+    public const int Size = 4624, VolumesAt = 528, VolumeVectors = 8, VolumeBytes = VolumeVectors * 16;
+    /// <summary>The flags; the last says the grid is seen through a camera behind two eyes (fog.fxs's fog_shared).</summary>
+    public const uint HasGrid = 1, HasHeight = 2, HasVolumes = 4, HasDust = 8, Shared = 16;
 
     public Vector4 Grid, Slices, SlicesBefore, Height, Albedo, Ambient, Temporal;
+    /// <summary>The camera the grid is seen through: back from its screen into the world, onto its screen, and last
+    /// frame's onto it; how far along its view a point is, and last frame's; where it is, which way it looks, and its
+    /// picture's size and one over it.</summary>
+    public Matrix4x4 Unproject, Project, ProjectBefore;
+    public Vector4 DepthRow, DepthRowBefore, Eye, Forward, Screen;
     public uint Flags, VolumeCount, SunCount, Frame;
     public FogSuns Suns;
     public FogVolumes Volumes;
@@ -417,4 +481,56 @@ internal struct FogSuns
 internal struct FogVolumes
 {
     private Vector4 _first;
+}
+
+/// <summary>The camera a fog grid that two eyes read is seen through, the size of its picture in pixels, and how far it
+/// is set back behind the eyes.</summary>
+internal readonly record struct FogView(CameraView3D Camera, uint Width, uint Height, float Back)
+{
+    /// <summary>The tangent of the widest angle the view takes on any side, about 76 degrees, and of the narrowest.</summary>
+    private const float MostTangent = 4, LeastTangent = 1 / MostTangent;
+    /// <summary>How much of a pixel the picture's size may run over a whole number and still be rounded down to it: what
+    /// the floats leave.</summary>
+    private const float SizeSlack = 0.01f;
+
+    /// <summary>Whether <paramref name="eye"/> sees anything: a headset's eyes see nothing before its first frame.</summary>
+    public static bool Sees(in StereoEye3D eye) => eye.Lens.Right > eye.Lens.Left && eye.Lens.Up > eye.Lens.Down && eye.Width > 0 && eye.Height > 0;
+
+    /// <summary>The view for <paramref name="left"/> and <paramref name="right"/>, as placed about
+    /// <paramref name="head"/>, through <paramref name="lens"/>'s planes: turned halfway between the eyes, as wide on each
+    /// side as the wider eye sees there, and set back as far as it takes for both eyes' frusta to lie inside its own. Its
+    /// picture has as many pixels to a unit of tangent as the finer eye has, each eye drawn at <paramref name="drawn"/>
+    /// of its size across and down, so that its cells are as fine as an eye's own.</summary>
+    public static FogView Between(in Camera3D lens, in Transform3D head, in StereoEye3D left, in StereoEye3D right, Vector2 drawn, long frame)
+    {
+        var turn = Quaternion.Normalize(Quaternion.Slerp(left.Rotation, right.Rotation, 0.5f));
+        var back = Quaternion.Conjugate(turn);
+        var (low, high, density) = (new Vector2(MostTangent), new Vector2(-MostTangent), Vector2.Zero);
+        foreach (var eye in (ReadOnlySpan<StereoEye3D>)[left, right])
+        {
+            var (tanLeft, tanRight, tanUp, tanDown) = (MathF.Tan(eye.Lens.Left), MathF.Tan(eye.Lens.Right), MathF.Tan(eye.Lens.Up), MathF.Tan(eye.Lens.Down));
+            density = Vector2.Max(density, new Vector2(eye.Width / (tanRight - tanLeft), eye.Height / (tanUp - tanDown)) * drawn);
+            var into = back * eye.Rotation;
+            foreach (var corner in (ReadOnlySpan<Vector2>)[new(tanLeft, tanUp), new(tanRight, tanUp), new(tanLeft, tanDown), new(tanRight, tanDown)])
+            {
+                var way = Vector3.Transform(new Vector3(corner, -1), into);
+                var tangent = new Vector2(way.X, way.Y) / MathF.Max(-way.Z, LeastTangent);
+                (low, high) = (Vector2.Min(low, tangent), Vector2.Max(high, tangent));
+            }
+        }
+        low = Vector2.Clamp(low, new Vector2(-MostTangent), new Vector2(-LeastTangent));
+        high = Vector2.Clamp(high, new Vector2(LeastTangent), new Vector2(MostTangent));
+        // Each side of the view passes behind each eye: it is set back by as much as an eye stands out past a side.
+        var middle = (left.Position + right.Position) / 2;
+        var setBack = 0f;
+        foreach (var place in (ReadOnlySpan<Vector3>)[left.Position, right.Position])
+        {
+            var at = Vector3.Transform(place - middle, back);
+            setBack = MathF.Max(setBack, MathF.Max(MathF.Max(at.X / high.X, at.X / low.X), MathF.Max(at.Y / high.Y, at.Y / low.Y)) + at.Z);
+        }
+        var placed = Transform3D.Compose(head, Transform3D.At(middle + Vector3.Transform(new Vector3(0, 0, setBack), turn)) with { Rotation = turn });
+        var (width, height) = (MathF.Ceiling(density.X * (high.X - low.X) - SizeSlack), MathF.Ceiling(density.Y * (high.Y - low.Y) - SizeSlack));
+        var angles = new FieldOfView3D(MathF.Atan(low.X), MathF.Atan(high.X), MathF.Atan(high.Y), MathF.Atan(low.Y));
+        return new FogView(CameraView3D.From(lens with { Jitter = false }, placed, width, height, frame, offAxis: angles), (uint)width, (uint)height, setBack);
+    }
 }

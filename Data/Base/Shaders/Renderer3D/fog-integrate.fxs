@@ -5,7 +5,8 @@
 // world has a sky, the air's own scattering and dimming over the same stretch (aerial perspective, from the sky's
 // strips). A run is first integrated from its own start; the runs before it then say what reaches its start, and how
 // much shows through, so that each cell keeps what the way from the eye to its far side gives off, exposed (rgb), and
-// how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing.
+// how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing. The columns are placed through
+// the grid's own camera (fog.fxs); the air's strips are the drawing camera's, read where it sees the column's way.
 #include "view.fxs"
 #include "lighting.fxs"
 #include "sky.fxs"
@@ -38,13 +39,17 @@ compute(8, 8) {
     float through = 1.0;
     if (inside) {
         vec2 pixel = (vec2(cell) + vec2(0.5)) * fog_grid.w;
-        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
-        vec4 near_world = inverse_view_projection * vec4(ndc, 1.0, 1.0);
-        vec4 deep_world = inverse_view_projection * vec4(ndc, 0.5, 1.0);
+        vec2 ndc = vec2(pixel.x * fog_screen.z * 2.0 - 1.0, 1.0 - pixel.y * fog_screen.w * 2.0);
+        vec4 near_world = fog_unproject * vec4(ndc, 1.0, 1.0);
+        vec4 deep_world = fog_unproject * vec4(ndc, 0.5, 1.0);
         vec3 ray = normalize(deep_world.xyz / deep_world.w - near_world.xyz / near_world.w);
-        float metres_per_along = 1.0 / max(dot(ray, eye_forward.xyz), 0.0001);
+        float metres_per_along = 1.0 / max(dot(ray, fog_forward.xyz), 0.0001);
         bool air = (light_flags & lighting_has_sky) != 0u && sky_planet.w > 0.0;
-        vec2 uv = min(pixel * screen.zw, vec2(1.0));
+        vec2 uv = min(pixel * fog_screen.zw, vec2(1.0));
+        if ((fog_flags & fog_shared) != 0u) {
+            vec4 seen = motion_view_projection * vec4(ray, 0.0);
+            uv = clamp(vec2(seen.x, -seen.y) / max(seen.w, 0.0001) * 0.5 + vec2(0.5), vec2(0.0), vec2(1.0));
+        }
         float exposure = frame_exposure();
         float slices = fog_grid.z;
         float before = fog_slice_depth(fog_slices, float(first) / slices);
