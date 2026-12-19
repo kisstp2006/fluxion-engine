@@ -12,8 +12,8 @@
 // spread, Salvi 2016), so what moved leaves no trail, and the two are mixed by one over their brightness (Karis 2014)
 // so a bright sample does not flicker; a cell a fast light lights takes more of the new frame and keeps its history in a
 // narrower box. Cells farther than anything drawn under them and the cells round them (fog-reach.fxs) are left out,
-// marked so that the history and the integration know.
-#include "view.fxs"
+// marked so that the history and the integration know; a grid two eyes share is worked out to its end. The cells are
+// placed through the grid's own camera (fog.fxs).
 #include "lighting.fxs"
 #include "brdf.fxs"
 #include "lights.fxs"
@@ -49,7 +49,7 @@ const float fog_second_octave = 2.03;
 const float fog_offset = 32768.0;
 
 vec3 fog_unprojected(vec2 ndc, float depth_value) {
-    vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+    vec4 world = fog_unproject * vec4(ndc, depth_value, 1.0);
     return world.xyz / world.w;
 }
 
@@ -144,8 +144,8 @@ compute(8, 8) {
     if (lane == 0u) {
         vec2 low = vec2(group_id.xy) * (8.0 * fog_grid.w);
         vec2 high = low + vec2(8.0 * fog_grid.w);
-        vec2 ndc_low = vec2(low.x * screen.z * 2.0 - 1.0, 1.0 - low.y * screen.w * 2.0);
-        vec2 ndc_high = vec2(high.x * screen.z * 2.0 - 1.0, 1.0 - high.y * screen.w * 2.0);
+        vec2 ndc_low = vec2(low.x * fog_screen.z * 2.0 - 1.0, 1.0 - low.y * fog_screen.w * 2.0);
+        vec2 ndc_high = vec2(high.x * fog_screen.z * 2.0 - 1.0, 1.0 - high.y * fog_screen.w * 2.0);
         vec3 near_a = fog_unprojected(ndc_low, 1.0);
         vec3 near_b = fog_unprojected(vec2(ndc_high.x, ndc_low.y), 1.0);
         vec3 near_c = fog_unprojected(ndc_high, 1.0);
@@ -175,7 +175,7 @@ compute(8, 8) {
     // Each cell's thread tests every sixty-fourth lamp.
     for (uint at = lane; at < binned_count; at = at + fog_group_cells) {
         vec4 sphere = light_spheres[at];
-        float along_sphere = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w;
+        float along_sphere = dot(fog_depth_row.xyz, sphere.xyz) + fog_depth_row.w;
         if (dot(top.xyz, sphere.xyz) + top.w >= -sphere.w && dot(right.xyz, sphere.xyz) + right.w >= -sphere.w
             && dot(bottom.xyz, sphere.xyz) + bottom.w >= -sphere.w && dot(left.xyz, sphere.xyz) + left.w >= -sphere.w
             && along_sphere + sphere.w >= slice_near && along_sphere - sphere.w <= slice_far) {
@@ -197,10 +197,10 @@ compute(8, 8) {
 
     // The cell for this frame, at its place along the slice.
     vec2 pixel = (vec2(cell) + vec2(0.5)) * fog_grid.w;
-    vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
-    vec3 ray = normalize(fog_unprojected(ndc, 0.5) - eye_place.xyz);
-    float along_per_metre = max(dot(ray, eye_forward.xyz), 0.0001);
-    float reach = inside ? texel_fetch(fog_reach, cell, 0).x : 0.0;
+    vec2 ndc = vec2(pixel.x * fog_screen.z * 2.0 - 1.0, 1.0 - pixel.y * fog_screen.w * 2.0);
+    vec3 ray = normalize(fog_unprojected(ndc, 0.5) - fog_eye.xyz);
+    float along_per_metre = max(dot(ray, fog_forward.xyz), 0.0001);
+    float reach = !inside ? 0.0 : (fog_flags & fog_shared) != 0u ? fog_slices.y : texel_fetch(fog_reach, cell, 0).x;
     bool hidden = !inside || float(slice) > fog_slice_share(fog_slices, reach) * slices + fog_slices_past;
     float exposure = frame_exposure();
     float fast_share = 0.0;
@@ -209,7 +209,7 @@ compute(8, 8) {
         ivec2 noise_at = ivec2((cell.x + 17 * slice) % shadow_noise_side, (cell.y + 37 * slice) % shadow_noise_side);
         float jitter = fract(shadow_noise_at(noise_at) + fog_temporal.z);
         float along = fog_slice_depth(fog_slices, (float(slice) + jitter) / slices);
-        vec3 p = eye_place.xyz + ray * (along / along_per_metre);
+        vec3 p = fog_eye.xyz + ray * (along / along_per_metre);
         float extinction = 0.0;
         // What a metre throws back of the light from everywhere, and of the suns' and lamps' (a volume's scattering
         // scales the second), and the light its volumes give off.
@@ -317,12 +317,12 @@ compute(8, 8) {
             vec4 spread_box = sqrt(max(squares / count - mean * mean, vec4(0.0))) * mix(fog_box_spreads, fog_fast_box_spreads, fast_share);
             // Where the middle of the cell was in the frame before, and its slice then.
             float middle_along = fog_slice_depth(fog_slices, (float(slice) + 0.5) / slices);
-            vec3 centre = eye_place.xyz + ray * (middle_along / along_per_metre);
-            vec4 before_clip = previous_view_projection * vec4(centre, 1.0);
+            vec3 centre = fog_eye.xyz + ray * (middle_along / along_per_metre);
+            vec4 before_clip = fog_project_before * vec4(centre, 1.0);
             if (before_clip.w > 0.0) {
                 vec2 before_ndc = before_clip.xy / before_clip.w;
-                vec2 before_pixel = vec2(before_ndc.x * 0.5 + 0.5, 0.5 - before_ndc.y * 0.5) * screen.xy;
-                float before_along = dot(previous_view_depth_row.xyz, centre) + previous_view_depth_row.w;
+                vec2 before_pixel = vec2(before_ndc.x * 0.5 + 0.5, 0.5 - before_ndc.y * 0.5) * fog_screen.xy;
+                float before_along = dot(fog_depth_row_before.xyz, centre) + fog_depth_row_before.w;
                 vec3 place = vec3(before_pixel / (fog_grid.xy * fog_grid.w), fog_slice_share(fog_slices_before, before_along));
                 if (place.x >= 0.0 && place.x <= 1.0 && place.y >= 0.0 && place.y <= 1.0 && place.z >= 0.0 && place.z <= 1.0) {
                     vec4 before = sample_level(fog_before, place, 0.0);

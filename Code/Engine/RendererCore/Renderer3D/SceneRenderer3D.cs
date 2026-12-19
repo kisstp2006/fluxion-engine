@@ -214,6 +214,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Whether the frame is drawn for <see cref="_eye"/>, as <see cref="RenderEyes"/> draws it.</summary>
     private bool _stereo;
     private StereoEye3D _eye;
+    /// <summary>The other eye, while the first is drawn: what the fog's grid both eyes read is seen around.</summary>
+    private StereoEye3D? _pairedEye;
     /// <summary>Whether the frame is the first eye <see cref="RenderEyes"/> draws: this renderer's, not its second eye's.</summary>
     private bool FirstEye => _stereo && _owner is null;
     private Texture _localBlurred;
@@ -340,7 +342,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _characterDecals = new CharacterDecals3D(_device, _shaders, Materials);
         _bindPictures = BindPictures;
         _sky = new SkyRenderer3D(_device, _shaders, secondEye ? owner!._sky : null) { BindFrame = list => { BindView(list); BindLighting(list); }, DepthOf = () => _graph!.TextureOf(_gDepth) };
-        _fog = new FogRenderer3D(_device, _shaders, LightFormat)
+        _fog = new FogRenderer3D(_device, _shaders, LightFormat, secondEye && owner!.ShareFogGrid ? owner._fog : null)
         {
             BindFrame = list => { BindView(list); BindLighting(list); }, BindLights = BindFogLights, BindAir = BindAir,
             DepthOf = () => _graph!.TextureOf(_gDepth), PyramidOf = () => _graph!.TextureOf(_gPyramid), LightOf = () => _graph!.TextureOf(_gLight),
@@ -616,6 +618,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     internal MaterialTable Materials { get; }
     internal GpuScene Scene { get; }
     internal SkyRenderer3D Sky => _sky;
+    internal FogRenderer3D Fog => _fog;
     internal ToonRenderer3D Toon => _toon;
     internal ProbeRenderer3D? Probes => _probes;
 
@@ -745,7 +748,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     public bool Mirroring { get; set; }
 
     /// <summary>The renderer that draws the right eye over this one's scene, with the world's light from everywhere, this
-    /// one's sky and exposure: made by <see cref="PrepareEyes"/>, or else at the first <see cref="RenderEyes"/>.</summary>
+    /// one's sky, exposure and fog grid: made by <see cref="PrepareEyes"/>, or else at the first <see cref="RenderEyes"/>.</summary>
     internal SceneRenderer3D? SecondEye { get; private set; }
 
     /// <summary>How many times the renderer was sized again, for the tests.</summary>
@@ -757,6 +760,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The passes the last frame turned on, for the tests.</summary>
     internal IEnumerable<string> PassesOn => _graph.Enabled;
+
+    /// <summary>Whether the second eye, when it is made, reads this renderer's fog grid, seen around both eyes, rather
+    /// than working out one of its own: for the tests to weigh the one against the other.</summary>
+    internal bool ShareFogGrid { get; set; } = true;
 
     /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
     /// it at, or the eye's before any window was: none until the eyes are prepared, or drawn while
@@ -824,21 +831,38 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <paramref name="far"/> are the planes the eyes were projected with.</summary>
     public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
     {
-        var drawn = DrawEye(graphics, left);
+        // The second eye first, so that the left eye knows whether its fog's grid is read by both.
+        var second = MakeSecondEye(graphics);
+        var drawn = DrawEye(graphics, left, second._fog.Follows ? right : null);
         (near, far) = (_camera.Near, _camera.Far);
-        return MakeSecondEye(graphics).DrawEye(graphics, right) && drawn;
+        return second.DrawEye(graphics, right) && drawn;
     }
 
     /// <summary>Makes ready what <see cref="RenderEyes"/> draws eyes of <paramref name="left"/>'s and
     /// <paramref name="right"/>'s sizes, in images of <paramref name="format"/>, with, so that the first frame drawn for
     /// them waits on none of it: the second eye; both renderers sized to their eyes with their passes' targets made and
-    /// their tone pass's pipeline for the eyes' format; and, for the window last drawn, the mirror's picture, black until
-    /// an eye is drawn, and its pipeline. The eyes' images are not read.</summary>
+    /// their tone pass's pipeline for the eyes' format; the fog's grid where the world drew one last; and, for the window
+    /// last drawn, the mirror's picture, black until an eye is drawn, and its pipeline. The eyes' images are not read.</summary>
     public void PrepareEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, Format format)
     {
         var second = MakeSecondEye(graphics);
         SizeForEye(left, format);
         second.SizeForEye(right, format);
+        // The fog's grid, where the world drew one last: the one both eyes read, its size theirs alone once the runtime
+        // has said what they see, or each eye's own.
+        if (_fog.GridOn && second._fog.Follows)
+        {
+            if (FogView.Sees(left) && FogView.Sees(right))
+            {
+                var view = FogView.Between(new Camera3D(), Core.Spatial.Transform3D.At(Vector3.Zero), left, right, DrawnShare, _frame);
+                _fog.MakeFor(view.Width, view.Height);
+            }
+        }
+        else if (_fog.GridOn)
+        {
+            _fog.MakeFor(_width, _height);
+            second._fog.MakeFor(second._width, second._height);
+        }
         if (_windowWidth == 0 || _windowHeight == 0) return;
         MakeMirrorPicture(format);
         MakeMirrorPipeline(_windowFormat);
@@ -858,14 +882,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>The renderer sized as <see cref="Draw"/> sizes it for <paramref name="eye"/>, its graph's targets made
-    /// where that changed them, the fog's grid where the world drew one last, and the tone pass's pipeline for images of
-    /// <paramref name="format"/>.</summary>
+    /// where that changed them, and the tone pass's pipeline for images of <paramref name="format"/>.</summary>
     private void SizeForEye(in StereoEye3D eye, Format format)
     {
         var scene = World is { } world && world.TryGetModule<Scene3D>(out var found) ? found : null;
         // An eye's frames are always jittered, so they are upscaled wherever the antialiasing gathers them.
         SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
-        if ((_owner ?? this)._fog.GridOn) _fog.MakeFor(_width, _height);
         if (!_graph.Compiled) _graph.Compile();
         MakeTone(format);
     }
@@ -892,18 +914,23 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _mirrorPicture = default;
     }
 
-    private bool DrawEye(GraphicsDevice graphics, in StereoEye3D eye)
+    /// <summary>The frame for <paramref name="eye"/>; its fog's grid seen around both it and <paramref name="paired"/>
+    /// where that is given.</summary>
+    private bool DrawEye(GraphicsDevice graphics, in StereoEye3D eye, StereoEye3D? paired = null)
     {
-        (_stereo, _eye) = (true, eye);
+        (_stereo, _eye, _pairedEye) = (true, eye, paired);
         try
         {
             return Draw(graphics, new RenderTarget(default, eye.Color, eye.Width, eye.Height, Color4.Black));
         }
         finally
         {
-            (_stereo, _eye) = (false, default);
+            (_stereo, _eye, _pairedEye) = (false, default, null);
         }
     }
+
+    /// <summary>How much of the picture's size the world is drawn at, across and down.</summary>
+    private Vector2 DrawnShare => new((float)_width / Math.Max(_outWidth, 1), (float)_height / Math.Max(_outHeight, 1));
 
     /// <summary>Reads <paramref name="owner"/>'s exposure in place of this renderer's own, as a second eye does: the
     /// eyes shown alike.</summary>
@@ -965,6 +992,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             ClearOnly(target);
             return false;
         }
+        var head = placed;
         if (_stereo)
         {
             // The eye where the runtime puts it about the head, which is the camera, seeing through its own angles.
@@ -1028,8 +1056,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true);
         if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
+        // Two eyes read one fog grid, seen from behind them both.
+        FogView? sharedFog = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame) : null;
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, capturing is not null,
-            _frame, _width, _height);
+            _frame, _width, _height, sharedFog);
         GatherFlat(world, scene, lens, capturing is null && scene.DebugView == DebugView3D.None);
         _shadows.MomentsWanted = ShadowMomentsWanted || _fog.GridOn || _particles.Lighting;
         _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame);

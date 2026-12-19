@@ -25,6 +25,18 @@ uniform Fog : 8 {
     // The history: how much of a settled cell the new frame takes (x), how much where a light that moves fast lights it
     // (y), the frame's turn of the blue noise from nought to one (z), and one while the history holds the frame before.
     vec4 fog_temporal;
+    // The camera the grid is seen through: the drawing camera's own, or where two eyes read one grid, one behind them
+    // whose frustum holds both of theirs. From its screen back into the world, from the world onto its screen, and last
+    // frame's onto it; how far along its view a point is, and last frame's; where it is; which way it looks; and its
+    // picture's width and height in pixels, and one over each.
+    mat4 fog_unproject;
+    mat4 fog_project;
+    mat4 fog_project_before;
+    vec4 fog_depth_row;
+    vec4 fog_depth_row_before;
+    vec4 fog_eye;
+    vec4 fog_forward;
+    vec4 fog_screen;
     uint fog_flags;
     uint fog_volume_count;
     uint fog_sun_count;
@@ -39,11 +51,13 @@ uniform Fog : 8 {
     vec4 fog_volumes[256];
 }
 
-// fog_flags: the grid is worked out this frame; the fog everywhere is on; the frame has fog volumes; a light shows dust.
+// fog_flags: the grid is worked out this frame; the fog everywhere is on; the frame has fog volumes; a light shows dust;
+// the grid is seen from behind two eyes, worked out to its end and read through its own camera.
 const uint fog_has_grid = 1u;
 const uint fog_has_height = 2u;
 const uint fog_has_volumes = 4u;
 const uint fog_has_dust = 8u;
+const uint fog_shared = 16u;
 const uint fog_volume_vectors = 8u;
 const float fog_inverse_four_pi = 0.07957747;
 // The most light a cell holds, exposed, as the lit passes keep theirs.

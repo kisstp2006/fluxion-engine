@@ -13,8 +13,9 @@ using Fluxion.Xr.Simulation;
 
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
 /// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
-/// exposed as set or metered, and without depth of field or motion blur, the VR preset holding its floor, and the box
-/// drawn through the simulated headset into the images its runtime shows, the frame timed on the GPU.</summary>
+/// exposed as set or metered, under one sky and through one fog grid, and without depth of field or motion blur, the
+/// VR preset holding its floor, and the box drawn through the simulated headset into the images its runtime shows, the
+/// frame timed on the GPU.</summary>
 static class Xr
 {
     /// <summary>Each eye's side in pixels.</summary>
@@ -46,6 +47,16 @@ static class Xr
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
     /// <summary>A point of the sky, far beyond the grey box up and to the right, that both eyes see the same way.</summary>
     private static readonly Vector3 SkyPoint = new(3000, 4000, -10000);
+    /// <summary>The passes that work out the fog's grid, which a second eye reads from its owner.</summary>
+    private static readonly string[] FogGridPasses = ["fog reach", "fog cells", "fog integration"];
+    /// <summary>A box of fog round the eyes and the grey box, and the frames its cells gather over.</summary>
+    private const float FogSide = 3, FogDensity = 0.5f;
+    private static readonly Vector3 FogMiddle = new(0, 0, -1);
+    private const int FogFrames = 32;
+    /// <summary>How far apart in eight-bit sRGB an eye may show the fog through the grid both read and through one of its
+    /// own, at the most and on the mean over the picture: measured, with a margin.</summary>
+    private const int SharedFogMost = 4;
+    private const double SharedFogMean = 0.5;
     /// <summary>The passes that make the sky a second eye reads from its owner.</summary>
     private static readonly string[] OwnersSkyPasses =
         ["sky transmittance", "sky multiple scattering", "sky view", "cloud noise", "sky environment", "sky environment mips", "sky environment filter"];
@@ -163,7 +174,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -254,6 +265,59 @@ static class Xr
             check(inLeft.B is >= LeastMidTone and <= MostMidTone && Limit.AtMost(apart, ColourTolerance),
                   $"{path}: under the sky the eyes show the {what} alike: {inLeft} and {inRight}");
         }
+    }
+
+    /// <summary>TheEyesShareTheFog: in a box of fog lit by a sun whose shadow the grey box casts through it, the second eye
+    /// draws the fog but runs none of its grid's passes; the grid both eyes read is wider than an eye's own and as fine,
+    /// and worked out to its end; the eyes show the lit box through the fog alike; and each eye shows the fog as it does
+    /// through a grid of its own, within <see cref="SharedFogMost"/> and <see cref="SharedFogMean"/>.</summary>
+    private static void TheEyesShareTheFog(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var (ownLeft, ownRight, ownCells) = FoggyEyes(graphics, files, path, shared: false, out _);
+        var (left, right, cells) = FoggyEyes(graphics, files, path, shared: true, out var passes);
+        var (ownersOn, secondOn) = passes;
+        var run = secondOn.Intersect(FogGridPasses).ToList();
+        check(ownersOn.Contains("fog cells") && ownersOn.Contains("fog integration") && secondOn.Contains("fog") && run.Count == 0,
+              $"{path}: the second eye draws the fog but runs none of its grid's passes: {string.Join(", ", run)}");
+        check(cells.Across > ownCells.Across && cells.Down == ownCells.Down && !ownersOn.Contains("fog reach"),
+              $"{path}: the grid both eyes read is wider than an eye's own and as fine, worked out to its end: {cells} cells, an eye's own {ownCells}");
+        var (leftAt, rightAt) = (Expected(GreyPlace, LeftPlace, LeftLens), Expected(GreyPlace, RightPlace, RightLens));
+        var (inLeft, inRight) = (Pictures.At(left, EyeSide, ((int)leftAt.X, (int)leftAt.Y)), Pictures.At(right, EyeSide, ((int)rightAt.X, (int)rightAt.Y)));
+        var apart = Math.Max(Math.Abs(inLeft.R - inRight.R), Math.Max(Math.Abs(inLeft.G - inRight.G), Math.Abs(inLeft.B - inRight.B)));
+        check(inLeft.G is >= LeastMidTone and <= MostMidTone && Limit.AtMost(apart, ColourTolerance),
+              $"{path}: through the fog the eyes show the lit box alike: {inLeft} and {inRight}");
+        foreach (var (eye, shared, own) in (ReadOnlySpan<(string, byte[], byte[])>)[("left", left, ownLeft), ("right", right, ownRight)])
+        {
+            var (most, sum) = (0, 0L);
+            for (var at = 0; at < shared.Length; at++)
+            {
+                if (at % 4 == 3) continue;
+                var difference = Math.Abs(shared[at] - own[at]);
+                (most, sum) = (Math.Max(most, difference), sum + difference);
+            }
+            var mean = sum / (shared.Length * 0.75);
+            check(Limit.AtMost(most, SharedFogMost) && Limit.AtMost(mean, SharedFogMean),
+                  $"{path}: the {eye} eye shows the fog through the grid both read as through its own: {most} apart at the most, {mean:F3} on the mean");
+        }
+    }
+
+    /// <summary>Both eyes' pictures of the grey box in a box of fog after <see cref="FogFrames"/> frames, their fog read
+    /// from one grid where <paramref name="shared"/> and each from its own where not; the owner's grid's cells, and the
+    /// passes the owner and the second eye ran last.</summary>
+    private static (byte[] Left, byte[] Right, (uint Across, uint Down) Cells) FoggyEyes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path,
+        bool shared, out (List<string> Owner, List<string> Second) passes)
+    {
+        using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
+        stage.Renderer.ShareFogGrid = shared;
+        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
+        stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
+        stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
+        stage.World.Spawn(Transform3D.At(FogMiddle), new FogVolume { Size = new Vector3(FogSide), Density = FogDensity });
+        using var eyes = new Eyes(graphics.Device);
+        Draw(stage, eyes, FogFrames, out _, out _);
+        passes = (stage.Renderer.PassesOn.ToList(), stage.Renderer.SecondEye?.PassesOn.ToList() ?? []);
+        return (eyes.Read(eyes.Left), eyes.Read(eyes.Right), stage.Renderer.Fog.GridCells);
     }
 
     /// <summary>The matte grey box lit by the sun from above and in front, before a camera at the origin exposed as set;
