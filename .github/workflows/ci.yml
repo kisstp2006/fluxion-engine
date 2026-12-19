@@ -1,29 +1,111 @@
-# The tests on Linux and on Windows, for each push to master or WIP3D and each pull
-# request. Direct3D is built only for Windows, so the Linux job also builds
-# the runtime and the examples for Windows: a change that breaks that build
-# shows up there as well as on the Windows job.
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# The engine built and tested on Windows with .NET 10, for each push and pull request. This repository and the
+# libraries it is built on are checked out side by side, as the projects look for them, and each library with a
+# native core builds it first with Zig, as its project expects. Then the solution is built and the tests that need no
+# GPU and no headset run, drawing on WARP: the core, animation, the plugins, the 2D renderer, the XR plugin through
+# the simulated headset, and the 3D renderer's quick tier. Left to local runs: the 3D renderer on real GPUs, its full
+# tier and its other modes, Vulkan, and headsets.
 
 name: ci
 
 on:
   push:
-    branches: [master, WIP3D]
   pull_request:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: fluxion-engine
+    env:
+      # The 3D renderer's tests on WARP alone, and no OpenXR runtime for the XR plugin's tests to find.
+      FLUXION_TEST_GPU: "0"
+      XR_RUNTIME_JSON: ${{ github.workspace }}\no-runtime.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with: { path: fluxion-engine }
+      # The libraries, beside it in the folder that holds it.
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-audio, path: fluxion-audio }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-debugdraw, path: fluxion-debugdraw }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-ecs, path: fluxion-ecs }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-font, path: fluxion-font }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-graph, path: fluxion-graph }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-gui, path: fluxion-gui }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-id, path: fluxion-id }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-image, path: fluxion-image }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-import, path: fluxion-import }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-physics, path: fluxion-physics }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-physics3d, path: fluxion-physics3d }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-platform, path: fluxion-platform }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-reflect, path: fluxion-reflect }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-rhi, path: fluxion-rhi }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-scripting, path: fluxion-scripting }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-shader, path: fluxion-shader }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-smooth, path: fluxion-smooth }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-ui, path: fluxion-ui }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-vfs, path: fluxion-vfs }
+      - uses: actions/checkout@v7
+        with: { repository: kisstp2006/fluxion-xr, path: fluxion-xr }
+
+      # Zig for the libraries' native cores alone, at the version their build.zig.zon asks for.
       - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.16.0
-      - name: Test
-        run: zig build test --summary all
-      - name: Build for Windows from Linux
-        if: runner.os == 'Linux'
-        run: zig build -Dtarget=x86_64-windows --summary all
+        with: { version: 0.17.0 }
+      - uses: actions/setup-dotnet@v6
+        with: { dotnet-version: 10.0.x }
+
+      - name: Native cores
+        working-directory: ${{ github.workspace }}
+        run: |
+          foreach ($library in 'audio', 'ecs', 'font', 'graph', 'id', 'image', 'import', 'physics', 'physics3d',
+                               'platform', 'reflect', 'rhi', 'scripting', 'shader', 'smooth', 'ui', 'vfs') {
+            Push-Location "fluxion-$library"
+            zig build native
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+      - name: Build
+        run: dotnet build Fluxion.slnx -c Release
+
+      - name: Core
+        run: dotnet run --project UnitTests/CoreTest/Fluxion.Core.Tests -c Release --no-build
+      - name: Animation
+        run: dotnet run --project UnitTests/AnimationTest/Fluxion.Animation.Tests -c Release --no-build
+      - name: Tool interface
+        run: dotnet run --project UnitTests/EnginePluginsTest/ImmediateUI/Fluxion.ImmediateUI.Tests -c Release --no-build
+      - name: Import
+        run: dotnet run --project UnitTests/EnginePluginsTest/Import/Fluxion.ImportPlugin.Tests -c Release --no-build
+      - name: Navigation
+        run: dotnet run --project UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests -c Release --no-build
+      - name: 3D physics
+        run: dotnet run --project UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests -c Release --no-build
+      - name: Scripting
+        run: dotnet run --project UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests -c Release --no-build
+      - name: Game interface
+        run: dotnet run --project UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests -c Release --no-build
+      - name: XR
+        run: dotnet run --project UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests -c Release --no-build
+      - name: 2D renderer
+        run: dotnet run --project UnitTests/RendererTest/Fluxion.Renderer2D.Tests -c Release --no-build
+      - name: 3D renderer, quick tier on WARP
+        run: dotnet run --project UnitTests/RendererTest/Fluxion.Renderer3D.Tests -c Release --no-build -- quick
