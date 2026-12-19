@@ -37,6 +37,14 @@ uniform Fog : 8 {
     vec4 fog_eye;
     vec4 fog_forward;
     vec4 fog_screen;
+    // Where the integration finds the cells, which a second eye's grid integrates from its partner's: from the world
+    // onto their picture, how far along it a point is, the picture's width and height and one over each, their slices,
+    // and the cells their textures hold across and down (xy) and the cells worked out (zw).
+    mat4 fog_cells_project;
+    vec4 fog_cells_depth_row;
+    vec4 fog_cells_screen;
+    vec4 fog_cells_slices;
+    vec4 fog_cells_grid;
     uint fog_flags;
     uint fog_volume_count;
     uint fog_sun_count;
@@ -52,7 +60,7 @@ uniform Fog : 8 {
 }
 
 // fog_flags: the grid is worked out this frame; the fog everywhere is on; the frame has fog volumes; a light shows dust;
-// the grid is seen from behind two eyes, worked out to its end and read through its own camera.
+// the cells are seen from behind two eyes, worked out to the grid's end, and each eye's grid integrated from them.
 const uint fog_has_grid = 1u;
 const uint fog_has_height = 2u;
 const uint fog_has_volumes = 4u;

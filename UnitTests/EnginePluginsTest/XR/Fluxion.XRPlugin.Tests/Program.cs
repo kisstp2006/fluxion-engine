@@ -26,6 +26,8 @@ const string RuntimeVariable = "XR_RUNTIME_JSON";
 const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 const int RecenterFrames = 2;
 const float Tolerance = 1e-4f, RigExposure = 1.5f;
+// A box of thin fog round the rig.
+const float FogAround = 4, FogDensity = 0.1f;
 // How many display periods the test waits between frames it wants late.
 const double WaitedPeriods = 3;
 var rigPlace = new Vector3(2, 0, 0);
@@ -335,13 +337,15 @@ using (var run = WithHeadset())
     var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
     run.World.ModuleOrAdd<Scene3D>();
     CameraOf(run.World);
+    // Fog round the rig, whose grid the window drew last: its textures are made before the headset's first frame too.
+    run.World.Spawn(Transform3D.At(rigPlace), new FogVolume { Size = new Vector3(FogAround), Density = FogDensity });
     RunFrames(run.Application, OneFrame);
     var headset = run.Service.Headset!;
     // Taken as the session begins, after the plugin has made the renderer ready: the simulated runtime shows the game
     // at once, so the headset's first frame is drawn in the same frame.
-    (int Resizes, int Made, Texture Mirror, SceneRenderer3D? Second, int SecondResizes, int SecondMade) began = default;
+    (int Resizes, int Made, Texture Mirror, SceneRenderer3D? Second, int SecondResizes, int SecondMade, int Fog, int SecondFog) began = default;
     headset.Began += () => began = (renderer.Resizes, renderer.OutputsMade, renderer.MirrorPicture, renderer.SecondEye, renderer.SecondEye?.Resizes ?? 0,
-                                    renderer.SecondEye?.OutputsMade ?? 0);
+                                    renderer.SecondEye?.OutputsMade ?? 0, renderer.FogGridsMade, renderer.SecondEye?.FogGridsMade ?? 0);
     RunFrames(run.Application, OneFrame);
     Check(headset.Timing.Ended == 1 && run.Simulated.LastFrame.LayerCount > 0, $"the session began and its first frame was drawn: {headset.Timing}");
     Check(began.Second is not null && !began.Mirror.IsNone, "the second eye and the window's mirror were made as the session began");
@@ -349,6 +353,8 @@ using (var run = WithHeadset())
           $"and the headset's first frame made no renderer and sized none again: {renderer.Resizes - began.Resizes}, {began.Second?.Resizes - began.SecondResizes} resizes");
     Check(renderer.MirrorPicture == began.Mirror && renderer.OutputsMade == began.Made && began.Second!.OutputsMade == began.SecondMade,
           $"nor made a tone or mirror pipeline or the mirror's picture: {renderer.OutputsMade - began.Made} and {began.Second?.OutputsMade - began.SecondMade} made");
+    Check(renderer.SecondEye!.Fog.Borrowing && renderer.FogGridsMade == began.Fog && renderer.SecondEye.FogGridsMade == began.SecondFog,
+          $"nor the fog's grid, which both eyes integrated from the cells made as the session began: {renderer.FogGridsMade - began.Fog} and {renderer.SecondEye.FogGridsMade - began.SecondFog} made");
 }
 
 // ---- TheHeadsetKeepsTheGamesQuality --------------------------------------------------------------

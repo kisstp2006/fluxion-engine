@@ -322,8 +322,9 @@ internal sealed class ShadowPlanner
 
     /// <summary>The frame's views for the requests the lights made, the first <paramref name="mostLamps"/> lamps by
     /// how much of the screen they light, each light's views written into its record's texels 6 and 7; then the pieces
-    /// to draw.</summary>
-    public void Plan(LightList lights, in CameraView3D camera, float cameraNear, float seenNear, float seenFar, int mostLamps,
+    /// to draw. The lamps and their faces are those <paramref name="seen"/> sees: the camera itself, or one whose frustum
+    /// holds it.</summary>
+    public void Plan(LightList lights, in CameraView3D camera, in CameraView3D seen, float cameraNear, float seenNear, float seenFar, int mostLamps,
                      int mostSunCascades, bool contact, ShadowCasters casters, GpuScene scene)
     {
         (_mostSunCascades, _contact) = (Math.Clamp(mostSunCascades, 1, MostSunCascades), contact);
@@ -334,7 +335,7 @@ internal sealed class ShadowPlanner
         MoverPieces.Clear();
         var requests = lights.ShadowRequests;
         Span<Vector4> planes = stackalloc Vector4[6];
-        CameraView3D.Planes(camera.PlainViewProjection, planes);
+        CameraView3D.Planes(seen.PlainViewProjection, planes);
         var lamps = 0;
         for (var at = 0; at < requests.Length; at++)
         {

@@ -5,9 +5,9 @@
 // world has a sky, the air's own scattering and dimming over the same stretch (aerial perspective, from the sky's
 // strips). A run is first integrated from its own start; the runs before it then say what reaches its start, and how
 // much shows through, so that each cell keeps what the way from the eye to its far side gives off, exposed (rgb), and
-// how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing. The columns are placed through
-// the grid's own camera (fog.fxs); the air's strips are the drawing camera's, read where it sees the column's way.
-#include "view.fxs"
+// how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing. Where the cells are seen from
+// behind two eyes, each eye's cell takes theirs where its middle is, between their texels, so that each eye's grid holds
+// the fog where that eye sees it.
 #include "lighting.fxs"
 #include "sky.fxs"
 #include "fog.fxs"
@@ -28,6 +28,17 @@ const int fog_runs = 8;
 shared vec4 fog_run_slices[512];
 shared vec4 fog_run_whole[64];
 
+// Where a point is among the cells seen from behind two eyes, from nought to one of their textures across, down and
+// along: kept half a cell inside the cells worked out, past which the textures hold none of this frame's.
+vec3 fog_cells_place(vec3 place) {
+    vec4 seen = fog_cells_project * vec4(place, 1.0);
+    vec2 pixel = vec2(seen.x / seen.w * 0.5 + 0.5, 0.5 - seen.y / seen.w * 0.5) * fog_cells_screen.xy;
+    vec2 cell = clamp(pixel / fog_grid.w, vec2(0.5), fog_cells_grid.zw - vec2(0.5));
+    float along = dot(fog_cells_depth_row.xyz, place) + fog_cells_depth_row.w;
+    float share = clamp(fog_slice_share(fog_cells_slices, along), 0.5 / fog_grid.z, 1.0 - 0.5 / fog_grid.z);
+    return vec3(cell / fog_cells_grid.xy, share);
+}
+
 compute(8, 8) {
     ivec2 cell = ivec2(int(group_id.x) * 8 + int(local_id.x), int(group_id.y));
     int run = int(local_id.y);
@@ -46,10 +57,7 @@ compute(8, 8) {
         float metres_per_along = 1.0 / max(dot(ray, fog_forward.xyz), 0.0001);
         bool air = (light_flags & lighting_has_sky) != 0u && sky_planet.w > 0.0;
         vec2 uv = min(pixel * fog_screen.zw, vec2(1.0));
-        if ((fog_flags & fog_shared) != 0u) {
-            vec4 seen = motion_view_projection * vec4(ray, 0.0);
-            uv = clamp(vec2(seen.x, -seen.y) / max(seen.w, 0.0001) * 0.5 + vec2(0.5), vec2(0.0), vec2(1.0));
-        }
+        bool shared_cells = (fog_flags & fog_shared) != 0u;
         float exposure = frame_exposure();
         float slices = fog_grid.z;
         float before = fog_slice_depth(fog_slices, float(first) / slices);
@@ -65,7 +73,13 @@ compute(8, 8) {
             int slice = first + stride;
             float after = fog_slice_depth(fog_slices, float(slice + 1) / slices);
             float metres = (after - before) * metres_per_along;
-            vec4 made = texel_fetch(fog_now, ivec3(cell.x, cell.y, slice), 0);
+            vec4 made;
+            if (shared_cells) {
+                float middle = fog_slice_depth(fog_slices, (float(slice) + 0.5) / slices);
+                made = sample_level(fog_now, fog_cells_place(fog_eye.xyz + ray * (middle * metres_per_along)), 0.0);
+            } else {
+                made = texel_fetch(fog_now, ivec3(cell.x, cell.y, slice), 0);
+            }
             if (made.w >= 0.0) {
                 float kept = exp(-made.w * metres);
                 vec3 given = made.w > fog_thin ? made.rgb * ((1.0 - kept) / made.w) : made.rgb * metres;

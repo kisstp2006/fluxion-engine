@@ -12,8 +12,8 @@
 // spread, Salvi 2016), so what moved leaves no trail, and the two are mixed by one over their brightness (Karis 2014)
 // so a bright sample does not flicker; a cell a fast light lights takes more of the new frame and keeps its history in a
 // narrower box. Cells farther than anything drawn under them and the cells round them (fog-reach.fxs) are left out,
-// marked so that the history and the integration know; a grid two eyes share is worked out to its end. The cells are
-// placed through the grid's own camera (fog.fxs).
+// marked so that the history and the integration know; cells two eyes share are worked out to the grid's end. The
+// cells are placed through their own camera (fog.fxs), and their textures may hold more of them than are worked out.
 #include "lighting.fxs"
 #include "brdf.fxs"
 #include "lights.fxs"
@@ -323,8 +323,9 @@ compute(8, 8) {
                 vec2 before_ndc = before_clip.xy / before_clip.w;
                 vec2 before_pixel = vec2(before_ndc.x * 0.5 + 0.5, 0.5 - before_ndc.y * 0.5) * fog_screen.xy;
                 float before_along = dot(fog_depth_row_before.xyz, centre) + fog_depth_row_before.w;
-                vec3 place = vec3(before_pixel / (fog_grid.xy * fog_grid.w), fog_slice_share(fog_slices_before, before_along));
-                if (place.x >= 0.0 && place.x <= 1.0 && place.y >= 0.0 && place.y <= 1.0 && place.z >= 0.0 && place.z <= 1.0) {
+                vec3 place = vec3(before_pixel / (fog_cells_grid.xy * fog_grid.w), fog_slice_share(fog_slices_before, before_along));
+                vec2 worked = fog_cells_grid.zw / fog_cells_grid.xy;
+                if (place.x >= 0.0 && place.x <= worked.x && place.y >= 0.0 && place.y <= worked.y && place.z >= 0.0 && place.z <= 1.0) {
                     vec4 before = sample_level(fog_before, place, 0.0);
                     if (before.w >= 0.0) {
                         vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);

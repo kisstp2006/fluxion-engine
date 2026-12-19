@@ -4,10 +4,8 @@
 // integrated cells are read (fog-integrate.fxs), with a cubic B-spline between them (Sigg and Hadwiger 2005: eight
 // filtered reads) so that their edges do not show; past it the fog everywhere is reckoned whole, its thickening below
 // its height in closed form and lit by the light from everywhere and the suns unshadowed, and the air's from the sky's
-// strips. An orthographic camera, whose rays share no eye, and a frame with no grid reckon all of it so. A grid two eyes
-// share is seen from behind them both: the way is followed to where it leaves the grid, and its point found on the grid
-// through the grid's own camera. What the way gives off, exposed, is left in fog_seen_light, and how much of what is
-// behind it still shows in fog_seen_through.
+// strips. An orthographic camera, whose rays share no eye, and a frame with no grid reckon all of it so. What the way
+// gives off, exposed, is left in fog_seen_light, and how much of what is behind it still shows in fog_seen_through.
 // Included after fog.fxs, sky.fxs, lighting.fxs and the sky's strips' reads, by a pass that has the integrated grid
 // as fog_integrated.
 
@@ -44,22 +42,11 @@ void fog_seen(vec2 pixel, vec3 start, vec3 ray, float metres, float along, bool 
     vec4 grid = vec4(0.0, 0.0, 0.0, 1.0);
     float grid_metres = 0.0;
     if ((fog_flags & fog_has_grid) != 0u && !orthographic) {
-        vec2 on_grid = pixel;
-        float into = 0.0;
-        if ((fog_flags & fog_shared) != 0u) {
-            float from = dot(fog_depth_row.xyz, start) + fog_depth_row.w;
-            float per_metre = max(dot(fog_depth_row.xyz, ray), 0.0001);
-            grid_metres = min(metres, max(fog_slices.y - from, 0.0) / per_metre);
-            vec4 on_screen = fog_project * vec4(start + ray * grid_metres, 1.0);
-            on_grid = vec2(on_screen.x / on_screen.w * 0.5 + 0.5, 0.5 - on_screen.y / on_screen.w * 0.5) * fog_screen.xy;
-            into = fog_slice_share(fog_slices, from + per_metre * grid_metres) * fog_grid.z;
-        } else {
-            float inside = min(along, fog_slices.y);
-            into = fog_slice_share(fog_slices, inside) * fog_grid.z;
-            grid_metres = inside / max(dot(ray, eye_forward.xyz), 0.0001);
-        }
-        vec4 read = fog_cubic(vec3(on_grid / (fog_grid.xy * fog_grid.w), (max(into, 1.0) - 0.5) / fog_grid.z));
+        float inside = min(along, fog_slices.y);
+        float into = fog_slice_share(fog_slices, inside) * fog_grid.z;
+        vec4 read = fog_cubic(vec3(pixel / (fog_grid.xy * fog_grid.w), (max(into, 1.0) - 0.5) / fog_grid.z));
         grid = mix(vec4(0.0, 0.0, 0.0, 1.0), read, clamp(into, 0.0, 1.0));
+        grid_metres = inside / max(dot(ray, eye_forward.xyz), 0.0001);
     }
     // Past it.
     vec3 light = vec3(0.0);

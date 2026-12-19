@@ -47,16 +47,24 @@ static class Xr
     private static readonly Vector3 RedPlace = new(0, 0, -0.6f), GreyPlace = new(0, 0, -1.2f);
     /// <summary>A point of the sky, far beyond the grey box up and to the right, that both eyes see the same way.</summary>
     private static readonly Vector3 SkyPoint = new(3000, 4000, -10000);
-    /// <summary>The passes that work out the fog's grid, which a second eye reads from its owner.</summary>
-    private static readonly string[] FogGridPasses = ["fog reach", "fog cells", "fog integration"];
+    /// <summary>The passes that work out the fog's cells, which a second eye integrates from its owner's.</summary>
+    private static readonly string[] FogCellPasses = ["fog reach", "fog cells"];
     /// <summary>A box of fog round the eyes and the grey box, and the frames its cells gather over.</summary>
     private const float FogSide = 3, FogDensity = 0.5f;
     private static readonly Vector3 FogMiddle = new(0, 0, -1);
     private const int FogFrames = 32;
-    /// <summary>How far apart in eight-bit sRGB an eye may show the fog through the grid both read and through one of its
-    /// own, at the most and on the mean over the picture: measured, with a margin.</summary>
-    private const int SharedFogMost = 4;
-    private const double SharedFogMean = 0.5;
+    /// <summary>A small thick puff of fog near the eyes, up and to the right of the grey box, before a wall far behind
+    /// it: what each eye sees of the puff is as far apart as the puff is near.</summary>
+    private const float PuffSide = 0.2f, PuffDensity = 12;
+    private static readonly Vector3 PuffPlace = new(0.2f, 0.15f, -0.6f), FarWallPlace = new(0, 0, -5), FarWallSize = new(12, 12, 0.1f);
+    /// <summary>A shadowed lamp whose light reaches no farther than the strip only the right eye sees, to its right: 0.19 m
+    /// outside the left eye's frustum and 0.16 m inside the right's.</summary>
+    private static readonly Vector3 StripLampPlace = new(2.3f, 0, -2);
+    private const float StripLampRange = 0.12f;
+    /// <summary>How far apart in eight-bit sRGB an eye may show the fog integrated from the cells both read and from cells
+    /// of its own, at the most and on the mean over the picture: 4 and 0.33 measured on every backend, at the puff's rim.</summary>
+    private const int SharedFogMost = 5;
+    private const double SharedFogMean = 0.38;
     /// <summary>The passes that make the sky a second eye reads from its owner.</summary>
     private static readonly string[] OwnersSkyPasses =
         ["sky transmittance", "sky multiple scattering", "sky view", "cloud noise", "sky environment", "sky environment mips", "sky environment filter"];
@@ -267,20 +275,23 @@ static class Xr
         }
     }
 
-    /// <summary>TheEyesShareTheFog: in a box of fog lit by a sun whose shadow the grey box casts through it, the second eye
-    /// draws the fog but runs none of its grid's passes; the grid both eyes read is wider than an eye's own and as fine,
-    /// and worked out to its end; the eyes show the lit box through the fog alike; and each eye shows the fog as it does
-    /// through a grid of its own, within <see cref="SharedFogMost"/> and <see cref="SharedFogMean"/>.</summary>
+    /// <summary>TheEyesShareTheFog: in a box of fog lit by a sun whose shadow the grey box casts through it, with a small
+    /// thick puff near the eyes before a far wall and a shadowed lamp only the right eye sees, the second eye integrates
+    /// its owner's cells along its own view and works out none; the cells both eyes read are wider than an eye's own and
+    /// as fine, worked out to their end, and shadowed from the lamp; the eyes show the lit box through the fog alike; and
+    /// each eye, the puff where that eye sees it, shows the fog as it does from cells of its own, within
+    /// <see cref="SharedFogMost"/> and <see cref="SharedFogMean"/>.</summary>
     private static void TheEyesShareTheFog(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        var (ownLeft, ownRight, ownCells) = FoggyEyes(graphics, files, path, shared: false, out _);
-        var (left, right, cells) = FoggyEyes(graphics, files, path, shared: true, out var passes);
+        var (ownLeft, ownRight, ownCells) = FoggyEyes(graphics, files, path, shared: false, out _, out var ownViews);
+        var (left, right, cells) = FoggyEyes(graphics, files, path, shared: true, out var passes, out var views);
         var (ownersOn, secondOn) = passes;
-        var run = secondOn.Intersect(FogGridPasses).ToList();
-        check(ownersOn.Contains("fog cells") && ownersOn.Contains("fog integration") && secondOn.Contains("fog") && run.Count == 0,
-              $"{path}: the second eye draws the fog but runs none of its grid's passes: {string.Join(", ", run)}");
+        var run = secondOn.Intersect(FogCellPasses).ToList();
+        check(ownersOn.Contains("fog cells") && ownersOn.Contains("fog integration") && secondOn.Contains("fog integration") && secondOn.Contains("fog") && run.Count == 0,
+              $"{path}: the second eye integrates its owner's cells along its own view and works out none: {string.Join(", ", run)}");
         check(cells.Across > ownCells.Across && cells.Down == ownCells.Down && !ownersOn.Contains("fog reach"),
               $"{path}: the grid both eyes read is wider than an eye's own and as fine, worked out to its end: {cells} cells, an eye's own {ownCells}");
+        check(views > ownViews, $"{path}: the cells both eyes read are shadowed from a lamp only the right eye sees: {views} shadow views, {ownViews} for the left eye's own");
         var (leftAt, rightAt) = (Expected(GreyPlace, LeftPlace, LeftLens), Expected(GreyPlace, RightPlace, RightLens));
         var (inLeft, inRight) = (Pictures.At(left, EyeSide, ((int)leftAt.X, (int)leftAt.Y)), Pictures.At(right, EyeSide, ((int)rightAt.X, (int)rightAt.Y)));
         var apart = Math.Max(Math.Abs(inLeft.R - inRight.R), Math.Max(Math.Abs(inLeft.G - inRight.G), Math.Abs(inLeft.B - inRight.B)));
@@ -301,11 +312,11 @@ static class Xr
         }
     }
 
-    /// <summary>Both eyes' pictures of the grey box in a box of fog after <see cref="FogFrames"/> frames, their fog read
-    /// from one grid where <paramref name="shared"/> and each from its own where not; the owner's grid's cells, and the
-    /// passes the owner and the second eye ran last.</summary>
+    /// <summary>Both eyes' pictures of the grey box in a box of fog after <see cref="FogFrames"/> frames, their fog
+    /// integrated from the owner's cells where <paramref name="shared"/> and each from cells of its own where not; the
+    /// owner's cells, the passes the owner and the second eye ran last, and the owner's shadow views.</summary>
     private static (byte[] Left, byte[] Right, (uint Across, uint Down) Cells) FoggyEyes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path,
-        bool shared, out (List<string> Owner, List<string> Second) passes)
+        bool shared, out (List<string> Owner, List<string> Second) passes, out int shadowViews)
     {
         using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
         stage.Renderer.ShareFogGrid = shared;
@@ -313,11 +324,15 @@ static class Xr
         var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
         stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
         stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
+        stage.Place(stage.Mesh("far wall", Mesh3D.Box(FarWallSize, grey)), FarWallPlace);
         stage.World.Spawn(Transform3D.At(FogMiddle), new FogVolume { Size = new Vector3(FogSide), Density = FogDensity });
+        stage.World.Spawn(Transform3D.At(PuffPlace), new FogVolume { Size = new Vector3(PuffSide), Density = PuffDensity });
+        stage.World.Spawn(Transform3D.At(StripLampPlace), new PointLight3D { Range = StripLampRange }, new Shadow3D());
         using var eyes = new Eyes(graphics.Device);
         Draw(stage, eyes, FogFrames, out _, out _);
         passes = (stage.Renderer.PassesOn.ToList(), stage.Renderer.SecondEye?.PassesOn.ToList() ?? []);
-        return (eyes.Read(eyes.Left), eyes.Read(eyes.Right), stage.Renderer.Fog.GridCells);
+        shadowViews = stage.Renderer.ShadowViews;
+        return (eyes.Read(eyes.Left), eyes.Read(eyes.Right), stage.Renderer.Fog.WorkedCells);
     }
 
     /// <summary>The matte grey box lit by the sun from above and in front, before a camera at the origin exposed as set;
