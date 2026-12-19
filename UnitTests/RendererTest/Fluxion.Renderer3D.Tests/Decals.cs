@@ -335,9 +335,9 @@ static class Decals
             $"{path}: a smooth metal mesh decal mirrors the sun in the wall's grey ({Said(middle)})");
     }
 
-    /// <summary>The rooms bench's decals: up to 48, the Zig engine's most, as its stress example lays them (soft red
-    /// dots a metre and a half across, three abreast along the walk); more, a grid on each floor of the walk's row of
-    /// rooms, each laying its colour, its roughness and a normal map through one shared picture.</summary>
+    /// <summary>The rooms bench's decals: up to 48 as soft red dots a metre and a half across, three abreast along
+    /// the walk; more, a grid on each floor of the walk's row of rooms, each laying its colour, its roughness and a
+    /// normal map through one shared picture.</summary>
     public static void LayForBench(Stage stage, int count, int rooms, float room)
     {
         const int ZigMost = 48, Abreast = 3, PictureSide = 64;

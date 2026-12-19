@@ -241,7 +241,7 @@ internal static partial class Program
         Fluxion.Core.Graphics.GraphicsDevice.VerticalSync.Reset();
         var spread = FrameStats.Spread.Of([5, 1, 4, 2, 3, 100, 6, 7, 8, 9]);
         Check(Math.Abs(spread.Mean - 14.5) < 1e-9 && spread.P50 == 6 && spread.P95 == 100 && spread.Max == 100,
-              "the spread of a frame's times: the mean, the middle, the slow ones, the slowest, as the Zig engine's");
+              "the spread of a frame's times: the mean, the middle, the slow ones, the slowest");
     }
 
     /// <summary>The engine's folder, above this source file, wherever the test was built to.</summary>

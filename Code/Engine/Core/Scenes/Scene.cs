@@ -34,7 +34,7 @@ public sealed class SceneSaveOptions
     public ResourceManager? Resources { get; init; }
 }
 
-/// <summary>A world written down and read back as the Zig engine's scene files, version 3:
+/// <summary>A world written down and read back as a scene file, version 3:
 /// <code>
 /// {
 ///   "fluxion_scene": 3,

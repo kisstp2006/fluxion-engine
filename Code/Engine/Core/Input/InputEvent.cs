@@ -165,7 +165,7 @@ public sealed class PadAxisEvent : InputEvent
 internal readonly record struct PadChange(byte Pad, bool IsAxis, byte Which, bool Pressed, float Value);
 
 /// <summary>The event objects, made once each and filled again every frame: the frame's keys, then the pointer's and
-/// the fingers', then the controllers', as the Zig engine gave a script's <c>input</c> them.</summary>
+/// the fingers', then the controllers', in the order a script's <c>input</c> lists them.</summary>
 internal sealed class InputEventPool
 {
     /// <summary>The objects of one kind, taken in order and all given back at once.</summary>

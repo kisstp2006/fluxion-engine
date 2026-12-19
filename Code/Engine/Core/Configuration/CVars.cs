@@ -13,7 +13,7 @@ public static class CVars
 {
     /// <summary>The version <see cref="Save"/> writes and <see cref="Load"/> takes.</summary>
     public const int FileVersion = 1;
-    /// <summary>Where a game keeps its player's settings: in the player's folder, as the Zig engine kept them.</summary>
+    /// <summary>Where a game keeps its player's settings: in the player's folder.</summary>
     public const string SettingsFile = "user://settings.json";
     private const string VersionField = "fluxion_cvars";
     private const string ValuesField = "values";

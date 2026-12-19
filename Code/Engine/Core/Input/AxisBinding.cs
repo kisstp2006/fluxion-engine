@@ -5,7 +5,7 @@ using Fluxion.Platform;
 namespace Fluxion.Core.Input;
 
 /// <summary>Everything that moves one axis (two keys, a second two, a controller's stick and two of its buttons) as
-/// plain numbers, so it can live in a component and in a save, laid out as the Zig engine's. Read with
+/// plain numbers, so it can live in a component and in a save. Read with
 /// <see cref="InputManager.AxisOf"/>.
 /// <code>
 /// Move = AxisBinding.Keys(Key.W, Key.S).WithPadY(0);   // spawn

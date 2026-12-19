@@ -5,9 +5,9 @@ using Fluxion.Core.Diagnostics;
 namespace Fluxion.Core.Application;
 
 /// <summary>What each frame cost, kept while <c>--stats report.json</c> asks and written there as JSON when the game
-/// ends, in the Zig engine's form so one script reads both: how long each frame took from the one before, the work in it
-/// with the wait for the next left out, the game's systems and the draw. The first <see cref="WarmUp"/> frames of a long
-/// enough run are left out: shaders are made and pictures read then.</summary>
+/// ends, its form numbered by <c>fluxion_frame_stats</c> for a script to read: how long each frame took from the one
+/// before, the work in it with the wait for the next left out, the game's systems and the draw. The first
+/// <see cref="WarmUp"/> frames of a long enough run are left out: shaders are made and pictures read then.</summary>
 /// <example><code>game --stats d3d11.json --vsync off --frames 600</code></example>
 public sealed class FrameStats(string path, int expectedFrames)
 {
@@ -17,7 +17,7 @@ public sealed class FrameStats(string path, int expectedFrames)
     public const int Most = 60 * 60 * 60;
     /// <summary>How many of the slowest frames a report names.</summary>
     public const int SlowestKept = 12;
-    /// <summary>The report's form, as the Zig engine numbers it.</summary>
+    /// <summary>The report's form, written as <c>fluxion_frame_stats</c>.</summary>
     public const int FormatVersion = 1;
 
     /// <summary>One frame, in milliseconds.</summary>

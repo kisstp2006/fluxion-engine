@@ -286,7 +286,7 @@ public sealed class PluginGenerator : IIncrementalGenerator
         return null;
     }
 
-    /// <summary>GameId as game_id, HTTPPort as http_port, Physics2D as physics_2d: as the Zig engine names its keys.</summary>
+    /// <summary>GameId as game_id, HTTPPort as http_port, Physics2D as physics_2d: a project file's keys and enum values.</summary>
     private static string SnakeCase(string name)
     {
         var built = new StringBuilder();

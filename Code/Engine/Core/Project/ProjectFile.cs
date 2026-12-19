@@ -6,7 +6,7 @@ using Fluxion.Core.Files;
 
 namespace Fluxion.Core.Project;
 
-/// <summary><c>project.fluxion</c> at the project's root, as the Zig engine reads and writes it: what the project is
+/// <summary><c>project.fluxion</c> at the project's root, read and written as JSON: what the project is
 /// called, its sections of settings, and the plugins it turns on. A folder with none is a project with nothing set.
 /// <code>
 /// {

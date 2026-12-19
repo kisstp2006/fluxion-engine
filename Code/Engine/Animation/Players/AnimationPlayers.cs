@@ -245,7 +245,7 @@ public sealed class AnimationPlayers : WorldModule
         public void Reached(in ClipEvent passed) => reached.Add((entity, passed));
     }
 
-    /// <summary>The floored remainder, as Zig's <c>@mod</c>: never below nought.</summary>
+    /// <summary>The floored remainder: never below nought, where <c>%</c> keeps the sign of the value.</summary>
     private static float Wrapped(float value, float length)
     {
         var left = value % length;

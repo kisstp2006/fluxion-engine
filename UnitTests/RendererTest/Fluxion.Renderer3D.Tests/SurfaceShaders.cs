@@ -8,7 +8,7 @@ using Fluxion.Core.World;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
-/// <summary>Custom surface shaders, .shader3d files: read as the Zig engine reads them, their own numbers and their
+/// <summary>Custom surface shaders, .shader3d files: read, their own numbers and their
 /// defaults found, a mistake said at the file's own line and column and what the engine keeps refused; drawn, each
 /// material's own numbers used, two shaders with a helper of the same name each drawn with its own, a shader that cannot
 /// be drawn drawn plain, what a lit surface emits and how see-through a blended one is as a shader says, sorted and
