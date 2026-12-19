@@ -431,8 +431,8 @@ public sealed class CreaturesGame : GameState
     }
 }
 
-/// <summary>Zig's default generator, xoshiro256++ seeded through SplitMix64, and its way of making a float: the same
-/// numbers from the same seed, so the herd stands where it does in the Zig build.</summary>
+/// <summary>xoshiro256++ seeded through SplitMix64, with a float made as <see cref="NextSingle"/> says: the same
+/// numbers from the same seed, so the herd stands in the same places on every run.</summary>
 internal sealed class ZigRandom
 {
     private ulong _s0, _s1, _s2, _s3;

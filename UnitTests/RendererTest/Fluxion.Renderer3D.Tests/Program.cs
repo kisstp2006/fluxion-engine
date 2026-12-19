@@ -1145,9 +1145,9 @@ static class Models
 }
 
 /// <summary>Two scenes, timed along each path: 100 000 instances of a box and a ball in a grid, the camera inside it,
-/// still and with a hundredth of them moving; and the Zig engine's stress bench rebuilt, twelve rooms a side, each with
-/// a floor, walls with doorways, forty crates, five shelves, a dense turning ball and a hundred little things, walked
-/// through by the camera. Each says the GPU's time over culling, the prepass and the depth pyramid, and the CPU's over
+/// still and with a hundredth of them moving; and the rooms bench, twelve rooms a side, each with a floor, walls with
+/// doorways, forty crates, five shelves, a dense turning ball and a hundred little things, walked through by the
+/// camera. Each says the GPU's time over culling, the prepass and the depth pyramid, and the CPU's over
 /// the renderer's frame.</summary>
 static class Bench
 {
@@ -1159,7 +1159,7 @@ static class Bench
     private const int PassesBackToBack = 12;
     private const int Rooms = 12, CratesPerRoom = 40, ShelvesPerRoom = 5, BitsPerRoom = 100;
     private const float Room = 8, WallHeight = 3, WallThickness = 0.2f, Doorway = 1.4f, FramesPerSecond = 60;
-    /// <summary>The lit rooms' lamp in each room and how far it reaches, as the Zig bench's, and their sun, in lux.</summary>
+    /// <summary>The lit rooms' lamp in each room and how far it reaches, and their sun, in lux.</summary>
     private const float LampReach = 6, LampBelowCeiling = 0.3f, SunLux = 20_000;
 
     public static void Run(GameFiles files, string? only, bool roomsOnly = false, bool profileShadows = false)
@@ -1190,7 +1190,7 @@ static class Bench
                     foreach (var path in meshShaders ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
                     {
                         var label = $"{name} ({graphics.Device.Info.Renderer}), {path}, {width}x{height}";
-                        // The grid is the bench of the budget, at 1080p; the rooms are the Zig engine's, at both.
+                        // The grid is the bench of the budget, at 1080p; the rooms are timed at both.
                         if (!roomsOnly && height == 1080) Grid(graphics, files, path, label);
                         if (!roomsOnly && height == 1080) MaterialsBench.Run(graphics, files, path, label);
                         if (!roomsOnly && height == 1080) ToonBench.Run(graphics, files, path, label);
@@ -1203,9 +1203,9 @@ static class Bench
         }
     }
 
-    /// <summary>What merging meshes (the Zig engine's merge3d) would save: the grid's 100 000 boxes and balls as an
-    /// instance each, and the same as a thousand meshes of a hundred, ten by ten. The GPU's time over culling, the
-    /// prepass and the pyramid, and the CPU's over the renderer's frame, the median.</summary>
+    /// <summary>What merging meshes would save: the grid's 100 000 boxes and balls as an instance each, and the same
+    /// as a thousand meshes of a hundred, ten by ten. The GPU's time over culling, the prepass and the pyramid, and the
+    /// CPU's over the renderer's frame, the median.</summary>
     public static void Merged(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label)
     {
         const int Block = 10;
@@ -1299,11 +1299,11 @@ static class Bench
         Passes(stage);
     }
 
-    /// <summary>The Zig stress bench's rooms, walked through as it walks them: drawn as geometry alone, or lit by its
-    /// lamp in each room and its sun as a game would leave the renderer, with AgX, metered and local exposure and
-    /// temporal antialiasing; the sun casting its shadow, as the Zig bench's does, where <paramref name="shadowed"/>
-    /// says, its atlas and filter the Zig engine's defaults, and what that adds to <paramref name="litFrame"/>, the same
-    /// walk's frame lit alone. The GPU's frame, the median.</summary>
+    /// <summary>The rooms bench's rooms, walked through along the middle row: drawn as geometry alone, or lit by a
+    /// lamp in each room and the sun as a game would leave the renderer, with AgX, metered and local exposure and
+    /// temporal antialiasing; the sun casting its shadow where <paramref name="shadowed"/> says, its atlas and filter
+    /// <c>Shadow3D</c>'s defaults, and what that adds to <paramref name="litFrame"/>, the same walk's frame lit alone.
+    /// The GPU's frame, the median.</summary>
     private static double StressRooms(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string label, bool lit, bool shadowed = false,
                                       double litFrame = 0, bool matchZig = false)
     {
@@ -1363,7 +1363,7 @@ static class Bench
         var walked = 0;
         void Walk()
         {
-            // Along the middle row, turning to look down the rooms on each side: the Zig bench's way, a frame's worth a frame.
+            // Along the middle row, turning to look down the rooms on each side, a frame's worth a frame.
             var seconds = ++walked / FramesPerSecond;
             ref var eye = ref stage.Camera.Get<Transform3D>().Value;
             eye.Position = new Vector3(seconds * 2 % (Rooms * Room - 2) + 1, 1.7f, MathF.Floor(Rooms / 2f) * Room + Room / 2);
@@ -1383,13 +1383,13 @@ static class Bench
         if (shadowed)
         {
             var drawn = stage.Renderer.ShadowStatistics;
-            Console.WriteLine($"{label}, the Zig stress bench's rooms lit and shadowed: the frame {whole:F3} ms on the GPU, the shadows {whole - litFrame:F3} ms " +
+            Console.WriteLine($"{label}, the rooms bench lit and shadowed: the frame {whole:F3} ms on the GPU, the shadows {whole - litFrame:F3} ms " +
                 $"of it, their passes and their reading; the CPU {cpu:F3} ms; {drawn.Views} shadow views, {drawn.MoverPieces} pieces of moving casters");
         }
         else if (lit)
-            Console.WriteLine($"{label}, the Zig stress bench's rooms lit: the frame {whole:F3} ms on the GPU, culling, prepass and pyramid {gpu:F3} ms of it; the CPU {cpu:F3} ms");
+            Console.WriteLine($"{label}, the rooms bench lit: the frame {whole:F3} ms on the GPU, culling, prepass and pyramid {gpu:F3} ms of it; the CPU {cpu:F3} ms");
         else
-            Console.WriteLine($"{label}, the Zig stress bench's rooms: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
+            Console.WriteLine($"{label}, the rooms bench: culling, prepass and pyramid {gpu:F3} ms on the GPU; the CPU {cpu:F3} ms; {Drawn(stats)}");
         Passes(stage);
         return whole;
     }

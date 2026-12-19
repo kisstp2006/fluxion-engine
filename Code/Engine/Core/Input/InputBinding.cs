@@ -92,7 +92,7 @@ public readonly record struct InputBinding
     }
 }
 
-/// <summary>The names keys, buttons and axes have in an input map file, the same as the Zig engine wrote:
+/// <summary>The names keys, buttons and axes have in an input map file, in lower case with underscores:
 /// <c>left_shift</c>, <c>kp_7</c>, <c>f5</c>, <c>0</c>, <c>dpad_up</c>.</summary>
 internal static class InputNames
 {

@@ -47,7 +47,7 @@ public readonly record struct NavigationMeshPoint(uint Polygon, Vector3 Point, b
 /// <summary>A baked navigation mesh: convex polygons on the floor where an agent's middle may go, each knowing the
 /// polygon across each of its edges. It says where on it a point is nearest, and the way from one point to another:
 /// A* from polygon to polygon, then pulled tight through the doorways between them. It is written to and read from a
-/// <c>.navmesh</c>, as the Zig engine writes one.</summary>
+/// <c>.navmesh</c> file.</summary>
 public sealed class NavigationMesh
 {
     public const int MaxVertices = 6;

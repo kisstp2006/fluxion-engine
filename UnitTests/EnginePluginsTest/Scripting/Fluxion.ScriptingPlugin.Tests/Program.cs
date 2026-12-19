@@ -363,8 +363,7 @@ unsafe void GameApiReloads()
           && scripting.Host.Diagnostics(stale).Single().Message.Contains("built against another Fluxion.Core"), "code built against another engine is refused");
 }
 
-// The bench beside the Zig engine's core bench: the script 10,000 entities hold, of five fields a scene gives, reloaded
-// with the newer code built; Zig's compiles the newer text of a Flux script.
+// The reload bench: the script 10,000 entities hold, of five fields a scene gives, reloaded with the newer code built.
 unsafe void GraphsRun()
 {
     using var scripting = new ScriptingHost();

@@ -4,8 +4,8 @@ using Fluxion.Core.Scripting;
 
 namespace Fluxion.Core.Resources;
 
-/// <summary>A loaded <typeparamref name="T"/> as a component can hold it: a slot and that slot's generation, laid out
-/// as the Zig engine's texture and font handles were. Once the resource is let go, its old handles find nothing rather
+/// <summary>A loaded <typeparamref name="T"/> as a component can hold it: a slot and that slot's generation, two
+/// 32-bit numbers in that order. Once the resource is let go, its old handles find nothing rather
 /// than whatever takes the slot next; all zeros is no resource. A scene saves the asset's <c>uid://</c> in its place.
 /// <code>
 /// var hero = game.Resources.Load&lt;Texture&gt;(GameAssets.Art.Hero);

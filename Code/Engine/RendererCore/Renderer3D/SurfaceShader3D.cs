@@ -13,7 +13,7 @@ public enum SurfaceValueKind : byte { Float, Int, Uint, Vec2, Vec3, Vec4 }
 /// (<see cref="Material.SurfaceValues"/>).</summary>
 public readonly record struct SurfaceValue(string Name, SurfaceValueKind Kind, Vector4 Default);
 
-/// <summary>A custom surface shader, a .shader3d file as the Zig engine reads one: Fluxion Shader with one
+/// <summary>A custom surface shader, a .shader3d file: Fluxion Shader with one
 /// <c>fragment { }</c> stage that says what the surface is, free functions and constants beside it, and at most one
 /// uniform block at slot 3 of its own numbers, each with its default after <c>=</c>. The stage starts with ALBEDO,
 /// ALPHA, METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP and AO as its material has them and changes what it likes; it
@@ -27,7 +27,7 @@ public sealed class SurfaceShader3D
     public const string Extension = ".shader3d";
     /// <summary>The most numbers of its own a shader has: one texel of its material's each.</summary>
     public const int MostValues = 16;
-    /// <summary>The slot its uniform block is written at, as the Zig engine binds it.</summary>
+    /// <summary>The slot a file writes its uniform block at.</summary>
     public const int ValuesSlot = 3;
     /// <summary>A shader that leaves the surface as its material has it.</summary>
     public const string Plain = "fragment {\n}\n";

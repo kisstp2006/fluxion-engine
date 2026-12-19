@@ -203,7 +203,7 @@ public class GameApplication : IDisposable
                         ? GraphicsDevice.ForGlWindow(window, width, height, options.GraphicsBackend, capture: options.CapturePath is not null)
                         : GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
             }
-            // With no window, the null interface runs every layer and draws nothing, as a headless Zig app does.
+            // With no window, the null interface runs every layer and draws nothing.
             else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
             else if (options.CapturePath is not null)
                 Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, software: options.SoftwareCapture,

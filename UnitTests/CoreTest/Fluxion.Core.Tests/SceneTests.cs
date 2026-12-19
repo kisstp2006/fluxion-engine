@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Scenes in the Zig engine's format, version 3: a world written and read
+// Scenes in the scene file's format, version 3: a world written and read
 // back whole, assets by their ids alone, an old scene's res:// paths found by
-// its assets and the .uid files, instances of other scenes with the UUIDs the
-// Zig engine gives their insides, components nothing here knows kept, and a
+// its assets and the .uid files, instances of other scenes whose insides get
+// UUIDs made from the instance's, components nothing here knows kept, and a
 // scene that is wrong said with where, leaving the world as it was.
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -206,7 +206,7 @@ internal static partial class Program
         var bulb = first.Find("bulb");
         Span<byte> bytes = stackalloc byte[16];
         Uuid.Parse("22222222-2222-4222-8222-222222222222").WriteBytes(bytes);
-        Check(bulb.Uuid == Uuid.FromName(first.Uuid, bytes) && second.Find("bulb").Uuid != bulb.Uuid, "its insides get UUIDs made of the instance's, as the Zig engine makes them");
+        Check(bulb.Uuid == Uuid.FromName(first.Uuid, bytes) && second.Find("bulb").Uuid != bulb.Uuid, "its insides get UUIDs made by name from the instance's and their own");
         Check(bulb.Get<Fluxion.Core.Tests.Scenes.Follows>().Value.Target == first.Id, "a reference inside an instance points at its own");
 
         var written = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = resources }));

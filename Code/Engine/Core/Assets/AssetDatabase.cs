@@ -180,7 +180,7 @@ public sealed class AssetDatabase
         var file = Path.Combine(ProjectRoot, relative.Replace(Separator, Path.DirectorySeparatorChar));
         if (!File.Exists(file)) throw new FileNotFoundException($"no asset at {ProjectScheme}{relative} to give an id", file);
         var id = new AssetId(Uuid.Random());
-        // One line, as the Zig engine writes it.
+        // One line: the id and a line end.
         File.WriteAllText(file + UidExtension, id + "\n");
         lock (_guard) Remember(id, relative);
         return id;

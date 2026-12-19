@@ -207,8 +207,8 @@ public sealed class InputAction : IScriptHandle<InputAction>
 
 /// <summary>The actions a running game has: the built-in ones for moving round an interface (see
 /// <see cref="Builtin"/>), the project's over them, and what the game changed since. A project's action of a
-/// built-in name takes its place. <see cref="Write"/> and <see cref="Read"/> keep the player's changes in a file of
-/// their own, as the Zig engine wrote it.</summary>
+/// built-in name takes its place. <see cref="Write"/> and <see cref="Read"/> keep the player's changes in an input
+/// map file of their own.</summary>
 public sealed class InputActions : IScriptCurrent<InputActions>
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>

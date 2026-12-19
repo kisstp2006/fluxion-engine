@@ -628,7 +628,7 @@ public sealed class SceneReader
         Encoding.UTF8.GetBytes(text, bytes);
     }
 
-    /// <summary>An enum member by its name in snake case, or as the Zig engine wrote one without a name, a number.</summary>
+    /// <summary>An enum member by its name in snake case, or by its number where it was written as one.</summary>
     public long Member(ref Utf8JsonReader json, string key, ReadOnlySpan<string> names)
     {
         if (json.TokenType == JsonTokenType.Number) return Int64(ref json, key);

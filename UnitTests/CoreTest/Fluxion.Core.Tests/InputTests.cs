@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The input: edges for the frame and for the fixed steps, the mouse and the
 // pointer, controllers with their dead zones, actions over all of them, the
-// input map file as the Zig engine wrote it, and the application with a game
+// input map file read and written back, and the application with a game
 // state on the headless platform.
 using System.Numerics;
 
@@ -210,7 +210,7 @@ internal static partial class Program
         Check(keySteps.SequenceEqual([false, false]), "and a press in a stopped frame does not reach the step after it");
     }
 
-    // The file the Zig engine's Actions.write gives for these actions.
+    // An input map file of these actions, a player's own keys and one action this build does not have.
     private const string ZigInputMap = """
         {
           "fluxion_input_map": 1,
@@ -240,11 +240,11 @@ internal static partial class Program
         Check(input.Actions["use"].Bindings.SequenceEqual([
             InputBinding.OfKey(Key.E, physical: false), InputBinding.OfKey(Key.Kp7), InputBinding.OfKey(Key.D0), InputBinding.OfKey(Key.F5),
             InputBinding.OfMouseButton(MouseButton.Button4), InputBinding.OfPadButton(GamepadButton.DpadUp), InputBinding.OfKey(Key.LeftShift),
-        ]), "every name as the Zig engine writes it");
+        ]), "every name as an input map file has it");
 
         var written = input.Actions.Write();
         Check(written.Contains("\"kp_7\"") && written.Contains("\"physical\": false") && !written.Contains("\"physical\": true") &&
-              !written.Contains("positive"), "written as Zig writes it, defaults left out");
+              !written.Contains("positive"), "written with the same names, defaults left out");
         var again = new InputManager();
         again.Actions.Reset([new("jump", []), new("move_left", []), new("use", [])]);
         Check(again.Actions.Read(written) == input.Actions.Count && again.Actions.Write() == written, "read back the same");

@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Fluxion.Plugins.Import;
 
-/// <summary>How a model is brought in: <c>&lt;file&gt;.import</c> beside it, as the Zig engine read it.
+/// <summary>How a model is brought in: <c>&lt;file&gt;.import</c> beside it, in JSON.
 /// <code>
 /// { "scale": 0.01, "loop_animations": true, "max_image_size": 2048,
 ///   "humanoid_animations": true, "humanoid_bones": { "hips": "mixamorig:Hips", "spine": "mixamorig:Spine" } }
