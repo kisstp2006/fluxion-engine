@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A `TouchButton`: a control that fingers press, as many at once as there
 //! are fingers - a touch screen's stick, jump and fire, held together.

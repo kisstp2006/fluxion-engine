@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What scenes can hold - every component registered, each under the name a
 //! scene gives it - and the components a scene held that nothing here is

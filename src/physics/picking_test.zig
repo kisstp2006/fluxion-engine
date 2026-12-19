@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Picking through a whole app: what the pointer is over, what hears a
 //! click, in which order, and who can stop it - and what the pointer

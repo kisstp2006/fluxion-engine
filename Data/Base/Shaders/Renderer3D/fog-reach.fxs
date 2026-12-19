@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // How far the fog's cells are seen: for each cell of the grid, how far along the view the farthest surface drawn under
 // it and the cells round it is, from the depth pyramid (each of its texels the farthest of what is under it). The fog
 // is worked out no further than that, and a little past for the reading between cells, so the cells hidden behind

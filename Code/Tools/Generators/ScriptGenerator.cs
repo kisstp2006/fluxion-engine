@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Every class made from Fluxion.Core.Scripting.Script gets its table written
 // at compile time and handed to the engine by a module initializer: the hooks
 // it overrides, what connects the messages it hears by IHears<T>, its fields

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Scenes as files a game holds: read once, found by a `SceneHandle`, and
 //! made into entities as often as it likes - `App.instantiate` - or made the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Groups: names entities are put under - "enemies", "pickups" - to be found
 //! and called together, wherever they are in the tree. Kept beside the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Bodies through a whole app, headless: falling, resting, colliding, one-way
 //! colliders, exceptions, and what the components say reaching the physics.

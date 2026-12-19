@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The colour pyramid's first level, at half the picture's size: the opaque frame's light over each two by two pixels,
 // the light from everywhere where nothing was drawn, and in alpha the nearest of their depths as the depth buffer has
 // them (reversed: the largest), for the surfaces drawn after to read what is behind them from. Its other levels are the GPU's own mips of it.

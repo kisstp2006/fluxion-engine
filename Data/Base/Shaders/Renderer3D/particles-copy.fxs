@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An emitter's particles copied into its grown buffer (particles.fxs): a thread a particle, as many as both hold.
 #include "particles.fxs"
 

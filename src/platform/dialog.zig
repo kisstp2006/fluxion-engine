@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! File and folder dialogs: the system's own, opened over the window and
 //! answered a frame or more later.

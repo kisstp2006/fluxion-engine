@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A file the engine reads, as a script holds it: a value of the file's
 //! kind - `Texture`, `Scene`, `SpriteFrames` and the rest - that a script

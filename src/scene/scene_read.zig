@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A scene read into the world: new entities with the UUIDs the file gives
 //! them, every reference pointed at the right one, and the instances in it

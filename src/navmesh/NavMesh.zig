@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A baked navigation mesh: convex polygons on the floor where an agent's
 //! middle may go, each knowing the polygon across each of its edges. It

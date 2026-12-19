@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The fog volumes over what is behind the world: a skybox drawn before it,
 //! or a picture it is drawn over. A surface is seen through the fog on the

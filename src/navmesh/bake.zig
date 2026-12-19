@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! From triangles to a navigation mesh: the solid in columns, what can be
 //! stood on kept, worn back from the walls by the agent's radius, cut into

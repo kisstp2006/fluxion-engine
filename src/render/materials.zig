@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Materials as files: a `.mat3d` is a `Material3DData`'s fields, written
 //! as a scene writes a component, and its shader's numbers under `params`,

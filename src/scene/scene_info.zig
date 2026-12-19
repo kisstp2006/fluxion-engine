@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a scene says of itself - its version, its format, how many entities
 //! and which files - read without loading it.

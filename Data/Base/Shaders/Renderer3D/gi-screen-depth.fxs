@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The frame's half-sized depths for the screen's GI, from the prepass: each texel the nearest of the four pixels under
 // it on one square of a chequerboard and the farthest on the other, so that both sides of an edge have texels near
 // them to be read back from, kept in the atlas as its normal folded flat, the roughness the frame before shaded it

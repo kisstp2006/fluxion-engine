@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 3D layer: a floor and the five shapes made from numbers, turning,
 //! lit by the sun, seen through a camera that goes round them - with a

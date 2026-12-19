@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a surface does with the light that falls on it: its shading, which a
 //! material chooses in its `shading`. Each is a module under `shading/` and a

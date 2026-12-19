@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the C# 3D world bench (tools/Bench/Fluxion.World3D.Bench) measures of
 //! 3D physics and navigation, done by this engine on the same scene: frames

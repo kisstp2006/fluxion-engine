@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the engine's doc comments say of its types' members, for the
 //! scripts' compiler to show: run by the build over the engine's sources,

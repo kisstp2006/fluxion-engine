@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The window's own picture: the project's `application.icon`, made at the
 //! sizes the systems draw one at.

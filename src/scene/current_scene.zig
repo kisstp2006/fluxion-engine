@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The scene the game is playing: what `App.openScene` opened, its roots,
 //! and the one `App.changeScene` asked for, opened at the end of the frame.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 // Written by fxport (the Fluxion port tools); the same in every package that
 // has it, but for the licence line above. Do not edit here: change

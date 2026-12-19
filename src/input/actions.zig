@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game's actions: `jump`, `move_left`, `pause` - each a name, and the
 //! keys, mouse buttons and controller inputs that set it off.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // SMAA, last: each pixel of the picture mixed with its neighbours by the shares the weights pass found, its own and
 // those its neighbours below and on its right keep for it, along the edges that run the way its strongest does, so
 // that a corner is not blurred both ways.

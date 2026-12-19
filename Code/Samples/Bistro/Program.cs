@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Amazon Lumberyard Bistro's street to look round, on the monitor or in a headset. Scenes\download-bistro.bat in the
 // repository downloads it, or FLUXION_BISTRO names the folder it was unpacked to, as for the renderer's tests.
 using System.Numerics;

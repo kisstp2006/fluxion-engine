@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The clouds' noise, made once: a square of 256 texels that tiles. Its red is random values; its green the same moved by
 // (37, 239), which is the next layer of a volume, so that one read and a mix is a value noise in three dimensions; its blue
 // the clouds' coverage, a sum of noises that tile, made even so that a coverage of a half covers about half the sky. The

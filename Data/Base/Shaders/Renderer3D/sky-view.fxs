@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The sky-view lookup (Hillaire 2020): the light the air scatters toward the camera from every way it can look, by how
 // steeply up and how far round from the light, a thread a texel. The sun's rows come first and the moon's under them,
 // each against its own body's way, so that both light the sky at once. In nits, from the lights' lux: a clear day's

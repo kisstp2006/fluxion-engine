@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A sky worked out as it is drawn: the air lit by the sun, the sun's disc,
 //! and clouds of volume. See `Sky3D`.

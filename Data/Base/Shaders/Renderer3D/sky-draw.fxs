@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The sky, drawn over what the frame's geometry left of it, in exposed light: the air's scattering of the sun's and the
 // moon's light read from the sky-view lookup, the sun's disc and the moon's as the air lets their light through, and the
 // night's own glow. Drawn where the depth is nought, which is where nothing was.

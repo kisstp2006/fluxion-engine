@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes lit this frame take in their rays (Majercik et al. 2019): a group a probe, its rays read once into the
 // group. A thread for each of its 6x6 texels of irradiance (the rays' light weighed by how near each comes to the
 // texel's way, and the share of them that saw the sky) and of its 14x14 of distance (the rays' distance and its square,

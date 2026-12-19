@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The game's web requests: fluxion-net's client, made the first time the
 //! game asks, its answers collected once a frame - even in the background,

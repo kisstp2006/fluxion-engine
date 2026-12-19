@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Expressions: the faces an avatar makes - happy, a blink, a mouth open on
 //! "aa" - each a weight from nought to one, by the names VRM gives them, so

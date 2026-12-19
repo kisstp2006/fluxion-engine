@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Levels of detail: a dense mesh's coarser levels, each of fewer
 //! triangles over the mesh's own vertices, drawn in its place as it gets

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The engine's sound, headless: every frame's sound mixed and heard
 //! nowhere, so what a game hears of it - `playing`, `position`, `finished` -

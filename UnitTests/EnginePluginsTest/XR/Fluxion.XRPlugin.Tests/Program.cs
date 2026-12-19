@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The XR plugin through a whole application drawing on WARP: the hook after the draw and the pacing left to the headset,
 // the plugin flag of the command line, the swapchain formats picked through the device, a game left on the monitor with
 // no runtime or no headset, the simulated headset taking the frames and timing them, the 3D world drawn into its eyes from the VR preset,

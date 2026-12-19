@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The box decals' half of the light tiles, under the lights' rows (decals.fxs reads it): a group of threads for each
 // tile. The tile's first texel holds the first and last decal its words may have bits for, those of the first and last
 // group of sixty-four (decal-bounds.fxs) whose tiles take the tile in and that reach no farther in than the farthest

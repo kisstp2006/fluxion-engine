@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What smooth surfaces reflect: the world seen from a `ReflectionProbe3D`,
 //! all round, and laid back onto every surface in its box.

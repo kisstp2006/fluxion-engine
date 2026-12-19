@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Automatic exposure, once a frame after the histogram: the average of the frame's stops between its tenth and
 // ninetieth percentile, as EV100 (Lagarde and de Rousiers 2014), moved by the compensation and kept in its range, and
 // followed at the speed toward bright or toward dark; at once when no time passed, as on the first frame metered.

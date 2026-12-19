@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Distance-driven static asset streaming. CPU parsing/decoding/LOD work
 //! runs in background_load; the main thread adopts one bounded GPU operation
 //! per frame. Packages have <=12k vertices and one material. Resident physics

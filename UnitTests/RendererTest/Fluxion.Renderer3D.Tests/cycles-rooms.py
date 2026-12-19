@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Renders a room the 3D renderer's light-from-everywhere tests describe in Blender Cycles, as the references their
 # light is compared with: blender --background --factory-startup --python cycles-rooms.py -- scene.json picture.bin
 # The scene is in the tests' space (y up); boxes are matte (a diffuse colour, and what they give off in nits), lit by

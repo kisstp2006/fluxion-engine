@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Every asset of a game's project, by the .uid file beside it, as a constant:
 // GameAssets.Art.Hero is res://art/hero.png's AssetId, so code names an asset
 // the way a scene does, by UUID, and a file whose .uid went away is a compile

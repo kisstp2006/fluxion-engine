@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Which 3D world an entity is in: the nearest `World3D` above it - itself
 //! too - that is enabled, or the main world for none. A draw sees one world:

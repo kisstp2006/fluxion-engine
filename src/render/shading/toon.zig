@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A drawn look: light in flat steps, or as a picture says, a small hard
 //! highlight, a rim of light on the edges it faces, and an outline. It takes the

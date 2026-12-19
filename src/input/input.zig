@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the keyboard, the mouse, the fingers on a touch screen and the
 //! controllers did, as a thing to ask.

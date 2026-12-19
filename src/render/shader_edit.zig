@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an editor asks about a `.shader` or a `.shader3d` file being
 //! written - its colours, what is wrong with it, what may be typed at the

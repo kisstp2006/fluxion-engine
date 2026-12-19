@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Spring bones: hair, a skirt, a tail - what hangs from an avatar and
 //! swings as it moves, settling back the way it hangs at rest.

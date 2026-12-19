@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Flux scripts on entities. A `Script` component names a `.flux` file and a
 //! struct in it. The engine makes the entity an instance of that struct, with

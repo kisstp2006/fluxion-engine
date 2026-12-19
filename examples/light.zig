@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The light from everywhere: a room baked, a probe volume and a reflection
 //! probe in it.

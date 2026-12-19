@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Scripts on entities: their hooks in the order they were added, before the
 // game's systems, only the hooks they override, pausing and switching off,
 // stopping at the frame's end, failures reported and passed over, and a frame

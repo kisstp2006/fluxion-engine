@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Models brought in: an FBX rig with two animation stacks made into an .anim library of named clips, a skinned arm
 // with its meshlets and skeleton, and a part's id made from its model's. Then through a whole application with no
 // window: a model loaded by its UUID, its parts kept by the asset database at the model's path and a '#', its clips

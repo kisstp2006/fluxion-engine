@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A property of an entity: a component's field named by text, found once
 //! and written from then on as fast as a field is - what a tween and an

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Whole-number points, and boxes of either kind: a tile map's cells, a
 //! window's place on the screen, a sprite's rectangle, a picked area.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Text on the clipboard. With a window it is the system's, through the
 //! window's platform context: what a game copies reaches every other program,

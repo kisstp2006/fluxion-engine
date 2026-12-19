@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! glTF 2.0 - a `.glb`, or a `.gltf` with the files it names beside it -
 //! read into plain data, made on whichever thread reads it: its meshes,

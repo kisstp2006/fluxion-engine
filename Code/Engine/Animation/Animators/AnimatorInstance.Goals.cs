@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Animators;
 
 /// <summary>An animator's IK goals: where a hand or a foot is pulled to and how far, and where the head looks, all in

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Pushes on a `RigidBody3D` from code: a kick at once, or a push for the
 //! next physics step, and either of them turning. Only a dynamic body moves.

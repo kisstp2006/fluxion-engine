@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A level of the pyramid of the nearest depths the screen's reflections are traced through, from the one below it:
 // each texel the nearest (reversed: the largest) of the four under it, the last row and column of a level of odd size
 // folded into those beside them, so that a texel covers every texel under it.

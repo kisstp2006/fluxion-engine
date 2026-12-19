@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A shader the 2D layer draws with: the fragment stage a `.shader` file
 //! says, and everything else the engine's.

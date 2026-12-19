@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The shading a material has unless it says otherwise: metal and roughness,
 //! as glTF's and Blender's Principled BSDF are. Lambert for what it scatters,

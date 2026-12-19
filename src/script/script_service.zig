@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an editor's language service is told of the engine, to check and
 //! complete a game's scripts as the game compiles them: the same types and

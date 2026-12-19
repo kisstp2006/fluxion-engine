@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Ragdolls: a skeleton's bones as bodies. Each `PhysicalBone3D` is a body
 //! that is one bone; once a frame, after the animations, they and their

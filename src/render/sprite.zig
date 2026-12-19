@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 2D layer: every entity with a `Transform2D` and a `Sprite` or a
 //! `Text2D`, drawn through the camera in one instanced draw per texture.

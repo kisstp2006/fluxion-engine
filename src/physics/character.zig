@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Bodies the game moves: `CharacterBody2D`. A player, a guard walking a
 //! corridor, a mouse in a maze - moved where the game says, stopping at

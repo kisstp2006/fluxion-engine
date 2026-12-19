@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the engine gathers over frames so that its soft edges - shadows,
 //! fog, antialiasing - come out smooth: fluxion-smooth's pieces, kept for

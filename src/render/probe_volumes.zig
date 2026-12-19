@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The light from everywhere at every pixel inside a `ProbeVolume3D`: a
 //! grid of probes over its box, each holding how lit a surface facing any

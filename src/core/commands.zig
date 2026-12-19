@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Changes to the world that wait for the system asking for them to return:
 //! what can be asked for in the middle of a query without pulling the rows

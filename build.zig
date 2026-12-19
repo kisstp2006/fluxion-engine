@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 const std = @import("std");
 
@@ -103,12 +103,12 @@ pub fn build(b: *std.Build) void {
 
     // The notices the libraries built into the runtime ask a program made
     // from them to carry - what an export writes beside a game as
-    // LICENSES.txt - a file each. The runtime's own licence asks for none,
-    // and nor do the Boost licence and CC0 the rest are under. stb_vorbis,
+    // LICENSES.txt - a file each, the engine's first: the runtime is under it.
+    // The Boost licence and CC0 the rest are under ask for none. stb_vorbis,
     // the Ogg decoder in fluxion-audio, is used under the Unlicense, which
     // asks for nothing either; it is named all the same.
     const notices = b.addWriteFiles();
-    _ = notices.addCopyFile(b.path("LICENSE"), "fluxion-engine.txt");
+    _ = notices.addCopyFile(b.path("LICENSE-MIT"), "fluxion-engine.txt");
     const noticed = [_]struct { []const u8, *std.Build.Dependency }{
         .{ "fluxion-ecs", ecs },         .{ "fluxion-rhi", rhi },             .{ "fluxion-image", image },
         .{ "fluxion-font", typeface },   .{ "fluxion-debugdraw", debugdraw }, .{ "fluxion-ui", ui },

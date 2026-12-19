@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What an entity's script's `@export`s are given in place of their
 //! defaults: by the field's name, as JSON, kept beside the world as its

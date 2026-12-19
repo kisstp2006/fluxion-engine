@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! VRM - a person's avatar in a `.vrm`, which is a `.glb` - read from what
 //! `gltf.zig` keeps of the file's extensions into one `Avatar`, the same

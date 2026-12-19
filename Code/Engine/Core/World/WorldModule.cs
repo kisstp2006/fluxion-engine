@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Core.World;
 
 /// <summary>A part of a world that works on it each frame: physics, the render world, sound, navigation. A module

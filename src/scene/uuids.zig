@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What entities are known by from one save and load to the next:
 //! `App.setUuid`, `App.findUuid`.

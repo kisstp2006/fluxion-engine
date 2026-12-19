@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Areas through a whole app: who is told what is in them, when, and what
 //! the questions say between the signals.

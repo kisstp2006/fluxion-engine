@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The components the engine draws from: `Sprite`, `Text2D`, the `Region`
 //! of a texture a sprite shows, `Camera2D`, and `RenderView` with the

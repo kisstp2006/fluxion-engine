@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Reading the sky's atlas: the environment's roughness levels and irradiance map, and aerial perspective's strips. The
 // includer declares the atlas as `texture2d sky_atlas : <slot>;` first. Included by sky-ambient.fxs and the passes that
 // bind the atlas at another slot.

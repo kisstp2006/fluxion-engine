@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The frame's list of probes to light emptied before gi-probe-wake fills it: the indirect dispatch's groups back to
 // none, in one row.
 buffer uint probe_arguments : 0;

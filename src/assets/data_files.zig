@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Data files: values for a Flux struct's `@export`s, kept in a file of
 //! their own - a line of dialogue, an enemy's stats, a level's settings - so

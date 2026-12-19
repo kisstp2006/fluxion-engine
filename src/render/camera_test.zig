@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Cameras, headless: the screen and the world through one, its limits and smoothing,
 //! and the frame it shows.

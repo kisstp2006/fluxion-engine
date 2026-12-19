@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Still meshes of one material, near one another, made into one mesh: a
 //! draw for the lot of them, where each would be a draw of its own - a

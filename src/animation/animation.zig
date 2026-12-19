@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Animations: named sets of tracks kept in a `.anim` file - an animation
 //! library - which an `AnimationPlayer` plays on its entity and the ones

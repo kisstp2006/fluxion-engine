@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A 3D texture's red channel as it is, one float a texel, x fastest, then y, then z: what the tests read of the
 // distance fields, past the eight bits the rhi reads a texture back as.
 texture3d volume : 0;

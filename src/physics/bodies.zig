@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The physics world kept in step with the entities. Each `RigidBody2D` is a
 //! body and each `Collider2D` a shape, made, changed and taken away as the

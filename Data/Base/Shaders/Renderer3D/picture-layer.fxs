@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A picture a view drew, put where the materials read pictures: into a picture of their own with its levels, or into
 // its layer of the pictures' array where the device keeps them as layers. The whole picture over the whole target,
 // read smoothly. A view draws as the screen shows it, its texels sRGB-encoded in a linear format; the target is sRGB,

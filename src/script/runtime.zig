@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What runs a game's scripts, as the engine sees it: a `Runtime`, called
 //! through `Calls`, with nothing of any language's in between. The Flux VM

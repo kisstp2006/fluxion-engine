@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The fog's cells for the frame, each gathered with the frames before (fog.fxs): a thread a cell of one slice, a group
 // eight by eight cells of it. Each cell is read at a place along its slice that blue noise moves from frame to frame,
 // so the frames gathered see all of it: how much a metre of it hides (the fog everywhere and the fog volumes there)

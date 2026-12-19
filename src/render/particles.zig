@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! `Particles2D`: sparks, smoke, rain, dust - many small pictures an entity
 //! lets go of, each moving on its own for a while, shrinking and fading as

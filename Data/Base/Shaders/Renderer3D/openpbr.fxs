@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // OpenPBR Surface 1.1, its slabs layered by albedo scaling as the specification says:
 //   surface    = layer(coated base, fuzz, fuzz weight)
 //   coated     = layer(substrate, coat, coat weight)

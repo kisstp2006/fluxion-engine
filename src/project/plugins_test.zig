@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A plugin in a project: found, its singleton opened before the project's
 //! own autoloads, its settings read from the project file and the secrets.

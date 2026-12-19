@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An environment's second step: the scratch map's level 0 averaged down to levels 1 to 4 (each texel a box of the one
 // map's, each texel weighted by how much of the sphere it covers), the sources the roughness filter reads at the width
 // of each sample. One thread a texel of the level its group's z asks for. At uniform slot 1, env_job: the map's side

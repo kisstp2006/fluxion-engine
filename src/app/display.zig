@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The window, the device and what a frame is drawn into, opened for one
 //! backend, and the window put where the project says before it shows.

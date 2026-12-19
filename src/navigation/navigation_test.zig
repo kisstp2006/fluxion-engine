@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Navigation through a whole app, headless: a region baked from what hangs
 //! from it, ways round what is in the way, agents walking to their targets

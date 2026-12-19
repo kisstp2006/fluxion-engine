@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The grading's lookup, made again when its settings change: a cube of colours spread over the stops round middle
 // grey, a texel each, and what each becomes graded. The light is warmed or cooled by multiplying white, given its
 // contrast round middle grey in stops and its saturation against its luminance, and its dark and its bright each

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The tests the shadow passes cull with, the instance pass's, the meshlet pass's and the task stage's alike: a sphere
 // against a job's frustum, against the texels of its piece, and (for what moves) against the coarse depth of what
 // stands still; and the levels of detail by the texels an error covers from the light. Included after types.fxs,

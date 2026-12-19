@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! An avatar's own materials - VRM's MToon - read from what `gltf.zig`
 //! keeps of a model's JSON into one `MToon`, as 1.0 says it: a 1.0's from

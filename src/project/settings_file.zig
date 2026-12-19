@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A file of settings in sections - `project.fluxion`, and an editor's own -
 //! read and written from the struct that describes it:

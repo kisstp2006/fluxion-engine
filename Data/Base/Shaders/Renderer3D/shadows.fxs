@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // How much of a light its shadow lets through to a point, as the lit passes ask it: the atlas every shadow view is
 // drawn into (ShadowRenderer3D), read through each view's matrix, filtered by percentage closer soft shadows (a
 // search for what casts, then readings spread by how far it is) turned by blue noise that temporal antialiasing

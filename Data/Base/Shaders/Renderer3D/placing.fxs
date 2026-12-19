@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Placing a point or a direction by the three rows of a matrix, and the octahedral normals the vertices keep.
 // Included after types.fxs by every shader that places vertices or bounds.
 

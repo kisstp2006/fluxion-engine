@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The controls as the Fluxion UI tree they declare, built again each frame
 //! from the `Control` components and the components beside them: the roots

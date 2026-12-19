@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The components the engine itself reads. `Transform2D` and `Parent` -
 //! where a thing is, and what it hangs from - are here; the ones drawn from

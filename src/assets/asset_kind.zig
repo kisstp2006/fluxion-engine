@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The kinds of file a game is made of, in one list: what each is called,
 //! which files are of it, and the handle a component holds one by.

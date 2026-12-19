@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Renderer3D;
 
 /// <summary>A mesh's signed distance field, made once on the CPU when the mesh first takes part in the global

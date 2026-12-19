@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The frame's first pass: every counter back to nought, and every material's rate after them, before anything culls;
 // a group for each 32 words.
 #include "types.fxs"

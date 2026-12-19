@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! A picture in memory, to read and change a pixel at a time and to write to
 //! a file: a save's thumbnail, a map drawn as the player explores, a picture
 //! the player chose. `App.newTexture` makes one a texture to draw.

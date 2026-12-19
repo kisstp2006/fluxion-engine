@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Controls through a whole app, headless: the tree they declare, in the
 //! screen and in the world, their themes and overrides, and what a scene

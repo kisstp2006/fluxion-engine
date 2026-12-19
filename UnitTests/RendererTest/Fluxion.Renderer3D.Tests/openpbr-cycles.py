@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Renders the OpenPBR spheres the 3D renderer's tests describe in Blender Cycles, each material as its Principled BSDF
 # has OpenPBR's inputs, as the second reference they are compared with. The base under a coat is given OpenPBR's
 # roughness and IOR there; Cycles' coat does not darken what is under it, and the tests draw their coated spheres

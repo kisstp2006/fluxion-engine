@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What each frame cost, kept while `--stats report.json` asks: how long it
 //! took from the one before, the work in it - its fixed steps, the game's

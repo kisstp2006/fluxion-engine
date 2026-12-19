@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Depth of field, second: the largest circle behind the focus and in front of it in each tile of eight by eight of
 // the half-size light, a group a tile, for the gathering to know how far to look.
 #include "view.fxs"

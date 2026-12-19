@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a mesh is drawn with: a surface a `.shader3d` file says, lit by the
 //! engine.

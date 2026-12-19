@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A world's light baked and read back: `App.bakeLightmap`, the `.lightmap`
 //! it writes, and the 3D layer reading it.

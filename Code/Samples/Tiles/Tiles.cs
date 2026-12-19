@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Tile maps: a level painted from a tile set, every way a tile turns, a map blocked out with no tile set, a turned
 // map, and crates landing on them.
 //

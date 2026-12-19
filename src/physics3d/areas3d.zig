@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What is inside each `Area3D`, as `physics/areas.zig` keeps it for each
 //! `Area2D`: the shape pairs the physics found, the signals that say one

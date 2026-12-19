@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The places to stand: one span for each top of the heightfield that can
 //! be stood on, with how much air is above it and which spans beside it a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 3D physics world kept in step with the entities. Each `RigidBody3D`,
 //! `CharacterBody3D` and `Area3D` is a body and each `Collider3D` a shape,

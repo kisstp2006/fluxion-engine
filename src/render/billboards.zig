@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Flat pictures in the 3D world: each `Sprite3D`'s picture, each
 //! `Label3D`'s letters and each `Particles3D`'s particles, as quads made on

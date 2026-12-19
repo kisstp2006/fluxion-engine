@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Marching a ray through the air for the light it scatters (Hillaire 2020, after Frostbite's integral over each
 // segment): the transmittance lookup at slot 0 gives how much of a light reaches each place, the multiple scattering
 // lookup at slot 1 the light scattered more than once there. Included after atmosphere.fxs.

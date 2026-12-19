@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The app as a whole, headless: its loop and its stages, quitting, the background,
 //! the commands between systems, flags, the project it opens and the backend it picks.

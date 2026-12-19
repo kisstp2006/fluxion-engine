@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game that shipped as a pack: its project file, its pictures, scenes and
 //! text read out of the pack, by path and by UUID, in the game's thread and

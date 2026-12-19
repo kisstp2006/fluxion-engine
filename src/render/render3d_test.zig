@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The 3D layer through a whole app, headless: what a camera sees drawn,
 //! what it does not left out, meshes of one kind drawn together, a render

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Each region's outline: walked round its border cell edge by cell edge,
 //! then drawn with as few corners as keep it within `max_error` of the

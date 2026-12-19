@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // After FSR: its light kept, and how much of each pixel the world covers taken from temporal antialiasing's, which
 // gathered it beside the light FSR gathered again, so that what is behind the world shows through as before.
 texture2d gathered : 0;

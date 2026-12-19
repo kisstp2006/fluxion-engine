@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An assembly's part of the scripting API, written at compile time and handed to ScriptApiParts by a module
 // initializer: the members of [ScriptApi] types and the [ScriptApi] members of others, every [Component] and [Message]
 // struct, and every [ScriptHook]; each with the summary of its doc comment. What a script calls is a method written

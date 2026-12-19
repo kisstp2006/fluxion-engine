@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The frame, drawn where it can be read: into a texture of its own, copied
 //! for a shader that reads what is under it, and put on the window at last.

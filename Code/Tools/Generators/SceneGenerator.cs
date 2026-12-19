@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // How a scene holds each [Component] struct, written at compile time: a
 // reader of the fields a scene gives and a writer of the fields that do not
 // hold their defaults, under the names its save has (the [SavedAs] names, the

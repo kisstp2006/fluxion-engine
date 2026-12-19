@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The depth bins: a group of threads for each, writing the first and last of the binned lights whose spheres reach
 // into its slice of the view (Drobot 2017), and in z and w the first and last of the box decals. Both are sorted by how
 // far along the view they are, so each bin's are few between its first and last; the tiles say which of them reach

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The input: edges for the frame and for the fixed steps, the mouse and the
 // pointer, controllers with their dead zones, actions over all of them, the
 // input map file read and written back, and the application with a game

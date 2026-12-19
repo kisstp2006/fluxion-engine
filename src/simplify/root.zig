@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Fewer triangles for a mesh seen from far off: its triangles' corners
 //! moved onto their neighbours, one edge at a time, the edge that changes

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Lightmap UVs: a second place on a picture for each vertex, where no two
 //! triangles overlap, so a lightmap holds a light of its own for every part

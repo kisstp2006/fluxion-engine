@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Sound: clips read from `.wav`, `.ogg` and `.mp3` files, played by the
 //! entities that have an `AudioPlayer`, and mixed on the project's buses.

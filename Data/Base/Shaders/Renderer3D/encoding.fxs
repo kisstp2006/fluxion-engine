@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The sRGB encoding eight-bit pictures keep colours in, and its inverse.
 
 // A linear colour as the eight-bit picture keeps it.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A large model to look round, on the monitor or in a headset, shared by the Sponza and Bistro samples. The model is
 // read at run time from where its .bat in the repository's Scenes folder downloaded it, or from where an environment
 // variable says, as the renderer's tests read it, and lit as its benchmarks light it: the sun with its shadow, the sky,

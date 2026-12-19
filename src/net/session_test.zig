@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Networked play on this machine: a server and its players, each an app of
 //! its own over loopback UDP - joining, their numbers, who hears of whom,

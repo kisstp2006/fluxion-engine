@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A file of settings a game keeps for itself - the player's volume, the
 //! last slot saved - as sections of keys:

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Motion blur, first: the longest motion in each tile of sixteen by sixteen pixels of the drawn world, a group a
 // tile, as the shutter sees it and in the picture's pixels (McGuire et al. 2012).
 #include "view.fxs"

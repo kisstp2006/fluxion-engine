@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Scenes in the scene file's format, version 3: a world written and read
 // back whole, assets by their ids alone, an old scene's res:// paths found by
 // its assets and the .uid files, instances of other scenes whose insides get

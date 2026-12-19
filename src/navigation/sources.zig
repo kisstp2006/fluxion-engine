@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a `NavigationRegion3D` is baked from: the triangles of the meshes
 //! and the still colliders that hang from it - or the whole scene's - in

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // SMAA, second: for each edge on a pixel's top and its left, how much of the pixel on each side of it is covered by
 // what is on the other. The edge is followed both ways to its ends, up to smaa.y pixels; at each end an edge crossing
 // it on one side or the other says which way the silhouette steps there, half a pixel up or down. The silhouette is

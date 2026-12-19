@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Moment shadow maps (Peters and Klein 2015): the project's
 //! `shadow_filter = moments`. Each tile of the shadows' atlas drawn again

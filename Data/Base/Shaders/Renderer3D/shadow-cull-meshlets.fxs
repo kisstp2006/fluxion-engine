@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's meshlet culling for a round's shadow jobs: a group of 32 for each work item, a thread for each
 // meshlet. Those of the level the job's texels want that the job sees become clusters, each counting its triangles'
 // indices to its job and kind, for the layout to place and the emission to write.

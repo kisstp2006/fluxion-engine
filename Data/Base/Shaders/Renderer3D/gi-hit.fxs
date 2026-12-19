@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light a ray that met a surface of the distance field brings back: the surface's material found from the
 // instance its voxel names and the nearest voxel of its mesh's own field (its picture place and material), lit by the
 // suns and the GI's lights (gi_lights), each shadowed by a ray through the field, and by the probes' light of the frame

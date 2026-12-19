@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Globalization;
 using System.Text;
 
@@ -38,7 +38,7 @@ internal sealed class LobeTable
     {
         var text = new StringBuilder();
         text.Append("""
-            // SPDX-License-Identifier: BSD-3-Clause
+            // SPDX-License-Identifier: MIT OR Apache-2.0
             namespace Fluxion.Renderer3D;
 
             /// <summary>The linearly transformed cosines (Heitz et al. 2016) area lights' gloss is seen through, as the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Characters, headless: falling onto a floor and standing on it, walking
 //! into a wall and stopping, standing on a slope and walking down it, seen

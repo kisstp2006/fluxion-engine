@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A runtime besides the Flux VM, through a whole app: its language's files
 //! are its own to read, the entities whose `Script` holds one of them are

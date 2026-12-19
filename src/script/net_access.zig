@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What a script reaches as `net`: networked play - a server the players
 //! join over UDP, or a player joined to one - and the servers of the LAN.

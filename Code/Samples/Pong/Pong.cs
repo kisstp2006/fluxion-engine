@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A game: two paddles, a ball, and a scoreboard made of the same sprites as everything else.
 //
 // W and S on the left, up and down on the right, F11 to fill the screen, Escape to leave. The ball serves itself a

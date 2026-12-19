@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A 3D skybox: the land round a level, made small - the city past its walls,
 //! the hills, the far towers - drawn behind it as if it were as large as it

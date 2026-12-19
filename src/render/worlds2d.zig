@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A 2D world on a mesh: everything under a `World2D` - sprites, words,
 //! lights, controls - is drawn into a picture of its own, not on the screen,

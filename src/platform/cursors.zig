@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The pointer's look: the pictures a game gives its shapes, the shape it
 //! takes where nothing asks for another, and the one the interface asked

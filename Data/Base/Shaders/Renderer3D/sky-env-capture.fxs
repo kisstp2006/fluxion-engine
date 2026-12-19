@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The sky's environment, first step: the light of the sky from every way, without the sun's and the moon's discs (they
 // are lights of their own), folded into an octahedral map, the scratch map's level 0. The sky-view lookup is at slot 0,
 // the transmittance lookup at slot 1, the sky's atlas of the frame before at slot 2 and the clouds' noise at slot 3.

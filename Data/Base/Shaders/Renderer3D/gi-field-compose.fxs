@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A cascade of the world's distance field composed again where it changed: a group a brick of eight voxels a side, a
 // thread a voxel, taking the least distance of the instances near the brick from their meshes' own fields, and which
 // instance it was. A point outside a mesh's field is at least as far as the field's box and its margin, and no nearer

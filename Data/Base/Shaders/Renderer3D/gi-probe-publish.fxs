@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes lit this frame put in the GI atlas the lit passes read: a group two probes (whose distances share a
 // texel), each probe's 6x6 irradiance in an 8x8 block and its 14x14 distances in a 16x16 one, their borders copied
 // from the texels across the octahedron's fold so that a bilinear read wraps as the sphere does; and each probe's own

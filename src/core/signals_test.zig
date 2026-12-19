@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Signals and events through a whole app, frame by frame: who hears what,
 //! when, and with which arguments.

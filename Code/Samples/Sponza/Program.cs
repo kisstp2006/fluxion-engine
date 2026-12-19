@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Crytek Sponza to look round, on the monitor or in a headset. Scenes\download-sponza.bat in the repository downloads
 // it, or FLUXION_SPONZA names its glTF, as for the renderer's tests.
 using System.Numerics;

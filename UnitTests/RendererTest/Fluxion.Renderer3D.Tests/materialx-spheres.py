@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Renders open_pbr_surface material spheres with MaterialX's own GLSL generator and renderer, as the references the 3D
 # renderer's materials are compared with, with the Python Blender ships, which has MaterialX and its renderer:
 # C:\Tools\blender\5.3\python\bin\python.exe materialx-spheres.py scene.json picture.bin

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Rays cast into the physics: each `RayCast2D`'s, after every step and
 //! when asked, and the ones that find whether an entity stands on a floor.

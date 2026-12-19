@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The visible box decals' bounds, for the binning passes (decal-bounds.fxs): a thread for each decal and a group for
 // each sixty-four. A decal's are the tiles its box's eight corners cover on the screen and how far along the view they
 // reach; a group's are its decals' together. The decals are sorted by how far along the view they are, so a group's lie

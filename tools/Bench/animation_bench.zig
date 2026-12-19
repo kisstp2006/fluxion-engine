@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! What the C# animation bench (tools/Bench/Fluxion.Animation.Bench)
 //! measures, done by this engine on the same scene: frames of a thousand

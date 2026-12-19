@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Bounds each meshlet of a bent instance from its bones, once a frame: a thread for each meshlet, a row of groups for
 // each instance. Every vertex of the meshlet is a blend of where its bones carry it, so a sphere around each bone's
 // carrying of the meshlet's own sphere (grown by how far its morphs reach) holds them all.

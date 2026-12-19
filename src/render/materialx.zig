@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A MaterialX document (`.mtlx`) read as OpenPBR materials: what other programs
 //! give a material as. Each `surfacematerial` in it is one, found as

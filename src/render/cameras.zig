@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Cameras: what the screen looks through, what each one shows of the
 //! world, and a smoothed one's frame drawing toward where it is.

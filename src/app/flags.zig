@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The command line: `--name value` flags read into a struct of optional
 //! fields, and the engine's own laid over a game's `Options`.

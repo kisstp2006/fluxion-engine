@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! Dates and times: a moment (`Instant`), a span (`Duration`), and a
 //! calendar's fields in a time zone (`DateTime`) - counted in the proleptic

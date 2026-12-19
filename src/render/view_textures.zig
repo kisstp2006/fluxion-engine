@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The picture each `RenderView` draws: a texture made for it the first
 //! time it draws, the size it says, and let go of with it.

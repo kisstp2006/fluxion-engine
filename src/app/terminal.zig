@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A dedicated server's terminal: the lines typed into its standard input,
 //! read on a thread of their own and taken by the game once a frame

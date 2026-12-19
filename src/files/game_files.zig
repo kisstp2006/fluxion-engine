@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! A game's own files, at any path a game names - `res://`, `user://`,
 //! `uid://` or the system's own: their text, folders, what is known of a
