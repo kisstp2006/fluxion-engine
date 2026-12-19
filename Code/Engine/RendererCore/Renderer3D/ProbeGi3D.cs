@@ -8,11 +8,11 @@ namespace Fluxion.Renderer3D;
 /// <summary>The probes round the camera that hold the light from everywhere (Majercik et al. 2019's dynamic diffuse
 /// global illumination): cascades of 16x8x16 probes, each twice as far apart as the last, kept wrapped round in their
 /// slots so that a probe stays put in the world as the camera moves. Each frame the nearest cascade and one of the
-/// others are lit again: those a surface may read, or a ray that ended in the open read of late, are listed
-/// (gi-probe-wake), the rest left with their last light; every listed probe sends 64 rays through the distance field
-/// (gi-probe-trace), each shaded where it ended (gi-probe-shade), and the probe takes them into its irradiance and
-/// distances and is pushed out of what it stands in (gi-probe-blend); then they are put in the GI atlas
-/// (gi-probe-publish).</summary>
+/// others are lit again: those a surface may read, those read of late where a ray ended away from one, those new to
+/// their place and every one a turn in eight are listed (gi-probe-wake), the rest left with their last light; every
+/// listed probe sends 64 rays through the distance field (gi-probe-trace), each shaded where it ended (gi-probe-shade),
+/// and the probe takes them into its irradiance and distances and is pushed out of what it stands in (gi-probe-blend);
+/// then they are put in the GI atlas (gi-probe-publish).</summary>
 internal sealed class ProbeGi3D : IDisposable
 {
     public const int Cascades = 4, Across = 16, Up = 8, Deep = 16, PerCascade = Across * Up * Deep, Count = PerCascade * Cascades, Rays = 64;
@@ -43,6 +43,8 @@ internal sealed class ProbeGi3D : IDisposable
     internal GpuBuffer Listed => _list;
     internal GpuBuffer LitArguments => _arguments;
     internal Vector4 CascadePlace(int cascade) => _cascades[cascade];
+    /// <summary>The cascades lit the last frame, the first's probes before the second's: for the tests.</summary>
+    internal (int First, int Second) LitCascades => (_first, _second);
     /// <summary>The frame after the one each probe was last read in, where a ray ended in the open (gi-probes-read.fxs),
     /// and the buffer in the graph.</summary>
     public GpuBuffer ReadMarks => _read;
@@ -138,7 +140,7 @@ internal sealed class ProbeGi3D : IDisposable
             for (var cascade = 0; cascade < Cascades; cascade++)
             {
                 var apart = _cascades[cascade].W;
-                var first = new Vector3(_cascades[cascade].X, _cascades[cascade].Y, _cascades[cascade].Z) / apart;
+                var first = Vector3.Round(new Vector3(_cascades[cascade].X, _cascades[cascade].Y, _cascades[cascade].Z) / apart);
                 var reach = new Vector3(sphere.W + (1 + normalBias) * apart);
                 var low = Vector3.Max((centre - reach) / apart, first);
                 var high = Vector3.Min((centre + reach) / apart, first + new Vector3(Across - 1, Up - 1, Deep - 1));
@@ -179,7 +181,7 @@ internal sealed class ProbeGi3D : IDisposable
         _gHeld = graph.Import(_held, "probes held awake");
         ReadResource = graph.Import(_read, "probes read in the open");
         _resetPass = graph.AddPass("empty the probes to light", ResetList).Writes(_gArguments).Index;
-        var wake = graph.AddPass("wake probes", Wake).Writes(_gStates).Writes(_gArguments).Writes(_gList).Binds(_gHeld).Binds(ReadResource);
+        var wake = graph.AddPass("wake probes", Wake).Binds(_gStates).Writes(_gArguments).Writes(_gList).Binds(_gHeld).Binds(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) wake.Reads(fields.DistancesResource(cascade));
         _wakePass = wake.Index;
         var trace = graph.AddPass("trace probes", Trace).Binds(_gStates).Writes(_gRays).Binds(_gList).Reads(_gArguments);

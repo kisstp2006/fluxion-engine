@@ -62,7 +62,8 @@ uniform GlobalIllumination : 7 {
     // to be, for the light from nearby and for the reflections, in metres; and the most steps a reflection takes.
     vec4 gi_screen_trace;
     // Where the light changed of late (a box of the world, xyz of each; low above high for nowhere), and what the probes
-    // in it keep of their last light (low's w) against the hysteresis elsewhere (gi_settings.w).
+    // in it keep of their last light (low's w) against the hysteresis elsewhere (gi_settings.w); what a probe lit again
+    // after it missed a turn keeps (high's w).
     vec4 gi_stir_low;
     vec4 gi_stir_high;
     uint gi_flags;
@@ -79,6 +80,8 @@ const uint gi_has_lightmap = 8u;
 const uint gi_has_volumes = 16u;
 const uint gi_bounces = 32u;
 const uint gi_has_field = 64u;
+// Every probe is lit at its turn, whether anything reads it or not: while a lightmap bakes.
+const uint gi_lights_every_probe = 128u;
 // A probe's texels: its irradiance is a block of 8 (6 inside a border of 1), its visibility one of 16 (14 inside).
 const float gi_irradiance_side = 8.0;
 const float gi_irradiance_inside = 6.0;

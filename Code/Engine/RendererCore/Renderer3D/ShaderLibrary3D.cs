@@ -148,6 +148,9 @@ internal sealed class ShaderLibrary3D(Device device)
         return Compiled[key] = compiled;
     }
 
+    /// <summary>Whether the renderer embeds the shader <paramref name="name"/>.</summary>
+    public static bool Embeds(string name) => typeof(ShaderLibrary3D).Assembly.GetManifestResourceInfo(Prefix + name + ".fxs") is not null;
+
     /// <summary>An embedded shader's text with its includes in place, features.fxs said as <paramref name="features"/>
     /// names.</summary>
     public static string Source(string file, uint features = AllFeatures, string? surfaces = null)

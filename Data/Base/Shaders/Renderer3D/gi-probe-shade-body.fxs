@@ -45,7 +45,7 @@ compute(64) {
         }
         distance_to = ray_missed;
     } else if (ray.w > 2.5) {
-        gi_probes_read(origin + dir * ray.x, -dir);
+        gi_probes_read(origin + dir * ray.x, -dir, gi_read_in_the_open);
         radiance = gi_probe_light(origin + dir * ray.x, -dir, -dir, -dir * ray.x, -dir, vec4(0.0), gi_least_seen_by_rays).rgb;
     } else {
         vec3 p = origin + dir * ray.x;

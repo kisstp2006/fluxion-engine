@@ -5,7 +5,7 @@
 // frame. Included after gi-block.fxs.
 
 // A probe's state: how far it is pushed from its place in metres (xyz) and whether it is lit (w); the whole place in
-// the world it was for (xyz), and whether it has been at all (w).
+// the world it was for (xyz), and the turn it was last lit (probe_turn), one more (w; nought: never).
 struct ProbeState {
     vec4 offset;
     ivec4 place;
@@ -36,6 +36,15 @@ uint update_slot(uint update) {
     uint spread = lit < probes_per_cascade() ? probes_per_cascade() / lit : 1u;
     uint within = update % lit;
     return ((within >> 1u) * spread + gi_probe_update.w % spread) * 2u + (within & 1u);
+}
+
+// The turns a cascade's probes have had: each run of frames in which every one of its probes is lit once (the
+// cascades after the first take turns, and a share of a cascade's probes is lit a frame) counted from the first.
+uint probe_turn(int cascade) {
+    uint lit = lit_per_cascade();
+    uint spread = lit < probes_per_cascade() ? probes_per_cascade() / lit : 1u;
+    uint taking_turns = cascade == 0 ? 1u : uint(gi_probe_grid.w) - 1u;
+    return gi_probe_update.w / (spread * taking_turns);
 }
 
 // The whole place in the world of the probe in a cascade's slot: the one of the window's that wraps to it.

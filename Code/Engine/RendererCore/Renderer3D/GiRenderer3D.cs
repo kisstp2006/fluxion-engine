@@ -47,6 +47,7 @@ internal enum GiFlags : uint
     Volumes = 16,
     Bounces = 32,
     Field = 64,
+    EveryProbe = 128,
 }
 
 /// <summary>The light from everywhere of the world's <see cref="GlobalIllumination3D"/>, kept for the frames of a
@@ -306,6 +307,8 @@ internal sealed class GiRenderer3D : IDisposable
         if (ScreenLight) flags |= GiFlags.Screen;
         if (ScreenReflections) flags |= GiFlags.Reflections;
         if (_lightmap is not null) flags |= GiFlags.Lightmap;
+        // A bake reads the probes where its rays end, and keeps what it read: every probe is lit while it runs.
+        if (Baker.Baking) flags |= GiFlags.EveryProbe;
         FillLightmap();
         _lightmapChanged = false;
         _block.Flags = (uint)flags;
