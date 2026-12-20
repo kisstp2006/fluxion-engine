@@ -96,10 +96,10 @@ compute(8, 8) {
     // the jitter).
     vec2 drawn_place = uv * screen.xy + picture_jitter.xy;
     ivec2 centre_at = ivec2(clamp(floor(drawn_place), vec2(0.0), vec2(last)));
-    // Under the tiles the lens hides nothing was shaded and nothing is seen: no light is kept, and no surface, so that a
+    // Under the tiles the lens fills nothing was shaded and nothing is seen: nothing is kept, and no surface, so that a
     // pixel whose history comes from there takes none.
-    if (on_screen && lens_prefilled(texel_fetch(depth, centre_at, 0).x)) {
-        resolved[at] = vec4(0.0);
+    if (on_screen && lens_filled(texel_fetch(depth, centre_at, 0).x, texel_fetch(frame_light, centre_at, 0).a)) {
+        resolved[at] = lens_unseen;
         resolved_depth[at] = far_away;
         resolved_toon[at] = 0.0;
     } else if (on_screen) {
@@ -144,7 +144,7 @@ compute(8, 8) {
                 closest = max(closest, weight);
                 // The lens's filled tiles are not surfaces: a pixel beside them moves and is revealed as its own do.
                 float depth_value = texel_fetch(depth, near, 0).x;
-                bool surface = !lens_prefilled(depth_value);
+                bool surface = !lens_filled(depth_value, lit.a);
                 if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;

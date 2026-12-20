@@ -337,6 +337,8 @@ using (var run = WithHeadset())
     CameraOf(run.World);
     RunFrames(run.Application, OneFrame);
     var headset = run.Service.Headset!;
+    (int Made, int SecondMade) lensesBegan = default;
+    headset.Began += () => lensesBegan = (renderer.LensMade, renderer.SecondEye?.LensMade ?? 0);
     // Taken as the session begins, after the plugin has made the renderer ready: the simulated runtime shows the game
     // at once, so the headset's first frame is drawn in the same frame.
     (int Resizes, int Made, Texture Mirror, SceneRenderer3D? Second, int SecondResizes, int SecondMade) began = default;
@@ -344,6 +346,8 @@ using (var run = WithHeadset())
                                     renderer.SecondEye?.OutputsMade ?? 0);
     RunFrames(run.Application, OneFrame);
     Check(headset.Timing.Ended == 1 && run.Simulated.LastFrame.LayerCount > 0, $"the session began and its first frame was drawn: {headset.Timing}");
+    Check(lensesBegan.Made > 0 && lensesBegan.SecondMade > 0 && renderer.LensMade == lensesBegan.Made && renderer.SecondEye!.LensMade == lensesBegan.SecondMade,
+          $"the lenses' hidden areas were placed on the eyes and their pipelines made as the session began, the first frame making none: {lensesBegan}, then {renderer.LensMade - lensesBegan.Made} and {renderer.SecondEye?.LensMade - lensesBegan.SecondMade} more");
     Check(began.Second is not null && !began.Mirror.IsNone, "the second eye and the window's mirror were made as the session began");
     Check(renderer.SecondEye == began.Second && renderer.Resizes == began.Resizes && began.Second!.Resizes == began.SecondResizes,
           $"and the headset's first frame made no renderer and sized none again: {renderer.Resizes - began.Resizes}, {began.Second?.Resizes - began.SecondResizes} resizes");

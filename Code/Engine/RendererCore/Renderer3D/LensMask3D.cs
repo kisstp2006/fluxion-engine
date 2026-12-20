@@ -6,67 +6,142 @@ using Fluxion.Rhi;
 namespace Fluxion.Renderer3D;
 
 /// <summary>
-/// The eye's <see cref="HiddenArea3D"/> as its renderer draws it, made again when the area, the eye's lens or the drawn
-/// size changes. The hidden triangles are painted over the picture at the clear colour (lens-clear.fxs) and into the
-/// depth handed to the headset at nothing (lens-depth.fxs). The tiles of <see cref="TilePixels"/> it hides together with
-/// every tile round them have their depth filled at the near plane before the prepass, so that no surface is drawn,
-/// shaded or lit there, and the passes that read the depth leave them out (lighting.fxs, <c>lens_prefilled</c>). The
-/// ring of hidden tiles next to what the eye sees is shaded as before: what the gathering, the antialiasing and the
-/// filters read around a seen pixel stays as it was.
+/// The eye's <see cref="HiddenArea3D"/> as its renderer draws it. Its triangles are painted over the picture at the
+/// clear colour (lens-clear.fxs) and into the depth handed to the headset at nothing (lens-depth.fxs). Every surface is
+/// drawn into the frame's depth as without the area, so that what reads that depth sees the scene: the culling, the
+/// streaming, the shadows and the fog. Once they have read it, the hidden tiles of <see cref="TilePixels"/> farther from
+/// every seen pixel than the frame's <see cref="Margin"/> have their depth filled at the near plane (lens-fill.fxs),
+/// where nothing is shaded; the temporal resolve keeps nothing of them (lighting.fxs, <c>lens_filled</c>). The margin is
+/// how far round it a seen pixel's picture reads through the passes on, one after another, and how far the view's last
+/// move, taken <see cref="MoveAhead"/> times over, carries the picture over the <see cref="HistoryFrames"/> frames of
+/// history it holds; a pass whose reach has no bound, the refraction, fills nothing, nor does a frame with no view
+/// before it. So what the eye sees is drawn as without the area while it is still and while its view moves no faster
+/// than that: a view that jumps, as at a cut, or a thing that moves across the ring by itself, may give the ring's outer
+/// pixels a shorter history for a frame. The meter and the glow count only what the lenses show and the ring of hidden
+/// pixels round it that is shaded: they take nothing of the filled tiles (<c>lens_unseen</c>). The area is placed again
+/// when the drawn size changes, or the eye's lens moves it on the picture by <see cref="Moved"/> or more.
 /// </summary>
 internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisposable
 {
     public const int TilePixels = 8;
-    private const int TriangleCorners = 3;
+    /// <summary>How far, in pixels, the lens must move a point of the area on the picture for it to be placed again.</summary>
+    private const float Moved = 1f / 8;
+    /// <summary>How many times its last frame's move the view is taken to move by the next.</summary>
+    private const float MoveAhead = 2;
+    /// <summary>The frames of the gathered history whose moves the margin holds: a seen pixel's history reaches that many
+    /// frames back into the ring before it comes to a filled tile. Two were the fewest that kept a turning view's picture
+    /// as without the area to the last of its eight bits.</summary>
+    private const float HistoryFrames = 3;
+    /// <summary>How far off a point of the picture is taken to be when the view's turn alone moves it.</summary>
+    private const float FarAway = 10_000;
+    /// <summary>A tile with no seen pixel anywhere on the picture.</summary>
+    private const int Unreached = int.MaxValue / 2;
+    private const uint MarginBytes = 16;
     private static readonly VertexAttribute[] Corner = [new(0, VertexFormat.Float3)];
     private static readonly uint CornerStride = (uint)Unsafe.SizeOf<Vector3>();
-    private static readonly DepthState Overwrite = new(true, true, Compare.Always);
     private static readonly DepthState NoDepth = new(false, false);
 
     private readonly List<Vector3> _corners = [];
     private byte[] _hidden = [];
-    private bool[] _full = [];
-    private GpuBuffer _buffer;
-    private Pipeline _depth, _clear;
-    private Format _depthFormat, _clearFormat;
+    private int[] _rings = [];
+    private GpuBuffer _buffer, _margin;
+    private Pipeline _depth, _fill, _clear;
+    private Format _depthFormat, _fillFormat, _clearFormat;
     private HiddenArea3D? _area;
     private int _revision;
-    private FieldOfView3D _lens;
+    /// <summary>The tangents of the lens the area was placed for: left, right, up and down.</summary>
+    private Vector4 _tangents;
     private uint _width, _height;
+    /// <summary>The hidden triangles' corners, first in the buffer at depth nought, and the tiles' after them, each with
+    /// how far its tile is from the nearest seen pixel.</summary>
+    private uint _triangleCorners, _tileCorners;
+    /// <summary>How far the farthest tile is from the nearest seen pixel: a margin as wide fills nothing.</summary>
+    private float _farthest;
 
     /// <summary>Whether the eye this frame draws hides anything.</summary>
     public bool On { get; private set; }
 
-    /// <summary>The hidden triangles' corners, first in the buffer, at depth nought.</summary>
-    public uint TrianglesCorners { get; private set; }
+    /// <summary>How far round every seen pixel, in pixels, the hidden tiles are left unfilled this frame.</summary>
+    public float Margin { get; private set; }
 
-    /// <summary>The corners of the rectangles over the filled tiles, after the triangles', at depth one.</summary>
-    public uint TilesCorners { get; private set; }
+    /// <summary>Whether this frame fills any tile.</summary>
+    public bool Fills => On && Margin < _farthest;
 
-    /// <summary>The tiles filled, in which nothing is shaded, and those the drawn picture has.</summary>
-    public int FilledTiles { get; private set; }
-    public int Tiles { get; private set; }
+    /// <summary>How many times the area was placed on the picture or a pipeline made, for the tests.</summary>
+    public int Made { get; private set; }
 
-    /// <summary>Readies the frame: for an eye, its area made again where it changed; for a picture that is not an eye's,
-    /// nothing hidden.</summary>
+    /// <summary>Readies the frame: for an eye, its area placed again where it changed; for a picture that is not an
+    /// eye's, nothing hidden.</summary>
     public void Prepare(bool stereo, in StereoEye3D eye, uint width, uint height)
     {
-        if (stereo) Update(eye.Hidden, eye.Lens, width, height);
-        On = stereo && TrianglesCorners > 0;
+        if (stereo) Place(eye.Hidden, eye.Lens, width, height);
+        On = stereo && _triangleCorners > 0;
     }
 
-    /// <summary>Clears <paramref name="depth"/>, <paramref name="width"/> by <paramref name="height"/>, to nothing and
-    /// fills the hidden tiles at the near plane, before the prepass.</summary>
-    public void FillDepth(CommandList list, Texture depth, Format format, uint width, uint height)
+    /// <summary>Made ready before <paramref name="eye"/>'s first frame: its area placed on the picture drawn
+    /// <paramref name="width"/> by <paramref name="height"/>, and the pipelines that draw it into depth of
+    /// <paramref name="depthFormat"/> and pictures of <paramref name="pictureFormat"/>.</summary>
+    public void Ready(in StereoEye3D eye, uint width, uint height, Format depthFormat, Format pictureFormat)
     {
-        list.BeginPass(new PassDesc { Depth = new DepthAttachment { Texture = depth, Load = LoadOp.Clear, ClearDepth = 0 } });
+        Place(eye.Hidden, eye.Lens, width, height);
+        if (eye.Hidden is not { IsEmpty: false }) return;
+        DepthPipeline(depthFormat);
+        FillPipeline(depthFormat);
+        ClearPipeline(pictureFormat);
+    }
+
+    /// <summary>The frame's <see cref="Margin"/>: <paramref name="reads"/>, how far round it a seen pixel's picture reads,
+    /// and how far the view's move from <paramref name="before"/> to <paramref name="now"/> carried a point of the picture
+    /// no nearer than <paramref name="nearest"/> along <paramref name="forward"/> from <paramref name="eye"/>, as many times
+    /// as the next frame may move more and the margin holds frames. A frame with no view before it, whose move is not
+    /// known, fills nothing.</summary>
+    public void Reach(float reads, in Matrix4x4 now, in Matrix4x4? before, Vector3 eye, Vector3 forward, float nearest)
+    {
+        Margin = before is { } then ? reads + HistoryFrames * MoveAhead * Travelled(now, then, eye, forward, nearest) : float.PositiveInfinity;
+        if (!Fills) return;
+        if (_margin.IsNone) _margin = device.CreateBuffer(BufferKind.Uniform, MarginBytes, true, "3D lens's margin");
+        Span<float> block = [Margin, 0, 0, 0];
+        device.UpdateBuffer<float>(_margin, 0, block);
+    }
+
+    /// <summary>The farthest, in pixels across or down, the view's move from <paramref name="before"/> to
+    /// <paramref name="now"/> carried a point of the picture: weighed at its corners, the middles of its sides and its
+    /// middle, at <paramref name="nearest"/> along the view and far off.</summary>
+    private float Travelled(in Matrix4x4 now, in Matrix4x4 before, Vector3 eye, Vector3 forward, float nearest)
+    {
+        if (now == before) return 0;
+        if (!Matrix4x4.Invert(now, out var back)) return float.PositiveInfinity;
+        var half = new Vector2(_width, _height) / 2;
+        var farthest = 0f;
+        for (var down = -1; down <= 1; down++)
+            for (var across = -1; across <= 1; across++)
+            {
+                var place = new Vector2(across, down);
+                // Where the way through this place meets the near plane (one, as depth is reversed).
+                var onNear = Vector4.Transform(new Vector4(place, 1, 1), back);
+                var way = Vector3.Normalize(new Vector3(onNear.X, onNear.Y, onNear.Z) / onNear.W - eye);
+                var along = MathF.Max(Vector3.Dot(way, forward), float.Epsilon);
+                foreach (var distance in (ReadOnlySpan<float>)[nearest, FarAway])
+                {
+                    var then = Vector4.Transform(new Vector4(eye + way * (distance / along), 1), before);
+                    if (!(then.W > 0)) return float.PositiveInfinity;
+                    var moved = Vector2.Abs((new Vector2(then.X, then.Y) / then.W - place) * half);
+                    farthest = MathF.Max(farthest, MathF.Max(moved.X, moved.Y));
+                }
+            }
+        return farthest;
+    }
+
+    /// <summary>Fills the depth of <paramref name="format"/>, <paramref name="width"/> by <paramref name="height"/>, at the
+    /// near plane over the tiles farther than the margin from every seen pixel.</summary>
+    public void Fill(CommandList list, Texture depth, Format format, uint width, uint height)
+    {
+        list.BeginPass(new PassDesc { Depth = new DepthAttachment { Texture = depth, Load = LoadOp.Keep } });
         list.SetViewport(new Viewport(0, 0, width, height));
-        if (TilesCorners > 0)
-        {
-            list.SetPipeline(DepthPipeline(format));
-            list.SetVertexBuffer(0, _buffer);
-            list.Draw(TilesCorners, 1, TrianglesCorners);
-        }
+        list.SetPipeline(FillPipeline(format));
+        list.SetUniformBuffer(0, _margin, 0, MarginBytes);
+        list.SetVertexBuffer(0, _buffer);
+        list.Draw(_tileCorners, 1, _triangleCorners);
         list.EndPass();
     }
 
@@ -81,52 +156,69 @@ internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisp
     {
         list.SetPipeline(pipeline);
         list.SetVertexBuffer(0, _buffer);
-        list.Draw(TrianglesCorners);
+        list.Draw(_triangleCorners);
     }
 
-    private void Update(HiddenArea3D? area, in FieldOfView3D lens, uint width, uint height)
+    /// <summary>The area placed on the picture drawn <paramref name="width"/> by <paramref name="height"/> through
+    /// <paramref name="lens"/>, where it is not yet.</summary>
+    private void Place(HiddenArea3D? area, in FieldOfView3D lens, uint width, uint height)
     {
-        if (area == _area && (area is null || area.Revision == _revision) && lens == _lens && width == _width && height == _height) return;
-        (_area, _revision, _lens, _width, _height) = (area, area?.Revision ?? 0, lens, width, height);
-        (TrianglesCorners, TilesCorners, FilledTiles, Tiles) = (0, 0, 0, 0);
+        var tangents = new Vector4(MathF.Tan(lens.Left), MathF.Tan(lens.Right), MathF.Tan(lens.Up), MathF.Tan(lens.Down));
+        if (area == _area && width == _width && height == _height && (area is null || (area.Revision == _revision && !Moves(area, tangents)))) return;
+        (_area, _revision, _tangents, _width, _height) = (area, area?.Revision ?? 0, tangents, width, height);
+        (_triangleCorners, _tileCorners, _farthest) = (0, 0, 0);
         _corners.Clear();
         if (!_buffer.IsNone) device.Destroy(_buffer);
         _buffer = default;
-        var (left, right, up, down) = (MathF.Tan(lens.Left), MathF.Tan(lens.Right), MathF.Tan(lens.Up), MathF.Tan(lens.Down));
-        if (area is null || area.IsEmpty || !(right > left) || !(up > down) || width == 0 || height == 0) return;
+        if (area is null || area.IsEmpty || !(tangents.Y > tangents.X) || !(tangents.Z > tangents.W) || width == 0 || height == 0) return;
 
+        Made++;
         var pixels = (int)(width * height);
         if (_hidden.Length < pixels) _hidden = new byte[pixels];
         Array.Clear(_hidden, 0, pixels);
         var size = new Vector2(width, height);
-        // A point of the area on the picture, in pixels from its top left.
-        Vector2 Placed(Vector2 tangent) => new Vector2((tangent.X - left) / (right - left), (up - tangent.Y) / (up - down)) * size;
         var points = area.Points;
         var corners = area.Corners;
-        for (var first = 0; first < corners.Length; first += TriangleCorners)
+        for (var first = 0; first < corners.Length; first += HiddenArea3D.TriangleCorners)
         {
             if (corners[first] >= points.Length || corners[first + 1] >= points.Length || corners[first + 2] >= points.Length) continue;
-            var (a, b, c) = (Placed(points[(int)corners[first]]), Placed(points[(int)corners[first + 1]]), Placed(points[(int)corners[first + 2]]));
-            foreach (var corner in (ReadOnlySpan<Vector2>)[a, b, c]) _corners.Add(OnPicture(corner, size, 0));
-            Hide(a, b, c);
+            var (one, two, three) = (Placed(points[(int)corners[first]], tangents), Placed(points[(int)corners[first + 1]], tangents),
+                Placed(points[(int)corners[first + 2]], tangents));
+            foreach (var corner in (ReadOnlySpan<Vector2>)[one, two, three]) _corners.Add(OnPicture(corner, size, 0));
+            Hide(one, two, three);
         }
-        TrianglesCorners = (uint)_corners.Count;
-        if (TrianglesCorners == 0) return;
-        FillTiles(size);
-        TilesCorners = (uint)_corners.Count - TrianglesCorners;
+        _triangleCorners = (uint)_corners.Count;
+        if (_triangleCorners == 0) return;
+        AddTiles(size);
+        _tileCorners = (uint)_corners.Count - _triangleCorners;
         _buffer = device.CreateBuffer<Vector3>(BufferKind.Vertex, CollectionsMarshal.AsSpan(_corners), label: "3D lens's hidden area");
     }
+
+    /// <summary>Whether a lens of <paramref name="tangents"/> puts a point of <paramref name="area"/> <see cref="Moved"/>
+    /// or more from where the area was placed.</summary>
+    private bool Moves(HiddenArea3D area, Vector4 tangents)
+    {
+        if (tangents == _tangents) return false;
+        foreach (var point in area.Points)
+            if (Vector2.Distance(Placed(point, tangents), Placed(point, _tangents)) >= Moved) return true;
+        return false;
+    }
+
+    /// <summary>A point of the area on the picture, in pixels from its top left, through a lens of
+    /// <paramref name="tangents"/>.</summary>
+    private Vector2 Placed(Vector2 tangent, Vector4 tangents) =>
+        new Vector2((tangent.X - tangents.X) / (tangents.Y - tangents.X), (tangents.Z - tangent.Y) / (tangents.Z - tangents.W)) * new Vector2(_width, _height);
 
     /// <summary>A place on the picture in pixels as the vertex shader takes it, at <paramref name="depth"/>.</summary>
     private static Vector3 OnPicture(Vector2 place, Vector2 size, float depth) => new(place.X / size.X * 2 - 1, 1 - place.Y / size.Y * 2, depth);
 
     /// <summary>Marks the pixels whose middles the triangle covers, a row at a time.</summary>
-    private void Hide(Vector2 a, Vector2 b, Vector2 c)
+    private void Hide(Vector2 one, Vector2 two, Vector2 three)
     {
         var (width, height) = ((int)_width, (int)_height);
-        var top = Math.Max((int)MathF.Ceiling(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - 0.5f), 0);
-        var bottom = Math.Min((int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) - 0.5f), height);
-        ReadOnlySpan<(Vector2 From, Vector2 To)> edges = [(a, b), (b, c), (c, a)];
+        var top = Math.Max((int)MathF.Ceiling(MathF.Min(one.Y, MathF.Min(two.Y, three.Y)) - 0.5f), 0);
+        var bottom = Math.Min((int)MathF.Ceiling(MathF.Max(one.Y, MathF.Max(two.Y, three.Y)) - 0.5f), height);
+        ReadOnlySpan<(Vector2 From, Vector2 To)> edges = [(one, two), (two, three), (three, one)];
         for (var row = top; row < bottom; row++)
         {
             var middle = row + 0.5f;
@@ -144,88 +236,84 @@ internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisp
         }
     }
 
-    /// <summary>The rectangles, a run of tiles along each row of tiles, over the tiles hidden with all eight round them
-    /// (off the picture counts as hidden), after the triangles' corners.</summary>
-    private void FillTiles(Vector2 size)
+    /// <summary>The rectangles over the tiles with no seen pixel, a run of tiles as far from the nearest seen pixel along
+    /// each row of tiles, after the triangles' corners: each corner with that distance, in pixels across or down.</summary>
+    private void AddTiles(Vector2 size)
     {
         var (width, height) = ((int)_width, (int)_height);
         var (across, down) = ((width + TilePixels - 1) / TilePixels, (height + TilePixels - 1) / TilePixels);
-        Tiles = across * down;
-        if (_full.Length < Tiles) _full = new bool[Tiles];
+        if (_rings.Length < across * down) _rings = new int[across * down];
         for (var tileRow = 0; tileRow < down; tileRow++)
             for (var tile = 0; tile < across; tile++)
             {
-                var (x, y) = (tile * TilePixels, tileRow * TilePixels);
-                var (wide, tall) = (Math.Min(TilePixels, width - x), Math.Min(TilePixels, height - y));
-                var full = true;
-                for (var row = y; row < y + tall && full; row++) full = _hidden.AsSpan(row * width + x, wide).IndexOf((byte)0) < 0;
-                _full[tileRow * across + tile] = full;
+                var (left, top) = (tile * TilePixels, tileRow * TilePixels);
+                var (wide, tall) = (Math.Min(TilePixels, width - left), Math.Min(TilePixels, height - top));
+                var hidden = true;
+                for (var row = top; row < top + tall && hidden; row++) hidden = _hidden.AsSpan(row * width + left, wide).IndexOf((byte)0) < 0;
+                _rings[tileRow * across + tile] = hidden ? Unreached : 0;
             }
-        bool Full(int tile, int tileRow) => tile < 0 || tileRow < 0 || tile >= across || tileRow >= down || _full[tileRow * across + tile];
-        bool Filled(int tile, int tileRow)
-        {
-            for (var row = tileRow - 1; row <= tileRow + 1; row++)
-                for (var column = tile - 1; column <= tile + 1; column++)
-                    if (!Full(column, row)) return false;
-            return true;
-        }
+        // How many tiles, across, down or aslant, each is from the nearest with a seen pixel: from above and the left,
+        // then from below and the right. Off the picture nothing is seen.
+        int Ring(int tile, int tileRow) => tile < 0 || tileRow < 0 || tile >= across || tileRow >= down ? Unreached : _rings[tileRow * across + tile];
         for (var tileRow = 0; tileRow < down; tileRow++)
             for (var tile = 0; tile < across; tile++)
             {
-                if (!Filled(tile, tileRow)) continue;
+                var before = Math.Min(Math.Min(Ring(tile - 1, tileRow), Ring(tile - 1, tileRow - 1)), Math.Min(Ring(tile, tileRow - 1), Ring(tile + 1, tileRow - 1)));
+                _rings[tileRow * across + tile] = Math.Min(_rings[tileRow * across + tile], before + 1);
+            }
+        for (var tileRow = down - 1; tileRow >= 0; tileRow--)
+            for (var tile = across - 1; tile >= 0; tile--)
+            {
+                var after = Math.Min(Math.Min(Ring(tile + 1, tileRow), Ring(tile + 1, tileRow + 1)), Math.Min(Ring(tile, tileRow + 1), Ring(tile - 1, tileRow + 1)));
+                _rings[tileRow * across + tile] = Math.Min(_rings[tileRow * across + tile], after + 1);
+            }
+        for (var tileRow = 0; tileRow < down; tileRow++)
+            for (var tile = 0; tile < across; tile++)
+            {
+                var ring = _rings[tileRow * across + tile];
+                if (ring == 0) continue;
                 var start = tile;
-                while (tile + 1 < across && Filled(tile + 1, tileRow)) tile++;
-                FilledTiles += tile - start + 1;
+                while (tile + 1 < across && _rings[tileRow * across + tile + 1] == ring) tile++;
+                // A pixel of a tile so many tiles from one with a seen pixel is at least this far from that pixel.
+                var away = ring >= Unreached ? float.MaxValue : (ring - 1) * TilePixels + 1;
+                _farthest = MathF.Max(_farthest, away);
                 var topLeft = new Vector2(start * TilePixels, tileRow * TilePixels);
                 var bottomRight = Vector2.Min(new Vector2((tile + 1) * TilePixels, (tileRow + 1) * TilePixels), size);
                 var (topRight, bottomLeft) = (new Vector2(bottomRight.X, topLeft.Y), new Vector2(topLeft.X, bottomRight.Y));
                 foreach (var corner in (ReadOnlySpan<Vector2>)[topLeft, topRight, bottomRight, topLeft, bottomRight, bottomLeft])
-                    _corners.Add(OnPicture(corner, size, 1));
+                    _corners.Add(OnPicture(corner, size, away));
             }
     }
 
-    private Pipeline DepthPipeline(Format format)
-    {
-        if (_depth.IsNone || format != _depthFormat)
-        {
-            Replace(ref _depth, Make("lens-depth", Overwrite, [], format, depthOnly: true));
-            _depthFormat = format;
-        }
-        return _depth;
-    }
+    private Pipeline DepthPipeline(Format format) => Make(ref _depth, ref _depthFormat, "lens-depth", SceneRenderer3D.Overwrite, format, true);
 
-    private Pipeline ClearPipeline(Format format)
-    {
-        if (_clear.IsNone || format != _clearFormat)
-        {
-            Replace(ref _clear, Make("lens-clear", NoDepth, [format], Format.None, depthOnly: false));
-            _clearFormat = format;
-        }
-        return _clear;
-    }
+    private Pipeline FillPipeline(Format format) => Make(ref _fill, ref _fillFormat, "lens-fill", SceneRenderer3D.Overwrite, format, true);
 
-    private Pipeline Make(string name, DepthState depth, Format[] colours, Format depthFormat, bool depthOnly)
+    private Pipeline ClearPipeline(Format format) => Make(ref _clear, ref _clearFormat, "lens-clear", NoDepth, format, false);
+
+    /// <summary>The pipeline <paramref name="name"/> draws with into a depth (where <paramref name="depthOnly"/>) or a
+    /// picture of <paramref name="format"/>, made again where it was made for another.</summary>
+    private Pipeline Make(ref Pipeline pipeline, ref Format madeFor, string name, DepthState depth, Format format, bool depthOnly)
     {
+        if (!pipeline.IsNone && format == madeFor) return pipeline;
+        if (!pipeline.IsNone) device.Destroy(pipeline);
         var (shader, _) = shaders.Create(name, depthOnly: depthOnly);
-        var pipeline = device.CreatePipeline(new PipelineSetup
+        pipeline = device.CreatePipeline(new PipelineSetup
         {
             Shader = shader, Attributes = Corner, Buffers = [new VertexBufferLayout(CornerStride)], Depth = depth, Cull = Cull.None,
-            ColorFormats = colours, DepthFormat = depthFormat, Label = name,
+            ColorFormats = depthOnly ? [] : [format], DepthFormat = depthOnly ? format : Format.None, Label = name,
         });
         device.Destroy(shader);
+        madeFor = format;
+        Made++;
         return pipeline;
-    }
-
-    private void Replace(ref Pipeline pipeline, Pipeline made)
-    {
-        if (!pipeline.IsNone) device.Destroy(pipeline);
-        pipeline = made;
     }
 
     public void Dispose()
     {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_depth, _clear])
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_depth, _fill, _clear])
             if (!pipeline.IsNone) device.Destroy(pipeline);
-        if (!_buffer.IsNone) device.Destroy(_buffer);
+        foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_buffer, _margin])
+            if (!buffer.IsNone) device.Destroy(buffer);
     }
 }

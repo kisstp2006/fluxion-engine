@@ -9,7 +9,8 @@ namespace Fluxion.Renderer3D;
 /// </summary>
 public sealed class HiddenArea3D
 {
-    private const int TriangleCorners = 3;
+    /// <summary>How many of <see cref="Corners"/> make a triangle.</summary>
+    public const int TriangleCorners = 3;
 
     private Vector2[] _points = [];
     private uint[] _corners = [];
