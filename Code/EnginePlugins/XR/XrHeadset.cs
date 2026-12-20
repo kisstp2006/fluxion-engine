@@ -318,19 +318,28 @@ public sealed class XrHeadset : IDisposable
                 return;
             }
 
-        var toHead = Quaternion.Inverse(Head.Orientation);
+        PlaceEyes(Head);
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            _eyes[eye].Color = ColorOf(eye).Current;
+            _eyes[eye].Depth = _chains[EyeCount + eye]?.Current ?? default;
+        }
+        IsDrawing = true;
+    }
+
+    /// <summary>The eyes where the views the runtime located put them about <paramref name="head"/>, seeing through their
+    /// lenses.</summary>
+    private void PlaceEyes(in Posef head)
+    {
+        var toHead = Quaternion.Inverse(head.Orientation);
         for (var eye = 0; eye < EyeCount; eye++)
         {
             ref var drawn = ref _eyes[eye];
-            var pose = _views[eye].Pose;
-            var fov = _views[eye].Fov;
-            drawn.Position = Vector3.Transform(pose.Position - Head.Position, toHead);
+            var (pose, fov) = (_views[eye].Pose, _views[eye].Fov);
+            drawn.Position = Vector3.Transform(pose.Position - head.Position, toHead);
             drawn.Rotation = toHead * pose.Orientation;
             drawn.Lens = new FieldOfView3D(fov.AngleLeft, fov.AngleRight, fov.AngleUp, fov.AngleDown);
-            drawn.Color = ColorOf(eye).Current;
-            drawn.Depth = _chains[EyeCount + eye]?.Current ?? default;
         }
-        IsDrawing = true;
     }
 
     /// <summary>
@@ -476,13 +485,15 @@ public sealed class XrHeadset : IDisposable
             while (_instance.PollEvent(out var happened))
             {
                 if (happened.Kind == XrEventKind.InstanceLossPending) Lose(InstanceGoing);
-                if (happened.Kind == XrEventKind.VisibilityMaskChanged && happened.Session == session) ReadHiddenArea(session, happened.ViewIndex);
+                if (happened.Kind == XrEventKind.VisibilityMaskChanged && happened.Session == session && happened.ViewConfiguration == ViewConfigurationType.PrimaryStereo)
+                    ReadHiddenArea(session, happened.ViewIndex);
                 if (happened.Kind != XrEventKind.SessionStateChanged || happened.Session != session) continue;
                 switch (happened.State)
                 {
                     case SessionState.Ready:
                         session.Begin();
                         AskForRefreshRate(session);
+                        ReadLenses(session, happened.Time);
                         for (var eye = 0; eye < EyeCount; eye++) ReadHiddenArea(session, eye);
                         Began?.Invoke();
                         break;
@@ -503,6 +514,15 @@ public sealed class XrHeadset : IDisposable
             // The session was begun or ended just as the runtime lost it: it is done with all the same.
             Lose($"a call to the runtime failed: {failure.Message}");
         }
+    }
+
+    /// <summary>The eyes and their lenses where the runtime puts them at <paramref name="time"/>, into <see cref="Eye"/>
+    /// before their first frame, so that what is drawn through them can be made ready; each frame puts them again.</summary>
+    private void ReadLenses(XrSession session, long time)
+    {
+        if (time > 0 && session.LocateViews(time, _play!, _views, out var viewsFound) >= 0 && _view!.Locate(_play!, time, out var head) >= 0 &&
+            Tracked(viewsFound, head.Flags))
+            PlaceEyes(head.Pose);
     }
 
     /// <summary>What <paramref name="eye"/>'s lens hides, read again from the runtime into <see cref="Eye"/>: none where the

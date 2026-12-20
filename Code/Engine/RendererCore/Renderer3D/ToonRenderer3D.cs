@@ -110,6 +110,8 @@ internal sealed class ToonRenderer3D : IDisposable
     public bool Shadows => _tiles > 0;
     /// <summary>Whether line art is drawn this frame.</summary>
     public bool LineArt { get; private set; }
+    /// <summary>How far round a pixel, in pixels, the line art reads the depth for its widest line (line-art.fxs).</summary>
+    public float LineReach { get; private set; }
     /// <summary>Whether the atlas was made this frame, in the placeholder's place.</summary>
     public bool AtlasMade { get; private set; }
 
@@ -263,6 +265,7 @@ internal sealed class ToonRenderer3D : IDisposable
             if (!_seen[slot]) _characters[slot] = EntityId.None;
         var lineScale = height / LineHeight;
         LineArt = settings.LineArt && settings.LineWidth > 0 && settings.LineStrength > 0;
+        LineReach = MathF.Max(MathF.Floor(settings.LineWidest * lineScale + 0.5f), 1);
         var header = MemoryMarshal.Cast<byte, Vector4>(_block.AsSpan(0, HeaderBytes));
         header[0] = new Vector4(MathF.Max(settings.Bands, 0), MathF.Max(settings.Floor, 0), settings.OwnTonemap ? (float)settings.Tonemap : -1, 0);
         header[1] = new Vector4(settings.LineWidth * lineScale, MathF.Max(settings.LineDepth, 0.0001f), MathF.Max(settings.LineCrease, 0),

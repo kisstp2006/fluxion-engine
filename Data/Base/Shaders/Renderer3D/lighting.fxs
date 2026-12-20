@@ -52,7 +52,7 @@ uniform Lighting : 2 {
 // light_flags past the kinds of light lights.fxs names: whether local exposure is on, whether the world has a sky
 // (sky.fxs) to light the surfaces with and to put aerial perspective on them, whether temporal antialiasing
 // resolves the frame, and whether a headset's lens hides tiles of the eye drawn, their depth filled at the near plane
-// before the prepass (lens-depth.fxs).
+// before they are shaded (lens-fill.fxs).
 const uint lighting_local_exposure = 8u;
 const uint lighting_has_sky = 32u;
 const uint lighting_temporal = 512u;
@@ -77,8 +77,12 @@ float frame_exposure() {
     return exposure_of(texel_fetch(exposure_state, ivec2(0, 0), 0));
 }
 
-// Whether a pixel of depth_value is under the tiles the lens hides: nothing was drawn or shaded there, and nothing is
-// seen.
-bool lens_prefilled(float depth_value) {
-    return (light_flags & lighting_lens) != 0u && depth_value >= 1.0;
+// Whether a pixel of depth_value, its light's alpha light_alpha, is under the tiles the lens fills: at the near plane,
+// where nothing was shaded and its light left clear.
+bool lens_filled(float depth_value, float light_alpha) {
+    return (light_flags & lighting_lens) != 0u && depth_value >= 1.0 && light_alpha <= 0.0;
 }
+
+// What the temporal resolve keeps of such a pixel: nothing, no light and no coverage, so that the meter and the glow
+// count only what the lenses show.
+const vec4 lens_unseen = vec4(0.0);

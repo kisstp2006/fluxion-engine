@@ -111,7 +111,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What is drawn after the opaque surfaces is drawn where it is in front of them, and hides nothing after it.</summary>
     private static readonly DepthState InFront = new(true, false, Compare.Greater);
     private static readonly DepthState CutInFront = new(true, true, Compare.Greater);
-    private static readonly DepthState Overwrite = new(true, true, Compare.Always);
+    /// <summary>What is drawn into the depth replaces what was there.</summary>
+    internal static readonly DepthState Overwrite = new(true, true, Compare.Always);
+    /// <summary>How far round it, in drawn pixels, a pixel's picture reads the frame through each pass that reads round
+    /// it, each with a pixel for its filter: the temporal resolve's neighbours and its history's filter (taa.fxs), FSR's,
+    /// SMAA's edges and their ends past its search, and the subsurface scattering's farthest step (subsurface.fxs).</summary>
+    private const float TemporalReads = 3, FsrReads = 4, SmaaReads = 4, SubsurfaceReads = 65;
     /// <summary>The farthest the particles' sort keys reach, in metres, where the camera's far plane is farther.</summary>
     private const float FarthestSort = 10000;
     /// <summary>Light times its opacity over what is behind, and the opacity added to the alpha, which past one is how
@@ -276,8 +281,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Pipeline _mirror;
     private Format _mirrorFormat;
     private int _mirrorPass;
-    // What the eye drawn has hidden by its headset's lens: filled before the prepass and painted over the picture.
+    // What the eye drawn has hidden by its headset's lens: filled before it is shaded and painted over the picture.
     private readonly LensMask3D _lens;
+    private int _lensFillPass;
     private uint _windowWidth, _windowHeight;
     private Format _windowFormat;
     private Vector4 _background;
@@ -664,6 +670,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// one where nothing was shaded: for the tests.</summary>
     internal Texture ShadedSurfaces => _surfaces;
 
+    /// <summary>How many times the lens's hidden area was placed on the eye's picture or a pipeline made for it, for the
+    /// tests.</summary>
+    internal int LensMade => _lens.Made;
+
     /// <summary>A colour texture's texels as they are, four floats each, the top row first: half floats and ten-bit
     /// ones too, which the rhi reads back only as eight bits. What an HDR capture reads.</summary>
     public void ReadLinear(Texture texture, Span<float> into)
@@ -876,6 +886,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if ((_owner ?? this)._fog.GridOn) _fog.MakeFor(_width, _height);
         if (!_graph.Compiled) _graph.Compile();
         MakeTone(format);
+        // The lens's hidden area placed on the eye's picture, and its pipelines.
+        _lens.Ready(eye, _width, _height, DepthFormat, format);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
@@ -1126,7 +1138,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
         _graph.SetEnabled(_outlinePrepassPass, lit && _toon.OutlineCount > 0);
         _graph.SetEnabled(_outlinePass, lit && _toon.OutlineCount > 0);
-        _graph.SetEnabled(_lineArtPass, lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0);
+        var lineArt = lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0;
+        _graph.SetEnabled(_lineArtPass, lineArt);
         _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
         _graph.SetEnabled(_tonePass, capturing is null);
         _graph.SetEnabled(_mirrorPass, mirrored);
@@ -1138,6 +1151,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_localSplatPass, _meteredOn);
         _graph.SetEnabled(_localBlurPass, _meteredOn);
         _graph.SetEnabled(_adaptPass, _meteredOn);
+        if (_lens.On)
+            _lens.Reach(LensReads(lineArt, scatters), _camera.PlainViewProjection, _hasPrevious ? _previousPlain : null, _camera.Eye, _camera.Forward,
+                MathF.Max(_shadows.NearestSeen, _camera.Near));
+        _graph.SetEnabled(_lensFillPass, _lens.Fills);
         _shadows.SetEnabled(_graph);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _sky.Enable(_graph);
@@ -1589,6 +1606,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
             .Reads(_gPool).Draws(_gSheets).Index;
         _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
+        _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
@@ -1839,22 +1857,30 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.DispatchIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Emit + phase));
     }
 
-    /// <summary>The prepass's targets, cleared for the first phase, but for the depth where the lens hides tiles, which
-    /// <see cref="FillLens"/> cleared and filled at them.</summary>
     private PassDesc PrepassTargets(uint phase)
     {
         var load = phase == GpuConstants.FirstPhase ? LoadOp.Clear : LoadOp.Keep;
         var pass = new PassDesc { ColorCount = 1 };
         pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gPrepass), Load = load, ClearColor = new Color4(0, 0, 0, 0) };
-        pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = _lens.On ? LoadOp.Keep : load, ClearDepth = 0 };
+        pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = load, ClearDepth = 0 };
         return pass;
     }
 
-    /// <summary>Before the first phase's prepass, the depth of the tiles the lens hides filled at the near plane, so that
-    /// no surface is drawn or shaded there.</summary>
-    private void FillLens(CommandList list, uint phase)
+    /// <summary>The "lens fill" pass: once what reads the scene's depth has read it, the depth of the tiles the lens hides
+    /// beyond the frame's margin filled at the near plane, where nothing is then shaded.</summary>
+    private void FillLens(CommandList list) => _lens.Fill(list, _graph.TextureOf(_gDepth), DepthFormat, _width, _height);
+
+    /// <summary>How far round it, in drawn pixels, what a seen pixel shows reads the frame through the passes on, one
+    /// after another (LensMask3D); without end where a refraction may read it anywhere.</summary>
+    private float LensReads(bool lineArt, bool scatters)
     {
-        if (phase == GpuConstants.FirstPhase && _lens.On) _lens.FillDepth(list, _graph.TextureOf(_gDepth), DepthFormat, _width, _height);
+        if (_after.Refracts) return float.PositiveInfinity;
+        var reads = _temporalOn ? TemporalReads : 0;
+        if (_fsrOn) reads += FsrReads;
+        if (_post.SmaaOn) reads += (_post.SmaaSearch + SmaaReads) * _width / (float)Math.Max(_outWidth, 1);
+        if (lineArt) reads += _toon.LineReach;
+        if (scatters) reads += SubsurfaceReads;
+        return reads + _sky.CloudReach(_width);
     }
 
     /// <summary>The mesh decals into the decal buffer's layers, a pass each, over the frame's depth.</summary>
@@ -1883,7 +1909,6 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private void PrepassCompute(CommandList list, uint phase)
     {
-        FillLens(list, phase);
         list.BeginPass(PrepassTargets(phase));
         list.SetViewport(new Viewport(0, 0, _width, _height));
         list.SetPipeline(_prepass);
@@ -1910,7 +1935,6 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     private void PrepassMesh(CommandList list, uint phase)
     {
-        FillLens(list, phase);
         list.BeginPass(PrepassTargets(phase));
         list.SetViewport(new Viewport(0, 0, _width, _height));
         for (var kind = GpuConstants.SolidKind; kind <= GpuConstants.MaskedKind; kind++)
