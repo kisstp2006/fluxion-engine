@@ -33,6 +33,9 @@ public sealed class DevelopmentRun : IDisposable
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(250);
 
     private readonly string _game, _plugins;
+    private string? _output;
+    private string? _gameAssembly;
+    private DevelopmentIcons? _icons;
     private readonly Lock _guard = new();
     private readonly AutoResetEvent _changed = new(false);
     private readonly List<ulong> _ready = [];
@@ -46,8 +49,8 @@ public sealed class DevelopmentRun : IDisposable
     private DevelopmentRun(string folder)
     {
         ProjectFolder = Path.GetFullPath(folder);
-        _game = Path.Combine(ProjectFolder, ProjectTemplate.GameFolder, ProjectTemplate.GameFolder + ".csproj");
-        _plugins = Path.Combine(ProjectFolder, ProjectTemplate.PluginsFolder, ProjectTemplate.PluginsFolder + ".csproj");
+        _game = Path.GetFullPath(ProjectTemplate.GameProject, ProjectFolder);
+        _plugins = Path.GetFullPath(ProjectTemplate.PluginsProject, ProjectFolder);
         Scripting = new ScriptingHost();
         ScriptingHost.Development = Scripting;
         Scripting.Host.Reloaded += Said;
@@ -72,15 +75,31 @@ public sealed class DevelopmentRun : IDisposable
     public static DevelopmentRun Start(string folder)
     {
         var run = new DevelopmentRun(folder);
-        if (File.Exists(run._plugins))
+        AssemblyLoadContext.Default.Resolving += run.ResolveAssembly;
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll += run.ResolveNative;
+        try
         {
-            run.Scripting.Host.Load(run._plugins, [], out var plugins);
-            run.PluginsModule = plugins;
+            if (File.Exists(run._plugins)) run.PluginsModule = run.Load(run._plugins);
+            run.GameModule = run.Load(run._game);
+            return run;
         }
-        run.Scripting.Host.Load(run._game, [], out var game);
-        run.GameModule = game;
-        if (run.Scripting.CSharp.CodeOf(game)?.OutputFolder is { } output) run.FindEngineIn(output);
-        return run;
+        catch
+        {
+            run.Dispose();
+            throw;
+        }
+    }
+
+    // The host checks API stamps and initializes plugins during Load, so its dependencies
+    // must already be resolvable. Hand it the same build to avoid building twice.
+    private ulong Load(string project)
+    {
+        var built = ProjectBuild.Run(project);
+        _output = Path.GetDirectoryName(built.AssemblyPath);
+        if (project == _game) _gameAssembly = built.AssemblyPath;
+        Scripting.CSharp.Built(built);
+        Scripting.Host.Load(project, [], out var module);
+        return module;
     }
 
     /// <summary>Runs the Game assembly's program with <paramref name="arguments"/>, reloading its code as the files
@@ -111,6 +130,8 @@ public sealed class DevelopmentRun : IDisposable
 
     private void Joined(GameApplication application)
     {
+        if (OperatingSystem.IsWindows() && application.Window is { } window && _gameAssembly is not null)
+            (_icons ??= new DevelopmentIcons(_gameAssembly)).Apply(window.NativeHandle);
         Scripting.CSharp.Attach(application);
         application.FrameStarting += LoadBuilt;
     }
@@ -118,15 +139,13 @@ public sealed class DevelopmentRun : IDisposable
     /// <summary>The engine's plugins the game references, and their native libraries, are found in its output folder:
     /// the engine's core is this program's own.</summary>
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = RunsCode)]
-    private void FindEngineIn(string output)
-    {
-        AssemblyLoadContext.Default.Resolving += (context, name) =>
-            Path.Combine(output, name.Name + ".dll") is var path && File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
-        AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, name) =>
-            Path.Combine(output, name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll") is var path && File.Exists(path)
-                ? NativeLibrary.Load(path)
-                : 0;
-    }
+    private Assembly? ResolveAssembly(AssemblyLoadContext context, AssemblyName name) =>
+        _output is { } output && Path.Combine(output, name.Name + ".dll") is var path && File.Exists(path)
+            ? context.LoadFromAssemblyPath(path) : null;
+
+    private nint ResolveNative(Assembly _, string name) =>
+        _output is { } output && Path.Combine(output, name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll") is var path
+            && File.Exists(path) ? NativeLibrary.Load(path) : 0;
 
     /// <summary>Watches the project's C# files; each change is built after the files stay quiet.</summary>
     public void Watch()
@@ -285,6 +304,9 @@ public sealed class DevelopmentRun : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        AssemblyLoadContext.Default.Resolving -= ResolveAssembly;
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll -= ResolveNative;
+        _icons?.Dispose();
         _changed.Set();
         _watcher?.Dispose();
         foreach (var compiler in _compilers.Values) compiler.Dispose();

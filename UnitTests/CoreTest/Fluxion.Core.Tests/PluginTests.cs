@@ -195,12 +195,21 @@ internal static partial class Program
     private static void NewProjects()
     {
         var engine = EngineFolder();
+        ProjectStarters(engine);
         var folder = NewFolder("new-game");
         var written = ProjectTemplate.Create(folder, "Meadow", engine);
         Check(written.Contains("Meadow.slnx") && written.Contains("Game/Game.csproj") && written.Contains("Plugins/Plugins.csproj")
               && written.Contains("Directory.Build.props") && written.Contains(ProjectTemplate.MainScenePath + ".uid"), "a game's files: " + string.Join(", ", written));
         Check(File.ReadAllText(Path.Combine(folder, "Directory.Build.props")).Contains("Fluxion.props") && !File.ReadAllText(Path.Combine(folder, "Game", "Program.cs")).Contains('\r'),
               "its props bring in the engine's, its text has LF line ends");
+        var game = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Game", "Game.csproj"));
+        var icon = game.Descendants("ApplicationIcon").Single().Value;
+        var localIcon = Path.Combine(folder, "Game", icon);
+        var templateIcon = Path.Combine(new ProjectCatalog(engine).Templates, "common", "Game", icon);
+        Check(icon == "icon.ico" && File.ReadAllBytes(localIcon).SequenceEqual(File.ReadAllBytes(templateIcon)),
+              "the game uses a local copy of the wizard icon");
+        File.WriteAllBytes(localIcon, [1, 2, 3]);
+        Check(new FileInfo(templateIcon).Length > 3, "replacing the game icon leaves the common template unchanged");
         using (var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName))))
         {
             var mainId = File.ReadAllText(Path.Combine(folder, "scenes", "main.json.uid")).Trim();
@@ -242,6 +251,64 @@ internal static partial class Program
         var spread = FrameStats.Spread.Of([5, 1, 4, 2, 3, 100, 6, 7, 8, 9]);
         Check(Math.Abs(spread.Mean - 14.5) < 1e-9 && spread.P50 == 6 && spread.P95 == 100 && spread.Max == 100,
               "the spread of a frame's times: the mean, the middle, the slow ones, the slowest");
+    }
+
+    private static void ProjectStarters(string engine)
+    {
+        var catalog = new ProjectCatalog(engine);
+        var folder = Path.Combine(NewFolder("starters"), "Games & Demos");
+        Check(!ProjectTemplate.IsName("class") && !ProjectTemplate.IsName("NUL") && !ProjectTemplate.IsName("Program")
+              && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
+        Check(Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", "invalid"))
+              && Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", modules: ["Missing"]))
+              && Throws<ArgumentException>(() => ProjectTemplate.Plan(catalog, folder, "Game", projectName: "../bad")),
+              "unknown templates, modules and unsafe solution names are rejected");
+
+        const string title = "Égi \"Utazás\" & {{ModuleReferences}}";
+        var plan = ProjectTemplate.Plan(catalog, folder, title, "2D", ["physics2d", "Renderer2D", "Physics2D"]);
+        Check(!Directory.Exists(folder) && plan.Modules.Select(m => m.Id).SequenceEqual(["Renderer2D", "Physics2D"]),
+              "preview resolves the template and dependencies once without creating the folder");
+        plan.Create();
+        using var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName)));
+        Check(project.Name == title && project.EnabledPlugins.SequenceEqual(["Renderer2D", "Physics2D"])
+              && File.ReadAllText(Path.Combine(folder, "Game/Program.cs")).Contains("{{ModuleReferences}}"),
+              "display titles survive JSON and C# escaping without template substitution");
+        var refs = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Plugins/Plugins.csproj")).Descendants("ProjectReference");
+        Check(refs.Select(r => (string?)r.Attribute("Include")).SequenceEqual(plan.Modules.Select(m => "$(FluxionEngine)" + m.Project)),
+              "each enabled plugin has its own build reference");
+        Check(plan.Files.Contains("Assets/Balloon.png") && plan.Files.Where(p => p.EndsWith(".png")).All(p =>
+              AssetId.TryParse(File.ReadAllText(Path.Combine(folder, p + ".uid")), out _)), "2D images have asset IDs");
+        var projects = System.Xml.Linq.XDocument.Load(plan.Solution).Descendants("Project")
+            .Select(p => Path.GetFullPath((string)p.Attribute("Path")!, folder)).ToArray();
+        Check(projects.All(File.Exists) && projects.Distinct(StringComparer.OrdinalIgnoreCase).Count() == projects.Length
+              && projects.Any(p => Path.GetFileName(p) == "Fluxion.Ecs.Generators.csproj")
+              && projects.Any(p => Path.GetFileName(p) == "Fluxion.Renderer2D.csproj")
+              && !projects.Any(p => Path.GetFileName(p) == "Fluxion.Renderer3D.csproj"),
+              "Visual Studio can load the selected modules and their transitive references exactly once");
+        foreach (var id in (string[])["2d-basic", "3d-basic"])
+        {
+            var basic = ProjectTemplate.Plan(catalog, folder + id, "White", id);
+            Check(basic.Modules.Count == 1 && basic.Modules[0].Id == catalog.Starter(id).Requires.Single()
+                  && !basic.Files.Any(p => p.StartsWith("Assets/") || p.EndsWith(".png"))
+                  && basic.Files.Count(p => p.EndsWith(".uid")) == 1, $"{id} runs with just its renderer and scene");
+        }
+        var mill = ProjectTemplate.Plan(catalog, folder + " 3D", "Windmill", "3d", ["Navigation"]);
+        Check(mill.Modules.Select(m => m.Id).SequenceEqual(["Renderer3D", "Physics3D", "Navigation"])
+              && !mill.Files.Any(p => p.EndsWith(".png")), "3D starter includes navigation dependencies and no 2D assets");
+        Directory.CreateDirectory(mill.Folder);
+        var kept = Path.Combine(mill.Folder, "keep.txt");
+        File.WriteAllText(kept, "untouched");
+        Check(Throws<IOException>(mill.Create) && File.ReadAllText(kept) == "untouched" && !File.Exists(mill.Solution),
+              "creation rechecks the destination after preview");
+
+        var empty = NewFolder("write-failure");
+        var broken = new ProjectPlan(empty, "Game", catalog.Starters[0], [], new()
+        {
+            ["Game/A.cs"] = output => output.WriteByte(1),
+            ["Game/B.cs"] = _ => throw new IOException("test write failure"),
+        });
+        Check(Throws<IOException>(broken.Create) && !Directory.EnumerateFileSystemEntries(empty).Any(),
+              "failed writes remove partial files and preserve a pre-existing empty folder");
     }
 
     /// <summary>The engine's folder, above this source file, wherever the test was built to.</summary>
