@@ -138,6 +138,12 @@ public sealed class Mouse : IScriptCurrent<Mouse>
         if (_input.Touch.FromMouse && !cursor.FromTouch && IsDown(MouseButton.Left)) _input.Touch.Touched(Touch.MouseAsFinger, Position, TouchPhase.Move, 1);
     }
 
+    /// <summary>Keeps the position right through movement another took, such as a tool window: no delta, no event.</summary>
+    internal void Follow(in CursorData cursor)
+    {
+        if (!Locked && (!cursor.FromTouch || FromTouch)) Position = _input.ToArea(cursor.X, cursor.Y);
+    }
+
     internal void BeginFrame()
     {
         Delta = Vector2.Zero;
