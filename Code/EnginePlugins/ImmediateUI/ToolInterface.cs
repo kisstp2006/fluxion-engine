@@ -62,6 +62,11 @@ public sealed class ToolInterface : GameService
     private int _scriptFrames;
     private int _layoutFrames = LayoutFrames;
     private Vector2 _laidOutFor;
+    /// <summary>The last the window said of the pointer, which an interface shown again starts from.</summary>
+    private Event? _pointer;
+    /// <summary>The mouse buttons held, by bit, and which of them the interface was pressed with.</summary>
+    private uint _held, _taken;
+    private bool _shown;
 
     public ToolInterface(GameApplication application, ImmediateUISettings settings)
     {
@@ -182,7 +187,10 @@ public sealed class ToolInterface : GameService
             _swallowGrave = false;
             return true;
         }
-        if (_backend is null || _gui is null || !Showing) return false;
+        if (happened.Kind is EventKind.Cursor or EventKind.CursorEnter) _pointer = happened;
+        else if (happened.Kind == EventKind.Focus && !happened.State.Value) _held = _taken = 0;
+        if (_backend is null || _gui is null || !Showing)
+            return happened.Kind == EventKind.MouseButton && TakesButton(happened.Button, wanted: false);
         Gui.SetCurrentContext(_gui);
         var read = _backend.ProcessEvent(happened);
         // While the console is open the game sees no keys at all.
@@ -190,9 +198,29 @@ public sealed class ToolInterface : GameService
         return read && happened.Kind switch
         {
             EventKind.Key or EventKind.Char or EventKind.Preedit or EventKind.TextEdited or EventKind.TextDone => _gui.IO.WantCaptureKeyboard,
-            EventKind.MouseButton or EventKind.Scroll or EventKind.Cursor => _gui.IO.WantCaptureMouse,
+            EventKind.MouseButton => TakesButton(happened.Button, _backend.WantsPointerAt(happened.Button.X, happened.Button.Y)),
+            // A drag stays with whoever it began with, wherever it goes.
+            EventKind.Cursor => _taken != 0 || _held == 0 && _backend.WantsPointerAt(happened.Cursor.X, happened.Cursor.Y),
+            EventKind.Scroll => _pointer is { Kind: EventKind.Cursor } at && _backend.WantsPointerAt(at.Cursor.X, at.Cursor.Y),
             _ => false,
         };
+    }
+
+    /// <summary>Whether a button's event is the interface's: a press where it <paramref name="wanted"/> the mouse, and
+    /// the release of such a press wherever it comes, so neither the game nor the interface is left with one held.</summary>
+    private bool TakesButton(in ButtonData button, bool wanted)
+    {
+        var bit = 1u << (int)button.Button;
+        if (button.Action == KeyAction.Release)
+        {
+            var taken = (_taken & bit) != 0;
+            _held &= ~bit;
+            _taken &= ~bit;
+            return taken;
+        }
+        if ((_held & bit) == 0 && wanted) _taken |= bit;
+        _held |= bit;
+        return (_taken & bit) != 0;
     }
 
     private bool _swallowGrave;
@@ -223,10 +251,18 @@ public sealed class ToolInterface : GameService
         {
             // A frame begun but never drawn (a hidden window) is ended, and none begins while nothing is shown.
             if (_frameOpen) EndFrame();
+            _shown = false;
             return;
         }
         var gui = Ready();
         Gui.SetCurrentContext(gui);
+        if (!_shown)
+        {
+            // It heard nothing while hidden: no key or button is held for it, and the pointer is where it is now.
+            _shown = true;
+            gui.IO.ClearInputKeys();
+            if (_pointer is { } pointer) _backend?.ProcessEvent(pointer);
+        }
         // A frame begun but never drawn (a hidden window) is ended before the next.
         if (_frameOpen) EndFrame();
         if (_backend is not null) _backend.NewFrame();

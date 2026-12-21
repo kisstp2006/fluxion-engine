@@ -454,7 +454,12 @@ public class GameApplication : IDisposable
         if (happened.Kind == EventKind.FramebufferResize) Graphics?.Resize(happened.Size.Width, happened.Size.Height);
         var taken = false;
         foreach (var listener in _listeners) taken |= listener(happened);
-        if (taken) return;
+        if (taken)
+        {
+            // The game does not hear the movement, but its pointer is still where the player sees it.
+            if (happened.Kind == EventKind.Cursor) Input.Mouse.Follow(happened.Cursor);
+            return;
+        }
         if (happened.Kind == EventKind.Close)
         {
             RequestQuit();
