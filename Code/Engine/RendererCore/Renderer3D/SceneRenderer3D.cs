@@ -99,8 +99,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>tone.fxs's eight-bit outputs past <see cref="Output3D"/>'s: linear values into a target that encodes them
     /// as sRGB, and linear values kept as they are, in an eye's linear image.</summary>
     private const float ToneIntoSrgb = 3, ToneLinear = 4;
-    /// <summary>The lighting block's flag past the kinds of light: local exposure is on.</summary>
-    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512;
+    /// <summary>The lighting block's flag past the kinds of light: local exposure is on; a headset's lens hides tiles of
+    /// the eye drawn (LensMask3D).</summary>
+    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -110,7 +111,12 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>What is drawn after the opaque surfaces is drawn where it is in front of them, and hides nothing after it.</summary>
     private static readonly DepthState InFront = new(true, false, Compare.Greater);
     private static readonly DepthState CutInFront = new(true, true, Compare.Greater);
-    private static readonly DepthState Overwrite = new(true, true, Compare.Always);
+    /// <summary>What is drawn into the depth replaces what was there.</summary>
+    internal static readonly DepthState Overwrite = new(true, true, Compare.Always);
+    /// <summary>How far round it, in drawn pixels, a pixel's picture reads the frame through each pass that reads round
+    /// it, each with a pixel for its filter: the temporal resolve's neighbours and its history's filter (taa.fxs), FSR's,
+    /// SMAA's edges and their ends past its search, and the subsurface scattering's farthest step (subsurface.fxs).</summary>
+    private const float TemporalReads = 3, FsrReads = 4, SmaaReads = 4, SubsurfaceReads = 65;
     /// <summary>The farthest the particles' sort keys reach, in metres, where the camera's far plane is farther.</summary>
     private const float FarthestSort = 10000;
     /// <summary>Light times its opacity over what is behind, and the opacity added to the alpha, which past one is how
@@ -277,6 +283,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private Pipeline _mirror;
     private Format _mirrorFormat;
     private int _mirrorPass;
+    // What the eye drawn has hidden by its headset's lens: filled before it is shaded and painted over the picture.
+    private readonly LensMask3D _lens;
+    private int _lensFillPass;
     private uint _windowWidth, _windowHeight;
     private Format _windowFormat;
     private Vector4 _background;
@@ -406,6 +415,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
+        _lens = new LensMask3D(_device, _shaders);
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
         _graph = new RenderGraph(_device) { RestsImports = true };
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
@@ -659,6 +669,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     /// back, eight bits a channel, the depth in red.</summary>
     internal void ReadPyramid(uint level, Span<byte> rgba) => _device.ReadTexture(_pyramid, rgba, new Subresource(level, 0));
 
+    /// <summary>The surfaces the last frame's shading left, their roughness and how far along the view each is, cleared to
+    /// one where nothing was shaded: for the tests.</summary>
+    internal Texture ShadedSurfaces => _surfaces;
+
+    /// <summary>How many times the lens's hidden area was placed on the eye's picture or a pipeline made for it, for the
+    /// tests.</summary>
+    internal int LensMade => _lens.Made;
+
     /// <summary>A colour texture's texels as they are, four floats each, the top row first: half floats and ten-bit
     /// ones too, which the rhi reads back only as eight bits. What an HDR capture reads.</summary>
     public void ReadLinear(Texture texture, Span<float> into)
@@ -909,6 +927,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         SizeTo(eye.Width, eye.Height, TemporalAntialiasing && _renderScale < 1 && (scene?.DebugView ?? DebugView3D.None) == DebugView3D.None);
         if (!_graph.Compiled) _graph.Compile();
         MakeTone(format);
+        // The lens's hidden area placed on the eye's picture, and its pipelines.
+        _lens.Ready(eye, _width, _height, DepthFormat, format);
     }
 
     /// <summary>Sizes the frame for a picture <paramref name="outWidth"/> by <paramref name="outHeight"/>, the world drawn
@@ -1114,6 +1134,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (_characterDecals.Drawing) _characterDecals.MakePipelines(Materials.Bindless);
         if (_characterDecals.Fit()) _graph.Replace(_gSheets, _characterDecals.Sheets);
         _temporalOn = lit && lens.Jitter;
+        _lens.Prepare(_stereo, _eye, _width, _height);
         // FSR sees through a perspective camera alone.
         _fsrOn = _temporalOn && _upscaler && Antialiasing == Antialiasing3D.Fsr && !_camera.Orthographic && capturing is null;
         (_fsrNear, _fsrFar, _fsrFov, _frameSeconds) = (lens.Near, lens.Far, lens.FieldOfView, world.Time.Delta);
@@ -1170,7 +1191,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_toonShadowPass, _toon.Made && _toon.Shadows);
         _graph.SetEnabled(_outlinePrepassPass, lit && _toon.OutlineCount > 0);
         _graph.SetEnabled(_outlinePass, lit && _toon.OutlineCount > 0);
-        _graph.SetEnabled(_lineArtPass, lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0);
+        var lineArt = lit && _lightStorage && _toon.LineArt && _toon.InViewCount > 0;
+        _graph.SetEnabled(_lineArtPass, lineArt);
         _graph.SetEnabled(_skyDrawPass, _sky.Active && lit);
         _graph.SetEnabled(_tonePass, capturing is null);
         _graph.SetEnabled(_mirrorPass, mirrored);
@@ -1182,6 +1204,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _graph.SetEnabled(_localSplatPass, _meteredOn);
         _graph.SetEnabled(_localBlurPass, _meteredOn);
         _graph.SetEnabled(_adaptPass, _meteredOn);
+        if (_lens.On)
+            _lens.Reach(LensReads(lineArt, scatters), _camera.PlainViewProjection, _hasPrevious ? _previousPlain : null, _camera.Eye, _camera.Forward,
+                MathF.Max(_shadows.NearestSeen, _camera.Near));
+        _graph.SetEnabled(_lensFillPass, _lens.Fills);
         _shadows.SetEnabled(_graph);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes);
         _sky.Enable(_graph);
@@ -1260,7 +1286,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
         var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
-            | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0);
+            | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0);
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
@@ -1633,6 +1659,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
             .Reads(_gPool).Draws(_gSheets).Index;
         _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
+        _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
         if (Path == GeometryPath3D.Compute)
         {
             _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
@@ -1890,6 +1917,23 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         pass.Colors[0] = new ColorAttachment { Texture = _graph.TextureOf(_gPrepass), Load = load, ClearColor = new Color4(0, 0, 0, 0) };
         pass.Depth = new DepthAttachment { Texture = _graph.TextureOf(_gDepth), Load = load, ClearDepth = 0 };
         return pass;
+    }
+
+    /// <summary>The "lens fill" pass: once what reads the scene's depth has read it, the depth of the tiles the lens hides
+    /// beyond the frame's margin filled at the near plane, where nothing is then shaded.</summary>
+    private void FillLens(CommandList list) => _lens.Fill(list, _graph.TextureOf(_gDepth), DepthFormat, _width, _height);
+
+    /// <summary>How far round it, in drawn pixels, what a seen pixel shows reads the frame through the passes on, one
+    /// after another (LensMask3D); without end where a refraction may read it anywhere.</summary>
+    private float LensReads(bool lineArt, bool scatters)
+    {
+        if (_after.Refracts) return float.PositiveInfinity;
+        var reads = _temporalOn ? TemporalReads : 0;
+        if (_fsrOn) reads += FsrReads;
+        if (_post.SmaaOn) reads += (_post.SmaaSearch + SmaaReads) * _width / (float)Math.Max(_outWidth, 1);
+        if (lineArt) reads += _toon.LineReach;
+        if (scatters) reads += SubsurfaceReads;
+        return reads + _sky.CloudReach(_width);
     }
 
     /// <summary>The mesh decals into the decal buffer's layers, a pass each, over the frame's depth.</summary>
@@ -2578,6 +2622,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(_overlayDepthCopy);
         list.SetTexture(0, _graph.TextureOf(_gDepth), _point);
         list.Draw(3);
+        // What the lens hides is handed to the headset as nothing, as the eye's depth is cleared.
+        if (_lens.On) _lens.PaintDepth(list, DepthFormat);
         list.EndPass();
     }
 
@@ -2598,6 +2644,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(_tone);
         BindTone(list);
         list.Draw(3);
+        if (_lens.On && !_post.SmaaOn) _lens.PaintColour(list, _toneFormat);
         list.EndPass();
         if (!_post.SmaaOn) MarkShadedIn(list);
     }
@@ -2611,9 +2658,19 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         OutputsMade++;
     }
 
-    /// <summary>Where the frame's picture is done: for the first eye of two, also as that eye's own end.</summary>
+    /// <summary>Where the frame's picture is done: for the first eye of two, also as that eye's own end. What the lens
+    /// hides is left at the clear colour, painted over the picture by the tone pass, or after SMAA drew it.</summary>
     private void MarkShadedIn(CommandList list)
     {
+        if (_lens.On && _post.SmaaOn)
+        {
+            var pass = _target.Pass();
+            pass.Colors[0].Load = LoadOp.Keep;
+            list.BeginPass(pass);
+            list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
+            _lens.PaintColour(list, _toneFormat);
+            list.EndPass();
+        }
         list.Timestamp(MarkShaded);
         if (FirstEye) list.Timestamp(MarkFirstEyeShaded);
     }
@@ -2631,6 +2688,8 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         list.SetPipeline(_tone);
         BindTone(list, mirror: true);
         list.Draw(3);
+        // The window shows what the eye does: black where the lens hides it.
+        if (_lens.On) _lens.PaintColour(list, _toneFormat);
         list.EndPass();
     }
 
@@ -2765,6 +2824,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _billboards.Dispose();
         _views?.Dispose();
         _toon.Dispose();
+        _lens.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();

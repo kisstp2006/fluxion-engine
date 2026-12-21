@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a headset's lens hides, at nothing (nought) in the depth handed to the headset, written whatever was there. The
+// corners come placed on the picture with their depth.
+
+attribute vec3 place : 0;
+
+vertex {
+    position = vec4(place, 1.0);
+}
+
+fragment {
+}
