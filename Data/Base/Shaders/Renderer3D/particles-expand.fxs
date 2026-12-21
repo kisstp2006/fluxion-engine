@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An emitter's particles made into the quads they are drawn as (billboards-body.fxs): a thread a quad, in the order the
 // sort left (particles-sort.fxs) where they are mixed by alpha, the farthest first. Each is its size times its scale
 // across, facing the camera, turned about the camera's way; only round the world's up; lying as the emitter does; or

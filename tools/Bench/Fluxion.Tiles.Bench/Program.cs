@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What tile maps cost: cells painted and read, a chunk's solid tiles made into its body again, and a headless frame
 // with a screen of tiles beside one without; as tools/Bench/tiles_bench.zig measures them in the Zig engine. Each
 // case is the best of several runs. dotnet publish -c Release, then run the exe pinned to one core.

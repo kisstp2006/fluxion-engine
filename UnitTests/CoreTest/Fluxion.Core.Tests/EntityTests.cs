@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Entities as handles: their components through Component<T>, the tree they
 // hang in, names and paths, groups, UUIDs, switching off, death, and messages
 // connected to one entity.

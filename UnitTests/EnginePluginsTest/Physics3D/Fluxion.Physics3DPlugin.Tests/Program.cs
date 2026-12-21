@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The 3D physics through a whole application with no window: 3D transforms; a crate falling onto a floor and the
 // contacts it sends; rays, ray casts and shape casts; an area a ball falls through; a character walking, stopped by a
 // wall and walking up a kerb; a pendulum on a joint; hull and mesh colliders made from registered meshes; a joint's

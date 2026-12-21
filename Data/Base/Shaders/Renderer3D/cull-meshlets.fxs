@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's meshlet culling: a group of 32 for each work item of this phase and kind, a thread for each
 // meshlet. Those of the level of detail the camera wants that are seen become clusters, for the emission to draw; in
 // the first phase, those last frame's depth hid go back as one work item of the second, with only their lanes left to

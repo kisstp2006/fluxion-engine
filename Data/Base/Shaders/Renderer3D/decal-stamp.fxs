@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A decal stamped on a bent mesh's sheet, its pictures read from the picture table (decal-stamp-draw.fxs).
 #include "types.fxs"
 #include "placing.fxs"

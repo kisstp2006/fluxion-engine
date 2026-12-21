@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's prepass of solid surfaces: depth, and where each pixel faces and how far it moved since last
 // frame, folded into one target: the normal octahedral in red and green, the motion in blue and alpha. Its vertices
 // are the clusters' own, placed in the world already.

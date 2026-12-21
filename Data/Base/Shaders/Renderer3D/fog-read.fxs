@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The fog and the air on the way from the eye to a point, as the fog's pass lays them over the opaque frame
 // (fog-apply.fxs) and the transparent passes over what they draw (transparent-draw.fxs). Within the fog's grid the
 // integrated cells are read (fog-integrate.fxs), with a cubic B-spline between them (Sigg and Hadwiger 2005: eight

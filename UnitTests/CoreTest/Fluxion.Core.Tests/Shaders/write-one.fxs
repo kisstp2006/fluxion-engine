@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // One word written, 1: the shader cache's check keeps write-two's bytes on disk under this one's key and sees which
 // runs.
 buffer uint words : 0;

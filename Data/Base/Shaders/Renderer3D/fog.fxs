@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The fog, at uniform slot 8, as FogRenderer3D writes it: a grid of cells over the view (froxels), a cell for each eight
 // by eight pixels and its slices spread along the view, finer near the eye (Wronski 2014, Hillaire 2015); what fills it,
 // the fog everywhere, thicker below its height, and the fog volumes; and how the frames before are gathered into it.

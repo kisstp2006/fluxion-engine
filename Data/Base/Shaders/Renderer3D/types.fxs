@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the 3D renderer keeps on the GPU, laid out under std430 as Renderer3D's C# structs of the same names are.
 // Included by the shaders that read it, before their own buffers.
 

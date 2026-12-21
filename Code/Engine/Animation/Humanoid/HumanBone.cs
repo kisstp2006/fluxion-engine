@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Humanoid;
 
 /// <summary>A person's bones as VRM 1.0 names them, in its order: what a person's track and a mask name.</summary>

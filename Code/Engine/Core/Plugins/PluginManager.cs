@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
 using Fluxion.Core.Project;
 using Fluxion.Core.World;

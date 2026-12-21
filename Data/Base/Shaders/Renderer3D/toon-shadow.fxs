@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The characters' own shadows (toon-shadow-draw.fxs), their pictures from the picture table.
 #include "types.fxs"
 #include "view.fxs"

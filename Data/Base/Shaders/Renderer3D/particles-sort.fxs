@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What sorting an emitter's particles from the farthest reads (particles-keys.fxs, particles-sort-local.fxs,
 // particles-sort-step.fxs): a bitonic sort of pairs, a key and a particle's index, two words a pair, the lowest key first.
 // The pairs are a power of two; those past the particles, and the dead, have the highest key and come last.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes' part of a GI atlas copied into the atlas made in its place when the screen's size changed it: what the
 // probes have gathered goes on as it was.
 

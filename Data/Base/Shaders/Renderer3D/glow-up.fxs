@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Glow, coming back up: each level of the glow's pyramid, from the second coarsest to the first, mixed with the level
 // below it read through a tent of nine bilinear reads, by as much as the glow's spread says. A mix keeps the light's
 // sum, so the glow the tone pass reads has the light the picture had, only spread wider the coarser the levels it

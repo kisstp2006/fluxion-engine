@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // FSR's motion at the drawn size: the prepass's (its z and w, in parts of the picture, from where a pixel was a frame
 // before to where it is) on its own, and where nothing was drawn and the world has a sky, the sky's as the camera
 // turns, as temporal antialiasing reads them.

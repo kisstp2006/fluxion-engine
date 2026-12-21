@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // fit-area-lobes <AreaLobes3D.cs> [shape weight]
 //
 // Fits the linearly transformed cosines (Heitz et al. 2016) the 3D renderer's area lights see their gloss through, and

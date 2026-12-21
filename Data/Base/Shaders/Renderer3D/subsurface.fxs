@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Subsurface scattering on the screen: the light that went under a surface comes out further round it, as Burley's
 // normalized diffusion says (Christensen and Burley 2015), gathered over the screen as Golubev (2018) does. The shading
 // left a surface whose light scatters on a checkerboard: the pixels of even parity its light under the surface, the

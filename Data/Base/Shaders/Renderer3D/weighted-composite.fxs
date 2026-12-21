@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Weighted blended transparency's last step (McGuire and Bavoil 2013): the light the weighted surfaces added up,
 // over their weights, covering as much of what is behind as all of them together hide, drawn over the frame's light
 // the way a sorted surface is (transparent-draw.fxs).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the passes after the shading are told, at uniform slot 1: the picture's size and the size the world was drawn
 // at, the jitter, the camera's focus and shutter, the glow, the grading and the antialiasing. Renderer3D's PictureBlock
 // writes it, a copy for each pass of the glow that names its own level. Included by the passes that make the picture

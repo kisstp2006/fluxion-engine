@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Navigation;
 
 /// <summary>A corner of an outline: on the grid of cell corners, its height in steps; <see cref="Beside"/> the region

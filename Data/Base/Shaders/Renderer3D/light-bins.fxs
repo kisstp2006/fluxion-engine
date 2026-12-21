@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The bins that say which lights and decals reach a pixel (Drobot 2017): the lights in each tile of the screen, sixteen
 // to a word, and the range of lights in each bin of depth along the view, and the walk over a pixel's lights. Included
 // after lights.fxs by the passes that light what the screen sees; the fog's passes read lights.fxs without it.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What each half-sized texel reflects, as far as the screen shows it: a ray from its surface, turned by a normal drawn
 // from its roughness's GGX lobe as seen (Heitz 2018), traced through the pyramid of nearest depths - up a level where
 // it passes in front of all of a cell, down where it may not - to the first surface it goes behind no deeper than a

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light a lamp sends to a place in the air, before its shadow and before how the air there throws it on: what the
 // fog's cells (fog-inject.fxs) and the particles (particles-light.fxs) both take. Included after lights.fxs and
 // lighting.fxs.

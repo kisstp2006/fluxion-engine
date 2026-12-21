@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The tool interface with no window: drawn over the frame on the CPU, its
 // windows opened, a command run from its console, the developer console with
 // the log in it, a frame with every window shut taking no memory, and a

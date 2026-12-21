@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's dispatch over a round's work items, for its meshlet culling: a group of 32 an item.
 #include "types.fxs"
 #include "shadow-types.fxs"

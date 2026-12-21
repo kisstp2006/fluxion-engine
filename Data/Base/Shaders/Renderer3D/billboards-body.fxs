@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Flat things in the world, the same with a picture table or an array (billboards.fxs, billboards-array.fxs): each
 // Sprite3D's picture and each Label3D's letters, made into quads on the CPU (BillboardRenderer3D), and each emitter's
 // particles, made into quads on the GPU (particles-expand.fxs): an instance a quad, its corner, its two sides and how

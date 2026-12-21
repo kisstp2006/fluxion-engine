@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A piece of the still atlas copied into the atlas the surfaces read, texel for texel: what moves is drawn over it.
 
 texture2d still_atlas : 0;

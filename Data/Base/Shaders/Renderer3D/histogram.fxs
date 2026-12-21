@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Exposure's histogram: each pixel drawn of the frame's light, back in nits, counted into one of 256 bins of stops,
 // weighted as the metering says: alike, toward the middle, or only a spot in the middle. A thread counts two pixels
 // across and two down, those in one bin together; a group counts in shared memory and adds its counts to the frame's

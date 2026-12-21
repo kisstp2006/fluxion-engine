@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Turns the counters into the indirect arguments the next passes run with. Each stage writes its own: after a phase's
 // instance culling, its meshlet work (and, in the first, the second phase's instance work); after its meshlet culling,
 // its emission (and, in the second, the shading pass's mesh draw over every kept meshlet); after its emission, its

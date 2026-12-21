@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The tree as tools/Bench/core_bench.zig measures it in the Zig engine: a
 // hundred named roots with ninety-nine named children each, built, walked,
 // looked up by path and by name, read by entity, hung elsewhere and despawned.

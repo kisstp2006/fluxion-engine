@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The plugins of an assembly, and the settings sections of the engine, the
 // game and the plugins, written down at compile time: each GamePlugin with
 // its attributes, its id (its namespace's last part, its folder), the

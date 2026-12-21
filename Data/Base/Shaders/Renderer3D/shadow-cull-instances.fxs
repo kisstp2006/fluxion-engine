@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Culls the instances that cast shadows for each of a round's jobs, a thread an instance and a layer of groups a job:
 // the still round takes what stands still, the moving round what moves. The meshlets of those a job sees are handed
 // on as work items of 32 of its levels of detail, each item knowing its job.

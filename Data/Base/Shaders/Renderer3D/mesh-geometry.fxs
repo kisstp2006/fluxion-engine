@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's culling and drawing, for its prepass: a task group of 32 for each work item of this phase and kind,
 // a thread for each meshlet, choosing its level and testing it as the compute path does; those seen go to the mesh stage and into the list
 // the shading pass draws, and in the first phase those last frame's depth hid go back as a work item of the second.

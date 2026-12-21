@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;

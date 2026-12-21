@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Navigation;
 
 /// <summary>The solid of a world in columns: a grid over the ground, a cell's size a side, and in each column the

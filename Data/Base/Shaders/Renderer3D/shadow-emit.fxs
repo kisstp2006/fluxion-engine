@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The compute path's emission of a round's shadow clusters: a group of 64 a cluster. Its vertices are placed in the
 // world, with their place on the pictures and the material for what is alpha-tested; every triangle (both faces cast)
 // is written as indices where its job and kind's run of indices is, so one draw a job and kind draws them.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A lightmap bake's step: each texel's rays shaded where they ended, as the probes' are (gi-probe-shade-body.fxs), and
 // added to the texel's sums: the light, the light times each axis of its way, the rays and those that met a back
 // (a texel inside something, which the bake fills from its neighbours). Over the whole half sphere, half the mean

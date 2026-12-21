@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 /// <summary>Where the tests keep what other programs drew for them (Cycles, MaterialX) and the shaders each group asked
 /// for: FLUXION_TEST_REFERENCES, or Fluxion's folder in the system's folder for programs' local data. Every picture is

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Scripts in scenes: each type's generated table, typed, made and its fields
 // read and written with no reflection; a script saved with its entity by its
 // type's name and the fields a new one would not hold, read back before its

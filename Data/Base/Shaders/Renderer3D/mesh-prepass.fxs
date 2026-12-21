@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's prepass of solid surfaces: culled and drawn by mesh-geometry.fxs's task and mesh stages, each pixel
 // keeping its depth, its normal and its motion as the compute path's prepass does.
 #include "types.fxs"

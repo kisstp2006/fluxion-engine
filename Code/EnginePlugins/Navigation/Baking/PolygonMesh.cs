@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Navigation;
 
 /// <summary>A corner on the grid: cells across and deep, steps up.</summary>

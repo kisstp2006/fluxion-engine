@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the shadow passes share: a job (a piece of a shadow view drawn this frame), the uniform block each round and
 // each job's draws are told through, and where the shadow counters and arguments keep what. ShadowRenderer3D's
 // GpuShadowJob and ShadowRoundBlock are laid out the same. Included after types.fxs by the shadow passes.

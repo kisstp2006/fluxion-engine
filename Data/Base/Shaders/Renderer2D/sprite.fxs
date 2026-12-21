@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Sprites, glyphs and tiles: a unit square drawn once for each instance, placed by its first corner and the ways to
 // the next two, tinted and showing a region of its texture.
 

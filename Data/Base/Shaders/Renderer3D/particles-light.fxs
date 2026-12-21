@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light on each of an emitter's particles mixed by alpha, as the air takes it (particles.fxs): a thread a particle.
 // A mote has no side that faces a light and throws most of what it takes on forward, so each sun and lamp that reaches
 // it past its moment shadow (shadow-moments.fxs, as the fog's cells take them) is weighed by the Henyey-Greenstein phase

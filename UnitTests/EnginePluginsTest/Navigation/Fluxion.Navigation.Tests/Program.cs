@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Navigation as a library: floors baked from boxes, round pillars, up ramps and under beams; meshes cut along a line;
 // a .navmesh written and read back; maps of several meshes joined at their edges and by jumps, and narrowed by
 // blockers; agents keeping out of each other's way. Then through a whole application with no window: a region baked

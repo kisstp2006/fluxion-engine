@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A decal stamped on a bent mesh, the same with a picture table or an array (decal-stamp.fxs, decal-stamp-array.fxs):
 // the mesh's triangles of one material drawn where they lie on its pictures, into that material's sheet, each pixel
 // the place on the mesh as this frame bends it; where that place is in the decal's box and faces its way, what the

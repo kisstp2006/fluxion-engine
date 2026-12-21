@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's shadow casters of one job and kind: a task group of 32 for each of its work items, a thread for
 // each meshlet, choosing its level and testing it as the compute path's culling does; the mesh stage places each kept
 // meshlet's vertices through the job's matrix, every triangle kept, as both faces cast. Included after types.fxs,

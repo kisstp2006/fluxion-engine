@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Which material extensions the lit passes are compiled with: every one, as this file has it. Renderer3D's
 // ShaderLibrary3D puts in its place a line naming only those the frame's materials have, so that what no material
 // uses is not compiled in (each bit as look.fxs's material flags name it).

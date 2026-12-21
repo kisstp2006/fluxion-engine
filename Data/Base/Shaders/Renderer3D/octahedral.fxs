@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Octahedral maps (Engelhardt and Dachsbacher 2008): every direction a place in a square, +y its middle and -y its
 // corners, and how a bilinear read of one wraps over its edges; and where each of a block's levels lies in sky.fxs's
 // atlas. The sky's environment and the reflection probes are such maps.

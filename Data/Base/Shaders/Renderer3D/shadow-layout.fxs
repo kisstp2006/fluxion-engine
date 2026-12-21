@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Lays a round's jobs out one after another, each kind of each: on the mesh path its work items, for the sort to put
 // each where its job's start and a mesh draw of them to take; on the compute path its triangles' indices, for the
 // emission to write and an indexed draw of them to take. Then the dispatch of the sort, or of the emission.

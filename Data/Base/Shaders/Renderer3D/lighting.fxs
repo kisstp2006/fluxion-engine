@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What a frame's light is, at uniform slot 2: the camera as the bins and the screen's rays need it, the light from
 // everywhere, the tiles and depth bins the lights are sorted into, and how the camera exposes. Renderer3D's
 // LightingBlock writes it. Included by the lit passes, the binning, exposure, temporal and tone passes.

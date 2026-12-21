@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Textures, animation and things attached to other things.
 //
 // Arrow keys, WASD or a controller's left stick steer the one with the ring round it, or hold the left mouse button

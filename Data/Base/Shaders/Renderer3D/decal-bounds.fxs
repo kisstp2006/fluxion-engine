@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The visible box decals' bounds, which bound-decals.fxs writes and the binning passes read: for each decal, and for
 // each sixty-four of them together (a texel of a tile's bits), the tiles it covers on the screen, its first across
 // times tile_span plus its last (x) and the same down (y), and the nearest (z) and farthest (w) along the view it

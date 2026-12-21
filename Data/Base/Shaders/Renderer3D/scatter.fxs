@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Puts the items of a list that changed where they go, a word a thread: the CPU hands over only those, packed, and the
 // slot of each, so a few changed among many cost a few. An item's words are as many as the packed words over the slots.
 buffer uint items : 0;

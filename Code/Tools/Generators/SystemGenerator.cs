@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Every class made from Fluxion.Core.World.GameSystem gets its phase and its
 // order written at compile time, from its RunIn, RunAfter and RunBefore
 // attributes, and handed to the engine by a module initializer: no reflection

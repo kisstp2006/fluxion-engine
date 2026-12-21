@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The 3D renderer: cameras with depth reversed, meshes cut into meshlets, the render graph's order and its sharing of
 // targets, and a still world writing nothing; then pictures on every device this machine has, along each path it
 // draws: a box where it should be, a wall hiding what is behind it, what is behind the camera never drawn, a picture's

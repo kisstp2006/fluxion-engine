@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Temporal antialiasing that upscales, as taa.fxs does at the drawn size: a pixel of the picture each thread, the
 // drawn world's samples round it weighted by how near each one's jittered place fell to the pixel's middle, the
 // history at the picture's size read where the motion of the nearest surface says it was, clamped to a box of the

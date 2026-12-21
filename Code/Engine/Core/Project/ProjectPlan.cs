@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Core.Project;
 
 /// <summary>The same validated preview is used for dry runs, the wizard, and creation.</summary>

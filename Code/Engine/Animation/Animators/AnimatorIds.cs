@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Animators;
 
 /// <summary>What an animator's parameter holds: a number, a whole number, a flag, or a trigger, which is a flag that a

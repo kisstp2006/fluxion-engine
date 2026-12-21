@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Tile maps through a whole application with no window: chunks made, emptied, culled and drawn; solid tiles as one
 // body a ray stops at; used cells and tile data; a tile's own shape turned with its cell; a crate standing on a tile
 // floor; tile sets read and written back; a map's tiles in a scene; and a frame of tiles taking no memory.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Where the clouds are and how thick: a layer between two heights, its coverage a picture over the ground, its volume a noise
 // in three dimensions that eats its edges away. The includer declares the noise (cloud-noise.fxs makes it) as
 // `texture2d cloud_noise : <slot>;`, read with a sampler that repeats, before including this.

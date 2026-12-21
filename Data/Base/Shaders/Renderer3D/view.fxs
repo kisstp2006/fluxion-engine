@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What a frame of the 3D world is seen through, at uniform slot 0: the drawing camera's matrices, the culling camera's
 // (the same unless the culling view froze it), the picture's and the depth pyramid's sizes, and how much room the
 // frame's lists have. Included by every shader that places, culls or shades what it draws.

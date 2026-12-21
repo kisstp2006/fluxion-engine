@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Rays marched through the world's distance field (gi-fields.fxs): from the finest cascade that holds the point to the
 // coarser as the ray leaves each, a step as long as the distance read, until a surface is nearer than a share of a
 // voxel or the ray leaves the last cascade or goes as far as it may. The includer declares the cascades' distances,
