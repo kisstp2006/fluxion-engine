@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a headset's lens hides, painted over the eye's picture at the eyes' clear colour, black. The corners come placed
+// on the picture.
+
+attribute vec3 place : 0;
+
+vertex {
+    position = vec4(place.xy, 0.0, 1.0);
+}
+
+fragment {
+    target = vec4(0.0, 0.0, 0.0, 1.0);
+}

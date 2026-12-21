@@ -32,6 +32,9 @@ internal sealed class SkyRenderer3D : IDisposable
     private const int EnvironmentEveryFrames = 8, EnvironmentSettleFrames = 4;
     private const float EnvironmentHeightStep = 0.005f;
     private const double CoverageCells = 8, WindPeriodInTiles = 64;
+    /// <summary>How many of the cloud picture's texels round a pixel its clouds read the depth over: the one its filter
+    /// reads past its own, and the ring round that one.</summary>
+    private const float CloudReachTexels = 3;
     /// <summary>How much light a cloud takes from a metre of its thickest part, per metre.</summary>
     private const float CloudExtinction = 0.012f;
     /// <summary>The share of a frame's clouds that replaces the history's, with a history and without.</summary>
@@ -140,6 +143,11 @@ internal sealed class SkyRenderer3D : IDisposable
     internal Texture SkyViewLut => _skyViewLut;
     /// <summary>Whether the world has a sky this frame.</summary>
     public bool Active => _active;
+
+    /// <summary>How far round a pixel of a picture <paramref name="width"/> across, in its pixels, the clouds it shows read
+    /// the frame's depth: the texels its filter reads, and the ring round each of those whose depth says whether it is
+    /// marched (cloud-march.fxs); none without clouds.</summary>
+    public float CloudReach(uint width) => _active && _cloudsOn ? CloudReachTexels * width / _cloudWidth : 0;
     public AtmosphereModel Model => _model;
     internal ref readonly SkyBlock Block => ref _block;
 

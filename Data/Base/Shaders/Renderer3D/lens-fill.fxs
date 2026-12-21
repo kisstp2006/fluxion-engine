@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The depth of the tiles a headset's lens hides farther from every seen pixel than the frame's margin, filled at the
+// near plane (one, as depth is reversed) once the passes that read the scene's depth have read it, so that nothing is
+// shaded there. Each corner comes placed on the picture with how far, in pixels, its tile is from the nearest seen
+// pixel; a tile no farther than the margin is folded to nothing, and stays as it is.
+
+attribute vec3 place : 0;
+
+// The margin in pixels.
+uniform LensFill : 0 {
+    float lens_margin;
+    float lens_fill_unused_first;
+    float lens_fill_unused_second;
+    float lens_fill_unused_third;
+}
+
+vertex {
+    position = place.z > lens_margin ? vec4(place.xy, 1.0, 1.0) : vec4(-2.0, -2.0, 1.0, 1.0);
+}
+
+fragment {
+}

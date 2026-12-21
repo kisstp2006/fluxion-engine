@@ -66,6 +66,10 @@ public sealed class XrHeadset : IDisposable
     private readonly View[] _views = new View[EyeCount];
     private readonly ProjectionView[] _projection = new ProjectionView[EyeCount];
     private readonly StereoEye3D[] _eyes = new StereoEye3D[EyeCount];
+    /// <summary>Each eye's visibility mask as the runtime gave it last, and the part of the eye's picture its lens hides,
+    /// read from it.</summary>
+    private readonly VisibilityMask[] _masks = [new(), new()];
+    private readonly HiddenArea3D[] _hidden = [new(), new()];
     private readonly CommandList _clear = new(capacity: 2 * EyeCount);
     /// <summary>Each hand's aim and grip, as <see cref="SlotOf"/> numbers them: their spaces, and where this frame found
     /// them.</summary>
@@ -127,8 +131,8 @@ public sealed class XrHeadset : IDisposable
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
     internal int LiveWrappers => _chains.Sum(chain => chain?.Images.Count(image => !image.IsNone) ?? 0);
 
-    /// <summary>One eye: its size from the opening on, and while <see cref="IsDrawing"/> its pose in the head's space, its
-    /// lens and this frame's images.</summary>
+    /// <summary>One eye: its size from the opening on, what its lens hides from the session's start, and while
+    /// <see cref="IsDrawing"/> its pose in the head's space, its lens and this frame's images.</summary>
     public ref readonly StereoEye3D Eye(int eye) => ref _eyes[eye];
 
     /// <summary>Raised as the runtime begins the session, before its first frame is waited for: the time to make ready
@@ -154,7 +158,7 @@ public sealed class XrHeadset : IDisposable
         {
             var instance = XrInstance.Create(runtime, new InstanceOptions
             {
-                RequiredExtensions = [binding.Extension], Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate],
+                RequiredExtensions = [binding.Extension], Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask],
             });
             headset = new XrHeadset(device, instance);
             if (headset.Open(binding, native, sameCard) is not { } refused)
@@ -314,19 +318,28 @@ public sealed class XrHeadset : IDisposable
                 return;
             }
 
-        var toHead = Quaternion.Inverse(Head.Orientation);
+        PlaceEyes(Head);
+        for (var eye = 0; eye < EyeCount; eye++)
+        {
+            _eyes[eye].Color = ColorOf(eye).Current;
+            _eyes[eye].Depth = _chains[EyeCount + eye]?.Current ?? default;
+        }
+        IsDrawing = true;
+    }
+
+    /// <summary>The eyes where the views the runtime located put them about <paramref name="head"/>, seeing through their
+    /// lenses.</summary>
+    private void PlaceEyes(in Posef head)
+    {
+        var toHead = Quaternion.Inverse(head.Orientation);
         for (var eye = 0; eye < EyeCount; eye++)
         {
             ref var drawn = ref _eyes[eye];
-            var pose = _views[eye].Pose;
-            var fov = _views[eye].Fov;
-            drawn.Position = Vector3.Transform(pose.Position - Head.Position, toHead);
+            var (pose, fov) = (_views[eye].Pose, _views[eye].Fov);
+            drawn.Position = Vector3.Transform(pose.Position - head.Position, toHead);
             drawn.Rotation = toHead * pose.Orientation;
             drawn.Lens = new FieldOfView3D(fov.AngleLeft, fov.AngleRight, fov.AngleUp, fov.AngleDown);
-            drawn.Color = ColorOf(eye).Current;
-            drawn.Depth = _chains[EyeCount + eye]?.Current ?? default;
         }
-        IsDrawing = true;
     }
 
     /// <summary>
@@ -472,12 +485,16 @@ public sealed class XrHeadset : IDisposable
             while (_instance.PollEvent(out var happened))
             {
                 if (happened.Kind == XrEventKind.InstanceLossPending) Lose(InstanceGoing);
+                if (happened.Kind == XrEventKind.VisibilityMaskChanged && happened.Session == session && happened.ViewConfiguration == ViewConfigurationType.PrimaryStereo)
+                    ReadHiddenArea(session, happened.ViewIndex);
                 if (happened.Kind != XrEventKind.SessionStateChanged || happened.Session != session) continue;
                 switch (happened.State)
                 {
                     case SessionState.Ready:
                         session.Begin();
                         AskForRefreshRate(session);
+                        ReadLenses(session, happened.Time);
+                        for (var eye = 0; eye < EyeCount; eye++) ReadHiddenArea(session, eye);
                         Began?.Invoke();
                         break;
                     case SessionState.Stopping:
@@ -497,6 +514,31 @@ public sealed class XrHeadset : IDisposable
             // The session was begun or ended just as the runtime lost it: it is done with all the same.
             Lose($"a call to the runtime failed: {failure.Message}");
         }
+    }
+
+    /// <summary>The eyes and their lenses where the runtime puts them at <paramref name="time"/>, into <see cref="Eye"/>
+    /// before their first frame, so that what is drawn through them can be made ready; each frame puts them again.</summary>
+    private void ReadLenses(XrSession session, long time)
+    {
+        if (time > 0 && session.LocateViews(time, _play!, _views, out var viewsFound) >= 0 && _view!.Locate(_play!, time, out var head) >= 0 &&
+            Tracked(viewsFound, head.Flags))
+            PlaceEyes(head.Pose);
+    }
+
+    /// <summary>What <paramref name="eye"/>'s lens hides, read again from the runtime into <see cref="Eye"/>: none where the
+    /// runtime offers no visibility mask, and nothing where it has none for the eye or fails to give it.</summary>
+    private void ReadHiddenArea(XrSession session, int eye)
+    {
+        if ((uint)eye >= EyeCount) return;
+        if (!session.HasVisibilityMask)
+        {
+            _eyes[eye].Hidden = null;
+            return;
+        }
+        var (mask, hidden) = (_masks[eye], _hidden[eye]);
+        if (session.GetVisibilityMask(eye, VisibilityMaskType.HiddenTriangleMesh, mask) >= 0) hidden.Set(mask.Vertices, mask.Indices);
+        else hidden.Clear();
+        _eyes[eye].Hidden = hidden;
     }
 
     /// <summary>The headset done with, for <paramref name="why"/> unless it already was for another reason.</summary>

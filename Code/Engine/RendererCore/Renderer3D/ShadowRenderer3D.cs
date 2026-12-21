@@ -174,6 +174,9 @@ internal sealed class ShadowRenderer3D : IDisposable
     public bool FrameDepthWanted { get; set; }
     public ShadowStatistics3D Statistics { get; private set; }
     public Texture FrameDepth => _frameDepth;
+    /// <summary>The nearest along the view the camera saw a surface, a frame or two ago, in metres; nought before it was
+    /// measured.</summary>
+    public float NearestSeen => _seenNearest;
     public Texture Live => _live;
     public Texture Moments => _momentTexture;
 

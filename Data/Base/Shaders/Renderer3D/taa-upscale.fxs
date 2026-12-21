@@ -89,13 +89,20 @@ vec4 history_at(vec2 uv) {
 
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
-    if (at.x < int(output_size.x) && at.y < int(output_size.y)) {
-        ivec2 last = ivec2(int(screen.x) - 1, int(screen.y) - 1);
-        vec2 uv = (vec2(at) + vec2(0.5)) * output_size.zw;
-        // The drawn pixel whose jittered sample is nearest the middle of this one (a sample sits at its pixel's middle
-        // less the jitter).
-        vec2 drawn_place = uv * screen.xy + picture_jitter.xy;
-        ivec2 centre_at = ivec2(clamp(floor(drawn_place), vec2(0.0), vec2(last)));
+    bool on_screen = at.x < int(output_size.x) && at.y < int(output_size.y);
+    ivec2 last = ivec2(int(screen.x) - 1, int(screen.y) - 1);
+    vec2 uv = (vec2(at) + vec2(0.5)) * output_size.zw;
+    // The drawn pixel whose jittered sample is nearest the middle of this one (a sample sits at its pixel's middle less
+    // the jitter).
+    vec2 drawn_place = uv * screen.xy + picture_jitter.xy;
+    ivec2 centre_at = ivec2(clamp(floor(drawn_place), vec2(0.0), vec2(last)));
+    // Under the tiles the lens fills nothing was shaded and nothing is seen: nothing is kept, and no surface, so that a
+    // pixel whose history comes from there takes none.
+    if (on_screen && lens_filled(texel_fetch(depth, centre_at, 0).x, texel_fetch(frame_light, centre_at, 0).a)) {
+        resolved[at] = lens_unseen;
+        resolved_depth[at] = far_away;
+        resolved_toon[at] = 0.0;
+    } else if (on_screen) {
         vec4 centre = texel_fetch(frame_light, centre_at, 0);
         float toon = toon_of_alpha(centre.a);
         float plain = centre.a - toon_alpha * toon;
@@ -135,12 +142,14 @@ compute(8, 8) {
                 gathered_toon = gathered_toon + near_toon * weight;
                 gathered_weight = gathered_weight + weight;
                 closest = max(closest, weight);
+                // The lens's filled tiles are not surfaces: a pixel beside them moves and is revealed as its own do.
                 float depth_value = texel_fetch(depth, near, 0).x;
-                if (depth_value > nearest) {
+                bool surface = !lens_filled(depth_value, lit.a);
+                if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;
                 }
-                if (depth_value < farthest) {
+                if (surface && depth_value < farthest) {
                     farthest = depth_value;
                     farthest_at = near;
                 }

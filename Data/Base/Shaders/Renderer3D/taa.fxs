@@ -111,11 +111,20 @@ compute(8, 8) {
     for (uint texel = local_index; texel < tile_texels; texel = texel + group_side * group_side) {
         ivec2 near = ivec2(clamp(vec2(tile_corner + ivec2(int(texel % tile_side), int(texel / tile_side))), vec2(0.0), vec2(last)));
         vec4 lit = texel_fetch(frame_light, near, 0);
-        tile[texel] = vec4(ycocg(squeezed(lit.rgb)), texel_fetch(depth, near, 0).x);
+        // The lens's filled tiles are not surfaces: their depth is kept as less than none.
+        float depth_value = texel_fetch(depth, near, 0).x;
+        tile[texel] = vec4(ycocg(squeezed(lit.rgb)), lens_filled(depth_value, lit.a) ? -1.0 : depth_value);
         tile_toon[texel] = toon_of_alpha(lit.a);
     }
     group_barrier();
-    if (at.x < int(screen.x) && at.y < int(screen.y)) {
+    bool on_screen = at.x < int(screen.x) && at.y < int(screen.y);
+    // Under the tiles the lens fills nothing was shaded and nothing is seen: nothing is kept, and no surface, so that a
+    // pixel whose history comes from there takes none.
+    if (on_screen && tile[(local_id.y + 1u) * tile_side + local_id.x + 1u].w < 0.0) {
+        resolved[at] = lens_unseen;
+        resolved_depth[at] = far_away;
+        resolved_toon[at] = 0.0;
+    } else if (on_screen) {
         vec4 centre = texel_fetch(frame_light, at, 0);
         // A toon surface's pixel is marked past its coverage (toon-alpha.fxs).
         float toon = toon_of_alpha(centre.a);
@@ -144,12 +153,14 @@ compute(8, 8) {
                 largest = max(largest, colour);
                 mean = mean + colour;
                 square = square + colour * colour;
+                // A pixel beside the lens's filled tiles moves and is revealed as its own surfaces do.
                 float depth_value = seen.w;
-                if (depth_value > nearest) {
+                bool surface = depth_value >= 0.0;
+                if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;
                 }
-                if (depth_value < farthest) {
+                if (surface && depth_value < farthest) {
                     farthest = depth_value;
                     farthest_at = near;
                 }
