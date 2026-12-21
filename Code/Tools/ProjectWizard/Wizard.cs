@@ -20,11 +20,12 @@ internal sealed class Wizard : IDisposable
     private string _title = "", _name = "";
     private IReadOnlyList<ProjectModule> _enabled = [];
     private ProjectCatalog? _catalog;
+    private Dictionary<string, ProjectStarter[]> _groups = [];
     private ProjectStarter? _starter;
     private ProjectPlan? _plan;
     private GuiFont? _heading;
     private string? _error;
-    private bool _showEngine, _customName, _created;
+    private bool _showEngine, _customName, _customTitle, _created;
     private uint? _dialog;
     private bool _choosingEngine;
 
@@ -39,14 +40,24 @@ internal sealed class Wizard : IDisposable
 
     private void SuggestTitle()
     {
+        _customTitle = false;
         _customName = false;
         var index = 1;
         do
         {
-            _title = index == 1 ? "My Game" : $"My Game {index}";
+            var title = _starter?.Application == true ? "My App" : "My Game";
+            _title = index == 1 ? title : $"{title} {index}";
             _name = ProjectTemplate.SuggestName(_title);
             index++;
         } while (Path.Exists(Path.Combine(_parent, _name)));
+    }
+
+    private void SelectStarter(ProjectStarter starter)
+    {
+        var suggest = !_customTitle && !_customName && starter.Application != _starter?.Application;
+        _starter = starter;
+        if (suggest) SuggestTitle();
+        Refresh();
     }
 
     private void Refresh(bool reload = false)
@@ -60,13 +71,14 @@ internal sealed class Wizard : IDisposable
             {
                 _catalog = null;
                 _catalog = new ProjectCatalog(_engine);
+                _groups = _catalog.Starters.GroupBy(s => s.Group).ToDictionary(g => g.Key, g => g.ToArray());
                 _starter = _catalog.Starters.FirstOrDefault(s => s.Id == _starter?.Id) ?? _catalog.Starters[0];
                 _selected.RemoveWhere(id => !_catalog.Modules.Any(m => m.Id == id));
             }
             if (_catalog is null || _starter is null) throw new ArgumentException("Select the Fluxion engine folder.");
             _enabled = _catalog.Resolve(_starter, _selected);
             if (string.IsNullOrWhiteSpace(_parent)) throw new ArgumentException("Choose a parent folder.");
-            if (string.IsNullOrWhiteSpace(_title)) throw new ArgumentException("Enter a game title.");
+            if (string.IsNullOrWhiteSpace(_title)) throw new ArgumentException("Enter a project title.");
             if (!ProjectTemplate.IsName(_name)) throw new ArgumentException("Use a valid C# namespace, starting with a letter.");
             _plan = ProjectTemplate.Plan(_catalog, Path.Combine(_parent, _name), _title, _starter.Id, _selected, _name);
         }
@@ -137,25 +149,28 @@ internal sealed class Wizard : IDisposable
             y += 84;
         }
         Heading(left, y, "Create a project");
-        y += 45;
+        var groupsY = y - 3;
         if (_catalog is not null && _starter is not null)
         {
-            var columns = Math.Clamp((int)((width + 16) / 148), 1, _catalog.Starters.Count);
-            var cardWidth = (width + 16) / columns - 16;
-            for (int i = 0; i < _catalog.Starters.Count; i++)
+            y += 45;
+            var starters = _groups[_starter.Group];
+            var columns = Math.Clamp((int)((width + 16) / 148), 1, starters.Length);
+            var cardWidth = Math.Min(260, (width + 16) / columns - 16);
+            for (int i = 0; i < starters.Length; i++)
             {
-                var item = _catalog.Starters[i];
+                var item = starters[i];
                 At(left + i % columns * (cardWidth + 16), y + i / columns * 150);
                 if (!_art.Card(_catalog, item, item == _starter, cardWidth)) continue;
-                _starter = item;
-                Refresh();
+                SelectStarter(item);
             }
-            y += ((_catalog.Starters.Count + columns - 1) / columns) * 150 + 10;
+            y += ((starters.Length + columns - 1) / columns) * 150 + 10;
         }
+        else y += 45;
 
         var field = (width - 18) / 2;
-        if (Input("Game title", left, y, field, ref _title))
+        if (Input("Project title", left, y, field, ref _title))
         {
+            _customTitle = true;
             if (!_customName) _name = ProjectTemplate.SuggestName(_title);
             Refresh();
         }
@@ -229,6 +244,23 @@ internal sealed class Wizard : IDisposable
         Gui.Dummy(new(1, 15));
 
         // Submit after the inputs so a click also commits the active field.
+        if (_catalog is not null && _starter is not null && _groups.Count > 1)
+        {
+            var x = right - _groups.Count * 124 + 8;
+            foreach (var (group, items) in _groups)
+            {
+                At(x, groupsY);
+                var active = _starter.Group == group;
+                if (active)
+                {
+                    Gui.PushStyleColor(GuiCol.Text, WizardArt.Accent);
+                    Gui.PushStyleColor(GuiCol.Button, GuiColor.FromBytes(24, 61, 63));
+                }
+                if (Gui.Button(group, new(116, 32)) && !active) SelectStarter(items[0]);
+                if (active) Gui.PopStyleColor(2);
+                x += 124;
+            }
+        }
         At(right - 140, 21);
         if (Gui.Button(_showEngine ? "Hide engine path" : "Engine path", new(140, 32))) _showEngine = !_showEngine;
         if (Gui.IsItemHovered()) Gui.SetTooltip(_engine);

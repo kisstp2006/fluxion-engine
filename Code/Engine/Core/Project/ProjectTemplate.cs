@@ -17,6 +17,8 @@ public static class ProjectTemplate
     // DevelopmentRun loads these projects by convention.
     public const string GameFolder = "Game";
     public const string PluginsFolder = "Plugins";
+    public const string GameProject = GameFolder + "/" + GameFolder + ".csproj";
+    public const string PluginsProject = PluginsFolder + "/" + PluginsFolder + ".csproj";
     public const string MainScenePath = "scenes/main.json";
 
     // Both output files are standalone UTF-8 text. Preserve readable titles in the C# and JSON.
@@ -95,6 +97,7 @@ public static class ProjectTemplate
         var tokens = new Dictionary<string, string>
         {
             ["Namespace"] = name,
+            ["OutputType"] = starter.Application ? "WinExe" : "Exe",
             ["Title"] = JsonValue.Create(title)!.ToJsonString(Json),
             ["Engine"] = SecurityElement.Escape(engine)!,
             ["ModuleReferences"] = references.ToString().ReplaceLineEndings("\n  "),
@@ -117,6 +120,7 @@ public static class ProjectTemplate
             foreach (var source in Directory.EnumerateFiles(root, "*", options))
             {
                 var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
+                if (starter.Application && path == MainScenePath + ".tpl") continue;
                 if (path.EndsWith(".tpl", StringComparison.Ordinal))
                 {
                     // Expand once. A title containing a token is literal user text.
@@ -136,8 +140,9 @@ public static class ProjectTemplate
                 }
             }
         }
-        foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", "Game/Game.csproj", "Game/Program.cs",
-                                           "Game/MainState.cs", "Plugins/Plugins.csproj", MainScenePath])
+        string[] gameFiles = starter.Application ? [] : [GameFolder + "/MainState.cs", MainScenePath];
+        foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", GameProject, GameFolder + "/Program.cs",
+                                           PluginsProject, .. gameFiles])
             if (!files.ContainsKey(required)) throw new InvalidDataException($"Template '{starter.Id}' is missing {required}.");
 
         string AddId(string path)
@@ -149,10 +154,12 @@ public static class ProjectTemplate
         foreach (var path in files.Keys.Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
                  && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
             if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
+        var application = new JsonObject { ["name"] = title };
+        if (!starter.Application) application["main_scene"] = AddId(MainScenePath);
         var project = new JsonObject
         {
             ["fluxion_project"] = ProjectFile.Version,
-            ["application"] = new JsonObject { ["name"] = title, ["main_scene"] = AddId(MainScenePath) },
+            ["application"] = application,
             ["plugins"] = new JsonObject { ["enabled"] = plugins },
         };
         WriteText(ProjectFile.FileName, project.ToJsonString(Json));

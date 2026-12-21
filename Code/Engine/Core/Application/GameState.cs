@@ -84,11 +84,12 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     [RunIn(Phase.Input, Band = SystemBand.EngineFirst, Pause = PauseBehavior.Always)]
     public sealed class ProcessInputSystem : GameSystem
     {
-        private readonly GameState _state;
+        // The world survives a hot reload, but the application replaces its state.
+        private readonly GameApplication _application;
 
-        internal ProcessInputSystem(GameState state) => _state = state;
+        internal ProcessInputSystem(GameApplication application) => _application = application;
 
-        protected override void Update() => _state.ProcessInput();
+        protected override void Update() => _application.State?.ProcessInput();
     }
 
     internal void Activate(GameApplication application)
@@ -96,7 +97,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         _application = application;
         application.Input.Actions.Reset(InputActions);
         _world = CreateWorld();
-        _world.AddSystem(new ProcessInputSystem(this));
+        _world.AddSystem(new ProcessInputSystem(application));
         _world.AddSystem(new FixedTimers());
         _world.AddSystem(new FrameTimers());
         _world.AddSystem(new Spatial.SnapshotTransforms3D());

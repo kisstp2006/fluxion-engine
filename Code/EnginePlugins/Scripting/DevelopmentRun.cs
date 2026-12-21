@@ -34,6 +34,8 @@ public sealed class DevelopmentRun : IDisposable
 
     private readonly string _game, _plugins;
     private string? _output;
+    private string? _gameAssembly;
+    private DevelopmentIcons? _icons;
     private readonly Lock _guard = new();
     private readonly AutoResetEvent _changed = new(false);
     private readonly List<ulong> _ready = [];
@@ -47,8 +49,8 @@ public sealed class DevelopmentRun : IDisposable
     private DevelopmentRun(string folder)
     {
         ProjectFolder = Path.GetFullPath(folder);
-        _game = Path.Combine(ProjectFolder, ProjectTemplate.GameFolder, ProjectTemplate.GameFolder + ".csproj");
-        _plugins = Path.Combine(ProjectFolder, ProjectTemplate.PluginsFolder, ProjectTemplate.PluginsFolder + ".csproj");
+        _game = Path.GetFullPath(ProjectTemplate.GameProject, ProjectFolder);
+        _plugins = Path.GetFullPath(ProjectTemplate.PluginsProject, ProjectFolder);
         Scripting = new ScriptingHost();
         ScriptingHost.Development = Scripting;
         Scripting.Host.Reloaded += Said;
@@ -94,6 +96,7 @@ public sealed class DevelopmentRun : IDisposable
     {
         var built = ProjectBuild.Run(project);
         _output = Path.GetDirectoryName(built.AssemblyPath);
+        if (project == _game) _gameAssembly = built.AssemblyPath;
         Scripting.CSharp.Built(built);
         Scripting.Host.Load(project, [], out var module);
         return module;
@@ -127,6 +130,8 @@ public sealed class DevelopmentRun : IDisposable
 
     private void Joined(GameApplication application)
     {
+        if (OperatingSystem.IsWindows() && application.Window is { } window && _gameAssembly is not null)
+            (_icons ??= new DevelopmentIcons(_gameAssembly)).Apply(window.NativeHandle);
         Scripting.CSharp.Attach(application);
         application.FrameStarting += LoadBuilt;
     }
@@ -301,6 +306,7 @@ public sealed class DevelopmentRun : IDisposable
         _disposed = true;
         AssemblyLoadContext.Default.Resolving -= ResolveAssembly;
         AssemblyLoadContext.Default.ResolvingUnmanagedDll -= ResolveNative;
+        _icons?.Dispose();
         _changed.Set();
         _watcher?.Dispose();
         foreach (var compiler in _compilers.Values) compiler.Dispose();

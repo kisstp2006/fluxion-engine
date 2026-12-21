@@ -757,13 +757,15 @@ void PluginsReload()
         scripting.Host.Load(Path.GetFullPath("Weather/Weather.csproj"), Game.CompileWeather(1), out var module);
         using var application = new Fluxion.Core.Application.GameApplication(new Fluxion.Core.Application.GameApplicationOptions { Backend = Fluxion.Platform.Backend.None, UserRoot = user, Plugins = ["Weather"] });
         scripting.CSharp.Attach(application);
-        application.SetState(new PlainState());
+        var stateType = scripting.CSharp.CodeOf(module)!.Assembly.GetType("Swap.Plugins.Weather.WeatherState", throwOnError: true)!;
+        application.SetState((Fluxion.Core.Application.GameState)Activator.CreateInstance(stateType)!);
         object Of(string kind, string name)
         {
             var type = scripting.CSharp.CodeOf(module)!.Assembly.GetType("Swap.Plugins.Weather." + name)!;
             return typeof(Fluxion.Core.Plugins.PluginManager).GetMethod(kind)!.MakeGenericMethod(type).Invoke(application.Plugins, null)!;
         }
         for (var frame = 0; frame < 3; frame++) application.RunFrame();
+        Check(Game.Read<int>(application.State!, "Inputs") == 3, "the original state's input runs each frame");
         Check(Game.Read<int>(Of("Service", "Forecast"), "Updates") == 3, "the game's plugin runs its service");
         var code = scripting.CSharp.CodeOf(module)!.Assembly;
         _ = code.GetType("Swap.Plugins.Weather.Knobs")!.GetField("Wind")!.GetValue(null);
@@ -797,6 +799,7 @@ void PluginsReload()
         Check(application.Console.Lines.Last().Text == "rain 100", "the console's command runs the newer code");
         var ticks = Game.Read<int>(forecast, "Ticks");
         application.RunFrame();
+        Check(Game.Read<int>(application.State!, "Inputs") == 103, "the input phase uses the reloaded state and keeps its counter");
         Check(Game.Read<int>(forecast, "Ticks") == ticks + 100, "and the frame's handler the newer service's");
         var world = application.State!.World;
         Check(world.Schedule.SystemsIn(Phase.Update).Any(system => system.GetType().Name == "Clouds" && Game.Read<int>(system, "Runs") == 1),
@@ -984,6 +987,12 @@ internal static class Game
         using Fluxion.Core.World;
 
         namespace Swap.Plugins.Weather;
+
+        public sealed class WeatherState : Fluxion.Core.Application.GameState
+        {
+            public int Inputs;
+            protected override void ProcessInput() => Inputs += VERSION;
+        }
 
         [Plugin("Weather")]
         public sealed class WeatherPlugin : GamePlugin
@@ -1289,9 +1298,6 @@ internal sealed class Probe(Action during) : GameSystem
 
     protected override void Update() => during();
 }
-
-/// <summary>A game state with nothing of its own: a world for a plugin's systems.</summary>
-internal sealed class PlainState : Fluxion.Core.Application.GameState;
 
 /// <summary>How the graph bench calls an update.</summary>
 internal enum Way { HostCall, Entry, AllAtOnce }

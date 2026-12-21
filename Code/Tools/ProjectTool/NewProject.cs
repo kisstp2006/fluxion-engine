@@ -17,15 +17,14 @@ internal static class NewProject
 
         The destination must be new or empty. It defaults to a folder named after the namespace.
 
-        fluxion new Square --template 2d-basic
-        fluxion new Cube --template 3d-basic
-        fluxion new "Night Flight" --template 2d --modules Audio,Physics2D
-        fluxion new Island "./My games/Island" --template 3d --dry-run
+        fluxion new --list
+        fluxion new "Night Flight" --dry-run
+        fluxion new "Night Flight" "./My games/NightFlight" --template <id> --modules <id,...>
         """;
 
     public static int Run(ReadOnlySpan<string> args)
     {
-        if (args.Contains("--help") || args.Contains("-h"))
+        if (args is ["--help" or "-h"])
         {
             Console.WriteLine(Help);
             return 0;
@@ -55,46 +54,42 @@ internal static class NewProject
             return Error("Only --engine can be combined with --list.");
         if (!list && positional.Count is not (1 or 2)) return Error("Provide a title and optionally a destination folder.");
 
-        try
+        var catalog = new ProjectCatalog(values.GetValueOrDefault("--engine") ?? ProjectCatalog.FindEngine());
+        if (list)
         {
-            var catalog = new ProjectCatalog(values.GetValueOrDefault("--engine") ?? ProjectCatalog.FindEngine());
-            if (list)
+            Console.WriteLine($"Templates (default: {catalog.Starters[0].Id})");
+            foreach (var group in catalog.Starters.GroupBy(s => s.Group))
             {
-                Console.WriteLine($"Templates (default: {catalog.Starters[0].Id})");
-                foreach (var item in catalog.Starters) Console.WriteLine($"  {item.Id,-16} {item.Description}");
-                Console.WriteLine("Modules");
-                foreach (var item in catalog.Modules)
-                {
-                    var needs = item.Requires.Length == 0 ? "" : $" (requires {string.Join(", ", item.Requires)})";
-                    Console.WriteLine($"  {item.Id,-16} {item.Name}{needs}");
-                }
-                return 0;
+                Console.WriteLine($"  {group.Key}");
+                foreach (var item in group) Console.WriteLine($"    {item.Id,-22} {item.Name,-16} {item.Description}");
             }
-
-            var title = positional[0];
-            var name = values.GetValueOrDefault("--namespace") ?? ProjectTemplate.SuggestName(title);
-            var folder = positional.Count == 2 ? positional[1] : name;
-            var modules = values.GetValueOrDefault("--modules")?.Split(',', StringSplitOptions.TrimEntries);
-            var plan = ProjectTemplate.Plan(catalog, folder, title, values.GetValueOrDefault("--template"), modules, name);
-
-            var preview = values.ContainsKey("--dry-run");
-            if (!preview) plan.Create();
-            Console.WriteLine($"{(preview ? "Preview" : "Created")} {plan.Name} ({plan.Starter.Name}) in {plan.Folder}");
-            if (plan.Modules.Count > 0) Console.WriteLine("Modules: " + string.Join(", ", plan.Modules.Select(m => m.Id)));
-            if (preview)
-                foreach (var file in plan.Files) Console.WriteLine("  " + file);
-            else
+            Console.WriteLine("Modules");
+            foreach (var item in catalog.Modules)
             {
-                Console.WriteLine($"  dotnet build \"{plan.Solution}\"");
-                Console.WriteLine($"  fluxion run \"{plan.Folder}\"");
+                var needs = item.Requires.Length == 0 ? "" : $" (requires {string.Join(", ", item.Requires)})";
+                Console.WriteLine($"  {item.Id,-16} {item.Name}{needs}");
             }
             return 0;
         }
-        catch (Exception problem) when (problem is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+
+        var title = positional[0];
+        var name = values.GetValueOrDefault("--namespace") ?? ProjectTemplate.SuggestName(title);
+        var folder = positional.Count == 2 ? positional[1] : name;
+        var modules = values.GetValueOrDefault("--modules")?.Split(',', StringSplitOptions.TrimEntries);
+        var plan = ProjectTemplate.Plan(catalog, folder, title, values.GetValueOrDefault("--template"), modules, name);
+
+        var preview = values.ContainsKey("--dry-run");
+        if (!preview) plan.Create();
+        Console.WriteLine($"{(preview ? "Preview" : "Created")} {plan.Name} ({plan.Starter.Name}) in {plan.Folder}");
+        if (plan.Modules.Count > 0) Console.WriteLine("Modules: " + string.Join(", ", plan.Modules.Select(m => m.Id)));
+        if (preview)
+            foreach (var file in plan.Files) Console.WriteLine("  " + file);
+        else
         {
-            Console.Error.WriteLine(problem.Message);
-            return 1;
+            Console.WriteLine($"  dotnet build \"{plan.Solution}\"");
+            Console.WriteLine($"  fluxion run \"{plan.Folder}\"");
         }
+        return 0;
     }
 
     private static int Error(string message)

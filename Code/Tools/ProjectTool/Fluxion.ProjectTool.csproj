@@ -16,7 +16,5 @@
     <Compile Remove="*/**/*.cs" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
-    <!-- The engine a new game builds against: the one this tool was built from. -->
-    <AssemblyMetadata Include="FluxionEngine" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../'))" />
   </ItemGroup>
 </Project>

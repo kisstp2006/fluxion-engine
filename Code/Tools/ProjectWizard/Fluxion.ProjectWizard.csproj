@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>Fluxion.ProjectWizard</AssemblyName>
     <!-- Fluxion.Platform uses the executable's icon group for both window sizes on Windows. -->
-    <ApplicationIcon>Artwork/Fluxion.ico</ApplicationIcon>
+    <ApplicationIcon>../ProjectTool/Templates/common/Game/icon.ico</ApplicationIcon>
     <Description>Graphical project creation with Fluxion GUI.</Description>
   </PropertyGroup>
   <ItemGroup>
@@ -16,6 +16,5 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../../EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
     <ProjectReference Include="../Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <AssemblyMetadata Include="FluxionEngine" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../'))" />
   </ItemGroup>
 </Project>

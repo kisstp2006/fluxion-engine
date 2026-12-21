@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>{{OutputType}}</OutputType>
     <RootNamespace>{{Namespace}}</RootNamespace>
     <AssemblyName>{{Namespace}}</AssemblyName>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Plugins/Plugins.csproj" />
