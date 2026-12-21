@@ -3,7 +3,7 @@
   "entities": [
     {
       "name": "Screen", "uuid": "234fdf3a-e10e-4822-abdf-4a48e0605d47",
-      "Control": {"theme": "res://Assets/Theme.json", "type_variation": "Backdrop"},
+      "Control": {"theme": "{{Asset:Assets/Theme.json}}", "type_variation": "Backdrop"},
       "CanvasLayer": {},
       "CenterContainer": {},
       "PanelContainer": {}
@@ -25,7 +25,7 @@
       "name": "Book", "uuid": "9adbfe49-e584-41d2-a49d-1ae844d3ea97",
       "parent": "e5254158-49bb-44c9-a091-fdd5504064db",
       "Control": {"width": {"mode": "fixed", "value": 52}, "height": {"mode": "fixed", "value": 52}},
-      "TextureRect": {"texture": "res://Assets/Book.png", "stretch": "contain"}
+      "TextureRect": {"texture": "{{Asset:Assets/Book.png}}", "stretch": "contain"}
     },
     {
       "name": "Heading", "uuid": "9437815c-c642-4669-a061-72d080d4ea0a",

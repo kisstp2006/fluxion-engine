@@ -24,7 +24,7 @@ public sealed class ProjectStore
         _files = files;
         try
         {
-            var data = files.TryReadText(SaveFile, out var saved) ? saved : files.ReadText("res://Assets/Projects.tsv");
+            var data = files.TryReadText(SaveFile, out var saved) ? saved : files.ReadText(GameAssets.Assets.Projects.ToString());
             foreach (var line in data.EnumerateLines())
             {
                 if (line.IsWhiteSpace()) continue;

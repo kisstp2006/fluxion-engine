@@ -24,6 +24,7 @@
 
   <Module Id="Renderer2D" Name="2D renderer" Project="Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
   <Module Id="Renderer3D" Name="3D renderer" Project="Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+  <Module Id="XR" Name="VR headset" Project="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" Requires="Renderer3D" />
   <Module Id="Animation" Name="Animation" Project="Code/Engine/Animation/Fluxion.Animation.csproj" />
   <Module Id="Audio" Name="Audio" Project="Code/EnginePlugins/Audio/Fluxion.Sound.csproj" Requires="Renderer2D" />
   <Module Id="Physics2D" Name="2D physics" Project="Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" Requires="Renderer2D" />

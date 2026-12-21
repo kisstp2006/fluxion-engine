@@ -33,11 +33,11 @@ public static class ProjectTemplate
         return plan.Files;
     }
 
-    /// <summary>Turns a display title into one namespace, assembly and solution name.</summary>
+    /// <summary>Turns a display title into one namespace, assembly and solution name, each word capitalised.</summary>
     public static string SuggestName(string title)
     {
         var name = new StringBuilder();
-        var capitalize = false;
+        var capitalize = true;
         foreach (var c in title)
         {
             if (char.IsLetterOrDigit(c) || c == '_')
@@ -60,7 +60,9 @@ public static class ProjectTemplate
         "else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal " +
         "is lock long namespace new null object operator out override params private protected public readonly ref return " +
         "sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked " +
-        "unsafe ushort using virtual void volatile while global var dynamic Program MainState GameApplication GameApplicationOptions GameState"
+        "unsafe ushort using virtual void volatile while global var dynamic Program MainState GameApplication GameApplicationOptions GameState " +
+        // A namespace of one of these names hides the type or namespace the game's own files mean.
+        "GameAssets Entity Console System Fluxion"
         ).Split(' '), StringComparer.Ordinal);
     private static readonly HashSet<string> DeviceNames = new(
         "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9".Split(' '),
@@ -108,6 +110,9 @@ public static class ProjectTemplate
             ["ControlsLiteral"] = JsonValue.Create(starter.Controls)!.ToJsonString(Json),
         };
         var files = new Dictionary<string, Action<Stream>>(StringComparer.OrdinalIgnoreCase);
+        // The project's new assets by path: a scene names them as {{Asset:path}} and finds them wherever they move.
+        var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string IdOf(string path) => ids.TryGetValue(path, out var id) ? id : ids[path] = AssetId.Scheme + Guid.NewGuid().ToString("D");
         void WriteText(string path, string content)
         {
             files[path] = output => output.Write(Encoding.UTF8.GetBytes(content.TrimEnd().ReplaceLineEndings("\n") + "\n"));
@@ -124,8 +129,8 @@ public static class ProjectTemplate
                 if (path.EndsWith(".tpl", StringComparison.Ordinal))
                 {
                     // Expand once. A title containing a token is literal user text.
-                    var text = Regex.Replace(File.ReadAllText(source), @"\{\{(\w+)\}\}", match =>
-                        tokens.TryGetValue(match.Groups[1].Value, out var value) ? value :
+                    var text = Regex.Replace(File.ReadAllText(source), @"\{\{(?:Asset:([^{}]+)|(\w+))\}\}", match =>
+                        match.Groups[1].Success ? IdOf(match.Groups[1].Value) : tokens.TryGetValue(match.Groups[2].Value, out var value) ? value :
                             throw new InvalidDataException($"Unknown placeholder {match.Value} in {path}."));
                     WriteText(path[..^4], text);
                 }
@@ -147,7 +152,7 @@ public static class ProjectTemplate
 
         string AddId(string path)
         {
-            var id = AssetId.Scheme + Guid.NewGuid().ToString("D");
+            var id = IdOf(path);
             WriteText(path + AssetDatabase.UidExtension, id);
             return id;
         }
@@ -162,6 +167,8 @@ public static class ProjectTemplate
             ["application"] = application,
             ["plugins"] = new JsonObject { ["enabled"] = plugins },
         };
+        if (ids.Keys.FirstOrDefault(path => !files.ContainsKey(path + AssetDatabase.UidExtension)) is { } missing)
+            throw new InvalidDataException($"Template '{starter.Id}' names an asset it does not have: {missing}.");
         WriteText(ProjectFile.FileName, project.ToJsonString(Json));
         return new ProjectPlan(folder, name, starter, enabled, files);
     }
