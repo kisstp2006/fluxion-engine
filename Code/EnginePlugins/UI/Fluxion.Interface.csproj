@@ -8,6 +8,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.UI</RootNamespace>
     <Description>The game's interface on Fluxion UI: laid out by the game's systems each frame, fed the pointer, the wheel and the keys, and drawn over the world on the GPU in a draw for each batch.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>UI</FluxionModule>
+    <FluxionModuleName>Fluxion UI</FluxionModuleName>
+    <FluxionModuleGroup>Interface</FluxionModuleGroup>
+    <FluxionModuleSummary>The game's own menus and HUD, laid out by scenes and themes.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

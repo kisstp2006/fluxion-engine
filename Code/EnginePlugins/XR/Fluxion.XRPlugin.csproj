@@ -8,6 +8,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.XR</RootNamespace>
     <Description>The 3D world in an OpenXR headset: the plugin opens a session on the game's own graphics device at its first frame, lets the headset set the pace, wraps each eye's swapchain images for the 3D renderer and ends every frame it begins; with no runtime, no headset or a lost session the game stays on the monitor and the log says why.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>XR</FluxionModule>
+    <FluxionModuleName>VR headset</FluxionModuleName>
+    <FluxionModuleGroup>Graphics</FluxionModuleGroup>
+    <FluxionModuleSummary>Shows the 3D world in an OpenXR headset, and on the monitor without one.</FluxionModuleSummary>
+    <FluxionModuleRequires>Renderer3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

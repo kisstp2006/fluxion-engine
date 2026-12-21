@@ -8,6 +8,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Fluxion.Plugins.Scripting</RootNamespace>
     <Description>The game's scripts on the scripting core's host: the C# runtime registered with it, the project's Game and Plugins projects as its modules while developing, built with MSBuild and a saved change compiled in the process with Roslyn, loaded in collectible contexts, and hot reload that keeps every script's fields, the old code running on when a build fails, its errors with file, line and column; and graphs on entities, run by the graph VM.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Scripting</FluxionModule>
+    <FluxionModuleName>Scripting</FluxionModuleName>
+    <FluxionModuleGroup>Tools</FluxionModuleGroup>
+    <FluxionModuleSummary>Reloads the C# of the game as it changes, and runs graphs.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

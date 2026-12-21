@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="ImmediateUI Quote" Description="Inputs, sliders and a live preview" Group="UI samples" Order="70"
+          Title="My Game" Requires="ImmediateUI"
+          Controls="Enter a rate and hours, adjust the discount and preview a quote. Copy the summary for use in another app." />

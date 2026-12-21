@@ -8,6 +8,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Renderer2D</RootNamespace>
     <Description>The engine's 2D world: transforms that hang from each other and are drawn between fixed steps, sprites, cameras that fit a field to the window, text, sprite animations from grids of cells, tile maps, and the layer that draws them all on the GPU in one instanced draw for each texture.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Renderer2D</FluxionModule>
+    <FluxionModuleName>2D renderer</FluxionModuleName>
+    <FluxionModuleGroup>Graphics</FluxionModuleGroup>
+    <FluxionModuleSummary>Sprites, cameras, text, sprite animations and tile maps.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

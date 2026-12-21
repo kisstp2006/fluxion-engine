@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="2D Balloon" Description="Collect five stars" Group="Games" Order="40"
+          Title="My Game" Requires="Renderer2D"
+          Controls="Move the balloon with WASD or the arrow keys to collect five stars. Press R to restart and Esc to quit." />

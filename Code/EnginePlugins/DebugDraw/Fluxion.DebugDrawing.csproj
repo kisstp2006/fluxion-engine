@@ -7,6 +7,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.DebugDraw</RootNamespace>
     <Description>Lines, shapes and text drawn from anywhere for a frame or for a while, in the world or on the screen, over the game: with text stacked in the screen's corners, messages that fade, and the engine's own views of what it holds.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>DebugDraw</FluxionModule>
+    <FluxionModuleName>Debug drawing</FluxionModuleName>
+    <FluxionModuleGroup>Tools</FluxionModuleGroup>
+    <FluxionModuleSummary>Lines, shapes and text drawn over the game from anywhere.</FluxionModuleSummary>
+    <FluxionModuleRequires>Renderer2D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

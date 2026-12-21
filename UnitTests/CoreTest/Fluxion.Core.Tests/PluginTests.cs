@@ -257,6 +257,16 @@ internal static partial class Program
     {
         var catalog = new ProjectCatalog(engine);
         var folder = Path.Combine(NewFolder("starters"), "Games & Demos");
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(engine, "Code"), "*Plugin.cs", SearchOption.AllDirectories))
+        {
+            if (Path.GetFileName(file) is "GamePlugin.cs" || !File.ReadAllText(file).Contains(": GamePlugin")) continue;
+            var needs = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"^\[DependsOn\(typeof\((?:\w+\.)*(\w+)Plugin\)", System.Text.RegularExpressions.RegexOptions.Multiline)
+                .Select(found => found.Groups[1].Value);
+            var own = catalog.Modules.SingleOrDefault(m => Path.GetFullPath(Path.GetDirectoryName(m.Project)!, engine) == Path.GetDirectoryName(file));
+            Check(own is not null && needs.SequenceEqual(own.Requires), $"{Path.GetFileName(file)}'s project offers it to new projects with what it depends on");
+        }
+        Check(catalog.Modules.All(m => m.Summary.Length > 0 && m.Requires.All(id => catalog.Modules.Any(other => other.Id == id)))
+              && catalog.Starters[0].Id == "empty" && catalog.Starters.All(s => File.Exists(s.Preview)), "every template and module describes itself");
         Check(!ProjectTemplate.IsName("class") && !ProjectTemplate.IsName("NUL") && !ProjectTemplate.IsName("Program")
               && ProjectTemplate.IsName(ProjectTemplate.SuggestName("2 Fast")), "game titles and C# identifiers are distinct");
         Check(ProjectTemplate.SuggestName("night flight") == "NightFlight" && ProjectTemplate.SuggestName("Entity") == "GameEntity"
@@ -278,6 +288,7 @@ internal static partial class Program
         var plan = ProjectTemplate.Plan(catalog, folder, title, "2D", ["physics2d", "Renderer2D", "Physics2D"]);
         Check(!Directory.Exists(folder) && plan.Modules.Select(m => m.Id).SequenceEqual(["Renderer2D", "Physics2D"]),
               "preview resolves the template and dependencies once without creating the folder");
+        Check(!plan.Files.Any(p => p is "template.xml" or "template.png"), "a template's own description stays out of the project");
         plan.Create();
         using var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName)));
         Check(project.Name == title && project.EnabledPlugins.SequenceEqual(["Renderer2D", "Physics2D"])

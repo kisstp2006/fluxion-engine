@@ -8,6 +8,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Physics2D</RootNamespace>
     <Description>Rigid bodies for the 2D world: what has a RigidBody2D falls, what has a Collider2D is its shape, or a static body of its own; the engine makes the bodies, steps them in the fixed phase and writes where they went back into their transforms. Contacts come back as entities, rays stop at what they cross.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Physics2D</FluxionModule>
+    <FluxionModuleName>2D physics</FluxionModuleName>
+    <FluxionModuleGroup>Physics</FluxionModuleGroup>
+    <FluxionModuleSummary>Rigid bodies, colliders and rays for the 2D world.</FluxionModuleSummary>
+    <FluxionModuleRequires>Renderer2D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

@@ -10,51 +10,52 @@ namespace Fluxion.ProjectWizard;
 
 using Gui = Fluxion.Gui.Gui;
 
+/// <summary>The window: the starters' groups on the left, the starters in the middle, the project's details on the
+/// right and what will be made along the bottom.</summary>
 internal sealed class Wizard : IDisposable
 {
+    private const float SidebarWidth = 224, DetailsWidth = 336, HeaderHeight = 72, FooterHeight = 66, Margin = 20;
+    private const float CardHeight = 184, CardGap = 14, CardMinimum = 160;
+    private const string AllGroups = "All templates";
+
     private readonly GameApplication _app;
-    private readonly WizardArt _art;
+    private readonly Pictures _pictures;
     private readonly HashSet<string> _selected = [];
     private string _engine = ProjectCatalog.FindEngine();
-    private string _parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Fluxion Projects");
-    private string _title = "", _name = "";
+    private string _parent = WizardMemory.ParentFolder();
+    private string _title = "", _name = "", _search = "";
     private IReadOnlyList<ProjectModule> _enabled = [];
     private ProjectCatalog? _catalog;
-    private Dictionary<string, ProjectStarter[]> _groups = [];
     private ProjectStarter? _starter;
     private ProjectPlan? _plan;
-    private GuiFont? _heading;
-    private string? _error;
-    private bool _showEngine, _customName, _customTitle, _created;
+    private string? _group, _error;
+    private bool _customName, _customTitle, _created;
     private uint? _dialog;
     private bool _choosingEngine;
 
     public Wizard(GameApplication app)
     {
         _app = app;
-        _art = new WizardArt(app.Graphics);
-        SuggestTitle();
+        _pictures = new Pictures(app.Graphics);
         Refresh(reload: true);
-        _showEngine = _catalog is null;
     }
 
     private void SuggestTitle()
     {
-        _customTitle = false;
-        _customName = false;
+        _customTitle = _customName = false;
+        var title = _starter?.Title ?? "";
         var index = 1;
         do
         {
-            var title = _starter?.Application == true ? "My App" : "My Game";
             _title = index == 1 ? title : $"{title} {index}";
             _name = ProjectTemplate.SuggestName(_title);
             index++;
         } while (Path.Exists(Path.Combine(_parent, _name)));
     }
 
-    private void SelectStarter(ProjectStarter starter)
+    private void Select(ProjectStarter starter)
     {
-        var suggest = !_customTitle && !_customName && starter.Application != _starter?.Application;
+        var suggest = !_customTitle && !_customName && starter.Title != _starter?.Title;
         _starter = starter;
         if (suggest) SuggestTitle();
         Refresh();
@@ -71,15 +72,16 @@ internal sealed class Wizard : IDisposable
             {
                 _catalog = null;
                 _catalog = new ProjectCatalog(_engine);
-                _groups = _catalog.Starters.GroupBy(s => s.Group).ToDictionary(g => g.Key, g => g.ToArray());
                 _starter = _catalog.Starters.FirstOrDefault(s => s.Id == _starter?.Id) ?? _catalog.Starters[0];
-                _selected.RemoveWhere(id => !_catalog.Modules.Any(m => m.Id == id));
+                if (_catalog.Starters.All(s => s.Group != _group)) _group = null;
+                _selected.RemoveWhere(id => _catalog.Modules.All(m => m.Id != id));
+                if (_title.Length == 0) SuggestTitle();
             }
-            if (_catalog is null || _starter is null) throw new ArgumentException("Select the Fluxion engine folder.");
+            if (_catalog is null || _starter is null) throw new ArgumentException("Choose the Fluxion engine folder.");
             _enabled = _catalog.Resolve(_starter, _selected);
-            if (string.IsNullOrWhiteSpace(_parent)) throw new ArgumentException("Choose a parent folder.");
-            if (string.IsNullOrWhiteSpace(_title)) throw new ArgumentException("Enter a project title.");
-            if (!ProjectTemplate.IsName(_name)) throw new ArgumentException("Use a valid C# namespace, starting with a letter.");
+            if (string.IsNullOrWhiteSpace(_parent)) throw new ArgumentException("Choose a location.");
+            if (string.IsNullOrWhiteSpace(_title)) throw new ArgumentException("Enter a project name.");
+            if (!ProjectTemplate.IsName(_name)) throw new ArgumentException("The namespace is not a valid C# name, or the engine already uses it.");
             _plan = ProjectTemplate.Plan(_catalog, Path.Combine(_parent, _name), _title, _starter.Id, _selected, _name);
         }
         catch (Exception problem) when (problem is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException)
@@ -97,7 +99,7 @@ internal sealed class Wizard : IDisposable
             var folder = engine ? _engine : _parent;
             _dialog = _app.Context.OpenDialog(new DialogOptions
             {
-                Folder = true, Title = engine ? "Fluxion engine folder" : "Choose the parent folder",
+                Folder = true, Title = engine ? "Fluxion engine folder" : "Where the project's folder goes",
                 Window = _app.Window, InitialFolder = Directory.Exists(folder) ? folder : null,
             });
         }
@@ -119,175 +121,275 @@ internal sealed class Wizard : IDisposable
 
     public void Draw()
     {
+        if (!Look.Begin()) return;
         var size = Gui.GetIO().DisplaySize;
-        // Add the heading at its actual size. The next frame uploads the expanded font atlas.
-        _heading ??= Gui.GetCurrentContext()!.FontAtlas.AddFontDefault(26);
-        WizardArt.Style();
         Gui.SetNextWindowPos(Vector2.Zero);
         Gui.SetNextWindowSize(size);
-        var flags = GuiWindowFlags.NoTitleBar | GuiWindowFlags.NoResize | GuiWindowFlags.NoMove |
-                    GuiWindowFlags.NoSavedSettings | GuiWindowFlags.NoBringToFrontOnFocus;
+        const GuiWindowFlags flags = GuiWindowFlags.NoTitleBar | GuiWindowFlags.NoResize | GuiWindowFlags.NoMove | GuiWindowFlags.NoScrollbar |
+                                     GuiWindowFlags.NoSavedSettings | GuiWindowFlags.NoBringToFrontOnFocus;
         if (Gui.Begin("##project", flags))
         {
-            var width = Math.Clamp(size.X - 88, 350, 1040);
-            var left = (size.X - width) / 2;
-            At(left, 37);
-            _art.Logo();
-            if (_created) Success(left, width);
-            else Form(left, width);
+            Sidebar(size.Y);
+            var main = new Vector2(SidebarWidth, 0);
+            var room = size - main;
+            if (_created) Created(main, room);
+            else if (_catalog is null) NoEngine(main, room);
+            else
+            {
+                Starters(main, new(room.X - DetailsWidth, room.Y - FooterHeight));
+                Details(new(size.X - DetailsWidth, 0), new(DetailsWidth, room.Y - FooterHeight));
+                Footer(new(SidebarWidth, size.Y - FooterHeight), new(room.X, FooterHeight));
+            }
         }
         Gui.End();
     }
 
-    private void Form(float left, float width)
+    private void Sidebar(float height)
     {
-        float right = left + width;
-        var y = 74f;
-        if (_showEngine)
-        {
-            if (Folder("Engine folder", left, y, width, ref _engine, engine: true)) Refresh(reload: true);
-            y += 84;
-        }
-        Heading(left, y, "Create a project");
-        var groupsY = y - 3;
-        if (_catalog is not null && _starter is not null)
-        {
-            y += 45;
-            var starters = _groups[_starter.Group];
-            var columns = Math.Clamp((int)((width + 16) / 148), 1, starters.Length);
-            var cardWidth = Math.Min(260, (width + 16) / columns - 16);
-            for (int i = 0; i < starters.Length; i++)
-            {
-                var item = starters[i];
-                At(left + i % columns * (cardWidth + 16), y + i / columns * 150);
-                if (!_art.Card(_catalog, item, item == _starter, cardWidth)) continue;
-                SelectStarter(item);
-            }
-            y += ((starters.Length + columns - 1) / columns) * 150 + 10;
-        }
-        else y += 45;
+        var draw = Gui.GetWindowDrawList();
+        draw.AddRectFilled(Vector2.Zero, new(SidebarWidth, height), Look.Panel);
+        draw.AddRectFilled(new(SidebarWidth - 1, 0), new(SidebarWidth, height), Look.Line);
+        if (!_pictures.Draw(Pictures.Logo, new(SidebarWidth / 2, 40), new(SidebarWidth - 64, 48)))
+            Look.Title(new(Margin, 26), "Fluxion");
 
-        var field = (width - 18) / 2;
-        if (Input("Project title", left, y, field, ref _title))
-        {
-            _customTitle = true;
-            if (!_customName) _name = ProjectTemplate.SuggestName(_title);
-            Refresh();
-        }
-        if (Input("C# namespace", left + field + 18, y, field, ref _name))
-        {
-            _customName = _name.Length > 0 && _name != ProjectTemplate.SuggestName(_title);
-            Refresh();
-        }
-        y += 74;
-        if (Folder("Parent folder", left, y, width, ref _parent)) Refresh();
-        y += 83;
-        At(left, y);
-        Gui.TextUnformatted("Engine modules");
-        At(left + 143, y);
-        Gui.TextColored(WizardArt.Muted, "Required modules are selected automatically.");
-        y += 32;
+        const float edge = 12, width = SidebarWidth - 2 * edge;
         if (_catalog is not null)
         {
-            Gui.PushStyleVar(GuiStyleVar.FramePadding, new Vector2(3, 3));
-            for (int i = 0; i < _catalog.Modules.Count; i++)
+            var y = 88f;
+            Look.Section(new(Margin, y), "Templates");
+            y += 22;
+            // While a finished project is shown, choosing a group goes back to the templates.
+            if (Look.NavigationRow(AllGroups, _catalog.Starters.Count, Icon.Grid, _group is null && !_created, new(edge, y), width)) Show(null);
+            foreach (var group in _catalog.Starters.GroupBy(s => s.Group))
             {
-                var item = _catalog.Modules[i];
-                At(left + i % 4 * (width / 4), y + i / 4 * 34);
-                var value = _selected.Contains(item.Id);
-                var required = !value && _enabled.Contains(item);
-                value |= required;
-                Gui.BeginDisabled(required);
-                if (Gui.Checkbox(item.Name, ref value))
-                {
-                    if (value) _selected.Add(item.Id);
-                    else _selected.Remove(item.Id);
-                    Refresh();
-                }
-                Gui.EndDisabled();
-                if (Gui.IsItemHovered() && item.Requires.Length > 0)
-                    Gui.SetTooltip("Requires " + string.Join(", ", item.Requires));
-            }
-            Gui.PopStyleVar();
-            y += (_catalog.Modules.Count + 3) / 4 * 34;
-        }
-        y += 13;
-        At(left, y);
-        var line = Gui.GetCursorScreenPos();
-        Gui.GetWindowDrawList().AddLine(line, line + new Vector2(width, 0), Gui.GetColorU32(GuiCol.Separator));
-        y += 18;
-        At(left, y);
-        Gui.TextColored(WizardArt.Muted, "Project location");
-        At(left, y + 22);
-        Gui.PushTextWrapPos(left + width - 210);
-        Gui.PushStyleColor(GuiCol.Text, _error is null ? WizardArt.Text : WizardArt.Error);
-        Gui.TextWrapped(_error ?? _plan?.Folder ?? "");
-        Gui.PopStyleColor();
-        Gui.PopTextWrapPos();
-        At(right - 180, y + 3);
-        Gui.BeginDisabled(_plan is null || _dialog is not null);
-        if (Primary("Create project") && _plan is not null)
-        {
-            try
-            {
-                _plan.Create();
-                _created = true;
-                _error = null;
-                Gui.SetScrollY(0);
-            }
-            catch (Exception problem) when (problem is IOException or ArgumentException or UnauthorizedAccessException)
-            {
-                _error = problem.Message;
+                y += 34;
+                if (Look.NavigationRow(group.Key, group.Count(), Icon.Folder, _group == group.Key && !_created, new(edge, y), width)) Show(group.Key);
             }
         }
-        Gui.EndDisabled();
-        Gui.Dummy(new(1, 15));
 
-        // Submit after the inputs so a click also commits the active field.
-        if (_catalog is not null && _starter is not null && _groups.Count > 1)
-        {
-            var x = right - _groups.Count * 124 + 8;
-            foreach (var (group, items) in _groups)
-            {
-                At(x, groupsY);
-                var active = _starter.Group == group;
-                if (active)
-                {
-                    Gui.PushStyleColor(GuiCol.Text, WizardArt.Accent);
-                    Gui.PushStyleColor(GuiCol.Button, GuiColor.FromBytes(24, 61, 63));
-                }
-                if (Gui.Button(group, new(116, 32)) && !active) SelectStarter(items[0]);
-                if (active) Gui.PopStyleColor(2);
-                x += 124;
-            }
-        }
-        At(right - 140, 21);
-        if (Gui.Button(_showEngine ? "Hide engine path" : "Engine path", new(140, 32))) _showEngine = !_showEngine;
-        if (Gui.IsItemHovered()) Gui.SetTooltip(_engine);
+        var bottom = height - 100;
+        Look.Rule(new(edge, bottom), width);
+        Look.Section(new(Margin, bottom + 14), "Engine");
+        Look.Note(new(Margin, bottom + 32), Look.Shorten(_engine, SidebarWidth - 2 * Margin), Look.Dim);
+        if (Look.Button("Change engine", new(edge, bottom + 56), width, icon: Icon.Engine, enabled: _dialog is null, height: 32)) Browse(engine: true);
     }
 
-    private void Success(float left, float width)
+    private void Show(string? group)
+    {
+        if (_created) Another();
+        _group = group;
+    }
+
+    private void Starters(Vector2 at, Vector2 size)
+    {
+        Look.Title(at + new Vector2(Margin, 22), "New project");
+        var search = Math.Min(240, size.X - 200);
+        Look.Field("search", at + new Vector2(size.X - search - Margin, 19), search, ref _search, "Search templates", icon: Icon.Search);
+
+        var found = _catalog!.Starters.Where(s => (_group is null || s.Group == _group) && Matches(s)).ToArray();
+        Gui.SetCursorScreenPos(at + new Vector2(0, HeaderHeight));
+        if (Gui.BeginChild("##starters", new Vector2(size.X, size.Y - HeaderHeight)))
+        {
+            var origin = Gui.GetCursorScreenPos();
+            var width = size.X - 2 * Margin;
+            var columns = Math.Max(1, (int)((width + CardGap) / (CardMinimum + CardGap)));
+            var card = (width + CardGap) / columns - CardGap;
+            for (int i = 0; i < found.Length; i++)
+                if (Card(found[i], origin + new Vector2(Margin + i % columns * (card + CardGap), i / columns * (CardHeight + CardGap)), new(card, CardHeight)))
+                    Select(found[i]);
+            if (found.Length == 0) Look.Label(origin + new Vector2(Margin, 8), $"No template matches “{_search.Trim()}”.", Look.Dim);
+            var rows = (found.Length + columns - 1) / columns;
+            Gui.SetCursorScreenPos(origin);
+            Gui.Dummy(new(1, rows * (CardHeight + CardGap) + Margin - CardGap));
+        }
+        Gui.EndChild();
+    }
+
+    private bool Matches(ProjectStarter starter) => _search.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .All(word => $"{starter.Name} {starter.Description} {starter.Group} {starter.Id}".Contains(word, StringComparison.CurrentCultureIgnoreCase));
+
+    private bool Card(ProjectStarter starter, Vector2 at, Vector2 size)
+    {
+        var pressed = Look.Hit("##starter-" + starter.Id, at, size, out var hovered);
+        var selected = starter == _starter;
+        var draw = Gui.GetWindowDrawList();
+        const float well = 112;
+        draw.AddRectFilled(at, at + size, selected ? Look.Selected : hovered ? Look.Raised : Look.Panel, 7);
+        draw.AddRectFilled(at + Vector2.One, at + new Vector2(size.X - 1, well), Look.Surface, 6, GuiDrawFlags.RoundCornersTop);
+        draw.AddRect(at, at + size, selected ? Look.Accent : hovered ? Look.Edge : Look.Line, 7, thickness: selected ? 2 : 1);
+        _pictures.Draw(starter.Preview, at + new Vector2(size.X / 2, well / 2), new(80));
+        if (selected)
+        {
+            var mark = at + new Vector2(size.X - 20, 20);
+            draw.AddCircleFilled(mark, 9, Look.Accent);
+            Look.Draw(Icon.Check, mark, Look.Text);
+        }
+        Look.Label(at + new Vector2(14, well + 13), starter.Name, Look.Text, Look.Strong);
+        Look.Note(at + new Vector2(14, well + 36), starter.Description, selected ? Look.Text : Look.Dim, size.X - 28);
+        return pressed;
+    }
+
+    private void Details(Vector2 at, Vector2 size)
+    {
+        var draw = Gui.GetWindowDrawList();
+        draw.AddRectFilled(at, at + size, Look.Surface);
+        draw.AddRectFilled(at, at + new Vector2(1, size.Y), Look.Line);
+        Gui.SetCursorScreenPos(at);
+        if (Gui.BeginChild("##details", size))
+        {
+            var origin = Gui.GetCursorScreenPos();
+            var x = origin.X + Margin;
+            var y = origin.Y + 24;
+            var width = size.X - 2 * Margin;
+            Look.Heading(new(x, y), _starter!.Name);
+            y += 26;
+            Look.Note(new(x, y), _starter.Controls, Look.Dim, width);
+            y += Look.NoteHeight(_starter.Controls, width) + 18;
+
+            Look.Rule(new(x, y), width);
+            y += 18;
+            Caption("Project name", ref y);
+            if (Look.Field("title", new(x, y), width, ref _title, wrong: string.IsNullOrWhiteSpace(_title)))
+            {
+                _customTitle = true;
+                if (!_customName) _name = ProjectTemplate.SuggestName(_title);
+                Refresh();
+            }
+            y += 46;
+            Caption("C# namespace and folder", ref y);
+            if (Look.Field("namespace", new(x, y), width, ref _name, wrong: !ProjectTemplate.IsName(_name)))
+            {
+                _customName = _name.Length > 0 && _name != ProjectTemplate.SuggestName(_title);
+                Refresh();
+            }
+            y += 46;
+            Caption("Location", ref y);
+            var field = Gui.GetFrameHeight();
+            if (Look.Field("parent", new(x, y), width - field - 6, ref _parent, wrong: string.IsNullOrWhiteSpace(_parent))) Refresh();
+            if (Look.Button("", new(x + width - field, y), field, icon: Icon.Folder, enabled: _dialog is null, height: field)) Browse(engine: false);
+            y += 52;
+
+            Look.Rule(new(x, y), width);
+            y += 18;
+            foreach (var group in _catalog!.Modules.GroupBy(m => m.Group))
+            {
+                Look.Section(new(x, y), group.Key);
+                y += 20;
+                foreach (var module in group)
+                {
+                    var chosen = _selected.Contains(module.Id);
+                    var required = !chosen && _enabled.Contains(module);
+                    if (Look.Toggle(module.Id, module.Name, new(x - 8, y), width + 16, chosen || required, required))
+                    {
+                        if (!_selected.Remove(module.Id)) _selected.Add(module.Id);
+                        Refresh();
+                    }
+                    if (Gui.IsItemHovered(GuiHoveredFlags.ForTooltip)) Explain(module);
+                    y += 30;
+                }
+                y += 10;
+            }
+            Gui.SetCursorScreenPos(origin);
+            Gui.Dummy(new(1, y - origin.Y + 8));
+
+            void Caption(string text, ref float line)
+            {
+                Look.Note(new(x, line), text, Look.Dim);
+                line += 20;
+            }
+        }
+        Gui.EndChild();
+    }
+
+    private void Explain(ProjectModule module)
+    {
+        var needs = module.Requires.Select(id => _catalog!.Modules.First(m => m.Id == id).Name).ToArray();
+        Gui.PushStyleVar(GuiStyleVar.WindowPadding, new Vector2(12, 10));
+        Gui.SetTooltip(needs.Length == 0 ? module.Summary : $"{module.Summary}\nBrings {string.Join(", ", needs)} with it.");
+        Gui.PopStyleVar();
+    }
+
+    private void Footer(Vector2 at, Vector2 size)
+    {
+        Gui.GetWindowDrawList().AddRectFilled(at, at + size, Look.Panel);
+        Look.Rule(at, size.X);
+        const float button = 160;
+        var room = size.X - button - 3 * Margin;
+        if (_error is not null) Look.Note(at + new Vector2(Margin, (size.Y - Look.NoteHeight(_error, room)) / 2), _error, Look.Bad, room);
+        else if (_plan is not null)
+        {
+            Look.Label(at + new Vector2(Margin, 14), Look.Shorten(_plan.Folder, room, 14), Look.Text);
+            var modules = _enabled.Count switch { 0 => "no modules", 1 => "1 module", var count => $"{count} modules" };
+            Look.Note(at + new Vector2(Margin, 36), $"The folder will be made with {_plan.Files.Count} files and {modules}.", Look.Good);
+        }
+        if (!Look.Button("Create project", at + new Vector2(size.X - button - Margin, 15), button, ButtonKind.Primary, Icon.Plus,
+                enabled: _plan is not null && _dialog is null, height: 36)) return;
+        // The click may have been the one that ended an edit: what is made is what is shown.
+        if (_plan is null) return;
+        try
+        {
+            _plan.Create();
+            WizardMemory.Keep(_parent);
+            _created = true;
+        }
+        catch (Exception problem) when (problem is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            _error = problem.Message;
+        }
+    }
+
+    private void NoEngine(Vector2 at, Vector2 size)
+    {
+        var x = at.X + Margin * 2;
+        Look.Title(new(x, 88), "Choose the Fluxion engine");
+        Look.Label(new(x, 128), "The templates and modules come from the engine a game is built against.", Look.Dim);
+        if (_error is not null) Look.Note(new(x, 158), _error, Look.Bad, size.X - 4 * Margin);
+        if (Look.Button("Browse", new(x, 210), 140, ButtonKind.Primary, Icon.Folder, _dialog is null, 36)) Browse(engine: true);
+    }
+
+    private void Created(Vector2 at, Vector2 size)
     {
         var plan = _plan!;
-        Heading(left, 116, "Project created");
-        At(left, 172);
-        Gui.TextWrapped(plan.Solution);
-        At(left, 230);
-        Gui.TextColored(WizardArt.Muted, $"{plan.Starter.Name}    /    {plan.Files.Count} files");
-        At(left, 262);
-        Gui.TextWrapped(plan.Starter.Controls);
-        At(left, 322);
-        if (Primary("Open solution")) Open(plan.Solution);
-        Gui.SameLine();
-        if (Gui.Button("Open folder", new(148, 42))) Open(plan.Folder);
-        At(left + width - 178, 322);
-        if (Gui.Button("Another project", new(178, 42)))
+        var width = Math.Min(size.X - 4 * Margin, 640);
+        var x = at.X + (size.X - width) / 2;
+        var y = Math.Max(48, size.Y / 2 - 210);
+        var draw = Gui.GetWindowDrawList();
+        draw.AddCircleFilled(new(x + 16, y + 14), 16, Look.Good);
+        Look.Draw(Icon.Check, new(x + 16, y + 14), Look.Text);
+        Look.Title(new(x + 46, y), $"{_title.Trim()} is ready");
+        y += 54;
+
+        var fact = y;
+        const float inside = 18, column = 110, line = 28;
+        var controls = plan.Starter.Controls;
+        var controlsHeight = Look.NoteHeight(controls, width - 2 * inside - column);
+        var height = 2 * inside + 4 * line + controlsHeight;
+        draw.AddRectFilled(new(x, y), new(x + width, y + height), Look.Panel, 7);
+        draw.AddRect(new(x, y), new(x + width, y + height), Look.Line, 7);
+        fact += inside;
+        var modules = plan.Modules.Count == 0 ? "None" : string.Join(", ", plan.Modules.Select(m => m.Name));
+        foreach (var (name, value) in (ReadOnlySpan<(string, string)>)[("Location", plan.Folder), ("Template", plan.Starter.Name),
+                     ("Namespace", plan.Name), ("Modules", modules)])
         {
-            _created = false;
-            SuggestTitle();
-            Refresh();
+            Look.Note(new(x + inside, fact), name, Look.Faint);
+            Look.Note(new(x + inside + column, fact), Look.Shorten(value, width - 2 * inside - column), Look.Text);
+            fact += line;
         }
-        if (_error is not null) Gui.TextWrapped(_error);
+        Look.Note(new(x + inside, fact), "Using it", Look.Faint);
+        Look.Note(new(x + inside + column, fact), controls, Look.Text, width - 2 * inside - column);
+        y += height + 22;
+
+        if (Look.Button("Open solution", new(x, y), 156, ButtonKind.Primary, Icon.Code, height: 36)) Open(plan.Solution);
+        if (Look.Button("Open folder", new(x + 168, y), 144, icon: Icon.Folder, height: 36)) Open(plan.Folder);
+        if (Look.Button("Another project", new(x + width - 156, y), 156, ButtonKind.Quiet, Icon.Plus, height: 36)) Another();
+        if (_error is not null) Look.Note(new(x, y + 50), _error, Look.Bad, width);
+    }
+
+    private void Another()
+    {
+        _created = false;
+        SuggestTitle();
+        Refresh();
     }
 
     private void Open(string path)
@@ -299,46 +401,5 @@ internal sealed class Wizard : IDisposable
         }
     }
 
-    private static void At(float x, float y) => Gui.SetCursorPos(new(x, y));
-
-    public void Dispose() => _art.Dispose();
-
-    private void Heading(float x, float y, string title)
-    {
-        At(x, y);
-        Gui.PushFont(Gui.GetFrameCount() > 1 ? _heading : null, 26);
-        Gui.TextUnformatted(title);
-        Gui.PopFont();
-    }
-
-    private static bool Primary(string text)
-    {
-        Gui.PushStyleColor(GuiCol.Button, WizardArt.Accent);
-        Gui.PushStyleColor(GuiCol.ButtonHovered, GuiColor.FromBytes(157, 241, 220));
-        Gui.PushStyleColor(GuiCol.ButtonActive, GuiColor.FromBytes(83, 192, 174));
-        Gui.PushStyleColor(GuiCol.Text, GuiColor.FromBytes(15, 32, 38));
-        var pressed = Gui.Button(text, new(180, 42));
-        Gui.PopStyleColor(4);
-        return pressed;
-    }
-
-    private static bool Input(string label, float x, float y, float width, ref string value)
-    {
-        At(x, y);
-        Gui.TextUnformatted(label);
-        At(x, y + 24);
-        Gui.SetNextItemWidth(width);
-        var changed = Gui.InputText("##" + label, ref value);
-        // An earlier widget must be able to take focus in one click on the next frame.
-        Gui.SetItemAllowOverlap();
-        return changed;
-    }
-
-    private bool Folder(string label, float x, float y, float width, ref string value, bool engine = false)
-    {
-        var changed = Input(label, x, y, width - 116, ref value);
-        At(x + width - 104, y + 24);
-        if (Gui.Button("Browse...##" + label, new(104, Gui.GetFrameHeight()))) Browse(engine);
-        return changed;
-    }
+    public void Dispose() => _pictures.Dispose();
 }

@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="3D Windmill" Description="A mill to orbit and pause" Group="Games" Order="50"
+          Title="My Game" Requires="Renderer3D"
+          Controls="Orbit with Left and Right, zoom with Up and Down, press Space to pause the windmill and Esc to quit." />

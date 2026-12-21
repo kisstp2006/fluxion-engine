@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Empty" Description="A blank scene to start from" Group="Games" Order="10"
+          Title="My Game"
+          Controls="Nothing is drawn yet: add entities to the scene and systems to the game." />

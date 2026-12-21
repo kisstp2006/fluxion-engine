@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="ImmediateUI Quantity" Description="Buttons and one number" Group="UI samples" Order="60"
+          Title="My Game" Requires="ImmediateUI"
+          Controls="Choose a quantity with the buttons or arrow keys. Reset restores one item." />

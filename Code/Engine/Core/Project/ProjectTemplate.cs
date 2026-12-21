@@ -125,6 +125,7 @@ public static class ProjectTemplate
             foreach (var source in Directory.EnumerateFiles(root, "*", options))
             {
                 var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
+                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile) continue;
                 if (starter.Application && path == MainScenePath + ".tpl") continue;
                 if (path.EndsWith(".tpl", StringComparison.Ordinal))
                 {

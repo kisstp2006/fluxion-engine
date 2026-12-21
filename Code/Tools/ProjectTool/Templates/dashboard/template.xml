@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Dashboard" Description="A project workspace with search" Group="Applications" Order="110"
+          Title="My App" Requires="ImmediateUI" Application="true"
+          Controls="Search and filter the project list, open a row to update progress or create a new project. Edits are saved under user://." />

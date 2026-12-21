@@ -1,20 +1,34 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Fluxion.Core.Project;
 
+/// <summary>What a new project starts from: a folder of <c>Templates</c>, described by the <c>template.xml</c> in it.</summary>
+/// <param name="Title">The project's name until its author gives one.</param>
+/// <param name="Application">A windowed tool without a scene, rather than a game.</param>
 public sealed record ProjectStarter(string Id, string Name, string Description, string[] Requires, string Controls,
-    string Group = "Games", bool Application = false);
-public sealed record ProjectModule(string Id, string Name, string Project, string[] Requires);
+    string Group, string Title, bool Application, string Folder)
+{
+    /// <summary>The picture shown for it, which need not be there.</summary>
+    public string Preview => Path.Combine(Folder, ProjectCatalog.PreviewFile);
+}
 
-/// <summary>The selected engine supplies the starter files, plugin IDs and their build references to both tools.</summary>
+/// <summary>A plugin a project can turn on: an engine project whose <c>.csproj</c> names itself one.</summary>
+public sealed record ProjectModule(string Id, string Name, string Summary, string Group, string Project, string[] Requires);
+
+/// <summary>What the selected engine offers a new project. Nothing is listed in one place: a template is found by its
+/// <c>template.xml</c> and a module by the <c>FluxionModule</c> properties of its <c>.csproj</c>.</summary>
 public sealed class ProjectCatalog
 {
     private const string EngineProps = "Fluxion.props";
+    internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
+    private static readonly string[] ModuleFolders = ["Code/Engine", "Code/EnginePlugins"];
+
     public string EngineFolder { get; }
     internal string Templates { get; }
-    public string ArtworkFolder => Path.Combine(Templates, "Artwork");
+    /// <summary>The templates in the order they are shown; the first is the default.</summary>
     public IReadOnlyList<ProjectStarter> Starters { get; }
     public IReadOnlyList<ProjectModule> Modules { get; }
 
@@ -37,35 +51,64 @@ public sealed class ProjectCatalog
         if (!IsEngine(EngineFolder))
             throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineProps} or set FLUXION_ENGINE. Checked {EngineFolder}");
         Templates = Path.Combine(EngineFolder, "Code", "Tools", "ProjectTool", "Templates");
-        var path = Path.Combine(Templates, "catalog.xml");
-        XElement root;
-        try { root = XElement.Load(path); }
-        catch (System.Xml.XmlException error) { throw new InvalidDataException($"{path}: {error.Message}", error); }
+        if (!Directory.Exists(Templates)) throw new DirectoryNotFoundException($"This engine has no templates: {Templates}");
+        Starters = Directory.EnumerateDirectories(Templates).Select(folder => Path.Combine(folder, DescriptionFile)).Where(File.Exists)
+            .Select(ReadStarter).OrderBy(found => found.Order).ThenBy(found => found.Starter.Id, StringComparer.Ordinal)
+            .Select(found => found.Starter).ToArray();
+        if (Starters.Count == 0) throw new InvalidDataException($"{Templates}: no folder has a {DescriptionFile}.");
+        Modules = ModuleFolders.SelectMany(folder => EngineProjects(Path.Combine(EngineFolder, folder))).Select(ReadModule).OfType<ProjectModule>()
+            .OrderBy(module => module.Group, StringComparer.Ordinal).ThenBy(module => module.Name, StringComparer.Ordinal).ToArray();
+        if (Modules.GroupBy(module => module.Id, StringComparer.OrdinalIgnoreCase).FirstOrDefault(same => same.Count() > 1) is { } twice)
+            throw new InvalidDataException($"Two modules are called '{twice.Key}': {string.Join(", ", twice.Select(module => module.Project))}.");
+    }
 
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string Field(XElement entry, string field) => (string?)entry.Attribute(field) is { Length: > 0 } value
-            ? value : throw new InvalidDataException($"{path}: missing {field} on {entry.Name}.");
-        string Id(XElement entry)
+    private static (int Order, ProjectStarter Starter) ReadStarter(string path)
+    {
+        var entry = Load(path);
+        string Field(string field) => (string?)entry.Attribute(field) is { Length: > 0 } value
+            ? value : throw new InvalidDataException($"{path}: missing {field}.");
+        var folder = Path.GetDirectoryName(path)!;
+        var order = int.TryParse(Field("Order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? number : throw new InvalidDataException($"{path}: Order must be a whole number.");
+        var application = (string?)entry.Attribute("Application") switch
         {
-            var id = Field(entry, "Id");
-            if (!id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') || !ids.Add(id))
-                throw new InvalidDataException($"{path}: invalid or duplicate ID '{id}'.");
-            return id;
-        }
-        static string[] Requires(XElement entry) => ((string?)entry.Attribute("Requires") ?? "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            null or "false" => false,
+            "true" => true,
+            _ => throw new InvalidDataException($"{path}: Application must be true or false."),
+        };
+        return (order, new ProjectStarter(CheckId(Path.GetFileName(folder), path), Field("Name"), Field("Description"),
+            Names((string?)entry.Attribute("Requires")), Field("Controls"), Field("Group"), Field("Title"), application, folder));
+    }
 
-        Starters = root.Elements("Starter").Select(e => new ProjectStarter(Id(e), Field(e, "Name"),
-            Field(e, "Description"), Requires(e), (string?)e.Attribute("Controls") ?? "",
-            (string?)e.Attribute("Group") ?? "Games", e.Attribute("Application")?.Value switch
-            {
-                null or "false" => false,
-                "true" => true,
-                _ => throw new InvalidDataException($"{path}: Application must be true or false."),
-            })).ToArray();
-        if (Starters.Count == 0) throw new InvalidDataException($"{path}: no starters defined.");
-        ids.Clear();
-        Modules = root.Elements("Module").Select(e => new ProjectModule(Id(e), Field(e, "Name"), Field(e, "Project"), Requires(e))).ToArray();
+    private ProjectModule? ReadModule(string path)
+    {
+        var properties = Load(path).Elements("PropertyGroup").Elements().Where(property => property.Name.LocalName.StartsWith("FluxionModule", StringComparison.Ordinal))
+            .ToDictionary(property => property.Name.LocalName, property => property.Value.Trim());
+        if (!properties.TryGetValue("FluxionModule", out var id)) return null;
+        string Field(string field) => properties.GetValueOrDefault("FluxionModule" + field) is { Length: > 0 } value
+            ? value : throw new InvalidDataException($"{path}: missing FluxionModule{field}.");
+        return new ProjectModule(CheckId(id, path), Field("Name"), Field("Summary"), Field("Group"),
+            Path.GetRelativePath(EngineFolder, path).Replace('\\', '/'), Names(properties.GetValueOrDefault("FluxionModuleRequires")));
+    }
+
+    private static string CheckId(string id, string path) => id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')
+        ? id : throw new InvalidDataException($"{path}: '{id}' is not an ID of letters, digits, - and _.");
+
+    private static string[] Names(string? list) =>
+        (list ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static XElement Load(string path)
+    {
+        try { return XElement.Load(path); }
+        catch (System.Xml.XmlException error) { throw new InvalidDataException($"{path}: {error.Message}", error); }
+    }
+
+    /// <summary>The projects below a folder, without looking inside one's own folder, where the build's output is.</summary>
+    private static IEnumerable<string> EngineProjects(string folder)
+    {
+        if (!Directory.Exists(folder)) return [];
+        var here = Directory.GetFiles(folder, "*.csproj");
+        return here.Length > 0 ? here : Directory.EnumerateDirectories(folder).SelectMany(EngineProjects);
     }
 
     public ProjectStarter Starter(string id) =>
@@ -94,9 +137,7 @@ public sealed class ProjectCatalog
     {
         if (_references.TryGetValue(path, out var cached)) return cached;
         if (!File.Exists(path)) throw new FileNotFoundException($"Missing engine project: {path}");
-        XElement project;
-        try { project = XElement.Load(path); }
-        catch (System.Xml.XmlException error) { throw new InvalidDataException($"{path}: {error.Message}", error); }
+        var project = Load(path);
         var directory = Path.GetDirectoryName(path)!;
         var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
