@@ -90,6 +90,8 @@ jobs:
 
       - name: Core
         run: dotnet run --project UnitTests/CoreTest/Fluxion.Core.Tests -c Release --no-build
+      - name: Project tool, every starter made, built and run
+        run: dotnet run --project UnitTests/ToolsTest/Fluxion.ProjectTool.Tests -c Release --no-build
       - name: Animation
         run: dotnet run --project UnitTests/AnimationTest/Fluxion.Animation.Tests -c Release --no-build
       - name: Tool interface

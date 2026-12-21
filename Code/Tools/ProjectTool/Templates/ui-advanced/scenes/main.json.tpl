@@ -3,7 +3,7 @@
   "entities": [
     {
       "name": "Screen", "uuid": "4e512da0-2264-4bbe-a0f7-adc693c288d3",
-      "Control": {"theme": "res://Assets/Theme.json", "type_variation": "Backdrop"},
+      "Control": {"theme": "{{Asset:Assets/Theme.json}}", "type_variation": "Backdrop"},
       "CanvasLayer": {},
       "CenterContainer": {},
       "PanelContainer": {}
@@ -43,7 +43,7 @@
       "name": "Parcel", "uuid": "36a9045f-de5b-4d22-aa83-537c6969d52a",
       "parent": "8c2ab78d-d767-4769-a308-24898efa4b2d",
       "Control": {"width": {"mode": "fixed", "value": 78}, "height": {"mode": "fixed", "value": 78}},
-      "TextureRect": {"texture": "res://Assets/Parcel.png", "stretch": "contain"}
+      "TextureRect": {"texture": "{{Asset:Assets/Parcel.png}}", "stretch": "contain"}
     },
     {
       "name": "Choices", "uuid": "d7040130-cc1c-4334-ae6d-74e51ee31900",

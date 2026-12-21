@@ -101,12 +101,15 @@ and runs the tests that need no GPU or headset, the 3D renderer's quick tier on 
 ### 🎮 A game of your own
 
 ```bash
+dotnet run --project Code/Tools/ProjectWizard -c Release
 dotnet run --project Code/Tools/ProjectTool -c Release -- new MyGame
 dotnet run --project Code/Tools/ProjectTool -c Release -- run MyGame
 ```
 
-`new` makes the game's folder: its project file, main scene, solution, and Game and Plugins
-projects built against this engine. `run` builds and runs it, reloading its C# as it changes.
+The wizard makes a game from a window: pick a starter, a folder and the engine's modules. `new` does the same
+from the terminal, `new --list` naming the starters and modules. Both make the game's folder: its project file,
+main scene, solution, and Game and Plugins projects built against this engine. `run` builds and runs it,
+reloading its C# as it changes.
 
 ## 🌆 Scenes
 
