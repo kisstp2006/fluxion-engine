@@ -1,0 +1,4 @@
+{
+  "{{SceneHeader}}": {{SceneVersion}},
+  "entities": []
+}

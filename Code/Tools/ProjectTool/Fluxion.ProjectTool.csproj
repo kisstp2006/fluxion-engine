@@ -9,9 +9,11 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <AssemblyName>fluxion</AssemblyName>
     <RootNamespace>Fluxion.ProjectTool</RootNamespace>
-    <Description>The engine's command line: fluxion new makes a game's folder, with its project file, main scene, solution and the Game and Plugins projects built against this engine; fluxion run builds and runs a game, loading its C# code again as its files change.</Description>
+    <Description>Fluxion CLI for creating, running and inspecting C# games.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- A game created from this working directory has its own projects. -->
+    <Compile Remove="*/**/*.cs" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
     <!-- The engine a new game builds against: the one this tool was built from. -->

@@ -1,0 +1,25 @@
+<Catalog>
+  <!-- A starter overlays common/. Modules name the plugin IDs written to project.fluxion. -->
+  <Starter Id="empty" Name="Empty" Description="Blank scene" />
+  <Starter Id="2d-basic" Name="2D Basic" Description="White square" Requires="Renderer2D"
+           Controls="Move the square with WASD or the arrow keys. Press Esc to quit." />
+  <Starter Id="3d-basic" Name="3D Basic" Description="Lit white cube" Requires="Renderer3D"
+           Controls="Use the arrow keys to orbit the cube. Press Esc to quit." />
+  <Starter Id="2d" Name="2D Balloon" Description="Collect five stars" Requires="Renderer2D"
+           Controls="Move the balloon with WASD or the arrow keys to collect five stars. Press R to restart and Esc to quit." />
+  <Starter Id="3d" Name="3D Windmill" Description="Orbit the mill" Requires="Renderer3D"
+           Controls="Orbit with Left and Right, zoom with Up and Down, press Space to pause the windmill and Esc to quit." />
+
+  <Module Id="Renderer2D" Name="2D renderer" Project="Code/Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+  <Module Id="Renderer3D" Name="3D renderer" Project="Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+  <Module Id="Animation" Name="Animation" Project="Code/Engine/Animation/Fluxion.Animation.csproj" />
+  <Module Id="Audio" Name="Audio" Project="Code/EnginePlugins/Audio/Fluxion.Sound.csproj" Requires="Renderer2D" />
+  <Module Id="Physics2D" Name="2D physics" Project="Code/EnginePlugins/Physics2D/Fluxion.Physics2D.csproj" Requires="Renderer2D" />
+  <Module Id="Physics3D" Name="3D physics" Project="Code/EnginePlugins/Physics3D/Fluxion.Physics3DPlugin.csproj" />
+  <Module Id="Navigation" Name="Navigation" Project="Code/EnginePlugins/Navigation/Fluxion.Navigation.csproj" Requires="Physics3D" />
+  <Module Id="Import" Name="Asset import" Project="Code/EnginePlugins/Import/Fluxion.ImportPlugin.csproj" />
+  <Module Id="UI" Name="Game UI" Project="Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+  <Module Id="ImmediateUI" Name="Tool GUI" Project="Code/EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+  <Module Id="Scripting" Name="Scripting" Project="Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+  <Module Id="DebugDraw" Name="Debug drawing" Project="Code/EnginePlugins/DebugDraw/Fluxion.DebugDrawing.csproj" Requires="Renderer2D" />
+</Catalog>

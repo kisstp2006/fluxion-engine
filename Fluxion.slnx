@@ -27,6 +27,7 @@
     <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
+    <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
