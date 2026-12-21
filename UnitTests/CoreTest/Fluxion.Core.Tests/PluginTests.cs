@@ -202,6 +202,14 @@ internal static partial class Program
               && written.Contains("Directory.Build.props") && written.Contains(ProjectTemplate.MainScenePath + ".uid"), "a game's files: " + string.Join(", ", written));
         Check(File.ReadAllText(Path.Combine(folder, "Directory.Build.props")).Contains("Fluxion.props") && !File.ReadAllText(Path.Combine(folder, "Game", "Program.cs")).Contains('\r'),
               "its props bring in the engine's, its text has LF line ends");
+        var game = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Game", "Game.csproj"));
+        var icon = game.Descendants("ApplicationIcon").Single().Value;
+        var localIcon = Path.Combine(folder, "Game", icon);
+        var templateIcon = Path.Combine(new ProjectCatalog(engine).Templates, "common", "Game", icon);
+        Check(icon == "icon.ico" && File.ReadAllBytes(localIcon).SequenceEqual(File.ReadAllBytes(templateIcon)),
+              "the game uses a local copy of the wizard icon");
+        File.WriteAllBytes(localIcon, [1, 2, 3]);
+        Check(new FileInfo(templateIcon).Length > 3, "replacing the game icon leaves the common template unchanged");
         using (var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName))))
         {
             var mainId = File.ReadAllText(Path.Combine(folder, "scenes", "main.json.uid")).Trim();

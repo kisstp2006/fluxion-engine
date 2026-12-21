@@ -18,7 +18,23 @@ dotnet run --project "../NightFlight/Game"
 
 With the CLI on your PATH, use `fluxion new --help` for all options. For example, `fluxion new Square --template 2d-basic` creates a movable square without image files. Use `--namespace` to choose a C# identifier independently of the display title. The destination must be new or empty. When omitted, it defaults to the namespace under the current directory.
 
-Both tools use the engine they were built with by default. Choose another checkout with **Engine path**, `--engine` or `FLUXION_ENGINE`. Visual Studio needs the engine and its dependencies on disk. The generated solution records their project paths at creation time. If you move the game separately, update those paths as described in the game's README.
+Each game has its own `Game/icon.ico`. Replace that file and rebuild to change the Windows executable and window icons for just that game. The wizard uses the original icon from the common template.
+
+Choose an engine with **Engine path** or `fluxion new --engine <folder>`. Otherwise both tools check `FLUXION_ENGINE`, then search for `Fluxion.props` above the tool and the current directory. If you copy a tool outside the checkout, run it from the engine directory or specify an engine. Visual Studio needs the engine and its dependencies on disk. The generated solution records their project paths at creation time. If you move the game separately, update those paths as described in the game's README.
+
+## CLI checks
+
+From the engine folder, with the C# engine's dependencies installed, run the integration checks locally or in a build job.
+
+```sh
+dotnet run --project UnitTests/ToolsTest/Fluxion.ProjectTool.Tests
+```
+
+The checks use temporary directories. They read the active catalog, preview and create every starter, launch each game without a window and verify API export and failure exit codes.
+
+`fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion api <folder> --out output/api.json` creates the output directory as needed. Omit `--out` for JSON on stdout. The fingerprint goes to stderr. Outside a game, `fluxion api` exports the engine API.
+
+The CLI returns 2 for invalid arguments and 1 for project, build or I/O errors. Successful commands return 0. A running game can also return its own exit code.
 
 ## Adding a starter or module
 

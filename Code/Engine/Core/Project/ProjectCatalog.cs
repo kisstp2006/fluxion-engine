@@ -1,37 +1,41 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Fluxion.Core.Project;
 
-public sealed record ProjectStarter(string Id, string Name, string Description, string[] Requires, string Controls);
+public sealed record ProjectStarter(string Id, string Name, string Description, string[] Requires, string Controls,
+    string Group = "Games", bool Application = false);
 public sealed record ProjectModule(string Id, string Name, string Project, string[] Requires);
 
 /// <summary>The selected engine supplies the starter files, plugin IDs and their build references to both tools.</summary>
 public sealed class ProjectCatalog
 {
+    private const string EngineProps = "Fluxion.props";
     public string EngineFolder { get; }
     internal string Templates { get; }
     public string ArtworkFolder => Path.Combine(Templates, "Artwork");
     public IReadOnlyList<ProjectStarter> Starters { get; }
     public IReadOnlyList<ProjectModule> Modules { get; }
 
+    public static bool IsEngine(string folder) => File.Exists(Path.Combine(folder, EngineProps));
+
     public static string FindEngine()
     {
         if (Environment.GetEnvironmentVariable("FLUXION_ENGINE") is { Length: > 0 } configured) return configured;
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "Fluxion.props"))) return dir.FullName;
-        return Assembly.GetEntryAssembly()?.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(metadata => metadata.Key == "FluxionEngine")?.Value ?? Environment.CurrentDirectory;
+        // A copied tool can run from a checkout without knowing the build machine's paths.
+        foreach (var start in (string[])[AppContext.BaseDirectory, Environment.CurrentDirectory])
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+                if (IsEngine(dir.FullName)) return dir.FullName;
+        return Environment.CurrentDirectory;
     }
 
     public ProjectCatalog(string engineFolder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(engineFolder);
         EngineFolder = Path.GetFullPath(engineFolder);
-        if (!File.Exists(Path.Combine(EngineFolder, "Fluxion.props")))
-            throw new DirectoryNotFoundException($"Choose the engine folder containing Fluxion.props. Checked {EngineFolder}");
+        if (!IsEngine(EngineFolder))
+            throw new DirectoryNotFoundException($"Choose the engine folder containing {EngineProps} or set FLUXION_ENGINE. Checked {EngineFolder}");
         Templates = Path.Combine(EngineFolder, "Code", "Tools", "ProjectTool", "Templates");
         var path = Path.Combine(Templates, "catalog.xml");
         XElement root;
@@ -52,7 +56,13 @@ public sealed class ProjectCatalog
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         Starters = root.Elements("Starter").Select(e => new ProjectStarter(Id(e), Field(e, "Name"),
-            Field(e, "Description"), Requires(e), (string?)e.Attribute("Controls") ?? "")).ToArray();
+            Field(e, "Description"), Requires(e), (string?)e.Attribute("Controls") ?? "",
+            (string?)e.Attribute("Group") ?? "Games", e.Attribute("Application")?.Value switch
+            {
+                null or "false" => false,
+                "true" => true,
+                _ => throw new InvalidDataException($"{path}: Application must be true or false."),
+            })).ToArray();
         if (Starters.Count == 0) throw new InvalidDataException($"{path}: no starters defined.");
         ids.Clear();
         Modules = root.Elements("Module").Select(e => new ProjectModule(Id(e), Field(e, "Name"), Field(e, "Project"), Requires(e))).ToArray();
@@ -74,7 +84,7 @@ public sealed class ProjectCatalog
             if (!projects.Add(path)) return;
             foreach (var child in References(path)) Include(child);
         }
-        foreach (var path in References(Path.Combine(EngineFolder, "Fluxion.props"))) Include(path);
+        foreach (var path in References(Path.Combine(EngineFolder, EngineProps))) Include(path);
         foreach (var module in modules) Include(Path.GetFullPath(module.Project, EngineFolder));
         return projects.Order(StringComparer.Ordinal);
     }
