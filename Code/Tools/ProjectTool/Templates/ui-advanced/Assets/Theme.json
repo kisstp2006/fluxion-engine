@@ -1,0 +1,116 @@
+{
+  "fluxion_theme": 1,
+  "types": {
+    "Backdrop": {
+      "background": "#101323",
+      "border": 0,
+      "corners": 0,
+      "padding": 0
+    },
+    "Panel": {
+      "background": "#1B2036",
+      "border": 1,
+      "border_color": "#363D5D",
+      "corners": 22,
+      "padding": 30
+    },
+    "Heading": {
+      "font_size": 30,
+      "font_color": "#F5F7FF"
+    },
+    "Hint": {
+      "font_size": 16,
+      "font_color": "#ABBAD2"
+    },
+    "Body": {
+      "font_size": 16,
+      "font_color": "#F5F7FF"
+    },
+    "Metric": {
+      "font_size": 22,
+      "font_color": "#E8EAFF"
+    },
+    "Price": {
+      "font_size": 26,
+      "font_color": "#FFBB88"
+    },
+    "Button": {
+      "corners": 11,
+      "background": "#2D3552",
+      "border": 0,
+      "font_color": "#EFF4FB",
+      "styles": {
+        "hover": {
+          "background": "#415779"
+        },
+        "pressed": {
+          "background": "#585CB8"
+        },
+        "focus": {
+          "border": 2,
+          "border_color": "#FAFAFF"
+        },
+        "disabled": {
+          "background": "#272E43",
+          "font_color": "#8F9AB1"
+        }
+      }
+    },
+    "Primary": {
+      "base_type": "Button",
+      "background": "#FFBB88",
+      "font_color": "#101824",
+      "styles": {
+        "hover": {
+          "background": "#FFD4AE"
+        },
+        "pressed": {
+          "background": "#E79C64"
+        },
+        "disabled": {
+          "background": "#2A4151",
+          "font_color": "#8899AE"
+        }
+      }
+    },
+    "Slider": {
+      "background": "#0D1423",
+      "corners": 10,
+      "border": 0,
+      "styles": {
+        "hover": {
+          "background": "#343D61"
+        },
+        "focus": {
+          "border": 1,
+          "border_color": "#FAFAFF"
+        }
+      }
+    },
+    "SliderFill": {
+      "background": "#FFBB88",
+      "corners": 10,
+      "styles": {
+        "hover": {
+          "background": "#FFD4AE"
+        },
+        "disabled": {
+          "background": "#9D826F"
+        }
+      }
+    },
+    "CheckBox": {
+      "base_type": "Button",
+      "padding": [
+        14,
+        8
+      ],
+      "styles": {
+        "pressed": {
+          "background": "#303861",
+          "font_color": "#CACBFF"
+        }
+      }
+    }
+  }
+}
