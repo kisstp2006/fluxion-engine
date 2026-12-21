@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Fluxion.ProjectWizard</AssemblyName>
+    <!-- Fluxion.Platform uses the executable's icon group for both window sizes on Windows. -->
+    <ApplicationIcon>Artwork/Fluxion.ico</ApplicationIcon>
+    <Description>Graphical project creation with Fluxion GUI.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Share the dark-background wordmark with the repository README. -->
+    <None Include="../../../.github/images/fluxion-logo-white.png" Link="Artwork/logo.png"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../../EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+    <ProjectReference Include="../Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <AssemblyMetadata Include="FluxionEngine" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../'))" />
+  </ItemGroup>
+</Project>

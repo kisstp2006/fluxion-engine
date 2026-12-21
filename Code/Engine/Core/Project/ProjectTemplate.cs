@@ -1,144 +1,161 @@
 // SPDX-License-Identifier: BSD-3-Clause
+using System.Security;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Scenes;
-using Fluxion.Core.World;
 
 namespace Fluxion.Core.Project;
 
-/// <summary>A new game's folder: the project file, a main scene, the game's program and its plugins as two C# projects
-/// in one solution, and a <c>Directory.Build.props</c> that brings in the engine's <c>Fluxion.props</c>.
-/// <code>
-/// Meadow/
-///   project.fluxion          the project: its name, main scene, plugins and settings
-///   Meadow.slnx
-///   Directory.Build.props    imports the engine's Fluxion.props
-///   .gitignore
-///   scenes/main.json         the main scene, and its .uid
-///   Game/Game.csproj         the program: Program.cs, MainState.cs
-///   Plugins/Plugins.csproj   a folder for each plugin, its namespace Meadow.Plugins.&lt;Folder&gt;
-/// </code></summary>
+/// <summary>Builds a game from the selected engine's shared files and a starter overlay.</summary>
 public static class ProjectTemplate
 {
+    // DevelopmentRun loads these projects by convention.
     public const string GameFolder = "Game";
     public const string PluginsFolder = "Plugins";
     public const string MainScenePath = "scenes/main.json";
 
-    /// <summary>Writes a new game called <paramref name="name"/>, a C# name such as <c>Meadow</c>, into
-    /// <paramref name="folder"/>, which is new or empty, building against the engine at <paramref name="engineFolder"/>.
-    /// Gives the files written, relative to the folder.</summary>
+    // Both output files are standalone UTF-8 text. Preserve readable titles in the C# and JSON.
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Original API for callers that supply a C# identifier.</summary>
     public static IReadOnlyList<string> Create(string folder, string name, string engineFolder)
     {
-        if (!IsName(name)) throw new ArgumentException($"\"{name}\" is no name for a game: a letter, then letters, digits or _", nameof(name));
-        folder = Path.GetFullPath(folder);
-        if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
-            throw new IOException($"{folder} is not empty: a new game goes in a new or empty folder");
-        engineFolder = Path.GetFullPath(engineFolder);
-        if (!File.Exists(Path.Combine(engineFolder, "Fluxion.props"))) throw new DirectoryNotFoundException($"{engineFolder} has no Fluxion.props: it is not the engine's folder");
-        if (!engineFolder.EndsWith(Path.DirectorySeparatorChar)) engineFolder += Path.DirectorySeparatorChar;
-
-        var sceneId = new AssetId(EntityTree.NewUuid());
-        var files = new List<(string Path, string Text)>
-        {
-            (ProjectFile.FileName, $$"""
-                {
-                  "fluxion_project": {{ProjectFile.Version}},
-                  "application": { "name": "{{name}}", "main_scene": "{{sceneId}}" },
-                  "plugins": { "enabled": [] }
-                }
-
-                """),
-            (name + ".slnx", $"""
-                <Solution>
-                  <Project Path="{GameFolder}/{GameFolder}.csproj" />
-                  <Project Path="{PluginsFolder}/{PluginsFolder}.csproj" />
-                </Solution>
-
-                """),
-            ("Directory.Build.props", $"""
-                <Project>
-                  <!-- The engine this game builds against, and what its projects share. -->
-                  <PropertyGroup>
-                    <FluxionProjectRoot>$(MSBuildThisFileDirectory)</FluxionProjectRoot>
-                    <FluxionEngine Condition="'$(FluxionEngine)' == ''">{engineFolder}</FluxionEngine>
-                  </PropertyGroup>
-                  <Import Project="$(FluxionEngine)Fluxion.props" />
-                </Project>
-
-                """),
-            (".gitignore", """
-                bin/
-                obj/
-                .vs/
-                *.user
-                .fluxion/secrets.json
-
-                """),
-            (MainScenePath, $$"""
-                { "{{Scene.Header}}": {{Scene.Version}}, "entities": [] }
-
-                """),
-            (MainScenePath + AssetDatabase.UidExtension, sceneId + "\n"),
-            ($"{GameFolder}/{GameFolder}.csproj", $"""
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <OutputType>Exe</OutputType>
-                    <RootNamespace>{name}</RootNamespace>
-                    <AssemblyName>{name}</AssemblyName>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <ProjectReference Include="../{PluginsFolder}/{PluginsFolder}.csproj" />
-                    <!-- Every asset of the project, as a GameAssets constant by its id. -->
-                    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.uid" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
-                    <!-- Every animator controller, its parameters, layers and states as GameAnimators constants. -->
-                    <AdditionalFiles Include="$(FluxionProjectRoot)**/*.animator" Exclude="$(FluxionProjectRoot)**/bin/**;$(FluxionProjectRoot)**/obj/**" />
-                  </ItemGroup>
-                </Project>
-
-                """),
-            ($"{GameFolder}/Program.cs", $"""
-                // The game's start: its window, the plugins the project turns on, and the main scene.
-                using {name};
-
-                using var application = new GameApplication(GameApplicationOptions.FromArguments(args, new() {"{"} Title = "{name}" {"}"}));
-                application.SetState(new MainState());
-                application.Run();
-
-                """),
-            ($"{GameFolder}/MainState.cs", $$"""
-                namespace {{name}};
-
-                /// <summary>The state the game starts in: the project's main scene.</summary>
-                public sealed class MainState : GameState
-                {
-                    protected override void OnActivated()
-                    {
-                        if (Application.MainScene is { } scene) LoadScene(scene);
-                    }
-                }
-
-                """),
-            ($"{PluginsFolder}/{PluginsFolder}.csproj", $"""
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <!-- The game's plugins: a folder each, its namespace {name}.{PluginsFolder}.<Folder>, which project.fluxion turns on by the folder's name. -->
-                  <PropertyGroup>
-                    <RootNamespace>{name}.{PluginsFolder}</RootNamespace>
-                    <AssemblyName>{name}.{PluginsFolder}</AssemblyName>
-                  </PropertyGroup>
-                </Project>
-
-                """),
-        };
-        foreach (var (path, text) in files)
-        {
-            var full = Path.Combine(folder, path);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, text.ReplaceLineEndings("\n"), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        }
-        return [.. files.Select(file => file.Path)];
+        if (!IsName(name)) throw new ArgumentException($"'{name}' is not a valid game namespace.", nameof(name));
+        var plan = Plan(new ProjectCatalog(engineFolder), folder, name, projectName: name);
+        plan.Create();
+        return plan.Files;
     }
 
-    /// <summary>Whether <paramref name="name"/> can name a game's namespace and program.</summary>
+    /// <summary>Turns a display title into one namespace, assembly and solution name.</summary>
+    public static string SuggestName(string title)
+    {
+        var name = new StringBuilder();
+        var capitalize = false;
+        foreach (var c in title)
+        {
+            if (char.IsLetterOrDigit(c) || c == '_')
+            {
+                name.Append(capitalize ? char.ToUpperInvariant(c) : c);
+                capitalize = false;
+            }
+            else capitalize = true;
+        }
+        var candidate = name.ToString();
+        return IsName(candidate) ? candidate : "Game" + candidate;
+    }
+
     public static bool IsName(string name) =>
-        name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(letter => char.IsAsciiLetterOrDigit(letter) || letter == '_');
+        !string.IsNullOrEmpty(name) && char.IsLetter(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c == '_')
+        && !Reserved.Contains(name) && !DeviceNames.Contains(name);
+
+    private static readonly HashSet<string> Reserved = new((
+        "abstract as base bool break byte case catch char checked class const continue decimal default delegate do double " +
+        "else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal " +
+        "is lock long namespace new null object operator out override params private protected public readonly ref return " +
+        "sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked " +
+        "unsafe ushort using virtual void volatile while global var dynamic Program MainState GameApplication GameApplicationOptions GameState"
+        ).Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> DeviceNames = new(
+        "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9".Split(' '),
+        StringComparer.OrdinalIgnoreCase);
+
+    public static ProjectPlan Plan(ProjectCatalog catalog, string folder, string title, string? template = null,
+        IEnumerable<string>? modules = null, string? projectName = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(title);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        title = title.Trim();
+        if (!title.Any(char.IsLetterOrDigit) || title.Any(char.IsControl) || title.IndexOfAny(['/', '\\']) >= 0)
+            throw new ArgumentException("Enter a game title with letters or numbers, without path separators.");
+        var name = projectName ?? SuggestName(title);
+        if (!IsName(name)) throw new ArgumentException($"'{name}' is not a valid game namespace. Try '{SuggestName(name)}'.");
+        folder = Path.GetFullPath(folder);
+        ProjectPlan.CheckDestination(folder);
+
+        var starter = template is null ? catalog.Starters[0] : catalog.Starter(template);
+        var enabled = catalog.Resolve(starter, modules ?? []);
+        var references = new XElement("ItemGroup");
+        var plugins = new JsonArray();
+        foreach (var module in enabled)
+        {
+            references.Add(new XElement("ProjectReference", new XAttribute("Include", "$(FluxionEngine)" + module.Project)));
+            plugins.Add((JsonNode?)JsonValue.Create(module.Id));
+        }
+
+        // Resolve paths from Directory.Build.props, independently of the build's working directory.
+        var engine = Path.GetRelativePath(folder, catalog.EngineFolder).Replace('\\', '/');
+        if (!Path.IsPathRooted(engine)) engine = "$(MSBuildThisFileDirectory)" + engine;
+        var projects = catalog.SolutionProjects(enabled).Select(path =>
+            new XElement("Project", new XAttribute("Path", Path.GetRelativePath(folder, path).Replace('\\', '/'))));
+        var tokens = new Dictionary<string, string>
+        {
+            ["Namespace"] = name,
+            ["Title"] = JsonValue.Create(title)!.ToJsonString(Json),
+            ["Engine"] = SecurityElement.Escape(engine)!,
+            ["ModuleReferences"] = references.ToString().ReplaceLineEndings("\n  "),
+            ["EngineProjects"] = string.Join("\n    ", projects),
+            ["SceneHeader"] = Scene.Header,
+            ["SceneVersion"] = Scene.Version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Controls"] = starter.Controls,
+            ["ControlsLiteral"] = JsonValue.Create(starter.Controls)!.ToJsonString(Json),
+        };
+        var files = new Dictionary<string, Action<Stream>>(StringComparer.OrdinalIgnoreCase);
+        void WriteText(string path, string content)
+        {
+            files[path] = output => output.Write(Encoding.UTF8.GetBytes(content.TrimEnd().ReplaceLineEndings("\n") + "\n"));
+        }
+
+        foreach (var directory in (string[])["common", starter.Id])
+        {
+            var root = Path.Combine(catalog.Templates, directory);
+            var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+            foreach (var source in Directory.EnumerateFiles(root, "*", options))
+            {
+                var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
+                if (path.EndsWith(".tpl", StringComparison.Ordinal))
+                {
+                    // Expand once. A title containing a token is literal user text.
+                    var text = Regex.Replace(File.ReadAllText(source), @"\{\{(\w+)\}\}", match =>
+                        tokens.TryGetValue(match.Groups[1].Value, out var value) ? value :
+                            throw new InvalidDataException($"Unknown placeholder {match.Value} in {path}."));
+                    WriteText(path[..^4], text);
+                }
+                else
+                {
+                    // A preview never has to read large textures or meshes.
+                    files[path] = output =>
+                    {
+                        using var input = File.OpenRead(source);
+                        input.CopyTo(output);
+                    };
+                }
+            }
+        }
+        foreach (var required in (string[])[name + ".slnx", "Directory.Build.props", "Game/Game.csproj", "Game/Program.cs",
+                                           "Game/MainState.cs", "Plugins/Plugins.csproj", MainScenePath])
+            if (!files.ContainsKey(required)) throw new InvalidDataException($"Template '{starter.Id}' is missing {required}.");
+
+        string AddId(string path)
+        {
+            var id = AssetId.Scheme + Guid.NewGuid().ToString("D");
+            WriteText(path + AssetDatabase.UidExtension, id);
+            return id;
+        }
+        foreach (var path in files.Keys.Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+                 && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
+            if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
+        var project = new JsonObject
+        {
+            ["fluxion_project"] = ProjectFile.Version,
+            ["application"] = new JsonObject { ["name"] = title, ["main_scene"] = AddId(MainScenePath) },
+            ["plugins"] = new JsonObject { ["enabled"] = plugins },
+        };
+        WriteText(ProjectFile.FileName, project.ToJsonString(Json));
+        return new ProjectPlan(folder, name, starter, enabled, files);
+    }
 }

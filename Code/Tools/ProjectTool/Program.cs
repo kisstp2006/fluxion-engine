@@ -1,52 +1,28 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// fluxion new <Name> [<folder>] [--engine <folder>]: a new game, built against
-// the engine this tool came from unless --engine says another.
 // fluxion run [<folder>] [-- <game's arguments>]: the game in the folder, built
 // and run, its C# code loaded again as its files change.
 // fluxion api [<folder>] [--out <file>]: the scripting API of the engine and of
 // the game in the folder, built and loaded, as the scripting core's JSON, which
 // the graph's node palette and the API reference read; its fingerprint after.
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Fluxion.Core.Project;
 using Fluxion.Plugins.Scripting;
+using Fluxion.ProjectTool;
 
-const string Usage = "fluxion new <Name> [<folder>] [--engine <folder>]\n       fluxion run [<folder>] [-- <the game's arguments>]\n"
+const string Usage = "fluxion new <title> [<folder>] [options]   (see fluxion new --help)\n       fluxion run [<folder>] [-- <the game's arguments>]\n"
                      + "       fluxion api [<folder>] [--out <file>]";
 
-if (args.Length >= 1 && args[0] == "run") return Run(args.AsSpan(1));
-if (args.Length >= 1 && args[0] == "api") return Api(args.AsSpan(1));
-if (args.Length < 2 || args[0] != "new")
+if (args is ["--help" or "-h" or "help"])
 {
-    Console.Error.WriteLine("usage: " + Usage);
-    return 2;
-}
-var name = args[1];
-string? folder = null;
-var engine = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(metadata => metadata.Key == "FluxionEngine")?.Value ?? "";
-for (var at = 2; at < args.Length; at++)
-{
-    if (args[at] == "--engine" && at + 1 < args.Length) engine = args[++at];
-    else if (folder is null) folder = args[at];
-    else
-    {
-        Console.Error.WriteLine("usage: " + Usage);
-        return 2;
-    }
-}
-try
-{
-    folder ??= name;
-    var written = ProjectTemplate.Create(folder, name, engine);
-    Console.WriteLine($"{name} is in {Path.GetFullPath(folder)}: {written.Count} files. Build it with: dotnet build {Path.Combine(folder, name + ".slnx")}");
+    Console.WriteLine("usage: " + Usage);
     return 0;
 }
-catch (Exception problem) when (problem is IOException or ArgumentException or UnauthorizedAccessException)
-{
-    Console.Error.WriteLine(problem.Message);
-    return 1;
-}
+if (args.Length >= 1 && args[0] == "run") return Run(args.AsSpan(1));
+if (args.Length >= 1 && args[0] == "api") return Api(args.AsSpan(1));
+if (args.Length >= 1 && args[0] == "new") return NewProject.Run(args.AsSpan(1));
+Console.Error.WriteLine("usage: " + Usage);
+return 2;
 
 // The game's own program, its code a module of the scripting host and reloaded while it runs.
 static int Run(ReadOnlySpan<string> arguments)
@@ -65,13 +41,23 @@ static int Run(ReadOnlySpan<string> arguments)
         Console.Error.WriteLine($"{Path.GetFullPath(folder)} has no {ProjectFile.FileName}: it is not a game's folder");
         return 1;
     }
+    if (!HasGame(folder)) return 1;
     using var run = DevelopmentRun.Start(folder);
-    return run.Loaded ? run.RunGame(game) : 1;
+    // The entry assembly here is the tool, so the game's build metadata cannot supply its root.
+    return run.Loaded ? run.RunGame(["--project", run.ProjectFolder, .. game]) : 1;
+}
+
+static bool HasGame(string folder)
+{
+    var project = Path.GetFullPath(Path.Combine(folder, ProjectTemplate.GameFolder, ProjectTemplate.GameFolder + ".csproj"));
+    if (File.Exists(project)) return true;
+    Console.Error.WriteLine($"Missing C# game project: {project}");
+    return false;
 }
 
 // The scripting API: the engine's, and in a game's folder the game's and its plugins' too, from their code built and
 // loaded with every assembly it uses.
-[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The tool loads a game's code, so it runs on the JIT.")]
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The tool loads a game's code, so it runs on JIT.")]
 static int Api(ReadOnlySpan<string> arguments)
 {
     string? folder = null, file = null;
@@ -87,6 +73,7 @@ static int Api(ReadOnlySpan<string> arguments)
     }
     folder ??= ".";
     using var engineOnly = File.Exists(Path.Combine(folder, ProjectFile.FileName)) ? null : new ScriptingHost();
+    if (engineOnly is null && !HasGame(folder)) return 1;
     using var run = engineOnly is null ? DevelopmentRun.Start(folder) : null;
     if (run is not null)
     {
