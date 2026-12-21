@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Reflection probes as the lit passes take them: each probe whose box holds the surface gives its light, its roughness levels
 // looked up as the surface's reflection is bent to the box (Lagarde and Zanuttini 2012) and its irradiance map for what
 // scatters, and fades in over its blend distance from the box's sides. Probes of a higher priority and smaller boxes weigh

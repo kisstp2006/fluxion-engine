@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The light from everywhere that GiRenderer3D keeps, at uniform slot 7 (GiBlock): where each part is in the GI atlas
 // (texture 8 in the lit passes), the probe cascades round the camera and the distance field's, the screen's passes,
 // the lightmap and the baked probe volumes. Light in the atlas and the probes' buffers is kept at gi_settings.y of a

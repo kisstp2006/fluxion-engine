@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Every animator controller of a game's project, by its .animator file, as typed
 // constants: GameAnimators.Locomotion.Parameters.Speed is its float parameter
 // speed's place, GameAnimators.Locomotion.States.BaseAirborneFall the hash of its

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Settings by name and the file that keeps them, and the console that runs
 // commands and sets settings while a game runs.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // An emitter's particles moved on a frame (particles.fxs): a thread a particle. A place whose latest start falls in the
 // frame's window starts a particle, moved on from its start to now; a place in the burst ring the frame lets go of
 // starts one where the emitter is; every other living particle is moved on by the frame's time. All are let go of first

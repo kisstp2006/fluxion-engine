@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Hot reload on the scripting core's host: two versions of a small game,
 // compiled here with the engine's generators, loaded as a module of the C#
 // runtime and reloaded while its world runs. The scripts, a system and a

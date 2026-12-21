@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The rays of the probes lit this frame, shaded where they ended: a ray that met nothing brings the sky's light (its
 // environment blurred, without the sun's disc, which the surfaces' own lighting has) or the ambient light; one that
 // met a back brings none and is kept as a back face for the probe to be pushed out by; one that ran out of steps

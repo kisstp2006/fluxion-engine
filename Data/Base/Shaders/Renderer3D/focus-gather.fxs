@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Depth of field, third: each half-size texel gathers the light that blurs over it, from samples spread evenly over
 // the aperture's shape (a polygon of its blades, or a circle), as far as the largest circle in the tiles round it.
 // A sample counts where its own circle reaches this texel, its light spread over its circle's area; one behind the

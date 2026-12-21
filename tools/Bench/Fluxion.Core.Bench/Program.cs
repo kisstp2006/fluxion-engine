@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the core costs a frame: systems called, scripts' hooks, messages heard, fixed steps,
 // the input with its actions, and the application's frame on the headless platform;
 // then the tree, as tools/Bench/core_bench.zig measures it in the Zig engine, and a scene

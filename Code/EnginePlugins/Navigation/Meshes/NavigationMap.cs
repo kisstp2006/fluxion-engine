@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Plugins.Navigation;
 
 /// <summary>A mesh, and where it is in the world.</summary>

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The transmittance lookup (Bruneton 2017): how much of the light going a way from a height gets to the air's top, a
 // thread a texel, written when the air changes.
 #include "atmosphere.fxs"

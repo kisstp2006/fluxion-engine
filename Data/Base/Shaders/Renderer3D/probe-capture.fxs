@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A reflection probe's capture, copied out: the frame's light, exposed (nits times the capture's fixed exposure), as nits
 // into one face of the strip of faces, six squares side by side. The face, its side and one over the exposure are the job's
 // (uniform slot 1). Texture slot 0 is the frame's light and storage slot 0 the strip.

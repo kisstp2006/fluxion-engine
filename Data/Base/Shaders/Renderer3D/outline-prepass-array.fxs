@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The toon outlines' prepass (outline-prepass-draw.fxs), their pictures from the layers of one array, where
 // there is no table.
 #include "types.fxs"

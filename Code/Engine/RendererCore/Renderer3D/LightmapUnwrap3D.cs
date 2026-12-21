@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Renderer3D;
 
 /// <summary>Lightmap UVs for a mesh that has none: its surface cut into charts, pieces whose triangles face within

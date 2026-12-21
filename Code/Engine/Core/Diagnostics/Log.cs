@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Core.Diagnostics;
 
 /// <summary>How much a message matters, the most first: a log shows those up to its <see cref="Log.Level"/>.</summary>

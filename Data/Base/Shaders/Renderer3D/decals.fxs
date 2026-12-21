@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Decals laid on a lit pixel: the box decals binned with the lights (Renderer3D's Decal, DecalList3D), up to four of
 // them in their order, each channel of the surface blended on its own. What they leave is a layer over each channel,
 // premultiplied by how much it covers, and how much of the surface's own is left under it, which the decalled_

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A 3D emitter's particles on the GPU (ParticleRenderer3D): what a particle holds, the emitter's numbers at uniform
 // slot 4, and how a particle starts and moves. Its places come first in its buffer, each starting a particle once a
 // cycle at its share of the cycle, then a ring of those let go of at once. Every random number a particle starts with is

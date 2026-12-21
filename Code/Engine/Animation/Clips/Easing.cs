@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Clips;
 
 /// <summary>How a key is got to from the one before it: a curve that takes nought to one and one to one.</summary>

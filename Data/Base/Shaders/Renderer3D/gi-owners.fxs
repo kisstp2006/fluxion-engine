@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Which instance's surface is nearest a point, by the distance field's owners: one texture a cascade, at texture 4 to 7.
 // Included after gi-block.fxs.
 

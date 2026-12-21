@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the sky is, at uniform slot 5: the planet and its air as Hillaire's atmosphere (2020) has them, the sun and the
 // moon, the night's air and stars, the clouds, and the frame. Renderer3D's SkyBlock writes it. Included by every shader
 // that draws the sky, marches the air or reads what they made.

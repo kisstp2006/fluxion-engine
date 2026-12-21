@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // fluxion run [<folder>] [-- <game's arguments>]: the game in the folder, built
 // and run, its C# code loaded again as its files change.
 // fluxion api [<folder>] [--out <file>]: the scripting API of the engine and of

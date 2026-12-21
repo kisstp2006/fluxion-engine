@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's shadow casters of alpha-tested surfaces, leaving out the pixels whose alpha, read where the
 // material's texture transform puts it, is under their material's cutoff: their pictures from the table.
 #include "types.fxs"

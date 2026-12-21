@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;

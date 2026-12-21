@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The shadow views as anything that reads a shadow asks for them, with or without the atlas: the Shadows block at
 // uniform slot 3 (ShadowRenderer3D writes it), the blue noise in the lighting tables (brdf.fxs) that turns the
 // readings, and how far from its light a depth drawn into a view is. Included by shadows.fxs and shadow-moments.fxs,

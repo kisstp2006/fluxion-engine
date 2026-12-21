@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What a custom surface shader (a .shader3d file, Renderer3D's SurfaceShader3D) reads and writes: the surface, filled
 // from its material before it runs and read back by the shading after; where the pixel is; and the colour helper the
 // Zig engine's shaders call. Included by lit.fxs before custom-surfaces.fxs, and on one line by SurfaceShader3D where

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // SMAA, first (Jimenez et al. 2012): the edges of the finished picture by its luma (made perceptual where the picture
 // holds linear light): each pixel's edge on its left (x) and on its top (y), where the luma steps by more than the
 // threshold and by at least the share smaa.z of the largest step round it, so that a soft edge beside a sharp one is

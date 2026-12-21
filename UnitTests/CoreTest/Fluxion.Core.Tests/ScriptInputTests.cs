@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What scripts hear: each event of the frame to OnInput until one takes it,
 // then to OnUnhandledInput unless the interface had it; the messages a script
 // hears by IHears, let go when it stops; and awaits that come back a frame

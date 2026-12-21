@@ -424,9 +424,11 @@ black squares. And a component may not contain a `packed struct`: use an
 
 ## 📜 Licence
 
+The old engine:
 BSD-3-Clause: see [`LICENSE`](LICENSE).
 
 The runtime in `runtime/` - the program a game is shipped as - is under the
-BSD 1-Clause licence of its own [`runtime/LICENSE`](runtime/LICENSE): a game
-owes nobody a notice for it. What is built into it keeps its licence, and
-the editor's export writes those beside the game.
+BSD 1-Clause licence of its own [`runtime/LICENSE`](runtime/LICENSE)
+
+The C# implementation (the new version):
+MIT OR Apache2.0: see [`LICENSE-MIT`](LICENSE-MIT) or [`LICENSE-APACHE`](LICENSE-APACHE) at your option but the Apache license is prefered.

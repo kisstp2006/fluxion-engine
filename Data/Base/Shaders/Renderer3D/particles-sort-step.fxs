@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // One step of the bitonic sort (particles-sort.fxs) whose pairs compared are too far apart for a group to hold: a thread
 // a pair, each comparing and swapping with the one sort_apart away.
 #include "particles-sort.fxs"

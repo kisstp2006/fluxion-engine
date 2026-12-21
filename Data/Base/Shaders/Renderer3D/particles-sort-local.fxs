@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The steps of the bitonic sort (particles-sort.fxs) a group does in its own memory: 512 threads, 1024 pairs. With a
 // sort_run of nought it sorts its pairs whole, every run up to 1024 long; otherwise it finishes merging runs of
 // sort_run, every step whose pairs compared are under 1024 apart.

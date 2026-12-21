@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The surfaces drawn after the opaque ones, the same with a picture table or an array (transparent.fxs,
 // transparent-array.fxs): each draw a surface of an instance, the pool's vertices drawn by its corners' indices and
 // placed by its instance's rows, lit as the opaque ones are (lit.fxs) and blended over what is behind. What a pixel writes, as its draw's

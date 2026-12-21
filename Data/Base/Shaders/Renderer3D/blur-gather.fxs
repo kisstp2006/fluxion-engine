@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Motion blur, last: each pixel of the picture gathers samples along the longest motion in the tiles round it, both
 // ways and jittered (after McGuire et al. 2012). Each moving pixel's light is spread evenly along its own motion as the
 // shutter saw it, so a pixel takes from each moving sample not behind it that reaches it a share of its light, its own

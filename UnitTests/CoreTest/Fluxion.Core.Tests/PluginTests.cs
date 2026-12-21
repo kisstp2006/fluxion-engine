@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Plugins: registered by the generator from their attributes and namespaces,
 // started in the order they need each other with their services made from
 // what their constructors ask, settings sections read from the project file

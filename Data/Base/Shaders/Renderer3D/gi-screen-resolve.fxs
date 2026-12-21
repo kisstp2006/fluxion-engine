@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's light from nearby and its reflections, gathered over space and frames into the atlas the lit passes
 // read: each texel's unfiltered finds evened over the three by three round it that lie on its surface (as near along
 // the view and facing as it does), a reflection as much as its lobe is wide, then laid over the frame before's, read where the texel's point was then from the

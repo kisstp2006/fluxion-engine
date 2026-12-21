@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the toon passes share, at uniform slot 6: how the world's toon light is stepped and kept from the dark, the
 // line art, and each character's head, light rig and own shadow (toon.fxs lays a character's texels out).
 // Renderer3D's ToonRenderer3D writes it. Included by toon.fxs, line art and the tone pass.

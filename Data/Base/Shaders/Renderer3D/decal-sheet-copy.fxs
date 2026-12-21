@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A layer of the decal sheets copied, texel for texel, into the same layer of a larger array, when Renderer3D's
 // CharacterDecals3D grows it.
 

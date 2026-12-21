@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The core without a window: the schedule's order and its phases, pausing,
 // the fixed steps and their backlog, messages heard after each system, the
 // modules, a frame that allocates nothing, the input and its actions, and the

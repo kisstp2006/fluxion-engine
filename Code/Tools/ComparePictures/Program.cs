@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // compare-pictures <reference.png> <drawn.png> [difference.png]
 //
 // Two GPUs, or two builds of a renderer, do not draw the same pixels: a filter reads a texel more or less, an edge

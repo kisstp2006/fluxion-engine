@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Animation.Clips;
 
 /// <summary>What a player plays by its place in a library: a clip, or a blend space of them.</summary>

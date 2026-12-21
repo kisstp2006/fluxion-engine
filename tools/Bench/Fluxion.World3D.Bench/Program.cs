@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What the 3D world costs: frames of boxes falling into a pile, rays cast down onto it, a level of pillars baked into
 // a navigation mesh, ways found across it, and frames of agents following their ways and keeping out of each other's;
 // as tools/Bench/world3d_bench.zig measures them in the Zig engine on the same scene. A frame is a step of the world:

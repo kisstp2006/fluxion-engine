@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Resources;

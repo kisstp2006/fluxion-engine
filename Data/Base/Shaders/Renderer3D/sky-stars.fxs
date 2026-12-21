@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The night's own light: the stars as points with the brightness the real ones have (a star of magnitude m gives
 // 2.54e-6 * 10^(-0.4 m) lux), the Milky Way's band, and the glow of the upper air. In nits, before the air between them and
 // the camera takes its share. Included by the pass that draws the sky, after sky.fxs.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The world's depth at the picture's size, for what is drawn over the world and hidden by it (debug drawing): each
 // pixel takes the depth of the drawn world's pixel it falls in, the world drawn smaller where it is upscaled.
 

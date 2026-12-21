@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Two levels of the depth pyramid at once from the one below them, a thread for each texel of the coarser: it makes
 // the texels of the middle level under it, each the farthest of the four finer ones under that, and keeps the farthest
 // of those. As in hiz-reduce, a level of odd size has its last row and column folded into the texels beside them; the

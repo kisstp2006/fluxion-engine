@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The graphs the tests run on entities, built as an editor would save them.
 using System.Text.Json.Nodes;
 using Fluxion.Graph.Compiler;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // What an environment job is, at uniform slot 1: the sky's own block or one of a probe's, each made by the same passes.
 
 uniform EnvJob : 1 {

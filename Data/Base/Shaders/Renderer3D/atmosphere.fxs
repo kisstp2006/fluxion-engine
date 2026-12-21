@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Hillaire's atmosphere (2020): how the air of a planet, in kilometres from its middle, scatters and absorbs light by
 // how far up each part of it is, the phase functions, and how the lookups for it are laid out: the transmittance
 // lookup by how high a ray starts and how steeply it goes (Bruneton 2017), the multiple scattering lookup by how high

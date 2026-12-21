@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 namespace Fluxion.Renderer3D;
 
 /// <summary>How much of the GPU a frame asks for. High holds 120 frames a second at 1080p on a card like a GTX 1660

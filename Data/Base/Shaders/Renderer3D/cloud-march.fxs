@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The clouds, marched at a part of the frame's size: a ray from the eye through each texel's place, jittered a little further
 // each frame, stepped through the layer until nothing more is seen through it, each step lit by the sun's and the moon's
 // light as the air lets it reach that height and the cloud in the way lets it through, and the sky's from above; then

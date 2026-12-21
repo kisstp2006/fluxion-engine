@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Included by the passes that bin into the light tiles, bin-tiles.fxs for the lights and bin-decal-tiles.fxs for the
 // box decals, after view.fxs and lighting.fxs and with the depth pyramid declared as pyramid_levels: where a tile lies
 // on the screen and how far the farthest depth under it is.

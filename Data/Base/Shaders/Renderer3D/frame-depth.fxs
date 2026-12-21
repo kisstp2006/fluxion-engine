@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The frame's depth copied into a texture the lit passes can read while they draw over the depth, for contact shadows
 // and for how far light goes through what is drawn after; and the nearest and farthest the camera saw, which the
 // sun's cascades are fitted to a frame or two later.

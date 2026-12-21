@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Flat pictures in the world (billboards-body.fxs), their pictures from the picture table.
 #include "view.fxs"
 #include "lighting.fxs"

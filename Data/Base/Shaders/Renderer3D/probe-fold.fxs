@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // A reflection probe's six faces folded into its octahedral map, the scratch map's level 0, in nits: each texel looks along
 // its way, finds the face that way points at, and reads the strip there, kept inside the face so that the next face's
 // light does not bleed in (the faces see a texel past their sides, which the reading reaches). The faces' matrices and sizes

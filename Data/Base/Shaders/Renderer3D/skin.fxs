@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Bends the vertices of the instances whose pose changed, once a frame, into their own copies in the pool: a group of
 // 64 for each run of a job's vertices, across, and a row of groups for each job. Morphs move a vertex first, by their
 // weights; then its four bones carry it, and its normal, where they are now.

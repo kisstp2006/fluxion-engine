@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The depth pyramid's first level: each texel the farthest of the four depths under it. Depth is reversed, so the
 // farthest is the smallest; a picture of odd size has its last row and column folded into the texels beside them.
 #include "view.fxs"

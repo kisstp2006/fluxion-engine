@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Local exposure's bilateral grid (Chen et al. 2007), as Unreal's local exposure builds it: a group of 256 for each
 // cell of 32 pixels square, each thread two pixels across and two down, adding where each pixel's pre-exposed light
 // falls in the grid's stops, and how many fell there, into the cell's column; the group adds its column to the grid

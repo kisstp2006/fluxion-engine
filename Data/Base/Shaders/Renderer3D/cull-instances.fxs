@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Culls whole instances, a thread each, and hands the meshlets of those seen on as work items of 32, of only the levels
 // of detail one of whose meshlets can be drawn from where the camera is. The first phase tests every instance against
 // last frame's depth pyramid, and keeps those it hid for the second; the second tests those again against the pyramid

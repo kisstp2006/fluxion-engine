@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Screen-space line art over the toon surfaces, from the prepass: on a toon pixel (its light's alpha says so), a line
 // where something around it, as far as the line's width, is nearer by more than a share of the depth (the inner edge
 // of an arm over a body, a fringe over a face), or faces another way by more than the crease's turn. The width is in

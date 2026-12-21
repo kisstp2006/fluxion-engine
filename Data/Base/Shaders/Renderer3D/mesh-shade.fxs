@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The mesh path's shading: a mesh group for each meshlet the prepass drew, in the list its task stages kept, drawn
 // again where the prepass left their depth and cut as it cut them, each pixel lit (lit.fxs) or a debug view's colour,
 // into the frame's light.

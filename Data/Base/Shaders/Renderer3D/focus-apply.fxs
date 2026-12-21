@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Depth of field, last: the frame's light written over in place, each pixel the gathered light behind the focus as
 // far as its own circle is wider than a pixel, and the light in front of the focus over that as much as it hides the
 // aperture. The pixel's coverage, in alpha, is kept.

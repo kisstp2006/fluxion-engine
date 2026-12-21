@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The toon outlines' shading, where their prepass (outline-prepass-draw.fxs) left their depth: MToon's outline colour
 // times the colour the surface is shaded at the hull's place (lit.fxs, toon.fxs), as far as the outline lighting mix
 // says; the outline colour itself is as the screen shows it. Alpha carries the toon mark. Included after the picture
