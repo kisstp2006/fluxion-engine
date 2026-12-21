@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Fluxion UI Checkout" Description="A complete order form" Group="UI samples" Order="90"
+          Title="My Game" Requires="UI"
+          Controls="Choose delivery, change the quantity and add gift wrapping. Review the total locally. No order is sent." />

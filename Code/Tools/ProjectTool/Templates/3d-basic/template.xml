@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="3D Basic" Description="A lit white cube to orbit" Group="Games" Order="30"
+          Title="My Game" Requires="Renderer3D"
+          Controls="Use the arrow keys to orbit the cube. Press Esc to quit." />

@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Desktop App" Description="A task list that saves" Group="Applications" Order="100"
+          Title="My App" Requires="ImmediateUI" Application="true"
+          Controls="Type a task and press Enter or Add. Check off tasks, filter the list and clear completed tasks. Changes are saved under user://." />

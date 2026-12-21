@@ -8,6 +8,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Animation</RootNamespace>
     <Description>Animation: .anim libraries of clips, blend spaces and masks; players that play, fade, blend and layer them on entities, skeletons, morphs and an avatar's expressions through one evaluation core on the job threads; skeleton poses and their bone matrices; humanoid retargeting and VRM's lookAt, expressions, first person, spring bones and node constraints; and tweens.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Animation</FluxionModule>
+    <FluxionModuleName>Animation</FluxionModuleName>
+    <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
+    <FluxionModuleSummary>Clips, blend spaces, layers, humanoid retargeting and tweens.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

@@ -8,6 +8,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Navigation</RootNamespace>
     <Description>Navigation for the 3D world: meshes baked from the still colliders under a NavigationRegion3D, regions and links joined into one map, paths found across it, and NavigationAgent3D following them and keeping out of each other's way.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Navigation</FluxionModule>
+    <FluxionModuleName>Navigation</FluxionModuleName>
+    <FluxionModuleGroup>Physics</FluxionModuleGroup>
+    <FluxionModuleSummary>Navigation meshes, paths and agents that avoid each other.</FluxionModuleSummary>
+    <FluxionModuleRequires>Physics3D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

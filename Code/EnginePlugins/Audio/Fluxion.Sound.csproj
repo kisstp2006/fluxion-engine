@@ -7,6 +7,12 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Audio</RootNamespace>
     <Description>Sound for the game: clips read from .wav, .ogg and .mp3 files, played by the entities that have an AudioPlayer, quieter and to the side with the distance from the listener, and mixed on buses.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Audio</FluxionModule>
+    <FluxionModuleName>Audio</FluxionModuleName>
+    <FluxionModuleGroup>Motion and sound</FluxionModuleGroup>
+    <FluxionModuleSummary>Plays .wav, .ogg and .mp3 files from entities, mixed on buses.</FluxionModuleSummary>
+    <FluxionModuleRequires>Renderer2D</FluxionModuleRequires>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>

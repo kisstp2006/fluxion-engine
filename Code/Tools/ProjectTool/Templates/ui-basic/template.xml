@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="Fluxion UI Reader" Description="A themed reading page" Group="UI samples" Order="80"
+          Title="My Game" Requires="UI"
+          Controls="Adjust the text size and switch between light and dark paper. Reset restores the default reading settings." />

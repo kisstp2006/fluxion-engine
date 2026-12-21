@@ -1,0 +1,4 @@
+<!-- What the project wizard and the "new" command show. Requires names modules; Title is the name suggested for a project. -->
+<Template Name="2D Basic" Description="A white square to move" Group="Games" Order="20"
+          Title="My Game" Requires="Renderer2D"
+          Controls="Move the square with WASD or the arrow keys. Press Esc to quit." />

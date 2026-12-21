@@ -8,6 +8,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Physics3D</RootNamespace>
     <Description>Rigid bodies for the 3D world: what has a RigidBody3D falls, what has a Collider3D is its shape, or a static body of its own; characters slide, areas say what comes in, rays and joints are kept. The engine makes the bodies, steps them in the fixed phase and writes where they went back into their transforms; contacts come back as messages.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Physics3D</FluxionModule>
+    <FluxionModuleName>3D physics</FluxionModuleName>
+    <FluxionModuleGroup>Physics</FluxionModuleGroup>
+    <FluxionModuleSummary>Rigid bodies, characters, areas and joints for the 3D world.</FluxionModuleSummary>
     <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
