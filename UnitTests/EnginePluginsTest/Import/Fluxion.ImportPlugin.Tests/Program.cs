@@ -171,6 +171,8 @@ AssetId animationsId;
           "openpbr": { "coat_weight": 0.5, "coat_roughness_texture": "{{paint}}" }, "shader_values": { "glow": 4 } }
         """);
     var shared = assets.EnsureId("res://models/shared.mat3d");
+    // As the renderer does once it has a device to draw with.
+    Resources3D.MakeKeepable(application.Resources);
     var armId = assets.EnsureId("res://models/arm.glb");
     string materialName;
     using (var alone = ModelImporter.Import(arm)) materialName = alone.Model.Materials[0].Name;
