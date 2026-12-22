@@ -70,7 +70,7 @@ dotnet build Code/Samples/Pong -c Release -p:FluxionDeps=<folder>/
 | `Creatures` | A sprite sheet, animation, things riding on other things, and a camera that follows |
 | `Crates` | 2D physics: crates, a ramp, a ball on a rod, and a basket that counts what falls in |
 | `Tiles` | Tile maps: a level painted from a tile set, every way a tile turns, and crates on the tiles |
-| `VrRoom` | A room to stand in with a headset on, or to watch on the monitor without one |
+| `VrRoom` | A room to stand in with a headset on, with things to pick up and throw, or to watch on the monitor without one |
 | `Sponza`, `Bistro` | Two large models to look round, on the monitor or in a headset: see [Scenes](#-scenes) |
 
 ```bash

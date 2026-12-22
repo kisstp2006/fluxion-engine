@@ -11,6 +11,10 @@ public sealed class XrSettings
     /// <summary>The refresh rate asked of the headset, in hertz; it keeps its own where it does not offer this one.</summary>
     public float RefreshRate = 72;
 
+    /// <summary>Whether the fixed step, physics' among it, runs at the headset's refresh rate while it shows the game, so that
+    /// what a hand carries moves in every frame. Without it the game's own rate is kept.</summary>
+    public bool StepWithHeadset = true;
+
     /// <summary>The size in pixels the 2D world, the interface and the tools are drawn at. More pixels than the headset has
     /// over the screen make text small, not sharper.</summary>
     public int ScreenPixelsAcross = 1280, ScreenPixelsDown = 720;

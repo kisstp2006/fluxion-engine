@@ -48,7 +48,7 @@ public struct Meshlet3D
 /// the GPU draws them as, with their coarser levels - the importer's, or cut from the triangles by its code when first
 /// asked. A skinned mesh has four joints and weights a vertex; a morphed one, deltas by morph. Kept on the GPU from the
 /// first frame it is drawn in, until it is let go.</summary>
-public sealed class Mesh3D
+public sealed partial class Mesh3D
 {
     private const int TriangleCorners = 3;
     private const int NoMaterial = -1;
@@ -248,72 +248,5 @@ public sealed class Mesh3D
         var radius = 0f;
         foreach (var point in points) radius = MathF.Max(radius, Vector3.DistanceSquared(center, point));
         return new Vector4(center, MathF.Sqrt(radius));
-    }
-
-    /// <summary>A box <paramref name="size"/> across, its middle at the origin, with a surface of <paramref name="material"/>.</summary>
-    public static Mesh3D Box(Vector3 size, Handle<Material> material = default)
-    {
-        var half = size / 2;
-        var positions = new List<Vector3>();
-        var normals = new List<Vector3>();
-        var uvs = new List<Vector2>();
-        var indices = new List<uint>();
-        ReadOnlySpan<Vector3> faces = [Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ];
-        foreach (var normal in faces)
-        {
-            var across = MathF.Abs(normal.Y) > 0.5f ? Vector3.UnitX : Vector3.Cross(Vector3.UnitY, normal);
-            var up = Vector3.Cross(normal, across);
-            var first = (uint)positions.Count;
-            ReadOnlySpan<Vector2> corners = [new(-1, -1), new(1, -1), new(1, 1), new(-1, 1)];
-            foreach (var corner in corners)
-            {
-                positions.Add((normal + across * corner.X + up * corner.Y) * half);
-                normals.Add(normal);
-                uvs.Add(new Vector2((corner.X + 1) / 2, (1 - corner.Y) / 2));
-            }
-            indices.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
-        }
-        return new Mesh3D([.. positions], [.. normals], [.. uvs], [.. indices], [new MeshSurface3D(0, indices.Count, material)]) { Name = "box" };
-    }
-
-    /// <summary>A sphere <paramref name="radius"/> round, of <paramref name="segments"/> around and <paramref name="rings"/>
-    /// from pole to pole.</summary>
-    public static Mesh3D Sphere(float radius, int segments = 32, int rings = 16, Handle<Material> material = default)
-    {
-        var positions = new List<Vector3>();
-        var normals = new List<Vector3>();
-        var uvs = new List<Vector2>();
-        var indices = new List<uint>();
-        for (var ring = 0; ring <= rings; ring++)
-        {
-            var (ringSine, ringCosine) = MathF.SinCos(MathF.PI * ring / rings);
-            for (var segment = 0; segment <= segments; segment++)
-            {
-                var (sine, cosine) = MathF.SinCos(2 * MathF.PI * segment / segments);
-                var normal = new Vector3(ringSine * cosine, ringCosine, -ringSine * sine);
-                positions.Add(normal * radius);
-                normals.Add(normal);
-                uvs.Add(new Vector2((float)segment / segments, (float)ring / rings));
-            }
-        }
-        var across = (uint)(segments + 1);
-        for (var ring = 0; ring < rings; ring++)
-            for (var segment = 0; segment < segments; segment++)
-            {
-                var first = (uint)(ring * across + segment);
-                if (ring > 0) indices.AddRange([first, first + across, first + 1]);
-                if (ring < rings - 1) indices.AddRange([first + 1, first + across, first + across + 1]);
-            }
-        return new Mesh3D([.. positions], [.. normals], [.. uvs], [.. indices], [new MeshSurface3D(0, indices.Count, material)]) { Name = "sphere" };
-    }
-
-    /// <summary>A flat square <paramref name="size"/> across in x and z, facing up.</summary>
-    public static Mesh3D Plane(float size, Handle<Material> material = default)
-    {
-        var half = size / 2;
-        Vector3[] positions = [new(-half, 0, half), new(half, 0, half), new(half, 0, -half), new(-half, 0, -half)];
-        Vector3[] normals = [Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY];
-        Vector2[] uvs = [new(0, 1), new(1, 1), new(1, 0), new(0, 0)];
-        return new Mesh3D(positions, normals, uvs, [0, 1, 2, 0, 2, 3], [new MeshSurface3D(0, 6, material)]) { Name = "plane" };
     }
 }

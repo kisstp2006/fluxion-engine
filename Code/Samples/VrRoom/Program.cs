@@ -5,10 +5,10 @@ using Fluxion.Samples.VrRoom;
 
 var options = GameApplicationOptions.FromArguments(args, new GameApplicationOptions
 {
-    Title = "VR Room - Fluxion Engine", Width = 1280, Height = 720, ProjectRoot = AppContext.BaseDirectory, Plugins = ["Renderer3D", "XR"],
+    Title = "VR Room - Fluxion Engine", Width = 1280, Height = 720, ProjectRoot = AppContext.BaseDirectory, Plugins = ["Renderer3D", "Physics3D", "XR", "XRInteraction"],
 });
 using var application = new GameApplication(options);
-Console.WriteLine("Put the headset on to stand in the room, or watch it here. R recentres the room on the headset, Escape leaves.");
+Console.WriteLine("Put the headset on to stand in the room, or watch it here. T changes between teleporting and walking, R recentres the room on the headset, Escape leaves.");
 
 application.SetState(new VrRoomGame());
 application.Run();

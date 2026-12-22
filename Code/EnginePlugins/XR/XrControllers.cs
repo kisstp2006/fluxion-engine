@@ -12,6 +12,9 @@ public struct XrHandInput
     /// <see cref="GripTracked"/>.</summary>
     public Posef Aim, Grip;
     public bool AimTracked, GripTracked;
+    /// <summary>How fast the held controller moves, in metres a second, and turns, in radians a second about each axis of
+    /// the play space; nought where the runtime does not say.</summary>
+    public Vector3 Velocity, Spin;
     /// <summary>How far the trigger and the grip are squeezed, from 0 to 1.</summary>
     public float Trigger, Squeeze;
     /// <summary>The thumbstick, right and up positive.</summary>
@@ -96,7 +99,7 @@ internal sealed class XrControllers : IDisposable
         {
             ref var held = ref _held[hand];
             held.AimTracked = Locate(_spaces[hand * PosesPerHand], play, time, ref held.Aim);
-            held.GripTracked = Locate(_spaces[hand * PosesPerHand + 1], play, time, ref held.Grip);
+            held.GripTracked = Locate(_spaces[hand * PosesPerHand + 1], play, time, ref held.Grip, ref held.Velocity, ref held.Spin);
             (held.Trigger, held.Squeeze) = (Pull(_trigger, hand), Pull(_squeeze, hand));
             held.Stick = _stick.GetState(_session, _hands[hand], out Vector2State stick) >= 0 && stick.IsActive ? stick.Current : default;
             (held.Primary, held.Secondary) = (Pressed(_primary, hand), Pressed(_secondary, hand));
@@ -148,6 +151,15 @@ internal sealed class XrControllers : IDisposable
     {
         if (space.Locate(play, time, out var found) < 0 || (found.Flags & Placed) != Placed) return false;
         pose = found.Pose;
+        return true;
+    }
+
+    private static bool Locate(XrSpace space, XrSpace play, long time, ref Posef pose, ref Vector3 velocity, ref Vector3 spin)
+    {
+        if (space.Locate(play, time, out var found, out var moving) < 0 || (found.Flags & Placed) != Placed) return false;
+        pose = found.Pose;
+        velocity = (moving.Flags & SpaceVelocityFlags.LinearValid) != 0 ? moving.Linear : Vector3.Zero;
+        spin = (moving.Flags & SpaceVelocityFlags.AngularValid) != 0 ? moving.Angular : Vector3.Zero;
         return true;
     }
 

@@ -12,7 +12,9 @@ using Fluxion.Core.Input;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Platform;
+using Fluxion.Plugins.Physics3D;
 using Fluxion.Plugins.XR;
+using Fluxion.Plugins.XRInteraction;
 using Fluxion.Plugins.XR.Testing;
 using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
@@ -47,22 +49,22 @@ var folder = Path.Combine(Path.GetTempPath(), "fluxion-xr-plugin-tests");
 if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
 Directory.CreateDirectory(folder);
 
-GameApplication Make()
+GameApplication Make(params string[] more)
 {
     var application = new GameApplication(new GameApplicationOptions
     {
         Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(folder, "frame.png"), SoftwareCapture = true,
         GraphicsBackend = Fluxion.Rhi.Backend.D3D11, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
-        Plugins = ["Renderer3D", "XR"],
+        Plugins = ["Renderer3D", "XR", .. more],
     });
     application.SetState(new Empty());
     return application;
 }
 
 // The application, then the simulated runtime on its device, which the plugin finds at the first frame.
-HeadsetRun WithHeadset()
+HeadsetRun WithHeadset(params string[] more)
 {
-    var application = Make();
+    var application = Make(more);
     var images = new RhiSwapchainImages(application.Graphics!.Device);
     var simulated = new SimulatedRuntime(RhiSwapchainImages.TestHeadset, images);
     XrService.RuntimeForTests = simulated.Runtime;
@@ -94,6 +96,13 @@ Entity HeadOf(Entity origin)
     foreach (var child in origin.Children)
         if (child.Has<XrCamera3D>()) return child;
     return Entity.None;
+}
+
+List<Entity> ChildrenOf(Entity entity)
+{
+    var children = new List<Entity>();
+    foreach (var child in entity.Children) children.Add(child);
+    return children;
 }
 
 Transform3D Placed(Entity entity) =>
@@ -325,6 +334,19 @@ using (var run = WithHeadset())
     RunFrames(run.Application, OneFrame);
     Check(run.Service.Headset is { State: SessionState.Idle, IsLost: false } && !graphics.PacedElsewhere,
           $"and gives it back when the runtime stops the session: {run.Service.Headset?.State}");
+}
+
+// ---- TheFixedStepRunsAtTheHeadsetsRate -----------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    CameraOf(run.World);
+    var own = run.World.Time.FixedDelta;
+    RunFrames(run.Application, FocusedFrames);
+    Check(run.World.Time.FixedDelta == 1 / run.Service.Headset!.RefreshRate, $"physics steps with the headset: {run.World.Time.FixedDelta} s");
+    run.Simulated.Lose();
+    RunFrames(run.Application, StartingFrames);
+    Check(run.Service.Headset is null && run.World.Time.FixedDelta == own, $"and at the game's own rate after it: {run.World.Time.FixedDelta} s");
 }
 
 // ---- TheWindowMirrorsWhileTheSessionRuns ---------------------------------------------------------
@@ -835,6 +857,185 @@ using (var run = WithHeadset())
     run.Service.Buzz(XrHand.Left, 0.5f, 0.25f);
     Check(run.Simulated.LastHaptic(left: true) is (250_000_000, _, 0.5f) && run.Simulated.LastHaptic(left: false) is null,
           $"a hand is buzzed as long and as hard as asked: {run.Simulated.LastHaptic(left: true)}");
+}
+
+// ---- AControllerIsDrawnWhereItIsHeld -------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var camera = CameraOf(run.World);
+    var hand = run.World.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrControllerModel3D());
+    hand.SetParent(camera);
+    RunFrames(run.Application, FocusedFrames);
+    var shown = ChildrenOf(hand).Count(part => part.TryGet<MeshInstance3D>(out var mesh) && mesh.Value.Visible);
+    var parts = hand.Children.Count;
+    Check(parts == 6 && shown == parts, $"a tracked controller is drawn in its parts: {shown} of {parts}");
+    var trigger = ChildrenOf(hand).First(part => part.Get<XrControllerPart3D>().Value.Part == XrControllerPart.Trigger);
+    var rested = trigger.Get<Transform3D>().Value.Rotation;
+    run.Simulated.SetInput(RightTrigger, 1f);
+    RunFrames(run.Application, OneFrame);
+    Check(trigger.Get<Transform3D>().Value.Rotation != rested, "and its trigger moves with the finger");
+    run.Simulated.Unfocus();
+    RunFrames(run.Application, OneFrame);
+    Check(!ChildrenOf(hand).Any(part => part.Get<MeshInstance3D>().Value.Visible) && hand.Children.Count == parts, "and it is not drawn while it is not tracked");
+}
+
+// ---- TheVignetteDarkensTheEdges ------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    CameraOf(run.World);
+    run.World.Spawn(new World3D { Background = Vector4.One });
+    var tracking = run.World.ModuleOrAdd<XrTracking3D>();
+    const int size = (int)RhiSwapchainImages.EyeSize;
+    (byte, byte, byte, byte)[] Look()
+    {
+        RunFrames(run.Application, FocusedFrames);
+        var image = run.Service.Headset!.Eye(XrHeadset.Left).Color;
+        return [PixelOf(run.Application.Graphics!.Device, image, size / 2, size / 2), PixelOf(run.Application.Graphics!.Device, image, size / 2, size / 10)];
+    }
+    var bare = Look();
+    tracking.Vignette = 1;
+    var tunnel = Look();
+    Check(bare[0] == bare[1] && bare[0].Item1 > 0, $"without a vignette the view is bright to its edges: {bare[0]} and {bare[1]}");
+    Check(tunnel[0] == bare[0] && tunnel[1] is (0, 0, 0, _), $"with one the middle stays and the edge is black: {tunnel[0]} and {tunnel[1]}");
+}
+
+// ---- ThePlayerMoves ------------------------------------------------------------------------------
+
+// A floor a hundred metres across, and a rig standing on it that moves by the rules given.
+(Entity Origin, GameWorld World) Playground(HeadsetRun run, XrLocomotion3D rules)
+{
+    var world = run.World;
+    world.Spawn(Transform3D.At(0, -0.5f, 0), new Collider3D { Shape = ColliderShape3D.Box, Extents = new Vector3(50, 0.5f, 50) });
+    var origin = world.Spawn(new Transform3D(), new XrOrigin3D { Floor = XrFloor.Standing }, rules);
+    world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far)).SetParent(origin);
+    run.Simulated.Head = Yawed(new Vector3(0, 1.7f, 0), 0);
+    RunFrames(run.Application, FocusedFrames);
+    return (origin, world);
+}
+
+const string LeftStick = "/user/hand/left/input/thumbstick", RightStick = "/user/hand/right/input/thumbstick", RightSqueeze = "/user/hand/right/input/squeeze/value";
+string[] interaction = ["Physics3D", "XRInteraction"];
+const float NearEnough = 0.02f;
+
+using (var run = WithHeadset(interaction))
+{
+    var (origin, world) = Playground(run, new XrLocomotion3D { Moving = XrMoving.Walk });
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    var time = world.Time.Elapsed;
+    RunFrames(run.Application, SteadyFrames);
+    var walked = -Placed(origin).Position.Z / (float)(world.Time.Elapsed - time);
+    Check(MathF.Abs(walked - 2) < NearEnough && MathF.Abs(Placed(origin).Position.Y) < NearEnough, $"a stick pushed forward walks where the head looks: {walked} m/s");
+    Check(world.Module<XrTracking3D>().Vignette > 0, "and the view's edges darken");
+
+    // A wall a metre ahead stops the walk a body's width before it, and a slanted push slides along it.
+    var wallAt = Placed(origin).Position.Z - 0.6f;
+    world.Spawn(Transform3D.At(0, 1, wallAt - 0.1f), new Collider3D { Shape = ColliderShape3D.Box, Extents = new Vector3(20, 1, 0.1f) });
+    RunFrames(run.Application, 60);
+    var stopped = Placed(origin).Position.Z - wallAt;
+    Check(stopped is > 0.19f and < 0.25f, $"a wall stops the player: {stopped} m from it");
+    run.Simulated.SetInput(LeftStick, new Vector2(0.7f, 0.7f));
+    RunFrames(run.Application, SteadyFrames);
+    Check(Placed(origin).Position.X > 0.1f && Placed(origin).Position.Z - wallAt > 0.18f, $"and a slanted push slides along it: {Placed(origin).Position}");
+
+    // A kerb is climbed.
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    world.Spawn(Transform3D.At(0, 0.1f, wallAt + 6), new Collider3D { Shape = ColliderShape3D.Box, Extents = new Vector3(20, 0.1f, 4) });
+    run.Simulated.SetInput(LeftStick, new Vector2(0, -1));
+    RunFrames(run.Application, 100);
+    Check(MathF.Abs(Placed(origin).Position.Y - 0.2f) < NearEnough, $"a kerb is climbed: {Placed(origin).Position}");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    RunFrames(run.Application, 60);
+    Check(world.Module<XrTracking3D>().Vignette == 0, "and the edges clear once the player stands");
+}
+
+// ---- ThePlayerTurns ------------------------------------------------------------------------------
+
+using (var run = WithHeadset(interaction))
+{
+    var (origin, _) = Playground(run, new XrLocomotion3D());
+    run.Simulated.Head = Yawed(new Vector3(1, 1.7f, 0), 0);
+    run.Simulated.SetInput(RightStick, new Vector2(1, 0));
+    RunFrames(run.Application, FocusedFrames);
+    var turned = Placed(origin);
+    Check(Vector3.Distance(turned.Forward, Vector3.Normalize(new Vector3(1, 0, -1))) < Tolerance, $"a stick held right snaps once, an eighth to the right: {turned.Forward}");
+    Check(Vector3.Distance(turned.Apply(new Vector3(1, 1.7f, 0)), new Vector3(1, 1.7f, 0)) < Tolerance, "about the head, which stays where it is");
+    Check(run.Simulated.LastHaptic(left: false) is not null, "and the hand feels it");
+}
+
+// ---- ThePlayerTeleports --------------------------------------------------------------------------
+
+using (var run = WithHeadset(interaction))
+{
+    var (origin, world) = Playground(run, new XrLocomotion3D());
+    var hand = new Posef { Position = new Vector3(-0.2f, 1.2f, -0.3f), Orientation = Quaternion.Identity };
+    run.Simulated.SetHand(left: true, hand, hand);
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    RunFrames(run.Application, FocusedFrames);
+    var aim = world.Module<TeleportAim3D>();
+    // Falling 1.2 m from a level throw at 7 m/s.
+    var reach = 7 * MathF.Sqrt(2 * 1.2f / 9.8f);
+    var target = new Vector3(-0.2f, 0, -0.3f - reach);
+    Check(aim.Aiming && aim.CanLand && Vector3.Distance(aim.Target, target) < 0.1f, $"a stick pushed forward aims where a throw lands: {aim.Target}, reckoned {target}");
+    Check(Placed(origin).Position == Vector3.Zero, "and nobody moves yet");
+    Check(world.Entities.Query<Material3D, MeshInstance3D>().Count() == 33, "the arc and its ring are drawn");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    var landing = aim.Target;
+    Vector3? told = null;
+    world.Messages.Handle<XrTeleported>((Entity _, in XrTeleported message) => told = message.Floor);
+    RunFrames(run.Application, FocusedFrames);
+    var feet = Placed(origin).Apply(new Vector3(0, 0, 0));
+    Check(Vector3.Distance(feet, landing) < Tolerance && !aim.Aiming && told == landing, $"let go, the player stands there: {feet}");
+
+    // Too steep and too low places are refused.
+    world.Spawn(Transform3D.At(landing + new Vector3(-0.2f, 1.4f, -0.3f - reach)), new Collider3D { Shape = ColliderShape3D.Box, Extents = new Vector3(1, 0.1f, 1) });
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    RunFrames(run.Application, FocusedFrames);
+    Check(aim.Aiming && !aim.CanLand, "a place with no room to stand is refused");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+    RunFrames(run.Application, FocusedFrames);
+    Check(Vector3.Distance(Placed(origin).Position, landing) < Tolerance, "and the player stays");
+}
+
+// ---- AHandGrabsAndThrows -------------------------------------------------------------------------
+
+using (var run = WithHeadset(interaction))
+{
+    var (origin, world) = Playground(run, new XrLocomotion3D { Moving = XrMoving.Walk });
+    var controller = world.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrGrabber3D());
+    controller.SetParent(origin);
+    var at = new Vector3(0.2f, 1.2f, -0.4f);
+    void Hold(Vector3 place) => run.Simulated.SetHand(left: false, Yawed(place, 0), Yawed(place, 0));
+    Hold(at);
+    var ball = world.Spawn(Transform3D.At(at + new Vector3(0.05f, 0, 0)), new RigidBody3D(), new Collider3D { Shape = ColliderShape3D.Sphere, Radius = 0.05f }, new XrGrabbable3D());
+    RunFrames(run.Application, OneFrame);
+    run.Simulated.SetInput(RightSqueeze, 1f);
+    RunFrames(run.Application, FocusedFrames);
+    Check(ball.TryGet<XrHeld3D>(out var held) && held.Value.Controller == controller.Id, "a squeezed hand picks up what it reaches");
+    Hold(at + new Vector3(0, 0.3f, 0));
+    RunFrames(run.Application, SteadyFrames);
+    var carried = Vector3.Distance(Placed(ball).Position, Placed(controller).Position);
+    Check(carried is > 0.03f and < 0.07f, $"and carries it as it was held: {carried} m from the hand");
+
+    // The player walks on with the thing before them, which is no wall to them.
+    var start = Placed(origin).Position.Z;
+    Hold(new Vector3(0, 1.2f, -0.25f));
+    run.Simulated.SetInput(LeftStick, new Vector2(0, 1));
+    var began = world.Time.Elapsed;
+    RunFrames(run.Application, SteadyFrames);
+    var speedHeld = (start - Placed(origin).Position.Z) / (float)(world.Time.Elapsed - began);
+    Check(MathF.Abs(speedHeld - 2) < NearEnough && ball.Has<XrHeld3D>(), $"what is held is no wall: {speedHeld} m/s");
+    run.Simulated.SetInput(LeftStick, default(Vector2));
+
+    var thrown = new Vector3(0, 2, -5);
+    run.Simulated.SetHandVelocity(left: false, thrown, default);
+    run.Simulated.SetInput(RightSqueeze, 0f);
+    Vector3? speed = null;
+    world.Messages.Handle<XrReleased>((Entity _, in XrReleased message) => speed = message.Velocity);
+    RunFrames(run.Application, StartingFrames);
+    Check(!ball.Has<XrHeld3D>() && speed == thrown && ball.Get<RigidBody3D>().Value is { GravityScale: 1, LinearVelocity.Z: < -4 },
+          $"an opened hand throws it with its own speed: {speed}, then {ball.Get<RigidBody3D>().Value.LinearVelocity}");
 }
 
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------

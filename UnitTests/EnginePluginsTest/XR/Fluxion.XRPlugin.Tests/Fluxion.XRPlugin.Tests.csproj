@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="../../../../Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
     <ProjectReference Include="$(FluxionDeps)fluxion-xr/Code/XR/Fluxion.Xr.Simulation/Fluxion.Xr.Simulation.csproj" />
     <ProjectReference Include="../../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />

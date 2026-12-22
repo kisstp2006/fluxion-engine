@@ -993,10 +993,13 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// and carried along <paramref name="motion"/>, first touches a collider on a layer of <paramref name="mask"/>,
     /// sensors too with <paramref name="sensors"/>; none for nothing, or a shape of no size.</summary>
     [ScriptApi]
-    public RayHit3D? CastShape(Collider3D shape, Vector3 position, Quaternion rotation, Vector3 motion, uint mask = uint.MaxValue, bool sensors = false)
+    public RayHit3D? CastShape(Collider3D shape, Vector3 position, Quaternion rotation, Vector3 motion, uint mask = uint.MaxValue, bool sensors = false) =>
+        CastShape(shape, position, rotation, motion, QueryFilter.Default with { Mask = mask, Sensors = sensors });
+
+    /// <summary>The first collider <paramref name="shape"/> meets on its way that <paramref name="filter"/> lets through.</summary>
+    public RayHit3D? CastShape(in Collider3D shape, Vector3 position, Quaternion rotation, Vector3 motion, in QueryFilter filter)
     {
         if (!TryQueryShape(shape, position, rotation, out var geometry, out var placed)) return null;
-        var filter = QueryFilter.Default with { Mask = mask, Sensors = sensors };
         return Physics.CastShape(geometry, placed, motion, out var hit, filter) ? HitOf(hit.Shape, hit.Point, hit.Normal, hit.Fraction) : null;
     }
 
