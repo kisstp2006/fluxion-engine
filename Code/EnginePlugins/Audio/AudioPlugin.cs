@@ -240,7 +240,11 @@ public sealed class Sounds : GameService
 
     internal Clip ClipOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Clip : default;
 
-    internal AssetId AssetOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Asset : AssetId.None;
+    /// <summary>How many seconds a clip lasts at its own pitch: nought for none.</summary>
+    public float SecondsOf(AudioClipId clip) => (float)(Device.InfoOf(ClipOf(clip))?.Seconds ?? 0);
+
+    /// <summary>The asset a clip was read from: none for one made in code.</summary>
+    public AssetId AssetOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Asset : AssetId.None;
 
     /// <summary>A bus that sends into <paramref name="output"/>, <paramref name="volumeDb"/> loud.</summary>
     public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default)
