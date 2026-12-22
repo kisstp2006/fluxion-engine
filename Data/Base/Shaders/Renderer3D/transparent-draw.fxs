@@ -60,6 +60,8 @@ varying vec3 normal;
 varying vec3 smooth_grain;
 varying vec3 surface_place;
 varying vec2 uv;
+// The vertex's place along its normal, from the eye, for the shadows (begin_shadow_rise).
+varying float along_normal;
 
 #include "numbers.fxs"
 #include "picture-code.fxs"
@@ -126,6 +128,7 @@ vertex {
     position = view_projection * vec4(world_place, 1.0);
     surface_place = world_place;
     normal = turned(draw_world_x, draw_world_y, draw_world_z, unfolded(normal_word));
+    along_normal = dot(world_place - eye_place.xyz, normal);
     smooth_grain = turned(draw_world_x, draw_world_y, draw_world_z, vertex_tangent(grain_word));
     uv = picture_place;
 }
@@ -141,6 +144,7 @@ fragment {
         fog_seen_at(surface_place, frag_coord.xy);
         gi_on_screen = 0u;
         gi_lightmap_place = vec2(-1.0);
+        begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);
         vec4 lit = lit_pixel(surface_place, normal, smooth_grain, uv, draw_material, back_face, frag_coord);
         float opacity = clamp(surface_opacity, 0.0, 1.0);
         vec3 light = ((lit.rgb + scattered_light) * fog_seen_through + fog_seen_light) * opacity;

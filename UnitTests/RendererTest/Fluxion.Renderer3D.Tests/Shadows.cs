@@ -11,7 +11,7 @@ using Fluxion.Rhi;
 /// acne) and the shadows checked to be where they fall, touching what casts them (no peter-panning): a box under the sun
 /// at noon and by moonlight; a low lamp grazing a bumpy wall, dim and bright; a spot over a ball; a point light's cube
 /// round four boxes; a box moving and then standing still; the camera sliding so the sun's cascades scroll; a card cut
-/// out where its texture transform puts the cut; and the moments the fog and what lets light through read.</summary>
+/// out where its texture transform puts the cut; a ball of few flat faces as round as one of many; and the moments the fog and what lets light through read.</summary>
 static class Shadows
 {
     /// <summary>How far a lit pixel may be from the same without shadows, and the most a shadow may let through.</summary>
@@ -40,6 +40,7 @@ static class Shadows
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
         CutOut(graphics, files, path, check);
+        foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
     }
 
     /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,
@@ -174,6 +175,40 @@ static class Shadows
 
     private static Entity Sun(Stage stage, float lux, Vector3 way) =>
         stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = DarkAndBright.Facing(way) }, new DirectionalLight3D { Illuminance = lux });
+
+    /// <summary>A ball of few flat faces, its shadow on, under a sun from its side: as light all over as a ball of many
+    /// without shadows, so that neither its own shadow nor the light's end follows the faces' edges.</summary>
+    private static void RoundBall(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, ShadowFilter3D filter)
+    {
+        const float lux = 100_000, radius = 1, inside = 0.8f, most = 0.03f;
+        const int fine = 256, coarse = 32, across = 41;
+        byte[] DrawBall(int segments, bool shadowed)
+        {
+            using var stage = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, lux * Grey / MathF.PI);
+            stage.Renderer.ShadowFilter = filter;
+            stage.Place(stage.Mesh("ball", Mesh3D.Sphere(radius, segments, segments / 2, Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1)))), Vector3.Zero);
+            var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(-1, -0.6f, 0)));
+            if (shadowed) sun.Add(new Shadow3D());
+            var picture = stage.Draw(FirstFrames);
+            Capture(stage, path, $"ball-{filter}-{segments}", picture);
+            return picture;
+        }
+        var (smooth, faced) = (DrawBall(fine, false), DrawBall(coarse, true));
+        using var seen = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, lux);
+        seen.Draw(1);
+        var (worst, brightest) = (0f, 0f);
+        for (var row = 0; row < across; row++)
+            for (var column = 0; column < across; column++)
+            {
+                var at = new Vector2(column, row) * (2f / (across - 1)) - Vector2.One;
+                if (at.Length() > inside) continue;
+                var point = new Vector3(at, MathF.Sqrt(1 - at.LengthSquared())) * radius;
+                var wanted = At(seen, smooth, point);
+                (worst, brightest) = (MathF.Max(worst, MathF.Abs(At(seen, faced, point) - wanted)), MathF.Max(brightest, wanted));
+            }
+        check(Limit.Above(brightest, 0.2) && Limit.AtMost(worst / MathF.Max(brightest, 1e-4f), most),
+              $"{path}, {filter}: a ball of flat faces is lit as a round one ({worst / MathF.Max(brightest, 1e-4f):P1} of its brightest off at most)");
+    }
 
     /// <summary>A box a metre across on the ground, the sun 45 degrees up toward +x: its shadow a metre long toward -x.</summary>
     private static void SunOnBox(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string name, float lux,

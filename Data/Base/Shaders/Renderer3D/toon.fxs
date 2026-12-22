@@ -135,8 +135,8 @@ vec3 toon_response(vec3 n, vec3 v, vec3 l, vec3 arriving, float shadow) {
     return result * arriving * inverse_pi;
 }
 
-// The light, not exposed, a scene light `index` gives a toon surface at p facing n (face the geometric normal).
-vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed) {
+// The light, not exposed, a scene light `index` gives a toon surface at p facing n (face the geometric normal, vertex_n the vertices').
+vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n, bool own_shadowed) {
     vec4 placed = light_at(index, light_texel_place);
     vec4 shines = light_at(index, light_texel_way);
     vec4 tint = light_at(index, light_texel_colour);
@@ -213,7 +213,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
     if (reaches) {
         // A sun or a lamp leaves a face turned from it unshadowed by its map, but dark; an area light is always read.
         bool area = kind > light_spot;
-        float shadow = area || dot(face, toward) > -0.05 ? shadow_toward(index, kind == light_sun, p, face, toward, shadow_reach) : 0.0;
+        float shadow = area || dot(vertex_n, toward) > -0.05 ? shadow_toward(index, kind == light_sun, p, face, vertex_n, toward, shadow_reach) : 0.0;
         if (kind == light_sun) {
             if (light_at(index, light_texel_up).x > 0.5) {
                 shadow = shadow * cloud_sunlight(p, toward);
@@ -434,7 +434,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
             if ((light_flags & lights_have_probes) != 0u && uint(light_at(index, light_texel_way).w + 0.5) == light_probe) {
                 toon_probe_take(index, here, n);
             } else {
-                direct = direct + toon_light(index, here, n, v, face, index < directional_count && index == main_sun);
+                direct = direct + toon_light(index, here, n, v, face, vertex_normal, index < directional_count && index == main_sun);
             }
         }
     }

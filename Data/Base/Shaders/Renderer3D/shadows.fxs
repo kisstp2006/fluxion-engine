@@ -302,10 +302,31 @@ float contact_shadow(vec3 p, vec3 l, float reach) {
 
 #include "shadow-moments.fxs"
 
-// What a light's shadows let through to p, on a surface facing normal, the light l from it: its view's (filtered, or
+// How far the round surface the vertices' normals stand for is above the pixel's flat triangle, in metres: nought where
+// they agree or it is hollow. Hanika's offset (Ray Tracing Gems II, chapter 4) without its triangle's corners: along is a
+// corner's place along its own normal, interpolated, against the pixel's along the normal interpolated.
+private float shadow_rise;
+// How a face is turned from the light where its own shadow would begin, as the cosine between them.
+const float shadow_end = 0.1;
+
+void begin_shadow_rise(vec3 here, vec3 smooth_normal, float along, bool back_face) {
+    float rise = (along - dot(here, smooth_normal)) / max(length(smooth_normal), least_length);
+    shadow_rise = max(back_face ? -rise : rise, 0.0);
+}
+
+// How much of shadow_rise a light l takes: nought where the flat face is turned to it, for there it is not in its own
+// shadow, and all where it is turned away though the round surface is not, whose shadow would follow the faces' edges.
+float shadow_rising(vec3 face, vec3 l) {
+    return 1.0 - smoothstep(0.0, shadow_end, dot(face, l));
+}
+
+// What a light's shadows let through to a place on a flat face whose vertices' normals make it smooth_normal, the light l from it: its view's (filtered, or
 // by its moments where the filter says) and its contact shadow's.
-float shadow_toward(uint light, bool sun, vec3 p, vec3 normal, vec3 l, float distance_to_light) {
+float shadow_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smooth_normal, vec3 l, float distance_to_light) {
     float result = 1.0;
+    float rising = shadow_rising(face, l);
+    vec3 p = flat_place + smooth_normal * (shadow_rise * rising);
+    vec3 normal = normalize(mix(face, smooth_normal, rising));
     if ((light_flags & lights_have_shadows) != 0u && light_at(light, light_texel_shadow).y > 0.5) {
         if (shadow_atlas.w > moments_filter - 0.5) {
             result = moment_shadow(light, sun, p + normal * (shadow_views[uint(light_at(light, light_texel_shadow).x + 0.5)].y * 2.0), l);
