@@ -224,6 +224,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Whether the frame is drawn for <see cref="_eye"/>, as <see cref="RenderEyes"/> draws it.</summary>
     private bool _stereo;
     private StereoEye3D _eye;
+    /// <summary>How long a metre of the eyes' play space is in the world: the scale of the rig the camera hangs from.</summary>
+    private float _worldPerMetre = 1;
     /// <summary>The other eye, while the first is drawn: what the fog's grid both eyes read is seen around.</summary>
     private StereoEye3D? _pairedEye;
     /// <summary>Whether the frame is the first eye <see cref="RenderEyes"/> draws: this renderer's, not its second eye's.</summary>

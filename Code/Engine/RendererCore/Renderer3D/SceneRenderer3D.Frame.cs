@@ -46,6 +46,7 @@ public sealed partial class SceneRenderer3D
         if (_stereo)
         {
             // The eye where the runtime puts it about the head, which is the camera, seeing through its own angles.
+            _worldPerMetre = placed.Scale.X;
             placed = Core.Spatial.Transform3D.Compose(placed, Core.Spatial.Transform3D.At(_eye.Position) with { Rotation = _eye.Rotation });
             lens.FieldOfView = _eye.Lens.Up - _eye.Lens.Down;
             // A headset's eyes are gathered over frames whatever the camera says, so that the render scale draws them
