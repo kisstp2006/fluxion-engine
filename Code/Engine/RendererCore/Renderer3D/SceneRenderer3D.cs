@@ -203,6 +203,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The light from everywhere, for a renderer that draws a camera's frames; a probe's faces are drawn with
     /// an empty block and atlas in its place.</summary>
     private readonly GiRenderer3D? _gi;
+    private readonly PathTracer3D? _paths;
     /// <summary>The light from everywhere, for the tests to look into.</summary>
     internal GiRenderer3D? Gi => _gi;
 
@@ -371,7 +372,19 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _views = owner is null ? new RenderViews3D(this, resources) : null;
         _screens = owner is null ? new WorldScreens3D(resources, Materials) : null;
         if (owner is not null) _toon.ShareCharacters(owner._toon);
-        if (owner is null) _gi = new GiRenderer3D(_device, _shaders, resources, Materials.Bindless) { BindShading = BindHitShading };
+        if (owner is null)
+        {
+            _gi = new GiRenderer3D(_device, _shaders, resources, Materials.Bindless) { BindShading = BindHitShading };
+            _paths = new PathTracer3D(_device, _shaders, Materials.Bindless)
+            {
+                BindShading = list =>
+                {
+                    BindHitShading(list);
+                    list.SetTexture(SlotExposure, _exposureState, _point);
+                },
+                LightOf = () => _graph!.TextureOf(_gLight),
+            };
+        }
         _noGiBlock = _device.CreateBuffer<byte>(BufferKind.Uniform, new byte[GiBlock.Size], label: "3D no global illumination");
         _noGiAtlas = _device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled },
             new byte[8], "3D no GI atlas");
@@ -953,6 +966,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _tables.Dispose();
         _probes?.Dispose();
         _gi?.Dispose();
+        _paths?.Dispose();
         _device.Destroy(_noGiBlock);
         _device.Destroy(_noGiAtlas);
         _sky.Dispose();

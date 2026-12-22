@@ -51,6 +51,29 @@ static partial class GiScenarios
         if (!Skipped("lamp carried")) MovingLamp(graphics, files, path, folder, check);
     }
 
+    /// <summary>Rooms whose light is found by following paths, against Cycles', which finds it the same way: lit by a lamp
+    /// with a size, by what glows, and by the sun and the sky through a window.</summary>
+    public static void Traced(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
+    {
+        const int Paths = 256;
+        const float MostApart = 0.03f;
+        var (width, height) = (graphics.Width, graphics.Height);
+        var sunlit = new Room("the house lit by the sun through its window", HouseSlabs(), [Sun(SunLux)], SkyNits, new(-1.5f, 1.6f, 3.5f), new(-Width / 2, 1, -Depth / 2), MathF.PI / 3);
+        foreach (var room in (Room[])[CornellBox(), GlowingRoom(), sunlit])
+        {
+            var name = Name(room.Name);
+            if (Theirs(room, room.Bounces, width, height, folder, $"cycles-{name}") is not { } theirs)
+            {
+                Console.WriteLine($"  no Blender at {Cycles.Blender}, the paths are not compared with Cycles");
+                return;
+            }
+            var ours = Ours(graphics, files, path, room, false, folder, $"paths-{name}", 1, out _, out _, Paths);
+            var (mean, worst, ourLight, theirLight) = Cells(ours, theirs, width, height, room.Sky);
+            check(Lighting.Finite(ours) && Limit.AtMost(mean, MostApart),
+                $"{path}, {room.Name}: paths find Cycles' light within {MostApart:P0} a cell on average ({mean:P1}, {worst:P1} at worst; {ourLight:0.##} nits to {theirLight:0.##})");
+        }
+    }
+
     /// <summary>A Cornell box three metres across, open toward the camera, lit by a square under its ceiling.</summary>
     private static Room CornellBox()
     {

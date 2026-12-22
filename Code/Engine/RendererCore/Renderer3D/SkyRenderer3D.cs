@@ -69,6 +69,9 @@ internal sealed class SkyRenderer3D : IDisposable
     private int _transmittancePass, _multiscatterPass, _skyViewPass, _aerialPass, _capturePass, _mipsPass, _filterPass;
     private GraphResource _gTransmittance, _gMultiscatter, _gSkyView, _gScratch;
 
+    /// <summary>Whether the light the atlas has of the sky still changes, though the sky does not.</summary>
+    public bool Settling => _active && _settleFrames > 0;
+
     /// <summary>Binds the frame's view block and its lighting block (the camera's rays among its numbers) at their uniform slots,
     /// for the passes that march them: set by the renderer that owns it.</summary>
     public Action<CommandList>? BindFrame;

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What the paths followed so far have gathered (path-trace-body.fxs), in place of the frame's light: exposed, and covering
+// each pixel by the share of its paths that met a surface. Where none did, the sky or the background that was drawn stays.
+#include "numbers.fxs"
+#include "view.fxs"
+#include "lighting.fxs"
+
+// PathTracer3D's Shown: the row the next path begins at, and how many each pixel from there on has; those above it have one
+// more.
+uniform ShownPaths : 1 {
+    uvec4 shown_paths;
+}
+
+readonly buffer vec4 traced_sums : 4;
+image2d rgba16f light : 0;
+
+// The most a half float's light is let be.
+const float most_shown = 60000.0;
+
+compute(8, 8) {
+    uvec2 size = uvec2(uint(screen.x), uint(screen.y));
+    if (global_id.x < size.x && global_id.y < size.y) {
+        uint paths = shown_paths.y + (global_id.y < shown_paths.x ? 1u : 0u);
+        vec4 sum = traced_sums[global_id.y * size.x + global_id.x];
+        if (paths > 0u && sum.a > 0.0) {
+            vec4 mean = sum / float(paths);
+            float covers = (light_flags & lighting_has_sky) != 0u ? 1.0 : mean.a;
+            light[ivec2(global_id.xy)] = vec4(min(mean.rgb * frame_exposure(), vec3(most_shown)), covers);
+        }
+    }
+}

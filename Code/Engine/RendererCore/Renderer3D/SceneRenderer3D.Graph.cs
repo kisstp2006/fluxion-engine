@@ -384,6 +384,7 @@ public sealed partial class SceneRenderer3D
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
         _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
         foreach (var pass in (ReadOnlySpan<int>)[_accumulatePass, _revealPass, _transparentPass]) _fog.ReadBy(new RenderGraph.PassBuilder(graph, pass));
+        _paths?.Build(graph, _gLight, _gExposure, _sky.AtlasResource);
         // The colour pyramid again once all is drawn, for the next frame's screen GI to read what this one showed.
         _giColourPass = graph.AddPass("colour pyramid for the GI", list => ColourPyramid(list, _giColourFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
         _giColourLevelsPass = graph.AddPass("colour pyramid levels for the GI", ColourLevels).Reads(_gColourPyramid).Index;

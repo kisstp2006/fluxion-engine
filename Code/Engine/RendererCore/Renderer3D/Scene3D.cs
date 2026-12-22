@@ -36,6 +36,10 @@ public sealed class Scene3D : WorldModule
     /// <summary>The lens whose bend the picture had when it was <see cref="Seen"/>.</summary>
     internal Lens3D SeenThrough { get; set; }
 
+    /// <summary>The paths each pixel of the last frame's picture was gathered from, where its camera has a
+    /// <see cref="PathTracing3D"/>: done once they are its <see cref="PathTracing3D.Samples"/>.</summary>
+    public int PathsTraced { get; internal set; }
+
     /// <summary>The ray into the world through <paramref name="pointer"/>, as the last frame showed it: what is under the
     /// mouse is what this ray meets first.
     /// <code>

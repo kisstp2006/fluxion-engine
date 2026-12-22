@@ -146,6 +146,11 @@ internal sealed class GpuScene : IDisposable
     /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
     internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
     internal EntityId EntityAt(int slot) => _slots[slot].Entity;
+    internal Matrix4x4 WorldAt(int slot) => _slots[slot].World;
+    /// <summary>The mesh a slot draws; null while it has none.</summary>
+    internal Mesh3D? MeshOf(int slot) => _slots[slot].Mesh < 0 ? null : _pool.Entries[_slots[slot].Mesh]!.Mesh;
+    /// <summary>Whether an instance was bent this frame.</summary>
+    internal bool BendsThisFrame => SkinJobs.Count > 0;
     /// <summary>The place of a slot's mesh in the pool, or below nought while it has none.</summary>
     internal int MeshAt(int slot) => _slots[slot].Mesh;
 
