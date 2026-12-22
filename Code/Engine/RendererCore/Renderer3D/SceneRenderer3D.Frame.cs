@@ -253,6 +253,7 @@ public sealed partial class SceneRenderer3D
         _probes?.FrameDone();
         _probes?.Capture(graphics, world);
         _views?.Render(graphics, world);
+        if (!_stereo) _views?.Show(graphics);
         return true;
     }
 
