@@ -8,6 +8,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
+using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 using Fluxion.Platform;
 using Fluxion.Renderer2D;
@@ -88,6 +89,7 @@ public sealed class UserInterface : GameService
     private WorldInterfaces? _worldInterfaces;
     // Made once with the world interfaces: a method group turned into a delegate every frame is garbage every frame.
     private Func<Fluxion.Ecs.EntityId, InterfaceAssets.Picture?>? _viewPicture;
+    private Func<CanvasShader, bool>? _canDraw;
     private InterfaceRenderer? _renderer;
     private InterfaceAssets? _assets;
     private readonly SceneThemes _themes;
@@ -112,7 +114,10 @@ public sealed class UserInterface : GameService
         _layer = new Layer(this);
         _worldLayer = new WorldLayer(this);
         Ui = new Ui();
+        application.Resources.AddLoader(new CanvasShaderLoader());
     }
+
+    internal ResourceManager Resources => _application.Resources;
 
     public Ui Ui { get; }
 
@@ -136,7 +141,7 @@ public sealed class UserInterface : GameService
         var primary = LoadFace();
         if (primary is not null)
         {
-            _assets = new InterfaceAssets(_application.Files, primary);
+            _assets = new InterfaceAssets(_application.Files, _application.Resources, primary);
             if (OperatingSystem.IsWindows() && File.Exists(WindowsEmojiFont)) _assets.AddFallback(WindowsEmojiFont);
             Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
@@ -145,6 +150,7 @@ public sealed class UserInterface : GameService
                 _assets.Attach(graphics.Device, _renderer.Batcher);
                 _worldInterfaces = new WorldInterfaces(application: _application, graphics, _renderer, _assets, _themes);
                 _viewPicture = _worldInterfaces.PictureOf;
+                _canDraw = _renderer.CanDraw;
                 graphics.AddLayer(_worldLayer);
                 graphics.AddLayer(_layer);
             }
@@ -225,7 +231,7 @@ public sealed class UserInterface : GameService
         _frameOpen = true;
         _activeControls?.Process(Ui, seconds);
         _worldInterfaces?.Update(seconds, Ui);
-        if (_activeControls is not null) _activeControls.ViewPicture = _viewPicture;
+        if (_activeControls is not null) (_activeControls.ViewPicture, _activeControls.CanDraw) = (_viewPicture, _canDraw);
         // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
         input.PointerHandled |= Ui.WantsPointer();
         input.KeyboardHandled |= Ui.WantsKeyboard();
@@ -348,7 +354,7 @@ public sealed class UserInterface : GameService
         _frameOpen = false;
         var commands = Ui.End();
         _assets?.Upload();
-        _renderer.Draw(commands, target, _time);
+        _renderer.Draw(commands, target, _time, _activeControls is null ? [] : _activeControls.Shaded);
         if (_application.Window is { } window)
         {
             var cursor = Ui.Cursor();
@@ -407,6 +413,7 @@ public sealed class UserInterface : GameService
     private sealed class Layer(UserInterface ui) : RenderLayer
     {
         public override int Order => RenderOrder.Interface;
+        public override bool ReadsTarget => ui is { _frameOpen: true, _renderer: not null, _assets: { } assets } && ui._activeControls?.ReadsScreen(assets.Resources) == true;
         public override void Render(GraphicsDevice graphics, in RenderTarget target) => ui.Render(target);
     }
 

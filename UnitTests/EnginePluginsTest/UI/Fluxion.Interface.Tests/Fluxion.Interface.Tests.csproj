@@ -7,5 +7,6 @@
   <Import Project="../../../../Fluxion.props" />
   <ItemGroup>
     <ProjectReference Include="../../../../Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
+    <ProjectReference Include="../../../../Code/Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
   </ItemGroup>
 </Project>

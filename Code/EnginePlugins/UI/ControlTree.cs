@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Buffers.Text;
+using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -36,6 +37,10 @@ internal sealed partial class ControlTree
     private float _scale;
     private Entity _worldRoot;
     internal Func<EntityId, InterfaceAssets.Picture?>? ViewPicture;
+    /// <summary>Whether a control's own shader can be drawn; none where nothing is drawn.</summary>
+    internal Func<CanvasShader, bool>? CanDraw;
+    private readonly List<ShadedControl> _shaded = [];
+    private readonly ControlShaderValues _shaderValues;
 
     private record struct Interaction(bool Hovered, bool Held, bool Focused, bool PopupWasOpen);
 
@@ -43,6 +48,24 @@ internal sealed partial class ControlTree
     {
         _world = world;
         _text = world.ModuleOrAdd<ControlTexts>();
+        _shaderValues = world.ModuleOrAdd<ControlShaderValues>();
+    }
+
+    /// <summary>The controls the last <see cref="Draw"/> left to their own shaders, which its custom commands name.</summary>
+    public ReadOnlySpan<ShadedControl> Shaded => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_shaded);
+
+    /// <summary>Whether a control shown on the screen itself has a shader that reads what is under it.</summary>
+    public bool ReadsScreen(ResourceManager resources)
+    {
+        foreach (var chunk in _world.Entities.Query<Control, ControlShader>())
+        {
+            var shaders = chunk.Column<ControlShader>(1);
+            var entities = chunk.Entities;
+            for (var index = 0; index < shaders.Length; index++)
+                if (resources.Get(shaders[index].Shader) is { ReadsScreen: true } && _world.EntityOf(entities[index]) is var entity
+                    && Visible(entity) && World2DOwnership.Of(entity).IsNone) return true;
+        }
+        return false;
     }
 
     public static ReadOnlySpan<byte> Id(Entity entity, Span<byte> storage) => Id(entity.Id, storage);
@@ -128,6 +151,7 @@ internal sealed partial class ControlTree
         (_assets, _themes, _scale) = (assets, themes, scale);
         _worldRoot = worldRoot;
         _roots.Clear();
+        _shaded.Clear();
         var hasWorlds = !worldRoot.IsNone;
         if (!hasWorlds)
             foreach (var chunk in _world.Entities.Query<World2D>())
@@ -155,6 +179,7 @@ internal sealed partial class ControlTree
 
         if (++_frames % SweepEvery != 0) return;
         _text.Sweep();
+        _shaderValues.Sweep();
         _removed.Clear();
         foreach (var id in _input.Keys)
             if (!_world.Entities.IsAlive(id)) _removed.Add(id);
@@ -344,8 +369,9 @@ internal sealed partial class ControlTree
         }
         var image = default(UiImage);
         var slice = default(NineSlice);
-        ApplyPicture(entity, ref declaration, &image, &slice);
+        var picture = ApplyPicture(entity, ref declaration, &image, &slice);
         if (declaration.Image == null) ApplyThemePicture(styled, ref declaration, &image, &slice);
+        ApplyShader(entity, picture, ref declaration);
         if (entity.TryGet<Label>(out var label))
         {
             declaration.AlignX = (byte)label.Value.HorizontalAlignment;
@@ -434,9 +460,32 @@ internal sealed partial class ControlTree
         declaration.Image = image;
     }
 
-    private unsafe void ApplyPicture(Entity entity, ref Declaration declaration, UiImage* image, NineSlice* slice)
+    /// <summary>Leaves the control to its own shader, in place of its colour or its <paramref name="picture"/>.</summary>
+    private unsafe void ApplyShader(Entity entity, InterfaceAssets.Picture? picture, ref Declaration declaration)
     {
-        if (_assets is null) return;
+        if (CanDraw is null || _assets is null || !entity.TryGet<ControlShader>(out var own)
+            || _assets.Resources.Get(own.Value.Shader) is not { } shader) return;
+        var values = _shaderValues.Of(entity.Id);
+        ShadedControl shaded;
+        if (picture is { } shown && entity.TryGet<TextureRect>(out var rect))
+        {
+            var region = rect.Value.Region;
+            shaded = new(shader, values, _assets.TextureOf(shown), new(region.U0, region.V0, region.U1, region.V1), ControlShaderValues.NumbersOf(rect.Value.Tint));
+        }
+        else if (entity.TryGet<ColorRect>(out var plain) && !entity.Has<TextureRect>())
+            shaded = new(shader, values, default, new(0, 0, 1, 1), ControlShaderValues.NumbersOf(plain.Value.Color));
+        else return;
+        if (!CanDraw(shader)) return;
+        declaration.Image = null;
+        declaration.BackgroundColor = default;
+        declaration.Custom = ShadedControl.CommandOf(_shaded.Count);
+        _shaded.Add(shaded);
+    }
+
+    /// <summary>Gives the declaration the control's picture; returns the one a <see cref="TextureRect"/> shows.</summary>
+    private unsafe InterfaceAssets.Picture? ApplyPicture(Entity entity, ref Declaration declaration, UiImage* image, NineSlice* slice)
+    {
+        if (_assets is null) return null;
         var view = entity.TryGet<ViewTexture>(out var source) ? ViewPicture?.Invoke(source.Value.View) : null;
         if (entity.TryGet<TextureRect>(out var rect) && (view ?? _assets.LoadPicture(_text.Get(entity.Id, ControlTexts.Member.Texture))) is { } picture)
         {
@@ -445,8 +494,9 @@ internal sealed partial class ControlTree
             var ratio = image->Source.Height > 0 ? image->Source.Width * picture.Width / (image->Source.Height * picture.Height) : 1;
             if (rect.Value.Stretch == TextureStretch.Contain) declaration.Contain = ratio;
             if (rect.Value.Stretch == TextureStretch.Cover) declaration.Cover = ratio;
+            return picture;
         }
-        else if (entity.TryGet<NinePatchRect>(out var patch) && _assets.LoadPicture(_text.Get(entity.Id, ControlTexts.Member.Texture)) is { } nine)
+        if (entity.TryGet<NinePatchRect>(out var patch) && _assets.LoadPicture(_text.Get(entity.Id, ControlTexts.Member.Texture)) is { } nine)
         {
             *image = MakeImage(nine, patch.Value.Region, patch.Value.Tint);
             *slice = new NineSlice { SourceLeft = patch.Value.SourceLeft, SourceRight = patch.Value.SourceRight,
@@ -454,6 +504,7 @@ internal sealed partial class ControlTree
             image->NineSlice = slice;
             declaration.Image = image;
         }
+        return null;
     }
 
     private static UiImage MakeImage(InterfaceAssets.Picture picture, Region region, GameColor tint) => new()

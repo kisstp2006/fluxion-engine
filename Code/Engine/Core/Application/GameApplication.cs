@@ -345,9 +345,16 @@ public class GameApplication : IDisposable
     }
 
     /// <summary>Moves to <paramref name="state"/>: the one before lets go of its world first. Null leaves the
-    /// application with nothing running.</summary>
+    /// application with nothing running. Asked for by the running state's world - a script of its, a system - it waits
+    /// for the end of the frame, which still draws that world; the last one asked for is moved to.</summary>
     public void SetState(GameState? state)
     {
+        if (State is { Updating: true })
+        {
+            (_next, _moves) = (state, true);
+            return;
+        }
+        (_next, _moves) = (null, false);
         var previous = State;
         State = null;
         previous?.Deactivate();
@@ -355,6 +362,10 @@ public class GameApplication : IDisposable
         state.Activate(this);
         State = state;
     }
+
+    /// <summary>The state to move to at the end of the frame, and whether to.</summary>
+    private GameState? _next;
+    private bool _moves;
 
     /// <summary>Runs frames until the game ends. An error that stops it is said in the log and shown in the window
     /// before it is thrown on.</summary>
@@ -435,6 +446,8 @@ public class GameApplication : IDisposable
         var windowShown = Window?.IsIconified != true;
         if (Graphics is not null && (windowShown || Graphics.Flat is not null)) Graphics.DrawFrame(windowShown);
         FrameDrawn?.Invoke();
+        // Once nothing draws the world that is left.
+        if (_moves) SetState(_next);
         if (_stats is not null)
         {
             var worked = System.Diagnostics.Stopwatch.GetTimestamp();
