@@ -357,6 +357,7 @@ internal static partial class Program
         FixedClock();
         InputMapFile();
         Fingers();
+        Background();
         PointerEventsHeard();
         AxesAndWords();
         Settings();

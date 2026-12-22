@@ -18,7 +18,7 @@ sealed class TestRun
     [
         "cameras", "shader-names", "triangle-tree", "shaders", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "starting",
         "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
-        "gi-scenarios", "path-tracing", "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "kept-on-disk", "pictures", "models", "avatar", "skin", "opengl",
+        "gi-scenarios", "path-tracing", "cluster-levels", "letting-go", "readying", "streamed-levels", "streamed-pictures", "kept-on-disk", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
     /// <summary>Groups by the names of the modes that ran them before groups had names: "light", the lighting and what
@@ -31,7 +31,7 @@ sealed class TestRun
     };
 
     /// <summary>Groups a run takes only when FLUXION_TEST_GROUPS names them: the light from everywhere in its many
-    /// scenarios, which takes twenty minutes and more on each device.</summary>
+    /// scenarios, which takes about four minutes on each device.</summary>
     public static readonly string[] Named = ["gi-scenarios"];
 
     /// <summary>Where a group needs no device.</summary>

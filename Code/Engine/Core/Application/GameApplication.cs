@@ -302,6 +302,9 @@ public class GameApplication : IDisposable
     public GameFiles Files { get; }
     /// <summary>The loaded resources, made each frame as their background loads come in.</summary>
     public ResourceManager Resources { get; }
+    /// <summary>What takes in a scene opened in the background before it opens (<see cref="GameState.LoadSceneAsync"/>): the
+    /// renderers add themselves.</summary>
+    public List<Scenes.ISceneReadier> SceneReadiers { get; } = [];
     /// <summary>The plugins the project turns on, their services and the settings sections.</summary>
     public PluginManager Plugins { get; } = new();
 

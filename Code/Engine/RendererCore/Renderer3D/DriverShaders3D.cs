@@ -18,14 +18,18 @@ internal sealed class DriverShaders3D
     /// <summary>What the lit passes write: the light, and the surface for the screen's GI.</summary>
     private const Format Light = Format.Rgba16Float, Surface = ScreenGi3D.SurfaceFormat;
 
+    /// <summary>What Windows calls the device that draws on the processor. It keeps what it compiled for itself alone, so
+    /// drawing with a shader beside the frames would only do the work twice.</summary>
+    private const string SoftwareDevice = "Microsoft Basic Render Driver";
+
     private readonly DeviceDesc _desc;
 
     private DriverShaders3D(DeviceDesc desc) => _desc = desc;
 
     /// <summary>For the card <paramref name="device"/> is on; null where the driver compiles a shader as its pipeline is
-    /// made, not as it is drawn with.</summary>
+    /// made, not as it is drawn with, or shares nothing between devices.</summary>
     public static DriverShaders3D? For(Device device) =>
-        device.Backend == Backend.D3D11 && device.Native is { AdapterLuid: not 0 } native
+        device.Backend == Backend.D3D11 && device.Native is { AdapterLuid: not 0 } native && !device.Info.Renderer.StartsWith(SoftwareDevice, StringComparison.Ordinal)
             ? new DriverShaders3D(new DeviceDesc { Backend = device.Backend, ShaderCache = device.ShaderCache, AdapterLuid = native.AdapterLuid })
             : null;
 

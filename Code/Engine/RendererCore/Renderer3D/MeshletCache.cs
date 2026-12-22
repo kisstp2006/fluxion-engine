@@ -55,7 +55,7 @@ internal static class MeshletCache
     }
 
     /// <summary>A list and how long it is, so that no two meshes' lists run into the same bytes.</summary>
-    private static void Add<T>(IncrementalHash hash, ReadOnlySpan<T> list) where T : unmanaged
+    internal static void Add<T>(IncrementalHash hash, ReadOnlySpan<T> list) where T : unmanaged
     {
         var length = list.Length;
         hash.AppendData(MemoryMarshal.AsBytes(new ReadOnlySpan<int>(in length)));

@@ -64,6 +64,9 @@ public sealed partial class Mesh3D
     }
 
     public string Name { get; init; } = "mesh";
+    /// <summary>Whether it was read from a file, and so is the same at every run: what takes long to work out of it is
+    /// kept on disk.</summary>
+    internal bool FromFile { get; set; }
     public Vector3[] Positions { get; }
     public Vector3[] Normals { get; }
     public Vector2[] Uvs { get; }

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.CompilerServices;
+using Fluxion.Core.Threading;
+
 namespace Fluxion.Renderer3D;
 
 /// <summary>A mesh's signed distance field, made once on the CPU when the mesh first takes part in the global
@@ -13,8 +16,6 @@ internal sealed class MeshDistanceField3D
 {
     /// <summary>How much larger a voxel is made each time a side has too many.</summary>
     private const float VoxelGrowth = 1.25f;
-    /// <summary>A voxel's diagonal, the root of three, and a little over.</summary>
-    private const float VoxelDiagonal = 1.75f;
     /// <summary>Voxels across the mesh's largest side, the most along any side, and the voxels of margin round it.</summary>
     public const int VoxelsAcross = 48, MostVoxels = 128, Margin = 2;
     /// <summary>The smallest voxel, in the mesh's units: finer only wastes memory on small things.</summary>
@@ -28,7 +29,7 @@ internal sealed class MeshDistanceField3D
     /// <summary>Steps of a picture place's fraction: twelve bits a coordinate, so the two make a whole number a float holds exactly.</summary>
     public const int PictureSteps = 4095, PictureShift = 4096;
 
-    private MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float deepest, Half[] distances, float[] surfaces)
+    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float deepest, Half[] distances, float[] surfaces)
     {
         (Width, Height, Depth, Corner, Voxel, Deepest, Distances, Surfaces) = (width, height, depth, corner, voxel, deepest, distances, surfaces);
     }
@@ -52,10 +53,17 @@ internal sealed class MeshDistanceField3D
     /// <summary>Its voxels let go once the atlas holds them; its size and place stay, for its instances' boxes.</summary>
     public void LetGo() => (Distances, Surfaces) = ([], []);
 
-    /// <summary>The field of <paramref name="mesh"/>, whose surfaces are drawn with the materials at
-    /// <paramref name="surfaceMaterials"/>, those that show both faces where <paramref name="surfaceTwoSided"/> says;
-    /// null for a mesh with no triangles.</summary>
-    public static MeshDistanceField3D? Make(Mesh3D mesh, int[] surfaceMaterials, bool[] surfaceTwoSided)
+    /// <summary>Puts the place of each surface's material in the voxels that name the surface by its number, as a field
+    /// is made.</summary>
+    public void ShowSurfacesWith(int[] surfaceMaterials)
+    {
+        for (var at = 0; at < Surfaces.Length; at += 2) Surfaces[at] = surfaceMaterials[(int)Surfaces[at]];
+    }
+
+    /// <summary>The field of <paramref name="mesh"/>, each voxel with its surface's number for now
+    /// (<see cref="ShowSurfacesWith"/>), those that show both faces where <paramref name="surfaceTwoSided"/> says; null
+    /// for a mesh with no triangles.</summary>
+    public static MeshDistanceField3D? Make(Mesh3D mesh, bool[] surfaceTwoSided)
     {
         var indices = mesh.Indices;
         var triangleCount = indices.Length / 3;
@@ -75,44 +83,43 @@ internal sealed class MeshDistanceField3D
         while (Voxels(size.Y, voxel.Y) > MostVoxels) voxel.Y *= VoxelGrowth;
         while (Voxels(size.Z, voxel.Z) > MostVoxels) voxel.Z *= VoxelGrowth;
         var least = MathF.Min(voxel.X, MathF.Min(voxel.Y, voxel.Z));
-        var widest = MathF.Max(voxel.X, MathF.Max(voxel.Y, voxel.Z));
         var (width, height, depth) = (Voxels(size.X, voxel.X), Voxels(size.Y, voxel.Y), Voxels(size.Z, voxel.Z));
         var middle = (low + high) / 2;
         var corner = middle - new Vector3(width - 1, height - 1, depth - 1) * voxel / 2;
         var tree = new TriangleTree(positions, indices);
-        var triangleMaterials = new int[triangleCount];
+        var surfaceOf = new int[triangleCount];
         var twoSided = new bool[triangleCount];
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
         {
             var (first, end) = (mesh.Surfaces[surface].FirstIndex / 3, (mesh.Surfaces[surface].FirstIndex + mesh.Surfaces[surface].IndexCount) / 3);
             for (var triangle = first; triangle < end && triangle < triangleCount; triangle++)
-                (triangleMaterials[triangle], twoSided[triangle]) = (surfaceMaterials[surface], surfaceTwoSided[surface]);
+                (surfaceOf[triangle], twoSided[triangle]) = (surface, surfaceTwoSided[surface]);
         }
         var count = width * height * depth;
         var unsigned = new float[count];
         var behind = new bool[count];
         var surfaces = new float[count * 2];
         var uvs = mesh.Uvs;
-        Parallel.For(0, depth, z =>
+        Parallel.For(0, depth, BackgroundWork.SharedAlike, z =>
         {
-            var bound = float.MaxValue;
+            // The next voxel along is mostly nearest to the same triangle, or to one beside it.
+            var likely = 0;
             for (var y = 0; y < height; y++)
                 for (var x = 0; x < width; x++)
                 {
                     var at = (z * height + y) * width + x;
                     var point = corner + new Vector3(x, y, z) * voxel;
-                    var (distanceSquared, triangle, weights) = tree.Nearest(point, bound);
+                    var (distanceSquared, triangle, weights) = tree.Nearest(point, likely);
                     var distance = MathF.Sqrt(distanceSquared);
                     unsigned[at] = distance;
-                    // The next voxel along is about no further than this one's distance and a voxel's diagonal.
-                    bound = MathF.Pow(distance + widest * VoxelDiagonal, 2);
+                    likely = triangle;
                     var (first, second, third) = (indices[triangle * 3], indices[triangle * 3 + 1], indices[triangle * 3 + 2]);
                     var (firstCorner, secondCorner, thirdCorner) = (positions[first], positions[second], positions[third]);
                     var nearest = firstCorner * weights.X + secondCorner * weights.Y + thirdCorner * weights.Z;
                     var facing = Vector3.Cross(secondCorner - firstCorner, thirdCorner - firstCorner);
                     behind[at] = !twoSided[triangle] && Vector3.Dot(point - nearest, facing) < 0;
                     var place = uvs.Length > 0 ? uvs[first] * weights.X + uvs[second] * weights.Y + uvs[third] * weights.Z : Vector2.Zero;
-                    surfaces[at * 2] = triangleMaterials[triangle];
+                    surfaces[at * 2] = surfaceOf[triangle];
                     surfaces[at * 2 + 1] = Packed(place);
                 }
         });
@@ -207,7 +214,13 @@ internal sealed class MeshDistanceField3D
     {
         private readonly Vector3[] _corners;
         private readonly int[] _order;
-        private readonly List<Node> _nodes = [];
+        private readonly Node[] _nodes;
+        private int _nodeCount = 1;
+        /// <summary>The most boxes that wait at once to be searched: one a level of the tree, which is no deeper.</summary>
+        private const int MostWaiting = 128;
+        /// <summary>As near as the likely triangle, whatever its distance was rounded to: where several are, the tree's
+        /// order says which is taken, not the point before.</summary>
+        private const float AsNear = 1.0001f;
 
         private struct Node
         {
@@ -229,7 +242,8 @@ internal sealed class MeshDistanceField3D
                 _order[triangle] = triangle;
                 middles[triangle] = (_corners[triangle * 3] + _corners[triangle * 3 + 1] + _corners[triangle * 3 + 2]) / 3;
             }
-            _nodes.Add(default);
+            // A tree of two children a node has fewer than twice as many nodes as leaves.
+            _nodes = new Node[count * 2];
             Split(0, 0, count, middles);
         }
 
@@ -261,9 +275,8 @@ internal sealed class MeshDistanceField3D
             }
             // Middles all on one side of the cut: halve the run instead.
             if (split == first || split == first + count) split = first + count / 2;
-            var child = _nodes.Count;
-            _nodes.Add(default);
-            _nodes.Add(default);
+            var child = _nodeCount;
+            _nodeCount += 2;
             _nodes[node] = new Node { Low = low, High = high, First = child, Count = 0 };
             Split(child, first, split - first, middles);
             Split(child + 1, split, first + count - split, middles);
@@ -271,48 +284,45 @@ internal sealed class MeshDistanceField3D
 
         private static float Component(Vector3 vector, int axis) => axis == 0 ? vector.X : axis == 1 ? vector.Y : vector.Z;
 
-        /// <summary>The squared distance to the nearest triangle no further than <paramref name="bound"/> squared (or the
-        /// nearest of all when none is), which it is, and the weights of its corners at the nearest point.</summary>
-        public (float DistanceSquared, int Triangle, Vector3 Weights) Nearest(Vector3 point, float bound)
+        /// <summary>The squared distance to the triangle nearest to <paramref name="point"/>, which it is, and the weights
+        /// of its corners at the nearest point. No box further than the triangle <paramref name="likely"/> is opened, so
+        /// the nearer that one is, the sooner the nearest is found.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+        public (float DistanceSquared, int Triangle, Vector3 Weights) Nearest(Vector3 point, int likely)
         {
-            Span<int> stack = stackalloc int[64];
-            var best = (DistanceSquared: float.MaxValue, Triangle: 0, Weights: new Vector3(1, 0, 0));
-            for (var tries = 0; tries < 2 && best.DistanceSquared == float.MaxValue; tries++, bound = float.MaxValue)
+            var (distance, weights) = ToTriangle(point, likely);
+            var best = (DistanceSquared: distance, Triangle: likely, Weights: weights);
+            var limit = distance * AsNear + float.Epsilon;
+            Span<(int Node, float DistanceSquared)> stack = stackalloc (int, float)[MostWaiting];
+            var top = 0;
+            stack[top++] = (0, 0);
+            while (top > 0)
             {
-                var limit = bound;
-                var top = 0;
-                stack[top++] = 0;
-                while (top > 0)
+                var (at, boxDistance) = stack[--top];
+                if (boxDistance >= limit) continue;
+                ref readonly var node = ref _nodes[at];
+                if (node.Count > 0)
                 {
-                    var node = _nodes[stack[--top]];
-                    if (BoxDistanceSquared(point, node.Low, node.High) >= limit) continue;
-                    if (node.Count > 0)
+                    foreach (var triangle in _order.AsSpan(node.First, node.Count))
                     {
-                        for (var at = node.First; at < node.First + node.Count; at++)
-                        {
-                            var triangle = _order[at];
-                            var (distanceSquared, weights) = ToTriangle(point, _corners[triangle * 3], _corners[triangle * 3 + 1], _corners[triangle * 3 + 2]);
-                            if (distanceSquared < limit) (limit, best) = (distanceSquared, (distanceSquared, triangle, weights));
-                        }
-                        continue;
+                        (distance, weights) = ToTriangle(point, triangle);
+                        if (distance < limit) (limit, best) = (distance, (distance, triangle, weights));
                     }
-                    var near = BoxDistanceSquared(point, _nodes[node.First].Low, _nodes[node.First].High);
-                    var far = BoxDistanceSquared(point, _nodes[node.First + 1].Low, _nodes[node.First + 1].High);
-                    // The nearer child is searched first: pushed last.
-                    if (near <= far)
-                    {
-                        stack[top++] = node.First + 1;
-                        stack[top++] = node.First;
-                    }
-                    else
-                    {
-                        stack[top++] = node.First;
-                        stack[top++] = node.First + 1;
-                    }
+                    continue;
                 }
+                var (near, far) = (BoxAt(point, node.First), BoxAt(point, node.First + 1));
+                if (near.DistanceSquared > far.DistanceSquared) (near, far) = (far, near);
+                // The nearer is searched first: put on top.
+                if (far.DistanceSquared < limit) stack[top++] = far;
+                if (near.DistanceSquared < limit) stack[top++] = near;
             }
             return best;
         }
+
+        private (int Node, float DistanceSquared) BoxAt(Vector3 point, int node) => (node, BoxDistanceSquared(point, _nodes[node].Low, _nodes[node].High));
+
+        private (float DistanceSquared, Vector3 Weights) ToTriangle(Vector3 point, int triangle) =>
+            ToTriangle(point, _corners[triangle * 3], _corners[triangle * 3 + 1], _corners[triangle * 3 + 2]);
 
         private static float BoxDistanceSquared(Vector3 point, Vector3 low, Vector3 high)
         {
