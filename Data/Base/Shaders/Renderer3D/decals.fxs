@@ -44,7 +44,7 @@ const float decal_facing_fade = 0.35;
 const float decal_depth_fade = 0.75;
 
 // Each channel's layer of decals: the decals' value premultiplied (xyz, or x), then how much of the surface's own is
-// left (w, or y). Written by lay_decals; undefined before it.
+// left (w, or y): as decals_cleared leaves them until lay_decals lays one.
 private vec4 decal_colour;
 private vec4 decal_normal;
 // Roughness's layer and what is left of it, then metal's.
@@ -223,7 +223,6 @@ void lay_stamped_decals(uint slot, uint material, vec2 picture_place) {
 // lowest first; on a bent mesh, those stamped on it instead. n is the surface's normal as its vertices give it, toward
 // the eye; word the drawn material's word (types.fxs); picture_place where its pictures are.
 void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint word, vec2 picture_place) {
-    decals_cleared();
     uint sheets = (word >> material_sheets_shift) & material_sheets_bits;
     if (sheets != 0u && (light_flags & lights_have_stamps) != 0u) {
         lay_stamped_decals(sheets, word & material_index_mask, picture_place);

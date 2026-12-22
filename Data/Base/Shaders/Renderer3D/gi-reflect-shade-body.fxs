@@ -39,23 +39,33 @@ compute(8, 8) {
             vec4 ended = reflection_rays[index * 2u + 1u];
             vec3 end = origin + dir * ended.x;
             vec3 radiance = vec3(0.0);
+            // Where the probes' light is taken and how much of it: whole in the open or at a back, as a surface's colour at
+            // a front. It is read once below, for however the ray ended.
+            vec3 facing = -dir;
+            vec3 probes_share = vec3(1.0);
+            vec4 without_probes = vec4(ambient.rgb, 1.0);
+            float voxel = gi_read_in_the_open;
             if (ended.w < 0.5 && ended.x < gi_screen_settings.z * 0.999) {
+                probes_share = vec3(0.0);
                 radiance = ambient.rgb;
                 if ((light_flags & lighting_has_sky) != 0u) {
                     radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, texel.b);
                 }
             } else if (ended.w > 0.5 && ended.w < 1.5) {
                 int cascade = int(ended.z + 0.5);
+                voxel = gi_field_cascades[cascade].w;
                 vec3 n = field_normal(cascade, end);
                 if (dot(n, dir) < 0.0) {
-                    radiance = hit_light(end, n, dir, ended.x, ended.y, gi_field_cascades[cascade].w);
-                } else {
-                    gi_probes_read(end, -dir, gi_field_cascades[cascade].w);
-                    radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
+                    radiance = hit_direct(end, n, ended.y, voxel);
+                    facing = n;
+                    probes_share = (gi_flags & gi_bounces) != 0u ? hit_colour : vec3(0.0);
+                    without_probes = vec4(0.0);
                 }
-            } else {
-                gi_probes_read(end, -dir, gi_read_in_the_open);
-                radiance = gi_probe_light(end, -dir, -dir, -dir * ended.x, -dir, vec4(ambient.rgb, 1.0), gi_least_seen_by_rays).rgb;
+            }
+            if (max(probes_share.r, max(probes_share.g, probes_share.b)) > 0.0) {
+                gi_probes_read(end, facing, voxel);
+                radiance = radiance + probes_share
+                    * gi_probe_light(end, facing, facing, -dir * ended.x, facing, without_probes, gi_least_seen_by_rays, false).rgb;
             }
             radiance = min(radiance / gi_settings.y, vec3(gi_settings.z));
             if (!(radiance.r + radiance.g + radiance.b >= 0.0)) {

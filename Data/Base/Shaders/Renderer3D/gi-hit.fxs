@@ -95,19 +95,22 @@ vec3 hit_irradiance(vec3 p, vec3 n, float voxel) {
     return irradiance;
 }
 
+// The surface's colour, which the light the probes have there is to be taken times: set by hit_direct.
+private vec3 hit_colour;
+
+// The light of a surface at p facing n before any bounce, in nits: of the lights that reach it, and what it gives off.
+vec3 hit_direct(vec3 p, vec3 n, float owner, float voxel) {
+    hit_colour = hit_albedo(owner, p);
+    return hit_colour * hit_irradiance(p, n, voxel) * inverse_pi + hit_emitted;
+}
+
 // The light a ray along dir brings back from where it met a surface at p, in a field of `voxel` voxels, its probes'
 // light read as seen from p + to_viewer, in nits.
 vec3 hit_light_seen(vec3 p, vec3 n, vec3 to_viewer, float owner, float voxel) {
-    vec3 albedo = hit_albedo(owner, p);
-    vec3 bounce = vec3(0.0);
+    vec3 light = hit_direct(p, n, owner, voxel);
     if ((gi_flags & gi_bounces) != 0u) {
         gi_probes_read(p, n, voxel);
-        bounce = gi_probe_light(p, n, n, to_viewer, n, vec4(0.0), gi_least_seen_by_rays).rgb;
+        light = light + hit_colour * gi_probe_light(p, n, n, to_viewer, n, vec4(0.0), gi_least_seen_by_rays, false).rgb;
     }
-    return albedo * (hit_irradiance(p, n, voxel) * inverse_pi + bounce) + hit_emitted;
-}
-
-// The light a ray along dir brings back from where it met a surface at p, `reach` from where it began, in nits.
-vec3 hit_light(vec3 p, vec3 n, vec3 dir, float reach, float owner, float voxel) {
-    return hit_light_seen(p, n, -dir * reach, owner, voxel);
+    return light;
 }

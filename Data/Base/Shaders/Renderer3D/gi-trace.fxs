@@ -4,6 +4,9 @@
 // voxel or the ray leaves the last cascade or goes as far as it may. The includer declares the cascades' distances,
 // `texture3d gi_field_0` to `gi_field_3`, read with a linear sampler that repeats. Included after gi-block.fxs.
 
+// The most steps a shadow's ray, or one out of what it stands in, takes.
+const int most_short_steps = 32;
+
 // Where the last field_march ended: its cascade.
 private int field_last_cascade;
 
@@ -51,19 +54,18 @@ vec2 field_march(vec3 origin, vec3 dir, float most) {
     float met = 0.0;
     int cascade = field_cascade_of(origin);
     int count = int(gi_field_grid.y);
-    [[dont_unroll]] for (int step_count = 0; step_count < int(gi_field_grid.w); step_count = step_count + 1) {
-        if (met == 0.0 && cascade < count && along <= most) {
-            vec3 p = origin + dir * along;
-            if (field_room(cascade, p) < 2.0) {
-                cascade = cascade + 1;
+    int steps = int(gi_field_grid.w);
+    [[dont_unroll]] for (int step_count = 0; step_count < steps && met == 0.0 && cascade < count && along <= most; step_count = step_count + 1) {
+        vec3 p = origin + dir * along;
+        if (field_room(cascade, p) < 2.0) {
+            cascade = cascade + 1;
+        } else {
+            float voxel = gi_field_cascades[cascade].w;
+            float distance_to = field_sample(cascade, p);
+            if (distance_to < gi_field_grid.z * voxel) {
+                met = distance_to < -gi_field_grid.z * voxel ? 2.0 : 1.0;
             } else {
-                float voxel = gi_field_cascades[cascade].w;
-                float distance_to = field_sample(cascade, p);
-                if (distance_to < gi_field_grid.z * voxel) {
-                    met = distance_to < -gi_field_grid.z * voxel ? 2.0 : 1.0;
-                } else {
-                    along = along + max(distance_to, voxel * gi_field_grid.z);
-                }
+                along = along + max(distance_to, voxel * gi_field_grid.z);
             }
         }
     }
@@ -86,15 +88,13 @@ float field_exit(vec3 origin, vec3 dir, float most) {
     float along = 0.0;
     bool inside = true;
     int cascade = field_cascade_of(origin);
-    [[dont_unroll]] for (int step_count = 0; step_count < 32; step_count = step_count + 1) {
-        if (inside && along <= most) {
-            float voxel = gi_field_cascades[cascade].w;
-            float distance_to = field_sample(cascade, origin + dir * along);
-            if (distance_to >= gi_field_grid.z * voxel) {
-                inside = false;
-            } else {
-                along = along + max(abs(distance_to), voxel * 0.25);
-            }
+    [[dont_unroll]] for (int step_count = 0; step_count < most_short_steps && inside && along <= most; step_count = step_count + 1) {
+        float voxel = gi_field_cascades[cascade].w;
+        float distance_to = field_sample(cascade, origin + dir * along);
+        if (distance_to >= gi_field_grid.z * voxel) {
+            inside = false;
+        } else {
+            along = along + max(abs(distance_to), voxel * 0.25);
         }
     }
     return min(along, most);
@@ -108,19 +108,17 @@ float field_shadow(vec3 p, vec3 dir, float most) {
     float lit = 1.0;
     int cascade = field_cascade_of(p);
     int count = int(gi_field_grid.y);
-    [[dont_unroll]] for (int step_count = 0; step_count < 32; step_count = step_count + 1) {
-        if (lit > 0.02 && cascade < count && along <= most) {
-            vec3 at = p + dir * along;
-            if (field_room(cascade, at) < 2.0) {
-                cascade = cascade + 1;
-            } else {
-                float voxel = gi_field_cascades[cascade].w;
-                float distance_to = field_sample(cascade, at);
-                if (distance_to < gi_field_grid.z * voxel) {
-                    lit = 0.0;
-                }
-                along = along + max(distance_to, voxel * gi_field_grid.z);
+    [[dont_unroll]] for (int step_count = 0; step_count < most_short_steps && lit > 0.0 && cascade < count && along <= most; step_count = step_count + 1) {
+        vec3 at = p + dir * along;
+        if (field_room(cascade, at) < 2.0) {
+            cascade = cascade + 1;
+        } else {
+            float voxel = gi_field_cascades[cascade].w;
+            float distance_to = field_sample(cascade, at);
+            if (distance_to < gi_field_grid.z * voxel) {
+                lit = 0.0;
             }
+            along = along + max(distance_to, voxel * gi_field_grid.z);
         }
     }
     return lit;
