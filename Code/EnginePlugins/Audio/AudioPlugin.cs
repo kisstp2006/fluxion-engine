@@ -2,9 +2,12 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Audio;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -14,14 +17,25 @@ namespace Fluxion.Plugins.Audio;
 /// <summary>Sound for the game. Turned on by <c>"Audio"</c> in <c>plugins.enabled</c>; <see cref="Sounds"/> loads
 /// the clips and holds the buses, an <see cref="AudioPlayer"/> plays one.</summary>
 [Plugin("Audio", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "Clips from .wav, .ogg and .mp3 files, played by entities, placed in the 2D world and mixed on buses.")]
+        Description = "Clips from .wav, .ogg and .mp3 files, played by entities, placed in the 2D or the 3D world and mixed on buses.")]
 [DependsOn(typeof(Renderer2DPlugin))]
 public sealed class AudioPlugin : GamePlugin;
 
-/// <summary>A clip <see cref="Sounds"/> loaded. Default: none.</summary>
-public readonly record struct AudioClipId(uint Index)
+/// <summary>A clip <see cref="Sounds"/> loaded. Default: none. A scene names it by its file's <c>uid://</c>, in a
+/// component's or a script's field.</summary>
+public readonly record struct AudioClipId(uint Index) : ISceneAsset<AudioClipId>
 {
     public bool IsNone => Index == 0;
+
+    static bool ISceneAsset<AudioClipId>.TryLoad(GameWorld world, AssetId asset, out AudioClipId clip)
+    {
+        var has = world.TryGetModule<WorldSounds>(out var module);
+        clip = has ? module.Sounds.LoadNamed(asset) : default;
+        return has;
+    }
+
+    static AssetId ISceneAsset<AudioClipId>.AssetOf(GameWorld world, AudioClipId clip) =>
+        world.TryGetModule<WorldSounds>(out var module) ? module.Sounds.AssetOf(clip) : AssetId.None;
 }
 
 /// <summary>A bus sounds are mixed on: <see cref="Master"/>, or one <see cref="Sounds.AddBus"/> made.</summary>
@@ -128,14 +142,16 @@ public sealed class Sounds : GameService
     public const string MasterName = "Master";
 
     private readonly GameApplication _application;
-    private readonly List<Clip> _clips = [default];
+    private readonly List<(Clip Clip, AssetId Asset)> _clips = [default];
     private readonly Dictionary<string, AudioClipId> _byPath = [];
     private readonly List<(string Name, Submix Submix, float VolumeDb, bool Muted)> _buses = [(MasterName, Submix.Master, 0, false)];
 
     public Sounds(GameApplication application)
+        : this(application, application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None) { }
+
+    private Sounds(GameApplication application, Backend backend)
     {
         _application = application;
-        var backend = application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None;
         try
         {
             Device = new Device(backend);
@@ -147,13 +163,38 @@ public sealed class Sounds : GameService
         }
     }
 
+    /// <summary>Sounds on a device of one's own choosing: a test's, that mixes into what it is handed.</summary>
+    internal static Sounds On(GameApplication application, Backend backend) => new(application, backend);
+
     public Device Device { get; }
 
     public static float Linear(float db) => db <= SilentDb ? 0 : MathF.Pow(10, db / 20);
 
+    /// <summary>The clip of an asset: read once, held after that.</summary>
+    public AudioClipId Load(AssetId asset) =>
+        Load(_application.Files.Assets.PathOf(asset) ?? throw new FileNotFoundException($"no sound has the id {asset}"));
+
+    /// <summary>The clip a scene names. One that cannot be had is said once, plays nothing, and keeps its name for the
+    /// scene to be saved with.</summary>
+    internal AudioClipId LoadNamed(AssetId asset)
+    {
+        var name = asset.ToString();
+        if (_byPath.TryGetValue(name, out var silent)) return silent;
+        try
+        {
+            return Load(asset);
+        }
+        catch (Exception failed) when (failed is IOException or NotSupportedException or AudioException)
+        {
+            Log.Warning($"a scene's sound cannot be had ({failed.Message}): it plays nothing");
+            return _byPath[name] = Add(default, asset);
+        }
+    }
+
     /// <summary>The clip at <paramref name="path"/> in the game's files: read once, held after that.</summary>
     public AudioClipId Load(string path)
     {
+        if (AssetId.TryParse(path, out var named)) return Load(named);
         if (_byPath.TryGetValue(path, out var held)) return held;
         var format = Path.GetExtension(path).ToLowerInvariant() switch
         {
@@ -162,21 +203,25 @@ public sealed class Sounds : GameService
             ".mp3" => ClipFormat.Mp3,
             var other => throw new NotSupportedException($"{path}: a {other} file is not a sound this reads; .wav, .ogg and .mp3 are"),
         };
-        var made = Add(Device.LoadFile(format, _application.Files.ReadBytes(path)));
+        var clip = Device.LoadFile(format, _application.Files.ReadBytes(path));
+        var made = Add(clip, _application.Files.Assets.TryFindId(path, out var asset) ? asset : AssetId.None);
         _byPath[path] = made;
         return made;
     }
 
     /// <summary>Samples the game made itself, interleaved by channel.</summary>
-    public AudioClipId FromSamples(ReadOnlySpan<float> samples, uint channels, uint sampleRate) => Add(Device.LoadSamples(samples, channels, sampleRate));
+    public AudioClipId FromSamples(ReadOnlySpan<float> samples, uint channels, uint sampleRate) =>
+        Add(Device.LoadSamples(samples, channels, sampleRate), AssetId.None);
 
-    private AudioClipId Add(Clip clip)
+    private AudioClipId Add(Clip clip, AssetId asset)
     {
-        _clips.Add(clip);
+        _clips.Add((clip, asset));
         return new AudioClipId((uint)(_clips.Count - 1));
     }
 
-    internal Clip ClipOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index] : default;
+    internal Clip ClipOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Clip : default;
+
+    internal AssetId AssetOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Asset : AssetId.None;
 
     /// <summary>A bus that sends into <paramref name="output"/>, <paramref name="volumeDb"/> loud.</summary>
     public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default)
@@ -220,7 +265,11 @@ public sealed class Sounds : GameService
     /// <summary>How loud the master is: what every voice is scaled by.</summary>
     internal float MasterGain => _buses[0].Muted ? 0 : Linear(_buses[0].VolumeDb);
 
-    protected override void WorldMade(GameWorld world) => world.AddSystem(new PlayAudio(this));
+    protected override void WorldMade(GameWorld world)
+    {
+        world.AddModule(new WorldSounds(this));
+        world.AddSystem(new PlayAudio(this));
+    }
 
     protected override void Dispose(bool disposing)
     {
@@ -228,20 +277,36 @@ public sealed class Sounds : GameService
     }
 }
 
+/// <summary>The sounds of the application a world is in, for the scenes read into it.</summary>
+internal sealed class WorldSounds(Sounds sounds) : WorldModule
+{
+    public Sounds Sounds { get; } = sounds;
+
+    protected override void Initialize() { }
+}
+
 /// <summary>The audio pass: every player's requests, autoplay and place made into what its voice does.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 internal sealed class PlayAudio(Sounds sounds) : GameSystem
 {
     private Transforms2D _transforms = null!;
+    private Transforms3D _transforms3D = null!;
+    private Viewpoint3D _viewpoint = null!;
     private Scene2D _scene = null!;
-    private ushort _transformId, _spatialId;
+    private ushort _transformId, _spatialId, _transform3DId, _spatial3DId;
+    /// <summary>Where the 3D world is heard from this frame; none for nowhere.</summary>
+    private Transform3D? _listener3D;
 
     protected override void OnAdded()
     {
         _transforms = World.ModuleOrAdd<Transforms2D>();
+        _transforms3D = World.ModuleOrAdd<Transforms3D>();
+        _viewpoint = World.ModuleOrAdd<Viewpoint3D>();
         _scene = World.ModuleOrAdd<Scene2D>();
         _transformId = World.Entities.Id<Transform2D>();
         _spatialId = World.Entities.Id<AudioSpatial2D>();
+        _transform3DId = World.Entities.Id<Transform3D>();
+        _spatial3DId = World.Entities.Id<AudioSpatial3D>();
     }
 
     protected override void Update()
@@ -251,6 +316,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         // A frame that gives no time starts nothing: an editor's world never starts the sounds of what it edits.
         var startsNothing = Time.Delta == 0 && !held;
         var listener = Listener();
+        _listener3D = Listener3D();
         var master = sounds.MasterGain;
         foreach (var chunk in World.Entities.Query<AudioPlayer>())
         {
@@ -331,9 +397,31 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
         return new Vector2(view.X, view.Y);
     }
 
+    /// <summary>Where the 3D world is heard from: the first current listener, or the current camera.</summary>
+    private Transform3D? Listener3D()
+    {
+        foreach (var chunk in World.Entities.Query<Transform3D, AudioListener3D>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var listeners = chunk.Column<AudioListener3D>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < listeners.Length; row++)
+                if (listeners[row].Current && _transforms3D.TryResolve(entities[row], places[row], Time.Alpha, out var at)) return at;
+        }
+        return _viewpoint.TryFind(out var viewer) ? viewer : null;
+    }
+
     private (float Gain, float Pan) Heard(EntityId entity, in AudioPlayer player, Vector2 listener)
     {
         var gain = Sounds.Linear(player.VolumeDb);
+        ref var spatial3D = ref World.Entities.Find<AudioSpatial3D>(entity, _spatial3DId);
+        if (!Unsafe.IsNullRef(ref spatial3D))
+        {
+            ref var local3D = ref World.Entities.Find<Transform3D>(entity, _transform3DId);
+            if (_listener3D is not { } ear || Unsafe.IsNullRef(ref local3D) || !_transforms3D.TryResolve(entity, local3D, Time.Alpha, out var placed)) return (gain, 0);
+            var heard = spatial3D.HeardFrom(ear, placed.Position);
+            return (gain * heard.Gain, heard.Pan);
+        }
         ref var spatial = ref World.Entities.Find<AudioSpatial2D>(entity, _spatialId);
         if (Unsafe.IsNullRef(ref spatial)) return (gain, 0);
         ref var local = ref World.Entities.Find<Transform2D>(entity, _transformId);
