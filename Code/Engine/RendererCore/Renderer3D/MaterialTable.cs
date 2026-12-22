@@ -394,6 +394,9 @@ internal sealed class MaterialTable : IDisposable
         return [.. levels];
     }
 
+    /// <summary>A rise each time a material is written: what was drawn with them before is stale.</summary>
+    internal int WrittenRevision { get; private set; }
+
     /// <summary>Writes the materials added or changed since the last frame, and the array again if it grew.</summary>
     public void Upload()
     {
@@ -403,6 +406,7 @@ internal sealed class MaterialTable : IDisposable
             var material = _materials[index];
             if (_revisions[index] == material.Revision) continue;
             _revisions[index] = material.Revision;
+            WrittenRevision++;
             _writing = index;
             Write(index, material);
             _writing = NotWriting;

@@ -1,0 +1,599 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The light of a camera's picture found by following paths through the world's own triangles (Renderer3D's PathTracer3D):
+// what the renderer's fast ways are checked against. A path goes from the eye through a pixel to a surface, on from
+// there the way the surface throws light, and so on; at each surface one light is asked for what it sends there, a ray
+// telling whether anything is between. A light with a size is found both ways, by asking it and by meeting it, and each
+// is counted by how likely that way was to find it (Veach's power heuristic). Included by path-trace.fxs and
+// path-trace-array.fxs once they have declared their pictures.
+#include "noise.fxs"
+
+texture2d sky_atlas : 0;
+#include "sky-atlas-read.fxs"
+
+// PathTracer3D's Block: the rows this dispatch works on, from the first; which of each pixel's paths it follows, and
+// past how many surfaces a path ends; the picture's size in pixels; and the frame's lights.
+uniform PathTracing : 1 {
+    uvec4 traced_rows;
+    uvec4 traced_size;
+}
+
+// A box of the tree (TriangleTree3D's Node): with a count, of so many triangles from the first; without, of the two boxes
+// at the first and after it.
+struct TreeNode {
+    float low_x;
+    float low_y;
+    float low_z;
+    uint first;
+    float high_x;
+    float high_y;
+    float high_z;
+    uint count;
+}
+
+struct TracedTriangle {
+    float corner_x;
+    float corner_y;
+    float corner_z;
+    uint material;
+    float second_x;
+    float second_y;
+    float second_z;
+    uint flags;
+    float third_x;
+    float third_y;
+    float third_z;
+    uint unused;
+}
+
+struct TracedLook {
+    uint first_normal;
+    uint second_normal;
+    uint third_normal;
+    float first_u;
+    float first_v;
+    float second_u;
+    float second_v;
+    float third_u;
+    float third_v;
+}
+
+readonly buffer TreeNode tree_nodes : 0;
+readonly buffer TracedTriangle traced_triangles : 1;
+readonly buffer TracedLook traced_looks : 2;
+// For each pixel, its paths' light in nits, and how many of them met a surface.
+buffer vec4 traced_sums : 4;
+
+const uint traced_both_sides = 1u;
+// The boxes a ray may have to come back to: TriangleTree3D's MostDepth.
+const uint tree_stack = 64u;
+// Each pixel of the group has its own part of them.
+shared uint boxes_waiting[4096];
+private uint first_waiting;
+// How far off a surface a ray leaving it begins, as a share of how far the surface is from the world's middle and at
+// least, in metres: past what a float of that size is wrong by.
+const float lift_share = 0.00001;
+const float least_lift = 0.0001;
+// How far from its end a ray toward a light stops.
+const float short_of_light = 0.999;
+// After so many surfaces a path that carries little light is ended by chance, the ones left counting for it.
+const uint always_followed = 3u;
+const float least_followed = 0.05;
+// The gloss is followed at least and at most so often, whatever it and the matt light share.
+const float least_choice = 0.1;
+
+private uint chance_state;
+
+float chance() {
+    chance_state = hash_of(chance_state);
+    return share_of(chance_state);
+}
+
+vec2 two_chances() {
+    float first = chance();
+    return vec2(first, chance());
+}
+
+// Two ways across n, and at right angles to each other (Duff et al. 2017).
+private vec3 across_x;
+private vec3 across_y;
+
+void frame_across(vec3 n) {
+    float side = n.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (side + n.z);
+    float b = n.x * n.y * a;
+    across_x = vec3(1.0 + side * n.x * n.x * a, side * b, -side * n.x);
+    across_y = vec3(b, side + n.y * n.y * a, -n.y);
+}
+
+// ---- What a ray meets -----------------------------------------------------------------------------
+
+private float met_distance;
+private uint met_triangle;
+private float met_second;
+private float met_third;
+
+vec2 traced_uv(uint index, float second, float third) {
+    float first = 1.0 - second - third;
+    return vec2(traced_looks[index].first_u * first + traced_looks[index].second_u * second + traced_looks[index].third_u * third,
+                traced_looks[index].first_v * first + traced_looks[index].second_v * second + traced_looks[index].third_v * third);
+}
+
+// Whether a ray that crosses a triangle there goes on: where its picture is cut out, and as often as a blended surface
+// lets light by.
+bool goes_through(uint index, float second, float third) {
+    uint material = traced_triangles[index].material;
+    vec4 details = material_details(material);
+    uint flags = uint(details.w + 0.5);
+    bool blended = (flags & material_blend) != 0u;
+    if (details.z <= 0.0 && !blended) {
+        return false;
+    }
+    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, traced_uv(index, second, third)), 0.0).a;
+    return blended ? chance() >= alpha : alpha < details.z;
+}
+
+// The distance along the ray to where it enters a box, or beyond_all where it misses it or enters it past `most`.
+float box_entered(uint node, vec3 origin, vec3 over_dir, float most) {
+    vec3 low = (vec3(tree_nodes[node].low_x, tree_nodes[node].low_y, tree_nodes[node].low_z) - origin) * over_dir;
+    vec3 high = (vec3(tree_nodes[node].high_x, tree_nodes[node].high_y, tree_nodes[node].high_z) - origin) * over_dir;
+    vec3 near_sides = min(low, high);
+    vec3 far_sides = max(low, high);
+    float entered = max(max(near_sides.x, near_sides.y), max(near_sides.z, 0.0));
+    float left = min(min(far_sides.x, far_sides.y), min(far_sides.z, most));
+    return entered <= left ? entered : beyond_all;
+}
+
+// Whether the ray meets a triangle nearer than `most` (Moller and Trumbore 1997); the nearest is kept in met_*, or the first
+// found where any will do. The eye sees through the backs of surfaces drawn from one side, as the renderer does.
+bool ray_meets(vec3 origin, vec3 dir, float most, bool any_will_do, bool from_eye) {
+    uint stack = first_waiting;
+    uint waiting = 0u;
+    uint node = 0u;
+    bool going = true;
+    bool found = false;
+    met_distance = most;
+    vec3 safe_dir = vec3(abs(dir.x) > least_light ? dir.x : least_light, abs(dir.y) > least_light ? dir.y : least_light, abs(dir.z) > least_light ? dir.z : least_light);
+    vec3 over_dir = vec3(1.0) / safe_dir;
+    [[dont_unroll]] while (going) {
+        uint first = tree_nodes[node].first;
+        uint count = tree_nodes[node].count;
+        bool down = false;
+        if (count > 0u) {
+            [[dont_unroll]] for (uint index = first; index < first + count; index = index + 1u) {
+                vec3 to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
+                vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
+                vec3 p = cross(dir, to_third);
+                float facing = dot(to_second, p);
+                if (facing != 0.0 && !(from_eye && facing < 0.0 && (traced_triangles[index].flags & traced_both_sides) == 0u)) {
+                    vec3 from_corner = origin - vec3(traced_triangles[index].corner_x, traced_triangles[index].corner_y, traced_triangles[index].corner_z);
+                    float second = dot(from_corner, p) / facing;
+                    vec3 q = cross(from_corner, to_second);
+                    float third = dot(dir, q) / facing;
+                    float along = dot(to_third, q) / facing;
+                    if (second >= 0.0 && third >= 0.0 && second + third <= 1.0 && along > 0.0 && along < met_distance) {
+                        if (!goes_through(index, second, third)) {
+                            met_distance = along;
+                            met_triangle = index;
+                            met_second = second;
+                            met_third = third;
+                            found = true;
+                        }
+                    }
+                }
+            }
+        } else if (first > 0u) {
+            float to_left = box_entered(first, origin, over_dir, met_distance);
+            float to_right = box_entered(first + 1u, origin, over_dir, met_distance);
+            bool left_first = to_left <= to_right;
+            float nearer = min(to_left, to_right);
+            float farther = max(to_left, to_right);
+            if (nearer < beyond_all) {
+                node = left_first ? first : first + 1u;
+                down = true;
+                if (farther < beyond_all && waiting < tree_stack) {
+                    boxes_waiting[stack + waiting] = left_first ? first + 1u : first;
+                    waiting = waiting + 1u;
+                }
+            }
+        }
+        if (any_will_do && found) {
+            going = false;
+        } else if (!down) {
+            going = waiting > 0u;
+            if (going) {
+                waiting = waiting - 1u;
+                node = boxes_waiting[stack + waiting];
+            }
+        }
+    }
+    return found;
+}
+
+// ---- How a surface throws light -------------------------------------------------------------------
+
+private vec3 surface_n;
+private vec3 surface_matt;
+private vec3 surface_f0;
+private float surface_f90;
+private vec3 surface_gives_back;
+private float surface_alpha;
+// How often the gloss is followed rather than the matt light.
+private float surface_gloss_share;
+// How likely the last way asked about was to be chosen.
+private float way_likely;
+
+float brightness(vec3 colour) {
+    return dot(colour, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// What share of the light from l goes on toward v, times l's cosine; and in way_likely, how likely this way was to be
+// followed from v, by solid angle.
+vec3 surface_throws(vec3 v, vec3 l) {
+    vec3 result = vec3(0.0);
+    way_likely = 0.0;
+    float n_l = dot(surface_n, l);
+    float n_v = max(dot(surface_n, v), least_length);
+    if (n_l > 0.0) {
+        vec3 h = normalize(v + l);
+        float n_h = clamp(dot(surface_n, h), 0.0, 1.0);
+        float v_h = clamp(dot(v, h), 0.0, 1.0);
+        float facets = ggx(n_h, surface_alpha);
+        vec3 gloss = schlick(surface_f0, surface_f90, v_h) * surface_gives_back * (facets * smith_visibility(n_v, n_l, surface_alpha));
+        result = (surface_matt * inverse_pi + gloss) * n_l;
+        float alpha_squared = surface_alpha * surface_alpha;
+        float seen_facets = 2.0 / (n_v + sqrt(alpha_squared + (1.0 - alpha_squared) * n_v * n_v));
+        way_likely = mix(n_l * inverse_pi, facets * seen_facets * 0.25, surface_gloss_share);
+    }
+    return result;
+}
+
+// A way for light to go on from the surface, seen from v: over the matt cosine, or off a facet that v sees (Heitz 2018).
+vec3 surface_way(vec3 v) {
+    frame_across(surface_n);
+    bool gloss = chance() < surface_gloss_share;
+    vec2 at = two_chances();
+    float turn = two_pi * at.y;
+    vec3 way = vec3(0.0);
+    if (gloss) {
+        vec3 seen_from = vec3(dot(v, across_x), dot(v, across_y), max(dot(v, surface_n), least_length));
+        vec3 stretched = normalize(vec3(seen_from.xy * surface_alpha, seen_from.z));
+        float across = dot(stretched.xy, stretched.xy);
+        vec3 first = across > 0.0 ? vec3(-stretched.y, stretched.x, 0.0) * inversesqrt(across) : vec3(1.0, 0.0, 0.0);
+        vec3 second = cross(stretched, first);
+        float out_by = sqrt(at.x);
+        float on_first = out_by * cos(turn);
+        float squeezed = 0.5 * (1.0 + stretched.z);
+        float on_second = (1.0 - squeezed) * sqrt(max(1.0 - on_first * on_first, 0.0)) + squeezed * out_by * sin(turn);
+        vec3 facet = first * on_first + second * on_second + stretched * sqrt(max(1.0 - on_first * on_first - on_second * on_second, 0.0));
+        facet = normalize(vec3(facet.xy * surface_alpha, max(facet.z, least_squared)));
+        way = reflect(-v, across_x * facet.x + across_y * facet.y + surface_n * facet.z);
+    } else {
+        float out_by = sqrt(at.x);
+        way = across_x * (out_by * cos(turn)) + across_y * (out_by * sin(turn)) + surface_n * sqrt(max(1.0 - at.x, 0.0));
+    }
+    return normalize(way);
+}
+
+// ---- The lights -----------------------------------------------------------------------------------
+
+// A light as seen from a point: the way to where it was asked or met, how far that is, its light in nits (for one
+// without a size, what arrives in lux), and how likely asking it was to pick this way (nought for one without a size).
+private vec3 light_way;
+private float light_far;
+private vec3 light_gives;
+private float light_likely;
+
+// An area light's half sides as seen from the point: a tube is the rectangle through its axis that faces it.
+private vec3 area_across;
+private vec3 area_along;
+private vec3 area_facing;
+
+void area_from(uint light, uint kind, vec3 to_middle) {
+    area_across = light_at(light, light_texel_right).xyz;
+    area_along = light_at(light, light_texel_up).xyz;
+    area_facing = light_at(light, light_texel_way).xyz;
+    if (kind == light_tube) {
+        float radius = light_at(light, light_texel_shape).z;
+        vec3 axis = normalize(area_across);
+        vec3 facing = cross(axis, to_middle);
+        float facing_length = max(length(facing), least_length);
+        area_along = area_across + axis * radius;
+        area_across = facing * (radius / facing_length);
+        area_facing = normalize(cross(area_across, area_along));
+        area_facing = dot(area_facing, to_middle) > 0.0 ? -area_facing : area_facing;
+    }
+}
+
+float area_size(uint kind) {
+    return (kind == light_disc ? pi : 4.0) * length(area_across) * length(area_along);
+}
+
+// How a lamp's light falls off with the way it goes and its reach, but for the square of the distance.
+float lamp_share(uint light, uint kind, vec4 shape, vec3 from_lamp, float distance_squared, float reach) {
+    float share = reach_window(distance_squared, reach);
+    vec3 axis = light_at(light, light_texel_way).xyz;
+    if (kind == light_spot) {
+        share = share * cone_falloff(dot(from_lamp, axis), vec4(shape.x, shape.y, 0.0, 0.0));
+    }
+    if ((light_flags & lights_have_profiles) != 0u && kind <= light_spot && shape.w >= 0.0) {
+        share = share * profile_of(shape.w, from_lamp, axis, light_at(light, light_texel_right).xyz, light_at(light, light_texel_up).xyz);
+    }
+    return share;
+}
+
+// One less the cosine of an angle whose sine squared is given, exact for the smallest.
+float cap_height(float sine_squared) {
+    return sine_squared / (1.0 + sqrt(max(1.0 - sine_squared, 0.0)));
+}
+
+// Asks a light for a way from p to it.
+void light_asked(uint light, vec3 p) {
+    vec4 placed = light_at(light, light_texel_place);
+    vec4 shape = light_at(light, light_texel_shape);
+    vec3 colour = light_at(light, light_texel_colour).rgb;
+    vec4 shines = light_at(light, light_texel_way);
+    uint kind = uint(shines.w + 0.5);
+    vec2 at = two_chances();
+    light_gives = vec3(0.0);
+    light_likely = 0.0;
+    light_far = beyond_all;
+    light_way = -shines.xyz;
+    vec3 to_middle = placed.xyz - p;
+    float distance_squared = max(dot(to_middle, to_middle), least_squared);
+    if (kind <= light_spot) {
+        float sine_squared = shape.z * shape.z;
+        float share = 1.0;
+        if (kind != light_sun) {
+            light_way = to_middle * inversesqrt(distance_squared);
+            sine_squared = min(sine_squared / distance_squared, 1.0);
+            share = lamp_share(light, kind, shape, -light_way, distance_squared, placed.w);
+        }
+        if (sine_squared > 0.0) {
+            float height = cap_height(sine_squared) * at.x;
+            float out_by = sqrt(max(height * (2.0 - height), 0.0));
+            float turn = two_pi * at.y;
+            frame_across(light_way);
+            light_way = normalize(across_x * (out_by * cos(turn)) + across_y * (out_by * sin(turn)) + light_way * (1.0 - height));
+            light_likely = 1.0 / (two_pi * cap_height(sine_squared));
+            // Its light over the disc it is seen as.
+            light_gives = colour * (share / (pi * (kind == light_sun ? shape.z * shape.z : shape.z * shape.z)));
+        } else {
+            light_gives = colour * (kind == light_sun ? 1.0 : share / distance_squared);
+        }
+        if (kind != light_sun) {
+            light_far = max(sqrt(distance_squared) - shape.z, 0.0);
+        }
+    } else if (kind <= light_tube) {
+        area_from(light, kind, to_middle);
+        vec2 on_side = at * 2.0 - vec2(1.0);
+        if (kind == light_disc) {
+            on_side = vec2(cos(two_pi * at.y), sin(two_pi * at.y)) * sqrt(at.x);
+        }
+        vec3 to_place = to_middle + area_across * on_side.x + area_along * on_side.y;
+        float far_squared = max(dot(to_place, to_place), least_squared);
+        light_far = sqrt(far_squared);
+        light_way = to_place / light_far;
+        float seen_at = -dot(area_facing, light_way);
+        float size = area_size(kind);
+        if (seen_at > 0.0 && size > 0.0) {
+            light_likely = far_squared / (seen_at * size);
+            light_gives = colour * reach_window(distance_squared, placed.w);
+        }
+    }
+}
+
+// Whether a ray from p along dir meets a light that has a size nearer than `most`.
+bool light_met(uint light, vec3 p, vec3 dir, float most) {
+    vec4 placed = light_at(light, light_texel_place);
+    vec4 shape = light_at(light, light_texel_shape);
+    vec3 colour = light_at(light, light_texel_colour).rgb;
+    vec4 shines = light_at(light, light_texel_way);
+    uint kind = uint(shines.w + 0.5);
+    vec3 to_middle = placed.xyz - p;
+    float distance_squared = max(dot(to_middle, to_middle), least_squared);
+    bool met = false;
+    if (kind <= light_spot && shape.z > 0.0) {
+        vec3 toward = kind == light_sun ? -shines.xyz : to_middle * inversesqrt(distance_squared);
+        float sine_squared = kind == light_sun ? shape.z * shape.z : min(shape.z * shape.z / distance_squared, 1.0);
+        // How far the ray is off the middle's way, as the square of half the chord: exact for the smallest angle.
+        vec3 apart = dir - toward;
+        light_far = kind == light_sun ? beyond_all : max(sqrt(distance_squared) - shape.z, 0.0);
+        met = dot(apart, apart) * 0.5 < cap_height(sine_squared) && (light_far < most || most >= beyond_all);
+        if (met) {
+            light_likely = 1.0 / (two_pi * cap_height(sine_squared));
+            float share = kind == light_sun ? 1.0 : lamp_share(light, kind, shape, -toward, distance_squared, placed.w);
+            light_gives = colour * (share / (pi * shape.z * shape.z));
+        }
+    } else if (kind > light_spot && kind <= light_tube) {
+        area_from(light, kind, to_middle);
+        float seen_at = -dot(area_facing, dir);
+        float size = area_size(kind);
+        if (seen_at > least_squared && size > 0.0) {
+            light_far = -dot(area_facing, to_middle) / seen_at;
+            vec3 from_middle = dir * light_far - to_middle;
+            vec2 on_side = vec2(dot(from_middle, area_across) / dot(area_across, area_across), dot(from_middle, area_along) / dot(area_along, area_along));
+            bool inside = kind == light_disc ? dot(on_side, on_side) <= 1.0 : max(abs(on_side.x), abs(on_side.y)) <= 1.0;
+            met = inside && light_far > 0.0 && light_far < most;
+            if (met) {
+                light_likely = light_far * light_far / (seen_at * size);
+                light_gives = colour * reach_window(distance_squared, placed.w);
+            }
+        }
+    }
+    return met;
+}
+
+// How much a way found one way counts, where another way finds it too.
+float found_so(float likely, float other) {
+    return likely * likely / max(likely * likely + other * other, 1e-30);
+}
+
+vec3 light_from_everywhere(vec3 origin, vec3 dir) {
+    return (light_flags & lighting_has_sky) != 0u ? sky_reached(origin, dir, 0.0) : ambient.rgb;
+}
+
+// ---- A path ---------------------------------------------------------------------------------------
+
+// Reads the surface that was met, seen from v: what it gives off is returned, the rest is in surface_*.
+private vec3 surface_face;
+
+vec3 surface_met(vec3 v) {
+    uint index = met_triangle;
+    uint material = traced_triangles[index].material;
+    vec3 to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
+    vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
+    float first = 1.0 - met_second - met_third;
+    surface_face = normalize(cross(to_second, to_third));
+    vec3 n = normalize(unfolded(traced_looks[index].first_normal) * first + unfolded(traced_looks[index].second_normal) * met_second
+        + unfolded(traced_looks[index].third_normal) * met_third);
+    vec2 uv = material_uv(material, traced_uv(index, met_second, met_third));
+    if (dot(surface_face, v) < 0.0) {
+        surface_face = -surface_face;
+    }
+    n = dot(n, surface_face) < 0.0 ? -n : n;
+    vec4 details = material_details(material);
+    vec4 metal_rough = material_at(material, material_texel_metal);
+    vec4 maps = material_at(material, material_texel_maps);
+    vec4 emission = material_at(material, material_texel_emission);
+    vec3 base = material_colour(material).rgb * picture_level(picture_code(details.x, details.y), uv, 0.0).rgb;
+    vec3 emitted = emission.rgb;
+    if (maps.w >= 0.0) {
+        emitted = emitted * picture_level(maps.w, uv, 0.0).rgb;
+    }
+    float metallic = metal_rough.x;
+    float roughness = metal_rough.y;
+    if (metal_rough.z >= 0.0) {
+        vec4 read = picture_numbers_level(metal_rough.z, uv, 0.0);
+        metallic = metallic * read.b;
+        roughness = roughness * read.g;
+    }
+    metallic = clamp(metallic, 0.0, 1.0);
+    roughness = clamp(roughness, least_roughness, 1.0);
+    if (metal_rough.w >= 0.0) {
+        // The ways the picture's u and v grow over the triangle.
+        vec2 corner_uv = material_uv(material, vec2(traced_looks[index].first_u, traced_looks[index].first_v));
+        vec2 second_uv = material_uv(material, vec2(traced_looks[index].second_u, traced_looks[index].second_v)) - corner_uv;
+        vec2 third_uv = material_uv(material, vec2(traced_looks[index].third_u, traced_looks[index].third_v)) - corner_uv;
+        float turned_by = second_uv.x * third_uv.y - second_uv.y * third_uv.x;
+        if (abs(turned_by) > 1e-20) {
+            vec3 along_u = (to_second * third_uv.y - to_third * second_uv.y) / turned_by;
+            vec3 along_v = (to_third * second_uv.x - to_second * third_uv.x) / turned_by;
+            along_u = normalize(along_u - n * dot(n, along_u));
+            along_v = normalize(along_v - n * dot(n, along_v));
+            n = mapped_normal(picture_numbers_level(metal_rough.w, uv, 0.0).xyz, maps.x, along_u, along_v, n);
+        }
+    }
+    float facing = dot(n, v);
+    if (facing < least_length) {
+        n = normalize(n + v * (least_length - facing));
+    }
+    // The surface the renderer lights (lit.fxs): what is not metal scatters what its gloss does not take.
+    vec4 specular = material_at(material, material_texel_specular);
+    vec3 dielectric = min(vec3(f0_of_ior(emission.w)) * specular.yzw, vec3(1.0)) * specular.x;
+    surface_n = n;
+    surface_alpha = roughness * roughness;
+    surface_f0 = mix(dielectric, base, metallic);
+    surface_f90 = mix(specular.x, 1.0, metallic);
+    vec4 table = reflectance_at(roughness, max(dot(n, v), least_length));
+    surface_gives_back = energy_compensation(table, surface_f0);
+    vec3 glossy = every_bounce(table, surface_f0, single_scatter(table, surface_f0, surface_f90));
+    surface_matt = base * (1.0 - metallic) * (vec3(1.0) - glossy);
+    float gloss = brightness(glossy);
+    float both = gloss + brightness(surface_matt);
+    surface_gloss_share = gloss <= 0.0 ? 0.0 : clamp(gloss / max(both, least_light), least_choice, 1.0 - least_choice);
+    if ((uint(details.w + 0.5) & material_unlit) != 0u) {
+        // Drawn as it is whatever the exposure.
+        emitted = base / max(frame_exposure(), least_exposure);
+        surface_matt = vec3(0.0);
+        surface_f0 = vec3(0.0);
+        surface_f90 = 0.0;
+        surface_gloss_share = 0.0;
+    }
+    return emitted;
+}
+
+// A path's light in nits (rgb), and one where the eye saw a surface.
+vec4 path_followed(vec3 origin, vec3 dir) {
+    vec3 light = vec3(0.0);
+    vec3 carried = vec3(1.0);
+    float saw = 0.0;
+    float likely = 0.0;
+    uint bounces = traced_rows.w;
+    uint lights = traced_size.z;
+    bool going = true;
+    uint surfaces = 0u;
+    [[dont_unroll]] while (going) {
+        bool met = ray_meets(origin, dir, beyond_all, false, surfaces == 0u);
+        float far = met_distance;
+        if (surfaces > 0u) {
+            [[dont_unroll]] for (uint at = 0u; at < lights; at = at + 1u) {
+                if (light_met(at, origin, dir, far)) {
+                    light = light + carried * light_gives * found_so(likely, light_likely / float(lights));
+                }
+            }
+        }
+        going = met;
+        if (!met) {
+            if (surfaces > 0u || (light_flags & lighting_has_sky) != 0u) {
+                light = light + carried * light_from_everywhere(origin, dir);
+            }
+        } else {
+            saw = 1.0;
+            vec3 v = -dir;
+            vec3 here = origin + dir * far;
+            light = light + carried * surface_met(v);
+            vec3 lifted = here + surface_face * max(max(max(abs(here.x), abs(here.y)), abs(here.z)) * lift_share, least_lift);
+            if (lights > 0u && surfaces < bounces + 1u) {
+                uint picked = uint(min(chance() * float(lights), float(lights) - 0.5));
+                light_asked(picked, lifted);
+                vec3 gives = light_gives;
+                if (dot(surface_face, light_way) > 0.0 && max(gives.r, max(gives.g, gives.b)) > 0.0) {
+                    vec3 thrown = surface_throws(v, light_way);
+                    float asked_likely = light_likely / float(lights);
+                    float counts = light_likely > 0.0 ? found_so(asked_likely, way_likely) / asked_likely : float(lights);
+                    vec3 arrives = carried * thrown * gives * counts;
+                    if (max(arrives.r, max(arrives.g, arrives.b)) > 0.0 && !ray_meets(lifted, light_way, light_far * short_of_light, true, false)) {
+                        light = light + arrives;
+                    }
+                }
+            }
+            surfaces = surfaces + 1u;
+            going = surfaces <= bounces + 1u;
+            if (going) {
+                dir = surface_way(v);
+                vec3 thrown = surface_throws(v, dir);
+                likely = way_likely;
+                going = likely > 0.0 && dot(surface_face, dir) > 0.0;
+                carried = going ? carried * thrown / likely : vec3(0.0);
+                origin = lifted;
+                if (going && surfaces > always_followed) {
+                    float followed = clamp(max(carried.r, max(carried.g, carried.b)), least_followed, 1.0);
+                    going = chance() < followed;
+                    carried = carried / followed;
+                }
+            }
+        }
+    }
+    return vec4(light, saw);
+}
+
+compute(8, 8) {
+    first_waiting = local_index * tree_stack;
+    uvec2 pixel = uvec2(global_id.x, global_id.y + traced_rows.x);
+    if (pixel.x < traced_size.x && global_id.y < traced_rows.y) {
+        uint path = traced_rows.z;
+        uint at = pixel.y * traced_size.x + pixel.x;
+        chance_state = hash_of(at ^ hash_of(path));
+        // Anywhere in the pixel, each as often as the next.
+        vec2 place = (vec2(pixel) + two_chances()) / vec2(traced_size.xy);
+        vec2 ndc = vec2(place.x * 2.0 - 1.0, 1.0 - place.y * 2.0);
+        // Depth is reversed: one at the near plane.
+        vec4 near_place = inverse_view_projection * vec4(ndc, 1.0, 1.0);
+        vec4 ahead = inverse_view_projection * vec4(ndc, 0.5, 1.0);
+        vec3 origin = near_place.xyz / near_place.w;
+        vec4 found = path_followed(origin, normalize(ahead.xyz / ahead.w - origin));
+        // A path gone wrong counts as dark rather than spoil the sum.
+        found = found.r + found.g + found.b >= 0.0 && found.r + found.g + found.b < 1e20 ? found : vec4(0.0, 0.0, 0.0, found.a);
+        traced_sums[at] = path == 0u ? found : traced_sums[at] + found;
+    }
+}

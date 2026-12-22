@@ -34,9 +34,10 @@ static partial class GiScenarios
         int Bounces = CyclesBounces);
 
     /// <summary>The room drawn by ours, with the light from everywhere or without, its light in nits, four floats a pixel;
-    /// exposed at <paramref name="exposure"/>, for a dim room's light to be drawn as brightly as a lit one's.</summary>
+    /// exposed at <paramref name="exposure"/>, for a dim room's light to be drawn as brightly as a lit one's; or found by
+    /// following so many <paramref name="paths"/> from each pixel.</summary>
     private static float[] Ours(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Room room, bool gi, string folder, string file, float exposure,
-        out float flicker, out int sparks)
+        out float flicker, out int sparks, int paths = 0)
     {
         using var stage = Lighting.Lit(graphics, files, path, out var environment);
         environment.Get<Environment3D>().Value.AmbientIntensity = room.Sky;
@@ -60,7 +61,9 @@ static partial class GiScenarios
         stage.Renderer.Peak = 1_000_000;
         using var target = new Target(stage);
         if (gi) GlobalIllumination.AwaitFields(stage);
-        target.Draw(Settling);
+        if (paths > 0) stage.Camera.Add(new PathTracing3D { Samples = paths, Bounces = room.Bounces, PathsAFrame = int.MaxValue });
+        target.Draw(paths > 0 ? 1 : Settling);
+        while (stage.Scene.PathsTraced < paths) target.Draw(1);
         var picture = target.Draw(1);
         flicker = Change(target.Draw(1), picture);
         sparks = Sparks(picture, (int)graphics.Width, (int)graphics.Height).Count;

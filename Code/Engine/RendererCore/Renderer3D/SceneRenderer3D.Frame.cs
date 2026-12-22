@@ -52,6 +52,10 @@ public sealed partial class SceneRenderer3D
             // smaller and upscales them.
             lens.Jitter = true;
         }
+        PathTracing3D? paths = main && !_stereo && scene.DebugView == DebugView3D.None && cameraEntity.TryGet<PathTracing3D>(out var pathsAsked)
+            ? pathsAsked.Value : null;
+        // Paths go through all of each pixel by themselves: there is nothing for the jitter to add.
+        lens.Jitter &= paths is null;
         FieldOfView3D? offAxis = _stereo ? _eye.Lens : null;
         // The world is drawn smaller and upscaled where its frames are gathered and the scale asks.
         SizeTo(target.Width, target.Height, capturing is null && lens.Jitter && TemporalAntialiasing && _renderScale < 1 && scene.DebugView == DebugView3D.None);
@@ -85,7 +89,7 @@ public sealed partial class SceneRenderer3D
         // Nor do a camera's lens and film change them; debug views show what is drawn as it is.
         var effects = capturing is null && !_stereo && scene.DebugView == DebugView3D.None && cameraEntity.TryGet<Lens3D>(out var effectsGiven)
             ? effectsGiven.Value.Clamped : (Lens3D?)null;
-        if ((_toon.Made || focus is not null) && !_lightStorage)
+        if ((_toon.Made || focus is not null || paths is not null) && !_lightStorage)
         {
             _lightStorage = true;
             _graph.Resize(_gLight, LightDesc());
@@ -162,6 +166,7 @@ public sealed partial class SceneRenderer3D
         if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
         WriteLighting(world, environment, cameraEntity, lens);
         var blur = capturing is null && !_stereo && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        TracePaths(paths, world, scene, environment);
         _lensEffects.Prepare(effects, _lights, _camera);
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
         var mirrored = _stereo && _owner is null && Mirroring;
@@ -230,6 +235,7 @@ public sealed partial class SceneRenderer3D
         _fog.Enable(_graph);
         _probes?.Enable(_graph);
         _gi?.Enable(_graph);
+        _paths?.Enable(_graph);
         _sky.Upload();
         _fog.Upload();
         _particles.Upload();
@@ -258,6 +264,18 @@ public sealed partial class SceneRenderer3D
         return true;
     }
 
+    /// <summary>Readies the paths the camera asks for, once the frame's light is written: what they gather hangs on the
+    /// view, the light from everywhere and the sky, once that has settled.</summary>
+    private void TracePaths(in PathTracing3D? asked, GameWorld world, Scene3D scene, in Environment3D environment)
+    {
+        if (_paths is null) return;
+        var seen = new Seen(_camera.PlainViewProjection, Ambient(environment), _sky.Settling ? _frame : 0);
+        _paths.Update(asked, world, Scene, Materials, _lights, _width, _height, MemoryMarshal.AsBytes(new ReadOnlySpan<Seen>(in seen)), _graph);
+        scene.PathsTraced = _paths.Gathered;
+    }
+
+    private readonly record struct Seen(Matrix4x4 View, Vector3 Ambient, long Frame);
+
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
     /// texel; twice as tall, the decals' rows under the lights', once a frame has had decals, each tile's decal words
     /// after a texel saying which of them it has (bin-decal-tiles.fxs).</summary>
@@ -284,6 +302,11 @@ public sealed partial class SceneRenderer3D
     private uint TilesAcross => ThreadGroups.For(_width, TilePixels);
     private uint TilesDown => ThreadGroups.For(_height, TilePixels);
 
+    /// <summary>The light from everywhere, in nits. The world's sky lights what the ambient colour would: with one there is no
+    /// stand-in.</summary>
+    private Vector3 Ambient(in Environment3D environment) =>
+        _sky.Active ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity;
+
     /// <summary>The frame's light and how it is exposed and pictured, from the world's <see cref="Environment3D"/> and
     /// <see cref="World3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
     private void WriteLighting(GameWorld world, in Environment3D environment, Entity cameraEntity, in Camera3D lens)
@@ -299,8 +322,6 @@ public sealed partial class SceneRenderer3D
         var viewRow = LightList.ViewDepthRow(_camera.View);
         var near = MathF.Max(lens.Near, Least.Near);
         var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
-        // The world's sky lights what the ambient colour would: with one there is no stand-in.
-        var ambient = _sky.Active ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity;
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
         var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0);
@@ -312,7 +333,7 @@ public sealed partial class SceneRenderer3D
             PreviousViewDepthRow = _hasPrevious ? _previousViewRow : viewRow,
             EyePlace = new Vector4(_camera.Eye, _camera.Orthographic ? 1 : 0),
             EyeForward = new Vector4(_camera.Forward, near),
-            Ambient = new Vector4(ambient, 0),
+            Ambient = new Vector4(Ambient(environment), 0),
             TileGrid = new Vector4(TilesAcross, TilesDown, _texelsPerTile, TilePixels),
             DepthGrid = new Vector4(near, far, DepthBins, 1 / (far - near)),
             ExposureSettings = new Vector4(manual, exposure.Compensation, exposure.MinimumEv100, exposure.MaximumEv100),
