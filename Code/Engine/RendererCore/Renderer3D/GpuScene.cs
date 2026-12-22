@@ -127,6 +127,13 @@ internal sealed class GpuScene : IDisposable
     /// <summary>The toon character an entity's instance belongs to, plus one, or nought: set by the toon renderer.</summary>
     internal Func<GameWorld, EntityId, uint>? CharacterOf { get; set; }
 
+    /// <summary>Whether large meshes that come together are taken in over several frames, each unseen until its turn: in a
+    /// headset, where a frame that is late is felt.</summary>
+    internal bool SpreadsNewMeshes { get; set; }
+    /// <summary>Once so many vertices are new in a frame, a spread mesh waits for the next.</summary>
+    private const int NewVerticesAFrame = 20_000;
+    private int _newVertices;
+
     /// <summary>A rise each time the slots are laid out again: what was kept by slot is stale.</summary>
     internal int Layout { get; private set; }
     /// <summary>The frame the instances were last gathered in.</summary>
@@ -147,7 +154,7 @@ internal sealed class GpuScene : IDisposable
     public void Gather(GameWorld world, float alpha)
     {
         _frame++;
-        Written = 0;
+        (Written, _newVertices) = (0, 0);
         RestyledThisFrame.Clear();
         SkinJobs.Clear();
         BoundsJobs.Clear();
@@ -355,6 +362,15 @@ internal sealed class GpuScene : IDisposable
         {
             Hide(slot, waiting: mesh is null && !instance.Mesh.IsNone);
             return;
+        }
+        if (!_pool.Holds(mesh))
+        {
+            if (SpreadsNewMeshes && _newVertices >= NewVerticesAFrame)
+            {
+                Hide(slot, waiting: true);
+                return;
+            }
+            _newVertices += mesh.VertexCount;
         }
         kept.Waiting = false;
         var entry = _pool.Add(mesh, _materials);

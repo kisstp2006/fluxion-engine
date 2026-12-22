@@ -67,6 +67,7 @@ public sealed partial class SceneRenderer3D
         {
             _screens!.Update(world, Scene);
             if (_gi is not null) Scene.LightmapPlaces = _gi.FindLightmap(world);
+            Scene.SpreadsNewMeshes = Mirroring;
             Scene.Gather(world, world.Time.Alpha);
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
