@@ -24,7 +24,7 @@ vertex {
 
 fragment {
     bool back_face = (draw_flags & toon_draw_mirrored) != 0u ? front_facing : !front_facing;
-    if (!back_face || cut_away(draw_material, uv)) {
+    if (!back_face || cut_out(draw_material, uv)) {
         discard;
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);

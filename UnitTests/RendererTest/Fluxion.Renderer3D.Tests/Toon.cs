@@ -34,7 +34,7 @@ static class Toon
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string? only = null)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Steps, Shift, Everywhere, Emission, Matcap, Rim, Outlines, LineArt, Face, FaceMap, Ramp, InnerLines, Bands, Floor, Rig, OwnShadow, Hair, Scrolling,
+            [Steps, Shift, Everywhere, Emission, Matcap, Rim, Outlines, LineArt, Face, FaceMap, Ramp, InnerLines, Bands, Floor, Rig, OwnShadow, Hair, Scrolling, ScrollingHoles,
              Tone];
         foreach (var part in parts)
         {
@@ -530,6 +530,35 @@ static class Toon
         var after = Around(stage, Draw(stage, 4), place);
         var swapped = Limit.NotChecked((Close(before, Red, 0.1f) && Close(after, Blue, 0.1f)) || (Close(before, Blue, 0.1f) && Close(after, Red, 0.1f)));
         check(swapped, $"{path}: toon, a picture scrolled half across in a second ({Said(before)} then {Said(after)})");
+    }
+
+    /// <summary>A card with one half cut out, its picture scrolled as above, before a wall, the sun beside the camera: a
+    /// second later the other half is the hole, and the wall beside the card is in the shadow of what stood open.</summary>
+    private static void ScrollingHoles(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = ToonStage(graphics, files, path, ambient: 0.1f);
+        Sun(stage, new Vector3(-1, 0, 1)).Add(new Shadow3D());
+        var halves = Picture(stage, "holed", 16, (x, _) => ((byte)255, (byte)0, (byte)0, x < 8 ? (byte)255 : (byte)0));
+        var look = stage.Resources.Add("holed", new Material
+        {
+            Name = "holed", Picture = halves, AlphaMode = AlphaMode3D.Mask, DoubleSided = true, Toon = new ToonSurface { ShadeColor = Vector3.One, UvAnimationScrollXSpeed = 0.5f },
+        });
+        stage.Place(stage.Mesh("wall", Mesh3D.Plane(20, Lighting.Matte(stage, "wall", new Vector4(0.5f, 0.5f, 0.5f, 1)))), Vector3.Zero, FacingCamera);
+        stage.Place(stage.Mesh("card", Mesh3D.Plane(2, look)), Vector3.UnitZ, FacingCamera);
+        var (left, right, besides) = (new Vector3(-0.5f, 0, 1), new Vector3(0.5f, 0, 1), new Vector3(1.6f, 0, 0));
+        (bool Left, bool Right, float Beside) Seen(float[] picture)
+        {
+            bool Red(Vector3 place) => Around(stage, picture, place) is var colour && colour.X > 4 * colour.Y;
+            return (Red(left), Red(right), Around(stage, picture, besides).Y);
+        }
+        // The first frames stand for the still shadows to settle into their cache: two seconds bring the picture round.
+        var before = Seen(Draw(stage, 12));
+        var after = Seen(Draw(stage, 4));
+        check(before.Left != before.Right && after.Left != after.Right && before.Left != after.Left,
+            $"{path}: toon, a scrolled picture's holes scroll with it (left {before.Left} then {after.Left}, right {before.Right} then {after.Right})");
+        // The wall beside the card is behind its right half, from the sun.
+        var (open, shut) = before.Right ? (after.Beside, before.Beside) : (before.Beside, after.Beside);
+        check(open > 3 * shut, $"{path}: toon, and so does the light through them ({open:0.000} where it falls, {shut:0.000} in the shadow)");
     }
 }
 

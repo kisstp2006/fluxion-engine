@@ -7,6 +7,7 @@
 // that includes types.fxs, view.fxs, placing.fxs and look.fxs.
 #include "numbers.fxs"
 #include "picture-code.fxs"
+#include "cut-out.fxs"
 
 // A vertex of the pool, now and, for the outlines' motion, as the frame before left it.
 attribute vec3 place : 0;
@@ -75,11 +76,4 @@ vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_pla
         }
     }
     return result;
-}
-
-// Whether a material's alpha at a place on its pictures is under its cutoff.
-bool cut_away(uint material, vec2 picture_place) {
-    vec4 details = material_details(material);
-    float alpha = material_colour(material).a * picture_colour(picture_code(details.x, details.y), material_uv(material, picture_place)).a;
-    return alpha < details.z;
 }

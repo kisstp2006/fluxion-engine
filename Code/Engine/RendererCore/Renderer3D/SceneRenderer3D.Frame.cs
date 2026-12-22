@@ -79,7 +79,7 @@ public sealed partial class SceneRenderer3D
             remade = Pool.Upload();
             remade |= Scene.Upload();
             Materials.PlaceLive(graphics.Views);
-            Materials.Upload();
+            Materials.Upload(ClockOf(world));
         }
         else if (capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
         RemakeShading();
@@ -302,6 +302,9 @@ public sealed partial class SceneRenderer3D
     private uint TilesAcross => ThreadGroups.For(_width, TilePixels);
     private uint TilesDown => ThreadGroups.For(_height, TilePixels);
 
+    /// <summary>The world's time in seconds, begun again before a float of it grows coarse.</summary>
+    private static float ClockOf(GameWorld world) => (float)(world.Time.Elapsed % ClockSeconds);
+
     /// <summary>The light from everywhere, in nits. The world's sky lights what the ambient colour would: with one there is no
     /// stand-in.</summary>
     private Vector3 Ambient(in Environment3D environment) =>
@@ -343,7 +346,7 @@ public sealed partial class SceneRenderer3D
             PictureSettings = new Vector4((float)environment.Tonemap, ToneOutput(), PaperWhite, MathF.Max(Peak, PaperWhite)),
             Background = _background,
             Temporal = new Vector4(_stillFrames, StillFramesBeforeOpening, LeastCurrentShare, _temporalFrames),
-            Clock = new Vector4((float)(world.Time.Elapsed % ClockSeconds), 0, 0, 0),
+            Clock = new Vector4(ClockOf(world), 0, 0, 0),
             DecalGrid = _decals.Grid(_lights, DecalTexelsPerTile),
             DirectionalCount = (uint)_lights.DirectionalCount, BinnedCount = (uint)_lights.BinnedCount, LightFlags = flags, LightingFrame = (uint)_frame,
         };

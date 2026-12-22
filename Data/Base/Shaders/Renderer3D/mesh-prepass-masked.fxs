@@ -9,14 +9,12 @@
 #include "look.fxs"
 #include "mesh-geometry.fxs"
 
-texture2d pictures[];
-sampler samplers[];
+#include "pictures-table.fxs"
+#include "cut-out.fxs"
 
 fragment {
     uint drawn_material = uint(material);
-    vec4 details = material_details(drawn_material);
-    float alpha = material_colour(drawn_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(drawn_material, uv)).a;
-    if (alpha < details.z) {
+    if (cut_out(drawn_material, uv)) {
         discard;
     }
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);

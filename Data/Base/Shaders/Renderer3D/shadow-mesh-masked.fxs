@@ -8,14 +8,12 @@
 #include "shadow-types.fxs"
 #include "shadow-mesh-geometry.fxs"
 
-texture2d pictures[];
-sampler samplers[];
+#include "pictures-table.fxs"
+#include "cut-out.fxs"
 
 fragment {
     uint chosen_material = uint(material);
-    vec4 details = material_details(chosen_material);
-    float alpha = material_colour(chosen_material).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(chosen_material, uv)).a;
-    if (alpha < details.z) {
+    if (cut_out(chosen_material, uv)) {
         discard;
     }
 }
