@@ -8,6 +8,7 @@
 #include "picture-code.fxs"
 #include "lit.fxs"
 #include "luminance.fxs"
+#include "cut-out.fxs"
 
 const uint late_bit = 2147483648u;
 // The bits of a cluster's number below the late bit that say which toon character its instance belongs to (plus one),
@@ -40,17 +41,6 @@ vec4 mesh_decal_layer(vec2 at, float layer) {
 vec3 heat(float level) {
     float scaled = clamp(level, 0.0, 1.0) * 4.0;
     return clamp(vec3(scaled - 2.0, 2.0 - abs(scaled - 2.0), 2.0 - scaled), vec3(0.0), vec3(1.0));
-}
-
-// Whether the masked prepass left this pixel out, tested as it tests it. A layer cut out where it lies exactly on
-// another surface finds that surface's depth here, and would otherwise cover it whenever it is drawn after it.
-bool cut_out(uint chosen, vec2 picture_place) {
-    vec4 details = material_details(chosen);
-    bool cut = false;
-    if (details.z > 0.0) {
-        cut = material_colour(chosen).a * picture_colour(picture_code(details.x, details.y), material_uv(chosen, picture_place)).a < details.z;
-    }
-    return cut;
 }
 
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {

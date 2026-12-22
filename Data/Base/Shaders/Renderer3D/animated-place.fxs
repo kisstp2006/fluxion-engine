@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Where a material whose pictures move with time is read by now. Included after the pictures' functions
+// (pictures-table.fxs or pictures-array.fxs).
+
+// MToon's UV animation, as the specification orders it: turned round the picture's middle, then scrolled, as far as the
+// mask's blue says, before the material's texture transform. UniVRM scrolls first, so a picture that both scrolls and
+// turns speeds up there; the specification is followed. The mask is read at its finest level, so that every pass finds
+// the same place, however large the pixel.
+vec2 animated_place(uint material, vec2 picture_place) {
+    vec2 result = picture_place;
+    if (material_at(material, material_texel_turn).w > 0.0) {
+        vec4 animation = material_at(material, material_texel_toon_animation);
+        float mask = material_at(material, material_texel_toon_outline_colour).w;
+        float moving = 1.0;
+        if (mask >= 0.0) {
+            moving = picture_numbers_level(mask, material_uv(material, picture_place), 0.0).b;
+        }
+        float turn = animation.z * moving;
+        vec2 centred = picture_place - vec2(0.5);
+        result = vec2(cos(turn) * centred.x + sin(turn) * centred.y, -sin(turn) * centred.x + cos(turn) * centred.y) + vec2(0.5) + animation.xy * moving;
+    }
+    return result;
+}

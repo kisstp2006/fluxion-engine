@@ -6,6 +6,7 @@
 // is counted by how likely that way was to find it (Veach's power heuristic). Included by path-trace.fxs and
 // path-trace-array.fxs once they have declared their pictures.
 #include "noise.fxs"
+#include "animated-place.fxs"
 
 texture2d sky_atlas : 0;
 #include "sky-atlas-read.fxs"
@@ -128,7 +129,7 @@ bool goes_through(uint index, float second, float third) {
     if (details.z <= 0.0 && !blended) {
         return false;
     }
-    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, traced_uv(index, second, third)), 0.0).a;
+    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, animated_place(material, traced_uv(index, second, third))), 0.0).a;
     return blended ? chance() >= alpha : alpha < details.z;
 }
 
@@ -446,7 +447,7 @@ vec3 surface_met(vec3 v) {
     surface_face = normalize(cross(to_second, to_third));
     vec3 n = normalize(unfolded(traced_looks[index].first_normal) * first + unfolded(traced_looks[index].second_normal) * met_second
         + unfolded(traced_looks[index].third_normal) * met_third);
-    vec2 uv = material_uv(material, traced_uv(index, met_second, met_third));
+    vec2 uv = material_uv(material, animated_place(material, traced_uv(index, met_second, met_third)));
     if (dot(surface_face, v) < 0.0) {
         surface_face = -surface_face;
     }

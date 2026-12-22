@@ -15,6 +15,7 @@
 
 #include "numbers.fxs"
 #include "picture-code.fxs"
+#include "animated-place.fxs"
 #include "toon-block.fxs"
 #include "luminance.fxs"
 
@@ -349,15 +350,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     vec4 ring = material_at(material, material_texel_toon_ring);
     vec4 lines = material_at(material, material_texel_toon_line);
     vec4 extra = material_at(material, material_texel_toon_face);
-    // MToon's UV animation, as the specification orders it: turned round the picture's middle, then scrolled, as far as
-    // the mask's blue says, before the material's texture transform. UniVRM scrolls first, so a picture that both scrolls
-    // and turns speeds up there; the specification is followed.
-    float moving = numbers_or(material_at(material, material_texel_toon_outline_colour).w, material_uv(material, picture_place), vec4(1.0)).b;
-    float seconds = clock.x;
-    float turn = animation.z * seconds * moving;
-    vec2 centred = picture_place - vec2(0.5);
-    vec2 animated = vec2(cos(turn) * centred.x + sin(turn) * centred.y, -sin(turn) * centred.x + cos(turn) * centred.y) + vec2(0.5);
-    vec2 uv = material_uv(material, animated + animation.xy * (seconds * moving));
+    vec2 uv = material_uv(material, animated_place(material, picture_place));
     vec4 base = first * picture_colour(picture_code(details.x, details.y), uv);
     vec3 own = base.rgb;
     base = vec4(decalled_colour(base.rgb), base.a);

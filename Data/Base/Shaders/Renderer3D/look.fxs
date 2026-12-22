@@ -37,7 +37,8 @@ const uint material_texel_film = 12u;
 const uint material_texel_anisotropy = 13u;
 // The pictures' offset (xy) and scale (zw).
 const uint material_texel_placing = 14u;
-// Their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, unused.
+// Their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, whether they move with
+// time (animated-place.fxs).
 const uint material_texel_turn = 15u;
 // Subsurface weight, its picture, its profile slot (-1: none), the model (0 PBR, 1 OpenPBR).
 const uint material_texel_subsurface = 16u;
@@ -91,7 +92,7 @@ const uint material_texel_toon_rim_colour = 24u;
 const uint material_texel_toon_outline = 25u;
 // Outline colour (rgb), UV animation mask picture.
 const uint material_texel_toon_outline_colour = 26u;
-// UV scroll across and down (a share a second), its turn (radians a second), the part (0 body, 1 face, 2 the
+// How far the UV animation has moved the pictures by now, across and down, and turned them (radians), the part (0 body, 1 face, 2 the
 // face's details, 3 hair).
 const uint material_texel_toon_animation = 27u;
 // Ramp picture, night ramp picture, control picture, face shadow picture.

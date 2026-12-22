@@ -397,10 +397,12 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A rise each time a material is written: what was drawn with them before is stale.</summary>
     internal int WrittenRevision { get; private set; }
 
-    /// <summary>Writes the materials added or changed since the last frame, and the array again if it grew.</summary>
-    public void Upload()
+    /// <summary>Writes the materials added or changed since the last frame, those whose pictures move as they are at
+    /// <paramref name="seconds"/>, and the array again if it grew.</summary>
+    public void Upload(float seconds)
     {
         Streaming.Update();
+        Animate(seconds);
         for (var index = 0; index < _materials.Count; index++)
         {
             var material = _materials[index];
@@ -504,7 +506,8 @@ internal sealed class MaterialTable : IDisposable
             PictureCode(material.IridescenceThicknessPicture));
         texels.Put(MaterialTexel.Anisotropy, material.Anisotropy, material.AnisotropyRotation, PictureCode(material.AnisotropyPicture), material.Dispersion);
         texels.Put(MaterialTexel.Placing, material.PictureOffset.X, material.PictureOffset.Y, material.PictureScale.X, material.PictureScale.Y);
-        texels.Put(MaterialTexel.Turn, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), 0);
+        texels.Put(MaterialTexel.Turn, material.PictureRotation, material.Reactive, PictureCode(material.BentNormalPicture), Moves(material) ? 1 : 0);
+        SetMoving(index, material);
         WriteScattering(texels, index, material, (features & MaterialFeatures.Subsurface) != 0);
         if (material.Toon is { } toon) WriteToon(texels, toon);
         else if (material.OpenPbr is { } open) WriteOpenPbr(texels, material, open);
@@ -512,6 +515,44 @@ internal sealed class MaterialTable : IDisposable
         _changedFrom = Math.Min(_changedFrom, index);
         _changedTo = Math.Max(_changedTo, index + 1);
     }
+
+    /// <summary>The materials whose pictures move with time.</summary>
+    private readonly SortedSet<int> _moving = [];
+    private float _seconds;
+
+    /// <summary>Whether the holes of some alpha-tested material move with its pictures.</summary>
+    internal bool CutOutsMove { get; private set; }
+
+    internal bool MovesCutOut(int index) => _moving.Contains(index) && _materials[index].AlphaMode == AlphaMode3D.Mask;
+
+    private static bool Moves(Material material) =>
+        material.Toon is { } toon && (toon.UvAnimationScrollXSpeed != 0 || toon.UvAnimationScrollYSpeed != 0 || toon.UvAnimationRotationSpeed != 0);
+
+    private void SetMoving(int index, Material material)
+    {
+        if (Moves(material)) _moving.Add(index);
+        else _moving.Remove(index);
+        CutOutsMove = _moving.Any(MovesCutOut);
+    }
+
+    /// <summary>The moving pictures of every such material put where they are at <paramref name="seconds"/>: reckoned here,
+    /// so that every pass that reads them finds them in one place.</summary>
+    private void Animate(float seconds)
+    {
+        if (seconds == _seconds) return;
+        _seconds = seconds;
+        foreach (var index in _moving)
+        {
+            WriteAnimation(new Span<float>(_texels, index * TexelsPerMaterial * FloatsPerTexel, TexelsPerMaterial * FloatsPerTexel), _materials[index].Toon!);
+            _changedFrom = Math.Min(_changedFrom, index);
+            _changedTo = Math.Max(_changedTo, index + 1);
+            WrittenRevision++;
+        }
+    }
+
+    private void WriteAnimation(Span<float> texels, ToonSurface toon) =>
+        texels.Put(MaterialTexel.ToonAnimation, toon.UvAnimationScrollXSpeed * _seconds, toon.UvAnimationScrollYSpeed * _seconds,
+            toon.UvAnimationRotationSpeed * _seconds, (float)toon.Part);
 
     /// <summary>The subsurface weight, picture and profile slot and which model draws it; the
     /// subsurface colour (or less than nought for the base colour) and how a blend is laid; diffuse transmission; how
@@ -625,7 +666,7 @@ internal sealed class MaterialTable : IDisposable
         texels.Put(MaterialTexel.ToonOutline, toon.Outlined ? (float)toon.OutlineWidthMode : 0, MathF.Max(toon.OutlineWidth, 0), PictureCode(toon.OutlineWidthPicture),
             Math.Clamp(toon.OutlineLightingMix, 0, 1));
         texels.Put(MaterialTexel.ToonOutlineColor, outline.X, outline.Y, outline.Z, PictureCode(toon.UvAnimationMaskPicture));
-        texels.Put(MaterialTexel.ToonAnimation, toon.UvAnimationScrollXSpeed, toon.UvAnimationScrollYSpeed, toon.UvAnimationRotationSpeed, (float)toon.Part);
+        WriteAnimation(texels, toon);
         texels.Put(MaterialTexel.ToonMaps, PictureCode(toon.RampPicture, Clamped), PictureCode(toon.NightRampPicture, Clamped), PictureCode(toon.ControlPicture),
             PictureCode(toon.FaceShadowPicture));
         texels.Put(MaterialTexel.ToonHighlight, highlight.X, highlight.Y, highlight.Z, MathF.Max(toon.HighlightGloss, 1));

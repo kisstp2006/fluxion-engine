@@ -15,7 +15,7 @@ vertex {
 }
 
 fragment {
-    if (cut_away(draw_material, uv)) {
+    if (cut_out(draw_material, uv)) {
         discard;
     }
 }

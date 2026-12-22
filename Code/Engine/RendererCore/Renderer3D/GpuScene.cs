@@ -227,7 +227,22 @@ internal sealed class GpuScene : IDisposable
         for (var at = _waiting.Count - 1; at >= 0; at--)
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
         Bend(deformations);
+        if (_materials.CutOutsMove) RestyleMovingCutOuts();
         Settle();
+    }
+
+    /// <summary>Has the shadows of what is still, but whose holes move with its pictures, drawn again.</summary>
+    private void RestyleMovingCutOuts()
+    {
+        for (var slot = 0; slot < Count; slot++)
+        {
+            ref readonly var gpu = ref Instances[slot];
+            if (gpu.Layers == 0 || _slots[slot].Mesh < 0) continue;
+            var moves = false;
+            if (gpu.Material != GpuConstants.NoMaterial) moves = _materials.MovesCutOut((int)gpu.Material);
+            else foreach (var surface in _pool.Entries[_slots[slot].Mesh]!.Mesh.Surfaces) moves |= _materials.MovesCutOut(_materials.Resolve(surface.Material).Index);
+            if (moves) RestyledThisFrame.Add(slot);
+        }
     }
 
     /// <summary>Hands <paramref name="streaming"/> each unbent instance of a streamed mesh that is drawn: what asks for

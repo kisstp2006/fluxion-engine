@@ -12,8 +12,8 @@ attribute vec3 place : 0;
 attribute vec2 picture_place : 1;
 attribute float material_number : 2;
 
-texture2d pictures[];
-sampler samplers[];
+#include "pictures-table.fxs"
+#include "cut-out.fxs"
 
 varying vec2 uv;
 varying int material;
@@ -26,9 +26,7 @@ vertex {
 
 fragment {
     uint chosen = uint(material);
-    vec4 details = material_details(chosen);
-    float alpha = material_colour(chosen).a * sample(texture2d(pictures[uint(details.x)], samplers[uint(details.y)]), material_uv(chosen, uv)).a;
-    if (alpha < details.z) {
+    if (cut_out(chosen, uv)) {
         discard;
     }
 }
