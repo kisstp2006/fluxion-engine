@@ -128,7 +128,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         _instanceBuffer = _device.CreateBuffer(BufferKind.Vertex, (nuint)(_instanceCapacity * SpriteInstance.Size), true, Label);
     }
 
-    public override int Order => RenderOrder.World;
+    public override int Order => RenderOrder.World2D;
 
     /// <summary>What the last frame drew.</summary>
     public SpriteRendererStats Stats { get; private set; }

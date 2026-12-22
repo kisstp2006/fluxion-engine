@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What temporal antialiasing at the picture's size (taa.fxs) and while upscaling (taa-upscale.fxs) share: where the sky
+// was, the space colours are compared in, and how the history is read. Included after view.fxs, with the texture named
+// history declared.
+
+// How far a depth may move between frames and still be the same surface: a share of the depth and a little more.
+const float depth_share_kept = 0.03;
+const float depth_kept = 0.01;
+const float far_away = 1000000000.0;
+// A box in YCoCg reaches past the colours that can be squeezed: what is clamped into it is kept to them, at most a
+// hundred thousand times the light the picture is exposed for.
+const float most_squeezed = 0.99999;
+// How far off a way of the sky is taken to be when it is moved by the camera's turn: far enough that the eye's own move is
+// nothing against it.
+const float sky_distance = 10000.0;
+
+// Where the sky's way through a pixel (uv is its place on the picture) was on last frame's picture, as a move: the sky has no
+// surface to carry a motion, so it is the camera's turn alone that moves it.
+vec2 sky_motion(vec2 uv) {
+    vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
+    vec3 way = normalize(ahead.xyz / ahead.w - eye_place.xyz);
+    vec4 then = previous_view_projection * vec4(eye_place.xyz + way * sky_distance, 1.0);
+    return then.w > 0.0001 ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
+}
+
+vec3 ycocg(vec3 rgb) {
+    return vec3(0.25 * rgb.r + 0.5 * rgb.g + 0.25 * rgb.b, 0.5 * rgb.r - 0.5 * rgb.b, -0.25 * rgb.r + 0.5 * rgb.g - 0.25 * rgb.b);
+}
+
+vec3 rgb_of(vec3 colour) {
+    float less = colour.x - colour.z;
+    return vec3(less + colour.y, colour.x + colour.z, less - colour.y);
+}
+
+vec3 squeezed(vec3 rgb) {
+    return rgb / (1.0 + max(rgb.r, max(rgb.g, rgb.b)));
+}
+
+vec3 unsqueezed(vec3 rgb) {
+    return rgb / max(1.0 - max(rgb.r, max(rgb.g, rgb.b)), 0.00001);
+}
+
+// A drawn pixel's depth along the view a row of the view matrix gives, this frame's or last frame's; far_away for none.
+float view_depth_at(vec2 pixel, float depth_value, vec4 row) {
+    float result = far_away;
+    if (depth_value > 0.0) {
+        vec2 ndc = vec2(pixel.x * screen.z * 2.0 - 1.0, 1.0 - pixel.y * screen.w * 2.0);
+        vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
+        result = dot(row.xyz, world.xyz / world.w) + row.w;
+    }
+    return result;
+}
+
+// The history at uv through Catmull-Rom's filter in five bilinear reads (Jimenez 2016); size is its size and one over it.
+vec4 history_at(vec2 uv, vec4 size) {
+    vec2 spot = uv * size.xy;
+    vec2 middle = floor(spot - vec2(0.5)) + vec2(0.5);
+    vec2 part = spot - middle;
+    vec2 w0 = part * (vec2(-0.5) + part * (vec2(1.0) - 0.5 * part));
+    vec2 w1 = vec2(1.0) + part * part * (vec2(-2.5) + 1.5 * part);
+    vec2 w2 = part * (vec2(0.5) + part * (vec2(2.0) - 1.5 * part));
+    vec2 w3 = part * part * (vec2(-0.5) + 0.5 * part);
+    vec2 w12 = w1 + w2;
+    vec2 at0 = (middle - vec2(1.0)) * size.zw;
+    vec2 at3 = (middle + vec2(2.0)) * size.zw;
+    vec2 at12 = (middle + w2 / w12) * size.zw;
+    vec4 sum = sample_level(history, vec2(at12.x, at0.y), 0.0) * (w12.x * w0.y)
+        + sample_level(history, vec2(at0.x, at12.y), 0.0) * (w0.x * w12.y)
+        + sample_level(history, at12, 0.0) * (w12.x * w12.y)
+        + sample_level(history, vec2(at3.x, at12.y), 0.0) * (w3.x * w12.y)
+        + sample_level(history, vec2(at12.x, at3.y), 0.0) * (w12.x * w3.y);
+    float weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return max(sum / weight, vec4(0.0));
+}

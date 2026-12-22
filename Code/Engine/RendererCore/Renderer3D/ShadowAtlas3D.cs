@@ -249,6 +249,17 @@ internal sealed class ShadowPlanner
     private const int CubeFaces = 6;
     /// <summary>The texels round a lamp's face its view is widened by, so that a filter at its edge reads its own.</summary>
     private const int MostBorder = 8;
+    /// <summary>The part of the atlas the lamps' tiles are made larger to fill, the rest being the suns', and how many
+    /// times a tile's side is doubled for that at most.</summary>
+    private const float LampsShare = 0.5f;
+    private const int MostDoublings = 2;
+    /// <summary>A lamp's tile when many share the atlas, as a part of its side: a cube's face and a spot's one view.</summary>
+    private const int FacePart = 16, SpotPart = 8;
+    /// <summary>How far off a lamp is, as its range over its distance, for its tile to be a half and a quarter of that
+    /// side; one farther still takes an eighth.</summary>
+    private const float HalfTileShare = 1, QuarterTileShare = 0.4f, EighthTileShare = 0.15f;
+    /// <summary>A range or a distance is never taken to be less, in metres.</summary>
+    private const float LeastDistance = 1e-3f;
     private const float LogShare = 0.75f;
     /// <summary>A sun's cascades reach this far behind their window toward the light at least, as many times its radius.</summary>
     private const float ReachBehind = 2;
@@ -271,6 +282,8 @@ internal sealed class ShadowPlanner
     /// <summary>The frame's most cascades a sun takes, and whether short rays through the frame's depth add the
     /// shadows too fine for the atlas.</summary>
     private int _mostSunCascades = MostSunCascades;
+    /// <summary>Whether a lamp got a smaller tile than it wanted, in this frame and in the last.</summary>
+    private bool _short, _wasShort;
     private bool _contact = true;
 
     private struct Entry
@@ -352,9 +365,36 @@ internal sealed class ShadowPlanner
             _order[lamps++] = at;
         }
         Array.Sort(_scores, _order, 0, lamps);
-        for (var at = 0; at < Math.Min(lamps, mostLamps); at++) PlanLamp(requests[_order[at]], lights, camera, planes);
+        lamps = Math.Min(lamps, mostLamps);
+        var doublings = Doublings(requests, _order.AsSpan(0, lamps), camera);
+        (_wasShort, _short) = (_short, false);
+        for (var at = 0; at < lamps; at++) PlanLamp(requests[_order[at]], lights, camera, planes, doublings);
         GiveBackUnused();
         MarkChanges(casters, scene);
+    }
+
+    /// <summary>The side of a lamp's tiles when many share the atlas: smaller the farther off it is.</summary>
+    private int LeastTileSide(in ShadowRequest request, in CameraView3D camera)
+    {
+        var share = request.Range / MathF.Max(Vector3.Distance(camera.Eye, request.Place), LeastDistance);
+        var smaller = share >= HalfTileShare ? 0 : share >= QuarterTileShare ? 1 : share >= EighthTileShare ? 2 : 3;
+        return _tiles.Side / (request.Kind == LightList.KindSpot ? SpotPart : FacePart) >> smaller;
+    }
+
+    /// <summary>How many times every lamp's tile can have its side doubled with all of them still in the lamps' part of
+    /// the atlas: a lamp alone is as sharp as the atlas can make it.</summary>
+    private int Doublings(ReadOnlySpan<ShadowRequest> requests, ReadOnlySpan<int> lamps, in CameraView3D camera)
+    {
+        var texels = 0f;
+        foreach (var lamp in lamps)
+        {
+            float side = LeastTileSide(requests[lamp], camera);
+            texels += side * side * (requests[lamp].Kind == LightList.KindSpot ? 1 : CubeFaces);
+        }
+        if (texels == 0) return 0;
+        var room = (float)_tiles.Side * _tiles.Side * LampsShare / texels;
+        // Doubling a side takes four times the room.
+        return Math.Clamp((int)MathF.Floor(MathF.Log2(room) / 2), 0, MostDoublings);
     }
 
     /// <summary>How much of the screen a lamp lights, about: its sphere's size seen from the camera, if the camera sees it.</summary>
@@ -510,17 +550,14 @@ internal sealed class ShadowPlanner
         entry.OriginY = originY;
     }
 
-    private void PlanLamp(in ShadowRequest request, LightList lights, in CameraView3D camera, ReadOnlySpan<Vector4> planes)
+    private void PlanLamp(in ShadowRequest request, LightList lights, in CameraView3D camera, ReadOnlySpan<Vector4> planes, int doublings)
     {
         var settings = request.Settings;
-        var spot = request.Kind == 2;
+        var spot = request.Kind == LightList.KindSpot;
         var faces = spot ? 1 : CubeFaces;
         if (ViewCount + faces > MostViews) return;
-        var range = MathF.Max(request.Range, 1e-3f);
-        var distance = MathF.Max(Vector3.Distance(camera.Eye, request.Place), 1e-3f);
-        var share = range / distance;
-        var baseSide = spot ? _tiles.Side / 8 : _tiles.Side / 16;
-        var wanted = share >= 1 ? baseSide : share >= 0.4f ? baseSide / 2 : share >= 0.15f ? baseSide / 4 : baseSide / 8;
+        var range = MathF.Max(request.Range, LeastDistance);
+        var wanted = LeastTileSide(request, camera) << doublings;
         var near = Math.Clamp(range * NearShare, LeastNear, MostNear);
         var way = Vector3.Normalize(request.Forward);
         var first = ViewCount;
@@ -571,28 +608,24 @@ internal sealed class ShadowPlanner
     }
 
     /// <summary>The entry of a light's view, its tile of <paramref name="level"/> kept if it is that size and its
-    /// signature is the same, drawn again if not; the oldest unused tiles given up when there is no room, and a smaller
-    /// tile taken when there is still none.</summary>
+    /// signature is the same, drawn again if not; the oldest unused tiles given up when there is no room, and the tile it
+    /// has kept, or a smaller one taken, when there is still none.</summary>
     private int Take(EntityId light, int view, int level, Vector4 signatureA, Vector4 signatureB)
     {
-        if (_entries.TryGetValue((light, view), out var index))
+        var had = _entries.TryGetValue((light, view), out var index);
+        var smallest = had && _entryList[index].Level < level ? _entryList[index].Level + 1 : 0;
+        // A tile one level larger than wanted is kept too, so that a lamp near a size's edge does not change tile every
+        // frame, unless another lamp had to do with less for it.
+        if (had && (_entryList[index].Level == level || (_entryList[index].Level == level + 1 && !_wasShort))) return Keep(index, signatureA, signatureB);
+        if (had && smallest == 0) Release(index);
+        // A lamp that has a tile takes a larger one only from what no lamp used last frame. One that has none may take
+        // the tile of a lamp that lights less of the screen, and was not given its own yet this frame.
+        var mayTakeUsed = smallest == 0;
+        for (var tried = level; tried >= smallest; tried--)
         {
-            ref var kept = ref _entryList[index];
-            // A tile one level larger than wanted is kept too, so that a lamp near a size's edge does not change tile every frame.
-            if (kept.Level == level || kept.Level == level + 1)
-            {
-                if (kept.Used != _frame - 1 || kept.SignatureA != signatureA || kept.SignatureB != signatureB) kept.Drawn = false;
-                (kept.SignatureA, kept.SignatureB, kept.Used) = (signatureA, signatureB, _frame);
-                return index;
-            }
-            _tiles.Give(kept.Level, kept.At);
-            kept.Live = false;
-            _entries.Remove((light, view));
-            _freeEntries.Push(index);
-        }
-        for (var tried = level; tried >= 0; tried--)
-        {
-            if (!TryTakeTile(tried, out var at)) continue;
+            if (!TryTakeTile(tried, _frame - 1, out var at) && !(mayTakeUsed && TryTakeTile(tried, _frame, out at))) continue;
+            _short |= tried < level;
+            if (smallest > 0) Release(index);
             index = _freeEntries.Count > 0 ? _freeEntries.Pop() : _entryCount++;
             if (index >= _entryList.Length) Array.Resize(ref _entryList, _entryList.Length * 2);
             _entryList[index] = new Entry
@@ -602,18 +635,29 @@ internal sealed class ShadowPlanner
             _entries[(light, view)] = index;
             return index;
         }
-        return -1;
+        _short = true;
+        return smallest > 0 ? Keep(index, signatureA, signatureB) : -1;
     }
 
-    private bool TryTakeTile(int level, out (int X, int Y) at)
+    /// <summary>A light's view keeps its tile, to be drawn again if the light is not as it was.</summary>
+    private int Keep(int index, Vector4 signatureA, Vector4 signatureB)
+    {
+        ref var kept = ref _entryList[index];
+        if (kept.Used != _frame - 1 || kept.SignatureA != signatureA || kept.SignatureB != signatureB) kept.Drawn = false;
+        (kept.SignatureA, kept.SignatureB, kept.Used) = (signatureA, signatureB, _frame);
+        return index;
+    }
+
+    /// <summary>A free tile, those last used before frame <paramref name="usedBefore"/> given up for it, the oldest
+    /// first.</summary>
+    private bool TryTakeTile(int level, long usedBefore, out (int X, int Y) at)
     {
         while (true)
         {
             if (_tiles.TryTake(level, out at)) return true;
-            // The oldest tile not used this frame, given up.
             var oldest = -1;
             for (var index = 0; index < _entryCount; index++)
-                if (_entryList[index].Live && _entryList[index].Used < _frame && (oldest < 0 || _entryList[index].Used < _entryList[oldest].Used)) oldest = index;
+                if (_entryList[index].Live && _entryList[index].Used < usedBefore && (oldest < 0 || _entryList[index].Used < _entryList[oldest].Used)) oldest = index;
             if (oldest < 0) return false;
             Release(oldest);
         }

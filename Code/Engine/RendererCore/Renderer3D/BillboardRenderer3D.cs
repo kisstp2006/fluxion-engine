@@ -153,7 +153,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
                 var depth = sprite.NoDepthTest ? DepthWay.None : cut ? DepthWay.Written : DepthWay.Tested;
                 var first = _quadCount;
-                AddQuad(corners, materials.CodeOf(shown), cut ? sprite.AlphaCut : 0, sprite.Blend, uv, Linear(sprite.Tint));
+                AddQuad(corners, materials.CodeOf(shown), cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
                 AddBatch(new Batch { First = first, Count = 1, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
             }
         }
@@ -185,7 +185,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var texel = 1f / face.Side;
                 // The lines are laid out from where they are aligned to: the words' left, middle or right.
                 var from = laid.Width * label.Alignment switch { TextAlignment.Center => Half, TextAlignment.Right => 1, _ => 0 };
-                var tint = Linear(label.Color);
+                var tint = label.Color.Linear;
                 var first = _quadCount;
                 foreach (var glyph in laid.Glyphs)
                 {
@@ -282,8 +282,6 @@ internal sealed class BillboardRenderer3D : IDisposable
         var middle = corners.Corner + (corners.Across + corners.Rise) * Half;
         return Vector3.Dot(new Vector3(depthRow.X, depthRow.Y, depthRow.Z), middle) + depthRow.W;
     }
-
-    private static Vector4 Linear(Color colour) => new(LightList.Linear(colour), colour.A);
 
     private void AddQuad(in Corners corners, float code, float cut, SpriteBlend blend, Vector4 frame, Vector4 tint)
     {

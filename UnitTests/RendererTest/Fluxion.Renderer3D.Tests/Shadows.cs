@@ -35,6 +35,7 @@ static class Shadows
         Spot(graphics, files, path, check);
         Cube(graphics, files, path, check);
         LampBudget(graphics, files, path, check);
+        SharedAtlas(graphics, files, path, check);
         Contact(graphics, files, path, check);
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
@@ -76,6 +77,28 @@ static class Shadows
         stage.Renderer.MostShadowedLights = 8;
         stage.Draw(FirstFrames);
         check(stage.Renderer.ShadowStatistics.Views == 8, $"{path}, reducing the shadow budget releases the other views");
+    }
+
+    /// <summary>Lamps share the atlas: one alone is given a sharper view than each of many, a view is made larger again
+    /// once the others are gone, and none goes without.</summary>
+    private static void SharedAtlas(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int many = 40;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
+        Ground(stage);
+        Entity Lamp(int at) => stage.World.Spawn(Transform3D.At((at % 8 - 3.5f) * 0.4f, 1, (at / 8 - 2) * 0.4f) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
+            new SpotLight3D { Intensity = 10, Range = 8, Angle = 0.5f }, new Shadow3D());
+        var (atlas, first) = (stage.Renderer.ShadowAtlasSize, Lamp(0));
+        stage.Draw(FirstFrames);
+        var (alone, _) = stage.Renderer.ShadowViewSides;
+        var others = Enumerable.Range(1, many - 1).Select(Lamp).ToArray();
+        stage.Draw(FirstFrames);
+        var (largest, smallest) = stage.Renderer.ShadowViewSides;
+        check(stage.Renderer.ShadowStatistics.Views == many && largest < alone && smallest * smallest * (long)many <= (long)atlas * atlas && smallest > 0,
+            $"{path}, {many} lamps share the atlas: views {smallest} to {largest} across, and {alone} for one alone");
+        foreach (var other in others) other.Destroy();
+        stage.Draw(FirstFrames);
+        check(stage.Renderer.ShadowViewSides.Largest == alone, $"{path}, a lamp left alone has its sharp view back");
     }
 
     // Only the screen-space ray can see this low lip as a caster. Its shadow must

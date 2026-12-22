@@ -17,9 +17,6 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
 {
     /// <summary>The light a 2D world's white gives off on a mesh at an energy of one, in nits: a screen's.</summary>
     public const float WhiteNits = 200;
-    /// <summary>Depths in reversed clip space the ray through the pointer is taken between: the near plane and a
-    /// point past it, on every camera.</summary>
-    private const float NearDepth = 1, FartherDepth = 0.5f;
     /// <summary>A determinant this small is a triangle the ray runs along.</summary>
     private const float Edgewise = 1e-9f;
 
@@ -92,10 +89,8 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
         if (_screens.Count == 0) return;
         if (pointers.HandRay is not var (near, direction))
         {
-            if (width == 0 || height == 0 || !Matrix4x4.Invert(camera.PlainViewProjection, out var unseen)) return;
-            var across = new Vector2(pointer.X / width * 2 - 1, 1 - pointer.Y / height * 2);
-            near = Unproject(across, NearDepth, unseen);
-            direction = Vector3.Normalize(Unproject(across, FartherDepth, unseen) - near);
+            if (camera.RayThrough(pointer, new Vector2(width, height)) is not var (from, along)) return;
+            (near, direction) = (from, along);
         }
         foreach (var chunk in world.Entities.Query<Transform3D, World2D, MeshInstance3D>())
         {
@@ -116,12 +111,6 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
                 pointers.Offer(entities[row], new Vector2(uv.X * shown.Width, uv.Y * shown.Height), Vector3.Distance(met, near));
             }
         }
-    }
-
-    private static Vector3 Unproject(Vector2 across, float depth, in Matrix4x4 unseen)
-    {
-        var point = Vector4.Transform(new Vector4(across, depth, 1), unseen);
-        return new Vector3(point.X, point.Y, point.Z) / point.W;
     }
 
     /// <summary>The nearest of the mesh's triangles the ray meets ahead of its start, facing it unless

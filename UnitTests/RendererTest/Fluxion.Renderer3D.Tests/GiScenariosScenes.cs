@@ -376,7 +376,7 @@ static partial class GiScenarios
             return red;
         }
         // A decal's colour is written in sRGB, as a light's is.
-        var linearRed = LightList.Linear(new Color(colour.X, colour.Y, colour.Z, 1)).X;
+        var linearRed = Color.Decode(colour.X);
         var ratio = Red(true) / MathF.Max(Red(false), 1e-6f) / (linearRed / Reflectance);
         check(Limit.Below(MathF.Abs(ratio - 1), MostDecalChange),
             $"{what}, a red decal on the house's floor: the light from everywhere lights it as the floor, by its colour ({ratio:P0} of what its colour says)");

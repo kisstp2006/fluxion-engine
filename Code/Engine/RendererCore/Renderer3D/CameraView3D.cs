@@ -11,6 +11,9 @@ public readonly struct CameraView3D
     /// <summary>The frames of the jitter's cycle at the picture's size, and the most when upscaling.</summary>
     private const int JitterLength = 8, MostJitterLength = 128;
 
+    /// <summary>Two depths a ray is drawn through: the near plane's, and one behind it.</summary>
+    private const float NearDepth = 1, FartherDepth = 0.5f;
+
     /// <summary>Turns depth around: z becomes w - z.</summary>
     private static readonly Matrix4x4 Reversed = new(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 1, 1);
 
@@ -82,6 +85,22 @@ public readonly struct CameraView3D
         result.M32 += plain.M34 * shift.Y;
         result.M42 += plain.M44 * shift.Y;
         return result;
+    }
+
+    /// <summary>The ray into the world through <paramref name="pointer"/>, in pixels from the top left of a picture of
+    /// <paramref name="size"/>: from the near plane, along a way of length one. None for a picture of no size.</summary>
+    public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer, Vector2 size)
+    {
+        if (size.X <= 0 || size.Y <= 0 || !Matrix4x4.Invert(PlainViewProjection, out var unseen)) return null;
+        var across = new Vector2(pointer.X / size.X * 2 - 1, 1 - pointer.Y / size.Y * 2);
+        var from = Unproject(across, NearDepth, unseen);
+        return (from, Vector3.Normalize(Unproject(across, FartherDepth, unseen) - from));
+    }
+
+    private static Vector3 Unproject(Vector2 across, float depth, in Matrix4x4 unseen)
+    {
+        var point = Vector4.Transform(new Vector4(across, depth, 1), unseen);
+        return new Vector3(point.X, point.Y, point.Z) / point.W;
     }
 
     /// <summary>The <paramref name="index"/>th number of the Halton sequence in <paramref name="radix"/>, in [0, 1).</summary>

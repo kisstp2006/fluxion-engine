@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Globalization;
 using System.Xml;
+using Fluxion.Core.Graphics;
 
 namespace Fluxion.Renderer3D;
 
@@ -132,7 +133,6 @@ internal sealed class MaterialXGraph
     private const char DriveMark = ':';
     /// <summary>A drive's letter and its colon.</summary>
     private const int DriveLength = 2;
-    private const float SrgbLinearEdge = 0.04045f, SrgbLinearSlope = 12.92f, SrgbOffset = 0.055f, SrgbExponent = 2.4f;
     private const float GammaExponent = 2.2f;
     private static readonly char[] Separators = [',', ' ', '\t', '\r', '\n'];
     private static readonly string[] AsGiven = [DocumentColourSpace, "lin_rec709_scene", "none", "raw", ""];
@@ -171,15 +171,12 @@ internal sealed class MaterialXGraph
     private Vector3 ToLinear(Vector3 colour, string space)
     {
         if (AsGiven.Contains(space)) return colour;
-        if (SrgbSpaces.Contains(space)) return new Vector3(FromSrgb(colour.X), FromSrgb(colour.Y), FromSrgb(colour.Z));
+        if (SrgbSpaces.Contains(space)) return new Vector3(Color.Decode(colour.X), Color.Decode(colour.Y), Color.Decode(colour.Z));
         // MaterialX's own colour management takes these as a plain power of 2.2.
         if (GammaSpaces.Contains(space)) return new Vector3(FromGamma(colour.X), FromGamma(colour.Y), FromGamma(colour.Z));
         if (Ap1Spaces.Contains(space)) return new Vector3(Vector3.Dot(Ap1ToRed, colour), Vector3.Dot(Ap1ToGreen, colour), Vector3.Dot(Ap1ToBlue, colour));
         _notes.Add($"a colour in {space} is read as linear, as that space is not known here");
         return colour;
-
-        static float FromSrgb(float encoded) =>
-            encoded <= SrgbLinearEdge ? encoded / SrgbLinearSlope : MathF.Pow((encoded + SrgbOffset) / (1 + SrgbOffset), SrgbExponent);
 
         static float FromGamma(float encoded) => MathF.Pow(MathF.Max(encoded, 0), GammaExponent);
     }

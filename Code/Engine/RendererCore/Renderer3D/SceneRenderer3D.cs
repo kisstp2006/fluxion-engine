@@ -612,6 +612,17 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>What the shadows drew a few frames ago, as the GPU told it.</summary>
     public ShadowStatistics3D ShadowStatistics => _shadows.Statistics;
+    /// <summary>The largest and the smallest of the last frame's shadow views, in texels across, for the tests.</summary>
+    internal (int Largest, int Smallest) ShadowViewSides
+    {
+        get
+        {
+            var (largest, smallest) = (0, int.MaxValue);
+            foreach (ref readonly var view in _shadows.Planner.Views)
+                (largest, smallest) = (Math.Max(largest, (int)view.Info.X), Math.Min(smallest, (int)view.Info.X));
+            return (largest, smallest);
+        }
+    }
 
     /// <summary>Whether something drawn after the opaque passes reads the shadows' moments, so that they are kept. The
     /// fog keeps them while it is worked out in its grid, whatever this says.</summary>
@@ -1083,9 +1094,9 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         if (remade) Reimport();
         _viewLayers = lens.CullMask & ~(_stereo ? RenderLayers3D.OthersEyes : RenderLayers3D.OwnEyes);
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
-        if (main) scene.Seen = _camera;
         if (main)
         {
+            (scene.Seen, scene.SeenSize) = (_camera, new Vector2(_outWidth, _outHeight));
             // The window only mirrors a headset's eyes: there a hand points, or nothing does.
             var mouse = world.Input.Mouse;
             PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
@@ -1285,7 +1296,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         var near = MathF.Max(lens.Near, 1e-4f);
         var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
         // The world's sky lights what the ambient colour would: with one there is no stand-in.
-        var ambient = _sky.Active ? Vector3.Zero : Linear(environment.AmbientColor) * environment.AmbientIntensity;
+        var ambient = _sky.Active ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity;
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
         var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0);
@@ -1321,12 +1332,6 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         return new Environment3D();
     }
 
-    private static Vector3 Linear(Core.Graphics.Color colour)
-    {
-        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
-        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
-    }
-
     private void ClearOnly(in RenderTarget target)
     {
         _clearOnly.Clear();
@@ -1338,11 +1343,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>A linear colour as the eight-bit picture keeps it.</summary>
-    private static Color4 Encoded(Vector4 linear)
-    {
-        static float Channel(float value) => value <= 0.0031308f ? value * 12.92f : 1.055f * MathF.Pow(value, 1 / 2.4f) - 0.055f;
-        return new Color4(Channel(linear.X), Channel(linear.Y), Channel(linear.Z), linear.W);
-    }
+    private static Color4 Encoded(Vector4 linear) => Core.Graphics.Color.FromLinear(linear.X, linear.Y, linear.Z, linear.W);
 
     /// <summary>Work items enough for every instance's meshlets, in runs of 32 of one kind.</summary>
     private uint ItemsNeeded() => (uint)Math.Min(Scene.MeshletRuns + 1, int.MaxValue / (WorkItemBytes * RegionCount));

@@ -242,8 +242,8 @@ internal sealed class FogRenderer3D : IDisposable
         ref var block = ref _block;
         block.Height = new Vector4(heightFog ? MathF.Max(environment.FogDensity, 0) : 0, environment.FogHeight, heightFog ? MathF.Max(environment.FogHeightDensity, 0) : 0,
             Math.Clamp(environment.FogAnisotropy, -MostAnisotropy, MostAnisotropy));
-        block.Albedo = new Vector4(LightList.Linear(environment.FogColor), DustPerVolumetric);
-        block.Ambient = new Vector4(sky ? Vector3.Zero : LightList.Linear(environment.AmbientColor) * environment.AmbientIntensity, 0);
+        block.Albedo = new Vector4(environment.FogColor.LinearRgb, DustPerVolumetric);
+        block.Ambient = new Vector4(sky ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity, 0);
         block.Temporal = new Vector4(SettledShare, FastShare, (float)(frame * NoiseTurn % 1.0), _hasHistory ? 1 : 0);
         block.Flags = (GridOn ? FogBlock.HasGrid : 0) | (heightFog ? FogBlock.HasHeight : 0) | (_volumeCount > 0 ? FogBlock.HasVolumes : 0) | (dust ? FogBlock.HasDust : 0)
             | (_shared ? FogBlock.Shared : 0);
@@ -339,8 +339,8 @@ internal sealed class FogRenderer3D : IDisposable
                 vectors[1] = new Vector4(y, -Vector3.Dot(y, at.Position));
                 vectors[2] = new Vector4(z, -Vector3.Dot(z, at.Position));
                 vectors[3] = new Vector4(at.Position, radius);
-                vectors[4] = new Vector4(LightList.Linear(volume.Color), volume.Density);
-                vectors[5] = new Vector4(LightList.Linear(volume.EmissionColor) * MathF.Max(volume.EmissionIntensity, 0), MathF.Max(volume.Scattering, 0));
+                vectors[4] = new Vector4(volume.Color.LinearRgb, volume.Density);
+                vectors[5] = new Vector4(volume.EmissionColor.LinearRgb * MathF.Max(volume.EmissionIntensity, 0), MathF.Max(volume.Scattering, 0));
                 vectors[6] = new Vector4(volume.Shape == FogShape3D.Ellipsoid ? 1 : 0, Math.Clamp(volume.EdgeFade, 0, 1),
                     volume.NoiseScale > 0 ? 1 / volume.NoiseScale : 0, Math.Clamp(volume.NoiseStrength, 0, 1));
                 vectors[7] = new Vector4(-volume.Wind * drift, 0);

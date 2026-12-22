@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Rhi;
 
@@ -20,7 +21,7 @@ public record struct Color
     private const float LinearSlope = 12.92f;
     private const float CurveScale = 1.055f;
     private const float CurveOffset = 0.055f;
-    private const float CurvePower = 1 / 2.4f;
+    private const float CurvePower = 2.4f;
 
     public static Color Transparent => new(0, 0, 0, 0);
     public static Color Black => new(0, 0, 0);
@@ -80,9 +81,19 @@ public record struct Color
     /// <summary>As debug drawing's pens take a colour: a byte a channel.</summary>
     public static implicit operator DebugDraw.Color(Color color) => DebugDraw.Color.Rgba(color.R, color.G, color.B, color.A);
 
-    private static float Encode(float linear)
+    /// <summary>The colour as amounts of light, which are what lights and materials reckon in, with its opacity last.</summary>
+    public readonly Vector4 Linear => new(LinearRgb, A);
+
+    public readonly Vector3 LinearRgb => new(Decode(R), Decode(G), Decode(B));
+
+    /// <summary>An amount of light, from nought to one, on the sRGB curve.</summary>
+    public static float Encode(float linear)
     {
         var x = Math.Clamp(linear, 0, 1);
-        return x <= LinearEnd ? LinearSlope * x : CurveScale * MathF.Pow(x, CurvePower) - CurveOffset;
+        return x <= LinearEnd ? LinearSlope * x : CurveScale * MathF.Pow(x, 1 / CurvePower) - CurveOffset;
     }
+
+    /// <summary>The amount of light a number on the sRGB curve stands for.</summary>
+    public static float Decode(float encoded) =>
+        encoded <= LinearEnd * LinearSlope ? encoded / LinearSlope : MathF.Pow((encoded + CurveOffset) / CurveScale, CurvePower);
 }
