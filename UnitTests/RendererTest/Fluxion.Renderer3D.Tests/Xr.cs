@@ -34,8 +34,9 @@ static class Xr
     private const int AgreeingFrames = 16;
     /// <summary>The headset's frames while it is not visible, and while it shows the box.</summary>
     private const int HiddenFrames = 3, ShownFrames = 3;
-    /// <summary>The frames drawn before the headset's own frames are weighed, and how many are.</summary>
-    private const int WarmFrames = 10, SteadyFrames = 100;
+    /// <summary>The frames drawn before the headset's own frames are weighed, more than the 120 with no new pipeline
+    /// after which the device stores its pipelines, once; and how many are weighed.</summary>
+    private const int WarmFrames = 130, SteadyFrames = 100;
     private const float FrameSeconds = 1f / 30;
     /// <summary>The window the left eye is mirrored into, and how near the box must be to where the eye's picture,
     /// scaled and centred, puts it.</summary>

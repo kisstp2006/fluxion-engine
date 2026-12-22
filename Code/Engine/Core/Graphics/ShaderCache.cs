@@ -91,14 +91,32 @@ internal static unsafe class ShaderCache
     [UnmanagedCallersOnly]
     private static void Release(nint context, nint bytes) => NativeMemory.Free((void*)bytes);
 
+    /// <summary>From how many bytes on a file is written beside the frame: a driver's pipelines, many megabytes, are
+    /// stored again between two frames, which must not wait for the disk.</summary>
+    private const int WrittenBesideFrom = 1 << 20;
+
+    private static readonly Lock Beside = new();
+
     /// <summary>Keeps the bytes under key, in the process and on disk, in place of any kept there before, as fluxion-rhi
     /// stores a pipeline cache again when it grows.</summary>
     [UnmanagedCallersOnly]
     private static void Store(nint context, byte* key, byte* bytes, nuint size)
     {
-        var stored = new ReadOnlySpan<byte>(bytes, (int)size);
-        Kept[KeyOf(key)] = stored.ToArray();
-        Write(key, stored);
+        var stored = GC.AllocateUninitializedArray<byte>((int)size);
+        new ReadOnlySpan<byte>(bytes, stored.Length).CopyTo(stored);
+        var name = KeyOf(key);
+        Kept[name] = stored;
+        if (PathOf(key) is not { } path) return;
+        if (stored.Length < WrittenBesideFrom) Write(path, stored);
+        else new Thread(() => WriteNewest(name, path, stored)) { Name = "Shader cache", IsBackground = false }.Start();
+    }
+
+    /// <summary>Writes what was stored, unless something newer was stored under its name since. The thread is one the
+    /// process waits for, as a device stores its pipelines while it closes.</summary>
+    private static void WriteNewest((UInt128, UInt128) name, string path, byte[] stored)
+    {
+        lock (Beside)
+            if (!Kept.TryGetValue(name, out var newest) || newest == stored) Write(path, stored);
     }
 
     private static string? PathOf(byte* key) =>
@@ -139,9 +157,8 @@ internal static unsafe class ShaderCache
 
     /// <summary>Writes the bytes beside their place, under a name of this process and thread, and moves them there
     /// whole. Where the folder cannot be written, what they are is compiled again next run.</summary>
-    private static void Write(byte* key, ReadOnlySpan<byte> bytes)
+    private static void Write(string path, ReadOnlySpan<byte> bytes)
     {
-        if (PathOf(key) is not { } path) return;
         var partial = $"{path}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}{PartExtension}";
         try
         {
