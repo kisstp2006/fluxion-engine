@@ -140,6 +140,7 @@ public sealed class FollowXrRig3D : GameSystem
         if (camera.TryGet<Exposure3D>(out var exposure)) head.Add(exposure.Value);
         if (camera.TryGet<DepthOfField3D>(out var focus)) head.Add(focus.Value);
         if (camera.TryGet<MotionBlur3D>(out var blur)) head.Add(blur.Value);
+        if (camera.TryGet<Lens3D>(out var effects)) head.Add(effects.Value);
     }
 
     private void PlaceTheHead()

@@ -411,7 +411,8 @@ public sealed partial class SceneRenderer3D
         _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
         _post.BuildGlowAndGrading(graph, gathered);
         _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
-            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
+            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource)
+            .Reads(_gDepth).Reads(_gExposure).Draws(_post.TonedResource).Index;
         _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
             .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
         _post.BuildSmaa(graph, () => _target, MarkShadedIn);

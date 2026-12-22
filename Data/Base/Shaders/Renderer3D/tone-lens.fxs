@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The picture (tone-body.fxs) as the camera's lens and film change it (lens.fxs). How much of each lamp's flare shows is
+// found in the vertices, once for the whole picture.
+#include "numbers.fxs"
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "lighting.fxs"
+#include "toon-block.fxs"
+#include "picture.fxs"
+#include "luminance.fxs"
+
+texture2d frame_light : 0;
+
+#include "lens.fxs"
+#include "tone-body.fxs"
+
+varying vec3 flare_first;
+varying vec3 flare_second;
+varying vec3 flare_third;
+varying vec3 flare_fourth;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+    flare_first = flare_shown(0);
+    flare_second = flare_shown(1);
+    flare_third = flare_shown(2);
+    flare_fourth = flare_shown(3);
+}
+
+fragment {
+    vec2 at = lens_place(frag_coord) * output_size.zw;
+    vec3 flare = flare_of(flare_first, flare_place[0].xy, at) + flare_of(flare_second, flare_place[1].xy, at)
+        + flare_of(flare_third, flare_place[2].xy, at) + flare_of(flare_fourth, flare_place[3].xy, at);
+    target = shown_at(frag_coord, flare);
+}

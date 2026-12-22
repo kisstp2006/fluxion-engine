@@ -19,7 +19,7 @@ static class PictureEffects
     /// <summary>scRGB's one, in nits; the paper white's, as the renderer starts.</summary>
     private const float ScRgbWhite = 80, PaperWhite = 200;
     /// <summary>What one of exposed light shows as in scRGB.</summary>
-    private const float Shown = PaperWhite / ScRgbWhite;
+    internal const float Shown = PaperWhite / ScRgbWhite;
     private const float MiddleGrey = 0.18f;
     /// <summary>How near a square out of focus keeps to its light, as a share.</summary>
     private const float FocusKept = 0.15f;
@@ -39,7 +39,7 @@ static class PictureEffects
 
     /// <summary>A stage of black lit by nothing, its light shown in scRGB with no curve and far more headroom than it
     /// needs, so that what a pass does to the light can be read back as light.</summary>
-    private static Stage Linear(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, out Entity environment, out Texture target,
+    internal static Stage Linear(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, out Entity environment, out Texture target,
                                 float? frameSeconds = null)
     {
         var stage = Lighting.Lit(graphics, files, path, out environment, frameSeconds);
@@ -52,11 +52,11 @@ static class PictureEffects
         return stage;
     }
 
-    private static Handle<Material> Glowing(Stage stage, string name, float nits) =>
+    internal static Handle<Material> Glowing(Stage stage, string name, float nits) =>
         stage.Resources.Add(name, new Material { Name = name, Color = new Vector4(0, 0, 0, 1), Specular = 0, Emission = new Vector3(nits) });
 
     /// <summary>The camera set to show <paramref name="nits"/> as <paramref name="aimed"/> of the exposed light.</summary>
-    private static void Expose(Stage stage, float nits, float aimed) => stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(nits / (aimed * 1.2f)));
+    internal static void Expose(Stage stage, float nits, float aimed) => stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(MathF.Log2(nits / (aimed * 1.2f)));
 
     private static float Sum(float[] picture, int channel = 1)
     {
@@ -65,10 +65,10 @@ static class PictureEffects
         return (float)sum;
     }
 
-    private static float At(float[] picture, uint width, int x, int y, int channel = 1) => picture[(y * (int)width + x) * 4 + channel];
+    internal static float At(float[] picture, uint width, int x, int y, int channel = 1) => picture[(y * (int)width + x) * 4 + channel];
 
     /// <summary>One channel averaged over a block of pixels round a place.</summary>
-    private static float Around(float[] picture, uint width, int x, int y, int half = 2, int channel = 1)
+    internal static float Around(float[] picture, uint width, int x, int y, int half = 2, int channel = 1)
     {
         var (sum, count) = (0f, 0);
         for (var dy = -half; dy <= half; dy++)

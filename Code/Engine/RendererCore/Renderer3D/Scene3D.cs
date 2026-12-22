@@ -33,12 +33,15 @@ public sealed class Scene3D : WorldModule
     /// <summary>The picture's size in pixels when it was <see cref="Seen"/>.</summary>
     public Vector2 SeenSize { get; internal set; }
 
+    /// <summary>The lens whose bend the picture had when it was <see cref="Seen"/>.</summary>
+    internal Lens3D SeenThrough { get; set; }
+
     /// <summary>The ray into the world through <paramref name="pointer"/>, as the last frame showed it: what is under the
     /// mouse is what this ray meets first.
     /// <code>
     /// if (scene.RayThrough(Input.Mouse.Position) is var (from, along)) hit = physics.CastRay(from, from + along * 100);
     /// </code></summary>
-    public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer) => Seen?.RayThrough(pointer, SeenSize);
+    public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer) => Seen?.RayThrough(SeenThrough.Place(pointer, SeenSize), SeenSize);
 
     protected override void Initialize()
     {

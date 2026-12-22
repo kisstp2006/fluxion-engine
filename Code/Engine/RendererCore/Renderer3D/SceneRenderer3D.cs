@@ -148,7 +148,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale;
     private readonly Pipeline _fsrMotion, _fsrCoverage;
     private readonly Pipeline _boundDecals, _binDecalTiles;
-    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels, _readVolume;
+    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _toneLens, _readTexels, _readVolume;
     /// <summary>The shading without the code for what few frames have, for the frames that have none of it: the same
     /// picture, drawn faster. Made with the other, so that neither is waited for in the middle of a game.</summary>
     private Pipeline _plainShade;
@@ -182,7 +182,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>How many times the materials' custom surface shaders had grown when the lit passes were made.</summary>
     private int _surfacesRevision;
     private float[] _profileFloats = [];
-    private Format _toneFormat;
+    private Format _toneFormat, _toneLensFormat;
     private MaterialFeatures _shadeFeatures;
     private readonly Sampler _point, _linear, _trilinear;
     private readonly GpuBuffer _uniforms, _counters, _arguments, _histogramCounts;
@@ -289,6 +289,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private int _mirrorPass;
     // What the eye drawn has hidden by its headset's lens: filled before it is shaded and painted over the picture.
     private readonly LensMask3D _lens;
+    private readonly LensRenderer3D _lensEffects;
     private int _lensFillPass;
     private uint _windowWidth, _windowHeight;
     private Format _windowFormat;
@@ -422,6 +423,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         };
         _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
         _lens = new LensMask3D(_device, _shaders);
+        _lensEffects = new LensRenderer3D(_device);
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
         _graph = new RenderGraph(_device) { RestsImports = true };
         _counters = _device.CreateBuffer(BufferKind.Storage, Counter.Words * sizeof(uint), false, "3D counters");
@@ -921,7 +923,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
             _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _plainShade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
-            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
+            _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _toneLens, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer, _mirror,
         ];
@@ -957,6 +959,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _views?.Dispose();
         _toon.Dispose();
         _lens.Dispose();
+        _lensEffects.Dispose();
         if (_owner is not null) return;
         Scene.Dispose();
         Materials.Dispose();
