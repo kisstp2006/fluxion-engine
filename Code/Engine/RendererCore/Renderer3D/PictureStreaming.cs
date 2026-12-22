@@ -112,7 +112,7 @@ internal sealed class PictureStreaming : IDisposable
         if (_streamed.Count == 0) return;
         if (_reading)
         {
-            if (!_device.TryTake(_readback, _rates.AsSpan(0, _readCount))) return;
+            if (!SceneRenderer3D.TryTake(_device, _readback, _rates.AsSpan(0, _readCount))) return;
             _reading = false;
             Want();
         }
