@@ -6,6 +6,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Plugins.XR;
 using Fluxion.Plugins.XR.Testing;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 using Fluxion.Xr;
@@ -183,7 +184,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -655,6 +656,56 @@ static class Xr
         graphics.Device.ReadTexture(run.Headset.Eye(XrHeadset.Right).Color, rgba);
         var read = run.Stage.Renderer.TryReadStereoMilliseconds(out var whole, out var eyes);
         check(drawing && read && eyes > 0 && whole >= eyes, $"{path}: the frame's time holds both eyes' own: {whole:0.000} ms over the frame, {eyes:0.000} ms over the eyes");
+    }
+
+    /// <summary>A mirror's camera that sees a red box in one frame and a green one in the next, its picture on a sprite: the
+    /// two eyes see the same in every frame, and the camera draws with the renderer's own settings. One not active keeps its
+    /// last picture.</summary>
+    private static void ViewInBothEyes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const uint Side = 64;
+        const float SpriteSide = 0.4f, ViewZ = 60, BoxSide = 40;
+        const int Frames = 6, SmallAtlas = 1024;
+        using var stage = new Stage(graphics, files, path);
+        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+        stage.Scene.DebugView = DebugView3D.None;
+        // A light of one shown as one, and the mirror as the camera.
+        var exposure = Exposure3D.At(MathF.Log2(1 / 1.2f));
+        stage.Camera.Add(exposure);
+        stage.Renderer.TemporalAntialiasing = false;
+        stage.Renderer.ShadowAtlasSize = SmallAtlas;
+        foreach (var (name, colour, z) in ((string, Vector4, float)[])[("red", new(1, 0, 0, 1), ViewZ - BoxSide), ("green", new(0, 1, 0, 1), ViewZ + BoxSide)])
+        {
+            var paint = stage.Resources.Add(name, new Material { Name = name, Color = colour, Unlit = true });
+            stage.Place(stage.Mesh(name, Mesh3D.Box(new Vector3(BoxSide, BoxSide, 1), paint)), new Vector3(0, 0, z));
+        }
+        var behind = stage.World.Spawn(Transform3D.At(0, 0, ViewZ), new Camera3D(), RenderView3D.Of(Side, Side), exposure);
+        stage.World.Spawn(Transform3D.At(0, 0, RedPlace.Z), new Sprite3D { PixelSize = SpriteSide / Side }, new ViewTexture { View = behind.Id });
+        using var eyes = new Eyes(graphics.Device);
+        Draw(stage, eyes, 2, out _, out _);
+
+        // How much redder than green a picture is, over all of it.
+        int Redder(in StereoEye3D eye)
+        {
+            var (rgba, sum) = (eyes.Read(eye), 0);
+            for (var at = 0; at < rgba.Length; at += 4) sum += rgba[at] - rgba[at + 1];
+            return sum;
+        }
+        var (alike, reds) = (0, 0);
+        for (var frame = 0; frame < Frames; frame++)
+        {
+            behind.Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (frame + 1) % 2 * MathF.PI);
+            Draw(stage, eyes, 1, out _, out _);
+            var (left, right) = (Redder(eyes.Left), Redder(eyes.Right));
+            if (left != 0 && Math.Sign(left) == Math.Sign(right)) alike++;
+            if (left > 0) reds++;
+        }
+        check(alike == Frames && reds == Frames / 2, $"{path}: both eyes see the same of a mirror's picture in {alike} of {Frames} frames, red in {reds}");
+        check(stage.Renderer.Views!.All(view => view.ShadowAtlasSize == SmallAtlas), $"{path}: a mirror is drawn with the settings the game gave the renderer");
+
+        behind.Get<RenderView3D>().Value.Active = false;
+        Draw(stage, eyes, 1, out _, out _);
+        check(graphics.Views.TryGet(behind.Id, out _) && Redder(eyes.Left) != 0, $"{path}: a view that is not active keeps its last picture");
     }
 
     /// <summary>The unlit red box before a camera at the origin.</summary>

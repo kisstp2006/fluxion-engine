@@ -17,6 +17,7 @@ texture2d sky_atlas : 0;
 #include "sky-atlas-read.fxs"
 texture3d fog_integrated : 7;
 #include "fog-read.fxs"
+#include "encoding.fxs"
 
 // A quad, as BillboardRenderer3D.Quad lays it out: its bottom left corner in the world, its sides from left to right
 // and from bottom to top, its picture's left, top, right and bottom from nought to one, and its colour in linear light.
@@ -25,16 +26,18 @@ attribute vec4 billboard_across : 1;
 attribute vec4 billboard_rise : 2;
 attribute vec4 billboard_frame : 3;
 attribute vec4 billboard_tint : 4;
-// Its picture's code (a place in the picture table times eight plus its sampler), billboard_glyph for its font's atlas
-// or billboard_dot for none; the alpha it is cut at, or nought; how it is blended, billboard_alpha and on; and how far it
+// Its picture's code (a place in the picture table times eight plus its sampler), billboard_glyph for its font's atlas,
+// billboard_view for a view's picture of its own or billboard_dot for none; the alpha it is cut at, or nought; how it is blended, billboard_alpha and on; and how far it
 // fades out before what is behind it, in metres, or nought.
 attribute vec4 billboard_how : 5;
 
+// The batch's own picture: a font's atlas, or what a view drew.
 texture2d glyphs : 8;
 texture2d frame_depth : 13;
 
 const float billboard_glyph = -1.0;
 const float billboard_dot = -2.0;
+const float billboard_view = -3.0;
 const uint billboard_alpha = 0u;
 const uint billboard_additive = 1u;
 const uint billboard_subtractive = 2u;
@@ -44,6 +47,17 @@ varying vec3 billboard_here;
 varying vec2 billboard_uv;
 varying vec4 billboard_colour;
 varying vec4 billboard_drawn;
+
+// What a view drew, which has no smaller levels: four readings within the pixel, so that it does not shimmer where it
+// is shown smaller than drawn. A view draws as the screen shows it, sRGB-encoded.
+// across and down are how far the place on it goes over the pixel.
+vec4 billboard_view_colour(vec2 at, vec2 across_pixel, vec2 down_pixel) {
+    vec2 across = across_pixel * 0.25;
+    vec2 down = down_pixel * 0.25;
+    vec3 sum = decoded(sample_level(glyphs, at - across - down, 0.0).rgb) + decoded(sample_level(glyphs, at + across - down, 0.0).rgb)
+        + decoded(sample_level(glyphs, at - across + down, 0.0).rgb) + decoded(sample_level(glyphs, at + across + down, 0.0).rgb);
+    return vec4(sum * 0.25, 1.0);
+}
 
 vertex {
     // The square from (0, 0) to (1, 1) as a strip: bottom left, bottom right, top left, top right.
@@ -59,12 +73,17 @@ vertex {
 
 fragment {
     vec4 texel = vec4(1.0);
+    // Before anything branches: a pixel's neighbours may take another way.
+    vec2 uv_x = ddx(billboard_uv);
+    vec2 uv_y = ddy(billboard_uv);
     // The code as it was given: interpolated across a quad at a slant, a whole number may come a hair under it.
     float code = floor(billboard_drawn.x + 0.5);
     if (code >= 0.0) {
         texel = picture_colour(code, billboard_uv);
     } else if (code > billboard_dot + 0.5) {
         texel = sample(glyphs, billboard_uv);
+    } else if (code < billboard_dot - 0.5) {
+        texel = billboard_view_colour(billboard_uv, uv_x, uv_y);
     } else {
         vec2 from_middle = billboard_uv * 2.0 - vec2(1.0);
         float fade = clamp(1.0 - dot(from_middle, from_middle), 0.0, 1.0);

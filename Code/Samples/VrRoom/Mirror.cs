@@ -18,6 +18,10 @@ public struct Mirror
     public Vector2 Size;
     /// <summary>The camera behind the glass.</summary>
     public EntityId Camera;
+    /// <summary>The part of the camera's picture the glass shows, and a pixel's size, once the picture drawn now is shown: a
+    /// frame from now.</summary>
+    internal Region Next;
+    internal float NextPixelSize;
 }
 
 /// <summary>Moves each mirror's camera as the player's head moves.</summary>
@@ -27,6 +31,9 @@ internal sealed class ReflectMirrors : GameSystem
     /// <summary>The glass is dark from nearer than this, in metres, and from flatter along it than this, as the tangent of
     /// half the angle its camera would have to see.</summary>
     private const float Nearest = 0.05f, Flattest = 8;
+    /// <summary>A mirror farther to the side than this from where the head looks is seen by neither eye, in radians: more than
+    /// headsets show, for how far a head turns while a frame is drawn.</summary>
+    private const float WidestSight = 75 * MathF.PI / 180;
 
     protected override void Update()
     {
@@ -41,20 +48,20 @@ internal sealed class ReflectMirrors : GameSystem
             var mirrors = chunk.Column<Mirror>(0);
             var glasses = chunk.Column<Sprite3D>(1);
             for (var row = 0; row < mirrors.Length; row++)
-                if (transforms.TryWorldTransform(chunk.Entities[row], out var placed)) Reflect(mirrors[row], ref glasses[row], placed, eyes.Position);
+                if (transforms.TryWorldTransform(chunk.Entities[row], out var placed)) Reflect(ref mirrors[row], ref glasses[row], placed, eyes);
         }
     }
 
-    private void Reflect(in Mirror mirror, ref Sprite3D glass, in Transform3D placed, Vector3 eyes)
+    private void Reflect(ref Mirror mirror, ref Sprite3D glass, in Transform3D placed, in Transform3D eyes)
     {
         var camera = World.EntityOf(mirror.Camera);
         ref var view = ref camera.Get<RenderView3D>().Value;
         // The head in the mirror's own space, and how much of what it sees through the glass the camera has to.
-        var head = Vector3.Transform(eyes - placed.Position, Quaternion.Conjugate(placed.Rotation));
+        var head = Vector3.Transform(eyes.Position - placed.Position, Quaternion.Conjugate(placed.Rotation));
         var aspect = (float)view.Width / view.Height;
         var half = mirror.Size / 2;
         var reach = MathF.Max(half.Y + MathF.Abs(head.Y), (half.X + MathF.Abs(head.X)) / aspect);
-        view.Active = head.Z > Nearest && reach < Flattest * head.Z;
+        view.Active = head.Z > Nearest && reach < Flattest * head.Z && Sees(eyes, placed.Position, half.Length());
         if (!view.Active) return;
 
         ref var lens = ref camera.Get<Camera3D>().Value;
@@ -66,8 +73,19 @@ internal sealed class ReflectMirrors : GameSystem
         // The camera looks out of the glass, so its picture's left is the glass's right.
         float Across(float x) => 0.5f + (head.X - x) / (2 * reach * aspect);
         float Down(float y) => 0.5f - (y - head.Y) / (2 * reach);
-        glass.Region = new Region(Across(half.X), Down(half.Y), Across(-half.X), Down(-half.Y));
+        (glass.Region, glass.PixelSize) = (mirror.Next, mirror.NextPixelSize);
         glass.FlipX = true;
-        glass.PixelSize = 2 * reach / view.Height;
+        mirror.Next = new Region(Across(half.X), Down(half.Y), Across(-half.X), Down(-half.Y));
+        mirror.NextPixelSize = 2 * reach / view.Height;
+    }
+
+    /// <summary>Whether a ball of <paramref name="radius"/> round <paramref name="place"/> is within sight of the head.</summary>
+    private static bool Sees(in Transform3D eyes, Vector3 place, float radius)
+    {
+        var way = place - eyes.Position;
+        var distance = way.Length();
+        if (distance <= radius) return true;
+        var aside = MathF.Acos(Math.Clamp(Vector3.Dot(way / distance, Vector3.Transform(-Vector3.UnitZ, eyes.Rotation)), -1, 1));
+        return aside - MathF.Asin(radius / distance) < WidestSight;
     }
 }

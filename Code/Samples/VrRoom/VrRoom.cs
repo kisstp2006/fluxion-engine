@@ -64,6 +64,8 @@ public sealed class VrRoomGame : GameState
     protected override void OnActivated()
     {
         var graphics = Application.Plugins.Service<Graphics3D>();
+        // The picture this game wants: what holds a headset's pace on a card like a GTX 1660 Ti.
+        graphics.Renderer?.Use(QualityPreset3D.Vr);
         Handle<Material> Surface(string name, Vector3 colour, float roughness = 1, float metallic = 0, bool unlit = false) =>
             graphics.AddMaterial(name, new Material { Name = name, Color = new Vector4(colour, 1), Roughness = roughness, Metallic = metallic, Unlit = unlit });
         Handle<Mesh3D> Box(string name, Vector3 size, Handle<Material> material) => graphics.AddMesh(name, Mesh3D.Box(size, material));

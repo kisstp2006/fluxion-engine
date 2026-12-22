@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, CutSprite, Labels, DebugLines];
+            [Cycle, Thrown, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OneSided, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -355,6 +355,25 @@ static class Particles
         }
         var beside = Middle(stage, picture, new Vector3(0, 0, 0));
         check(Limit.AtMost(Vector3.Distance(beside, WallColour), 0.02), $"{path}: and the wall between the sprites {Said(beside)}");
+    }
+
+    /// <summary>One-sided sprites: one that faces the camera shows, one that faces away does not, nor does one the camera is
+    /// in the plane of or behind; a double-sided one shows from behind.</summary>
+    private static void OneSided(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Dark(graphics, files, path, out _);
+        Wall(stage, WallColour, -3);
+        var red = stage.Resources.Add("red", Picture.Solid(255, 0, 0));
+        var away = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI);
+        stage.World.Spawn(Transform3D.At(-1.2f, 0, 0), new Sprite3D { Picture = red, PixelSize = 1, DoubleSided = false });
+        stage.World.Spawn(Transform3D.At(0, 0, 0) with { Rotation = away }, new Sprite3D { Picture = red, PixelSize = 1, DoubleSided = false });
+        stage.World.Spawn(Transform3D.At(1.2f, 0, 0) with { Rotation = away }, new Sprite3D { Picture = red, PixelSize = 1 });
+        var picture = Draw(stage);
+        foreach (var (x, wanted, what) in ((float, Vector3, string)[])[(-1.2f, Vector3.UnitX, "facing the camera shows"), (0, WallColour, "facing away does not"), (1.2f, Vector3.UnitX, "drawn on both sides shows from behind")])
+        {
+            var middle = Middle(stage, picture, new Vector3(x, 0, 0));
+            check(Limit.AtMost(Vector3.Distance(middle, wanted), 0.02), $"{path}: a sprite {what} {Said(middle)}");
+        }
     }
 
     /// <summary>A sprite whose picture is green on its left and clear on its right, cut at half its alpha, before a red

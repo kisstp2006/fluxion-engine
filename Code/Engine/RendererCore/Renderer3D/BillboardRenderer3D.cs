@@ -28,7 +28,8 @@ internal sealed class BillboardRenderer3D : IDisposable
     /// <summary>How many frames a label's layout is kept after it was last drawn.</summary>
     private const ulong ForgetAfterFrames = 120;
     /// <summary>billboards-body.fxs's code for a quad read from its font's atlas.</summary>
-    private const float GlyphCode = -1;
+    /// <summary>A quad that reads its batch's own picture: a font's atlas, or a view's.</summary>
+    private const float GlyphCode = -1, ViewCode = -3;
     private const float Half = 0.5f;
 
     /// <summary>A quad as billboards-body.fxs's attributes read it: its corner and sides in the world, its picture's
@@ -54,7 +55,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     private struct Batch
     {
         public int First, Count;
-        public Texture Glyphs;
+        public Texture Own;
         public SpriteBlend Blend;
         public DepthWay Depth;
         public float Along;
@@ -126,15 +127,20 @@ internal sealed class BillboardRenderer3D : IDisposable
                 ref readonly var sprite = ref sprites[row];
                 if ((sprite.Layers & layers) == 0) continue;
                 Handle<Picture> shown;
+                var own = default(Texture);
                 int pictureWidth, pictureHeight;
                 if (!shows.IsEmpty && !shows[row].View.IsNone)
                 {
                     if (!views.TryGet(shows[row].View, out var drawn)) continue;
-                    (shown, pictureWidth, pictureHeight) = (materials.PictureOfView(shows[row].View), (int)drawn.Width, (int)drawn.Height);
+                    (pictureWidth, pictureHeight) = ((int)drawn.Width, (int)drawn.Height);
+                    // Without a table a picture in it is a small layer of an array: the view's is read as it was drawn.
+                    if (materials.Bindless) shown = materials.PictureOfView(shows[row].View);
+                    else (shown, own) = (default, drawn.Texture);
                 }
                 else if (sprite.Picture.IsNone || _resources.Get(sprite.Picture) is not { } picture) continue;
                 else (shown, pictureWidth, pictureHeight) = (sprite.Picture, picture.Width, picture.Height);
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
+                if (!sprite.DoubleSided && sprite.Billboard == Billboard3D.Disabled && !FrontSeen(camera, placed)) continue;
                 var across = Math.Max(sprite.FramesAcross, (ushort)1);
                 var down = Math.Max(sprite.FramesDown, (ushort)1);
                 var frame = sprite.Frame % (uint)(across * down);
@@ -153,8 +159,8 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var cut = sprite.Blend == SpriteBlend.Alpha && sprite.AlphaCut > 0;
                 var depth = sprite.NoDepthTest ? DepthWay.None : cut ? DepthWay.Written : DepthWay.Tested;
                 var first = _quadCount;
-                AddQuad(corners, materials.CodeOf(shown), cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
-                AddBatch(new Batch { First = first, Count = 1, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
+                AddQuad(corners, own.IsNone ? materials.CodeOf(shown) : ViewCode, cut ? sprite.AlphaCut : 0, sprite.Blend, uv, sprite.Tint.Linear);
+                AddBatch(new Batch { First = first, Count = 1, Own = own, Blend = sprite.Blend, Depth = depth, Along = AlongOf(depthRow, corners) });
             }
         }
     }
@@ -177,6 +183,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 var text = texts.Of(entity);
                 if (text.IsEmpty || fonts.FaceOf(label.Font) is not { } face) continue;
                 if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;
+                if (!label.DoubleSided && label.Billboard == Billboard3D.Disabled && !FrontSeen(camera, placed)) continue;
                 var laid = LayOut(face, label, text, texts.VersionOf(entity), entity);
                 if (laid.Glyphs.Count == 0 || !(laid.Width > 0 && laid.Height > 0)) continue;
                 var box = BoxOf(laid.Width * label.PixelSize, laid.Height * label.PixelSize, label.PivotX, label.PivotY);
@@ -198,7 +205,7 @@ internal sealed class BillboardRenderer3D : IDisposable
                 }
                 AddBatch(new Batch
                 {
-                    First = first, Count = _quadCount - first, Glyphs = face.Texture, Blend = SpriteBlend.Alpha,
+                    First = first, Count = _quadCount - first, Own = face.Texture, Blend = SpriteBlend.Alpha,
                     Depth = label.NoDepthTest ? DepthWay.None : DepthWay.Tested, Along = AlongOf(depthRow, whole),
                 });
             }
@@ -266,6 +273,11 @@ internal sealed class BillboardRenderer3D : IDisposable
         return new Corners(placed.Position + across * left + up * bottom, across * (right - left), up * (top - bottom));
     }
 
+    /// <summary>Whether the camera is before the front of a flat thing facing <paramref name="placed"/>'s +z, not behind it nor
+    /// in its plane.</summary>
+    private static bool FrontSeen(in CameraView3D camera, in Transform3D placed) =>
+        Vector3.Dot(camera.Orthographic ? -camera.Forward : camera.Eye - placed.Position, Vector3.Transform(Vector3.UnitZ, placed.Rotation)) > 0;
+
     /// <summary>The camera's right and up; or, turning only about the world's up, the way across toward it and up.</summary>
     private static (Vector3 Across, Vector3 Up)? Facing(in CameraView3D camera, Vector3 at, Billboard3D billboard)
     {
@@ -328,7 +340,7 @@ internal sealed class BillboardRenderer3D : IDisposable
         if (_pipelines[index].IsNone) _pipelines[index] = _makePipeline(batch.Blend, batch.Depth);
         list.SetPipeline(_pipelines[index]);
         list.SetVertexBuffer(0, _buffer, (uint)batch.First * QuadBytes);
-        list.SetTexture(GlyphSlot, batch.Glyphs.IsNone ? blank : batch.Glyphs, linear);
+        list.SetTexture(GlyphSlot, batch.Own.IsNone ? blank : batch.Own, linear);
         list.Draw(QuadVertices, (uint)batch.Count);
     }
 

@@ -485,13 +485,16 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. In a
     /// headset, where the world must not stand still, what the materials ask for is compiled beside the frames, and
-    /// they are drawn plain until then.</summary>
+    /// they are drawn plain until then; the optimised shaders are left for the next start, as a driver stops the first frame
+    /// drawn with a shader this large for seconds.</summary>
     private void RemakeShading()
     {
         var features = _shadeFeatures | (Materials.Features & MaterialFeatures.Compiled);
         var asked = features != _shadeFeatures || Materials.SurfacesRevision != _surfacesRevision || (_transparent.IsNone && Pool.AfterIndices.Count > 0);
         var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
-        if (asked ? !_stereo || CompileShading(features).Usable.IsCompleted : optimised) MakeShading(features);
+        // A render view's world stands still with its owner's.
+        var inHeadset = _stereo || (!ViewOf.IsNone && _owner!.Mirroring);
+        if (asked ? !inHeadset || CompileShading(features).Usable.IsCompleted : optimised && !inHeadset) MakeShading(features);
     }
 
     private ShaderLibrary3D.Optimised _shadeShaders = null!;
@@ -739,6 +742,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The GPU's time over each pass of the frame <see cref="ReadStats"/> last read, while
     /// <see cref="ProfilePasses"/>.</summary>
     public List<(string Pass, double Milliseconds)> ReadPassTimings() => _graph.PassTimings(_timings);
+
+    /// <summary>The renderers of the render views, for the tests.</summary>
+    internal IEnumerable<SceneRenderer3D>? Views => _views?.Renderers;
 
     /// <summary>The depth pyramid's levels and the size of its first, for the tests.</summary>
     internal (uint Width, uint Height, uint Levels) PyramidSize => (_pyramidWidth, _pyramidHeight, _pyramidLevels);

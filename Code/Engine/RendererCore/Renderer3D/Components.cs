@@ -49,6 +49,7 @@ public enum Projection3D : byte { Perspective, Orthographic }
 public struct RenderView3D
 {
     public uint Width = 512, Height = 512;
+    /// <summary>Whether it is drawn: one that is not keeps its last picture, at no cost to the frame.</summary>
     public bool Active = true;
 
     public RenderView3D() { }

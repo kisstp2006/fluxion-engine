@@ -41,6 +41,7 @@ public struct Sprite3D
     /// <summary>For an alpha-blended sprite, the alpha under which nothing is drawn: above nought it is drawn solid, with
     /// the opaque surfaces, and writes depth.</summary>
     public float AlphaCut;
+    /// <summary>Whether it shows from behind too; one turned toward the camera always shows.</summary>
     public bool DoubleSided = true;
     /// <summary>Drawn over everything, whatever is in front of it.</summary>
     public bool NoDepthTest;
@@ -71,6 +72,7 @@ public struct Label3D
     /// <summary>The point of its box, from nought to one across and up, that sits on its transform.</summary>
     public float PivotX = 0.5f, PivotY = 0.5f;
     public Billboard3D Billboard;
+    /// <summary>Whether it shows from behind too; one turned toward the camera always shows.</summary>
     public bool DoubleSided = true;
     public bool NoDepthTest;
     public uint Layers = 1;

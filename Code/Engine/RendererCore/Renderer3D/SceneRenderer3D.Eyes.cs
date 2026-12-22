@@ -81,7 +81,9 @@ public sealed partial class SceneRenderer3D
         var second = MakeSecondEye(graphics);
         var drawn = DrawEye(graphics, left, second._fog.HasPartner ? right : null);
         (near, far) = (_camera.Near, _camera.Far);
-        return second.DrawEye(graphics, right) && drawn;
+        drawn &= second.DrawEye(graphics, right);
+        _views!.Show(graphics);
+        return drawn;
     }
 
     /// <summary>Makes ready what <see cref="RenderEyes"/> draws eyes of <paramref name="left"/>'s and
@@ -122,6 +124,11 @@ public sealed partial class SceneRenderer3D
         }
         SecondEye.World = World;
         CopySettingsTo(SecondEye);
+        // The antialiasing says whether frames are gathered too: TemporalAntialiasing is read from it.
+        SecondEye.Antialiasing = Antialiasing;
+        SecondEye.Output = Output;
+        SecondEye.PaperWhite = PaperWhite;
+        SecondEye.Peak = Peak;
         return SecondEye;
     }
 
@@ -202,10 +209,10 @@ public sealed partial class SceneRenderer3D
         _graph.Replace(_gExposure, _exposureState);
     }
 
-    /// <summary>Gives <paramref name="other"/> what <see cref="Use"/> sets, but for the light from everywhere's, which
-    /// it reads from this renderer, and the antialiasing and output: a setter that makes something again does so only on
-    /// a change.</summary>
-    private void CopySettingsTo(SceneRenderer3D other)
+    /// <summary>Gives <paramref name="other"/>, a second eye or a render view, what <see cref="Use"/> sets, but for the
+    /// light from everywhere's, which it reads from this renderer: a setter that makes something again does so only on a
+    /// change.</summary>
+    internal void CopySettingsTo(SceneRenderer3D other)
     {
         other.RenderScale = RenderScale;
         other.ShadowAtlasSize = ShadowAtlasSize;
@@ -220,10 +227,5 @@ public sealed partial class SceneRenderer3D
         other._post.GlowLevels = _post.GlowLevels;
         other._post.GlowStart = _post.GlowStart;
         other._post.SmaaSearch = _post.SmaaSearch;
-        // The antialiasing says whether frames are gathered too: TemporalAntialiasing is read from it.
-        other.Antialiasing = Antialiasing;
-        other.Output = Output;
-        other.PaperWhite = PaperWhite;
-        other.Peak = Peak;
     }
 }
