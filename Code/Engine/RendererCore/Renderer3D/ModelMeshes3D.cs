@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Import;
 using Fluxion.Rhi;
 
@@ -28,11 +29,12 @@ public static class ModelMeshes3D
     {
         var pictures = new Picture?[model.Images.Count];
         var numbers = NumberImages(model);
-        Parallel.For(0, pictures.Length, image => pictures[image] = PictureOf(model.Images[image], default, numbers[image]));
+        Parallel.For(0, pictures.Length, BackgroundWork.SharedAlike, image => pictures[image] = PictureOf(model.Images[image], default, numbers[image]));
         var meshes = new Mesh3D[model.Meshes.Count];
-        Parallel.For(0, meshes.Length, mesh =>
+        Parallel.For(0, meshes.Length, BackgroundWork.SharedAlike, mesh =>
         {
             meshes[mesh] = MeshOf(model.Meshes[mesh], []);
+            meshes[mesh].FromFile = true;
             if (model.Meshes[mesh].Meshlets.IsEmpty) MeshletCache.Cut(model, mesh, meshes[mesh]);
             // What its materials need of it besides, which the first frame would wait for.
             var toon = IsToon(model, model.Meshes[mesh]);

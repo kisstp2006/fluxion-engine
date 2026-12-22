@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using Fluxion.Core.Files;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Image;
 using Fluxion.Import;
 using Fluxion.Rhi;
@@ -75,7 +76,7 @@ public sealed class PictureFiles(GameFiles files)
             _ => (TextureFormat.Bc7, Format.Bc7RgbaUnorm),
         };
         var levels = new byte[plain.Levels.Length][];
-        Parallel.For(0, levels.Length, level =>
+        Parallel.For(0, levels.Length, BackgroundWork.SharedAlike, level =>
         {
             var (across, down) = (Math.Max(width >> level, 1), Math.Max(height >> level, 1));
             levels[level] = new byte[ImportedModel.CompressedSize(blocks, across, down)];

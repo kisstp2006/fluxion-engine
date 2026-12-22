@@ -2,6 +2,7 @@
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Ecs;
 using Fluxion.Rhi;
 
@@ -369,7 +370,7 @@ internal sealed class MaterialTable : IDisposable
                 if (picture is not null) picture.Source = null;
             return;
         }
-        Parallel.ForEach(pictures, picture =>
+        Parallel.ForEach(pictures, BackgroundWork.SharedAlike, picture =>
         {
             if (picture is not null) picture.Layer = LayerOf(picture);
         });
@@ -411,22 +412,46 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A rise each time a material is written: what was drawn with them before is stale.</summary>
     internal int WrittenRevision { get; private set; }
 
+    /// <summary>Gives a material that is to be drawn soon its place, to be written with the rest.</summary>
+    public void Add(Material material)
+    {
+        if (material.GpuIndex < 0) AddMaterial(material);
+    }
+
+    /// <summary>Writes materials added or changed, their pictures put on the GPU, until the time <paramref name="until"/>:
+    /// one at least. How many are left.</summary>
+    public int WriteUntil(long until)
+    {
+        var left = 0;
+        var past = false;
+        for (var index = 0; index < _materials.Count; index++)
+        {
+            if (_revisions[index] == _materials[index].Revision) continue;
+            if (past) left++;
+            else WriteChanged(index);
+            past = System.Diagnostics.Stopwatch.GetTimestamp() >= until;
+        }
+        return left;
+    }
+
+    private void WriteChanged(int index)
+    {
+        var material = _materials[index];
+        if (_revisions[index] == material.Revision) return;
+        _revisions[index] = material.Revision;
+        WrittenRevision++;
+        _writing = index;
+        Write(index, material);
+        _writing = NotWriting;
+    }
+
     /// <summary>Writes the materials added or changed since the last frame, those whose pictures move as they are at
     /// <paramref name="seconds"/>, and the array again if it grew.</summary>
     public void Upload(float seconds)
     {
         Streaming.Update();
         Animate(seconds);
-        for (var index = 0; index < _materials.Count; index++)
-        {
-            var material = _materials[index];
-            if (_revisions[index] == material.Revision) continue;
-            _revisions[index] = material.Revision;
-            WrittenRevision++;
-            _writing = index;
-            Write(index, material);
-            _writing = NotWriting;
-        }
+        for (var index = 0; index < _materials.Count; index++) WriteChanged(index);
         if (_changedFrom < _changedTo)
         {
             var firstRow = _changedFrom / MaterialsPerRow;

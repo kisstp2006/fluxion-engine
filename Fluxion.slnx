@@ -40,6 +40,7 @@
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
     <Project Path="Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
     <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
+    <Project Path="Code/Tools/RunTests/Fluxion.RunTests.csproj" />
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />

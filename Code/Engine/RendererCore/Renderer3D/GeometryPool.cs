@@ -123,6 +123,23 @@ internal sealed class GeometryPool : IDisposable
         _leaving.Clear();
     }
 
+    /// <summary>Room for <paramref name="meshes"/>, which are to be added over some frames.</summary>
+    public void MakeRoom(IReadOnlyList<Mesh3D> meshes)
+    {
+        var (vertices, meshlets, words) = (0, 0, 0);
+        foreach (var mesh in meshes)
+        {
+            vertices += mesh.VertexCount;
+            meshlets += mesh.Meshlets.Length;
+            words += mesh.MeshletVertices.Length + mesh.MeshletTriangles.Length;
+        }
+        // Streamed meshes keep less here than they are: the room there is grows as they are added.
+        if (Streaming.Budget > 0) return;
+        Vertices.MakeRoom(vertices);
+        Meshlets.MakeRoom(meshlets);
+        MeshletData.MakeRoom(words);
+    }
+
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of
     /// corners instead, and the mesh then kept whole.</summary>

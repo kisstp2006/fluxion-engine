@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Threading;
 using Fluxion.Import;
 using Fluxion.Renderer3D;
 
@@ -37,9 +38,9 @@ public static class ModelImporter
         var model = ImportedModel.Read(bytes, options);
         try
         {
-            Parallel.For(0, model.Meshes.Count, index => model.ProcessMesh(index, forRenderer ? ImportFlags.Toon : MeshletWork | ImportFlags.Toon));
+            Parallel.For(0, model.Meshes.Count, BackgroundWork.SharedAlike, index => model.ProcessMesh(index, forRenderer ? ImportFlags.Toon : MeshletWork | ImportFlags.Toon));
             var shown = ModelMeshes3D.ImagesOf(model, material => !settings.Materials.ContainsKey(material.Name));
-            Parallel.For(0, model.Images.Count, index =>
+            Parallel.For(0, model.Images.Count, BackgroundWork.SharedAlike, index =>
             {
                 if (settings.Materials.Count == 0 || shown[index]) model.ProcessImage(index, ImageWork, settings.MaxImageSize);
             });

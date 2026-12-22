@@ -3,14 +3,18 @@ using Fluxion.Core.Files;
 using Fluxion.Import;
 using Fluxion.Renderer3D;
 
-/// <summary>Pictures compressed once and meshes cut once, read back from disk by the next run as they were made.</summary>
+/// <summary>Pictures compressed once, meshes cut once and their distance fields made once, read back from
+/// disk by the next run as they were made.</summary>
 static class KeptOnDisk
 {
     private const int Side = 16;
 
+    /// <summary>A folder of this run's own: the tests of several graphics APIs run side by side.</summary>
+    private static string FolderOf(string kind) => Path.Combine(Path.GetTempPath(), $"fluxion-kept-{kind}-{Environment.ProcessId}");
+
     public static void Meshes(Action<bool, string> check)
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "kept-meshlets");
+        var folder = FolderOf("meshlets");
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         var shared = MeshletCache.Disk.Folder;
         MeshletCache.Disk.Folder = folder;
@@ -31,6 +35,7 @@ static class KeptOnDisk
         finally
         {
             MeshletCache.Disk.Folder = shared;
+            Directory.Delete(folder, recursive: true);
         }
 
         static bool Alike(IReadOnlyList<Mesh3D> ones, IReadOnlyList<Mesh3D> others) =>
@@ -41,9 +46,54 @@ static class KeptOnDisk
         static ReadOnlySpan<byte> Bytes<T>(ReadOnlySpan<T> list) where T : unmanaged => System.Runtime.InteropServices.MemoryMarshal.AsBytes(list);
     }
 
+    public static void Fields(Action<bool, string> check)
+    {
+        var folder = FolderOf("fields");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var shared = MeshFieldCache.Disk.Folder;
+        MeshFieldCache.Disk.Folder = folder;
+        try
+        {
+            int Kept() => Directory.Exists(folder) ? Directory.GetFiles(folder).Length : 0;
+            Mesh3D Ball(bool fromFile)
+            {
+                var ball = Mesh3D.Sphere(1, 24, 12);
+                // Two surfaces, for the voxels to tell apart.
+                var half = ball.Indices.Length / 6 * 3;
+                return new Mesh3D(ball.Positions, ball.Normals, ball.Uvs, ball.Indices,
+                                  [new MeshSurface3D(0, half, default), new MeshSurface3D(half, ball.Indices.Length - half, default)]) { FromFile = fromFile };
+            }
+            bool[] oneSided = [false, false], twoSided = [true, true];
+            var expected = MeshDistanceField3D.Make(Ball(false), oneSided)!;
+            check(Alike(expected, MeshFieldCache.FieldOf(Ball(false), oneSided)) && Kept() == 0, "the field of a mesh made in code is not kept");
+            check(Alike(expected, MeshFieldCache.FieldOf(Ball(true), oneSided)) && Kept() == 1, "that of a file's mesh is kept on disk");
+            check(Alike(expected, MeshFieldCache.FieldOf(Ball(true), oneSided)) && Kept() == 1, "and is the same read back");
+            check(!Alike(expected, MeshFieldCache.FieldOf(Ball(true), twoSided)) && Kept() == 2, "with both faces shown it is another field");
+            foreach (var file in Directory.GetFiles(folder)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
+            var again = MeshFieldCache.FieldOf(Ball(true), oneSided)!;
+            check(Alike(expected, again), "one cut short on disk is made again");
+
+            const int FirstMaterial = 300, SecondMaterial = 7;
+            var numbers = again.Surfaces.Where((_, at) => at % 2 == 0).ToArray();
+            again.ShowSurfacesWith([FirstMaterial, SecondMaterial]);
+            var materials = again.Surfaces.Where((_, at) => at % 2 == 0).ToArray();
+            check(numbers.Contains(0) && numbers.Contains(1) && numbers.Zip(materials).All(pair => pair.Second == (pair.First == 0 ? FirstMaterial : SecondMaterial)),
+                  "and its voxels take the materials their surfaces have now");
+        }
+        finally
+        {
+            MeshFieldCache.Disk.Folder = shared;
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+
+        static bool Alike(MeshDistanceField3D one, MeshDistanceField3D? other) =>
+            other is not null && (one.Width, one.Height, one.Depth, one.Corner, one.Voxel, one.Deepest) == (other.Width, other.Height, other.Depth, other.Corner, other.Voxel, other.Deepest)
+            && one.Distances.AsSpan().SequenceEqual(other.Distances) && one.Surfaces.AsSpan().SequenceEqual(other.Surfaces);
+    }
+
     public static void Pictures(Action<bool, string> check)
     {
-        var folder = Path.Combine(AppContext.BaseDirectory, "kept-pictures");
+        var folder = FolderOf("pictures");
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         Directory.CreateDirectory(folder);
         var shared = PictureCache.Disk.Folder;
@@ -74,6 +124,7 @@ static class KeptOnDisk
         finally
         {
             PictureCache.Disk.Folder = shared;
+            Directory.Delete(folder, recursive: true);
         }
 
         static bool Same(Picture one, Picture other) =>

@@ -46,10 +46,16 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
                 if (asked[row].Active) _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1)));
                 else _resting.Add(entities[row]);
         }
+        var madeOne = false;
         foreach (var (id, width, height) in _asked)
         {
             if (!_views.TryGetValue(id, out var view))
+            {
+                // Making a view's renderer takes long: those of a scene with many cameras come one a frame.
+                if (madeOne && !SceneRenderer3D.Repeatable) continue;
+                madeOne = true;
                 _views[id] = view = new View(new SceneRenderer3D(graphics, resources, owner.Path, owner) { ViewOf = id });
+            }
             if (view.Width != width || view.Height != height)
             {
                 graphics.Views.Forget(id);
