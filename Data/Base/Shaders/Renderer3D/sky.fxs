@@ -33,7 +33,8 @@ uniform Sky : 5 {
     vec4 sky_cloud_layer;
     vec4 sky_cloud_wind;
     vec4 sky_cloud_march;
-    // The time in seconds, and the cloud picture's width and height in texels.
+    // The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is up the
+    // world's y axis, in metres (w).
     vec4 sky_clock;
     uint sky_flags;
     uint sky_frame;

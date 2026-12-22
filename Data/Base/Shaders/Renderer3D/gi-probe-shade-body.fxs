@@ -45,10 +45,14 @@ compute(64) {
     float voxel = gi_read_in_the_open;
     if (ray.w < 0.5) {
         radiance = ambient.rgb;
-        if ((light_flags & lighting_has_sky) != 0u) {
-            radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, 0.5);
-        }
         distance_to = ray_missed;
+        if ((light_flags & lighting_has_sky) != 0u) {
+            radiance = sky_reached(origin, dir, 0.5);
+            // No sky that way: a mirror takes the probe's dark, not the sky's own picture.
+            if (goes_underground(origin, dir)) {
+                distance_to = gi_probe_settings.z * gi_probe_cascades[cascade].w;
+            }
+        }
     } else if (ray.w > 2.5) {
         probes_share = vec3(1.0);
     } else {

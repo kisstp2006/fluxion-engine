@@ -29,6 +29,22 @@ vec3 environment_specular(ivec2 block, int block_side, vec3 dir, float roughness
     return result;
 }
 
+// Whether a ray from origin along dir begins under the planet's ground and goes on down, into the dark. Probes stand
+// there, under a floor laid on the ground: seeing sunlit ground below them, they would light what is on the floor from
+// under it.
+bool goes_underground(vec3 origin, vec3 dir) {
+    return origin.y < sky_clock.w && dir.y < 0.0;
+}
+
+// The sky's light a ray from origin along dir reaches, having met nothing in the world, as a surface of the roughness
+// given mirrors it, in nits.
+vec3 sky_reached(vec3 origin, vec3 dir, float roughness) {
+    if (goes_underground(origin, dir)) {
+        return vec3(0.0);
+    }
+    return environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, roughness);
+}
+
 // What a block's irradiance map gives a surface facing n: the light it takes in over pi, in nits.
 vec3 environment_diffuse(ivec2 block, int block_side, vec3 n) {
     level_of(block_side, 5);

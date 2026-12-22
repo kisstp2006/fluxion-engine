@@ -26,7 +26,7 @@ compute(64) {
     float spacing = gi_probe_cascades[cascade].w;
     vec3 origin = vec3(place) * spacing + offset;
     vec3 dir = probe_ray(local_index);
-    float most = 100000.0;
+    float most = out_of_the_field;
     // A probe standing in something has each ray say how far it is out that way, as a back face: the nearest is
     // the way out.
     if (field_inside(origin)) {

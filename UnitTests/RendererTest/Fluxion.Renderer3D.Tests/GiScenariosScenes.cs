@@ -80,6 +80,7 @@ static partial class GiScenarios
     /// is as without it.</summary>
     private static void Antialiased(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, string what)
     {
+        const int FillingFrames = 300, PicturesAveraged = 12, FramesApart = 20;
         float Mean(float[] picture)
         {
             var sum = 0.0;
@@ -92,7 +93,13 @@ static partial class GiScenarios
             using var stage = house.Stage;
             stage.Camera.Get<Camera3D>().Value.Jitter = jitter;
             Look(stage, new Vector3(-1.5f, 1.6f, 3.5f), new Vector3(-Width / 2, 1, -Depth / 2));
-            return Mean(Inspect(stage, $"{what}, the house {(jitter ? "with" : "without")} temporal antialiasing", folder, $"house-taa-{jitter}", check));
+            Inspect(stage, $"{what}, the house {(jitter ? "with" : "without")} temporal antialiasing", folder, $"house-taa-{jitter}", check);
+            // The light goes on filling the rooms, bounce by bounce, and then wanders a little about what it comes to.
+            using var target = new Target(stage);
+            target.Draw(FillingFrames);
+            var light = 0f;
+            for (var picture = 0; picture < PicturesAveraged; picture++) light += Mean(target.Draw(FramesApart)) / PicturesAveraged;
+            return light;
         }
         var (with, without) = (Drawn(true), Drawn(false));
         check(Limit.Below(MathF.Abs(with / without - 1), 0.05f), $"{what}, the house with temporal antialiasing: its light is as without ({with / without - 1:P1} off)");

@@ -53,7 +53,7 @@ vec3 hit_irradiance(vec3 p, vec3 n, float voxel) {
         vec3 toward = -light_at(light, light_texel_way).xyz;
         float n_l = dot(n, toward);
         if (n_l > 0.0) {
-            irradiance = irradiance + light_at(light, light_texel_colour).rgb * (n_l * field_shadow(lifted, toward, 100000.0));
+            irradiance = irradiance + light_at(light, light_texel_colour).rgb * (n_l * field_shadow(lifted, toward, out_of_the_field));
         }
     }
     [[dont_unroll]] for (uint at = 0u; at < gi_light_count; at = at + 1u) {

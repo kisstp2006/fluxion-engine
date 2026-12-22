@@ -15,6 +15,8 @@ namespace Fluxion.Renderer3D;
 internal sealed class SkyRenderer3D : IDisposable
 {
     private const float MetresPerKilometre = 1000;
+    /// <summary>The least height over the ground the sky is seen from, in metres.</summary>
+    private const float LeastEyeHeight = 1;
     private const int SecondsPerDay = 86_400;
     public const uint UniformSlot = 5, AtlasSlot = 0;
     public const uint TransmittanceWidth = 256, TransmittanceHeight = 64, MultiscatterSide = 32, SkyViewWidth = 192, SkyViewHeight = 108;
@@ -176,7 +178,10 @@ internal sealed class SkyRenderer3D : IDisposable
             return;
         }
         _model = new AtmosphereModel(sky);
-        var eyeRadius = _model.Bottom + MathF.Max(camera.Eye.Y + sky.Altitude, 1) / MetresPerKilometre;
+        // An eye under the ground is taken as just over it, and the ground as just under the eye.
+        var eyeHeight = camera.Eye.Y + sky.Altitude;
+        var groundHeight = eyeHeight > 0 ? -sky.Altitude : camera.Eye.Y - LeastEyeHeight;
+        var eyeRadius = _model.Bottom + MathF.Max(eyeHeight, LeastEyeHeight) / MetresPerKilometre;
         var block = new SkyBlock
         {
             Planet = new Vector4(_model.Bottom, _model.Top, eyeRadius, MathF.Max(sky.AerialRange, 1)),
@@ -187,7 +192,7 @@ internal sealed class SkyRenderer3D : IDisposable
             GroundAlbedo = new Vector4(_model.GroundAlbedo, _model.GroundAlbedo, _model.GroundAlbedo, 0),
             Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0), MathF.Max(sky.StarBrightness, 0)),
             Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), 0, 0, 0),
-            Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, 0),
+            Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, groundHeight),
             Flags = SkyBlock.HasSky,
             Frame = (uint)frame,
             AerialTop = _leader is null ? 0 : AerialSide,
@@ -272,7 +277,7 @@ internal sealed class SkyRenderer3D : IDisposable
             Math.Clamp(sky.CloudCoverage, 0, 1), MathF.Max(sky.CloudDensity, 0) * CloudExtinction);
         block.CloudWind = new Vector4((float)-windX, (float)-windZ, (float)(1 / tile), Math.Clamp(sky.CloudShadows, 0, 1));
         block.CloudMarch = new Vector4(steps, lightSteps, MathF.Max(sky.CloudDistance, 100), _cloudHistory && !resized ? CloudGather : CloudFirstGather);
-        block.Clock = new Vector4(block.Clock.X, pictureWidth, pictureHeight, 0);
+        block.Clock = block.Clock with { Y = pictureWidth, Z = pictureHeight };
         block.Flags |= SkyBlock.HasClouds;
     }
 
