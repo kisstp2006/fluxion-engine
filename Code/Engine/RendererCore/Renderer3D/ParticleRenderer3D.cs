@@ -242,7 +242,7 @@ internal sealed class ParticleRenderer3D : IDisposable
             TangentialDamping = new Vector4(settings.TangentialAccelMin, settings.TangentialAccelMax, settings.DampingMin, settings.DampingMax),
             Turning = new Vector4(settings.AngleMin, settings.AngleMax, settings.SpinMin, settings.SpinMax),
             Scales = new Vector4(settings.ScaleMin, settings.ScaleMax, settings.ScaleEnd, settings.Size),
-            Colour = Linear(settings.Color), ColourRandom = Linear(settings.ColorRandom), ColourEnd = Linear(settings.ColorEnd),
+            Colour = settings.Color.Linear, ColourRandom = settings.ColorRandom.Linear, ColourEnd = settings.ColorEnd.Linear,
             Frames = new Vector4(settings.FramesAcross, settings.FramesDown, settings.FrameSpeed, settings.SoftDistance),
             Stretch = new Vector4(settings.Stretch, picture, 0, 0),
             Places = emitter.Places, Seed = emitter.Seed, CycleBase = cycleBase, Flags = flags, Capacity = capacity,
@@ -288,8 +288,6 @@ internal sealed class ParticleRenderer3D : IDisposable
     }
 
     /// <summary>A colour in linear light, its alpha as it is.</summary>
-    private static Vector4 Linear(Color colour) => new(LightList.Linear(colour), colour.A);
-
     private void Write<T>(int slot, in T block) where T : unmanaged
     {
         if ((slot + 1) * SlotBytes > _bytes.Length) Array.Resize(ref _bytes, Math.Max(_bytes.Length * 2, (slot + 1) * SlotBytes));

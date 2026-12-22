@@ -287,8 +287,8 @@ internal sealed class PostRenderer3D : IDisposable
             var white = new Vector3(1 + 0.16f * temperature, 1 + 0.02f * temperature, 1 - 0.16f * temperature);
             white /= Vector3.Dot(white, new Vector3(0.2126f, 0.7152f, 0.0722f));
             _block.Balance = new Vector4(white, MathF.Max(environment.Contrast, 0));
-            _block.ShadowTint = new Vector4(Linear(environment.ShadowTint), MathF.Max(environment.Saturation, 0));
-            _block.HighlightTint = new Vector4(Linear(environment.HighlightTint), 0);
+            _block.ShadowTint = new Vector4(environment.ShadowTint.LinearRgb, MathF.Max(environment.Saturation, 0));
+            _block.HighlightTint = new Vector4(environment.HighlightTint.LinearRgb, 0);
         }
         var grading = (environment.Saturation, environment.Contrast, environment.Temperature, environment.ShadowTint, environment.HighlightTint);
         var regrade = GradedOn && _gradedWith != grading;
@@ -322,12 +322,6 @@ internal sealed class PostRenderer3D : IDisposable
     public readonly record struct Frame(
         Camera3D Lens, DepthOfField3D? Focus, MotionBlur3D? Blur, Environment3D Environment, Vector2 Jitter, float Delta, long Number,
         bool Lit, bool Upscaled, bool Smaa, bool LinearTarget, uint MirrorWidth = 0, uint MirrorHeight = 0);
-
-    private static Vector3 Linear(Core.Graphics.Color colour)
-    {
-        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
-        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
-    }
 
     /// <summary>The Picture block, the copy for the glow's <paramref name="level"/>.</summary>
     public void Bind(CommandList list, int level = 0) =>

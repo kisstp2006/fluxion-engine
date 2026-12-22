@@ -347,7 +347,7 @@ internal sealed class CharacterDecals3D : IDisposable
         var (middle, reach) = (box.Translation, DecalList3D.Reach(box));
         var block = new StampBlock();
         GpuScene.Rows(inverse, out block.BoxX, out block.BoxY, out block.BoxZ);
-        var colour = LightList.Linear(decal.Color);
+        var colour = decal.Color.LinearRgb;
         block.Colour = new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1));
         block.Pictures = new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.SurfaceTexture), NoPicture, NoPicture);
         block.Blends = new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1), Math.Clamp(decal.MetallicBlend, 0, 1), Math.Clamp(decal.OcclusionBlend, 0, 1), 0);

@@ -30,7 +30,7 @@ static class Lighting
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Bins, Faces, Curves, Outputs, Dither, Temporal, Exposure, Local, Wild];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Bins, Faces, Curves, Outputs, Dither, Temporal, EmptyBehind, Exposure, Local, Wild];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -370,6 +370,33 @@ static class Lighting
             Expose(stage, Grey * 1000 / MathF.PI, 0.3f);
             return stage;
         }
+    }
+
+    /// <summary>A grey box moving over an empty background as grey, gathered over frames: where it was, the background is
+    /// as it is elsewhere, with nothing of how the box covered it left.</summary>
+    private static void EmptyBehind(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int frames = 24, mostOff = 1;
+        const float step = 0.08f;
+        using var stage = Lit(graphics, files, path, out _);
+        foreach (var chunk in stage.World.Entities.Query<World3D>()) chunk.Column<World3D>(0)[0].Background = new Vector4(0.3f, 0.3f, 0.3f, 1);
+        stage.Camera.Get<Camera3D>().Value.Jitter = true;
+        var box = stage.Place(stage.Mesh("box", Mesh3D.Box(Vector3.One, Matte(stage, "black", new Vector4(0, 0, 0, 1)))), default);
+        byte[] picture = [];
+        for (var frame = 0; frame < frames; frame++)
+        {
+            box.Get<Transform3D>().Value.Position = new Vector3(-1.5f + frame * step, 0, 0);
+            picture = stage.Draw();
+        }
+        // The row through the box's middle, from the picture's left to just before where the box is now.
+        var width = (int)graphics.Width;
+        var row = (int)graphics.Height / 2 * width * 4;
+        byte background = picture[row];
+        var (at, unlike) = (0, 0);
+        for (; at < width && picture[row + at * 4] > background / 2; at++)
+            if (Math.Abs(picture[row + at * 4] - background) > mostOff) unlike++;
+        // The box's own softened edge is a pixel or two.
+        check(at > width / 4 && Limit.AtMost(unlike, 2), $"{path}: a box moving over an empty background leaves nothing behind it ({unlike} of {at} pixels unlike)");
     }
 
     /// <summary>A glowing wall filling the picture, metered: 50 nits and 5000 come to the same grey; one of a ten

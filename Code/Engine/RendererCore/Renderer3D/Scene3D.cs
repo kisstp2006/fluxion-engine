@@ -30,6 +30,16 @@ public sealed class Scene3D : WorldModule
     /// before the first.</summary>
     public CameraView3D? Seen { get; internal set; }
 
+    /// <summary>The picture's size in pixels when it was <see cref="Seen"/>.</summary>
+    public Vector2 SeenSize { get; internal set; }
+
+    /// <summary>The ray into the world through <paramref name="pointer"/>, as the last frame showed it: what is under the
+    /// mouse is what this ray meets first.
+    /// <code>
+    /// if (scene.RayThrough(Input.Mouse.Position) is var (from, along)) hit = physics.CastRay(from, from + along * 100);
+    /// </code></summary>
+    public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer) => Seen?.RayThrough(pointer, SeenSize);
+
     protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms3D>();
 
     /// <summary>Where the world's entities are, for the renderer to place its lights.</summary>

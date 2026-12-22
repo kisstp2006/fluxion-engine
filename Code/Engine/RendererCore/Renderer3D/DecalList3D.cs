@@ -282,14 +282,14 @@ internal sealed class DecalList3D : IDisposable
         Put(record, 0, x);
         Put(record, 1, y);
         Put(record, 2, z);
-        var colour = LightList.Linear(decal.Color);
+        var colour = decal.Color.LinearRgb;
         Put(record, 3, new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1) * fade));
         Put(record, 4, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), _materials.CodeOf(decal.SurfaceTexture),
             _materials.CodeOf(decal.EmissionTexture)));
         var order = Math.Clamp(decal.SortOrder - LeastOrder, 0, OrderLevels - 1);
         Put(record, 5, new Vector4(Math.Clamp(decal.Roughness, 0, 1), Math.Clamp(decal.Metallic, 0, 1), Math.Clamp(decal.NormalBlend, 0, 1) * fade,
             (float)order * Numbers + _number[slot]));
-        var emission = LightList.Linear(decal.Emission) * MathF.Max(decal.EmissionIntensity, 0);
+        var emission = decal.Emission.LinearRgb * MathF.Max(decal.EmissionIntensity, 0);
         Put(record, 6, new Vector4(emission, Math.Clamp(decal.EmissionBlend, 0, 1) * fade));
         Put(record, 7, new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1) * fade, Math.Clamp(decal.MetallicBlend, 0, 1) * fade,
             Math.Clamp(decal.OcclusionBlend, 0, 1) * fade, SideOf(decal)));

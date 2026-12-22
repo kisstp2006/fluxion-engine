@@ -97,6 +97,7 @@ internal sealed class ShadowRenderer3D : IDisposable
 
     /// <summary>The views planned for the last frame, for the tests.</summary>
     internal int PlannedViews => _planner.ViewCount;
+    internal ShadowPlanner Planner => _planner;
     private RenderGraph? _graph;
     private GraphResource _gStill, _gLive, _gHiz, _gMoments, _gFrameDepth, _gCounters, _gArguments, _gItems, _gSorted, _gClusters;
     private GraphResource _gVertices, _gIndices, _gJobs, _gMoving, _gHizPieces, _gMomentPieces;

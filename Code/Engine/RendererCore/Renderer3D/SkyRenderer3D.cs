@@ -203,7 +203,7 @@ internal sealed class SkyRenderer3D : IDisposable
                 ref readonly var light = ref lights[row];
                 if (light.Body == CelestialBody3D.None || !transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
                 var toward = -at.Forward;
-                var lux = new Vector4(Linear(light.Color) * MathF.Max(light.Illuminance, 0), sky.SunDisc ? 1 : 0);
+                var lux = new Vector4(light.Color.LinearRgb * MathF.Max(light.Illuminance, 0), sky.SunDisc ? 1 : 0);
                 var radius = MathF.Max(light.AngularSize, 0) * 0.5f;
                 if (light.Body == CelestialBody3D.Sun && !sunSeen)
                 {
@@ -288,12 +288,6 @@ internal sealed class SkyRenderer3D : IDisposable
         other.Planet.X == _lastAir.Planet.X && other.Planet.Y == _lastAir.Planet.Y && other.Rayleigh == _lastAir.Rayleigh
         && other.MieScattering == _lastAir.MieScattering && other.MieExtinction == _lastAir.MieExtinction && other.OzoneAbsorption == _lastAir.OzoneAbsorption
         && other.GroundAlbedo == _lastAir.GroundAlbedo;
-
-    private static Vector3 Linear(Fluxion.Core.Graphics.Color colour)
-    {
-        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
-        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
-    }
 
     /// <summary>The passes that make the sky's lookups and aerial perspective, in <paramref name="graph"/>.</summary>
     public void Build(RenderGraph graph)

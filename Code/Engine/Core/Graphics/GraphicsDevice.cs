@@ -52,6 +52,8 @@ public readonly record struct WorldView3D(System.Numerics.Matrix4x4 ViewProjecti
 public static class RenderOrder
 {
     public const int World = 0;
+    /// <summary>The 2D world, over a 3D one where a game has both, whichever of their plugins it names first.</summary>
+    public const int World2D = 50;
     public const int Debug = 100;
     public const int Interface = 200;
     public const int Tools = 300;

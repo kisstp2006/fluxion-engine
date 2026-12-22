@@ -95,7 +95,7 @@ internal sealed class LightList : IDisposable
                 ref readonly var light = ref lights[row];
                 var record = NextSun();
                 // A sun or moon of the world's sky gives what the air lets through of its light.
-                var colour = Linear(light.Color) * light.Illuminance * (sky is null ? Vector3.One : sky.Tint(light, at.Forward));
+                var colour = light.Color.LinearRgb * light.Illuminance * (sky is null ? Vector3.One : sky.Tint(light, at.Forward));
                 Put(record, 1, at.Forward, KindSun);
                 Put(record, 2, colour, light.Specular);
                 Put(record, 3, Vector3.Zero, NoPicture);
@@ -124,7 +124,7 @@ internal sealed class LightList : IDisposable
                 if (fade <= 0 || light.Range <= 0) continue;
                 var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
                 var before = BinnedCount;
-                AddPointLike(at, KindPoint, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                AddPointLike(at, KindPoint, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     Vector2.Zero, 0, Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindPoint, at, light.Range, light.Radius, 0, shadows[row]);
@@ -149,7 +149,7 @@ internal sealed class LightList : IDisposable
                 var softening = (1 - outer) * Math.Clamp(light.Blend, 0, 1);
                 var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
                 var before = BinnedCount;
-                AddPointLike(at, KindSpot, Linear(light.Color) * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
+                AddPointLike(at, KindSpot, light.Color.LinearRgb * (candela * fade), light.Range, light.Radius, light.Specular, band, light.Cookie,
                     new Vector2(scale, -outer * scale), MathF.Tan(angle), Dust(light.Volumetric, light.FastMoving), viewRow);
                 if (BinnedCount > before && shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     AskLamp(entities[row], before, KindSpot, at, light.Range, light.Radius, MathF.Tan(angle), shadows[row]);
@@ -214,12 +214,6 @@ internal sealed class LightList : IDisposable
 
     /// <summary>How far along the view a point is, as a row: dot(row.xyz, point) + row.w. The view looks down -z.</summary>
     public static Vector4 ViewDepthRow(in Matrix4x4 view) => new(-view.M13, -view.M23, -view.M33, -view.M43);
-
-    internal static Vector3 Linear(Color colour)
-    {
-        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
-        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
-    }
 
     private static float Fade(bool fades, float begin, float length, Vector3 place, Vector3 eye)
     {
@@ -296,7 +290,7 @@ internal sealed class LightList : IDisposable
         Flags |= HasAreas;
         Put(record, 0, at.Position, light.Range);
         Put(record, 1, at.Forward, kind);
-        Put(record, 2, Linear(light.Color) * (nits * fade), light.Specular);
+        Put(record, 2, light.Color.LinearRgb * (nits * fade), light.Specular);
         Put(record, 3, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
         Put(record, 4, at.Right * (width * 0.5f), CookieOf(light.Cookie));
         Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), Dust(light.Volumetric, light.FastMoving));

@@ -244,10 +244,10 @@ internal sealed class ToonRenderer3D : IDisposable
                     overrides = Math.Clamp(rig.Override, 0, 1);
                     key = Way(rig.KeyDirection, rig.FollowCamera, fromView);
                     texels[KeyTexel] = new Vector4(key, overrides);
-                    texels[KeyLightTexel] = new Vector4(Linear(rig.KeyColor) * rig.KeyIlluminance, 0);
+                    texels[KeyLightTexel] = new Vector4(rig.KeyColor.LinearRgb * rig.KeyIlluminance, 0);
                     texels[RimTexel] = new Vector4(Way(rig.RimDirection, rig.FollowCamera, fromView), 0);
-                    texels[RimLightTexel] = new Vector4(Linear(rig.RimColor) * rig.RimIlluminance, 0);
-                    texels[FillTexel] = new Vector4(Linear(rig.FillColor) * rig.FillIntensity, 0);
+                    texels[RimLightTexel] = new Vector4(rig.RimColor.LinearRgb * rig.RimIlluminance, 0);
+                    texels[FillTexel] = new Vector4(rig.FillColor.LinearRgb * rig.FillIntensity, 0);
                 }
                 var byKey = overrides >= KeyTakesShadow && key != Vector3.Zero;
                 if (characters[row].OwnShadow && (byKey || mainSun >= 0) && _tiles < MostTiles)
@@ -270,7 +270,7 @@ internal sealed class ToonRenderer3D : IDisposable
         header[0] = new Vector4(MathF.Max(settings.Bands, 0), MathF.Max(settings.Floor, 0), settings.OwnTonemap ? (float)settings.Tonemap : -1, 0);
         header[1] = new Vector4(settings.LineWidth * lineScale, MathF.Max(settings.LineDepth, 0.0001f), MathF.Max(settings.LineCrease, 0),
             Math.Clamp(settings.LineStrength, 0, 1));
-        header[2] = new Vector4(Linear(settings.LineColor), settings.LineWidest * lineScale);
+        header[2] = new Vector4(settings.LineColor.LinearRgb, settings.LineWidest * lineScale);
         header[3] = new Vector4(night, mainSun, 0, 0);
         MemoryMarshal.AsBytes(_texels.AsSpan()).CopyTo(_block.AsSpan(HeaderBytes));
         _device.UpdateBuffer<byte>(_blockBuffer, 0, _block);
@@ -298,7 +298,7 @@ internal sealed class ToonRenderer3D : IDisposable
             {
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 ref readonly var light = ref lights[row];
-                var shines = Vector3.Dot(Linear(light.Color), new Vector3(0.2126f, 0.7152f, 0.0722f)) * light.Illuminance;
+                var shines = Vector3.Dot(light.Color.LinearRgb, new Vector3(0.2126f, 0.7152f, 0.0722f)) * light.Illuminance;
                 if (shines > brightest) (index, brightest, toward) = (at, shines, -placed.Forward);
                 if (light.Body == CelestialBody3D.Sun)
                 {
@@ -496,12 +496,6 @@ internal sealed class ToonRenderer3D : IDisposable
     {
         var t = Math.Clamp((value - low) / (high - low), 0, 1);
         return t * t * (3 - 2 * t);
-    }
-
-    private static Vector3 Linear(Color colour)
-    {
-        static float Decoded(float value) => value <= 0.04045f ? value / 12.92f : MathF.Pow((value + 0.055f) / 1.055f, 2.4f);
-        return new Vector3(Decoded(colour.R), Decoded(colour.G), Decoded(colour.B));
     }
 
     public void Dispose()
