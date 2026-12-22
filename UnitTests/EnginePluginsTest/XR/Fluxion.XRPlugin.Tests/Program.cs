@@ -615,6 +615,24 @@ using (var run = WithHeadset())
     Check(HeadOf(camera).IsAlive && tracked == controllers.Length, $"while the head and both controllers are followed: {tracked} tracked");
 }
 
+// ---- AScaledRigHandsOverItsDepthInMetres ---------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    const float WorldPerMetre = 2;
+    var world = run.Application.State!.World;
+    var origin = world.Spawn(new Transform3D { Scale = new Vector3(WorldPerMetre) }, new XrOrigin3D());
+    var head = world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far));
+    head.SetParent(origin);
+    RunFrames(run.Application, StartingFrames);
+    run.Simulated.Show();
+    run.Simulated.Focus();
+    RunFrames(run.Application, Frames);
+    var view = run.Simulated.LastFrame.Layers[0].Views[0];
+    Check(view.DepthPresent && Math.Abs(view.NearZ - Far / WorldPerMetre) < 0.001f && Math.Abs(view.FarZ - Near / WorldPerMetre) < 0.0001f,
+          $"an eye of a rig twice as large as the room hands its planes over in the room's metres: {view.DepthPresent}, {view.NearZ}, {view.FarZ}");
+}
+
 // ---- AGameRigIsFollowedAndLetGo ------------------------------------------------------------------
 
 using (var run = WithHeadset())
