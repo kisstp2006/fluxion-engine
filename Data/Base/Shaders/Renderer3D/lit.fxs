@@ -180,12 +180,12 @@ vec3 light_through(vec3 n, vec3 l, vec3 colour) {
     return translucency.rgb * colour * behind;
 }
 
-// One light's light leaving p toward the eye: the surface is n and v, the geometric normal face, its diffuse colour,
+// One light's light leaving p toward the eye: the surface is n and v, the geometric normal face, the vertices' vertex_n, its diffuse colour,
 // f0, (alpha, f90, what of the base is left under its coat and sheen, roughness widened by the pixel) in surface, how
 // far the normal spreads over the pixel, the gloss's compensation, the coat (factor, alpha, roughness widened by the
 // pixel) and its normal, the sheen (colour times what it throws back, roughness), the grain (alpha along, across,
 // strength) and its tangent, the thin film's Fresnel and amount, and what transmission lets through.
-vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, vec3 diffuse_colour, vec3 f0, vec4 surface,
+vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, vec3 vertex_n, float n_v, vec3 diffuse_colour, vec3 f0, vec4 surface,
                     float pixel_spread, vec3 compensation, vec4 coat, vec3 coat_normal, vec4 sheen, vec4 grain,
                     vec3 grain_tangent, vec4 film, vec3 transmitted) {
     vec4 placed = light_at(index, light_texel_place);
@@ -384,8 +384,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         }
     }
     if (point_like) {
-        // A normal map tilted toward the light on a face turned away from it is not lit.
-        float terminator = smoothstep(-0.05, 0.05, dot(face, toward));
+        // A normal map tilted toward the light on a surface turned away from it is not lit: the smooth one, as the
+        // light's end would follow the flat faces' edges.
+        float terminator = smoothstep(-0.05, 0.05, dot(vertex_n, toward));
         vec3 behind = compiled(material_translucent) ? light_through(n, toward, colour) : vec3(0.0);
         if (compiled(material_openpbr) && open_drawn != 0u) {
             return open_shine(n, v, toward, diffuse_share, spread, tint.w, colour * terminator) + behind;
@@ -409,7 +410,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         shadowed = terminator > 0.0;
     }
     if (shadowed) {
-        result = result * shadow_toward(index, kind == light_sun, p, face, toward, shadow_reach);
+        result = result * shadow_toward(index, kind == light_sun, p, face, vertex_n, toward, shadow_reach);
     }
     // A body of the sky is shaded by the clouds between it and the point.
     if (kind == light_sun && light_at(index, light_texel_up).x > 0.5) {
@@ -739,7 +740,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
                 if (frame_has(lights_have_probes) && uint(light_at(index, light_texel_way).w + 0.5) == light_probe) {
                     probe_take(index, here, n, reflect(-v, n), reflect(-v, coat_normal), roughness, coat.z, compiled(material_clearcoat) && coat.x > 0.0);
                 } else {
-                    light = light + light_response(index, here, n, v, face, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
+                    light = light + light_response(index, here, n, v, face, vertex_normal, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
                                                    coat_normal, sheen, grain, grain_tangent, film, transmitted);
                 }
             }

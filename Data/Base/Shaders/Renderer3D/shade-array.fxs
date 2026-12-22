@@ -33,6 +33,8 @@ varying int mirrored;
 // Its place on the lightmap, where lightmapped is one.
 varying vec2 lightmap_uv;
 varying int lightmapped;
+// The vertex's place along its normal, from the eye, for the shadows (begin_shadow_rise).
+varying float along_normal;
 
 #include "shade-pixel.fxs"
 
@@ -42,6 +44,7 @@ vertex {
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);
     normal = unfolded(normal_word);
+    along_normal = dot(place - eye_place.xyz, normal);
     smooth_grain = vertex_tangent(facing_word);
     uv = picture_place;
     material = int(material_number);
@@ -58,6 +61,7 @@ fragment {
     vec2 motion = (now_place.xy / now_place.w - before_place.xy / before_place.w) * vec2(0.5, -0.5);
     bool back_face = mirrored != 0 ? front_facing : !front_facing;
     gi_lightmap_place = lightmapped != 0 ? lightmap_uv : vec2(-1.0);
+    begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
     // The surface for the next frame's screen reflections: how rough it is, or one where they leave it be, and how far
     // along the view it is, which tells that frame whether its surface there is this one.
