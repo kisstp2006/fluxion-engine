@@ -28,13 +28,29 @@ internal sealed class WorldInterfaces(
     }
 
     private readonly Dictionary<EntityId, Surface> _surfaces = [];
+    /// <summary>The textures shown of views drawn elsewhere, by the entity that draws each.</summary>
+    private readonly Dictionary<EntityId, Texture> _views = [];
     private readonly List<EntityId> _removed = [];
     private GameWorld? _world;
     private Graphics2D? _graphics2D;
     private EntityId _drawing;
 
-    public InterfaceAssets.Picture? PictureOf(EntityId id) =>
-        _surfaces.TryGetValue(id, out var surface) ? assets.External(surface.Texture, surface.Width, surface.Height) : null;
+    /// <summary>The picture <paramref name="id"/> draws: a separate 2D world's, or that of anything else that publishes one,
+    /// such as a 3D camera with a picture of its own.</summary>
+    public InterfaceAssets.Picture? PictureOf(EntityId id)
+    {
+        if (_surfaces.TryGetValue(id, out var surface)) return assets.External(surface.Texture, surface.Width, surface.Height);
+        var drawn = graphics.Views.TryGet(id, out var view);
+        // One drawn at a new size has a new texture.
+        if (_views.TryGetValue(id, out var before) && (!drawn || before != view.Texture))
+        {
+            assets.ForgetExternal(before);
+            _views.Remove(id);
+        }
+        if (!drawn) return null;
+        _views[id] = view.Texture;
+        return assets.External(view.Texture, view.Width, view.Height);
+    }
 
     public Ui? LayoutOf(Entity entity)
     {
@@ -96,7 +112,7 @@ internal sealed class WorldInterfaces(
                 {
                     var layout = new Ui();
                     layout.SetMeasurer(&UserInterface.Measure, &UserInterface.LineHeight, (void*)assets.Context);
-                    var controls = new ControlTree(world) { ViewPicture = PictureOf };
+                    var controls = new ControlTree(world) { ViewPicture = PictureOf, CanDraw = renderer.CanDraw };
                     surface = new Surface(layout, controls, MakeTexture(width, height), width, height);
                     _surfaces.Add(entity.Id, surface);
                     graphics.Views.Publish(entity.Id, surface.Texture, width, height);
@@ -136,7 +152,7 @@ internal sealed class WorldInterfaces(
                 var commands = surface.Layout.End();
                 surface.Open = false;
                 assets.Upload();
-                renderer.Draw(commands, target, time);
+                renderer.Draw(commands, target, time, surface.Controls.Shaded);
             }
         }
     }
@@ -208,6 +224,8 @@ internal sealed class WorldInterfaces(
         _removed.Clear();
         _removed.AddRange(_surfaces.Keys);
         foreach (var id in _removed) Remove(id);
+        foreach (var texture in _views.Values) assets.ForgetExternal(texture);
+        _views.Clear();
     }
 
     public void Dispose()
