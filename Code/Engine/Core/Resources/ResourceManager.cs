@@ -38,6 +38,8 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
     private readonly GameFiles _files;
     private Store?[] _stores = [];
+    /// <summary>What reads a file whose parts are resources of their own, by its extension.</summary>
+    private readonly Dictionary<string, Action<string>> _wholes = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Decoded on loading threads, waiting for the game's thread to make them.</summary>
     private readonly ConcurrentQueue<Decoding> _decoded = new();
     private int _pending;
@@ -88,6 +90,27 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             }
     }
 
+    internal AssetDatabase Assets => _files.Assets;
+
+    /// <summary>Has <paramref name="load"/> load a file ending in <paramref name="extension"/>, <c>.glb</c>, when a part of
+    /// it is asked for that is not here yet: it adds each part it makes at the file's path, a <c>#</c> and the part's
+    /// name.</summary>
+    public void AddWhole(string extension, Action<string> load)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(extension);
+        ArgumentNullException.ThrowIfNull(load);
+        _wholes[extension] = load;
+    }
+
+    /// <summary>Loads the file <paramref name="key"/> is a part of, for its parts to be found.</summary>
+    private bool TryLoadWhole(string key)
+    {
+        var split = key.IndexOf(AssetDatabase.PartSeparator);
+        if (split < 0 || !_wholes.TryGetValue(Path.GetExtension(key[..split]), out var load)) return false;
+        load(key[..split]);
+        return true;
+    }
+
     private Store<T> StoreOf<T>() where T : class =>
         StoreOrNull<T>() ?? throw new InvalidOperationException($"nothing loads a {typeof(T).Name}: give the resources a loader for it first");
 
@@ -105,7 +128,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     private string KeyOf(string path)
     {
         if (path.StartsWith(AssetId.Scheme, StringComparison.Ordinal))
-            return AssetId.TryParse(path, out var id) && _files.Assets.PathOf(id) is { } found ? found : path;
+            return _files.Assets.PathOf(path) ?? path;
         if (path.StartsWith(GameFiles.ProjectScheme, StringComparison.Ordinal) || path.StartsWith(GameFiles.UserScheme, StringComparison.Ordinal)
             || path.StartsWith(GameFiles.ProgramScheme, StringComparison.Ordinal)) return path;
         return Path.GetFullPath(path);
@@ -124,7 +147,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         ObjectDisposedException.ThrowIf(_disposed, this);
         var store = StoreOf<T>();
         var key = KeyOf(path);
-        if (store.TryFind(key, out var slot))
+        if (store.TryFind(key, out var slot) || TryLoadWhole(key) && store.TryFind(key, out slot))
         {
             store.At(slot).Holders++;
             if (store.At(slot).State == ResourceState.Loading) LoadNow(store, slot);
@@ -175,13 +198,14 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
     /// <summary>The resource at <paramref name="path"/>, decoded on a loading thread and made by a later
     /// <see cref="Update"/>; until then <see cref="Get{T}"/> finds nothing. One loaded or loading already is
-    /// shared.</summary>
+    /// shared. A part of a file that is not loaded yet has the whole file loaded at once: load the file in the background
+    /// first.</summary>
     public Handle<T> LoadAsync<T>(string path) where T : class
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var store = StoreOf<T>();
         var key = KeyOf(path);
-        if (store.TryFind(key, out var slot))
+        if (store.TryFind(key, out var slot) || TryLoadWhole(key) && store.TryFind(key, out slot))
         {
             store.At(slot).Holders++;
             return store.HandleAt(slot);

@@ -226,6 +226,22 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     var unmade = world.Spawn(Transform3D.At(0, 3, 0), new RigidBody3D(), Collider3D.Triangles(ground));
     world.Step();
     Check(physics.ShapeOf(unmade.Id).IsNone, "a mesh on a body that moves makes no shape");
+
+    // A mesh no one has put there is asked for once, of what reads models.
+    var found = new AssetId(Fluxion.Id.Uuid.FromUInt128(3));
+    var missing = new AssetId(Fluxion.Id.Uuid.FromUInt128(4));
+    var asked = 0;
+    world.ModuleOrAdd<MeshShapes>().Find = id =>
+    {
+        asked++;
+        return id == found ? new MeshShape([new(-10, 0, -10), new(10, 0, -10), new(10, 0, 10), new(-10, 0, 10)], [0, 2, 1, 0, 3, 2]) : null;
+    };
+    world.Spawn(Transform3D.At(40, 0, 0), Collider3D.Triangles(found));
+    world.Spawn(Transform3D.At(80, 0, 0), Collider3D.Triangles(missing));
+    var ball = world.Spawn(Transform3D.At(40, 2, 0), new RigidBody3D(), Collider3D.Sphere(0.5f));
+    Steps(world, 150);
+    Check(MathF.Abs(ball.Get<Transform3D>().Value.Position.Y - 0.5f) < 0.03f, $"a ball rests on a model's mesh: {ball.Get<Transform3D>().Value.Position.Y}");
+    Check(asked == 2, $"each mesh is looked for once, there or not: {asked}");
 }
 
 // ---- Scenes and the scripting API ----------------------------------------------------------------

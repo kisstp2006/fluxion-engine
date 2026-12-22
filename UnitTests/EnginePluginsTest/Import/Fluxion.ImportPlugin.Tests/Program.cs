@@ -234,6 +234,31 @@ AssetId animationsId;
     }
 }
 
+{
+    // A model's mesh named by a scene before anything has read the model.
+    using var application = new GameApplication(new GameApplicationOptions
+    {
+        Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+        Plugins = ["Import", "Animation", "Renderer3D"],
+    });
+    var armId = application.Files.Assets.EnsureId("res://models/arm.glb");
+    var part = armId + "#mesh/0";
+    File.WriteAllText(Path.Combine(folder, "part.scene"), $$"""
+        { "fluxion_scene": 3, "entities": [{ "uuid": "{{Uuid.Random()}}", "name": "Hand", "MeshInstance3D": { "mesh": "{{part}}" } }] }
+        """);
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var hand = application.State.LoadScene("res://part.scene")[0].Get<MeshInstance3D>().Value.Mesh;
+    Check(application.Resources.Get(hand) is { } && application.Resources.IdOf(hand) == armId.Part("mesh/0"),
+          $"a scene names a mesh inside a model no one has read: {application.Resources.ErrorOf(hand)}");
+    var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = application.Resources }));
+    Check(saved.Contains(part, StringComparison.Ordinal), "and is saved naming the model and the part, for the next time it is read");
+    var find = world.Module<MeshShapes>().Find!;
+    Check(find(armId.Part("mesh/0")) is { Vertices.Length: > 0, Indices.Length: > 0 } && find(armId) is null, "a collider finds the mesh's triangles by the same id");
+    var none = application.Resources.Load<Mesh3D>(armId + "#mesh/99");
+    Check(application.Resources.StateOf(none) == ResourceState.Failed, "a mesh the model has not is a load that failed");
+}
+
 Directory.Delete(folder, recursive: true);
 Console.WriteLine($"Fluxion.ImportPlugin: {checks} checks passed");
 return 0;

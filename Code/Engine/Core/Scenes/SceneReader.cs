@@ -692,10 +692,10 @@ public sealed class SceneReader
             text = Find(ref file, "file"u8) ? Text(ref file, key) : throw Wrong(key, "a text");
         }
         else text = Text(ref json, key);
-        if (AssetId.TryParse(text, out var id)) return id;
+        var assets = _options.Files?.Assets;
+        if (assets?.TryParse(text, out var id) ?? AssetId.TryParse(text, out id)) return id;
         // By the UUID first, so a file moved with its .uid file is found where it went; by the path when nothing here
         // holds that UUID.
-        var assets = _options.Files?.Assets;
         if (_assetsByPath.TryGetValue(text, out var given))
             return assets is not null && assets.PathOf(given) is null && assets.TryFindId(text, out id) ? id : given;
         if (assets?.TryFindId(text, out id) == true) return id;
