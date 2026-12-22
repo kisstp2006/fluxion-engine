@@ -194,7 +194,7 @@ public class GameApplication : IDisposable
                 var drawsThroughGl = GlContext.IsGlBackend(options.GraphicsBackend);
                 Window = Context.CreateWindow(new WindowOptions
                 {
-                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable,
+                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable, Visible = false,
                     Gl = drawsThroughGl ? GlContext.ConfigFor(options.GraphicsBackend) : null,
                 });
                 var window = Window.Value;
@@ -203,6 +203,8 @@ public class GameApplication : IDisposable
                     Graphics = drawsThroughGl
                         ? GraphicsDevice.ForGlWindow(window, width, height, options.GraphicsBackend, capture: options.CapturePath is not null)
                         : GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
+                Graphics.DrawBlack();
+                window.Show();
             }
             // With no window, the null interface runs every layer and draws nothing.
             else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);

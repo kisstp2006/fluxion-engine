@@ -308,6 +308,13 @@ public sealed class GraphicsDevice : IDisposable
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
+    /// <summary>A black frame, for a window about to be shown: until its first frame the system would show it white.</summary>
+    internal void DrawBlack()
+    {
+        ClearIfUntouched(WindowTarget(Color4.Black));
+        if (!_surface.IsNone) Device.Present(_surface);
+    }
+
     /// <summary>The last frame's pixels, RGBA, top row first; only while <see cref="Capturing"/>.</summary>
     public byte[] ReadPixels()
     {
