@@ -4,6 +4,8 @@
 // cycle at its share of the cycle, then a ring of those let go of at once. Every random number a particle starts with is
 // a hash of the emitter's seed, its place and the cycle it starts in, so the same emitter makes the same particles.
 // Included by particles-move.fxs, particles-light.fxs, particles-sort.fxs and particles-draw.fxs.
+#include "noise.fxs"
+#include "numbers.fxs"
 
 // A particle, as ParticleRenderer3D.Particle lays it out: the element of the buffers that hold them, read into the
 // five vectors below while it is worked on.
@@ -108,26 +110,18 @@ const float particle_longest_step = 0.0333333;
 const uint particle_most_steps = 18000u;
 // What a burst's particles' numbers are told apart from the places' by.
 const uint particle_burst_salt = 2654435769u;
-const float particle_tau = 6.2831853;
 const float particle_pi = 3.1415927;
-
-// A whole number's hash (a step of PCG, Jarzynski and Olano 2020).
-uint particle_hash(uint value) {
-    uint state = value * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
 
 // The random numbers a particle starts with: drawn one after another from the hash of its seed, its place and cycle.
 private uint particle_random_state;
 
 void particle_random_begin(uint seed, uint place, uint cycle) {
-    particle_random_state = particle_hash(seed ^ particle_hash(place ^ particle_hash(cycle)));
+    particle_random_state = hash_of(seed ^ hash_of(place ^ hash_of(cycle)));
 }
 
 float particle_random() {
-    particle_random_state = particle_hash(particle_random_state);
-    return float(particle_random_state >> 8u) * (1.0 / 16777216.0);
+    particle_random_state = hash_of(particle_random_state);
+    return share_of(particle_random_state);
 }
 
 // The particle worked on: its five vectors as the buffer holds them.
@@ -153,10 +147,10 @@ vec3 particle_unrotated(vec4 turn, vec3 v) {
 // A way within spread radians of way, at random: evenly over the cap of the sphere it cuts.
 vec3 particle_within(vec3 way, float spread) {
     float way_length = length(way);
-    vec3 axis = way_length > 0.000001 ? way / way_length : vec3(0.0, 1.0, 0.0);
+    vec3 axis = way_length > least_squared ? way / way_length : vec3(0.0, 1.0, 0.0);
     float lowest = cos(clamp(spread, 0.0, particle_pi));
     float z = mix(1.0, lowest, particle_random());
-    float around = particle_random() * particle_tau;
+    float around = particle_random() * two_pi;
     float out_of = sqrt(max(1.0 - z * z, 0.0));
     vec3 side = normalize(abs(axis.x) < 0.9 ? cross(axis, vec3(1.0, 0.0, 0.0)) : cross(axis, vec3(0.0, 1.0, 0.0)));
     vec3 other = cross(axis, side);
@@ -177,7 +171,7 @@ void particle_spawn() {
         float z = (particle_random() * 2.0 - 1.0) * particle_shape.w;
         offset = vec3(x, y, z);
     } else if (shape == shape_ring) {
-        float angle = particle_random() * particle_tau;
+        float angle = particle_random() * two_pi;
         offset = vec3(cos(angle), 0.0, sin(angle)) * particle_shape.x;
     }
     float speed = mix(particle_direction.w, particle_gravity.w, particle_random());

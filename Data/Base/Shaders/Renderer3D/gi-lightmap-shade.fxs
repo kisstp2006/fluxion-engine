@@ -11,12 +11,6 @@
 #include "gi-block.fxs"
 #include "gi-fields.fxs"
 
-texture2d pictures[];
-sampler samplers[];
-
-vec4 picture_level(float code, vec2 at, float level) {
-    float index = floor(code * 0.125);
-    return sample_level(texture2d(pictures[uint(index)], samplers[uint(code - index * 8.0)]), at, level);
-}
+#include "pictures-table.fxs"
 
 #include "gi-lightmap-shade-body.fxs"

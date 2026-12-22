@@ -4,7 +4,10 @@
 // as the screen shows it (linear), and the tone pass passes it on; light under a surface whose material spreads it is
 // left on a checkerboard for the subsurface pass (lit.fxs's subsurface_split). Included after lit.fxs's own includes
 // and the pass's picture functions.
+#include "numbers.fxs"
+#include "picture-code.fxs"
 #include "lit.fxs"
+#include "luminance.fxs"
 
 const uint late_bit = 2147483648u;
 // The bits of a cluster's number below the late bit that say which toon character its instance belongs to (plus one),
@@ -45,7 +48,7 @@ bool cut_out(uint chosen, vec2 picture_place) {
     vec4 details = material_details(chosen);
     bool cut = false;
     if (details.z > 0.0) {
-        cut = material_colour(chosen).a * picture_colour(details.x * 8.0 + details.y, material_uv(chosen, picture_place)).a < details.z;
+        cut = material_colour(chosen).a * picture_colour(picture_code(details.x, details.y), material_uv(chosen, picture_place)).a < details.z;
     }
     return cut;
 }
@@ -53,14 +56,14 @@ bool cut_out(uint chosen, vec2 picture_place) {
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
     gi_surface_roughness = 1.0;
-    if (debug_view == view_lit || debug_view == view_exposure) {
+    if (debug_view == view_none || debug_view == view_exposure) {
         toon_character = (number >> character_shift) & character_bits;
         gi_on_screen = 1u;
         result = subsurface_split(lit_pixel(here, vertex_normal, axis_u, picture_place, chosen, back_face, pixel), pixel);
         if (debug_view == view_exposure) {
             // How far each pixel is from the middle grey exposure aims at, a colour a stop.
-            float luminance = dot(result.rgb, vec3(0.2126, 0.7152, 0.0722));
-            float stops = log2(max(luminance, 0.000001) / 0.18);
+            float luminance = luminance_of(result.rgb);
+            float stops = log2(max(luminance, least_squared) / 0.18);
             result = vec4(heat(stops / 10.0 + 0.5), 1.0);
         }
     } else {
@@ -68,13 +71,13 @@ vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place
         n = back_face ? -n : n;
         vec4 details = material_details(chosen);
         vec2 uv = material_uv(chosen, picture_place);
-        vec4 unlit = material_colour(chosen) * picture_colour(details.x * 8.0 + details.y, uv);
+        vec4 unlit = material_colour(chosen) * picture_colour(picture_code(details.x, details.y), uv);
         vec4 shown = debug_look(vec4(unlit.rgb, 1.0), number & cluster_bits, (number & late_bit) != 0u, n, motion);
         if (debug_view == view_light_count) {
             float count = lights_reaching(here, pixel);
             shown = vec4(count > 0.0 ? heat(count / most_lights_shown) : vec3(0.02), 1.0);
         } else if (debug_view == view_roughness || debug_view == view_metallic) {
-            vec4 metal_rough = material_at(chosen, 2u);
+            vec4 metal_rough = material_at(chosen, material_texel_metal);
             vec4 metal_rough_map = numbers_or(metal_rough.z, uv, vec4(1.0));
             float shown_number = debug_view == view_roughness ? metal_rough.y * metal_rough_map.g : metal_rough.x * metal_rough_map.b;
             shown = vec4(vec3(clamp(shown_number, 0.0, 1.0)), 1.0);

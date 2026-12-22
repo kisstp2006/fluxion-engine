@@ -4,6 +4,7 @@
 // the clouds' coverage, a sum of noises that tile, made even so that a coverage of a half covers about half the sky. The
 // same coverage is written again, a hundred and twenty-eight across, into the atlas, where the surfaces under the clouds read
 // it to know what the clouds shade.
+#include "noise.fxs"
 #include "sky.fxs"
 
 image2d rgba16f noise_out : 0;
@@ -13,14 +14,11 @@ const int noise_side = 256;
 const float coverage_spread = 0.14;
 
 uint noise_hash(uvec2 cell, uint salt) {
-    uint bits = cell.x * 1597334677u + cell.y * 3812015801u + salt * 2891336453u;
-    bits = (bits ^ (bits >> 16u)) * 2246822519u;
-    bits = (bits ^ (bits >> 13u)) * 3266489917u;
-    return bits ^ (bits >> 16u);
+    return stirred_bits(cell.x * 1597334677u + cell.y * 3812015801u + salt * 2891336453u);
 }
 
 float noise_value(ivec2 cell) {
-    return float(noise_hash(uvec2(uint(cell.x & 255), uint(cell.y & 255)), 11u) >> 8u) / 16777216.0;
+    return share_of(noise_hash(uvec2(uint(cell.x & 255), uint(cell.y & 255)), 11u));
 }
 
 // A value noise that tiles over the square with `cells` cells across it.
@@ -29,10 +27,10 @@ float tiling_noise(vec2 unit, int cells, uint salt) {
     ivec2 corner = ivec2(floor(place));
     vec2 across = place - floor(place);
     across = across * across * (vec2(3.0) - 2.0 * across);
-    float x0 = float(noise_hash(uvec2(uint(corner.x % cells), uint(corner.y % cells)), salt) >> 8u) / 16777216.0;
-    float x1 = float(noise_hash(uvec2(uint((corner.x + 1) % cells), uint(corner.y % cells)), salt) >> 8u) / 16777216.0;
-    float y0 = float(noise_hash(uvec2(uint(corner.x % cells), uint((corner.y + 1) % cells)), salt) >> 8u) / 16777216.0;
-    float y1 = float(noise_hash(uvec2(uint((corner.x + 1) % cells), uint((corner.y + 1) % cells)), salt) >> 8u) / 16777216.0;
+    float x0 = share_of(noise_hash(uvec2(uint(corner.x % cells), uint(corner.y % cells)), salt));
+    float x1 = share_of(noise_hash(uvec2(uint((corner.x + 1) % cells), uint(corner.y % cells)), salt));
+    float y0 = share_of(noise_hash(uvec2(uint(corner.x % cells), uint((corner.y + 1) % cells)), salt));
+    float y1 = share_of(noise_hash(uvec2(uint((corner.x + 1) % cells), uint((corner.y + 1) % cells)), salt));
     return mix(mix(x0, x1, across.x), mix(y0, y1, across.x), across.y);
 }
 

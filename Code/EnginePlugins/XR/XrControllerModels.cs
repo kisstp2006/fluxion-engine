@@ -36,6 +36,13 @@ internal enum XrControllerPart : byte { Body, Trigger, Grip, Stick, Primary, Sec
 /// </summary>
 internal sealed class XrControllerMeshes
 {
+    /// <summary>Where the trigger and the grip are from the middle of the hand, and the stick and the buttons on the head's
+    /// face, across and up.</summary>
+    private static readonly Vector3 TriggerPlace = new(0, -0.021f, -0.030f);
+    private const float GripUp = -0.004f, GripBack = 0.012f;
+    private static readonly Vector2 StickPlace = new(-0.009f, 0.004f), PrimaryPlace = new(0.009f, -0.007f), SecondaryPlace = new(0.012f, 0.005f);
+    /// <summary>A little blue in the greys, as plastic has.</summary>
+    private const float Coolness = 1.04f;
     private const float HandleRadius = 0.0165f, HandleTaper = 0.0135f, HandleTop = -0.028f, HandleEnd = 0.075f;
     private const float HeadRadius = 0.0235f, HeadHeight = 0.012f, HeadEdge = 0.003f;
     private const float RingRadius = 0.046f, RingTube = 0.0042f;
@@ -58,7 +65,7 @@ internal sealed class XrControllerMeshes
         Handle<Material> Surface(string name, float grey, float roughness)
         {
             name = $"xr controller {name}";
-            return resources.Add(name, new Material { Name = name, Color = new Vector4(grey, grey, grey * 1.04f, 1), Roughness = roughness });
+            return resources.Add(name, new Material { Name = name, Color = new Vector4(grey, grey, grey * Coolness, 1), Roughness = roughness });
         }
 
         var (shell, soft, light) = (Surface("shell", 0.045f, 0.45f), Surface("grip", 0.02f, 0.8f), Surface("button", 0.32f, 0.4f));
@@ -92,17 +99,17 @@ internal sealed class XrControllerMeshes
     public static Transform3D PlaceOf(XrControllerPart part, XrHand side, in XrHandInput hand)
     {
         var outward = side == XrHand.Left ? -1 : 1;
-        Transform3D OnFace(float across, float up, float sunk, Quaternion lean) => new()
+        Transform3D OnFace(Vector2 at, float sunk, Quaternion lean) => new()
         {
-            Position = HeadMiddle + Vector3.Transform(new Vector3(across * outward, HeadHeight / 2 - sunk, -up), FaceLean), Rotation = FaceLean * lean,
+            Position = HeadMiddle + Vector3.Transform(new Vector3(at.X * outward, HeadHeight / 2 - sunk, -at.Y), FaceLean), Rotation = FaceLean * lean,
         };
         return part switch
         {
-            XrControllerPart.Trigger => new() { Position = new Vector3(0, -0.021f, -0.030f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, TriggerTurn * hand.Trigger) },
-            XrControllerPart.Grip => Transform3D.At(-outward * (HandleRadius - GripSinks * hand.Squeeze), -0.004f, 0.012f),
-            XrControllerPart.Stick => OnFace(-0.009f, 0.004f, 0, Quaternion.CreateFromYawPitchRoll(0, -hand.Stick.Y * StickLeans, -hand.Stick.X * StickLeans)),
-            XrControllerPart.Primary => OnFace(0.009f, -0.007f, hand.Primary ? ButtonSinks : 0, Quaternion.Identity),
-            XrControllerPart.Secondary => OnFace(0.012f, 0.005f, hand.Secondary ? ButtonSinks : 0, Quaternion.Identity),
+            XrControllerPart.Trigger => new() { Position = TriggerPlace, Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, TriggerTurn * hand.Trigger) },
+            XrControllerPart.Grip => Transform3D.At(-outward * (HandleRadius - GripSinks * hand.Squeeze), GripUp, GripBack),
+            XrControllerPart.Stick => OnFace(StickPlace, 0, Quaternion.CreateFromYawPitchRoll(0, -hand.Stick.Y * StickLeans, -hand.Stick.X * StickLeans)),
+            XrControllerPart.Primary => OnFace(PrimaryPlace, hand.Primary ? ButtonSinks : 0, Quaternion.Identity),
+            XrControllerPart.Secondary => OnFace(SecondaryPlace, hand.Secondary ? ButtonSinks : 0, Quaternion.Identity),
             _ => new(),
         };
     }

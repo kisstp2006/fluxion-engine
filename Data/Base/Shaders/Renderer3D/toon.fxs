@@ -12,23 +12,11 @@
 // bands of stops and kept over a floor in the dark; a character's own light rig; and its own sharp shadow from its
 // main light, which its face does not cast, so that on the face it is the hair's shadow. Included by lit.fxs; the pass
 // defines toon_atlas_depth(texel) for the toon atlas's depths, nought where it has none.
-// The material's texels past the common ones (look.fxs):
-//   20  shade colour (rgb), shade multiply picture
-//   21  shading shift, shading shift picture, its scale, toony
-//   22  GI equalization, matcap picture, rim multiply picture, rim lighting mix
-//   23  matcap colour (rgb), parametric rim fresnel power
-//   24  parametric rim colour (rgb), parametric rim lift
-//   25  outline width mode (0 none, 1 world, 2 screen), outline width, outline width picture, outline lighting mix
-//   26  outline colour (rgb), UV animation mask picture
-//   27  UV scroll across and down (a share a second), its turn (radians a second), the part (0 body, 1 face, 2 the
-//       face's details, 3 hair)
-//   28  ramp picture, night ramp picture, control picture, face shadow picture
-//   29  highlight colour (rgb), its gloss
-//   30  angel ring colour (rgb), its gloss
-//   31  inner line colour (rgb), the hair highlight's shift
-//   32  face shadow softness, strands along v, unused, unused
 
+#include "numbers.fxs"
+#include "picture-code.fxs"
 #include "toon-block.fxs"
+#include "luminance.fxs"
 
 const uint toon_body = 0u;
 const uint toon_face = 1u;
@@ -81,10 +69,6 @@ float linear_step(float low, float high, float value) {
     return clamp((value - low) / max(high - low, 0.00001), 0.0, 1.0);
 }
 
-float toon_luminance(vec3 colour) {
-    return dot(colour, vec3(0.2126, 0.7152, 0.0722));
-}
-
 // MToon's shading for n.l: shifted, stepped by the toony factor, times the shadow.
 float toon_shading(float n_l, float shadow) {
     return linear_step(-1.0 + toon_step.y, 1.0 - toon_step.y, n_l + toon_step.x) * shadow;
@@ -114,7 +98,7 @@ float toon_face_lit(vec3 l, float shadow) {
         vec3 front = toon_character_at(2u).xyz;
         vec2 round_head = vec2(dot(l, side), dot(l, front));
         float flat_length = length(round_head);
-        float from_front = flat_length > 0.0001 ? acos(clamp(round_head.y / flat_length, -1.0, 1.0)) * (2.0 * inverse_pi) : 1.0;
+        float from_front = flat_length > least_length ? acos(clamp(round_head.y / flat_length, -1.0, 1.0)) * (2.0 * inverse_pi) : 1.0;
         vec2 place = vec2(round_head.x >= 0.0 ? toon_face_sdf.x : 1.0 - toon_face_sdf.x, toon_face_sdf.y);
         float reach = picture_numbers_level(toon_face_sdf.z, place, 0.0).r;
         result = smoothstep(from_front - toon_face_sdf.w, from_front + toon_face_sdf.w, reach) * shadow;
@@ -153,10 +137,10 @@ vec3 toon_response(vec3 n, vec3 v, vec3 l, vec3 arriving, float shadow) {
 
 // The light, not exposed, a scene light `index` gives a toon surface at p facing n (face the geometric normal).
 vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed) {
-    vec4 placed = light_at(index, 0u);
-    vec4 shines = light_at(index, 1u);
-    vec4 tint = light_at(index, 2u);
-    vec4 shape = light_at(index, 3u);
+    vec4 placed = light_at(index, light_texel_place);
+    vec4 shines = light_at(index, light_texel_way);
+    vec4 tint = light_at(index, light_texel_colour);
+    vec4 shape = light_at(index, light_texel_shape);
     uint kind = uint(shines.w + 0.5);
     vec3 result = vec3(0.0);
     // Each kind says whether it reaches p, from where (toward) and in what colour; one shadow and one toon response
@@ -175,10 +159,10 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
         float distance_squared = dot(to_middle, to_middle);
         if (distance_squared < placed.w * placed.w) {
             float reach_distance = sqrt(distance_squared);
-            toward = to_middle / max(reach_distance, 0.0001);
-            vec4 sides = light_at(index, 4u);
-            vec4 rises = light_at(index, 5u);
-            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + 0.0001);
+            toward = to_middle / max(reach_distance, least_length);
+            vec4 sides = light_at(index, light_texel_right);
+            vec4 rises = light_at(index, light_texel_up);
+            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + least_length);
             if (kind == light_spot) {
                 arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
             }
@@ -190,7 +174,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
                 vec3 local = vec3(dot(-toward, sides.xyz), dot(-toward, rises.xyz), dot(-toward, shines.xyz));
                 vec2 cookie_place = vec2(0.0);
                 if (kind == light_spot) {
-                    cookie_place = vec2(0.5) + vec2(local.x, -local.y) / max(local.z * light_at(index, 6u).x * 2.0, 0.0001);
+                    cookie_place = vec2(0.5) + vec2(local.x, -local.y) / max(local.z * light_at(index, light_texel_soft).x * 2.0, least_length);
                 } else {
                     cookie_place = vec2(0.5 + atan2(local.x, local.z) * 0.5 * inverse_pi, acos(clamp(local.y, -1.0, 1.0)) * inverse_pi);
                 }
@@ -203,12 +187,12 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
         // An area light is taken from its middle, as much light arriving as it gives a surface turned to face it.
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
-        vec4 sides = light_at(index, 4u);
-        vec4 rises = light_at(index, 5u);
+        vec4 sides = light_at(index, light_texel_right);
+        vec4 rises = light_at(index, light_texel_up);
         bool in_front = kind == light_tube || dot(to_middle, shines.xyz) < 0.0;
         if (distance_squared < placed.w * placed.w && in_front) {
             float middle_distance = sqrt(distance_squared);
-            toward = to_middle / max(middle_distance, 0.0001);
+            toward = to_middle / max(middle_distance, least_length);
             vec3 across = sides.xyz;
             vec3 along = rises.xyz;
             if (kind == light_tube) {
@@ -216,7 +200,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
                 vec3 facing = cross(axis, to_middle);
                 float facing_length = length(facing);
                 along = sides.xyz + axis * shape.z;
-                across = facing_length > 0.0001 ? facing * (shape.z / facing_length) : vec3(0.0);
+                across = facing_length > least_length ? facing * (shape.z / facing_length) : vec3(0.0);
             }
             vec3 x_axis = normalize(abs(toward.y) < 0.99 ? cross(vec3(0.0, 1.0, 0.0), toward) : vec3(1.0, 0.0, 0.0));
             vec3 y_axis = cross(toward, x_axis);
@@ -231,7 +215,7 @@ vec3 toon_light(uint index, vec3 p, vec3 n, vec3 v, vec3 face, bool own_shadowed
         bool area = kind > light_spot;
         float shadow = area || dot(face, toward) > -0.05 ? shadow_toward(index, kind == light_sun, p, face, toward, shadow_reach) : 0.0;
         if (kind == light_sun) {
-            if (light_at(index, 5u).x > 0.5) {
+            if (light_at(index, light_texel_up).x > 0.5) {
                 shadow = shadow * cloud_sunlight(p, toward);
             }
             if (own_shadowed) {
@@ -295,7 +279,7 @@ vec3 toon_everywhere(vec3 p, vec3 n, float equalization) {
     }
     if ((light_flags & lights_have_probes) != 0u && probe_open < 1.0) {
         float covered = 1.0 - probe_open;
-        float share = 1.0 / max(probe_weight, 0.000001);
+        float share = 1.0 / max(probe_weight, least_squared);
         toward_normal = mix(toward_normal, probe_diffuse_sum * share, covered);
         evened = mix(evened, probe_specular_sum * share, covered);
     }
@@ -310,14 +294,14 @@ vec3 toon_everywhere(vec3 p, vec3 n, float equalization) {
 
 // Takes what a probe gives a toon surface: its light toward n, and its mean of up and down in place of the gloss.
 void toon_probe_take(uint index, vec3 p, vec3 n) {
-    vec4 middle = light_at(index, 0u);
-    vec4 box = light_at(index, 3u);
+    vec4 middle = light_at(index, light_texel_place);
+    vec4 box = light_at(index, light_texel_shape);
     vec3 room = box.xyz - abs(p - middle.xyz);
-    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, 0.0001), 0.0, 1.0);
+    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, least_length), 0.0, 1.0);
     if (fade > 0.0) {
-        vec4 captured = light_at(index, 2u);
-        vec4 look = light_at(index, 4u);
-        float weight = fade * light_at(index, 5u).x;
+        vec4 captured = light_at(index, light_texel_colour);
+        vec4 look = light_at(index, light_texel_right);
+        float weight = fade * light_at(index, light_texel_up).x;
         ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
         int side = int(probe_block_side);
         probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);
@@ -348,33 +332,33 @@ float toon_banded(float exposed) {
 // A toon surface's light toward the eye, exposed, as lit_pixel's: alpha toon_alpha past one plus how reactive it is.
 vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel, vec3 place_x,
                 vec3 place_y, vec2 uv_x, vec2 uv_y) {
-    vec4 first = material_at(material, 0u);
-    vec4 details = material_at(material, 1u);
-    vec4 more = material_at(material, 15u);
-    vec4 surface_maps = material_at(material, 3u);
-    vec4 metal_rough = material_at(material, 2u);
-    vec4 emission = material_at(material, 4u);
-    vec4 shade_values = material_at(material, 20u);
-    vec4 shift_values = material_at(material, 21u);
-    vec4 rim_values = material_at(material, 22u);
-    vec4 matcap_values = material_at(material, 23u);
-    vec4 parametric = material_at(material, 24u);
-    vec4 animation = material_at(material, 27u);
-    vec4 maps = material_at(material, 28u);
-    vec4 highlight = material_at(material, 29u);
-    vec4 ring = material_at(material, 30u);
-    vec4 lines = material_at(material, 31u);
-    vec4 extra = material_at(material, 32u);
+    vec4 first = material_at(material, material_texel_colour);
+    vec4 details = material_at(material, material_texel_details);
+    vec4 more = material_at(material, material_texel_turn);
+    vec4 surface_maps = material_at(material, material_texel_maps);
+    vec4 metal_rough = material_at(material, material_texel_metal);
+    vec4 emission = material_at(material, material_texel_emission);
+    vec4 shade_values = material_at(material, material_texel_toon_shade);
+    vec4 shift_values = material_at(material, material_texel_toon_shift);
+    vec4 rim_values = material_at(material, material_texel_toon_rim);
+    vec4 matcap_values = material_at(material, material_texel_toon_matcap);
+    vec4 parametric = material_at(material, material_texel_toon_rim_colour);
+    vec4 animation = material_at(material, material_texel_toon_animation);
+    vec4 maps = material_at(material, material_texel_toon_maps);
+    vec4 highlight = material_at(material, material_texel_toon_highlight);
+    vec4 ring = material_at(material, material_texel_toon_ring);
+    vec4 lines = material_at(material, material_texel_toon_line);
+    vec4 extra = material_at(material, material_texel_toon_face);
     // MToon's UV animation, as the specification orders it: turned round the picture's middle, then scrolled, as far as
     // the mask's blue says, before the material's texture transform. UniVRM scrolls first, so a picture that both scrolls
     // and turns speeds up there; the specification is followed.
-    float moving = numbers_or(material_at(material, 26u).w, material_uv(material, picture_place), vec4(1.0)).b;
+    float moving = numbers_or(material_at(material, material_texel_toon_outline_colour).w, material_uv(material, picture_place), vec4(1.0)).b;
     float seconds = clock.x;
     float turn = animation.z * seconds * moving;
     vec2 centred = picture_place - vec2(0.5);
     vec2 animated = vec2(cos(turn) * centred.x + sin(turn) * centred.y, -sin(turn) * centred.x + cos(turn) * centred.y) + vec2(0.5);
     vec2 uv = material_uv(material, animated + animation.xy * (seconds * moving));
-    vec4 base = first * picture_colour(details.x * 8.0 + details.y, uv);
+    vec4 base = first * picture_colour(picture_code(details.x, details.y), uv);
     vec3 own = base.rgb;
     base = vec4(decalled_colour(base.rgb), base.a);
     surface_opacity = base.a;
@@ -382,7 +366,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     toon_shade = shade_values.rgb * colour_or(shade_values.w, uv, vec4(1.0)).rgb;
     // The decals are laid on the shade colour too, darkened as the material darkens its own colour there, so that they
     // show on the shaded side as on the lit.
-    float shade_share = clamp(toon_luminance(toon_shade) / max(toon_luminance(own), 0.0001), 0.0, 1.0);
+    float shade_share = clamp(luminance_of(toon_shade) / max(luminance_of(own), least_length), 0.0, 1.0);
     toon_shade = toon_shade * decal_colour.a + decal_colour.rgb * shade_share;
     toon_part = uint(animation.w + 0.5);
     toon_control = numbers_or(maps.z, uv, vec4(1.0, 0.5, 1.0, 0.5));
@@ -406,7 +390,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     tangent = tangent * frame_scale;
     bitangent = bitangent * frame_scale;
     vec3 grain_axis = axis_u - vertex_normal * dot(vertex_normal, axis_u);
-    if (dot(grain_axis, grain_axis) > 0.000001 && dot(tangent, tangent) > 0.000001) {
+    if (dot(grain_axis, grain_axis) > least_squared && dot(tangent, tangent) > least_squared) {
         tangent = normalize(grain_axis) * (dot(tangent, grain_axis) < 0.0 ? -1.0 : 1.0);
         vec3 other = cross(vertex_normal, tangent);
         bitangent = dot(other, bitangent) < 0.0 ? -other : other;
@@ -416,12 +400,12 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     }
     n = decalled_normal(n);
     float facing = dot(n, v);
-    if (facing < 0.0001) {
-        n = normalize(n + v * (0.0001 - facing));
+    if (facing < least_length) {
+        n = normalize(n + v * (least_length - facing));
     }
     // The hair's strand, shifted along the normal; the face's normal round the head and where its SDF is read.
     vec3 strand = extra.y > 0.5 ? bitangent : tangent;
-    toon_strand = normalize(strand + n * lines.w + vec3(0.0000001));
+    toon_strand = normalize(strand + n * lines.w + vec3(least_light));
     toon_face_normal = n;
     toon_face_sdf = vec4(uv, -1.0, extra.x);
     bool has_head = toon_character != 0u && toon_character_at(3u).w >= toon_has_head;
@@ -432,14 +416,14 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
         vec3 radii = max(toon_character_at(3u).xyz, vec3(0.001));
         vec3 local = vec3(dot(side.xyz, here) + side.w, dot(up.xyz, here) + up.w, dot(front.xyz, here) + front.w);
         vec3 gradient = local / (radii * radii);
-        toon_face_normal = normalize(side.xyz * gradient.x + up.xyz * gradient.y + front.xyz * gradient.z + vec3(0.0000001));
+        toon_face_normal = normalize(side.xyz * gradient.x + up.xyz * gradient.y + front.xyz * gradient.z + vec3(least_light));
         if (toon_part == toon_face) {
             toon_face_sdf.z = maps.w;
         }
     }
     toon_night = toon_sky.x;
     // The character's own shadow is for its main light.
-    uint main_sun = toon_sky.y >= 0.0 ? uint(toon_sky.y + 0.5) : 4294967295u;
+    uint main_sun = toon_sky.y >= 0.0 ? uint(toon_sky.y + 0.5) : word_full;
     float exposure = frame_exposure();
     vec3 direct = vec3(0.0);
     probes_start();
@@ -447,7 +431,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     [[dont_unroll]] while (light_walk_going()) {
         uint index = light_walk_step();
         if (index != no_light) {
-            if ((light_flags & lights_have_probes) != 0u && light_at(index, 1u).w > 5.5) {
+            if ((light_flags & lights_have_probes) != 0u && uint(light_at(index, light_texel_way).w + 0.5) == light_probe) {
                 toon_probe_take(index, here, n);
             } else {
                 direct = direct + toon_light(index, here, n, v, face, index < directional_count && index == main_sun);
@@ -477,7 +461,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
     }
     // The light a white surface takes here, exposed, stepped into bands and kept over the floor; the toon colour
     // follows it.
-    float white = toon_luminance(rim_light) * exposure;
+    float white = luminance_of(rim_light) * exposure;
     float kept = white > 0.0 ? toon_banded(white) / white : 0.0;
     vec3 shown = (direct + indirect) * (exposure * kept);
     if (white <= 0.0 && toon_settings.y > 0.0) {
@@ -492,7 +476,7 @@ vec4 toon_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, 
         vec3 world_up = vec3(0.0, 1.0, 0.0);
         vec3 across = cross(world_up, v);
         float across_length = length(across);
-        across = across_length > 0.0001 ? across / across_length : vec3(1.0, 0.0, 0.0);
+        across = across_length > least_length ? across / across_length : vec3(1.0, 0.0, 0.0);
         vec3 upward = cross(v, across);
         vec2 sphere_place = vec2(dot(across, n), -dot(upward, n)) * 0.5 + vec2(0.5);
         rim = rim + matcap_values.rgb * picture_level(rim_values.y, sphere_place, 0.0).rgb;

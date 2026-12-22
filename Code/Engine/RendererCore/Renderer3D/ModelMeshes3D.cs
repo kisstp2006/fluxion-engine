@@ -11,6 +11,8 @@ namespace Fluxion.Renderer3D;
 /// file it came from where a device that cannot read that decodes it.</summary>
 public static class ModelMeshes3D
 {
+    /// <summary>glTF's own, for a file that gives none.</summary>
+    private const float UsualIor = 1.5f, UsualFilmIor = 1.3f;
     private const int JointsPerVertex = 4;
     /// <summary>The texels a side of a compressed block.</summary>
     private const int BlockSide = 4;
@@ -118,7 +120,7 @@ public static class ModelMeshes3D
             // Import reads a missing KHR_materials_emissive_strength as one, so a strength of nought turns the emission off.
             Emission = pbr.Emissive * pbr.EmissiveStrength,
             EmissionPicture = PictureFor(pbr.EmissiveTexture, pictures, resources, pictureName),
-            Ior = pbr.Ior > 0 ? pbr.Ior : 1.5f,
+            Ior = pbr.Ior > 0 ? pbr.Ior : UsualIor,
             Specular = has(MaterialExtensions.Specular) ? pbr.Specular : 1,
             SpecularColor = has(MaterialExtensions.Specular) ? pbr.SpecularColor : Vector3.One,
             SpecularPicture = PictureFor(pbr.SpecularTexture, pictures, resources, pictureName),
@@ -134,7 +136,7 @@ public static class ModelMeshes3D
             TransmissionPicture = PictureFor(pbr.TransmissionTexture, pictures, resources, pictureName),
             Thickness = has(MaterialExtensions.Volume) ? pbr.Thickness : 0, ThicknessPicture = PictureFor(pbr.ThicknessTexture, pictures, resources, pictureName),
             AttenuationColor = has(MaterialExtensions.Volume) ? pbr.AttenuationColor : Vector3.One, AttenuationDistance = pbr.AttenuationDistance,
-            Iridescence = has(MaterialExtensions.Iridescence) ? pbr.Iridescence : 0, IridescenceIor = pbr.IridescenceIor > 0 ? pbr.IridescenceIor : 1.3f,
+            Iridescence = has(MaterialExtensions.Iridescence) ? pbr.Iridescence : 0, IridescenceIor = pbr.IridescenceIor > 0 ? pbr.IridescenceIor : UsualFilmIor,
             IridescenceThicknessMinimum = pbr.IridescenceThicknessMin, IridescenceThicknessMaximum = pbr.IridescenceThicknessMax,
             IridescencePicture = PictureFor(pbr.IridescenceTexture, pictures, resources, pictureName),
             IridescenceThicknessPicture = PictureFor(pbr.IridescenceThicknessTexture, pictures, resources, pictureName),

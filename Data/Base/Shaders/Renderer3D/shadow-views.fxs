@@ -3,6 +3,7 @@
 // uniform slot 3 (ShadowRenderer3D writes it), the blue noise in the lighting tables (brdf.fxs) that turns the
 // readings, and how far from its light a depth drawn into a view is. Included by shadows.fxs and shadow-moments.fxs,
 // after brdf.fxs.
+#include "numbers.fxs"
 
 uniform Shadows : 3 {
     // Each view: from the world to its window's texels (xy, from the top left) and the depth drawn (z), over w.
@@ -28,5 +29,5 @@ float shadow_noise_at(ivec2 at) {
 
 // How far from its light a depth drawn into a view is: depth is reversed, one at the near.
 float shadow_distance(vec4 info, bool perspective, float depth_value) {
-    return perspective ? info.z * info.w / max(depth_value * (info.w - info.z) + info.z, 0.000001) : info.w - depth_value * (info.w - info.z);
+    return perspective ? info.z * info.w / max(depth_value * (info.w - info.z) + info.z, least_squared) : info.w - depth_value * (info.w - info.z);
 }

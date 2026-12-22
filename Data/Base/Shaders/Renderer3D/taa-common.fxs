@@ -2,6 +2,7 @@
 // What temporal antialiasing at the picture's size (taa.fxs) and while upscaling (taa-upscale.fxs) share: where the sky
 // was, the space colours are compared in, and how the history is read. Included after view.fxs, with the texture named
 // history declared.
+#include "numbers.fxs"
 
 // How far a depth may move between frames and still be the same surface: a share of the depth and a little more.
 const float depth_share_kept = 0.03;
@@ -20,7 +21,7 @@ vec2 sky_motion(vec2 uv) {
     vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     vec3 way = normalize(ahead.xyz / ahead.w - eye_place.xyz);
     vec4 then = previous_view_projection * vec4(eye_place.xyz + way * sky_distance, 1.0);
-    return then.w > 0.0001 ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
+    return then.w > least_length ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
 }
 
 vec3 ycocg(vec3 rgb) {

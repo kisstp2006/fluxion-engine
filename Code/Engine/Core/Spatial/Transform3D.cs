@@ -21,6 +21,8 @@ public struct Transform3D
     /// <summary>How near a right angle the pitch is where the yaw and the roll stop being told apart.</summary>
     private const float GimbalSine = 0.99999f;
     private const float LeastLookDistance = 1e-12f;
+    /// <summary>How near to straight up, as a cosine, a way is before up no longer gives it a side.</summary>
+    private const float NearlyUp = 0.9f;
 
     public Vector3 Position;
     public Quaternion Rotation = Quaternion.Identity;
@@ -75,7 +77,7 @@ public struct Transform3D
         if (direction.LengthSquared() < LeastLookDistance) return null;
         var forward = Vector3.Normalize(direction);
         var right = Vector3.Cross(forward, up);
-        if (right.LengthSquared() < LeastLookDistance) right = Vector3.Cross(forward, MathF.Abs(forward.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX);
+        if (right.LengthSquared() < LeastLookDistance) right = Vector3.Cross(forward, MathF.Abs(forward.Y) < NearlyUp ? Vector3.UnitY : Vector3.UnitX);
         right = Vector3.Normalize(right);
         var above = Vector3.Cross(right, forward);
         var basis = new Matrix4x4(right.X, right.Y, right.Z, 0, above.X, above.Y, above.Z, 0, -forward.X, -forward.Y, -forward.Z, 0, 0, 0, 0, 1);

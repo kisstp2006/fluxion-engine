@@ -3,6 +3,8 @@
 // at, the jitter, the camera's focus and shutter, the glow, the grading and the antialiasing. Renderer3D's PictureBlock
 // writes it, a copy for each pass of the glow that names its own level. Included by the passes that make the picture
 // from the frame's light: depth of field, temporal antialiasing, motion blur, glow, grading, the tone pass and SMAA.
+#include "noise.fxs"
+#include "numbers.fxs"
 
 uniform Picture : 1 {
     // The picture's width and height in pixels, and one over each.
@@ -53,12 +55,6 @@ const uint picture_mirror = 64u;
 const float picture_middle_grey = 0.18;
 const float picture_pi = 3.14159265;
 
-// A number from nought to one for a pixel, different each frame and spread as blue noise is (Jimenez 2014).
-float interleaved_noise(vec2 pixel, uint frame) {
-    vec2 moved = pixel + vec2(5.588238) * float(frame % 64u);
-    return fract(52.9829189 * fract(dot(moved, vec2(0.06711056, 0.00583715))));
-}
-
 // How far along the view the point a depth (reversed: one near, nought far) at a pixel of the drawn world is, for a
 // perspective camera; far_distance where nothing was drawn.
 float picture_view_depth(vec2 pixel, float depth_value, float far_distance) {
@@ -75,6 +71,6 @@ float picture_view_depth(vec2 pixel, float depth_value, float far_distance) {
 // nought in front of the distance in focus, more behind it (thin lens: the aperture's width times how far it is from
 // focus, over its distance).
 float circle_of_confusion(float distance_along) {
-    float along = max(distance_along, 0.0001);
+    float along = max(distance_along, least_length);
     return clamp(focus.y * (along - focus.x) / along, -focus.z, focus.z);
 }

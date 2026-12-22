@@ -70,6 +70,9 @@ public sealed class CommandWindow : ToolWindow
 /// <summary>The frame's numbers: how long frames take, drawn as a line, the world's entities and tables, and memory.</summary>
 public sealed class MetricsWindow : ToolWindow
 {
+    private const float GraphHeight = 80;
+    /// <summary>The graph's top, in average frames.</summary>
+    private const float GraphTop = 3;
     private const int Frames = 240;
     private const double Milliseconds = 1000;
     private const double Megabytes = 1024 * 1024;
@@ -92,8 +95,8 @@ public sealed class MetricsWindow : ToolWindow
         var average = 0f;
         foreach (var milliseconds in _frameMilliseconds) average += milliseconds;
         average /= _filled;
-        Gui.Text($"{(average > 0 ? 1000 / average : 0):F1} frames a second, {average:F2} ms on average, this one {frameMilliseconds:F2} ms");
-        Gui.PlotLines("##frames", _frameMilliseconds, _next, "ms a frame", 0, Math.Max(average * 3, 1), new Vector2(0, 80));
+        Gui.Text($"{(average > 0 ? Milliseconds / average : 0):F1} frames a second, {average:F2} ms on average, this one {frameMilliseconds:F2} ms");
+        Gui.PlotLines("##frames", _frameMilliseconds, _next, "ms a frame", 0, Math.Max(average * GraphTop, 1), new Vector2(0, GraphHeight));
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         Gui.Text($"Memory {GC.GetTotalMemory(false) / Megabytes:F1} MB, {allocated - _allocatedBefore} bytes taken since the last frame");
         _allocatedBefore = allocated;

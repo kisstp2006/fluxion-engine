@@ -388,6 +388,8 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
+run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
+run.Run("shaders", TestRun.NoDevice, "every pass the renderer embeds compiles", () => SharedNames.Compile(Check));
 run.Run("simplifying", TestRun.NoDevice, "meshes made of fewer triangles", () => Simplifying.Run(Check));
 run.Run("meshlets", TestRun.NoDevice, "a mesh cut into meshlets and simplified into coarser levels", () =>
 {

@@ -1,50 +1,114 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The materials, 64 texels each in a texture of floats, and the colours each debug view gives a pixel. Included
-// after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests. Renderer3D's MaterialTable
-// writes the texels in this order:
-//   0  base colour (linear) and alpha
-//   1  base picture, its sampler, alpha cutoff, flags
-//   2  metallic, roughness, metal and roughness picture, normal picture
-//   3  normal scale, occlusion strength, occlusion picture, emission picture
-//   4  emission in nits (rgb), index of refraction
-//   5  specular, specular colour (rgb)
-//   6  specular picture, specular colour picture, clear coat, clear coat roughness
-//   7  clear coat picture, its roughness picture, its normal picture, its normal scale
-//   8  sheen colour (rgb), sheen roughness
-//   9  sheen colour picture, sheen roughness picture, transmission, transmission picture
-//  10  attenuation colour (rgb), attenuation distance (nought: none)
-//  11  thickness, thickness picture, iridescence, iridescence's index of refraction
-//  12  iridescence's thinnest and thickest film (nanometres), iridescence picture, its thickness picture
-//  13  anisotropy strength, rotation, anisotropy picture, dispersion
-//  14  the pictures' offset (xy) and scale (zw)
-//  15  their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, unused
-//  16  subsurface weight, its picture, its profile slot (-1: none), the model (0 PBR, 1 OpenPBR)
-//  17  subsurface colour (rgb; below nought: the base colour), how a blend is laid (0 sorted, 1 weighted)
-//  18  diffuse transmission, its colour (rgb)
-//  19  diffuse transmission picture, its colour picture, unused, unused
-//  20  OpenPBR: base weight, base diffuse roughness, specular weight, specular roughness anisotropy
-//  21  specular colour (rgb), coat weight
-//  22  coat colour (rgb), coat roughness
-//  23  coat roughness anisotropy, coat IOR, coat darkening, what the coat reflects back inside it
-//  24  fuzz colour (rgb), fuzz weight
-//  25  fuzz roughness, thin film weight, its thickness (nanometres), its IOR
-//  26  transmission colour (rgb), transmission weight
-//  27  transmission depth, dispersion scale, Abbe number, scatter anisotropy
-//  28  transmission scatter (rgb), thin walled
-//  29  tangent rotation, subsurface scatter anisotropy, unused, unused
-//  30-36  OpenPBR's pictures, four a texel, in the order of OpenPbrInput: each its picture times four plus its channel
-//  37  how far light goes under the surface for red, green and blue (metres), how thick it is for light from behind
-//  20-32  a toon material's in place of OpenPBR's, as toon.fxs lays them out
-//  47  the custom surface shader the material runs (nought: none), whether it writes the normal map's texel, unused,
-//      unused
-//  48-63  the custom surface shader's own numbers, each a texel
+// after types.fxs, view.fxs and placing.fxs by every shader that shades or alpha-tests.
 // A picture after the first is one number, its place times eight plus its sampler; -1 for none.
 texture2d materials : 1;
 #include "encoding.fxs"
 
+// A material's texels, as Renderer3D's MaterialTable writes them; it names them the same (MaterialTexel). A toon material
+// has toon.fxs's in place of OpenPBR's.
+// Base colour (linear) and alpha.
+const uint material_texel_colour = 0u;
+// Base picture, its sampler, alpha cutoff, flags.
+const uint material_texel_details = 1u;
+// Metallic, roughness, metal and roughness picture, normal picture.
+const uint material_texel_metal = 2u;
+// Normal scale, occlusion strength, occlusion picture, emission picture.
+const uint material_texel_maps = 3u;
+// Emission in nits (rgb), index of refraction.
+const uint material_texel_emission = 4u;
+// Specular, specular colour (rgb).
+const uint material_texel_specular = 5u;
+// Specular picture, specular colour picture, clear coat, clear coat roughness.
+const uint material_texel_coat = 6u;
+// Clear coat picture, its roughness picture, its normal picture, its normal scale.
+const uint material_texel_coat_maps = 7u;
+// Sheen colour (rgb), sheen roughness.
+const uint material_texel_sheen = 8u;
+// Sheen colour picture, sheen roughness picture, transmission, transmission picture.
+const uint material_texel_sheen_maps = 9u;
+// Attenuation colour (rgb), attenuation distance (nought: none).
+const uint material_texel_attenuation = 10u;
+// Thickness, thickness picture, iridescence, iridescence's index of refraction.
+const uint material_texel_thickness = 11u;
+// Iridescence's thinnest and thickest film (nanometres), iridescence picture, its thickness picture.
+const uint material_texel_film = 12u;
+// Anisotropy strength, rotation, anisotropy picture, dispersion.
+const uint material_texel_anisotropy = 13u;
+// The pictures' offset (xy) and scale (zw).
+const uint material_texel_placing = 14u;
+// Their rotation, how reactive the surface is for temporal antialiasing, bent normal picture, unused.
+const uint material_texel_turn = 15u;
+// Subsurface weight, its picture, its profile slot (-1: none), the model (0 PBR, 1 OpenPBR).
+const uint material_texel_subsurface = 16u;
+// Subsurface colour (rgb; below nought: the base colour), how a blend is laid (0 sorted, 1 weighted).
+const uint material_texel_subsurface_colour = 17u;
+// Diffuse transmission, its colour (rgb).
+const uint material_texel_through = 18u;
+// Diffuse transmission picture, its colour picture, unused, unused.
+const uint material_texel_through_maps = 19u;
+// OpenPBR: base weight, base diffuse roughness, specular weight, specular roughness anisotropy.
+const uint material_texel_open_base = 20u;
+// Specular colour (rgb), coat weight.
+const uint material_texel_open_specular = 21u;
+// Coat colour (rgb), coat roughness.
+const uint material_texel_open_coat = 22u;
+// Coat roughness anisotropy, coat IOR, coat darkening, what the coat reflects back inside it.
+const uint material_texel_open_coat_more = 23u;
+// Fuzz colour (rgb), fuzz weight.
+const uint material_texel_open_fuzz = 24u;
+// Fuzz roughness, thin film weight, its thickness (nanometres), its IOR.
+const uint material_texel_open_film = 25u;
+// Transmission colour (rgb), transmission weight.
+const uint material_texel_open_transmission = 26u;
+// Transmission depth, dispersion scale, Abbe number, scatter anisotropy.
+const uint material_texel_open_medium = 27u;
+// Transmission scatter (rgb), thin walled.
+const uint material_texel_open_scatter = 28u;
+// Tangent rotation, subsurface scatter anisotropy, unused, unused.
+const uint material_texel_open_turn = 29u;
+// To 36: OpenPBR's pictures, four a texel, in the order of OpenPbrInput: each its picture times four plus its channel.
+const uint material_texel_open_maps = 30u;
+// How far light goes under the surface for red, green and blue (metres), how thick it is for light from behind.
+const uint material_texel_reach = 37u;
+// The custom surface shader the material runs (nought: none), whether it writes the normal map's texel, unused, unused.
+const uint material_texel_surface = 47u;
+// To 63: the custom surface shader's own numbers, each a texel.
+const uint material_texel_surface_values = 48u;
+
+// A toon material's, in place of OpenPBR's (toon.fxs).
+// Shade colour (rgb), shade multiply picture.
+const uint material_texel_toon_shade = 20u;
+// Shading shift, shading shift picture, its scale, toony.
+const uint material_texel_toon_shift = 21u;
+// GI equalization, matcap picture, rim multiply picture, rim lighting mix.
+const uint material_texel_toon_rim = 22u;
+// Matcap colour (rgb), parametric rim fresnel power.
+const uint material_texel_toon_matcap = 23u;
+// Parametric rim colour (rgb), parametric rim lift.
+const uint material_texel_toon_rim_colour = 24u;
+// Outline width mode (0 none, 1 world, 2 screen), outline width, outline width picture, outline lighting mix.
+const uint material_texel_toon_outline = 25u;
+// Outline colour (rgb), UV animation mask picture.
+const uint material_texel_toon_outline_colour = 26u;
+// UV scroll across and down (a share a second), its turn (radians a second), the part (0 body, 1 face, 2 the
+// face's details, 3 hair).
+const uint material_texel_toon_animation = 27u;
+// Ramp picture, night ramp picture, control picture, face shadow picture.
+const uint material_texel_toon_maps = 28u;
+// Highlight colour (rgb), its gloss.
+const uint material_texel_toon_highlight = 29u;
+// Angel ring colour (rgb), its gloss.
+const uint material_texel_toon_ring = 30u;
+// Inner line colour (rgb), the hair highlight's shift.
+const uint material_texel_toon_line = 31u;
+// Face shadow softness, strands along v, unused, unused.
+const uint material_texel_toon_face = 32u;
+
+
 const uint texels_per_material = 64u;
 const uint materials_per_row = 128u;
-const uint view_lit = 0u;
+const uint view_none = 0u;
 const uint view_meshlets = 1u;
 const uint view_culling = 2u;
 const uint view_overdraw = 3u;
@@ -96,8 +160,8 @@ vec4 material_at(uint material, uint texel) {
 
 // Where a material's pictures are read: the place on the mesh moved, turned and scaled as KHR_texture_transform says.
 vec2 material_uv(uint material, vec2 picture_place) {
-    vec4 placing = material_at(material, 14u);
-    float turn = material_at(material, 15u).x;
+    vec4 placing = material_at(material, material_texel_placing);
+    float turn = material_at(material, material_texel_turn).x;
     vec2 scaled = picture_place * placing.zw;
     float turn_sin = sin(turn);
     float turn_cos = cos(turn);
@@ -105,12 +169,12 @@ vec2 material_uv(uint material, vec2 picture_place) {
 }
 
 vec4 material_colour(uint material) {
-    return texel_fetch(materials, material_texel(material, 0u), 0);
+    return texel_fetch(materials, material_texel(material, material_texel_colour), 0);
 }
 
 // Its picture, its sampler, its alpha cutoff and its flags.
 vec4 material_details(uint material) {
-    return texel_fetch(materials, material_texel(material, 1u), 0);
+    return texel_fetch(materials, material_texel(material, material_texel_details), 0);
 }
 
 // A pixel of a debug view, or of the unlit picture: what drew it (a meshlet, a phase), where it

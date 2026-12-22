@@ -5,6 +5,8 @@
 // pushed out along its outline normal, smoothed across the seams, by MToon's outline width: in metres in the world,
 // or as a share of the screen's height as UniVRM draws it, times the width picture's green. Included after the picture functions by a pass
 // that includes types.fxs, view.fxs, placing.fxs and look.fxs.
+#include "numbers.fxs"
+#include "picture-code.fxs"
 
 // A vertex of the pool, now and, for the outlines' motion, as the frame before left it.
 attribute vec3 place : 0;
@@ -54,7 +56,7 @@ vec3 outline_way(uint outline, uint normal, vec4 row_x, vec4 row_y, vec4 row_z) 
 // draws it, a screen outline widens with the distance only until the view is two metres tall there, past which it
 // thins, and it is pushed less where its way turns toward the camera.
 vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_place, uint material) {
-    vec4 widths = material_at(material, 25u);
+    vec4 widths = material_at(material, material_texel_toon_outline);
     float width = widths.y;
     if (widths.z >= 0.0) {
         width = width * picture_numbers_level(widths.z, material_uv(material, picture_place), 0.0).g;
@@ -65,7 +67,7 @@ vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_pla
     } else if (widths.x > 1.5) {
         vec2 across = (seen_by * vec4(way, 0.0)).xy;
         float across_length = length(across);
-        if (across_length > 0.000001) {
+        if (across_length > least_squared) {
             float reach = draw_lens.w > 0.0 ? min(result.w, draw_lens.w) : result.w;
             float facing = dot(way, draw_lens.xyz);
             float push = 2.0 * width * reach * clamp(1.0 - facing * facing, 0.0, 1.0);
@@ -78,6 +80,6 @@ vec4 outline_position(mat4 seen_by, vec3 world_place, vec3 way, vec2 picture_pla
 // Whether a material's alpha at a place on its pictures is under its cutoff.
 bool cut_away(uint material, vec2 picture_place) {
     vec4 details = material_details(material);
-    float alpha = material_colour(material).a * picture_colour(details.x * 8.0 + details.y, material_uv(material, picture_place)).a;
+    float alpha = material_colour(material).a * picture_colour(picture_code(details.x, details.y), material_uv(material, picture_place)).a;
     return alpha < details.z;
 }

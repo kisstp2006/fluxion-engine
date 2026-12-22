@@ -3,13 +3,7 @@
 // them in their order, each channel of the surface blended on its own. What they leave is a layer over each channel,
 // premultiplied by how much it covers, and how much of the surface's own is left under it, which the decalled_
 // functions lay over what the material says. Renderer3D's DecalList3D writes each decal as eight texels in the lights
-// texture, from the row decal_grid.y on:
-//   0-2  the world into the box's -1 to 1: q.x is dot(texel 0's xyz, p) plus its w, and so on for y and z
-//   3    its colour (linear rgb), how much of the surface's colour it covers
-//   4    its pictures: colour, normal, surface (occlusion, roughness, metal), emission (-1: none)
-//   5    its roughness, its metal, how much of the normal it replaces, its order (sort order and number, a whole number)
-//   6    its emission (rgb, nits), how much of the surface's emission it replaces
-//   7    how much of the roughness, the metal and the occlusion it replaces, the texels across its picture
+// texture, from the row decal_grid.y on.
 // Every blend is already faded. The frame's visible decals, nearest first, are their records' places, four a texel, in
 // the row decal_grid.w; their bits are in the tiles' second half, decal_grid.z texels a tile (bin-decal-tiles.fxs): the
 // first and last decal a tile has bits for in its first, then its words; and their first and last in each depth bin's
@@ -22,8 +16,25 @@
 // many it has, then each one's material and sheet. The rows after that are each sheet's stamps' fades, four a texel,
 // as numbered in its second layer's alpha. Included by lit.fxs, after lights.fxs; the pass gives picture_level and
 // picture_numbers_level.
+#include "numbers.fxs"
 
 texture2d_array character_decals : 15;
+
+// A decal's texels, which DecalList3D names the same (DecalTexel).
+// To texel 2, the world into the box's -1 to 1: q.x is dot(this xyz, p) plus this w, and so on for y and z.
+const uint decal_texel_x = 0u;
+const uint decal_texel_y = 1u;
+const uint decal_texel_z = 2u;
+// Its colour (linear rgb), how much of the surface's colour it covers.
+const uint decal_texel_colour = 3u;
+// Its pictures: colour, normal, surface (occlusion, roughness, metal), emission (-1: none).
+const uint decal_texel_maps = 4u;
+// Its roughness, its metal, how much of the normal it replaces, its order (sort order and number, a whole number).
+const uint decal_texel_surface = 5u;
+// Its emission (rgb, nits), how much of the surface's emission it replaces.
+const uint decal_texel_emission = 6u;
+// How much of the roughness, the metal and the occlusion it replaces, the texels across its picture.
+const uint decal_texel_blends = 7u;
 
 // light_flags: the frame has mesh decals in the decal buffer; the lights texture has the sheets' rows.
 const uint lights_have_mesh_decals = 128u;
@@ -88,20 +99,20 @@ void decals_cleared() {
 // else the surface's, else the normal map's; a soft round dot without any), faded in from edge on and out at the box's
 // far and near ends.
 void lay_decal(uint slot, vec3 here, vec3 n, vec3 place_x, vec3 place_y) {
-    vec4 row_x = decal_at(slot, 0u);
-    vec4 row_y = decal_at(slot, 1u);
-    vec4 row_z = decal_at(slot, 2u);
-    vec4 colour_values = decal_at(slot, 3u);
-    vec4 pictures = decal_at(slot, 4u);
-    vec4 numbers = decal_at(slot, 5u);
-    vec4 emission_values = decal_at(slot, 6u);
-    vec4 blends = decal_at(slot, 7u);
+    vec4 row_x = decal_at(slot, decal_texel_x);
+    vec4 row_y = decal_at(slot, decal_texel_y);
+    vec4 row_z = decal_at(slot, decal_texel_z);
+    vec4 colour_values = decal_at(slot, decal_texel_colour);
+    vec4 pictures = decal_at(slot, decal_texel_maps);
+    vec4 numbers = decal_at(slot, decal_texel_surface);
+    vec4 emission_values = decal_at(slot, decal_texel_emission);
+    vec4 blends = decal_at(slot, decal_texel_blends);
     vec3 q = vec3(dot(row_x.xyz, here) + row_x.w, dot(row_y.xyz, here) + row_y.w, dot(row_z.xyz, here) + row_z.w);
     vec2 uv = vec2(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
     // How far uv moves across the pixel: from how here does, so no derivative is taken in the loop.
     vec2 uv_x = vec2(dot(row_x.xyz, place_x), -dot(row_y.xyz, place_x)) * 0.5;
     vec2 uv_y = vec2(dot(row_x.xyz, place_y), -dot(row_y.xyz, place_y)) * 0.5;
-    float level = max(log2(max(max(length(uv_x), length(uv_y)) * blends.w, 0.000001)), 0.0);
+    float level = max(log2(max(max(length(uv_x), length(uv_y)) * blends.w, least_squared)), 0.0);
     float coverage = smoothstep(0.0, decal_facing_fade, dot(normalize(row_z.xyz), n)) * (1.0 - smoothstep(decal_depth_fade, 1.0, abs(q.z)));
     vec3 colour = colour_values.rgb;
     float shape = 1.0 - smoothstep(0.45, 1.0, length(q.xy));
@@ -254,7 +265,7 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
                 uint low = word_at * bit_lanes;
                 uint bits = decal_tile_word(tile, word_at);
                 if (first > low) {
-                    bits = bits & ((65535u << (first - low)) & 65535u);
+                    bits = bits & ((half_word_full << (first - low)) & half_word_full);
                 }
                 if (last < low + bit_lanes - 1u) {
                     bits = bits & ((2u << (last - low)) - 1u);
@@ -262,12 +273,12 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
                 while (bits != 0u) {
                     uint slot = decal_in_order(low + lowest_bit(bits));
                     bits = bits & (bits - 1u);
-                    vec4 row_x = decal_at(slot, 0u);
-                    vec4 row_y = decal_at(slot, 1u);
-                    vec4 row_z = decal_at(slot, 2u);
+                    vec4 row_x = decal_at(slot, decal_texel_x);
+                    vec4 row_y = decal_at(slot, decal_texel_y);
+                    vec4 row_z = decal_at(slot, decal_texel_z);
                     vec3 q = vec3(dot(row_x.xyz, here) + row_x.w, dot(row_y.xyz, here) + row_y.w, dot(row_z.xyz, here) + row_z.w);
                     if (max(abs(q.x), max(abs(q.y), abs(q.z))) < 1.0 && dot(row_z.xyz, n) > 0.0) {
-                        float key = decal_at(slot, 5u).w;
+                        float key = decal_at(slot, decal_texel_surface).w;
                         slots = decal_slots_with(keys, slots, key, float(slot));
                         keys = decal_keys_with(keys, key);
                     }

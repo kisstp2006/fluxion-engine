@@ -358,7 +358,7 @@ internal sealed class GeometryPool : IDisposable
         return (uint)MathF.Round(clamped.X) | ((uint)MathF.Round(clamped.Y) << 16);
     }
 
-    private static uint RunsOf(uint meshlets) => (meshlets + GpuScene.RunLength - 1) / GpuScene.RunLength;
+    private static uint RunsOf(uint meshlets) => ThreadGroups.For(meshlets, GpuScene.RunLength);
 
     /// <summary>Its meshlets' places, the solid ones first and then the alpha-tested, each kind finest level first.</summary>
     private static int[] KindAndLevelOrder(ReadOnlySpan<Meshlet3D> meshlets, bool[] surfaceMasked, int levelCount)
@@ -487,8 +487,8 @@ internal sealed class GeometryPool : IDisposable
         var flat = new Vector2(onto.X, onto.Y);
         if (onto.Z < 0)
             flat = new Vector2((1 - MathF.Abs(onto.Y)) * (onto.X >= 0 ? 1 : -1), (1 - MathF.Abs(onto.X)) * (onto.Y >= 0 ? 1 : -1));
-        var x = (uint)MathF.Floor(Math.Clamp(flat.X * 0.5f + 0.5f, 0, 1) * 65535 + 0.5f);
-        var y = (uint)MathF.Floor(Math.Clamp(flat.Y * 0.5f + 0.5f, 0, 1) * 65535 + 0.5f);
+        var x = (uint)MathF.Floor(Math.Clamp(flat.X * 0.5f + 0.5f, 0, 1) * ushort.MaxValue + 0.5f);
+        var y = (uint)MathF.Floor(Math.Clamp(flat.Y * 0.5f + 0.5f, 0, 1) * ushort.MaxValue + 0.5f);
         return x | y << 16;
     }
 

@@ -11,6 +11,7 @@
 // A view's window is the part of the world its tile holds: a lamp's is its tile; a sun's cascade scrolls with the
 // camera, its tile holding the window wrapped round, so only what comes into it is drawn again.
 
+#include "numbers.fxs"
 #include "shadow-views.fxs"
 
 // Every shadow's depth, compared with; the same read as it is; the frame's depth. The moment atlas is texture 12
@@ -59,7 +60,7 @@ void begin_shadows(vec2 pixel) {
         shadow_turn = fract(shadow_noise_at(at) + shadow_frame.y);
         shadow_choice = fract(shadow_noise_at((at + ivec2(17, 37)) % shadow_noise_side) + shadow_frame.y * 1.7);
     }
-    shadow_way = vec2(cos(shadow_turn * 6.2831853), sin(shadow_turn * 6.2831853));
+    shadow_way = vec2(cos(shadow_turn * two_pi), sin(shadow_turn * two_pi));
 }
 
 // The next place's way round a Vogel spiral: the last turned by the golden angle.
@@ -112,7 +113,7 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
         vec3 a = step_a.xyz / step_a.w - here;
         vec3 b = step_b.xyz / step_b.w - here;
         float crossed = a.x * b.y - b.x * a.y;
-        if (abs(crossed) > 0.0000000001) {
+        if (abs(crossed) > least_exposure) {
             lean = vec2(a.z * b.y - b.z * a.y, b.z * a.x - a.z * b.x) / crossed;
             float most = 8.0 * abs(step_l.z / step_l.w - here.z);
             float steep = length(lean);
@@ -202,10 +203,10 @@ float shadow_of(uint view, bool perspective, vec3 p, vec3 normal, vec3 l, vec4 h
 // are gathered), fading out toward how far it shadows. A lamp reads the face of its cube that looks toward p, or its
 // one view. The views are read in one loop, so that the filter is written once.
 float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
-    vec4 shadow = light_at(light, 7u);
+    vec4 shadow = light_at(light, light_texel_shadow);
     float result = 1.0;
     if (shadow.y > 0.5) {
-        vec4 soft = light_at(light, 6u);
+        vec4 soft = light_at(light, light_texel_soft);
         uint view = uint(shadow.x + 0.5);
         uint views = 1u;
         float toward = 0.0;
@@ -281,7 +282,7 @@ float contact_shadow(vec3 p, vec3 l, float reach) {
             vec3 stride = span / steps;
             // Four independent fetches per group. Test the gap in projected depth by
             // multiplying through the positive denominators of the two camera distances.
-            float scale = reach / max(contact_depth.y, 0.000001);
+            float scale = reach / max(contact_depth.y, least_squared);
             [[dont_unroll]] for (float base = 0.0; base < steps; base += gathered_steps) {
                 [[unroll]] for (float tap = 1.0; tap <= gathered_steps; tap += 1.0) {
                     vec3 projected = first + stride * (base + tap - shadow_turn);
@@ -305,13 +306,13 @@ float contact_shadow(vec3 p, vec3 l, float reach) {
 // by its moments where the filter says) and its contact shadow's.
 float shadow_toward(uint light, bool sun, vec3 p, vec3 normal, vec3 l, float distance_to_light) {
     float result = 1.0;
-    if ((light_flags & lights_have_shadows) != 0u && light_at(light, 7u).y > 0.5) {
+    if ((light_flags & lights_have_shadows) != 0u && light_at(light, light_texel_shadow).y > 0.5) {
         if (shadow_atlas.w > moments_filter - 0.5) {
-            result = moment_shadow(light, sun, p + normal * (shadow_views[uint(light_at(light, 7u).x + 0.5)].y * 2.0), l);
+            result = moment_shadow(light, sun, p + normal * (shadow_views[uint(light_at(light, light_texel_shadow).x + 0.5)].y * 2.0), l);
         } else {
             result = map_shadow(light, sun, p, normal, l);
         }
-        float reach = min(light_at(light, 6u).w, distance_to_light);
+        float reach = min(light_at(light, light_texel_soft).w, distance_to_light);
         if (result > 0.0 && reach > 0.0) {
             result = result * contact_shadow(p + normal * (reach * 0.02), l, reach);
         }

@@ -2,6 +2,7 @@
 // The sky, drawn over what the frame's geometry left of it, in exposed light: the air's scattering of the sun's and the
 // moon's light read from the sky-view lookup, the sun's disc and the moon's as the air lets their light through, and the
 // night's own glow. Drawn where the depth is nought, which is where nothing was.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "sky-sample.fxs"
@@ -21,7 +22,7 @@ const float limb_darkening = 0.6;
 float disc_coverage(vec3 dir, vec3 toward, float radius, float footprint) {
     float sine = length(cross(dir, toward));
     float angle = dot(dir, toward) > 0.0 ? asin(clamp(sine, 0.0, 1.0)) : sky_pi;
-    return clamp((radius - angle) / max(footprint, 0.0000001) + 0.5, 0.0, 1.0);
+    return clamp((radius - angle) / max(footprint, least_light) + 0.5, 0.0, 1.0);
 }
 
 vertex {
@@ -70,8 +71,8 @@ fragment {
                 float depth = sqrt(max(1.0 - dot(on_disc, on_disc), 0.0));
                 vec3 normal = right * on_disc.x + up * on_disc.y - toward * depth;
                 float incoming = dot(normal, sky_sun_toward.xyz);
-                float shading = sky_moon_disc.y > 0.5 ? (incoming > 0.0 ? incoming / (incoming + depth + 0.0001) : 0.0) : 0.5;
-                radiance = radiance + sky_moon_lux.rgb * (to_eye * shading * covered / (sky_pi * radius * radius * max(sky_moon_disc.x, 0.0001)));
+                float shading = sky_moon_disc.y > 0.5 ? (incoming > 0.0 ? incoming / (incoming + depth + least_length) : 0.0) : 0.5;
+                radiance = radiance + sky_moon_lux.rgb * (to_eye * shading * covered / (sky_pi * radius * radius * max(sky_moon_disc.x, least_length)));
             }
         }
     }

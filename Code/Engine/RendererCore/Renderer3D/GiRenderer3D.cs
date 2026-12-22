@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.World;
 using Fluxion.Rhi;
@@ -57,6 +58,10 @@ internal enum GiFlags : uint
 /// corner alike.</summary>
 internal sealed class GiRenderer3D : IDisposable
 {
+    /// <summary>The nearest together probes may stand, in metres, and the most of its light a probe may keep each turn.</summary>
+    private const float LeastSpacing = 0.05f, MostHysteresis = 0.995f;
+    /// <summary>The side of the copying passes' groups, in texels.</summary>
+    private const int ImageGroup = 8;
     public const uint AtlasSlot = 8, UniformSlot = 7;
     /// <summary>Nits a unit of the atlas is.</summary>
     public const float AtlasUnit = 16;
@@ -285,12 +290,12 @@ internal sealed class GiRenderer3D : IDisposable
             return remade | Baker.Update(ready: false);
         }
         var settings = Settings;
-        var spacing = MathF.Max(settings.ProbeSpacing, 0.05f);
+        var spacing = MathF.Max(settings.ProbeSpacing, LeastSpacing);
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
         Probes.Update(eye, spacing, Fields.LeftOut, NormalBias);
         _block = default;
         _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
-        var hysteresis = Math.Clamp(settings.Hysteresis, 0, 0.995f);
+        var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
         _block.Settings = new Vector4(MathF.Max(settings.Intensity, 0), AtlasUnit, MostRayNits / AtlasUnit, hysteresis);
         _stir.Update(world, Fields);
         _stir.Fill(ref _block, hysteresis);
@@ -327,19 +332,12 @@ internal sealed class GiRenderer3D : IDisposable
     /// <summary>A turn of the probes' rays for the frame, its axis and angle from the frame's number, the same each run.</summary>
     private void TurnRays(uint frame)
     {
-        var hash = frame * 2654435761u;
-        float Next()
-        {
-            hash ^= hash << 13;
-            hash ^= hash >> 17;
-            hash ^= hash << 5;
-            return (hash & 0xFFFFFF) / 16777216f;
-        }
-        var rise = Next() * 2 - 1;
-        var around = Next() * MathF.Tau;
+        var random = new XorShift(frame);
+        var rise = random.Next() * 2 - 1;
+        var around = random.Next() * MathF.Tau;
         var across = MathF.Sqrt(MathF.Max(1 - rise * rise, 0));
         var axis = new Vector3(across * MathF.Cos(around), rise, across * MathF.Sin(around));
-        var turn = Matrix4x4.CreateFromAxisAngle(axis, Next() * MathF.Tau);
+        var turn = Matrix4x4.CreateFromAxisAngle(axis, random.Next() * MathF.Tau);
         _block.RayTurn[0] = new Vector4(turn.M11, turn.M21, turn.M31, 0);
         _block.RayTurn[1] = new Vector4(turn.M12, turn.M22, turn.M32, 0);
         _block.RayTurn[2] = new Vector4(turn.M13, turn.M23, turn.M33, 0);
@@ -353,17 +351,18 @@ internal sealed class GiRenderer3D : IDisposable
         var far = Fields.VoxelOf(DistanceFields3D.Cascades - 1) * DistanceFields3D.Side * 0.5f;
         for (var index = lights.DirectionalCount; index < lights.DirectionalCount + lights.BinnedCount; index++)
         {
-            var record = lights.Uploaded(index);
-            var kind = (uint)(record[7] + 0.5f);
+            ReadOnlySpan<float> record = lights.Uploaded(index);
+            var kind = (uint)(record.Get(LightTexel.Way).W + 0.5f);
             if (kind > LightList.KindTube) continue;
-            var place = new Vector3(record[0], record[1], record[2]);
-            var reach = record[3];
+            var placed = record.Get(LightTexel.Place);
+            var (place, reach) = (placed.AsVector3(), placed.W);
             var distance = Vector3.Distance(place, eye);
             if (distance - reach > far) continue;
-            var strength = 0.2126f * record[8] + 0.7152f * record[9] + 0.0722f * record[10];
+            var strength = Color.Luminance(record.Get(LightTexel.Color).AsVector3());
             if (kind >= LightList.KindRectangle)
-                strength *= 4 * new Vector3(record[16], record[17], record[18]).Length() * new Vector3(record[20], record[21], record[22]).Length();
-            var score = strength / MathF.Max(MathF.Max(distance - reach * 0.5f, 1) * MathF.Max(distance - reach * 0.5f, 1), 1);
+                strength *= 4 * record.Get(LightTexel.Right).AsVector3().Length() * record.Get(LightTexel.Up).AsVector3().Length();
+            var past = MathF.Max(distance - reach * 0.5f, 1);
+            var score = strength / (past * past);
             if (score <= 0) continue;
             int at;
             if (count < MostHitLights) at = count++;
@@ -427,7 +426,7 @@ internal sealed class GiRenderer3D : IDisposable
         list.SetPipeline(_copy);
         list.SetTexture(0, _earlier, _point);
         list.SetStorageTexture(0, Atlas);
-        list.Dispatch((uint)(ProbeGi3D.Width + 7) / 8, (uint)(ProbeGi3D.Height + 7) / 8);
+        list.Dispatch((uint)ThreadGroups.For(ProbeGi3D.Width, ImageGroup), (uint)ThreadGroups.For(ProbeGi3D.Height, ImageGroup));
     }
 
     private void CopyLightmap(CommandList list)
@@ -437,7 +436,7 @@ internal sealed class GiRenderer3D : IDisposable
         BindBlock(list);
         list.SetTexture(0, _lightmapPlanes, _point);
         list.SetStorageTexture(0, Atlas);
-        list.Dispatch((uint)(lightmap.Width + 7) / 8, (uint)(lightmap.Height * Lightmap3D.Planes + 7) / 8);
+        list.Dispatch((uint)ThreadGroups.For(lightmap.Width, ImageGroup), (uint)ThreadGroups.For(lightmap.Height * Lightmap3D.Planes, ImageGroup));
     }
 
     /// <summary>The textures and buffers made again this frame, put in the graph in place of the old.</summary>

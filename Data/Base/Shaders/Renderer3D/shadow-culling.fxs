@@ -3,6 +3,7 @@
 // against a job's frustum, against the texels of its piece, and (for what moves) against the coarse depth of what
 // stands still; and the levels of detail by the texels an error covers from the light. Included after types.fxs,
 // placing.fxs and shadow-types.fxs, by a shader that has declared its jobs as `jobs`; it calls load_job first.
+#include "numbers.fxs"
 
 // The still casters' coarse depth: the farthest under each texel of an eighth of the atlas, a level less each half.
 texture2d shadow_hiz : 0;
@@ -83,15 +84,15 @@ uint job_test(vec4 sphere) {
     }
     vec3 low = sphere.xyz - vec3(sphere.w);
     vec3 high = sphere.xyz + vec3(sphere.w);
-    vec2 box_low = vec2(1.0e9);
-    vec2 box_high = vec2(-1.0e9);
+    vec2 box_low = vec2(beyond_all);
+    vec2 box_high = vec2(-beyond_all);
     // Depth is reversed, as the camera's: the nearest the light is the largest.
     float nearest = 0.0;
     bool behind = false;
     for (uint corner = 0u; corner < 8u; corner += 1u) {
         vec4 clip_place = job_clip(vec3((corner & 1u) != 0u ? high.x : low.x, (corner & 2u) != 0u ? high.y : low.y,
             (corner & 4u) != 0u ? high.z : low.z));
-        if (clip_place.w <= 0.000001) {
+        if (clip_place.w <= least_squared) {
             behind = true;
         } else {
             vec3 projected = clip_place.xyz / clip_place.w;

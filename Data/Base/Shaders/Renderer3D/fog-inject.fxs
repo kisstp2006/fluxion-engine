@@ -14,6 +14,8 @@
 // narrower box. Cells farther than anything drawn under them and the cells round them (fog-reach.fxs) are left out,
 // marked so that the history and the integration know; cells two eyes share are worked out to the grid's end. The
 // cells are placed through their own camera (fog.fxs), and their textures may hold more of them than are worked out.
+#include "noise.fxs"
+#include "numbers.fxs"
 #include "lighting.fxs"
 #include "brdf.fxs"
 #include "lights.fxs"
@@ -21,6 +23,7 @@
 #include "sky-ambient.fxs"
 #include "fog.fxs"
 #include "air-light.fxs"
+#include "luminance.fxs"
 
 readonly buffer vec4 light_spheres : 0;
 texture2d fog_reach : 2;
@@ -60,18 +63,11 @@ vec4 fog_side(vec3 near_a, vec3 near_b, vec3 deep_a, vec3 inside) {
     return dot(plane.xyz, inside) + plane.w < 0.0 ? -plane : plane;
 }
 
-// A whole number's hash (a step of PCG, Jarzynski and Olano 2020).
-uint fog_hash(uint value) {
-    uint state = value * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 float fog_corner(vec3 corner) {
     uint x = uint(corner.x + fog_offset);
     uint y = uint(corner.y + fog_offset);
     uint z = uint(corner.z + fog_offset);
-    return float(fog_hash(x ^ fog_hash(y ^ fog_hash(z))) & 65535u) / 65535.0;
+    return float(hash_of(x ^ hash_of(y ^ hash_of(z))) & half_word_full) / half_word_steps;
 }
 
 // Value noise, nought to one, its corners a unit apart, blended smoothly between them.
@@ -103,7 +99,7 @@ float fog_dust_of(float kept) {
 private float light_fast;
 
 vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
-    vec4 rises = light_at(index, 5u);
+    vec4 rises = light_at(index, light_texel_up);
     vec3 scattering = scatter + vec3(fog_dust_of(rises.w) * fog_albedo.w);
     vec3 result = vec3(0.0);
     light_fast = 0.0;
@@ -111,7 +107,7 @@ vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
         vec4 arriving = lamp_arriving(index, p, spread);
         if (arriving.w >= 0.0) {
             light_fast = rises.w < 0.0 ? 1.0 : 0.0;
-            vec3 toward = (light_at(index, 0u).xyz - p) / max(arriving.w, 0.0001);
+            vec3 toward = (light_at(index, light_texel_place).xyz - p) / max(arriving.w, least_length);
             if (arriving.r + arriving.g + arriving.b > 0.0) {
                 float lit = moment_shadow(index, false, p, toward);
                 result = arriving.rgb * scattering * (lit * fog_phase(dot(toward, ray), fog_height.w));
@@ -127,7 +123,7 @@ vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
 // away.
 vec4 fog_clipped(vec4 before, vec4 mean, vec4 spread) {
     vec4 away = before - mean;
-    vec4 units = abs(away) / max(spread, abs(mean) * fog_least_box + vec4(0.0000001));
+    vec4 units = abs(away) / max(spread, abs(mean) * fog_least_box + vec4(least_light));
     float most = max(max(units.x, units.y), max(units.z, units.w));
     return most > 1.0 ? mean + away / most : before;
 }
@@ -199,7 +195,7 @@ compute(8, 8) {
     vec2 pixel = (vec2(cell) + vec2(0.5)) * fog_grid.w;
     vec2 ndc = vec2(pixel.x * fog_screen.z * 2.0 - 1.0, 1.0 - pixel.y * fog_screen.w * 2.0);
     vec3 ray = normalize(fog_unprojected(ndc, 0.5) - fog_eye.xyz);
-    float along_per_metre = max(dot(ray, fog_forward.xyz), 0.0001);
+    float along_per_metre = max(dot(ray, fog_forward.xyz), least_length);
     float reach = !inside ? 0.0 : (fog_flags & fog_shared) != 0u ? fog_slices.y : texel_fetch(fog_reach, cell, 0).x;
     bool hidden = !inside || float(slice) > fog_slice_share(fog_slices, reach) * slices + fog_slices_past;
     float exposure = frame_exposure();
@@ -255,15 +251,15 @@ compute(8, 8) {
         vec3 fast_light = vec3(0.0);
         float g = fog_height.w;
         [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
-            vec4 marks = light_at(sun, 5u);
+            vec4 marks = light_at(sun, light_texel_up);
             vec3 scattering = lit_scatter + vec3(fog_dust_of(marks.w) * fog_albedo.w);
             if (scattering.r + scattering.g + scattering.b > 0.0) {
-                vec3 toward = -light_at(sun, 1u).xyz;
+                vec3 toward = -light_at(sun, light_texel_way).xyz;
                 float lit = moment_shadow(sun, true, p, toward);
                 if (marks.x > 0.5) {
                     lit = lit * cloud_sunlight(p, toward);
                 }
-                vec3 given = light_at(sun, 2u).rgb * scattering * (lit * fog_phase(dot(toward, ray), g));
+                vec3 given = light_at(sun, light_texel_colour).rgb * scattering * (lit * fog_phase(dot(toward, ray), g));
                 light = light + given;
                 fast_light = marks.w < 0.0 ? fast_light + given : fast_light;
             }
@@ -281,7 +277,7 @@ compute(8, 8) {
                 fast_light = fast_light + given * light_fast;
             }
         }
-        fast_share = clamp(fog_luminance(fast_light) / max(fog_luminance(light), 0.0000000001), 0.0, 1.0);
+        fast_share = clamp(luminance_of(fast_light) / max(luminance_of(light), least_exposure), 0.0, 1.0);
         made = vec4(clamp(light * exposure, vec3(0.0), vec3(fog_most_light)), clamp(extinction, 0.0, fog_most_extinction));
         // A number gone wrong is no fog rather than a stain the history keeps.
         if (!(made.r + made.g + made.b + made.a >= 0.0)) {
@@ -329,11 +325,11 @@ compute(8, 8) {
                     vec4 before = sample_level(fog_before, place, 0.0);
                     if (before.w >= 0.0) {
                         vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);
-                        before = vec4(before.rgb * (exposure / max(state.y, 0.0000000001)), before.w);
+                        before = vec4(before.rgb * (exposure / max(state.y, least_exposure)), before.w);
                         before = fog_clipped(before, mean, spread_box);
                         float share = mix(fog_temporal.x, fog_temporal.y, fast_share);
-                        float now_weight = share / (1.0 + fog_luminance(made.rgb));
-                        float before_weight = (1.0 - share) / (1.0 + fog_luminance(before.rgb));
+                        float now_weight = share / (1.0 + luminance_of(made.rgb));
+                        float before_weight = (1.0 - share) / (1.0 + luminance_of(before.rgb));
                         result = (made * now_weight + before * before_weight) / (now_weight + before_weight);
                     }
                 }

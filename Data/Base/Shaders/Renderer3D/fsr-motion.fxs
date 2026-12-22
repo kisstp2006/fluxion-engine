@@ -2,6 +2,7 @@
 // FSR's motion at the drawn size: the prepass's (its z and w, in parts of the picture, from where a pixel was a frame
 // before to where it is) on its own, and where nothing was drawn and the world has a sky, the sky's as the camera
 // turns, as temporal antialiasing reads them.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 
@@ -15,7 +16,7 @@ vec2 sky_motion(vec2 uv) {
     vec4 ahead = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     vec3 way = normalize(ahead.xyz / ahead.w - eye_place.xyz);
     vec4 then = previous_view_projection * vec4(eye_place.xyz + way * sky_distance, 1.0);
-    return then.w > 0.0001 ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
+    return then.w > least_length ? uv - vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5) : vec2(0.0);
 }
 
 compute(8, 8) {

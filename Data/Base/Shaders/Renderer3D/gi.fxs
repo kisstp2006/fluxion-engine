@@ -5,6 +5,7 @@
 // its edge; what the screen found of the light from nearby and how open the point is; and what the screen reflects.
 // Each probe texel's alpha is how much of the sky its rays saw that way: where none, a mirror takes the probes' light
 // in place of the sky's, so a closed room shows no sky. Included by lit.fxs and toon.fxs.
+#include "numbers.fxs"
 #include "gi-block.fxs"
 #include "octahedral.fxs"
 
@@ -82,7 +83,7 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
     vec4 place = gi_probe_cascades[cascade];
     float spacing = place.w;
     float viewer_far = length(to_viewer);
-    vec3 v = to_viewer / max(viewer_far, 0.0001);
+    vec3 v = to_viewer / max(viewer_far, least_length);
     // The cell and the shares within it are both the lifted point's, so that they go smoothly from one cell into the
     // next; the view's bias, which would read the light up to its length into the room, moves only the visibility test.
     vec3 lifted = p + placed_n * (gi_probe_settings.x * spacing);
@@ -108,12 +109,12 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
         vec3 share = mix(vec3(1.0) - alpha, alpha, offset);
         float trilinear = share.x * share.y * share.z * data.w;
         vec3 to_probe = probe - p;
-        float facing = (dot(to_probe, placed_n) / max(length(to_probe), 0.0001) + 1.0) * 0.5;
+        float facing = (dot(to_probe, placed_n) / max(length(to_probe), least_length) + 1.0) * 0.5;
         // A probe behind the surface's own plane is on its other side: it counts only where none in front does.
         float weight = (facing * facing + 0.2) * (facing < 0.5 ? 0.05 : 1.0);
         vec3 from_probe = biased - probe;
         float far = length(from_probe);
-        vec2 moments = gi_probe_moments(index, from_probe / max(far, 0.0001));
+        vec2 moments = gi_probe_moments(index, from_probe / max(far, least_length));
         float seen = 1.0;
         if (far > moments.x) {
             float variance = abs(moments.x * moments.x - moments.y);
@@ -134,13 +135,13 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
         }
         weights = weights + weight;
     }
-    if (placed < 0.000001) {
+    if (placed < least_squared) {
         gi_seen = 0.0;
         gi_reflected = otherwise;
         return otherwise;
     }
-    gi_seen = clamp(weights / max(open_weights, 0.000001), 0.0, 1.0);
-    if (weights < 0.000001) {
+    gi_seen = clamp(weights / max(open_weights, least_squared), 0.0, 1.0);
+    if (weights < least_squared) {
         gi_reflected = vec4(0.0);
         return vec4(0.0);
     }
@@ -224,7 +225,7 @@ vec4 gi_probe_light(vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer, vec3 mirror, 
     [[dont_unroll]] for (int cascade = inner; cascade < end && inner < count; cascade = cascade + 1) {
         vec4 light = gi_cascade_light(cascade, p, placed_n, n, to_viewer, mirror, otherwise, least_seen, mirrors);
         float share = (cascade == inner ? kept : 1.0 - kept) * gi_seen;
-        float toward = cascade == inner ? 1.0 : (found_share + share > 0.000001 ? share / (found_share + share) : 0.0);
+        float toward = cascade == inner ? 1.0 : (found_share + share > least_squared ? share / (found_share + share) : 0.0);
         found = mix(found, light, toward);
         found_reflected = mix(found_reflected, gi_reflected, toward);
         found_share = share;

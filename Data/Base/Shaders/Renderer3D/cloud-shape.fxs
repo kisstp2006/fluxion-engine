@@ -2,6 +2,7 @@
 // Where the clouds are and how thick: a layer between two heights, its coverage a picture over the ground, its volume a noise
 // in three dimensions that eats its edges away. The includer declares the noise (cloud-noise.fxs makes it) as
 // `texture2d cloud_noise : <slot>;`, read with a sampler that repeats, before including this.
+#include "numbers.fxs"
 #include "sky.fxs"
 
 const float cloud_noise_side = 256.0;
@@ -64,7 +65,7 @@ float cloud_light_through(vec3 pos, vec3 toward, float steps) {
 
 float cloud_phase_at(float cosine, float g) {
     float squared = g * g;
-    return (1.0 - squared) / (4.0 * sky_pi * pow(max(1.0 + squared - 2.0 * g * cosine, 0.0001), 1.5));
+    return (1.0 - squared) / (4.0 * sky_pi * pow(max(1.0 + squared - 2.0 * g * cosine, least_length), 1.5));
 }
 
 // The clouds' phase against an isotropic scatterer's: a silver lining round the light, a little thrown back.

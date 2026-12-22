@@ -4,6 +4,8 @@
 // reflections, and the depths - each texel's normal folded flat (rg), its roughness as the frame before shaded it (b)
 // and how far along the view it is (a). A half-sized texel stands for the two by two pixels under it. The includer
 // includes view.fxs, lighting.fxs and gi-block.fxs first.
+#include "noise.fxs"
+#include "numbers.fxs"
 
 // How far along the view a texel with nothing drawn is taken to be: farther than anything drawn.
 const float screen_far = 60000.0;
@@ -36,7 +38,7 @@ vec3 screen_place(vec2 uv, float along) {
 vec3 screen_of(vec3 p) {
     vec4 drawn_at = view_projection * vec4(p, 1.0);
     vec3 result = vec3(-1.0);
-    if (drawn_at.w > 0.000001) {
+    if (drawn_at.w > least_squared) {
         vec3 projected = drawn_at.xyz / drawn_at.w;
         result = vec3(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5, projected.z);
     }
@@ -47,7 +49,7 @@ vec3 screen_of(vec3 p) {
 vec2 screen_before_of(vec3 p) {
     vec4 then = previous_view_projection * vec4(p, 1.0);
     vec2 result = vec2(-1.0);
-    if (then.w > 0.000001) {
+    if (then.w > least_squared) {
         result = then.xy / then.w * vec2(0.5, -0.5) + vec2(0.5);
     }
     return result;
@@ -78,22 +80,10 @@ vec3 screen_normal(vec2 flat_place) {
 
 // A number in [0, 1) for a texel, a salt and the frame, the same each run.
 float screen_hash(ivec2 at, uint salt) {
-    uint hash = uint(at.x) * 1597334677u + uint(at.y) * 3812015801u + frame_index * 2654435769u + salt * 2246822519u;
-    hash = hash ^ (hash >> 16u);
-    hash = hash * 2246822519u;
-    hash = hash ^ (hash >> 13u);
-    hash = hash * 3266489917u;
-    hash = hash ^ (hash >> 16u);
-    return float(hash >> 8u) / 16777216.0;
-}
-
-// Interleaved gradient noise (Jimenez 2014), moved each frame: neighbours far apart, for what a filter evens out.
-float screen_noise(vec2 at) {
-    vec2 moved = at + vec2(5.588238) * float(frame_index & 63u);
-    return fract(52.9829189 * fract(dot(moved, vec2(0.06711056, 0.00583715))));
+    return share_of(stirred_bits(uint(at.x) * 1597334677u + uint(at.y) * 3812015801u + frame_index * 2654435769u + salt * 2246822519u));
 }
 
 // How much a nit was worth in the frame before's light, which the colour pyramid holds.
 float screen_exposure_before() {
-    return exposure_settings.x > 0.0 ? exposure_settings.x : max(texel_fetch(exposure_state, ivec2(0, 0), 0).y, 0.0000000001);
+    return exposure_settings.x > 0.0 ? exposure_settings.x : max(texel_fetch(exposure_state, ivec2(0, 0), 0).y, least_exposure);
 }

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A picture's code: its place in the table, or its layer, times the kinds of sampler there are, plus its sampler.
+// MaterialTable writes them; below nought is none.
+const float samplers_per_picture = 8.0;
+
+float picture_code(float place, float sampler_kind) {
+    return place * samplers_per_picture + sampler_kind;
+}
+
+float picture_place_of(float code) {
+    return floor(code / samplers_per_picture);
+}

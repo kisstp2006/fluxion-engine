@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Core.World;
+using Fluxion.Ecs;
+using Fluxion.Renderer2D;
+using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
+
+namespace Fluxion.Renderer3D;
+
+// The frame's buffers and pictures by its size, and its passes: what each reads and writes, for the graph to order.
+public sealed partial class SceneRenderer3D
+{
+    /// <summary>The frame's lists made large enough for so many instances, meshlets and work items; true when one was
+    /// made again.</summary>
+    private bool Size(int instances, int meshlets, uint items)
+    {
+        var instanceCapacity = Math.Max((uint)instances, InstancesAtLeast);
+        var itemCapacity = Math.Max(items, ItemsAtLeast);
+        var clusterCapacity = (uint)Math.Clamp(Math.Max((long)meshlets * 2, instances), ClustersAtLeast, ClusterLimit);
+        if (instanceCapacity <= _instanceCapacity && itemCapacity <= _itemCapacity && clusterCapacity <= _clusterCapacity) return false;
+        _instanceCapacity = Math.Max(instanceCapacity, _instanceCapacity * 2);
+        _itemCapacity = Math.Max(itemCapacity, _itemCapacity * 2);
+        _clusterCapacity = Math.Min(Math.Max(clusterCapacity, _clusterCapacity * 2), ClusterLimit);
+        _vertexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletVertexLimit, VertexLimit);
+        _indexCapacity = (uint)Math.Min((long)_clusterCapacity * GpuConstants.MeshletTriangleLimit * 3, IndexLimit);
+        Destroy(ref _items);
+        Destroy(ref _retests);
+        Destroy(ref _clusters);
+        Destroy(ref _clusterVertices);
+        Destroy(ref _clusterIndices);
+        _items = _device.CreateBuffer(BufferKind.Storage, (nuint)_itemCapacity * RegionCount * WorkItemBytes, false, "3D work items");
+        _retests = _device.CreateBuffer(BufferKind.Storage, (nuint)_instanceCapacity * sizeof(uint), false, "3D retests");
+        _clusters = _device.CreateBuffer(BufferKind.Storage, (nuint)_clusterCapacity * ClusterBytes, false, "3D clusters");
+        if (Path == GeometryPath3D.Compute)
+        {
+            _clusterVertices = _device.CreateBuffer(BufferKind.Vertex, (nuint)_vertexCapacity * ClusterVertexStride, false, "3D cluster vertices", BufferUsage.Storage);
+            _clusterIndices = _device.CreateBuffer(BufferKind.Index, (nuint)_indexCapacity * KindCount * sizeof(uint), false, "3D cluster indices", BufferUsage.Storage);
+        }
+        return true;
+    }
+
+    private void Destroy(ref GpuBuffer buffer)
+    {
+        if (!buffer.IsNone) _device.Destroy(buffer);
+        buffer = default;
+    }
+
+    private void Resize(uint width, uint height, uint outWidth, uint outHeight)
+    {
+        Resizes++;
+        (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
+        (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
+        _post.Resize(_width, _height, _outWidth, _outHeight);
+        _shadows.Resize(_width, _height);
+        _pyramidWidth = Math.Max((_width + 1) / 2, 1);
+        _pyramidHeight = Math.Max((_height + 1) / 2, 1);
+        _pyramidLevels = (uint)BitOperations.Log2(Math.Max(_pyramidWidth, _pyramidHeight)) + 1;
+        if (!_pyramid.IsNone) _device.Destroy(_pyramid);
+        _pyramid = _device.CreateTexture(new TextureDesc
+        {
+            Width = _pyramidWidth, Height = _pyramidHeight, MipLevels = _pyramidLevels, Format = PyramidFormat, Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D depth pyramid");
+        _pyramidHolds = false;
+        if (!_subsurfaceTiles.IsNone) _device.Destroy(_subsurfaceTiles);
+        var tiles = (ThreadGroups.For(_width, SubsurfaceTileSide)) * (ThreadGroups.For(_height, SubsurfaceTileSide));
+        _subsurfaceTiles = _device.CreateBuffer(BufferKind.Vertex, tiles * sizeof(uint), false, "3D subsurface tiles", BufferUsage.Storage);
+        // The next frame reads both as the frame before's. Only Direct3D 12 begins a texture at nought, and elsewhere a
+        // texture's memory may still hold what another renderer left: light, or a NaN, laid into the GI's history.
+        var (pyramidWidth, pyramidHeight) = ((_width + 1) / 2, (_height + 1) / 2);
+        var nought = new byte[Math.Max(_width * _height * SurfaceBytes, pyramidWidth * pyramidHeight * LightBytes)];
+        if (!_surfaces.IsNone) _device.Destroy(_surfaces);
+        _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), nought.AsSpan(0, (int)(_width * _height * SurfaceBytes)), "3D surfaces");
+        _gi?.Resize((int)_width, (int)_height);
+        if (!_colourPyramid.IsNone) _device.Destroy(_colourPyramid);
+        var colourLevels = Math.Min((uint)BitOperations.Log2(Math.Max(pyramidWidth, pyramidHeight)) + 1, ColourPyramidLevels);
+        _colourPyramid = _device.CreateTexture(new TextureDesc
+        {
+            Width = pyramidWidth, Height = pyramidHeight, MipLevels = colourLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D colour pyramid");
+        for (var level = 0; level < colourLevels; level++)
+        {
+            var (levelWidth, levelHeight) = (Math.Max(pyramidWidth >> level, 1), Math.Max(pyramidHeight >> level, 1));
+            _device.WriteTexture(_colourPyramid, nought.AsSpan(0, (int)(levelWidth * levelHeight * LightBytes)),
+                new TextureRegion((uint)level, 0, 0, 0, levelWidth, levelHeight, 1));
+        }
+        MakeHistory();
+        if (!_built) return;
+        _graph.Replace(_gPyramid, _pyramid);
+        _graph.Replace(_gColourPyramid, _colourPyramid);
+        _graph.Replace(_gSurfaces, _surfaces);
+        _gi?.Reimport(_graph);
+        _graph.Replace(_gSubsurfaceTiles, _subsurfaceTiles);
+        _graph.Resize(_gAccumulated, Attachment(LightFormat));
+        _graph.Resize(_gRevealed, Attachment(RevealFormat));
+        _graph.Resize(_gDepth, Attachment(DepthFormat));
+        _graph.Resize(_gPrepass, Attachment(PrepassFormat));
+        _graph.Resize(_gLight, LightDesc());
+        _graph.Resize(_gScattered, ScatteredDesc());
+        _graph.Resize(_gFsrMotion, FsrMotionDesc());
+        _graph.Resize(_gFsrLight, FsrLightDesc());
+        _graph.Resize(_gTiles, TilesDesc());
+        for (var at = 0; at < 2; at++)
+        {
+            _graph.Replace(_gHistory[at], _history[at]);
+            _graph.Replace(_gHistoryDepth[at], _historyDepth[at]);
+            _graph.Replace(_gHistoryToon[at], _historyToon[at]);
+        }
+        _graph.Replace(_gLocalCounts, _localCounts);
+        _graph.Replace(_gLocalBlurred, _localBlurred);
+    }
+
+    /// <summary>What the frame keeps for the next at the picture's size, which the world may be drawn smaller than:
+    /// temporal antialiasing's histories and local exposure's grid, started over.</summary>
+    private void MakeHistory()
+    {
+        for (var at = 0; at < 2; at++)
+        {
+            if (!_history[at].IsNone) _device.Destroy(_history[at]);
+            if (!_historyDepth[at].IsNone) _device.Destroy(_historyDepth[at]);
+            if (!_historyToon[at].IsNone) _device.Destroy(_historyToon[at]);
+            _history[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _outWidth, Height = _outHeight, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history");
+            _historyDepth[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _outWidth, Height = _outHeight, Format = HistoryDepthFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history depth");
+            _historyToon[at] = _device.CreateTexture(new TextureDesc
+            {
+                Width = _outWidth, Height = _outHeight, Format = HistoryToonFormat, Usage = Usage.Storage | Usage.Sampled,
+            }, label: "3D history toon share");
+        }
+        _temporalFrames = 0;
+        (_localWidth, _localHeight) = (ThreadGroups.For(_outWidth, LocalCellPixels), ThreadGroups.For(_outHeight, LocalCellPixels));
+        var words = _localWidth * _localHeight * LocalDepth * 2;
+        if (!_localCounts.IsNone) _device.Destroy(_localCounts);
+        _localCounts = _device.CreateBuffer<uint>(BufferKind.Storage, new uint[words], false, words * sizeof(uint), "3D local exposure counts");
+        if (!_localBlurred.IsNone) _device.Destroy(_localBlurred);
+        _localBlurred = _device.CreateTexture(new TextureDesc
+        {
+            Dimension = Dimension.D3, Width = _localWidth, Height = _localHeight, DepthOrLayers = LocalDepth, Format = Format.Rgba16Float,
+            Usage = Usage.Storage | Usage.Sampled,
+        }, label: "3D local exposure");
+    }
+
+    private TextureDesc Attachment(Format format) => new() { Width = _width, Height = _height, Format = format, Usage = Usage.RenderTarget | Usage.Sampled };
+
+    /// <summary>The frame's light: drawn into, read, and written in place by line art once a material is toon.</summary>
+    private TextureDesc LightDesc() => Attachment(LightFormat) with
+    {
+        Usage = Usage.RenderTarget | Usage.Sampled | (_lightStorage ? Usage.Storage : 0),
+    };
+
+    private TextureDesc ScatteredDesc() => new() { Width = _width, Height = _height, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
+
+    private TextureDesc FsrMotionDesc() => new() { Width = _width, Height = _height, Format = Format.Rg16Float, Usage = Usage.Storage | Usage.Sampled };
+
+    private TextureDesc FsrLightDesc() => new() { Width = _outWidth, Height = _outHeight, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled };
+
+    /// <summary>Every buffer the graph knows, as they are now: some were made again, larger.</summary>
+    private void Reimport()
+    {
+        _graph.Replace(_gInstances, Scene.Instances.Buffer);
+        _graph.Replace(_gChanged, Scene.Instances.Packed);
+        _graph.Replace(_gTargets, Scene.Instances.Targets);
+        _graph.Replace(_gMeshes, Pool.Meshes.Buffer);
+        _graph.Replace(_gLevels, Pool.Levels.Buffer);
+        _graph.Replace(_gMeshlets, Pool.Meshlets.Buffer);
+        _graph.Replace(_gMeshletData, Pool.MeshletData.Buffer);
+        _graph.Replace(_gPool, Pool.Vertices.Buffer);
+        _graph.Replace(_gAfterIndices, Pool.AfterIndices.Buffer);
+        _graph.Replace(_gSkinVertices, Pool.SkinVertices.Buffer);
+        _graph.Replace(_gMorphRanges, Pool.MorphRanges.Buffer);
+        _graph.Replace(_gMorphDeltas, Pool.MorphDeltas.Buffer);
+        _graph.Replace(_gMeshletSkins, Pool.MeshletSkins.Buffer);
+        _graph.Replace(_gMeshletBones, Pool.MeshletBones.Buffer);
+        _graph.Replace(_gBones, Scene.Bones.Buffer);
+        _graph.Replace(_gWeights, Scene.MorphWeights.Buffer);
+        _graph.Replace(_gSkinJobs, Scene.SkinJobs.Buffer);
+        _graph.Replace(_gBoundsJobs, Scene.BoundsJobs.Buffer);
+        _graph.Replace(_gBounds, Scene.Bounds.Buffer);
+        _graph.Replace(_gItems, _items);
+        _graph.Replace(_gRetests, _retests);
+        _graph.Replace(_gClusters, _clusters);
+        if (Path != GeometryPath3D.Compute) return;
+        _graph.Replace(_gClusterVertices, _clusterVertices);
+        _graph.Replace(_gClusterIndices, _clusterIndices);
+    }
+
+    /// <summary>The frame's passes, once: what each reads and writes, for the graph to order and put barriers between.</summary>
+    private void Build()
+    {
+        Pool.Upload();
+        Scene.Upload();
+        var graph = _graph;
+        _gInstances = graph.Import(Scene.Instances.Buffer, "instances");
+        _gMeshes = graph.Import(Pool.Meshes.Buffer, "meshes");
+        _gLevels = graph.Import(Pool.Levels.Buffer, "mesh levels");
+        _gMeshlets = graph.Import(Pool.Meshlets.Buffer, "meshlets");
+        _gMeshletData = graph.Import(Pool.MeshletData.Buffer, "meshlet words");
+        _gPool = graph.Import(Pool.Vertices.Buffer, "vertices");
+        _gAfterIndices = graph.Import(Pool.AfterIndices.Buffer, "corners drawn after");
+        _gSkinVertices = graph.Import(Pool.SkinVertices.Buffer, "joints and weights");
+        _gMorphRanges = graph.Import(Pool.MorphRanges.Buffer, "morph ranges");
+        _gMorphDeltas = graph.Import(Pool.MorphDeltas.Buffer, "morph deltas");
+        _gMeshletSkins = graph.Import(Pool.MeshletSkins.Buffer, "meshlet joints");
+        _gMeshletBones = graph.Import(Pool.MeshletBones.Buffer, "meshlet joint list");
+        _gBones = graph.Import(Scene.Bones.Buffer, "bones");
+        _gWeights = graph.Import(Scene.MorphWeights.Buffer, "morph weights");
+        _gSkinJobs = graph.Import(Scene.SkinJobs.Buffer, "skin jobs");
+        _gBoundsJobs = graph.Import(Scene.BoundsJobs.Buffer, "bounds jobs");
+        _gBounds = graph.Import(Scene.Bounds.Buffer, "bent bounds");
+        _gCounters = graph.Import(_counters, "counters");
+        _gArguments = graph.Import(_arguments, "arguments");
+        _gItems = graph.Import(_items, "work items");
+        _gRetests = graph.Import(_retests, "retests");
+        _gClusters = graph.Import(_clusters, "clusters");
+        (_gClusterVertices, _gClusterIndices) = Path == GeometryPath3D.Compute
+            ? (graph.Import(_clusterVertices, "cluster vertices"), graph.Import(_clusterIndices, "cluster indices"))
+            : (GraphResource.None, GraphResource.None);
+        _gChanged = graph.Import(Scene.Instances.Packed, "changed instances");
+        _gTargets = graph.Import(Scene.Instances.Targets, "changed instances' slots");
+        _gPyramid = graph.Import(_pyramid, "depth pyramid", storage: true);
+        _gDepth = graph.Transient(Attachment(DepthFormat), "depth");
+        _gPrepass = graph.Transient(Attachment(PrepassFormat), "normals and motion");
+        _gLight = graph.Transient(LightDesc(), "light");
+        _gFsrMotion = graph.Transient(FsrMotionDesc(), "motion for FSR");
+        _gFsrLight = graph.Transient(FsrLightDesc(), "light FSR gathered");
+        _gToonAtlas = graph.Import(_toon.Atlas, "toon atlas");
+        _gScattered = graph.Transient(ScatteredDesc(), "light under the surfaces");
+        _gSubsurfaceDraws = graph.Import(_subsurfaceDraws, "subsurface draws");
+        _gSubsurfaceTiles = graph.Import(_subsurfaceTiles, "subsurface tiles");
+        _gColourPyramid = graph.Import(_colourPyramid, "colour pyramid", storage: true);
+        _gSurfaces = graph.Import(_surfaces, "surfaces");
+        _gAccumulated = graph.Transient(Attachment(LightFormat), "weighted light");
+        _gRevealed = graph.Transient(Attachment(RevealFormat), "weighted revealage");
+        _gBins = graph.Transient(new TextureDesc { Width = DepthBins, Height = 1, Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled },
+            "depth bins");
+        _gTiles = graph.Transient(TilesDesc(), "light tiles");
+        _gSpheres = graph.Import(_lights.Spheres, "light spheres");
+        _gDecalBounds = graph.Import(_decals.Bounds, "decal bounds");
+        _gDecalGroups = graph.Import(_decals.Groups, "decal groups");
+        _gMeshDecals = graph.Import(_meshDecals.Buffer, "mesh decals");
+        _gSheets = graph.Import(_characterDecals.Sheets, "decal sheets");
+        _sky.Build(graph);
+        _probes?.Build(graph);
+        _gi?.Build(graph, _sky.AtlasResource);
+        for (var at = 0; at < 2; at++)
+        {
+            _gHistory[at] = graph.Import(_history[at], $"gathered light {at}", storage: true);
+            _gHistoryDepth[at] = graph.Import(_historyDepth[at], $"gathered depth {at}", storage: true);
+            _gHistoryToon[at] = graph.Import(_historyToon[at], $"gathered toon share {at}", storage: true);
+        }
+        _gExposure = graph.Import(_exposureState, "exposure", storage: true);
+        _gHistogram = graph.Import(_histogramCounts, "exposure histogram");
+        _gLocalCounts = graph.Import(_localCounts, "local exposure counts");
+        _gLocalBlurred = graph.Import(_localBlurred, "local exposure", storage: true);
+
+        _pictureLayersPass = graph.AddPass("live pictures", DrawPictureLayers).Index;
+        graph.AddPass("reset", Reset).Writes(_gCounters);
+        _scatterPass = graph.AddPass("changed instances", Scatter).Binds(_gChanged).Binds(_gTargets).Writes(_gInstances).Index;
+        _skinPass = graph.AddPass("bend", Bend, GraphQueue.AsyncCompute)
+            .Binds(_gSkinJobs).Binds(_gSkinVertices).Binds(_gBones).Binds(_gMorphRanges).Binds(_gMorphDeltas).Binds(_gWeights).Writes(_gPool).Index;
+        _boundPass = graph.AddPass("bound bent meshlets", BoundBent, GraphQueue.AsyncCompute)
+            .Binds(_gBoundsJobs).Binds(_gMeshlets).Binds(_gMeshletSkins).Binds(_gMeshletBones).Binds(_gBones).Writes(_gBounds).Index;
+        for (var phase = GpuConstants.FirstPhase; phase <= GpuConstants.SecondPhase; phase++)
+        {
+            var at = phase;
+            var first = phase == GpuConstants.FirstPhase;
+            var cull = graph.AddPass(first ? "cull instances" : "cull the hidden instances again", list => CullInstances(list, at))
+                .Binds(_gInstances).Binds(_gMeshes).Binds(_gLevels).Reads(_gPyramid).Writes(_gCounters).Writes(_gItems).Writes(_gRetests);
+            if (!first) cull.Reads(_gArguments);
+            graph.AddPass(first ? "arguments for the meshlets" : "arguments for the hidden meshlets", list => Arguments(list, at, AfterInstances))
+                .Writes(_gCounters).Writes(_gArguments);
+            if (Path == GeometryPath3D.Compute)
+            {
+                graph.AddPass(first ? "cull meshlets" : "cull the hidden meshlets again", list => CullMeshlets(list, at))
+                    .Binds(_gInstances).Binds(_gMeshlets).Binds(_gBounds).Reads(_gPyramid).Reads(_gArguments)
+                    .Writes(_gItems).Writes(_gCounters).Writes(_gClusters);
+                graph.AddPass(first ? "arguments for emission" : "arguments for the hidden's emission", list => Arguments(list, at, AfterMeshlets))
+                    .Writes(_gCounters).Writes(_gArguments);
+                graph.AddPass(first ? "emit clusters" : "emit the hidden clusters", list => Emit(list, at))
+                    .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gClusters).Reads(_gArguments)
+                    .Writes(_gCounters).Writes(_gClusterVertices).Writes(_gClusterIndices);
+                graph.AddPass(first ? "arguments for the draws" : "arguments for the hidden's draws", list => Arguments(list, at, AfterEmission))
+                    .Writes(_gCounters).Writes(_gArguments);
+                graph.AddPass(first ? "prepass" : "prepass of the hidden", list => PrepassCompute(list, at))
+                    .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Draws(_gDepth).Draws(_gPrepass);
+            }
+            else
+            {
+                graph.AddPass(first ? "mesh prepass" : "mesh prepass of the hidden", list => PrepassMesh(list, at))
+                    .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gBounds).Reads(_gPyramid).Reads(_gArguments)
+                    .Writes(_gItems).Writes(_gCounters).Writes(_gClusters).Draws(_gDepth).Draws(_gPrepass);
+                if (!first)
+                    graph.AddPass("arguments for shading", list => Arguments(list, at, AfterMeshlets)).Writes(_gCounters).Writes(_gArguments);
+            }
+            // The toon outlines' hulls, into the second phase's depth: the next frame's culling sees them.
+            if (!first)
+                _outlinePrepassPass = graph.AddPass("toon outlines' prepass", list => Outlines(list, true))
+                    .Reads(_gPool).Reads(_gAfterIndices).Draws(_gDepth).Draws(_gPrepass).Index;
+            graph.AddPass(first ? "depth pyramid" : "depth pyramid for the next frame", list => BuildPyramid(list, at)).Reads(_gDepth).Writes(_gPyramid);
+        }
+        _shadows.AddPasses(graph, new ShadowRenderer3D.Inputs(_gInstances, _gMeshes, _gLevels, _gMeshlets, _gMeshletData, _gPool, _gBounds, _gDepth, Scene, Pool));
+        _fog.Build(graph, _gPyramid, pass =>
+        {
+            pass.Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);
+            _shadows.ReadBy(pass);
+        });
+        var particlesPass = graph.AddPass("particles", RecordParticles).Binds(_gSpheres).Reads(_gExposure).Reads(_sky.AtlasResource);
+        _shadows.ReadBy(particlesPass);
+        _particlesPass = particlesPass.Index;
+        _toonShadowPass = graph.AddPass("toon own shadows", ToonShadows).Reads(_gPool).Reads(_gAfterIndices).Draws(_gToonAtlas).Index;
+        // The box decals are bound on the screen and binned with the lights; the mesh decals drawn into their buffer
+        // once the depth is known.
+        _boundDecalsPass = graph.AddPass("bound decals", BoundDecals).Writes(_gDecalBounds).Writes(_gDecalGroups).Index;
+        _binDepthPass = graph.AddPass("bin lights by depth", BinByDepth).Binds(_gSpheres).Binds(_gDecalBounds).Binds(_gDecalGroups).Writes(_gBins).Index;
+        _binTilesPass = graph.AddPass("bin lights into tiles", BinIntoTiles).Binds(_gSpheres).Reads(_gPyramid).Writes(_gTiles).Index;
+        _binDecalTilesPass = graph.AddPass("bin decals into tiles", BinDecalsIntoTiles).Binds(_gDecalBounds).Binds(_gDecalGroups)
+            .Reads(_gPyramid).Writes(_gTiles).Index;
+        _meshDecalPass = graph.AddPass("mesh decals", DrawMeshDecals).Draws(_gDepth).Draws(_gMeshDecals).Index;
+        // The decals stamped on bent meshes, into their sheets where the bend left their vertices.
+        _stampPass = graph.AddPass("stamp decals", list => _characterDecals.Draw(list, _bindPictures, Pool.Vertices.Buffer))
+            .Reads(_gPool).Draws(_gSheets).Index;
+        _gi?.BuildScreen(graph, new ScreenInputs3D(_gDepth, _gPrepass, _gSurfaces, _gColourPyramid, _gExposure, BindScreenFrame));
+        _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
+        if (Path == GeometryPath3D.Compute)
+        {
+            _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Draws(_gDepth).Draws(_gLight).Index;
+            _overdrawPass = graph.AddPass("overdraw", list => ShadeCompute(list, true))
+                .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
+                .Draws(_gDepth).Draws(_gLight).Index;
+        }
+        else
+        {
+            _shadePass = graph.AddPass("shade", list => ShadeMesh(list, false))
+                .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
+            _overdrawPass = graph.AddPass("overdraw", list => ShadeMesh(list, true))
+                .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
+                .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
+        }
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gToonAtlas).Draws(_gSurfaces);
+        new RenderGraph.PassBuilder(graph, _overdrawPass).Reads(_gToonAtlas).Draws(_gSurfaces);
+        _outlinePass = graph.AddPass("toon outlines", list => Outlines(list, false))
+            .Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Reads(_gToonAtlas)
+            .Draws(_gDepth).Draws(_gLight).Index;
+        _lineArtPass = graph.AddPass("line art", LineArt).Reads(_gDepth).Reads(_gPrepass).Writes(_gLight).Index;
+        _sky.BuildClouds(graph, _gDepth);
+        _skyDrawPass = graph.AddPass("sky", DrawSky)
+            .Reads(_sky.SkyViewResource).Reads(_sky.TransmittanceResource).Reads(_sky.AtlasResource).Reads(_sky.CloudsResource(0)).Reads(_sky.CloudsResource(1)).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        new RenderGraph.PassBuilder(graph, _shadePass).Reads(_gMeshDecals).Reads(_gSheets);
+        _subsurfacePass = graph.AddPass("subsurface", Subsurface).Reads(_gLight).Reads(_gDepth)
+            .Writes(_gScattered).Writes(_gSubsurfaceDraws).Writes(_gSubsurfaceTiles).Index;
+        _subsurfaceBackPass = graph.AddPass("subsurface back", SubsurfaceBack).Reads(_gScattered).Reads(_gSubsurfaceDraws).Reads(_gSubsurfaceTiles)
+            .Draws(_gLight).Index;
+        _fog.BuildApply(graph, _gLight, _gDepth, pass => pass.Reads(_gExposure).Reads(_sky.AtlasResource));
+        _colourPyramidPass = graph.AddPass("colour pyramid", list => ColourPyramid(list, _colourPyramidFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
+        _colourLevelsPass = graph.AddPass("colour pyramid levels", ColourLevels).Reads(_gColourPyramid).Index;
+        // The weighted surfaces first, then the sorted ones over them.
+        _accumulatePass = graph.AddPass("weighted transparency", list => DrawAfter(list, TransparentDraws3D.Mode.Accumulate))
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gAccumulated).Index;
+        _revealPass = graph.AddPass("weighted revealage", list => DrawAfter(list, TransparentDraws3D.Mode.Reveal))
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gRevealed).Index;
+        _compositePass = graph.AddPass("weighted composite", Composite).Reads(_gAccumulated).Reads(_gRevealed).Draws(_gLight).Index;
+        _transparentPass = graph.AddPass("transparent", list => DrawAfter(list, TransparentDraws3D.Mode.Sorted))
+            .Reads(_sky.AtlasResource).Reads(_gColourPyramid).Reads(_gPool).Reads(_gAfterIndices).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Draws(_gDepth).Draws(_gLight).Index;
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _shadePass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _overdrawPass));
+        if (_gi is not null)
+            foreach (var pass in (ReadOnlySpan<int>)[_shadePass, _overdrawPass, _outlinePass, _accumulatePass, _revealPass, _transparentPass])
+                new RenderGraph.PassBuilder(graph, pass).Reads(_gi.AtlasResource);
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _outlinePass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _accumulatePass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _revealPass));
+        _shadows.ReadBy(new RenderGraph.PassBuilder(graph, _transparentPass));
+        foreach (var pass in (ReadOnlySpan<int>)[_accumulatePass, _revealPass, _transparentPass]) _fog.ReadBy(new RenderGraph.PassBuilder(graph, pass));
+        // The colour pyramid again once all is drawn, for the next frame's screen GI to read what this one showed.
+        _giColourPass = graph.AddPass("colour pyramid for the GI", list => ColourPyramid(list, _giColourFirst)).Reads(_gLight).Reads(_gDepth).Reads(_gExposure).Writes(_gColourPyramid).Index;
+        _giColourLevelsPass = graph.AddPass("colour pyramid levels for the GI", ColourLevels).Reads(_gColourPyramid).Index;
+        // A probe's face: the light as it is when the sky is on it, copied out for the probes' renderer.
+        _probeCopyPass = graph.AddPass("probe capture", list => Capture?.Copy(list, _graph.TextureOf(_gLight))).Reads(_gLight).Index;
+        // Depth of field into the light before it is gathered.
+        _post.BuildFocus(graph, _gLight, _gDepth);
+        // Two passes, one for each way round the histories go, so the graph knows each history's state from frame to
+        // frame; one of them runs.
+        for (var written = 0; written < 2; written++)
+            _temporalPasses[written] = graph.AddPass("temporal antialiasing", Temporal)
+                .Reads(_gLight).Reads(_gDepth).Reads(_gPrepass).Reads(_gHistory[written ^ 1]).Reads(_gHistoryDepth[written ^ 1]).Reads(_gHistoryToon[written ^ 1]).Reads(_gExposure)
+                .Writes(_gHistory[written]).Writes(_gHistoryDepth[written]).Writes(_gHistoryToon[written]).Index;
+        // FSR gathers the light again beside temporal antialiasing, which keeps the coverage and toon share it leaves.
+        _fsrMotionPass = graph.AddPass("motion for FSR", FsrMotion).Reads(_gDepth).Reads(_gPrepass).Writes(_gFsrMotion).Index;
+        _fsrPass = graph.AddPass("FSR", Fsr).Reads(_gLight).Reads(_gDepth).Reads(_gFsrMotion).Writes(_gFsrLight).Index;
+        _fsrCoveragePass = graph.AddPass("coverage after FSR", FsrCoverage).Reads(_gHistory[0]).Reads(_gHistory[1]).Writes(_gFsrLight).Index;
+        ReadOnlySpan<GraphResource> gathered = [_gLight, _gHistory[0], _gHistory[1], _gFsrLight];
+        _post.BuildBlur(graph, gathered, _gDepth, _gPrepass);
+        _histogramPass = graph.AddPass("exposure histogram", Histogram)
+            .Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource).Reads(_gExposure).Writes(_gHistogram).Index;
+        _localSplatPass = graph.AddPass("local exposure grid", LocalSplat).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_post.BlurredResource)
+            .Writes(_gLocalCounts).Index;
+        _localBlurPass = graph.AddPass("local exposure blur", LocalBlur).Binds(_gLocalCounts).Writes(_gLocalBlurred).Index;
+        _adaptPass = graph.AddPass("adapt exposure", Adapt).Writes(_gHistogram).Writes(_gLocalCounts).Writes(_gExposure).Index;
+        _post.BuildGlowAndGrading(graph, gathered);
+        _tonePass = graph.AddPass("tone", Tone).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1]).Reads(_gLocalBlurred)
+            .Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Draws(_post.TonedResource).Index;
+        _mirrorPass = graph.AddPass("mirror", Mirror).Reads(_gLight).Reads(_gHistory[0]).Reads(_gHistory[1]).Reads(_gFsrLight).Reads(_gHistoryToon[0]).Reads(_gHistoryToon[1])
+            .Reads(_gLocalBlurred).Reads(_post.BlurredResource).Reads(_post.GlowResource).Reads(_post.LookupResource).Index;
+        _post.BuildSmaa(graph, () => _target, MarkShadedIn);
+        _overlayDepthPass = graph.AddPass("depth for overlays", OverlayDepth).Reads(_gDepth).Index;
+        graph.Compile();
+        _built = true;
+    }
+}

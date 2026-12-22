@@ -50,6 +50,8 @@ public struct Meshlet3D
 /// first frame it is drawn in, until it is let go.</summary>
 public sealed partial class Mesh3D
 {
+    /// <summary>A tangent's length squared, under which it points no way.</summary>
+    private const float LeastTangentSquared = 1e-16f;
     private const int TriangleCorners = 3;
     private const int NoMaterial = -1;
 
@@ -114,7 +116,7 @@ public sealed partial class Mesh3D
         for (var vertex = 0; vertex < VertexCount; vertex++)
         {
             var sum = sums[Positions[vertex]];
-            outlines[vertex] = sum.LengthSquared() > 1e-12f ? Vector3.Normalize(sum) : Normals[vertex];
+            outlines[vertex] = sum.LengthSquared() > Least.Squared ? Vector3.Normalize(sum) : Normals[vertex];
         }
         OutlineNormals = outlines;
     }
@@ -133,7 +135,7 @@ public sealed partial class Mesh3D
             var ab = Uvs[b] - Uvs[a];
             var ac = Uvs[c] - Uvs[a];
             var det = ab.X * ac.Y - ab.Y * ac.X;
-            if (MathF.Abs(det) < 1e-12f) continue;
+            if (MathF.Abs(det) < Least.Squared) continue;
             var along = ((Positions[b] - Positions[a]) * ac.Y - (Positions[c] - Positions[a]) * ab.Y) / det;
             sums[a] += along;
             sums[b] += along;
@@ -144,7 +146,7 @@ public sealed partial class Mesh3D
         {
             var n = Normals[i];
             var t = sums[i] - n * Vector3.Dot(n, sums[i]);
-            if (t.LengthSquared() > 1e-16f) words[i] = GeometryPool.PackedNormal(t) | 2u;
+            if (t.LengthSquared() > LeastTangentSquared) words[i] = GeometryPool.PackedNormal(t) | 2u;
         }
         Tangents = words;
     }

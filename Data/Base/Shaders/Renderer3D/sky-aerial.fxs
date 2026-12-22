@@ -4,6 +4,7 @@
 // distances grow with the square of their number, up to the range the sky says. A thread a column, marching through
 // all its slices, writing each into the atlas where the lit passes read it (sky.fxs lays it out). The sun's and the
 // moon's light both, from the transmittance and multiple scattering lookups at slots 0 and 1.
+#include "numbers.fxs"
 #include "lighting.fxs"
 #include "atmosphere.fxs"
 #include "atmosphere-march.fxs"
@@ -43,7 +44,7 @@ compute(8, 8) {
                 vec3 place = start + dir * t;
                 float radius = length(place);
                 medium_at(radius - sky_planet.x);
-                vec3 extinction = max(medium_extinction, vec3(0.0000001));
+                vec3 extinction = max(medium_extinction, vec3(least_light));
                 vec3 segment = exp(-extinction * step_length);
                 vec3 source = body_step(place, radius, dir, sky_sun_toward.xyz, sky_sun_lux.rgb)
                     + body_step(place, radius, dir, sky_moon_toward.xyz, sky_moon_lux.rgb);

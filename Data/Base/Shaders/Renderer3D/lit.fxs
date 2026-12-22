@@ -14,6 +14,8 @@
 // and, for a ray leaving here inside a surface that lets light through, depth on along it (or as far as what is behind
 // when below nought) and blurred as much as roughness says:
 //   light_behind(here, ray, depth, roughness)  the light, not exposed, that comes from behind along it.
+#include "numbers.fxs"
+#include "picture-code.fxs"
 #include "openpbr.fxs"
 #include "surface.fxs"
 #include "custom-surfaces.fxs"
@@ -122,7 +124,7 @@ vec3 coat_response(vec3 coat_normal, vec3 v, vec3 l, vec4 coat, float spread) {
     vec3 result = vec3(0.0);
     if (n_l > 0.0) {
         vec3 h = normalize(l + v);
-        float n_v = max(dot(coat_normal, v), 0.0001);
+        float n_v = max(dot(coat_normal, v), least_length);
         float fresnel = schlick_scalar(0.04, 1.0, clamp(dot(l, h), 0.0, 1.0)) * coat.x;
         result = vec3(fresnel * ggx_lit_by(clamp(dot(coat_normal, h), 0.0, 1.0), coat.y, spread) * smith_visibility(n_v, n_l, coat.y) * n_l);
     }
@@ -133,7 +135,7 @@ vec3 coat_response(vec3 coat_normal, vec3 v, vec3 l, vec4 coat, float spread) {
 vec3 view_across(vec3 n, vec3 v, float n_v) {
     vec3 along = v - n * n_v;
     float along_length = length(along);
-    return along_length > 0.0001 ? along / along_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    return along_length > least_length ? along / along_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 }
 
 // Sheen over the base, times n.l, for sheen its colour times what it throws back and its roughness: the fibres' lobe,
@@ -145,7 +147,7 @@ vec3 sheen_response(vec3 n, vec3 v, vec3 l, float n_v, vec4 sheen) {
         vec2 shape = sheen_lobe(n_v, sheen.w);
         vec3 x_axis = view_across(n, v, n_v);
         vec3 turned = vec3(shape.x * dot(l, x_axis) + shape.y * n_l, shape.x * dot(l, cross(n, x_axis)), n_l);
-        float stretch = shape.x / max(dot(turned, turned), 0.000001);
+        float stretch = shape.x / max(dot(turned, turned), least_squared);
         result = sheen.rgb * (n_l * stretch * stretch * inverse_pi);
     }
     return result;
@@ -170,7 +172,7 @@ vec3 through_response(vec3 n, vec3 v, vec3 l, float n_v, float alpha, vec3 trans
 vec3 light_through(vec3 n, vec3 l, vec3 colour) {
     float behind = max(-dot(n, l), 0.0) * inverse_pi;
     if (compiled(material_subsurface) && translucency.w > 0.0) {
-        vec3 depth = vec3(translucency.w) / max(scatter_radius, vec3(0.000001));
+        vec3 depth = vec3(translucency.w) / max(scatter_radius, vec3(least_squared));
         vec3 through = 0.25 * (exp(-depth) + 3.0 * exp(-depth / 3.0));
         scattered_light = scattered_light + scatter_colour * through * colour * behind;
     }
@@ -185,10 +187,10 @@ vec3 light_through(vec3 n, vec3 l, vec3 colour) {
 vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, vec3 diffuse_colour, vec3 f0, vec4 surface,
                     float pixel_spread, vec3 compensation, vec4 coat, vec3 coat_normal, vec4 sheen, vec4 grain,
                     vec3 grain_tangent, vec4 film, vec3 transmitted) {
-    vec4 placed = light_at(index, 0u);
-    vec4 shines = light_at(index, 1u);
-    vec4 tint = light_at(index, 2u);
-    vec4 shape = light_at(index, 3u);
+    vec4 placed = light_at(index, light_texel_place);
+    vec4 shines = light_at(index, light_texel_way);
+    vec4 tint = light_at(index, light_texel_colour);
+    vec4 shape = light_at(index, light_texel_shape);
     uint kind = uint(shines.w + 0.5);
     vec3 result = vec3(0.0);
     vec3 reflected = reflect(-v, n);
@@ -215,10 +217,10 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         float distance_squared = dot(to_middle, to_middle);
         if (distance_squared < placed.w * placed.w) {
             float reach_distance = sqrt(distance_squared);
-            toward = to_middle / max(reach_distance, 0.0001);
-            vec4 sides = light_at(index, 4u);
-            vec4 rises = light_at(index, 5u);
-            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + 0.0001);
+            toward = to_middle / max(reach_distance, least_length);
+            vec4 sides = light_at(index, light_texel_right);
+            vec4 rises = light_at(index, light_texel_up);
+            float arriving = reach_window(distance_squared, placed.w) / max(distance_squared, shape.z * shape.z + least_length);
             if (kind == light_spot) {
                 arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
             }
@@ -230,7 +232,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 vec3 local = vec3(dot(-toward, sides.xyz), dot(-toward, rises.xyz), dot(-toward, shines.xyz));
                 vec2 cookie_place = vec2(0.0);
                 if (kind == light_spot) {
-                    cookie_place = vec2(0.5) + vec2(local.x, -local.y) / max(local.z * light_at(index, 6u).x * 2.0, 0.0001);
+                    cookie_place = vec2(0.5) + vec2(local.x, -local.y) / max(local.z * light_at(index, light_texel_soft).x * 2.0, least_length);
                 } else {
                     cookie_place = vec2(0.5 + atan2(local.x, local.z) * 0.5 * inverse_pi, acos(clamp(local.y, -1.0, 1.0)) * inverse_pi);
                 }
@@ -238,7 +240,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
             }
             if (arriving > 0.0) {
                 float n_l = dot(n, toward);
-                float sin_squared = clamp(shape.z * shape.z / max(distance_squared, 0.000001), 0.0, 0.9999);
+                float sin_squared = clamp(shape.z * shape.z / max(distance_squared, least_squared), 0.0, 0.9999);
                 diffuse_share = shape.z > 0.0 ? sphere_illuminance(n_l, sin_squared) / (pi * sin_squared) : clamp(n_l, 0.0, 1.0);
                 spread = 0.25 * sin_squared + pixel_spread;
                 shadow_reach = reach_distance;
@@ -248,8 +250,8 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
     } else if (frame_has(lights_have_areas)) {
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
-        vec4 sides = light_at(index, 4u);
-        vec4 rises = light_at(index, 5u);
+        vec4 sides = light_at(index, light_texel_right);
+        vec4 rises = light_at(index, light_texel_up);
         bool in_front = kind == light_tube || dot(to_middle, shines.xyz) < 0.0;
         if (distance_squared < placed.w * placed.w && in_front) {
             vec3 across = sides.xyz;
@@ -261,7 +263,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
                 vec3 facing = cross(axis, to_middle);
                 float facing_length = length(facing);
                 along = sides.xyz + axis * shape.z;
-                across = facing_length > 0.0001 ? facing * (shape.z / facing_length) : vec3(0.0);
+                across = facing_length > least_length ? facing * (shape.z / facing_length) : vec3(0.0);
             }
             vec3 x_axis = view_across(n, v, n_v);
             vec3 y_axis = cross(n, x_axis);
@@ -286,11 +288,11 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
             vec3 coat_y = vec3(0.0);
             vec3 coat_z = vec3(0.0);
             if (coat_lobe_used) {
-                coat_n_v = max(dot(coat_normal, v), 0.0001);
+                coat_n_v = max(dot(coat_normal, v), least_length);
                 vec4 coat_lobe = area_lobe(coat.z, coat_n_v);
                 vec3 coat_side = v - coat_normal * coat_n_v;
                 float coat_side_length = length(coat_side);
-                coat_side = coat_side_length > 0.0001 ? coat_side / coat_side_length : x_axis;
+                coat_side = coat_side_length > least_length ? coat_side / coat_side_length : x_axis;
                 coat_x = coat_side * coat_lobe.x + coat_normal * coat_lobe.y;
                 coat_y = cross(coat_normal, coat_side) * coat_lobe.z;
                 coat_z = coat_side * coat_lobe.w + coat_normal;
@@ -348,9 +350,9 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
             if (frame_has(lights_have_cookies) && sides.w >= 0.0 && kind != light_tube) {
                 // What the gloss sees of the picture: where the reflected ray meets the light, blurred with roughness.
                 float toward_light = dot(reflected, shines.xyz);
-                float ray_length = toward_light < -0.0001 ? dot(to_middle, shines.xyz) / toward_light : 0.0;
+                float ray_length = toward_light < -least_length ? dot(to_middle, shines.xyz) / toward_light : 0.0;
                 vec3 hit = reflected * max(ray_length, 0.0) - to_middle;
-                vec2 cookie_spot = clamp(vec2(dot(hit, across) / max(dot(across, across), 0.000001), dot(hit, along) / max(dot(along, along), 0.000001)), vec2(-1.0), vec2(1.0));
+                vec2 cookie_spot = clamp(vec2(dot(hit, across) / max(dot(across, across), least_squared), dot(hit, along) / max(dot(along, along), least_squared)), vec2(-1.0), vec2(1.0));
                 area_colour = area_colour * picture_level(sides.w, vec2(0.5) + cookie_spot * vec2(0.5, -0.5), 4.0 * sqrt(surface.w)).rgb;
             }
             if (open_lobes) {
@@ -375,7 +377,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
             }
             result = result * area_colour;
             float middle_distance = sqrt(distance_squared);
-            toward = to_middle / max(middle_distance, 0.0001);
+            toward = to_middle / max(middle_distance, least_length);
             shadow_reach = middle_distance;
             shadowed = true;
         }
@@ -409,7 +411,7 @@ vec3 light_response(uint index, vec3 p, vec3 n, vec3 v, vec3 face, float n_v, ve
         result = result * shadow_toward(index, kind == light_sun, p, face, toward, shadow_reach);
     }
     // A body of the sky is shaded by the clouds between it and the point.
-    if (kind == light_sun && light_at(index, 5u).x > 0.5) {
+    if (kind == light_sun && light_at(index, light_texel_up).x > 0.5) {
         result = result * cloud_sunlight(p, toward);
     }
     return result;
@@ -429,7 +431,7 @@ float lights_reaching(vec3 p, vec2 pixel) {
                 uint low = word * bit_lanes;
                 uint bits = tile_word(tile, word);
                 if (first > low) {
-                    bits = bits & ((65535u << (first - low)) & 65535u);
+                    bits = bits & ((half_word_full << (first - low)) & half_word_full);
                 }
                 if (last < low + bit_lanes - 1u) {
                     bits = bits & ((2u << (last - low)) - 1u);
@@ -466,7 +468,7 @@ void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 ba
     CAMERA_POSITION = eye_place.xyz;
     TIME = clock.x;
     custom_material = material;
-    custom_surface(uint(material_at(material, 47u).x + 0.5));
+    custom_surface(uint(material_at(material, material_texel_surface).x + 0.5));
 }
 
 // Whether a material runs a custom surface shader.
@@ -476,7 +478,7 @@ bool runs_custom(uint flags) {
 
 vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
     begin_shadows(pixel);
-    vec4 more = material_at(material, 15u);
+    vec4 more = material_at(material, material_texel_turn);
     vec2 uv = material_uv(material, picture_place);
     // Every derivative before anything branches: a pixel's neighbours may take another way.
     vec3 place_x = ddx(here);
@@ -486,9 +488,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     vec3 unit_normal = normalize(smooth_normal);
     vec3 normal_x = ddx(unit_normal);
     vec3 normal_y = ddy(unit_normal);
-    vec4 first = material_at(material, 0u);
-    vec4 details = material_at(material, 1u);
-    vec4 base = first * picture_colour(details.x * 8.0 + details.y, uv);
+    vec4 first = material_at(material, material_texel_colour);
+    vec4 details = material_at(material, material_texel_details);
+    vec4 base = first * picture_colour(picture_code(details.x, details.y), uv);
     uint flags = uint(details.w + 0.5);
     float exposure = frame_exposure();
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
@@ -518,9 +520,9 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         }
         result = vec4(base.rgb, 1.0);
     } else {
-        vec4 metal_rough = material_at(material, 2u);
-        vec4 surface_maps = material_at(material, 3u);
-        vec4 emission = material_at(material, 4u);
+        vec4 metal_rough = material_at(material, material_texel_metal);
+        vec4 surface_maps = material_at(material, material_texel_maps);
+        vec4 emission = material_at(material, material_texel_emission);
         vec3 v = eye_place.w > 0.5 ? -eye_forward.xyz : normalize(eye_place.xyz - here);
         vec3 n = normalize(smooth_normal);
         n = back_face ? -n : n;
@@ -565,7 +567,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             roughness = clamp(ROUGHNESS, least_roughness, 1.0);
             emitted = EMISSION;
             occlusion = clamp(AO, 0.0, 1.0);
-            if (metal_rough.w >= 0.0 || material_at(material, 47u).y > 0.5) {
+            if (metal_rough.w >= 0.0 || material_at(material, material_texel_surface).y > 0.5) {
                 n = mapped_normal(NORMAL_MAP, surface_maps.x, tangent, bitangent, n);
             }
         } else if (metal_rough.w >= 0.0) {
@@ -579,10 +581,10 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         n = decalled_normal(n);
         // A normal map tilts some pixels past the edge of what the eye sees: brought back to face it.
         float facing = dot(n, v);
-        if (facing < 0.0001) {
-            n = normalize(n + v * (0.0001 - facing));
+        if (facing < least_length) {
+            n = normalize(n + v * (least_length - facing));
         }
-        float n_v = clamp(dot(n, v), 0.0001, 1.0);
+        float n_v = clamp(dot(n, v), least_length, 1.0);
         float alpha = roughness * roughness;
         // A highlight smaller than a pixel is spread over it rather than flickering as the pixel crosses it: the
         // lights' lobes as a light as large as the normal's spread over the pixel would widen them, their tails kept;
@@ -593,7 +595,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         float ior = emission.w;
         // Keep the derivative frame for normal maps and for the UV chart's handedness.
         vec3 grain_axis = axis_u - vertex_normal * dot(vertex_normal, axis_u);
-        if (dot(grain_axis, grain_axis) > 0.000001 && dot(tangent, tangent) > 0.000001) {
+        if (dot(grain_axis, grain_axis) > least_squared && dot(tangent, tangent) > least_squared) {
             tangent = normalize(grain_axis) * (dot(tangent, grain_axis) < 0.0 ? -1.0 : 1.0);
             vec3 other = cross(vertex_normal, tangent);
             bitangent = dot(other, bitangent) < 0.0 ? -other : other;
@@ -604,8 +606,8 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         float specular_weight = 1.0;
         vec3 specular_colour = vec3(1.0);
         if (compiled(material_specular)) {
-            vec4 specular = material_at(material, 5u);
-            vec4 specular_maps = material_at(material, 6u);
+            vec4 specular = material_at(material, material_texel_specular);
+            vec4 specular_maps = material_at(material, material_texel_coat);
             specular_weight = specular.x * numbers_or(specular_maps.x, uv, vec4(1.0)).a;
             specular_colour = specular.yzw * colour_or(specular_maps.y, uv, vec4(1.0)).rgb;
         }
@@ -618,8 +620,8 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         // Iridescence: a thin film's Fresnel in here of Schlick's, by its amount.
         vec4 film = vec4(0.0);
         if (compiled(material_iridescence)) {
-            vec4 film_values = material_at(material, 11u);
-            vec4 film_range = material_at(material, 12u);
+            vec4 film_values = material_at(material, material_texel_thickness);
+            vec4 film_range = material_at(material, material_texel_film);
             float amount = film_values.z * numbers_or(film_range.z, uv, vec4(1.0)).r;
             if (amount > 0.0) {
                 float thickness = mix(film_range.x, film_range.y, numbers_or(film_range.w, uv, vec4(1.0)).g);
@@ -633,15 +635,15 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 transmitted = vec3(0.0);
         float through_depth = 0.0;
         if (compiled(material_transmission)) {
-            vec4 sheen_maps = material_at(material, 9u);
+            vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
             transmission = sheen_maps.z * numbers_or(sheen_maps.w, uv, vec4(1.0)).r;
             transmitted = base.rgb * (transmission * (1.0 - metallic));
             if (compiled(material_volume)) {
-                vec4 attenuation = material_at(material, 10u);
-                vec4 thickness_values = material_at(material, 11u);
+                vec4 attenuation = material_at(material, material_texel_attenuation);
+                vec4 thickness_values = material_at(material, material_texel_thickness);
                 float thickness = thickness_values.x * numbers_or(thickness_values.y, uv, vec4(1.0)).g;
                 if (attenuation.w > 0.0 && thickness > 0.0) {
-                    transmitted = transmitted * pow(max(attenuation.rgb, vec3(0.0001)), vec3(thickness / attenuation.w));
+                    transmitted = transmitted * pow(max(attenuation.rgb, vec3(least_length)), vec3(thickness / attenuation.w));
                 }
                 through_depth = max(thickness, 0.0);
             }
@@ -650,16 +652,16 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 diffuse_colour = base.rgb * ((1.0 - metallic) * (1.0 - transmission)) * (vec3(1.0) - reflected_in_all);
         // What goes under the surface, to come out further round it, and what a thin one lets through from behind.
         if (compiled(material_subsurface) || compiled(material_translucent)) {
-            vec4 subsurface = material_at(material, 16u);
-            vec4 subsurface_tint = material_at(material, 17u);
-            vec4 reach = material_at(material, 37u);
+            vec4 subsurface = material_at(material, material_texel_subsurface);
+            vec4 subsurface_tint = material_at(material, material_texel_subsurface_colour);
+            vec4 reach = material_at(material, material_texel_reach);
             float weight = subsurface.x * numbers_or(subsurface.y, uv, vec4(1.0)).r;
             scatter_radius = reach.rgb;
             subsurface_slot = subsurface.z;
             spreads_on_screen = compiled(material_subsurface) && subsurface.z >= 0.0 && weight > 0.0 ? 1u : 0u;
             translucency.w = spreads_on_screen != 0u ? reach.w : 0.0;
-            vec4 through = material_at(material, 18u);
-            vec4 through_maps = material_at(material, 19u);
+            vec4 through = material_at(material, material_texel_through);
+            vec4 through_maps = material_at(material, material_texel_through_maps);
             float through_amount = through.x * numbers_or(through_maps.x, uv, vec4(1.0)).a;
             vec3 through_colour = through.yzw * colour_or(through_maps.y, uv, vec4(1.0)).rgb;
             if (open_drawn != 0u) {
@@ -676,7 +678,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec4 grain = vec4(alpha, alpha, 0.0, 0.0);
         vec3 grain_tangent = vec3(0.0);
         if (compiled(material_anisotropy)) {
-            vec4 anisotropy = material_at(material, 13u);
+            vec4 anisotropy = material_at(material, material_texel_anisotropy);
             vec3 grain_map = numbers_or(anisotropy.z, uv, vec4(1.0, 0.5, 1.0, 1.0)).rgb;
             vec2 way = grain_map.rg * 2.0 - vec2(1.0);
             vec2 turned_way = vec2(cos(anisotropy.y) * way.x - sin(anisotropy.y) * way.y, sin(anisotropy.y) * way.x + cos(anisotropy.y) * way.y);
@@ -684,7 +686,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             vec3 along_surface = tangent * turned_way.x - bitangent * turned_way.y;
             along_surface = along_surface - n * dot(n, along_surface);
             float along_length = length(along_surface);
-            if (strength > 0.0 && along_length > 0.0001) {
+            if (strength > 0.0 && along_length > least_length) {
                 grain_tangent = along_surface / along_length;
                 grain = vec4(mix(alpha, 1.0, strength * strength), alpha, strength, 0.0);
             }
@@ -695,8 +697,8 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         vec3 coat_normal = vertex_normal;
         float coat_single = 0.0;
         if (compiled(material_clearcoat)) {
-            vec4 coat_values = material_at(material, 6u);
-            vec4 coat_maps = material_at(material, 7u);
+            vec4 coat_values = material_at(material, material_texel_coat);
+            vec4 coat_maps = material_at(material, material_texel_coat_maps);
             float coat_factor = coat_values.z * numbers_or(coat_maps.x, uv, vec4(1.0)).r;
             if (coat_factor > 0.0) {
                 float coat_roughness = clamp(coat_values.w * numbers_or(coat_maps.y, uv, vec4(1.0)).g, least_roughness, 1.0);
@@ -705,7 +707,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
                 if (coat_maps.z >= 0.0) {
                     coat_normal = mapped_normal(picture_numbers(coat_maps.z, uv).xyz, coat_maps.w, tangent, bitangent, vertex_normal);
                 }
-                float coat_n_v = clamp(dot(coat_normal, v), 0.0001, 1.0);
+                float coat_n_v = clamp(dot(coat_normal, v), least_length, 1.0);
                 vec4 coat_table = reflectance_at(coat_roughness, coat_n_v);
                 coat_single = (0.04 * coat_table.x + coat_table.y) * coat_factor;
                 base_left = 1.0 - coat_single;
@@ -714,8 +716,8 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         }
         vec4 sheen = vec4(0.0);
         if (compiled(material_sheen)) {
-            vec4 sheen_values = material_at(material, 8u);
-            vec4 sheen_maps = material_at(material, 9u);
+            vec4 sheen_values = material_at(material, material_texel_sheen);
+            vec4 sheen_maps = material_at(material, material_texel_sheen_maps);
             vec3 sheen_colour = sheen_values.rgb * colour_or(sheen_maps.x, uv, vec4(1.0)).rgb;
             float sheen_roughness = clamp(sheen_values.w * numbers_or(sheen_maps.y, uv, vec4(1.0)).a, least_sheen_roughness, 1.0);
             float strongest = max(sheen_colour.r, max(sheen_colour.g, sheen_colour.b));
@@ -732,7 +734,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         [[dont_unroll]] while (light_walk_going()) {
             uint index = light_walk_step();
             if (index != no_light) {
-                if (frame_has(lights_have_probes) && light_at(index, 1u).w > 5.5) {
+                if (frame_has(lights_have_probes) && uint(light_at(index, light_texel_way).w + 0.5) == light_probe) {
                     probe_take(index, here, n, reflect(-v, n), reflect(-v, coat_normal), roughness, coat.z, compiled(material_clearcoat) && coat.x > 0.0);
                 } else {
                     light = light + light_response(index, here, n, v, face, n_v, diffuse_colour, f0, surface, pixel_spread, compensation, coat,
@@ -787,7 +789,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         // Where a probe's box holds the surface, its light stands in for the sky's, as far as its box and blend say.
         if (frame_has(lights_have_probes) && probe_open < 1.0) {
             float covered = 1.0 - probe_open;
-            float share = 1.0 / max(probe_weight, 0.000001);
+            float share = 1.0 / max(probe_weight, least_squared);
             if (!probes_found && !lightmapped) {
                 around_diffuse = mix(around_diffuse, probe_diffuse_sum * share, covered);
             }
@@ -821,7 +823,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
             indirect_light = indirect_light + vec3(coat_single * specular_left) * around_coat;
         }
         if (compiled(material_transmission) && transmission > 0.0) {
-            float dispersion = compiled(material_dispersion) ? material_at(material, 13u).w : 0.0;
+            float dispersion = compiled(material_dispersion) ? material_at(material, material_texel_anisotropy).w : 0.0;
             indirect_light = indirect_light + transmitted * seen_through(here, n, v, roughness, ior, through_depth, dispersion);
         }
         if (compiled(material_subsurface) || compiled(material_translucent)) {

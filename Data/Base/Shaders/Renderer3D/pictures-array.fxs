@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The materials' pictures read by their codes from the layers of one array, on a device without a table of them
+// (pictures-table.fxs). The array does without the codes' samplers.
+#include "picture-code.fxs"
+#include "encoding.fxs"
+
+texture2d_array pictures : 2;
+
+vec4 picture_colour(float code, vec2 at) {
+    return sample(pictures, vec3(at, picture_place_of(code)));
+}
+
+vec4 picture_level(float code, vec2 at, float level) {
+    return sample_level(pictures, vec3(at, picture_place_of(code)), level);
+}
+
+// Every layer is sRGB: a picture of numbers is read back to what was written.
+vec4 picture_numbers(float code, vec2 at) {
+    vec4 read = picture_colour(code, at);
+    return vec4(encoded(read.rgb), read.a);
+}
+
+vec4 picture_numbers_level(float code, vec2 at, float level) {
+    vec4 read = picture_level(code, at, level);
+    return vec4(encoded(read.rgb), read.a);
+}

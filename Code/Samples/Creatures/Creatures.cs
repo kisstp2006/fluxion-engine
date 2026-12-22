@@ -13,6 +13,7 @@ using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 using Fluxion.Platform;
@@ -184,17 +185,18 @@ public sealed class CreaturesGame : GameState
         World.Spawn(Transform2D.At(Rules.FieldWidth / 2, Rules.FieldHeight / 2),
             Sprite.Solid(Theme.Ground, Rules.FieldWidth, Rules.FieldHeight) with { Layer = Rules.GroundLayer });
 
-        var random = new Xoshiro256PlusPlus(Rules.Seed);
+        // The same numbers on every run, so the herd stands in the same places.
+        Randomness.Seed(Rules.Seed);
         for (var index = 0; index < Rules.Herd; index++)
         {
             var isPlayer = index == 0;
-            var angle = random.NextSingle() * MathF.Tau;
-            var tint = isPlayer ? Theme.Player : Color.Oklch(Theme.HerdLightness, Theme.HerdChroma, random.NextSingle() * 360);
-            var x = Rules.SpawnInset + random.NextSingle() * (Rules.FieldWidth - 2 * Rules.SpawnInset);
-            var y = Rules.SpawnInset + random.NextSingle() * (Rules.FieldHeight - 2 * Rules.SpawnInset);
+            var angle = Randomness.Float() * MathF.Tau;
+            var tint = isPlayer ? Theme.Player : Color.Oklch(Theme.HerdLightness, Theme.HerdChroma, Randomness.Float() * 360);
+            var x = Randomness.Range(Rules.SpawnInset, Rules.FieldWidth - Rules.SpawnInset);
+            var y = Randomness.Range(Rules.SpawnInset, Rules.FieldHeight - Rules.SpawnInset);
             // Its picture, size and pivot are the walk's to say; each starts somewhere else in it.
-            var body = World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite { Tint = tint }, Walking(frames, random.NextSingle()),
-                new Wander { Dx = MathF.Cos(angle), Dy = MathF.Sin(angle), Phase = random.NextSingle() * MathF.Tau });
+            var body = World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite { Tint = tint }, Walking(frames, Randomness.Float()),
+                new Wander { Dx = MathF.Cos(angle), Dy = MathF.Sin(angle), Phase = Randomness.Float() * MathF.Tau });
 
             if (isPlayer)
             {
@@ -428,57 +430,5 @@ public sealed class CreaturesGame : GameState
                 }
             }
         }
-    }
-}
-
-/// <summary>xoshiro256++ seeded through SplitMix64, with a float made as <see cref="NextSingle"/> says: the same
-/// numbers from the same seed, so the herd stands in the same places on every run.</summary>
-internal sealed class Xoshiro256PlusPlus
-{
-    private ulong _s0, _s1, _s2, _s3;
-
-    public Xoshiro256PlusPlus(ulong seed)
-    {
-        _s0 = SplitMix(ref seed);
-        _s1 = SplitMix(ref seed);
-        _s2 = SplitMix(ref seed);
-        _s3 = SplitMix(ref seed);
-    }
-
-    private static ulong SplitMix(ref ulong state)
-    {
-        state += 0x9e3779b97f4a7c15;
-        var mixed = state;
-        mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9;
-        mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111eb;
-        return mixed ^ (mixed >> 31);
-    }
-
-    public ulong Next()
-    {
-        var result = BitOperations.RotateLeft(_s0 + _s3, 23) + _s0;
-        var shifted = _s1 << 17;
-        _s2 ^= _s0;
-        _s3 ^= _s1;
-        _s1 ^= _s2;
-        _s0 ^= _s3;
-        _s2 ^= shifted;
-        _s3 = BitOperations.RotateLeft(_s3, 45);
-        return result;
-    }
-
-    /// <summary>From nought up to one: 23 random bits for the mantissa, the rest an exponent biased towards one.</summary>
-    public float NextSingle()
-    {
-        const int MantissaBits = 23, ExponentBias = 126, ExtraZeros = 41;
-        var bits = Next();
-        var zeros = BitOperations.LeadingZeroCount(bits);
-        if (zeros >= ExtraZeros)
-        {
-            zeros = ExtraZeros + BitOperations.LeadingZeroCount(Next());
-            if (zeros == ExtraZeros + 64) zeros += BitOperations.LeadingZeroCount((uint)Next() | 0x7FF);
-        }
-        var mantissa = (uint)bits & ((1u << MantissaBits) - 1);
-        return BitConverter.UInt32BitsToSingle((uint)(ExponentBias - zeros) << MantissaBits | mantissa);
     }
 }

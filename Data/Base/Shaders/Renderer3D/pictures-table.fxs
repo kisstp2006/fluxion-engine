@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The materials' pictures read by their codes from the table every picture is in, where the device has one;
+// pictures-array.fxs has the same functions for one that has none.
+#include "picture-code.fxs"
+
+texture2d pictures[];
+sampler samplers[];
+
+vec4 picture_colour(float code, vec2 at) {
+    float place = picture_place_of(code);
+    return sample(texture2d(pictures[uint(place)], samplers[uint(code - picture_code(place, 0.0))]), at);
+}
+
+vec4 picture_level(float code, vec2 at, float level) {
+    float place = picture_place_of(code);
+    return sample_level(texture2d(pictures[uint(place)], samplers[uint(code - picture_code(place, 0.0))]), at, level);
+}
+
+// The table keeps pictures of numbers in linear formats: read as they are.
+vec4 picture_numbers(float code, vec2 at) {
+    return picture_colour(code, at);
+}
+
+vec4 picture_numbers_level(float code, vec2 at, float level) {
+    return picture_level(code, at, level);
+}

@@ -388,7 +388,7 @@ internal sealed class ParticleRenderer3D : IDisposable
         list.SetStorageBuffer(1, held.Order);
         list.Dispatch(Groups(held.Pairs));
         list.Barrier(held.Order, Access.Storage);
-        var groups = (held.Pairs + SortGroupPairs - 1) / SortGroupPairs;
+        var groups = ThreadGroups.For(held.Pairs, SortGroupPairs);
         for (var slot = frame.FirstSortSlot; slot < frame.FirstSortSlot + frame.SortSlots; slot++)
         {
             var apart = MemoryMarshal.Read<SortBlock>(_bytes.AsSpan(slot * SlotBytes)).Apart;
@@ -400,7 +400,7 @@ internal sealed class ParticleRenderer3D : IDisposable
         }
     }
 
-    private static uint Groups(uint threads) => Math.Max((threads + Group - 1) / Group, 1);
+    private static uint Groups(uint threads) => Math.Max(ThreadGroups.For(threads, Group), 1);
 
     /// <summary>How far along the view the next emitter drawn and not drawn yet is; negative infinity for none.</summary>
     public float NextAlong => _next < Count ? _frames[_next].Depth : float.NegativeInfinity;

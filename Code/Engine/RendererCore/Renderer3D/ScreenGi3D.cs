@@ -19,6 +19,8 @@ internal readonly record struct ScreenInputs3D(GraphResource Depth, GraphResourc
 /// sides swapping each frame.</summary>
 internal sealed class ScreenGi3D : IDisposable
 {
+    /// <summary>The shortest the light and the reflections are looked for, in metres.</summary>
+    private const float LeastRadius = 0.05f, LeastReflection = 0.1f;
     /// <summary>The format of the surfaces the shading pass hands the next frame: their roughness, and how far along
     /// the view each is.</summary>
     public const Format SurfaceFormat = Format.Rg16Float;
@@ -107,8 +109,8 @@ internal sealed class ScreenGi3D : IDisposable
         var side = Parity * HalfWidth;
         block.ScreenPlaces = new Vector4(side, top, side, top + HalfHeight);
         block.ScreenSize = new Vector4(side, top + 2 * HalfHeight, HalfWidth, HalfHeight);
-        block.ScreenSettings = new Vector4(MathF.Max(settings.ScreenRadius, 0.05f), MathF.Max(settings.ScreenIntensity, 0),
-                                           MathF.Max(settings.ReflectionDistance, 0.1f), Math.Clamp(settings.RoughestReflection, 0, 1));
+        block.ScreenSettings = new Vector4(MathF.Max(settings.ScreenRadius, LeastRadius), MathF.Max(settings.ScreenIntensity, 0),
+                                           MathF.Max(settings.ReflectionDistance, LeastReflection), Math.Clamp(settings.RoughestReflection, 0, 1));
         block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
     }
 
@@ -156,7 +158,7 @@ internal sealed class ScreenGi3D : IDisposable
         graph.SetEnabled(_resolvePass, any);
     }
 
-    private (uint, uint) Groups => (((uint)HalfWidth + Group - 1) / Group, ((uint)HalfHeight + Group - 1) / Group);
+    private (uint, uint) Groups => (ThreadGroups.For((uint)HalfWidth, Group), ThreadGroups.For((uint)HalfHeight, Group));
 
     private void Depths(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas)
     {
@@ -177,7 +179,7 @@ internal sealed class ScreenGi3D : IDisposable
             list.SetStorageTexture(0, _nearest, level - 1);
             list.SetStorageTexture(1, _nearest, level);
             var (width, height) = ((uint)Math.Max(HalfWidth >> (int)level, 1), (uint)Math.Max(HalfHeight >> (int)level, 1));
-            list.Dispatch((width + Group - 1) / Group, (height + Group - 1) / Group);
+            list.Dispatch(ThreadGroups.For(width, Group), ThreadGroups.For(height, Group));
         }
     }
 

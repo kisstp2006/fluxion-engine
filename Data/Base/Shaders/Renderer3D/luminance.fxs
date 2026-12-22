@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How bright a linear sRGB colour is to the eye (BT.709's weights; Color.Luminance in C#).
+const vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
+
+float luminance_of(vec3 light) {
+    return dot(light, luminance_weights);
+}

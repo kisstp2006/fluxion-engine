@@ -2,6 +2,7 @@
 // The frame's depth copied into a texture the lit passes can read while they draw over the depth, for contact shadows
 // and for how far light goes through what is drawn after; and the nearest and farthest the camera saw, which the
 // sun's cascades are fitted to a frame or two later.
+#include "numbers.fxs"
 #include "types.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
@@ -27,7 +28,7 @@ compute(8, 8) {
     }
     if (measure_depth != 0u) {
         if (local_index == 0u) {
-            group_nearest = 4294967295u;
+            group_nearest = word_full;
             group_farthest = 0u;
         }
         group_barrier();

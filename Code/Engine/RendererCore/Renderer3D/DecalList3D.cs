@@ -28,7 +28,7 @@ internal sealed class DecalList3D : IDisposable
     /// <summary>The decals bound together for the binning passes: a texel of a tile's bits.</summary>
     public const int DecalsPerGroup = DecalsPerTileTexel;
     private const int OrderPerTexel = 4, OrderRows = 1;
-    private const int FloatsPerTexel = 4, FloatsPerDecal = TexelsPerDecal * FloatsPerTexel;
+    private const int FloatsPerTexel = TexelRecords.FloatsPerTexel, FloatsPerDecal = TexelsPerDecal * FloatsPerTexel;
     private const int FloatsPerRow = DecalsPerRow * FloatsPerDecal;
     private const int FirstCapacity = 64;
     private const float NoPicture = -1;
@@ -83,7 +83,7 @@ internal sealed class DecalList3D : IDisposable
     public bool Used => _slotsUsed > 0;
     /// <summary>The rows of the lights texture the records and the order take.</summary>
     public int Rows => RecordRows + OrderRows;
-    private int RecordRows => (_capacity + DecalsPerRow - 1) / DecalsPerRow;
+    private int RecordRows => ThreadGroups.For(_capacity, DecalsPerRow);
 
     /// <summary>The most decals a frame of <paramref name="tilesAcross"/> tiles across bins: as many as its tiles'
     /// words have room for, past each tile's first texel.</summary>
@@ -99,7 +99,7 @@ internal sealed class DecalList3D : IDisposable
         Remade = false;
         if (_nextNumber >= Numbers / 2) Renumber();
         Farthest = 0;
-        Span<Vector4> planes = stackalloc Vector4[6];
+        Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
         CameraView3D.Planes(camera.PlainViewProjection, planes);
         var viewRow = LightList.ViewDepthRow(camera.View);
         var visible = 0;
@@ -157,13 +157,13 @@ internal sealed class DecalList3D : IDisposable
         }
         if (_dirtyFrom < _dirtyTo)
         {
-            var (fromRow, toRow) = (_dirtyFrom / DecalsPerRow, (_dirtyTo + DecalsPerRow - 1) / DecalsPerRow);
+            var (fromRow, toRow) = (_dirtyFrom / DecalsPerRow, ThreadGroups.For(_dirtyTo, DecalsPerRow));
             _device.WriteTexture(lights.Texture, MemoryMarshal.AsBytes(_records.AsSpan(fromRow * FloatsPerRow, (toRow - fromRow) * FloatsPerRow)),
                 new TextureRegion(0, 0, (uint)(first + fromRow), 0, DecalsPerRow * TexelsPerDecal, (uint)(toRow - fromRow), 1));
             (_dirtyFrom, _dirtyTo) = (int.MaxValue, 0);
         }
         if (VisibleCount == 0) return;
-        var texels = (VisibleCount + OrderPerTexel - 1) / OrderPerTexel;
+        var texels = ThreadGroups.For(VisibleCount, OrderPerTexel);
         _device.WriteTexture(lights.Texture, MemoryMarshal.AsBytes(_order.AsSpan(0, texels * OrderPerTexel)),
             new TextureRegion(0, 0, (uint)(first + RecordRows), 0, (uint)texels, 1, 1));
         if (VisibleCount > _boundsCapacity)
@@ -279,19 +279,19 @@ internal sealed class DecalList3D : IDisposable
             return;
         }
         GpuScene.Rows(inverse, out var x, out var y, out var z);
-        Put(record, 0, x);
-        Put(record, 1, y);
-        Put(record, 2, z);
+        record.Put(DecalTexel.X, x);
+        record.Put(DecalTexel.Y, y);
+        record.Put(DecalTexel.Z, z);
         var colour = decal.Color.LinearRgb;
-        Put(record, 3, new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1) * fade));
-        Put(record, 4, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), _materials.CodeOf(decal.SurfaceTexture),
+        record.Put(DecalTexel.Color, new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1) * fade));
+        record.Put(DecalTexel.Maps, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), _materials.CodeOf(decal.SurfaceTexture),
             _materials.CodeOf(decal.EmissionTexture)));
         var order = Math.Clamp(decal.SortOrder - LeastOrder, 0, OrderLevels - 1);
-        Put(record, 5, new Vector4(Math.Clamp(decal.Roughness, 0, 1), Math.Clamp(decal.Metallic, 0, 1), Math.Clamp(decal.NormalBlend, 0, 1) * fade,
+        record.Put(DecalTexel.Surface, new Vector4(Math.Clamp(decal.Roughness, 0, 1), Math.Clamp(decal.Metallic, 0, 1), Math.Clamp(decal.NormalBlend, 0, 1) * fade,
             (float)order * Numbers + _number[slot]));
         var emission = decal.Emission.LinearRgb * MathF.Max(decal.EmissionIntensity, 0);
-        Put(record, 6, new Vector4(emission, Math.Clamp(decal.EmissionBlend, 0, 1) * fade));
-        Put(record, 7, new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1) * fade, Math.Clamp(decal.MetallicBlend, 0, 1) * fade,
+        record.Put(DecalTexel.Emission, new Vector4(emission, Math.Clamp(decal.EmissionBlend, 0, 1) * fade));
+        record.Put(DecalTexel.Blends, new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1) * fade, Math.Clamp(decal.MetallicBlend, 0, 1) * fade,
             Math.Clamp(decal.OcclusionBlend, 0, 1) * fade, SideOf(decal)));
         _sphereOf[slot] = new Vector4(box.Translation, Reach(box));
         Dirty(slot);
@@ -329,12 +329,6 @@ internal sealed class DecalList3D : IDisposable
         foreach (var plane in planes)
             if (Vector3.Dot(new Vector3(plane.X, plane.Y, plane.Z), middle) + plane.W < -sphere.W) return false;
         return true;
-    }
-
-    private static void Put(Span<float> record, int texel, Vector4 value)
-    {
-        var at = texel * FloatsPerTexel;
-        (record[at], record[at + 1], record[at + 2], record[at + 3]) = (value.X, value.Y, value.Z, value.W);
     }
 
     /// <summary>A float's bits as a whole number that sorts as the float does.</summary>
@@ -381,7 +375,7 @@ internal sealed class DecalList3D : IDisposable
     {
         var size = (nuint)Marshal.SizeOf<Vector4>();
         Bounds = _device.CreateBuffer(BufferKind.Storage, (nuint)_boundsCapacity * size, false, "3D decal bounds");
-        Groups = _device.CreateBuffer(BufferKind.Storage, (nuint)((_boundsCapacity + DecalsPerGroup - 1) / DecalsPerGroup) * size, false, "3D decal groups");
+        Groups = _device.CreateBuffer(BufferKind.Storage, (nuint)(ThreadGroups.For(_boundsCapacity, DecalsPerGroup)) * size, false, "3D decal groups");
     }
 
     private void DestroyBuffers()

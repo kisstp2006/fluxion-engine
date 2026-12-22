@@ -138,13 +138,13 @@ internal sealed class ShadowCasters
         AllChanged = false;
         BitsChanged = false;
         var count = scene.Count;
-        Words = Math.Max((count + 31) / 32, 1);
+        Words = Math.Max(SlotBits.IntsFor(count), 1);
         if (count > _moving.Length || Words > _bits.Length)
         {
             var size = Math.Max(count, _moving.Length * 2);
             Array.Resize(ref _moving, size);
             Array.Resize(ref _stillSpheres, size);
-            Array.Resize(ref _bits, Math.Max((size + 31) / 32, Words));
+            Array.Resize(ref _bits, Math.Max(SlotBits.IntsFor(size), Words));
         }
         var frame = scene.Frame;
         if (scene.Layout != _layout)
@@ -161,7 +161,7 @@ internal sealed class ShadowCasters
                 _stillSpheres[slot] = moving ? default : scene.Instances[slot].Sphere;
                 if (!moving) continue;
                 Moving.Add(slot);
-                _bits[slot >> 5] |= 1u << (slot & 31);
+                _bits.Set(slot, true);
             }
             return;
         }
@@ -179,7 +179,7 @@ internal sealed class ShadowCasters
             Moving.RemoveAt(Moving.Count - 1);
             if (slot >= count) continue;
             _moving[slot] = false;
-            _bits[slot >> 5] &= ~(1u << (slot & 31));
+            _bits.Set(slot, false);
             BitsChanged = true;
             var sphere = scene.Instances[slot].Sphere;
             _stillSpheres[slot] = sphere;
@@ -191,7 +191,7 @@ internal sealed class ShadowCasters
     {
         if (slot >= count || _moving[slot]) return;
         _moving[slot] = true;
-        _bits[slot >> 5] |= 1u << (slot & 31);
+        _bits.Set(slot, true);
         BitsChanged = true;
         Moving.Add(slot);
         if (_stillSpheres[slot].W > 0) Changed.Add(_stillSpheres[slot]);
@@ -245,6 +245,15 @@ internal struct ShadowRequest
 /// that move are now and were.</summary>
 internal sealed class ShadowPlanner
 {
+    /// <summary>A cascade's sphere is kept while it is no more than this much wider than it must be, and its radius is a
+    /// whole number of these parts of a metre.</summary>
+    private const float KeptWider = 1.25f, RadiusSteps = 16;
+    /// <summary>The narrowest and widest a spot's cone may be, as its outer angle's tangent.</summary>
+    private const float LeastTangent = 0.01f, MostTangent = 100;
+    /// <summary>A cube's face turned this far from the way an area light shines, as a cosine, is behind it.</summary>
+    private const float BehindArea = -0.7f;
+    /// <summary>The sphere that holds a cube face's part of a light's reach, from its middle: half the root of three.</summary>
+    private const float FaceSphere = 0.8661f;
     public const int MostViews = 400;
     private const int CubeFaces = 6;
     /// <summary>The texels round a lamp's face its view is widened by, so that a filter at its edge reads its own.</summary>
@@ -347,7 +356,7 @@ internal sealed class ShadowPlanner
         CopyPieces.Clear();
         MoverPieces.Clear();
         var requests = lights.ShadowRequests;
-        Span<Vector4> planes = stackalloc Vector4[6];
+        Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
         CameraView3D.Planes(seen.PlainViewProjection, planes);
         var lamps = 0;
         for (var at = 0; at < requests.Length; at++)
@@ -431,7 +440,7 @@ internal sealed class ShadowPlanner
         if (state.Far > 0 && far <= state.Far && far >= state.Far * ShrinkBelow && near >= state.Near) (near, far) = (state.Near, state.Far);
         (state.Near, state.Far, state.Used) = (near, far, _frame);
         var way = Vector3.Normalize(request.Forward);
-        var up0 = MathF.Abs(way.Y) > 0.9f ? Vector3.UnitZ : Vector3.UnitY;
+        var up0 = Axes.Beside(way);
         var right = Vector3.Normalize(Vector3.Cross(up0, -way));
         var up = Vector3.Cross(-way, right);
         // The camera's half width and height a unit away (a perspective one's) or anywhere (an orthographic one's), to
@@ -457,9 +466,9 @@ internal sealed class ShadowPlanner
                 radius = MathF.Sqrt(MathF.Max((middle - low) * (middle - low) + low * low * slope, (high - middle) * (high - middle) + high * high * slope));
             }
             // As much wider as a scroll step, so the window holds the slice wherever the step leaves it.
-            radius = MathF.Ceiling(radius * (1 + 1f / ScrollSteps) * 16) / 16;
+            radius = MathF.Ceiling(radius * (1 + 1f / ScrollSteps) * RadiusSteps) / RadiusSteps;
             var kept = state.Radii[cascade];
-            if (kept >= radius && kept <= radius * 1.25f) radius = kept;
+            if (kept >= radius && kept <= radius * KeptWider) radius = kept;
             state.Radii[cascade] = radius;
             var centre = camera.Eye + camera.Forward * middle;
             // Its depth: from far enough toward the light to hold what casts into it, in steps of its radius, kept while
@@ -508,8 +517,8 @@ internal sealed class ShadowPlanner
         }
         var record = lights.Record(true, request.Index);
         var size = MathF.Tan(MathF.Max(request.AngularSize, 0) * 0.5f);
-        Put(record, 6, new Vector4(reach, MathF.Max(settings.Blur, 0), size, ContactOf(settings)));
-        Put(record, 7, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
+        record.Put(LightTexel.Soft, new Vector4(reach, MathF.Max(settings.Blur, 0), size, ContactOf(settings)));
+        record.Put(LightTexel.Shadow, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
     }
 
     /// <summary>Where the split between cascades <paramref name="at"/> - 1 and <paramref name="at"/> is: mostly as far
@@ -564,17 +573,17 @@ internal sealed class ShadowPlanner
         for (var face = 0; face < faces; face++)
         {
             var axis = spot ? way : FaceAxes[face];
-            var halfTangent = spot ? Math.Clamp(request.ConeTangent, 0.01f, 100) : 1;
+            var halfTangent = spot ? Math.Clamp(request.ConeTangent, LeastTangent, MostTangent) : 1;
             // A face the camera does not see, or behind an area light, keeps the smallest tile.
             var level = _tiles.LevelOf(wanted);
-            if (!spot && (!FaceSeen(request.Place, axis, range, planes) || (request.Kind >= 3 && request.Kind != 5 && Vector3.Dot(axis, way) < -0.7f))) level = 0;
+            if (!spot && (!FaceSeen(request.Place, axis, range, planes) || (request.Kind is LightList.KindRectangle or LightList.KindDisc && Vector3.Dot(axis, way) < BehindArea))) level = 0;
             var entry = Take(request.Light, face, level, new Vector4(request.Place, range), new Vector4(axis * halfTangent, near));
             if (entry < 0) return;
             ref var kept = ref _entryList[entry];
             var side = _tiles.SideOf(kept.Level);
             var border = Math.Min(MostBorder, side / 8);
             var widened = halfTangent * side / (side - 2f * border);
-            var up = MathF.Abs(axis.Y) > 0.9f ? Vector3.UnitZ : Vector3.UnitY;
+            var up = Axes.Beside(axis);
             var look = Matrix4x4.CreateLookAt(request.Place, request.Place + axis, up);
             var projection = Matrix4x4.CreatePerspectiveFieldOfView(2 * MathF.Atan(widened), 1, near, range) * Reversed;
             var viewProjection = look * projection;
@@ -591,17 +600,16 @@ internal sealed class ShadowPlanner
             (view.Place, view.Axis, view.Scale, view.Near) = (request.Place, axis, side / (2 * widened), near);
         }
         var record = lights.Record(false, request.Index);
-        record[6 * 4 + 1] = MathF.Max(settings.Blur, 0);
-        record[6 * 4 + 2] = MathF.Max(request.Radius, 0);
-        record[6 * 4 + 3] = ContactOf(settings);
-        Put(record, 7, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
+        var coneTangent = ((ReadOnlySpan<float>)record).Get(LightTexel.Soft).X;
+        record.Put(LightTexel.Soft, coneTangent, MathF.Max(settings.Blur, 0), MathF.Max(request.Radius, 0), ContactOf(settings));
+        record.Put(LightTexel.Shadow, new Vector4(first, ViewCount - first, settings.Bias, settings.NormalBias));
     }
 
     /// <summary>Whether the camera sees any of a cube's face: the sphere round its pyramid meets the frustum.</summary>
     private static bool FaceSeen(Vector3 place, Vector3 axis, float range, ReadOnlySpan<Vector4> planes)
     {
         var centre = place + axis * (range * 0.5f);
-        var radius = range * 0.8661f;
+        var radius = range * FaceSphere;
         foreach (var plane in planes)
             if (Vector3.Dot(new Vector3(plane.X, plane.Y, plane.Z), centre) + plane.W < -radius) return false;
         return true;
@@ -756,14 +764,6 @@ internal sealed class ShadowPlanner
     private static Matrix4x4 ToTexels(float side) => new(side * 0.5f, 0, 0, 0, 0, -side * 0.5f, 0, 0, 0, 0, 1, 0, side * 0.5f, side * 0.5f, 0, 1);
 
     private static int Modulo(int value, int side) => ((value % side) + side) % side;
-
-    private static void Put(Span<float> record, int texel, Vector4 value)
-    {
-        record[texel * 4] = value.X;
-        record[texel * 4 + 1] = value.Y;
-        record[texel * 4 + 2] = value.Z;
-        record[texel * 4 + 3] = value.W;
-    }
 
     /// <summary>The atlas rectangles a piece of a window is kept in: its tile's, wrapped round where the window is, one
     /// to four of them, each with the part of the window it holds.</summary>

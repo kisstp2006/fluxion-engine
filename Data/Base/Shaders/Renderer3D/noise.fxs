@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Numbers that look drawn by chance, the same each run.
+
+// The frames a pixel's noise goes before it comes round again.
+const uint noise_frames = 64u;
+// A whole number's top 24 bits, which a float keeps exactly, as a share of one.
+const uint share_shift = 8u;
+const float share_steps = 16777216.0;
+
+// Interleaved gradient noise (Jimenez 2014), from nought to one, moved each frame: neighbours are far apart, as blue
+// noise's are, for what a filter evens out.
+float interleaved_noise(vec2 pixel, uint frame) {
+    vec2 moved = pixel + vec2(5.588238) * float(frame % noise_frames);
+    return fract(52.9829189 * fract(dot(moved, vec2(0.06711056, 0.00583715))));
+}
+
+// A whole number's hash (a step of PCG, Jarzynski and Olano 2020).
+uint hash_of(uint value) {
+    uint state = value * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// A place's bits, sums of whole numbers times large odd ones, stirred so that each bit hangs on all of them.
+uint stirred_bits(uint bits) {
+    uint once = (bits ^ (bits >> 16u)) * 2246822519u;
+    uint twice = (once ^ (once >> 13u)) * 3266489917u;
+    return twice ^ (twice >> 16u);
+}
+
+// A hash as a number from nought up to one.
+float share_of(uint hash) {
+    return float(hash >> share_shift) / share_steps;
+}

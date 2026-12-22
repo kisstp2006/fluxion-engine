@@ -14,6 +14,10 @@ namespace Fluxion.Plugins.UI;
 /// <summary>Resources shared by the interface's text measurement and its GPU batches.</summary>
 internal sealed class InterfaceAssets(GameFiles files, Font first) : IDisposable
 {
+    /// <summary>The check mark's picture, in pixels a side; its stroke's three points and half its width, as shares of it.</summary>
+    private const int CheckMarkSide = 64;
+    private const float CheckMarkStroke = 0.075f;
+    private static readonly Vector2 CheckMarkStart = new(0.16f, 0.52f), CheckMarkKnee = new(0.40f, 0.76f), CheckMarkEnd = new(0.84f, 0.26f);
     internal readonly record struct Picture(uint Slot, uint Width, uint Height);
     // A rich-text picture path decoded on the stack up to this many characters.
     private const int LongestStackPath = 512;
@@ -150,17 +154,17 @@ internal sealed class InterfaceAssets(GameFiles files, Font first) : IDisposable
     {
         if (_device is null) return null;
         if (_checkMark is { } known) return known;
-        const int edge = 64;
+        const int edge = CheckMarkSide;
         var pixels = new byte[edge * edge * 4];
-        var start = new Vector2(0.16f, 0.52f) * edge;
-        var knee = new Vector2(0.40f, 0.76f) * edge;
-        var end = new Vector2(0.84f, 0.26f) * edge;
+        var start = CheckMarkStart * edge;
+        var knee = CheckMarkKnee * edge;
+        var end = CheckMarkEnd * edge;
         for (var y = 0; y < edge; y++)
             for (var x = 0; x < edge; x++)
             {
                 var cell = new Vector2(x + 0.5f, y + 0.5f);
                 var distance = Math.Min(DistanceToStroke(cell, start, knee), DistanceToStroke(cell, knee, end));
-                var coverage = Math.Clamp(edge * 0.075f - distance + 0.5f, 0, 1);
+                var coverage = Math.Clamp(edge * CheckMarkStroke - distance + 0.5f, 0, 1);
                 var at = (y * edge + x) * 4;
                 pixels[at] = pixels[at + 1] = pixels[at + 2] = 255;
                 pixels[at + 3] = (byte)MathF.Round(coverage * 255);

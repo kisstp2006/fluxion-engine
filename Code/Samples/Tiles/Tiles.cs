@@ -27,7 +27,7 @@ internal static class Rules
 {
     public const float FieldWidth = 960, FieldHeight = 540;
     public const int TilePixels = 16, SheetColumns = 4, SheetRows = 2;
-    public const float MapScale = 2, CrateSize = 28;
+    public const float MapScale = 2, CrateSize = 28, CrateFriction = 0.7f;
     /// <summary>A hundred pixels to the metre, falling as things do on Earth.</summary>
     public const float Gravity = 981;
     public const int LevelWidth = 30, FloorRow = 15, StoneRow = 16;
@@ -179,7 +179,7 @@ public sealed class TilesGame(bool showViews) : GameState
 
     private void Crate(float x, float y) =>
         World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
-            new Collider2D { Friction = 0.7f });
+            new Collider2D { Friction = Rules.CrateFriction });
 
     /// <summary>F3: the colliders, the tiles' among them.</summary>
     [RunIn(Phase.Input)]

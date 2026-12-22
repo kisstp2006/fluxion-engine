@@ -48,13 +48,13 @@ public readonly struct CameraView3D
                                     int jitterLength = JitterLength, FieldOfView3D? offAxis = null)
     {
         var aspect = width / MathF.Max(height, 1);
-        var near = MathF.Max(lens.Near, 1e-4f);
+        var near = MathF.Max(lens.Near, Least.Near);
         var far = MathF.Max(lens.Far, near * 2);
         var projection = lens.Projection == Projection3D.Orthographic
             ? Matrix4x4.CreateOrthographic(lens.Size * aspect, lens.Size, near, far)
             : offAxis is { } eye
                 ? Matrix4x4.CreatePerspectiveOffCenter(near * MathF.Tan(eye.Left), near * MathF.Tan(eye.Right), near * MathF.Tan(eye.Down), near * MathF.Tan(eye.Up), near, far)
-                : Matrix4x4.CreatePerspectiveFieldOfView(Math.Clamp(lens.FieldOfView, 1e-3f, MathF.PI - 1e-3f), aspect, near, far);
+                : Matrix4x4.CreatePerspectiveFieldOfView(Math.Clamp(lens.FieldOfView, Least.Size, MathF.PI - Least.Size), aspect, near, far);
         projection *= Reversed;
         var world = Matrix4x4.CreateFromQuaternion(placed.Rotation) * Matrix4x4.CreateTranslation(placed.Position);
         Matrix4x4.Invert(world, out var view);
@@ -117,6 +117,8 @@ public readonly struct CameraView3D
         return result;
     }
 
+    public const int FrustumPlanes = 6;
+
     /// <summary>The six planes of the frustum <paramref name="viewProjection"/> sees, in the world, each normalised: a
     /// point is inside where dot(plane.xyz, point) + plane.w is not below nought.</summary>
     public static void Planes(in Matrix4x4 viewProjection, Span<Vector4> planes)
@@ -132,7 +134,7 @@ public readonly struct CameraView3D
         // Depth is reversed: the near plane is where z reaches w, the far one where it reaches nought.
         planes[4] = w - z;
         planes[5] = z;
-        for (var at = 0; at < 6; at++)
+        for (var at = 0; at < FrustumPlanes; at++)
         {
             var length = new Vector3(planes[at].X, planes[at].Y, planes[at].Z).Length();
             if (length > 0) planes[at] /= length;

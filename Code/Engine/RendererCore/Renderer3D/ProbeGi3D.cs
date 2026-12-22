@@ -229,7 +229,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(3, _held);
         list.SetStorageBuffer(4, _read);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
-        list.Dispatch((LitNow + WakeGroup - 1) / WakeGroup);
+        list.Dispatch(ThreadGroups.For(LitNow, WakeGroup));
     }
 
     private void Trace(CommandList list)

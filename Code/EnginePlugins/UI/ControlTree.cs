@@ -15,6 +15,10 @@ namespace Fluxion.Plugins.UI;
 /// <summary>Declares the active scene's control trees in Fluxion UI and routes input to the entities that own them.</summary>
 internal sealed partial class ControlTree
 {
+    /// <summary>How often what gone controls kept is let go, in frames.</summary>
+    private const int SweepEvery = 120;
+    /// <summary>How far from the pointer a tooltip stands, clear of the arrow.</summary>
+    private static readonly Vector2 TooltipOffset = new(12, 18);
     internal const int IdLength = 21;
     private const int MaxTreeDepth = Limits.MaxDepth - 8;
     private const float TooltipSeconds = 0.6f;
@@ -149,7 +153,7 @@ internal sealed partial class ControlTree
             DrawTooltip(ui);
         (_last, _drawn) = (_drawn, _last);
 
-        if (++_frames % 120 != 0) return;
+        if (++_frames % SweepEvery != 0) return;
         _text.Sweep();
         _removed.Clear();
         foreach (var id in _input.Keys)
@@ -524,7 +528,7 @@ internal sealed partial class ControlTree
     private unsafe void DrawTooltip(Ui ui)
     {
         var floating = new Floating { Attach = Attach.Root, KeepOnScreen = true, ZIndex = short.MaxValue,
-            Offset = ui.PointerState().Position / _scale + new Vector2(12, 18) };
+            Offset = ui.PointerState().Position / _scale + TooltipOffset };
         var declaration = ui.Dress(new Declaration { Width = Sizing.Fit(0, 360), Passthrough = true, Floating = &floating }, Look.Tooltip, State.Normal);
         var text = new TextStyle { FontSize = 16, Color = ui.LookText(Look.Tooltip, State.Normal) };
         if (_themes is not null && _themes.ActiveFor(""))

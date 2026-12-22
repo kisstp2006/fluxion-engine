@@ -3,6 +3,7 @@
 // the way to the surface gives off, its alpha how much of the surface still shows (the blend keeps the frame's alpha).
 // Where nothing was drawn the fog's way runs on to fog_sky_metres; where there is no sky either, a second draw lays the
 // fog as a layer of its own over the backdrop.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "sky.fxs"
@@ -19,6 +20,7 @@ texture3d fog_integrated : 4;
 const float fog_sky_metres = 100000.0;
 
 #include "fog-read.fxs"
+#include "luminance.fxs"
 
 vec3 fog_unprojected(vec2 ndc, float depth_value) {
     vec4 world = inverse_view_projection * vec4(ndc, depth_value, 1.0);
@@ -54,7 +56,7 @@ fragment {
     bool orthographic = eye_place.w > 0.5;
     vec3 start = orthographic ? near_point : eye_place.xyz;
     vec3 ray = orthographic ? eye_forward.xyz : normalize(fog_unprojected(ndc, 0.5) - near_point);
-    vec3 surface = fog_unprojected(ndc, max(depth_value, 0.0000001));
+    vec3 surface = fog_unprojected(ndc, max(depth_value, least_light));
     float metres = sky_pixel ? fog_sky_metres : max(dot(surface - start, ray), 0.0);
     float along = sky_pixel ? fog_sky_metres : dot(view_depth_row.xyz, surface) + view_depth_row.w;
     fog_seen(pixel, start, ray, metres, along, sky_pixel, orthographic);
@@ -63,6 +65,6 @@ fragment {
     // Over the backdrop the layer's light is written as it is, the frame's light being its coverage's share of what covers
     // the pixel; it covers what the fog hides, and at least as much as its light is bright where a light's dust adds light
     // and hides nothing, and the backdrop shows in the rest.
-    float covers = clamp(max(1.0 - shows, fog_luminance(given)), 0.0, 1.0);
+    float covers = clamp(max(1.0 - shows, luminance_of(given)), 0.0, 1.0);
     target = backdrop ? vec4(given, covers) : vec4(given, shows);
 }

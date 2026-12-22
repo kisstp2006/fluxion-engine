@@ -5,6 +5,7 @@
 // samples round it in squeezed YCoCg, and blended with them by as much as the nearest sample covers the pixel: a pixel
 // no sample fell near this frame keeps its history, and the jitter, longer the smaller the drawn world is, brings a
 // sample near each in turn. Where what is there now was hidden, the samples round it alone are taken.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "toon-alpha.fxs"
@@ -97,9 +98,9 @@ compute(8, 8) {
         }
         mean = mean / 9.0;
         vec3 spread = sqrt(max(square / 9.0 - mean * mean, vec3(0.0)));
-        vec3 now = gathered / max(gathered_weight, 0.000001);
-        float coverage = gathered_cover.x / max(gathered_weight, 0.000001);
-        float toon_now = gathered_cover.y / max(gathered_weight, 0.000001);
+        vec3 now = gathered / max(gathered_weight, least_squared);
+        float coverage = gathered_cover.x / max(gathered_weight, least_squared);
+        float toon_now = gathered_cover.y / max(gathered_weight, least_squared);
         vec2 motion = texel_fetch(motions, nearest_at, 0).zw;
         if ((light_flags & lighting_has_sky) != 0u && nearest <= 0.0 && eye_place.w < 0.5) {
             motion = sky_motion(uv);
@@ -114,7 +115,7 @@ compute(8, 8) {
         if (temporal.w > 0.5 && inside) {
             vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);
             vec4 before = history_at(before_uv, output_size);
-            before.rgb = before.rgb * (frame_exposure() / max(state.y, 0.0000000001));
+            before.rgb = before.rgb * (frame_exposure() / max(state.y, least_exposure));
             ivec2 before_at = ivec2(min(before_uv * output_size.xy, output_size.xy - vec2(1.0)));
             float was = texel_fetch(history_depth, before_at, 0).x;
             float nearest_then = view_depth_at(vec2(nearest_at) + vec2(0.5), nearest, previous_view_depth_row);

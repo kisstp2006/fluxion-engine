@@ -2,6 +2,7 @@
 // Marching a ray through the air for the light it scatters (Hillaire 2020, after Frostbite's integral over each
 // segment): the transmittance lookup at slot 0 gives how much of a light reaches each place, the multiple scattering
 // lookup at slot 1 the light scattered more than once there. Included after atmosphere.fxs.
+#include "numbers.fxs"
 
 texture2d transmittance_lut : 0;
 texture2d multiscatter_lut : 1;
@@ -65,7 +66,7 @@ void march_sky(vec3 start, vec3 dir, vec3 toward_light, vec3 lux, float steps, f
         vec3 place = start + dir * t;
         float point_radius = length(place);
         medium_at(point_radius - sky_planet.x);
-        vec3 extinction = max(medium_extinction, vec3(0.0000001));
+        vec3 extinction = max(medium_extinction, vec3(least_light));
         vec3 segment = exp(-extinction * dt);
         vec3 scattering = medium_rayleigh + medium_mie;
         vec3 source = scattered_at(place, point_radius, dir, toward_light, lux, multiple, anisotropic);

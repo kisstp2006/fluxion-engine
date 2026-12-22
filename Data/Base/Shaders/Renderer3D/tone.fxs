@@ -9,6 +9,7 @@
 // does, takes linear values dithered in sRGB; an eye's linear eight-bit image takes linear values dithered as they
 // are. A debug view's colours pass straight through. The window's mirror of an eye is toned at the size the window
 // shows it, each of its pixels reading the light where it falls on the eye's picture.
+#include "numbers.fxs"
 #include "types.fxs"
 #include "view.fxs"
 #include "placing.fxs"
@@ -16,6 +17,7 @@
 #include "lighting.fxs"
 #include "toon-block.fxs"
 #include "picture.fxs"
+#include "luminance.fxs"
 
 texture2d frame_light : 0;
 texture2d blue_noise : 2;
@@ -47,7 +49,7 @@ vec3 agx(vec3 colour) {
     vec3 inset = vec3(dot(vec3(0.842479062253094, 0.0784335999999992, 0.0792237451477643), colour),
                       dot(vec3(0.0423282422610123, 0.878468636469772, 0.0791661274605434), colour),
                       dot(vec3(0.0423756549057051, 0.0784336, 0.879142973793104), colour));
-    vec3 x = (clamp(log2(max(inset, vec3(0.0000000001))), vec3(agx_least_stops), vec3(agx_most_stops)) - vec3(agx_least_stops)) / (agx_most_stops - agx_least_stops);
+    vec3 x = (clamp(log2(max(inset, vec3(least_exposure))), vec3(agx_least_stops), vec3(agx_most_stops)) - vec3(agx_least_stops)) / (agx_most_stops - agx_least_stops);
     vec3 x2 = x * x;
     vec3 x4 = x2 * x2;
     vec3 curved = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - vec3(0.00232);
@@ -127,7 +129,7 @@ float dither_at(ivec2 at) {
 // The exposed light through the grading's lookup, which holds the graded light in stops round middle grey, a texel
 // each stop or so.
 vec3 graded(vec3 colour) {
-    vec3 stops = log2(max(colour, vec3(0.0000001)) / middle_grey);
+    vec3 stops = log2(max(colour, vec3(least_light)) / middle_grey);
     vec3 place = clamp((stops - vec3(grading.y)) / grading.z, vec3(0.0), vec3(1.0));
     vec3 inset = (place * (grading.x - 1.0) + vec3(0.5)) / grading.x;
     return middle_grey * exp2(sample_level(grading_lookup, inset, 0.0).rgb);
@@ -136,13 +138,13 @@ vec3 graded(vec3 colour) {
 // Local exposure: the light's stops split into the grid's blurred base and the detail over it; the base pulled toward
 // middle grey, by more in the highlights than in the shadows as set, and the detail kept.
 vec3 locally_exposed(vec3 colour, vec2 pixel) {
-    float luminance = dot(colour, vec3(0.2126, 0.7152, 0.0722));
-    float stops = log2(max(luminance, 0.000001));
+    float luminance = luminance_of(colour);
+    float stops = log2(max(luminance, least_squared));
     float place = clamp((stops - local_least_stops) / local_exposure.w, 0.0, 1.0);
     vec3 grid_place = vec3(pixel / (float(local_cell_pixels) * local_grid.xy), (place * (local_grid.z - 1.0) + 0.5) / local_grid.z);
     vec4 cell = sample_level(local_blurred, grid_place, 0.0);
     vec3 result = colour;
-    if (cell.y > 0.0000001) {
+    if (cell.y > least_light) {
         float base = local_least_stops + (cell.x / cell.y) * local_exposure.w;
         float middle = log2(middle_grey);
         float pulled = middle + (base - middle) * (base > middle ? local_exposure.x : local_exposure.y);
@@ -192,7 +194,7 @@ fragment {
     float headroom = output_kind == output_scrgb || output_kind == output_hdr10 ? max(picture_settings.w / white, 1.0) : 1.0;
     vec3 colour = light.rgb;
     bool raw = debug_view == view_overdraw;
-    if (debug_view == view_lit) {
+    if (debug_view == view_none) {
         if ((picture_flags & picture_glow) != 0u) {
             colour = mix(colour, sample_level(glow_light, pixel * output_size.zw, 0.0).rgb, glow.x);
         }
@@ -205,7 +207,7 @@ fragment {
     vec3 under = raw ? background.rgb : vec3(0.0);
     vec3 shown = vec3(0.0);
     // Debug views stay exactly as they are drawn.
-    float noise = debug_view == view_lit ? dither_at(ivec2(frag_coord)) : 0.0;
+    float noise = debug_view == view_none ? dither_at(ivec2(frag_coord)) : 0.0;
     if (output_kind == output_hdr10) {
         shown = pq(rec2020_of(max(colour + under, vec3(0.0))) * (white / pq_peak_nits)) + vec3(noise / 1023.0);
     } else if (output_kind == output_scrgb) {

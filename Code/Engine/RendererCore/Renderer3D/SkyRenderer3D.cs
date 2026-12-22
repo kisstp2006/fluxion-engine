@@ -14,6 +14,8 @@ namespace Fluxion.Renderer3D;
 /// and makes only its own aerial perspective, in the atlas's row under the first eye's, and its own clouds.</summary>
 internal sealed class SkyRenderer3D : IDisposable
 {
+    private const float MetresPerKilometre = 1000;
+    private const int SecondsPerDay = 86_400;
     public const uint UniformSlot = 5, AtlasSlot = 0;
     public const uint TransmittanceWidth = 256, TransmittanceHeight = 64, MultiscatterSide = 32, SkyViewWidth = 192, SkyViewHeight = 108;
     public const uint AtlasWidth = 2048, AtlasHeight = 640, AerialSide = 32;
@@ -174,7 +176,7 @@ internal sealed class SkyRenderer3D : IDisposable
             return;
         }
         _model = new AtmosphereModel(sky);
-        var eyeRadius = _model.Bottom + MathF.Max(camera.Eye.Y + sky.Altitude, 1) / 1000;
+        var eyeRadius = _model.Bottom + MathF.Max(camera.Eye.Y + sky.Altitude, 1) / MetresPerKilometre;
         var block = new SkyBlock
         {
             Planet = new Vector4(_model.Bottom, _model.Top, eyeRadius, MathF.Max(sky.AerialRange, 1)),
@@ -185,7 +187,7 @@ internal sealed class SkyRenderer3D : IDisposable
             GroundAlbedo = new Vector4(_model.GroundAlbedo, _model.GroundAlbedo, _model.GroundAlbedo, 0),
             Night = new Vector4(AirglowColour * MathF.Max(sky.AirglowNits, 0), MathF.Max(sky.StarBrightness, 0)),
             Galaxy = new Vector4(MathF.Max(sky.MilkyWay, 0), 0, 0, 0),
-            Clock = new Vector4((float)(seconds % 86_400), 0, 0, 0),
+            Clock = new Vector4((float)(seconds % SecondsPerDay), 0, 0, 0),
             Flags = SkyBlock.HasSky,
             Frame = (uint)frame,
             AerialTop = _leader is null ? 0 : AerialSide,
@@ -471,7 +473,7 @@ internal sealed class SkyRenderer3D : IDisposable
         list.SetTexture(4, _clouds[written ^ 1], _linear);
         list.SetTexture(5, DepthOf!(), _point);
         list.SetStorageTexture(0, _clouds[written]);
-        list.Dispatch((_cloudWidth + ImageGroup - 1) / ImageGroup, (_cloudHeight + ImageGroup - 1) / ImageGroup);
+        list.Dispatch(ThreadGroups.For(_cloudWidth, ImageGroup), ThreadGroups.For(_cloudHeight, ImageGroup));
     }
 
     private void Mips(CommandList list) => MipsOf(list, 0, SkyBlockSide);

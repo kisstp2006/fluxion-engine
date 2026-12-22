@@ -4,9 +4,11 @@
 // contrast round middle grey in stops and its saturation against its luminance, and its dark and its bright each
 // multiplied by a tint of their own. The tone pass reads the exposed light through the cube, before its curve: in
 // stops round middle grey both ways, which a power such as the contrast is a line in.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "picture.fxs"
+#include "luminance.fxs"
 
 image3d rgba16f lookup : 0;
 
@@ -15,11 +17,11 @@ const float tint_from_stops = -2.0;
 const float tint_to_stops = 2.0;
 
 vec3 graded(vec3 colour) {
-    vec3 balanced = max(colour * balance.xyz, vec3(0.0000001));
+    vec3 balanced = max(colour * balance.xyz, vec3(least_light));
     vec3 contrasted = picture_middle_grey * exp2(log2(balanced / picture_middle_grey) * balance.w);
-    float luminance = dot(contrasted, vec3(0.2126, 0.7152, 0.0722));
+    float luminance = luminance_of(contrasted);
     vec3 saturated = max(mix(vec3(luminance), contrasted, shadow_tint.w), vec3(0.0));
-    float bright = smoothstep(tint_from_stops, tint_to_stops, log2(max(luminance, 0.0000001) / picture_middle_grey));
+    float bright = smoothstep(tint_from_stops, tint_to_stops, log2(max(luminance, least_light) / picture_middle_grey));
     return saturated * mix(shadow_tint.xyz, highlight_tint.xyz, bright);
 }
 
@@ -31,6 +33,6 @@ compute(4, 4, 4) {
         vec3 colour = picture_middle_grey * exp2(vec3(grading.y) + place * grading.z);
         // Kept as stops round middle grey, which the lookup's texels, a stop or so apart, are read between as finely
         // as the grading bends.
-        lookup[at] = vec4(log2(max(graded(colour), vec3(0.0000001)) / picture_middle_grey), 1.0);
+        lookup[at] = vec4(log2(max(graded(colour), vec3(least_light)) / picture_middle_grey), 1.0);
     }
 }

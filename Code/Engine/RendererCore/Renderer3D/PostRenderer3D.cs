@@ -38,6 +38,8 @@ internal struct PictureBlock
 /// here; those the renderer's other passes read are in the graph.</summary>
 internal sealed class PostRenderer3D : IDisposable
 {
+    /// <summary>What a temperature of one adds to white, before it is made as bright as it was.</summary>
+    private static readonly Vector3 Warmth = new(0.16f, 0.02f, -0.16f);
     private const uint PictureSlot = 1;
     /// <summary>The bytes between the block's copies, one for each level the glow draws and the last for the window's
     /// mirror.</summary>
@@ -170,7 +172,7 @@ internal sealed class PostRenderer3D : IDisposable
         _remade = true;
     }
 
-    private static uint Tiles(uint pixels, uint side) => Math.Max((pixels + side - 1) / side, 1);
+    private static uint Tiles(uint pixels, uint side) => Math.Max(ThreadGroups.For(pixels, side), 1);
 
     private Texture Storage(uint width, uint height, Format format, string label) =>
         _device.CreateTexture(new TextureDesc { Width = width, Height = height, Format = format, Usage = Usage.Storage | Usage.Sampled }, label: label);
@@ -263,8 +265,8 @@ internal sealed class PostRenderer3D : IDisposable
         if (FocusOn)
         {
             var focus = frame.Focus!.Value;
-            var sensor = MathF.Max(focus.SensorHeight, 1e-4f);
-            var focal = sensor * 0.5f / MathF.Tan(MathF.Max(lens.FieldOfView, 1e-3f) * 0.5f);
+            var sensor = MathF.Max(focus.SensorHeight, Least.Near);
+            var focal = sensor * 0.5f / MathF.Tan(MathF.Max(lens.FieldOfView, Least.Size) * 0.5f);
             var distance = MathF.Max(focus.FocusDistance, focal * NearestFocus);
             // A point at infinity blurs into a circle the aperture's width times the focal length over the distance
             // past it: f^2 / (N (S - f)), on the film, over its height, as a radius in the drawn world's pixels.
@@ -284,8 +286,8 @@ internal sealed class PostRenderer3D : IDisposable
         if (GradedOn)
         {
             var temperature = Math.Clamp(environment.Temperature, -1, 1);
-            var white = new Vector3(1 + 0.16f * temperature, 1 + 0.02f * temperature, 1 - 0.16f * temperature);
-            white /= Vector3.Dot(white, new Vector3(0.2126f, 0.7152f, 0.0722f));
+            var white = Vector3.One + Warmth * temperature;
+            white /= Color.Luminance(white);
             _block.Balance = new Vector4(white, MathF.Max(environment.Contrast, 0));
             _block.ShadowTint = new Vector4(environment.ShadowTint.LinearRgb, MathF.Max(environment.Saturation, 0));
             _block.HighlightTint = new Vector4(environment.HighlightTint.LinearRgb, 0);
@@ -330,7 +332,7 @@ internal sealed class PostRenderer3D : IDisposable
     /// <summary>The Picture block's copy the tone pass draws the window's mirror with.</summary>
     public void BindMirror(CommandList list) => Bind(list, MirrorCopy);
 
-    private static uint Groups(uint pixels, uint group = ImageGroup) => Math.Max((pixels + group - 1) / group, 1);
+    private static uint Groups(uint pixels, uint group = ImageGroup) => Math.Max(ThreadGroups.For(pixels, group), 1);
 
     private void Begin(CommandList list, Pipeline pipeline)
     {

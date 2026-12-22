@@ -10,6 +10,7 @@
 // this frame's view depth for the next. The share of a pixel that is toon surfaces is blended as its coverage is, in a
 // history of its own, for the tone pass: as a mark in the coverage, the Catmull-Rom filter would mix it into the
 // coverage of the pixels beside it.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "toon-alpha.fxs"
@@ -117,7 +118,7 @@ compute(8, 8) {
         if (temporal.w > 0.5 && inside) {
             vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);
             vec4 before = history_at(before_uv, screen);
-            before.rgb = before.rgb * (frame_exposure() / max(state.y, 0.0000000001));
+            before.rgb = before.rgb * (frame_exposure() / max(state.y, least_exposure));
             // The depth last frame left there against the surfaces around this pixel as they were then, from the
             // nearest to the farthest: on an edge, the jitter takes the depth from one side or the other, and neither
             // was hidden.

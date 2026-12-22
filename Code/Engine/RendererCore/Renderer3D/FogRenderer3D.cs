@@ -296,7 +296,7 @@ internal sealed class FogRenderer3D : IDisposable
         block.Screen = new Vector4(width, height, 1f / width, 1f / height);
         block.Grid = new Vector4(across, down, Slices, CellPixels);
         block.Slices = slices;
-        var pixelAngle = 2 / (MathF.Max(MathF.Abs(view.Projection.M22), 1e-6f) * height);
+        var pixelAngle = 2 / (MathF.Max(MathF.Abs(view.Projection.M22), Least.Length) * height);
         block.Ambient.W = pixelAngle * CellPixels;
     }
 
@@ -312,7 +312,7 @@ internal sealed class FogRenderer3D : IDisposable
         block.CellsGrid = new Vector4(_heldAcross, _heldDown, _cellsAcross, _cellsDown);
     }
 
-    private uint CellsFor(uint pixels) => (pixels + CellPixels - 1) / CellPixels;
+    private uint CellsFor(uint pixels) => ThreadGroups.For(pixels, CellPixels);
 
     /// <summary>The volumes within the fog's reach of the eye, the first <see cref="MostVolumes"/> of them, into the block.</summary>
     private uint GatherVolumes(GameWorld world, Transforms3D transforms, Vector3 eye, float far, float alpha, double seconds)
@@ -328,7 +328,7 @@ internal sealed class FogRenderer3D : IDisposable
             {
                 ref readonly var volume = ref volumes[row];
                 if (volume.Density <= 0 || !transforms.TryResolve(entities[row], places[row], alpha, out var at)) continue;
-                var half = Vector3.Max(volume.Size * at.Scale * 0.5f, new Vector3(1e-3f));
+                var half = Vector3.Max(volume.Size * at.Scale * 0.5f, new Vector3(Least.Size));
                 var radius = half.Length();
                 if (Vector3.Distance(at.Position, eye) - radius > far) continue;
                 var x = Vector3.Transform(Vector3.UnitX, at.Rotation) / half.X;
@@ -492,7 +492,7 @@ internal sealed class FogRenderer3D : IDisposable
         Bind(list);
         list.SetTexture(0, PyramidOf!(), _point);
         list.SetStorageTexture(0, _reachMap);
-        list.Dispatch((_cellsAcross + ImageGroup - 1) / ImageGroup, (_cellsDown + ImageGroup - 1) / ImageGroup);
+        list.Dispatch(ThreadGroups.For(_cellsAcross, ImageGroup), ThreadGroups.For(_cellsDown, ImageGroup));
     }
 
     private void Cells(CommandList list, int written)
@@ -504,7 +504,7 @@ internal sealed class FogRenderer3D : IDisposable
         list.SetTexture(2, _reachMap, _point);
         list.SetTexture(4, _history[written ^ 1], _linear);
         list.SetStorageTexture(0, _history[written]);
-        list.Dispatch((_cellsAcross + ImageGroup - 1) / ImageGroup, (_cellsDown + ImageGroup - 1) / ImageGroup, Slices);
+        list.Dispatch(ThreadGroups.For(_cellsAcross, ImageGroup), ThreadGroups.For(_cellsDown, ImageGroup), Slices);
     }
 
     private void Integrate(CommandList list, int written)
@@ -517,7 +517,7 @@ internal sealed class FogRenderer3D : IDisposable
         list.SetTexture(4, CellsOf(written), _linear);
         list.SetStorageTexture(0, _integrated);
         // A group eight columns along a row (fog-integrate.fxs).
-        list.Dispatch((_across + ImageGroup - 1) / ImageGroup, _down);
+        list.Dispatch(ThreadGroups.For(_across, ImageGroup), _down);
     }
 
     private void Apply(CommandList list)
@@ -614,7 +614,7 @@ internal readonly record struct FogView(CameraView3D Camera, uint Width, uint He
     /// <summary>The cells two eyes, each drawn on a picture <paramref name="width"/> by <paramref name="height"/>, are
     /// likely to want of cells <paramref name="cellPixels"/> across, before the runtime says what they see.</summary>
     public static (uint Across, uint Down) Likely(uint width, uint height, uint cellPixels) =>
-        ((uint)MathF.Ceiling((width + cellPixels - 1) / cellPixels * LikelyWider), (uint)MathF.Ceiling((height + cellPixels - 1) / cellPixels * LikelyTaller));
+        ((uint)MathF.Ceiling(ThreadGroups.For(width, cellPixels) * LikelyWider), (uint)MathF.Ceiling(ThreadGroups.For(height, cellPixels) * LikelyTaller));
 
     /// <summary>The view for <paramref name="left"/> and <paramref name="right"/>, as placed about
     /// <paramref name="head"/>, through <paramref name="lens"/>'s planes: turned halfway between the eyes, as wide on each
@@ -670,7 +670,7 @@ internal readonly record struct FogView(CameraView3D Camera, uint Width, uint He
     /// many, else as many as it needs.</summary>
     private static uint Kept(uint pixels, uint held, uint cellPixels)
     {
-        var needed = (pixels + cellPixels - 1) / cellPixels;
+        var needed = ThreadGroups.For(pixels, cellPixels);
         return needed <= held && held - needed < ShrinkCells ? held : needed;
     }
 }

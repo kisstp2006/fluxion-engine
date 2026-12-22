@@ -6,6 +6,8 @@
 // includer declares picture_level(code, uv, level), the cascades (gi-trace.fxs), the mesh surfaces atlas as
 // `texture3d mesh_surfaces`; and includes types.fxs, look.fxs,
 // brdf.fxs, lighting.fxs, lights.fxs, gi-fields.fxs, gi-trace.fxs, gi.fxs and gi-probes-read.fxs first.
+#include "numbers.fxs"
+#include "picture-code.fxs"
 
 // A coarse level of a picture: a ray's footprint is wide, and a coarse read is cheap.
 const float hit_picture_level = 4.0;
@@ -27,13 +29,13 @@ vec3 hit_albedo(float owner, vec3 p) {
             uint material = own != no_material ? own : uint(surface.r + 0.5);
             float v_steps = floor(surface.g / field_picture_shift);
             vec2 uv = material_uv(material, vec2(surface.g - v_steps * field_picture_shift, v_steps) / field_picture_steps);
-            vec4 first = material_at(material, 0u);
-            vec4 details = material_at(material, 1u);
-            vec4 base = first * picture_level(details.x * 8.0 + details.y, uv, hit_picture_level);
-            float metallic = clamp(material_at(material, 2u).x, 0.0, 1.0);
+            vec4 first = material_at(material, material_texel_colour);
+            vec4 details = material_at(material, material_texel_details);
+            vec4 base = first * picture_level(picture_code(details.x, details.y), uv, hit_picture_level);
+            float metallic = clamp(material_at(material, material_texel_metal).x, 0.0, 1.0);
             albedo = base.rgb * (1.0 - metallic);
-            vec4 maps = material_at(material, 3u);
-            vec3 emitting = material_at(material, 4u).rgb;
+            vec4 maps = material_at(material, material_texel_maps);
+            vec3 emitting = material_at(material, material_texel_emission).rgb;
             if (maps.w >= 0.0) {
                 emitting = emitting * picture_level(maps.w, uv, hit_picture_level).rgb;
             }
@@ -48,46 +50,46 @@ vec3 hit_irradiance(vec3 p, vec3 n, float voxel) {
     vec3 lifted = p + n * voxel * 1.5;
     vec3 irradiance = vec3(0.0);
     [[dont_unroll]] for (uint light = 0u; light < directional_count; light = light + 1u) {
-        vec3 toward = -light_at(light, 1u).xyz;
+        vec3 toward = -light_at(light, light_texel_way).xyz;
         float n_l = dot(n, toward);
         if (n_l > 0.0) {
-            irradiance = irradiance + light_at(light, 2u).rgb * (n_l * field_shadow(lifted, toward, 100000.0));
+            irradiance = irradiance + light_at(light, light_texel_colour).rgb * (n_l * field_shadow(lifted, toward, 100000.0));
         }
     }
     [[dont_unroll]] for (uint at = 0u; at < gi_light_count; at = at + 1u) {
         uvec4 row = gi_lights[at / 4u];
         uint lane = at % 4u;
         uint light = lane == 0u ? row.x : (lane == 1u ? row.y : (lane == 2u ? row.z : row.w));
-        vec4 placed = light_at(light, 0u);
+        vec4 placed = light_at(light, light_texel_place);
         vec3 to_middle = placed.xyz - p;
         float distance_squared = dot(to_middle, to_middle);
         if (distance_squared < placed.w * placed.w) {
             float far = sqrt(distance_squared);
-            vec3 toward = to_middle / max(far, 0.0001);
+            vec3 toward = to_middle / max(far, least_length);
             float n_l = dot(n, toward);
             if (n_l > 0.0) {
-                vec4 shines = light_at(light, 1u);
-                vec4 shape = light_at(light, 3u);
+                vec4 shines = light_at(light, light_texel_way);
+                vec4 shape = light_at(light, light_texel_shape);
                 uint kind = uint(shines.w + 0.5);
                 float arriving = reach_window(distance_squared, placed.w);
                 if (kind <= light_spot) {
-                    arriving = arriving / max(distance_squared, shape.z * shape.z + 0.0001);
+                    arriving = arriving / max(distance_squared, shape.z * shape.z + least_length);
                     if (kind == light_spot) {
                         arriving = arriving * cone_falloff(dot(-toward, shines.xyz), vec4(shape.x, shape.y, 0.0, 0.0));
                     }
                     if ((light_flags & lights_have_profiles) != 0u && shape.w >= 0.0) {
-                        arriving = arriving * profile_of(shape.w, -toward, shines.xyz, light_at(light, 4u).xyz, light_at(light, 5u).xyz);
+                        arriving = arriving * profile_of(shape.w, -toward, shines.xyz, light_at(light, light_texel_right).xyz, light_at(light, light_texel_up).xyz);
                     }
                 } else {
                     // An area as a point of its size: nits times its area, seen at its angle (a tube from all round).
-                    float area = 4.0 * length(light_at(light, 4u).xyz) * length(light_at(light, 5u).xyz);
+                    float area = 4.0 * length(light_at(light, light_texel_right).xyz) * length(light_at(light, light_texel_up).xyz);
                     float seen_at = kind == light_tube ? 1.0 : max(dot(shines.xyz, -toward), 0.0);
-                    arriving = arriving * area * seen_at / max(distance_squared, area + 0.0001);
+                    arriving = arriving * area * seen_at / max(distance_squared, area + least_length);
                 }
                 if (arriving > 0.0) {
                     // The shadow ray stops short of the light by a few voxels: a lamp is often within a voxel of a ceiling.
                     float to_light = far - max(shape.z, voxel * 3.0);
-                    irradiance = irradiance + light_at(light, 2u).rgb * (arriving * n_l * field_shadow(lifted, toward, to_light));
+                    irradiance = irradiance + light_at(light, light_texel_colour).rgb * (arriving * n_l * field_shadow(lifted, toward, to_light));
                 }
             }
         }

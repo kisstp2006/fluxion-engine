@@ -5,6 +5,7 @@
 // along the way it goes and longer the faster it goes. It shows its picture's frame, or a soft round dot, in its colour
 // as far through its life as it is, times the light it was lit with where it is mixed by alpha and not unshaded
 // (particles-light.fxs). A dead particle's quad has no sides and draws nothing.
+#include "numbers.fxs"
 #include "lighting.fxs"
 #include "particles.fxs"
 
@@ -60,7 +61,7 @@ compute(64) {
                 if (billboard == billboard_y_only) {
                     up = vec3(0.0, 1.0, 0.0);
                     vec3 flat_across = cross(up, to_eye);
-                    right = length(flat_across) > 0.000001 ? normalize(flat_across) : view_right.xyz;
+                    right = length(flat_across) > least_squared ? normalize(flat_across) : view_right.xyz;
                 } else if (billboard == billboard_disabled) {
                     right = normalize(vec3(emitter_x.x, emitter_y.x, emitter_z.x));
                     up = normalize(vec3(emitter_x.y, emitter_y.y, emitter_z.y));
@@ -68,10 +69,10 @@ compute(64) {
                 float speed = length(velocity);
                 vec3 sideways = right * size;
                 vec3 upward = up * size;
-                if ((particle_flags & particle_along_velocity) != 0u && speed > 0.000001) {
+                if ((particle_flags & particle_along_velocity) != 0u && speed > least_squared) {
                     vec3 along = velocity / speed;
                     vec3 side = cross(along, to_eye);
-                    sideways = (length(side) > 0.000001 ? normalize(side) : view_right.xyz) * size;
+                    sideways = (length(side) > least_squared ? normalize(side) : view_right.xyz) * size;
                     upward = along * (size + particle_stretch.x * speed);
                 } else {
                     float turn_cos = cos(part_turning.x);
