@@ -5,16 +5,22 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>Makes meshes, materials and pictures something a resource manager keeps: each made in code, by an import or
 /// a test; and IES profiles, read from their files. With <see cref="Graphics3D"/> materials and pictures are read from
-/// files too (<see cref="MaterialFile"/>, <see cref="PictureFiles"/>).</summary>
+/// files too (<see cref="MaterialFile"/>, <see cref="PictureFiles"/>), and what reads them stays when a renderer asks for
+/// the same resources to be kept.</summary>
 public static class Resources3D
 {
     public static void MakeKeepable(ResourceManager resources)
     {
-        resources.AddLoader(new MadeInCode<Mesh3D>());
-        resources.AddLoader(new MadeInCode<Material>());
-        resources.AddLoader(new MadeInCode<Picture>());
-        resources.AddLoader(new IesLoader());
-        resources.AddLoader(new LightmapLoader());
+        Add(new MadeInCode<Mesh3D>());
+        Add(new MadeInCode<Material>());
+        Add(new MadeInCode<Picture>());
+        Add(new IesLoader());
+        Add(new LightmapLoader());
+
+        void Add<T>(ResourceLoader<T> loader) where T : class
+        {
+            if (!resources.Loads<T>()) resources.AddLoader(loader);
+        }
     }
 
     private sealed class MadeInCode<T> : ResourceLoader<T, T> where T : class
