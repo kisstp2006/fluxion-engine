@@ -22,7 +22,7 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
 
     private readonly Dictionary<EntityId, View> _views = [];
     private readonly List<(EntityId Id, uint Width, uint Height)> _asked = [];
-    private readonly List<EntityId> _gone = [];
+    private readonly List<EntityId> _kept = [], _gone = [];
     private GraphicsDevice? _graphics;
     private long _frame;
 
@@ -31,12 +31,14 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         _graphics = graphics;
         _frame++;
         _asked.Clear();
+        _kept.Clear();
         foreach (var chunk in world.Entities.Query<Camera3D, RenderView3D>())
         {
             var asked = chunk.Column<RenderView3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < asked.Length; row++)
                 if (asked[row].Active) _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1)));
+                else _kept.Add(entities[row]);
         }
         foreach (var (id, width, height) in _asked)
         {
@@ -56,6 +58,9 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             view.Renderer.World = world;
             view.Renderer.Render(graphics, new RenderTarget(default, view.Picture, width, height, Color4.Black));
         }
+        // One that rests keeps the last picture it drew.
+        foreach (var id in _kept)
+            if (_views.TryGetValue(id, out var resting)) resting.Frame = _frame;
         _gone.Clear();
         foreach (var (id, view) in _views)
             if (view.Frame != _frame) _gone.Add(id);

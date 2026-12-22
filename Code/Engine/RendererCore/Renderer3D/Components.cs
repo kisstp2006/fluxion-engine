@@ -49,6 +49,8 @@ public enum Projection3D : byte { Perspective, Orthographic }
 public struct RenderView3D
 {
     public uint Width = 512, Height = 512;
+    /// <summary>Whether it draws. Without it what shows its picture goes on showing the last one, so a camera can draw on
+    /// some frames only; the picture is let go with the component.</summary>
     public bool Active = true;
 
     public RenderView3D() { }
