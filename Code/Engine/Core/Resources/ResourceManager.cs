@@ -40,6 +40,8 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     private Store?[] _stores = [];
     /// <summary>What reads a file whose parts are resources of their own, by its extension.</summary>
     private readonly Dictionary<string, Action<string>> _wholes = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>What starts reading a file in the background knowing its extension alone.</summary>
+    private readonly Dictionary<string, Func<string, LoadingFile?>> _kinds = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Decoded on loading threads, waiting for the game's thread to make them.</summary>
     private readonly ConcurrentQueue<Decoding> _decoded = new();
     private int _pending;
@@ -105,6 +107,29 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         _wholes[extension] = load;
     }
 
+    /// <summary>Says that files ending in <paramref name="extension"/> are read as a <typeparamref name="T"/>: a scene that
+    /// names one has it read on the loading threads before it is opened (<see cref="Scenes.SceneFiles"/>).</summary>
+    public void AddKind<T>(string extension) where T : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(extension);
+        _kinds[extension] = key =>
+        {
+            var store = StoreOf<T>();
+            if (!store.TryFind(key, out var slot)) return new LoadingFile<T>(this, LoadAsync<T>(key), held: true);
+            return store.At(slot).State == ResourceState.Loading ? new LoadingFile<T>(this, store.HandleAt(slot), held: false) : null;
+        };
+    }
+
+    /// <summary>The file at <paramref name="path"/> on its way in the background, asked for now or before; null for one
+    /// that is here already, and for one <see cref="AddKind{T}"/> was not told of.</summary>
+    internal LoadingFile? LoadFile(string path)
+    {
+        var key = KeyOf(path);
+        return _kinds.TryGetValue(Path.GetExtension(key), out var load) ? load(key) : null;
+    }
+
+    internal bool IsKind(string path) => _kinds.ContainsKey(Path.GetExtension(KeyOf(path)));
+
     /// <summary>Loads the file <paramref name="key"/> is a part of, for its parts to be found.</summary>
     private bool TryLoadWhole(string key)
     {
@@ -153,7 +178,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         if (store.TryFind(key, out var slot) || TryLoadWhole(key) && store.TryFind(key, out slot))
         {
             store.At(slot).Holders++;
-            if (store.At(slot).State == ResourceState.Loading) LoadNow(store, slot);
+            FinishNow(store, slot);
             return store.HandleAt(slot);
         }
         slot = store.Open(key, IdOfKey(key));
@@ -161,19 +186,48 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         return store.HandleAt(slot);
     }
 
+    /// <summary>The resource at <paramref name="path"/>, made of <paramref name="decoded"/> where it is not here yet: what its
+    /// loader's <see cref="ResourceLoader{T, TDecoded}.Decode"/> gave another loader, which had need of it on a loading
+    /// thread.</summary>
+    public Handle<T> Load<T>(string path, object decoded) where T : class
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(decoded);
+        var store = StoreOf<T>();
+        var key = KeyOf(path);
+        if (store.TryFind(key, out var slot)) store.At(slot).Holders++;
+        else slot = store.Open(key, IdOfKey(key));
+        if (store.At(slot).State == ResourceState.Loading)
+            try
+            {
+                store.Made(slot, store.Loader.CreateFrom(decoded, key));
+            }
+            catch (Exception failure)
+            {
+                store.Fail(slot, failure.Message);
+            }
+        return store.HandleAt(slot);
+    }
+
+    /// <summary>One loading in the background waited for and made: read here where no loading thread has begun it.</summary>
+    private void FinishNow<T>(Store<T> store, int slot) where T : class
+    {
+        if (store.At(slot).State != ResourceState.Loading) return;
+        if (store.At(slot).Decoding is { } decoding) decoding.FinishNow();
+        else LoadNow(store, slot);
+    }
+
     private void LoadNow<T>(Store<T> store, int slot) where T : class
     {
-        ref var entry = ref store.At(slot);
+        var path = store.At(slot).Path;
         try
         {
-            var decoded = store.Loader.DecodeFile(_files.ReadBytes(entry.Path), entry.Path);
-            entry.Resource = store.Loader.CreateFrom(decoded, entry.Path);
-            entry.State = ResourceState.Ready;
+            var decoded = store.Loader.DecodeFile(_files.ReadBytes(path), path);
+            store.Made(slot, store.Loader.CreateFrom(decoded, path));
         }
         catch (Exception failure)
         {
-            entry.State = ResourceState.Failed;
-            entry.Error = failure.Message;
+            store.Fail(slot, failure.Message);
         }
     }
 
@@ -221,7 +275,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         }
         _pending++;
         var handle = store.HandleAt(slot);
-        ThreadPool.UnsafeQueueUserWorkItem(new Decoding<T>(this, store, handle, key), preferLocal: false);
+        var decoding = new Decoding<T>(this, store, handle, key);
+        store.At(slot).Decoding = decoding;
+        ThreadPool.UnsafeQueueUserWorkItem(decoding, preferLocal: false);
         return handle;
     }
 
@@ -286,6 +342,39 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         _decoded.Clear();
     }
 
+    /// <summary>A file on its way whose type only the resources know.</summary>
+    internal abstract class LoadingFile
+    {
+        public abstract bool Finished { get; }
+        public abstract string Path { get; }
+
+        /// <summary>Waits for it and makes it, reading it on this thread where no other has begun to.</summary>
+        public abstract void FinishNow();
+
+        /// <summary>Lets go of what was held of it while it was read, where another holds it by now.</summary>
+        public abstract void LetGoIfShared();
+    }
+
+    private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held) : LoadingFile where T : class
+    {
+        public override bool Finished => owner.StateOf(handle) != ResourceState.Loading;
+        public override string Path => owner.PathOf(handle) ?? "";
+
+        public override void FinishNow()
+        {
+            var store = owner.StoreOf<T>();
+            if (store.SlotOf(handle) is var slot and >= 0) owner.FinishNow(store, slot);
+        }
+
+        public override void LetGoIfShared()
+        {
+            var store = owner.StoreOf<T>();
+            if (!held || store.SlotOf(handle) is not (var slot and >= 0) || store.At(slot).Holders < 2) return;
+            held = false;
+            owner.Release(handle);
+        }
+    }
+
     private abstract class Store
     {
         internal abstract void ReleaseAll();
@@ -309,6 +398,8 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             public uint Generation;
             public int Holders;
             public ResourceState State;
+            /// <summary>What reads it in the background, until it is made.</summary>
+            public Decoding? Decoding;
         }
 
         internal ResourceLoader<T> Loader = loader;
@@ -318,6 +409,12 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         private readonly Dictionary<string, int> _byKey = new(StringComparer.Ordinal);
 
         internal ref Entry At(int slot) => ref _entries[slot];
+
+        internal void Made(int slot, T resource) =>
+            (_entries[slot].Resource, _entries[slot].State, _entries[slot].Decoding) = (resource, ResourceState.Ready, null);
+
+        internal void Fail(int slot, string error) =>
+            (_entries[slot].Error, _entries[slot].State, _entries[slot].Decoding) = (error, ResourceState.Failed, null);
 
         internal bool TryFind(string key, out int slot) => _byKey.TryGetValue(key, out slot);
 
@@ -423,17 +520,24 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     private abstract class Decoding : IThreadPoolWorkItem
     {
         public abstract void Execute();
-        /// <summary>On the game's thread: the resource made, or the load failed.</summary>
+        /// <summary>On the game's thread, once it is decoded: the resource made, or the load failed. Called again, it does
+        /// nothing.</summary>
         internal abstract void Finish();
+        /// <summary>On the game's thread: decoded, here where no loading thread has begun to, and finished.</summary>
+        internal abstract void FinishNow();
     }
 
     private sealed class Decoding<T>(ResourceManager owner, Store<T> store, Handle<T> handle, string path) : Decoding where T : class
     {
         private object? _decoded;
         private string? _error;
+        private int _begun;
+        private bool _finished;
+        private readonly ManualResetEventSlim _isDecoded = new();
 
         public override void Execute()
         {
+            if (Interlocked.Exchange(ref _begun, 1) != 0) return;
             try
             {
                 _decoded = store.Loader.DecodeFile(owner._files.ReadBytes(path), path);
@@ -442,25 +546,33 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             {
                 _error = failure.Message;
             }
+            _isDecoded.Set();
             owner._decoded.Enqueue(this);
+        }
+
+        internal override void FinishNow()
+        {
+            Execute();
+            _isDecoded.Wait();
+            Finish();
         }
 
         internal override void Finish()
         {
+            if (_finished) return;
+            _finished = true;
             owner._pending--;
             var slot = store.SlotOf(handle);
-            // Let go meanwhile, or loaded at once by a Load that would not wait.
+            // Let go meanwhile, or something made in code took its name.
             if (slot < 0 || store.At(slot).State != ResourceState.Loading)
             {
                 owner._done++;
                 return;
             }
-            ref var entry = ref store.At(slot);
             if (_error is null)
                 try
                 {
-                    entry.Resource = store.Loader.CreateFrom(_decoded!, path);
-                    entry.State = ResourceState.Ready;
+                    store.Made(slot, store.Loader.CreateFrom(_decoded!, path));
                     owner._done++;
                     return;
                 }
@@ -468,8 +580,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
                 {
                     _error = failure.Message;
                 }
-            entry.State = ResourceState.Failed;
-            entry.Error = _error;
+            store.Fail(slot, _error);
             owner._failed++;
         }
     }

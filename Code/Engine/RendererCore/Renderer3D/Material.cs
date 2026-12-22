@@ -174,6 +174,9 @@ public sealed class Material
     /// al.'s measured skin).</summary>
     public static readonly Vector3 SkinRadius = new(0.00367f, 0.00137f, 0.00068f);
 
+    /// <summary>Whether its highlights are stretched along the mesh, or may be.</summary>
+    internal bool NeedsTangents => OpenPbr is not null || Anisotropy != 0 || Toon is not null;
+
     /// <summary>Whether it is drawn after the solid surfaces, over the picture of them: blended, or letting light
     /// through and bending it.</summary>
     internal bool DrawnAfter => AlphaMode == AlphaMode3D.Blend || Transmission > 0 || OpenPbr is { TransmissionWeight: > 0 };
@@ -205,7 +208,7 @@ public sealed class Picture
     public byte[][] Levels { get; }
     public PictureSampling Sampling { get; init; }
     /// <summary>The file it was read from (a PNG, a JPEG), where a device that cannot read its format needs texels.</summary>
-    public byte[]? Source { get; init; }
+    public byte[]? Source { get; internal set; }
     /// <summary>The view whose picture this is, as the graphics device's views hold it: a 2D world's, or a camera's
     /// that draws into a picture of its own; white until it has drawn. None for a picture of its own texels.</summary>
     public EntityId View { get; init; }

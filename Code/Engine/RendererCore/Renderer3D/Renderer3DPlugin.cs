@@ -26,10 +26,12 @@ public sealed class Graphics3D : GameService
         Pictures = new PictureFiles(application.Files);
         application.Resources.AddLoader(new PictureLoader(Pictures));
         application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
+        application.Resources.AddKind<Material>(MaterialFile.Extension);
         if (application.Graphics is not { } graphics) return;
         try
         {
             Renderer = new SceneRenderer3D(graphics, application.Resources) { Source = () => _application.State?.World };
+            Pictures.ForArray = !Renderer.Materials.Bindless;
         }
         catch (NotSupportedException unsupported)
         {

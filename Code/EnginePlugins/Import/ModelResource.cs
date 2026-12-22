@@ -31,7 +31,8 @@ public sealed class ModelResource : IDisposable
     }
 
     /// <summary>The scene as it was read, with its meshlets, levels, toon data and compressed pictures; with the 3D
-    /// renderer on, its pictures are given back once the renderer has its own.</summary>
+    /// renderer on, the meshlets are in <see cref="DrawnMeshes"/> alone, and its pictures are given back once the renderer
+    /// has its own.</summary>
     public ImportedModel Model { get; }
 
     /// <summary>Its clips as an <c>.anim</c> library's text; null for a model with no animations.</summary>

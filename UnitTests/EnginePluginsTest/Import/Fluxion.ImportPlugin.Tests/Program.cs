@@ -237,6 +237,46 @@ AssetId animationsId;
 }
 
 {
+    // A scene opened in the background, its files read on the loading threads while frames go by.
+    using var application = new GameApplication(new GameApplicationOptions
+    {
+        Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+        Plugins = ["Import", "Animation", "Renderer3D"],
+    });
+    var armId = application.Files.Assets.EnsureId("res://models/arm.glb");
+    File.WriteAllText(Path.Combine(folder, "inner.scene"), $$"""
+        { "fluxion_scene": 3, "entities": [{ "uuid": "{{Uuid.Random()}}", "name": "Inner", "instance": "{{armId}}" }] }
+        """);
+    var inner = application.Files.Assets.EnsureId("res://inner.scene");
+    File.WriteAllText(Path.Combine(folder, "outer.scene"), $$"""
+        { "fluxion_scene": 3, "entities": [{ "uuid": "{{Uuid.Random()}}", "name": "Outer", "instance": "{{inner}}" }] }
+        """);
+    application.SetState(new Empty());
+    var loading = application.State!.LoadSceneAsync("res://outer.scene");
+    Check(!loading.Finished && loading.Progress == 0 && loading.CurrentFile == "res://models/arm.glb" && loading.Roots.Count == 0,
+          $"a scene on its way says which file it waits for, one that a scene inside it names: {loading.CurrentFile}");
+    for (var tries = 0; tries < LoadingTries && !loading.Finished; tries++)
+    {
+        application.RunFrame();
+        Thread.Sleep(LoadingWaitMilliseconds);
+    }
+    Check(loading is { Finished: true, Error: null, Progress: 1, CurrentFile: null, Roots: [{ Name: "Outer" }] }, $"and is opened once it is here: {loading.Error}");
+    SceneLoading[] both = [application.State.LoadSceneAsync("res://outer.scene"), application.State.LoadSceneAsync("res://inner.scene")];
+    application.RunFrame();
+    var opened = new List<string?>();
+    foreach (var root in application.State.World.Roots) opened.Add(root.Name);
+    Check(both.All(scene => scene is { Finished: true, Error: null, Roots.Count: 1 }) && opened.TakeLast(2).SequenceEqual(["Outer 2", "Inner"]),
+          $"two whose files are here open in the next frame, in the order they were asked for: {string.Join(", ", opened)}");
+    var gone = application.State.LoadSceneAsync("res://none.scene");
+    Check(gone is { Finished: true, Error: not null, Roots.Count: 0 }, "a scene that is not there is finished, and says why");
+    var left = application.State.LoadSceneAsync("res://outer.scene");
+    application.SetState(new Empty());
+    application.RunFrame();
+    application.RunFrame();
+    Check(!left.Finished && left.Roots.Count == 0, "a scene of a state that was left is not opened");
+}
+
+{
     // A model's mesh named by a scene before anything has read the model.
     using var application = new GameApplication(new GameApplicationOptions
     {

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Files;
+using Fluxion.Import;
+using Fluxion.Renderer3D;
+
+/// <summary>Pictures compressed once and meshes cut once, read back from disk by the next run as they were made.</summary>
+static class KeptOnDisk
+{
+    private const int Side = 16;
+
+    public static void Meshes(Action<bool, string> check)
+    {
+        var folder = Path.Combine(AppContext.BaseDirectory, "kept-meshlets");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        var shared = MeshletCache.Disk.Folder;
+        MeshletCache.Disk.Folder = folder;
+        try
+        {
+            var sphere = Mesh3D.Sphere(1, 48, 24);
+            ImportedModel Model(ImportFlags flags) => ImportedModel.FromMesh(sphere.Positions, sphere.Normals, sphere.Uvs, sphere.Indices, [], flags);
+            using var whole = Model(ImportFlags.Meshlets | ImportFlags.ClusterLod);
+            var imported = ModelMeshes3D.Prepare(whole).Meshes;
+            check(!Directory.Exists(folder), "meshlets the importer cut already are taken as they are");
+            using var first = Model(ImportFlags.None);
+            var cut = ModelMeshes3D.Prepare(first).Meshes;
+            check(Alike(imported, cut) && Directory.GetFiles(folder).Length > 0, "a mesh cut for the renderer is cut as the importer does, and kept");
+            using var second = Model(ImportFlags.None);
+            var kept = ModelMeshes3D.Prepare(second).Meshes;
+            check(Alike(imported, kept) && second.Meshes[0].Meshlets.IsEmpty, "and is the same read back, without being cut");
+        }
+        finally
+        {
+            MeshletCache.Disk.Folder = shared;
+        }
+
+        static bool Alike(IReadOnlyList<Mesh3D> ones, IReadOnlyList<Mesh3D> others) =>
+            ones.Count == others.Count && ones.Zip(others).All(pair =>
+                Bytes<Meshlet3D>(pair.First.Meshlets).SequenceEqual(Bytes<Meshlet3D>(pair.Second.Meshlets))
+                && pair.First.MeshletVertices.SequenceEqual(pair.Second.MeshletVertices) && pair.First.MeshletTriangles.SequenceEqual(pair.Second.MeshletTriangles));
+
+        static ReadOnlySpan<byte> Bytes<T>(ReadOnlySpan<T> list) where T : unmanaged => System.Runtime.InteropServices.MemoryMarshal.AsBytes(list);
+    }
+
+    public static void Pictures(Action<bool, string> check)
+    {
+        var folder = Path.Combine(AppContext.BaseDirectory, "kept-pictures");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        Directory.CreateDirectory(folder);
+        var shared = PictureCache.Disk.Folder;
+        var cache = Path.Combine(folder, "cache");
+        PictureCache.Disk.Folder = cache;
+        try
+        {
+            var texels = new byte[Side * Side * 4];
+            for (var at = 0; at < texels.Length; at++) texels[at] = (byte)(at * 7 % 256);
+            File.WriteAllBytes(Path.Combine(folder, "picture.png"), Fluxion.Image.Image.EncodePng(texels, Side, Side));
+            using var files = new GameFiles(folder, Path.Combine(folder, "user"));
+            Picture Read(PictureUse use, bool forArray = false) => new PictureFiles(files) { ForArray = forArray }.Read("res://picture.png", use, PictureSampling.Smooth);
+            int Kept() => Directory.GetFiles(cache).Length;
+
+            var first = Read(PictureUse.Colour);
+            check(Kept() == 1 && first.Source is null, "a picture made from its file is kept on disk, and the file is let go");
+            var again = Read(PictureUse.Colour);
+            check(Same(first, again) && Kept() == 1 && again.Name == first.Name, "and is the same read back from there");
+            check(Read(PictureUse.Normal).Format != first.Format && Kept() == 2, "another use of the file is another picture");
+
+            var layered = Read(PictureUse.Colour, forArray: true);
+            check(layered is { Layer: [{ Length: MaterialTable.LayerSide * MaterialTable.LayerSide * 4 }, ..], Source: not null } && Kept() == 3,
+                  "for a renderer with no table its layer is kept too");
+
+            foreach (var file in Directory.GetFiles(cache)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
+            check(Same(first, Read(PictureUse.Colour)), "one cut short on disk is made again");
+        }
+        finally
+        {
+            PictureCache.Disk.Folder = shared;
+        }
+
+        static bool Same(Picture one, Picture other) =>
+            one.Width == other.Width && one.Height == other.Height && one.Format == other.Format && one.Levels.Length == other.Levels.Length
+            && one.Levels.Zip(other.Levels).All(pair => pair.First.AsSpan().SequenceEqual(pair.Second));
+    }
+}

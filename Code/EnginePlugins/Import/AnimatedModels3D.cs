@@ -48,8 +48,8 @@ internal static class ModelDrawings
         var given = new Handle<Material>[model.GivenMaterials.Length];
         for (var material = 0; material < given.Length; material++)
         {
-            if (model.GivenMaterials[material].Path is not { } path) continue;
-            given[material] = resources.Load<Material>(path);
+            if (model.GivenMaterials[material] is not { Path: { } path, Read: { } read }) continue;
+            given[material] = resources.Load<Material>(path, read);
             if (resources.ErrorOf(given[material]) is { } problem) Log.Warning($"{prefix}: a material its import gives is drawn plain: {problem}");
         }
         model.DrawnMeshes = drawing.Keep(model.Model, resources, prefix, given);

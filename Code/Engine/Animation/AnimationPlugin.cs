@@ -47,6 +47,7 @@ public sealed class AnimationResources : GameService
     {
         _application = application;
         application.Resources.AddLoader(new AnimationLibraryLoader());
+        application.Resources.AddKind<AnimationLibrary>(AnimationFile.Extension);
         application.Resources.AddLoader(new SkeletonLoader());
         application.Resources.AddLoader(new AnimatorControllerLoader());
         application.Resources.AddLoader(new MadeInCodeLoader<MorphSet>());

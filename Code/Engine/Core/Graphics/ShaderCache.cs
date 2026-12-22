@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Core.Graphics;
 
@@ -16,17 +17,12 @@ namespace Fluxion.Core.Graphics;
 /// <see cref="KeptUnused"/> is deleted, so that shaders edited away do not pile up.</summary>
 internal static unsafe class ShaderCache
 {
-    private const string Extension = ".bin";
-    private const string PartExtension = ".part";
     private const int KeyBytes = 32;
     /// <summary>Where DXBC's header keeps the length of the whole, and how long the header is.</summary>
     private const int DxbcLengthOffset = 24, DxbcHeaderBytes = 32;
 
-    /// <summary>How long a file no run reads or writes is kept, and how long one a process left half written.</summary>
-    private static readonly TimeSpan KeptUnused = TimeSpan.FromDays(30), PartLeft = TimeSpan.FromDays(1);
-
     private static readonly ConcurrentDictionary<(UInt128, UInt128), byte[]> Kept = new();
-    private static int _trimmed;
+    private static readonly DiskCache Disk = new(DiskCache.SharedFolder("ShaderCache"));
 
     /// <summary>A fx_rhi_shader_cache: context, load, release, store and keep_source, the last of which it does
     /// without.</summary>
@@ -46,8 +42,11 @@ internal static unsafe class ShaderCache
     /// <summary>The folder compiled shaders are kept in between runs; null keeps them for the process alone. By default
     /// Fluxion's in the system's folder for programs' local data, which every program on the engine shares: a key says
     /// everything that decides what is under it.</summary>
-    public static string? Folder { get; set; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fluxion", "ShaderCache");
+    public static string? Folder
+    {
+        get => Disk.Folder;
+        set => Disk.Folder = value;
+    }
 
     /// <summary>Lets go of what the process keeps, so that the next load reads the disk.</summary>
     public static void Forget() => Kept.Clear();
@@ -106,106 +105,19 @@ internal static unsafe class ShaderCache
         new ReadOnlySpan<byte>(bytes, stored.Length).CopyTo(stored);
         var name = KeyOf(key);
         Kept[name] = stored;
-        if (PathOf(key) is not { } path) return;
-        if (stored.Length < WrittenBesideFrom) Write(path, stored);
-        else new Thread(() => WriteNewest(name, path, stored)) { Name = "Shader cache", IsBackground = false }.Start();
+        var kept = new ReadOnlySpan<byte>(key, KeyBytes).ToArray();
+        if (stored.Length < WrittenBesideFrom) Disk.Write(kept, stored);
+        else new Thread(() => WriteNewest(name, kept, stored)) { Name = "Shader cache", IsBackground = false }.Start();
     }
 
     /// <summary>Writes what was stored, unless something newer was stored under its name since. The thread is one the
     /// process waits for, as a device stores its pipelines while it closes.</summary>
-    private static void WriteNewest((UInt128, UInt128) name, string path, byte[] stored)
+    private static void WriteNewest((UInt128, UInt128) name, byte[] key, byte[] stored)
     {
         lock (Beside)
-            if (!Kept.TryGetValue(name, out var newest) || newest == stored) Write(path, stored);
+            if (!Kept.TryGetValue(name, out var newest) || newest == stored) Disk.Write(key, stored);
     }
 
-    private static string? PathOf(byte* key) =>
-        Folder is { } folder ? Path.Combine(folder, Convert.ToHexString(new ReadOnlySpan<byte>(key, KeyBytes)) + Extension) : null;
-
-    /// <summary>What is kept on disk under key; null where there is nothing, or what is there is not whole. Nothing may
-    /// leave a callback from native code, so a file another process is replacing is read as none.</summary>
-    private static byte[]? Read(byte* key)
-    {
-        if (PathOf(key) is not { } path) return null;
-        TrimOnce(Path.GetDirectoryName(path)!);
-        if (!File.Exists(path)) return null;
-        try
-        {
-            var read = File.ReadAllBytes(path);
-            if (!IsWhole(read)) return null;
-            MarkUsed(path);
-            return read;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Marks a file read as written now, so that <see cref="Trim"/> keeps it; one another process is
-    /// replacing is new already.</summary>
-    private static void MarkUsed(string path)
-    {
-        try
-        {
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    /// <summary>Writes the bytes beside their place, under a name of this process and thread, and moves them there
-    /// whole. Where the folder cannot be written, what they are is compiled again next run.</summary>
-    private static void Write(string path, ReadOnlySpan<byte> bytes)
-    {
-        var partial = $"{path}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}{PartExtension}";
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (var file = File.Create(partial)) file.Write(bytes);
-            File.Move(partial, path, overwrite: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            try
-            {
-                File.Delete(partial);
-            }
-            catch (Exception deleting) when (deleting is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-    }
-
-    /// <summary>Starts, the first time the process reads the folder, the deleting of what is kept there unused.</summary>
-    private static void TrimOnce(string folder)
-    {
-        if (Interlocked.Exchange(ref _trimmed, 1) == 0) ThreadPool.QueueUserWorkItem(Trim, folder, preferLocal: false);
-    }
-
-    /// <summary>Deletes the files no run has read or written for <see cref="KeptUnused"/>, and those a process stopped
-    /// writing more than <see cref="PartLeft"/> ago. One another process is using is left for a later run.</summary>
-    internal static void Trim(string folder)
-    {
-        try
-        {
-            var now = DateTime.UtcNow;
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
-            {
-                var kept = file.Extension switch { Extension => KeptUnused, PartExtension => PartLeft, _ => TimeSpan.MaxValue };
-                if (kept == TimeSpan.MaxValue || now - file.LastWriteTimeUtc < kept) continue;
-                try
-                {
-                    file.Delete();
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
+    /// <summary>What is kept on disk under key; null where there is nothing, or what is there is not whole.</summary>
+    private static byte[]? Read(byte* key) => Disk.Read(new ReadOnlySpan<byte>(key, KeyBytes)) is { } read && IsWhole(read) ? read : null;
 }

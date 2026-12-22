@@ -4,6 +4,7 @@
 // Direct3D 11's compiled shaders and a driver's pipelines kept on disk and
 // read from there.
 using System.Numerics;
+using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -181,6 +182,22 @@ internal static partial class Program
         }
     }
 
+    private static void KeptOnDisk()
+    {
+        var folder = NewFolder("disk-cache");
+        var cache = new DiskCache(folder);
+        byte[] key = [1, 2, 3], kept = [4, 5, 6, 7];
+        Check(cache.Read(key) is null, "nothing is kept under a new key");
+        cache.Write(key, kept);
+        Check(cache.Read(key)!.SequenceEqual(kept) && new DiskCache(folder).Read(key)!.SequenceEqual(kept), "what is kept is read back, by another too");
+        Check(cache.Read<object>(key, file => { file.ReadExactly(new byte[5]); return file; }) is null, "a file that ends too early is none");
+        cache.Write(key, file => file.Write([9]));
+        Check(cache.Read(key) is [9] && Directory.GetFiles(folder).Length == 1, "and is replaced whole, with nothing left beside it");
+        cache.Folder = null;
+        cache.Write(key, kept);
+        Check(cache.Read(key) is null, "with no folder nothing is kept");
+    }
+
     private static void UnusedShadersTrimmed()
     {
         var folder = NewFolder("shader-cache-trimmed");
@@ -196,7 +213,7 @@ internal static partial class Program
         var used = Written("01.bin", TimeSpan.FromDays(2));
         var halfWritten = Written("02.bin.1.1.part", TimeSpan.FromDays(2));
         var other = Written("notes.txt", TimeSpan.FromDays(40));
-        ShaderCache.Trim(folder);
+        DiskCache.Trim(folder);
         Check(!File.Exists(unused) && File.Exists(used), "a shader no run has read for a month is deleted, one read lately kept");
         Check(!File.Exists(halfWritten) && File.Exists(other), "a file left half written is deleted, and nothing but the cache's own");
     }

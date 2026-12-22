@@ -109,6 +109,9 @@ public sealed class MaterialFile
         return file;
     }
 
+    /// <summary>Whether a mesh drawn with it needs its tangents.</summary>
+    internal bool NeedsTangents => _material.NeedsTangents;
+
     /// <summary>The material, its pictures kept in <paramref name="resources"/>: on the game's thread.</summary>
     public Material Make(ResourceManager resources)
     {

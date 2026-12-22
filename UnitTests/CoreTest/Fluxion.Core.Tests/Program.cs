@@ -379,6 +379,7 @@ internal static partial class Program
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();
+        KeptOnDisk();
         ScriptsRun();
         ScriptsStop();
         ScriptsAddedAndHeard();

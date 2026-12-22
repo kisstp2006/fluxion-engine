@@ -38,10 +38,10 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         var settings = files.TryReadBytes(path + ModelImportSettings.Extension, out var json)
             ? ModelImportSettings.Parse(json) : new ModelImportSettings();
         var folder = path.LastIndexOf(Folder) is var slash and >= 0 ? path[..(slash + 1)] : "";
-        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path);
+        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn);
         if (!drawn) return model;
-        model.Drawing = ModelMeshes3D.Prepare(model.Model);
         if (pictures is not null && settings.Materials.Count > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
+        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, given => given.Read));
         renderer?.Ready(model.Drawing);
         // The renderer keeps its own of every picture: the importer's are given back.
         for (var image = 0; image < model.Model.Images.Count; image++) model.Model.ReleaseImage(image);
@@ -98,7 +98,11 @@ public sealed class ModelImports : GameService
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
             _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
-        foreach (var extension in ModelImporter.Extensions) _resources.AddWhole(extension, path => _resources.Load<ModelResource>(path));
+        foreach (var extension in ModelImporter.Extensions)
+        {
+            _resources.AddWhole(extension, path => _resources.Load<ModelResource>(path));
+            _resources.AddKind<ModelResource>(extension);
+        }
         _assets = application.Files.Assets;
     }
 

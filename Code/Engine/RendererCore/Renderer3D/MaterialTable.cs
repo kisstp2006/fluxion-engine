@@ -362,31 +362,45 @@ internal sealed class MaterialTable : IDisposable
     /// table: made as they are first drawn, a model's would hold the frame up.</summary>
     public void Ready(IReadOnlyList<Picture?> pictures)
     {
-        if (_bindless) return;
+        if (_bindless)
+        {
+            // Read as they were compressed: the files they came from are let go.
+            foreach (var picture in pictures)
+                if (picture is not null) picture.Source = null;
+            return;
+        }
         Parallel.ForEach(pictures, picture =>
         {
             if (picture is not null) picture.Layer = LayerOf(picture);
         });
     }
 
+    /// <summary>What a layer is, for the pictures kept on disk.</summary>
+    internal static readonly string LayerName = $"layer {LayerSide}";
+
     /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>
-    private static byte[][] LayerOf(Picture picture)
+    private static byte[][] LayerOf(Picture picture) =>
+        picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? LayerOf(picture.Levels[0], picture.Width, picture.Height)
+        : picture.Source is { } source ? LayerOf(source, picture.Name).Levels : LayerOf(null, 0, 0);
+
+    /// <summary>The layer made of a picture's file.</summary>
+    internal static Picture LayerOf(byte[] file, string name)
     {
-        byte[]? texels = null;
-        var (width, height) = (picture.Width, picture.Height);
-        if (picture.Format == Format.Rgba8UnormSrgb || picture.Format == Format.Rgba8Unorm) texels = picture.Levels[0];
-        else if (picture.Source is { } source)
+        var (texels, width, height) = ((byte[]?)null, 0, 0);
+        try
         {
-            try
-            {
-                var decoded = Fluxion.Image.Image.Decode(source);
-                (texels, width, height) = (decoded.Pixels, decoded.Width, decoded.Height);
-            }
-            catch (Exception problem)
-            {
-                Log.Warning($"{picture.Name} could not be read for the 3D renderer's picture array: {problem.Message}");
-            }
+            var decoded = Fluxion.Image.Image.Decode(file);
+            (texels, width, height) = (decoded.Pixels, decoded.Width, decoded.Height);
         }
+        catch (Exception problem)
+        {
+            Log.Warning($"{name} could not be read for the 3D renderer's picture array: {problem.Message}");
+        }
+        return new Picture(LayerSide, LayerSide, Format.Rgba8UnormSrgb, LayerOf(texels, width, height));
+    }
+
+    private static byte[][] LayerOf(byte[]? texels, int width, int height)
+    {
         // A picture that could not be read, or holds fewer texels than it says, is a white one.
         if (texels is null || texels.Length < width * height * 4) (texels, width, height) = ([255, 255, 255, 255], 1, 1);
         var levels = new List<byte[]> { Picture.Shrunk(texels, width, height, LayerSide, LayerSide) };

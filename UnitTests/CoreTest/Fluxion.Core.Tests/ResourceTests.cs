@@ -84,6 +84,17 @@ internal static partial class Program
         Check(resources.StateOf(failed) == ResourceState.Failed && resources.ErrorOf(failed) == "this file says bad", "a decoder's throw fails the load, saying why");
         Check(resources.Loading is { Done: 0, Failed: 1 }, "a new batch counts from nothing: " + resources.Loading);
 
+        // More files than there are loading threads, so that some are not begun when they are asked for at once.
+        var many = Enumerable.Range(0, 64).Select(number => $"user://many-{number}.txt").ToArray();
+        for (var number = 0; number < many.Length; number++) File.WriteAllText(Path.Combine(TestUserFolder, $"many-{number}.txt"), $"{number}");
+        var before = loader.Decoded;
+        foreach (var path in many) resources.LoadAsync<Counted>(path);
+        var texts = many.Reverse().Select(path => resources.Get(resources.Load<Counted>(path))?.Text).Reverse().ToArray();
+        Check(texts.Select((text, number) => text == $"{number}").All(right => right), "one loading in the background, asked for at once, is there at once");
+        Check(resources.Loading is { Pending: 0, Done: 64, Failed: 0 }, "and is counted done once: " + resources.Loading);
+        resources.Update();
+        Check(loader.Decoded == before + many.Length && resources.Loading.Done == 64, "and decoded once");
+
         var let = resources.LoadAsync<Counted>("res://art/hero.txt");
         resources.Release(let);
         resources.FinishAll();

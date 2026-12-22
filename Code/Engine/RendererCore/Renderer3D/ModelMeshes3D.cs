@@ -22,22 +22,35 @@ public static class ModelMeshes3D
     public static Handle<Mesh3D>[] Add(ImportedModel model, ResourceManager resources, string name) => Prepare(model).Keep(model, resources, name + "/");
 
     /// <summary>The meshes and pictures of <paramref name="model"/> made for the renderer, on any thread: the slow part
-    /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's.</summary>
-    public static ModelDrawing3D Prepare(ImportedModel model)
+    /// of <see cref="Add"/>, which <see cref="ModelDrawing3D.Keep"/> finishes on the game's. <paramref name="given"/> has
+    /// the material files drawn in the places of the model's own materials, if any.</summary>
+    public static ModelDrawing3D Prepare(ImportedModel model, IReadOnlyList<MaterialFile?>? given = null)
     {
         var pictures = new Picture?[model.Images.Count];
         var numbers = NumberImages(model);
-        for (var image = 0; image < pictures.Length; image++) pictures[image] = PictureOf(model.Images[image], default, numbers[image]);
+        Parallel.For(0, pictures.Length, image => pictures[image] = PictureOf(model.Images[image], default, numbers[image]));
         var meshes = new Mesh3D[model.Meshes.Count];
-        for (var mesh = 0; mesh < meshes.Length; mesh++)
+        Parallel.For(0, meshes.Length, mesh =>
         {
             meshes[mesh] = MeshOf(model.Meshes[mesh], []);
-            // What a toon surface needs of its mesh besides, which the first frame would wait for.
-            if (!IsToon(model, model.Meshes[mesh])) continue;
-            meshes[mesh].PrepareTangents();
-            meshes[mesh].PrepareOutlineNormals();
-        }
+            if (model.Meshes[mesh].Meshlets.IsEmpty) MeshletCache.Cut(model, mesh, meshes[mesh]);
+            // What its materials need of it besides, which the first frame would wait for.
+            var toon = IsToon(model, model.Meshes[mesh]);
+            if (toon || NeedsTangents(model, model.Meshes[mesh], given)) meshes[mesh].PrepareTangents();
+            if (toon) meshes[mesh].PrepareOutlineNormals();
+        });
         return new ModelDrawing3D(pictures, meshes);
+    }
+
+    private static bool NeedsTangents(ImportedModel model, ModelMesh mesh, IReadOnlyList<MaterialFile?>? given)
+    {
+        foreach (var surface in mesh.Surfaces)
+        {
+            if ((uint)surface.Material >= (uint)model.Materials.Count) continue;
+            if (surface.Material < given?.Count && given[surface.Material] is { } file ? file.NeedsTangents
+                : (model.Materials[surface.Material].Pbr.Extensions & MaterialExtensions.Anisotropy) != 0) return true;
+        }
+        return false;
     }
 
     private static bool IsToon(ImportedModel model, ModelMesh mesh)
