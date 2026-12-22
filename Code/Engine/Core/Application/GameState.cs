@@ -16,6 +16,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     [ThreadStatic] private static GameState? _running;
     private GameApplication? _application;
     private GameWorld? _world;
+    private readonly List<SceneLoading> _loading = [];
 
     /// <summary>The state updating on this thread, if one is: where the scripting API's scene calls go.</summary>
     public static GameState? Running => _running;
@@ -47,6 +48,21 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     /// <summary>Reads a scene into the state's world, its resources loaded by the application: the roots it made.</summary>
     public IReadOnlyList<Entity> LoadScene(string path, Entity parent = default) =>
         Scene.Load(World, Application.Files, path, Application.Resources, parent.IsNone ? default : parent.Id);
+
+    /// <summary>Reads a scene and the files it names in the background, and opens it in the state's world once all are here:
+    /// for a loading screen, which goes on drawing. A state left before that never opens it.
+    /// <code>
+    /// _loading = LoadSceneAsync("res://levels/one.scene");
+    /// // each frame:
+    /// bar.Value = _loading.Progress;
+    /// if (_loading.Finished) bar.Visible = false;
+    /// </code></summary>
+    public SceneLoading LoadSceneAsync(string path, Entity parent = default)
+    {
+        var loading = new SceneLoading(World, Application.Files, Application.Resources, path, parent.IsNone ? default : parent.Id);
+        _loading.Add(loading);
+        return loading;
+    }
 
     /// <summary>Reads a scene into the state's world as <see cref="LoadScene"/> does, for scripts of other languages,
     /// which hold no list: its first root, or none for a scene with no entity.</summary>
@@ -111,6 +127,12 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         _running = this;
         try
         {
+            // Each found anew: what a scene brings to life as it opens may ask for another, or leave the state.
+            while (_loading.Find(static scene => scene.FilesRead) is { } ready)
+            {
+                _loading.Remove(ready);
+                ready.Open();
+            }
             BeforeWorldUpdate();
             World.Step();
             AfterWorldUpdate();
@@ -129,6 +151,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         }
         finally
         {
+            _loading.Clear();
             _world?.Dispose();
             _world = null;
             _application = null;

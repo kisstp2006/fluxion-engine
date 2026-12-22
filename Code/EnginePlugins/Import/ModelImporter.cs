@@ -12,7 +12,7 @@ public static class ModelImporter
     /// <summary>The files it reads.</summary>
     public static readonly string[] Extensions = [".glb", ".gltf", ".vrm", ".vrma", ".fbx"];
 
-    private const ImportFlags MeshWork = ImportFlags.Meshlets | ImportFlags.ClusterLod | ImportFlags.Toon;
+    private const ImportFlags MeshletWork = ImportFlags.Meshlets | ImportFlags.ClusterLod;
     private const ImportFlags ImageWork = ImportFlags.DecodeImages | ImportFlags.CompressImages;
 
     public static bool CanImport(string path) =>
@@ -20,21 +20,24 @@ public static class ModelImporter
 
     /// <summary>A model from its bytes; <paramref name="readBeside"/> reads a file it names - a <c>.gltf</c>'s
     /// buffers and pictures, an FBX's textures - by the path it gives, or null for none; <paramref name="source"/>
-    /// names it in what is said of its clips.</summary>
-    public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null, string source = "model")
+    /// names it in what is said of its clips. <paramref name="forRenderer"/> leaves the meshlets and their levels to the
+    /// 3D renderer, which keeps its own of them, and does not hold on to <paramref name="bytes"/>: its pictures are copied out
+    /// of them, to be given back once the renderer has its own.</summary>
+    public static ModelResource Import(byte[] bytes, ModelImportSettings? settings = null, Func<string, byte[]?>? readBeside = null, string source = "model",
+                                       bool forRenderer = false)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         settings ??= new ModelImportSettings();
         var options = new ImportOptions
         {
-            Flags = ImportFlags.BorrowBytes | (readBeside is null ? ImportFlags.None : ImportFlags.FetchImages),
+            Flags = (forRenderer ? ImportFlags.None : ImportFlags.BorrowBytes) | (readBeside is null ? ImportFlags.None : ImportFlags.FetchImages),
             Scale = settings.Scale,
             Fetch = readBeside,
         };
         var model = ImportedModel.Read(bytes, options);
         try
         {
-            Parallel.For(0, model.Meshes.Count, index => model.ProcessMesh(index, MeshWork));
+            Parallel.For(0, model.Meshes.Count, index => model.ProcessMesh(index, forRenderer ? ImportFlags.Toon : MeshletWork | ImportFlags.Toon));
             var shown = ModelMeshes3D.ImagesOf(model, material => !settings.Materials.ContainsKey(material.Name));
             Parallel.For(0, model.Images.Count, index =>
             {

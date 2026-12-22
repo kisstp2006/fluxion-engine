@@ -76,9 +76,14 @@ public static class Scene
     internal const string PauseKey = "pause";
 
     /// <summary>Reads a scene's JSON into <paramref name="world"/>, and gives the entities that hang from nothing in it.</summary>
+    /// <remarks>The files the scene names are read first, on every core.</remarks>
     public static IReadOnlyList<Entity> Load(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions? options = null, string source = "scene")
     {
-        var roots = SceneReader.Read(world, json, options ?? new SceneLoadOptions(), source);
+        options ??= new SceneLoadOptions();
+        var files = options is { Files: { } project, Resources: { } resources } ? new SceneFiles(json, project, resources) : null;
+        files?.Finish();
+        var roots = SceneReader.Read(world, json, options, source);
+        files?.LetGo();
         var entities = new Entity[roots.Count];
         for (var at = 0; at < entities.Length; at++) entities[at] = world.EntityOf(roots[at]);
         return entities;

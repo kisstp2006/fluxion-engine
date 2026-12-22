@@ -126,6 +126,8 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of
     /// corners instead, and the mesh then kept whole.</summary>
+    // Compiled well at the first call, as PackVertices is: a scene opened brings hundreds of meshes in one frame.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public Entry Add(Mesh3D mesh, MaterialTable materials)
     {
         if (EntryOf(mesh) is { } known) return known;
@@ -146,7 +148,7 @@ internal sealed class GeometryPool : IDisposable
             surfaceTwoSided[surface] = material.DoubleSided;
             surfaceAfter[surface] = material.DrawnAfter;
             anyAfter |= material.DrawnAfter;
-            if (material.OpenPbr is not null || material.Anisotropy != 0 || material.Toon is not null) mesh.PrepareTangents();
+            if (material.NeedsTangents) mesh.PrepareTangents();
             if (material.Toon is { Outlined: true }) mesh.PrepareOutlineNormals();
             anyToon |= material.Toon is not null && !material.DrawnAfter;
         }

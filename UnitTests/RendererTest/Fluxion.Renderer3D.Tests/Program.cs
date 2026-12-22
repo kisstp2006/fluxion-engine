@@ -398,6 +398,11 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 
 run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together", () => StartingShaders.Names(Check));
+run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, and meshes cut once, kept on disk", () =>
+{
+    KeptOnDisk.Pictures(Check);
+    KeptOnDisk.Meshes(Check);
+});
 run.Run("triangle-tree", TestRun.NoDevice, "the tree of triangles that rays are followed through", () => PathTracing.Tree(Check));
 run.Run("shaders", TestRun.NoDevice, "every pass the renderer embeds compiles", () => SharedNames.Compile(Check));
 run.Run("simplifying", TestRun.NoDevice, "meshes made of fewer triangles", () => Simplifying.Run(Check));

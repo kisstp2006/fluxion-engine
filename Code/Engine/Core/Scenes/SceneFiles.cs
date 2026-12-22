@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Files;
+using Fluxion.Core.Resources;
+
+namespace Fluxion.Core.Scenes;
+
+/// <summary>The files a scene names - models, materials, animations, whatever <see cref="ResourceManager.AddKind{T}"/> was
+/// told of - and those of the scenes it is made of, on their way on the loading threads. A scene opened when all are here
+/// reads nothing itself; one by one, as its entities ask for them, they would be read on a single core.</summary>
+internal sealed class SceneFiles
+{
+    private readonly GameFiles _files;
+    private readonly ResourceManager _resources;
+    private readonly HashSet<string> _named = new(StringComparer.Ordinal);
+    private readonly List<ResourceManager.LoadingFile> _loading = [];
+    private int _read;
+
+    public SceneFiles(ReadOnlySpan<byte> scene, GameFiles files, ResourceManager resources)
+    {
+        (_files, _resources) = (files, resources);
+        Find(scene);
+    }
+
+    /// <summary>How much of them is read, nought to one.</summary>
+    public float Progress => _loading.Count == 0 ? 1 : (float)_loading.Count(static file => file.Finished) / _loading.Count;
+
+    /// <summary>The first that is still being read; null when all are.</summary>
+    public string? Current
+    {
+        get
+        {
+            while (_read < _loading.Count && _loading[_read].Finished) _read++;
+            return _read < _loading.Count ? _loading[_read].Path : null;
+        }
+    }
+
+    /// <summary>Waits for all of them, reading on this thread too.</summary>
+    public void Finish()
+    {
+        foreach (var file in _loading) file.FinishNow();
+    }
+
+    /// <summary>The scene holds what it uses by now: what was held for it is let go.</summary>
+    public void LetGo()
+    {
+        foreach (var file in _loading) file.LetGoIfShared();
+    }
+
+    /// <summary>Starts reading every file a string in <paramref name="scene"/> names. JSON that is not whole is left for
+    /// the reader of the scene, which says what is wrong with it.</summary>
+    private void Find(ReadOnlySpan<byte> scene)
+    {
+        var json = new Utf8JsonReader(scene, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var isInstance = false;
+        try
+        {
+            while (json.Read())
+            {
+                if (json.TokenType == JsonTokenType.String && NamesFile(json.ValueSpan)) Start(json.GetString()!, isInstance);
+                isInstance = json.TokenType == JsonTokenType.PropertyName && json.ValueTextEquals("instance"u8);
+            }
+        }
+        catch (JsonException)
+        {
+        }
+    }
+
+    private static bool NamesFile(ReadOnlySpan<byte> text) => text.StartsWith("uid://"u8) || text.StartsWith("res://"u8);
+
+    private void Start(string name, bool isInstance)
+    {
+        // A part is read with the whole file it is of.
+        if (name.IndexOf(AssetDatabase.PartSeparator) is var part and >= 0) name = name[..part];
+        if (!_named.Add(name)) return;
+        if (_resources.LoadFile(name) is { } loading) _loading.Add(loading);
+        else if (isInstance && !_resources.IsKind(name) && _files.TryReadBytes(name, out var scene)) Find(scene);
+    }
+}
