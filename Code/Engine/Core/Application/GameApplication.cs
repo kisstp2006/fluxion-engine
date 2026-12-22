@@ -346,7 +346,7 @@ public class GameApplication : IDisposable
 
     /// <summary>Moves to <paramref name="state"/>: the one before lets go of its world first. Null leaves the
     /// application with nothing running. Asked for by the running state's world - a script of its, a system - it waits
-    /// for the end of that world's update; the last one asked for is moved to.</summary>
+    /// for the end of the frame, which still draws that world; the last one asked for is moved to.</summary>
     public void SetState(GameState? state)
     {
         if (State is { Updating: true })
@@ -363,7 +363,7 @@ public class GameApplication : IDisposable
         State = state;
     }
 
-    /// <summary>The state to move to once the running one has updated, and whether to.</summary>
+    /// <summary>The state to move to at the end of the frame, and whether to.</summary>
     private GameState? _next;
     private bool _moves;
 
@@ -441,12 +441,13 @@ public class GameApplication : IDisposable
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         Plugins.Update();
         State?.Update();
-        if (_moves) SetState(_next);
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         // A minimised window is not drawn into, though a headset still shows the flat layers.
         var windowShown = Window?.IsIconified != true;
         if (Graphics is not null && (windowShown || Graphics.Flat is not null)) Graphics.DrawFrame(windowShown);
         FrameDrawn?.Invoke();
+        // Once nothing draws the world that is left.
+        if (_moves) SetState(_next);
         if (_stats is not null)
         {
             var worked = System.Diagnostics.Stopwatch.GetTimestamp();
