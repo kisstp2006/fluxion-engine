@@ -4,6 +4,8 @@
 // the fog everywhere, thicker below its height, and the fog volumes; and how the frames before are gathered into it.
 // Included by the fog's passes (fog-reach.fxs, fog-inject.fxs, fog-integrate.fxs, fog-apply.fxs) and by the passes
 // drawn after the opaque ones, which read the grid (fog-read.fxs).
+#include "numbers.fxs"
+#include "luminance.fxs"
 
 uniform Fog : 8 {
     // The grid: its cells across and down, its slices, and the pixels along a cell's side.
@@ -84,7 +86,7 @@ float fog_slice_share(vec4 slices, float along) {
 // over the sphere.
 float fog_phase(float cosine, float g) {
     float g2 = g * g;
-    float base = max(1.0 + g2 - 2.0 * g * cosine, 0.000001);
+    float base = max(1.0 + g2 - 2.0 * g * cosine, least_squared);
     return (1.0 - g2) * fog_inverse_four_pi / (base * sqrt(base));
 }
 
@@ -98,10 +100,6 @@ float fog_height_extinction(vec3 p) {
 float fog_height_depth(vec3 start, vec3 way, float metres) {
     float below_start = max(fog_height.y - start.y, 0.0);
     float below_end = max(fog_height.y - start.y - way.y * metres, 0.0);
-    float ramp = abs(way.y) < 0.0001 ? below_start * metres : (below_start * below_start - below_end * below_end) / (2.0 * way.y);
+    float ramp = abs(way.y) < least_length ? below_start * metres : (below_start * below_start - below_end * below_end) / (2.0 * way.y);
     return fog_height.x * metres + fog_height.z * max(ramp, 0.0);
-}
-
-float fog_luminance(vec3 light) {
-    return dot(light, vec3(0.2126, 0.7152, 0.0722));
 }

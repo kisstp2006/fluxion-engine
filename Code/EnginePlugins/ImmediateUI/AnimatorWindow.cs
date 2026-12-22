@@ -12,6 +12,7 @@ using Gui = Fluxion.Gui.Gui;
 /// value.</summary>
 public sealed class AnimatorWindow : ToolWindow
 {
+    private const float ListWidth = 140;
     private static readonly Vector4 TransitionColor = new(0.55f, 0.8f, 1, 1);
     private static readonly string[] KindNames = ["float", "int", "bool", "trigger"];
     private int _picked = -1;
@@ -27,7 +28,7 @@ public sealed class AnimatorWindow : ToolWindow
             Gui.TextUnformatted("No animator plays.");
             return;
         }
-        if (Gui.BeginChild("animators", new Vector2(140, 0), border: true))
+        if (Gui.BeginChild("animators", new Vector2(ListWidth, 0), border: true))
         {
             for (var slot = 0; slot < animators.Count; slot++)
             {

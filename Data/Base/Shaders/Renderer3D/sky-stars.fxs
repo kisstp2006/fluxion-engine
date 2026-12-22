@@ -2,6 +2,9 @@
 // The night's own light: the stars as points with the brightness the real ones have (a star of magnitude m gives
 // 2.54e-6 * 10^(-0.4 m) lux), the Milky Way's band, and the glow of the upper air. In nits, before the air between them and
 // the camera takes its share. Included by the pass that draws the sky, after sky.fxs.
+#include "noise.fxs"
+#include "numbers.fxs"
+#include "luminance.fxs"
 
 // The stars lie on a ball of this many cells across a radian, one candidate to a cell of the shell, so that their directions
 // are as thick everywhere. The faintest star drawn is of this magnitude, and the stars brighter than magnitude m number
@@ -17,11 +20,7 @@ const float magnitude_growth = 0.6;
 
 // A hash of a cell and a salt, between nought and one.
 float star_hash(ivec3 cell, uint salt) {
-    uint bits = uint(cell.x + 8192) * 1597334677u + uint(cell.y + 8192) * 3812015801u + uint(cell.z + 8192) * 2891336453u + salt * 747796405u;
-    bits = (bits ^ (bits >> 16u)) * 2246822519u;
-    bits = (bits ^ (bits >> 13u)) * 3266489917u;
-    bits = bits ^ (bits >> 16u);
-    return float(bits >> 8u) / 16777216.0;
+    return share_of(stirred_bits(uint(cell.x + 8192) * 1597334677u + uint(cell.y + 8192) * 3812015801u + uint(cell.z + 8192) * 2891336453u + salt * 747796405u));
 }
 
 // A star's colour from its hash: orange to white to blue, of the light of one.
@@ -30,13 +29,13 @@ vec3 star_colour(float temperature) {
     vec3 white = vec3(1.0, 1.0, 1.0);
     vec3 hot = vec3(0.68, 0.8, 1.0);
     vec3 colour = temperature < 0.5 ? mix(cool, white, temperature * 2.0) : mix(white, hot, temperature * 2.0 - 1.0);
-    return colour / dot(colour, vec3(0.2126, 0.7152, 0.0722));
+    return colour / luminance_of(colour);
 }
 
 // The stars' light toward dir, for a pixel that covers footprint radians: each star a small gaussian of the pixel's width, so
 // that it holds its light as the picture moves.
 vec3 stars_at(vec3 dir, float footprint) {
-    float sigma = max(footprint * 0.5, 0.0000001);
+    float sigma = max(footprint * 0.5, least_light);
     float spread = 1.0 / (2.0 * sky_pi * sigma * sigma);
     ivec3 middle = ivec3(floor(dir * star_ball_radius));
     vec3 light = vec3(0.0);
@@ -48,7 +47,7 @@ vec3 stars_at(vec3 dir, float footprint) {
                 if (abs(shell) < 0.5 && star_hash(cell, 0u) < star_chance) {
                     vec3 inside = vec3(star_hash(cell, 1u), star_hash(cell, 2u), star_hash(cell, 3u));
                     vec3 star = normalize(vec3(cell) + inside);
-                    float magnitude = faintest_magnitude + log2(max(star_hash(cell, 4u), 0.000001)) * log10_of_two / magnitude_growth;
+                    float magnitude = faintest_magnitude + log2(max(star_hash(cell, 4u), least_squared)) * log10_of_two / magnitude_growth;
                     float lux = lux_of_magnitude_zero * exp2(-0.4 * magnitude * log2_of_ten);
                     float across = length(cross(dir, star));
                     light = light + star_colour(star_hash(cell, 5u)) * (lux * spread * exp(-across * across / (2.0 * sigma * sigma)));

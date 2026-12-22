@@ -5,6 +5,7 @@
 // its light - the frame before's, from the colour pyramid where it was then - into the sectors no nearer step hid
 // already. The sectors are even in the sine of their angle from the normal, so that each weighs as much light as a
 // lit surface takes from it. Written unfiltered, in the atlas's units; the resolve gathers it over frames.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "gi-block.fxs"
@@ -29,7 +30,7 @@ vec4 depth_texel(ivec2 at) {
 uint sectors(float low, float high) {
     float first = clamp(floor(low * 32.0 + 0.5), 0.0, 32.0);
     float count = clamp(floor(high * 32.0 + 0.5) - first, 0.0, 32.0 - first);
-    uint run = count >= 32.0 ? 4294967295u : (1u << uint(count)) - 1u;
+    uint run = count >= 32.0 ? word_full : (1u << uint(count)) - 1u;
     return count > 0.0 ? run << uint(first) : 0u;
 }
 
@@ -62,13 +63,13 @@ compute(8, 8) {
             float radius = gi_screen_settings.x;
             float thickness = gi_screen_trace.y;
             // How many half-sized texels the radius spans here.
-            float texels_a_metre = gi_screen_size.z / max(length(screen_across_ray) * here_texel.a, 0.000001);
+            float texels_a_metre = gi_screen_size.z / max(length(screen_across_ray) * here_texel.a, least_squared);
             float reach = radius * texels_a_metre;
             float unexposed = 1.0 / (screen_exposure_before() * gi_settings.y);
             vec3 light = vec3(0.0);
             float open = 0.0;
             float weights = 0.0;
-            float turn = screen_noise(vec2(at));
+            float turn = interleaved_noise(vec2(at), frame_index);
             float jitter = screen_hash(at, 1u);
             if (reach > 1.0) {
                 [[dont_unroll]] for (int slice = 0; slice < slices; slice = slice + 1) {
@@ -95,7 +96,7 @@ compute(8, 8) {
                                 vec3 q = screen_place(screen_uv(vec2(there)), there_texel.a);
                                 vec3 delta = q - p;
                                 float apart = length(delta);
-                                if (apart < radius && apart > 0.0001) {
+                                if (apart < radius && apart > least_length) {
                                     vec3 behind = delta - normalize(eye_place.xyz - q) * thickness;
                                     float front_place = sector_place(delta, v, across, normal_angle);
                                     float back_place = sector_place(behind, v, across, normal_angle);
@@ -119,7 +120,7 @@ compute(8, 8) {
                     weights = weights + projected_length;
                 }
             }
-            if (weights > 0.000001) {
+            if (weights > least_squared) {
                 result = vec4(light / weights, open / weights);
             }
             if (!(result.r + result.g + result.b + result.a >= 0.0)) {

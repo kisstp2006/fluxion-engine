@@ -11,6 +11,8 @@ namespace Fluxion.Renderer3D;
 /// as without, spread as the profile says.</summary>
 public sealed class IesProfile
 {
+    /// <summary>The numbers before the angles: ten about the lamp and three about its ballast.</summary>
+    private const int LampNumbers = 10, BallastNumbers = 3;
     public const int Rows = 32;
     public const int Columns = 64;
     private const float FullTurn = 360, HalfTurn = 180, QuarterTurn = 90;
@@ -59,7 +61,7 @@ public sealed class IesProfile
         var multiplier = numbers[read + 2];
         var verticalCount = (int)numbers[read + 3];
         var horizontalCount = (int)numbers[read + 4];
-        read += 10 + 3;
+        read += LampNumbers + BallastNumbers;
         var vertical = numbers.GetRange(read, verticalCount).ToArray();
         read += verticalCount;
         var horizontal = numbers.GetRange(read, horizontalCount).ToArray();

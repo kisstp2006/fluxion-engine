@@ -2,6 +2,7 @@
 // Bends the vertices of the instances whose pose changed, once a frame, into their own copies in the pool: a group of
 // 64 for each run of a job's vertices, across, and a row of groups for each job. Morphs move a vertex first, by their
 // weights; then its four bones carry it, and its normal, where they are now.
+#include "numbers.fxs"
 #include "types.fxs"
 #include "placing.fxs"
 
@@ -45,13 +46,13 @@ compute(64) {
             uint bone_base = jobs[job].bone_base;
             uint low = skin_vertices[at].joints_low;
             uint high = skin_vertices[at].joints_high;
-            uint first_bone = bone_base + (low & 65535u);
+            uint first_bone = bone_base + (low & half_word_full);
             uint second_bone = bone_base + (low >> 16u);
-            uint third_bone = bone_base + (high & 65535u);
+            uint third_bone = bone_base + (high & half_word_full);
             uint fourth_bone = bone_base + (high >> 16u);
-            float first_weight = float(skin_vertices[at].weights_low & 65535u) * weight_scale;
+            float first_weight = float(skin_vertices[at].weights_low & half_word_full) * weight_scale;
             float second_weight = float(skin_vertices[at].weights_low >> 16u) * weight_scale;
-            float third_weight = float(skin_vertices[at].weights_high & 65535u) * weight_scale;
+            float third_weight = float(skin_vertices[at].weights_high & half_word_full) * weight_scale;
             float fourth_weight = float(skin_vertices[at].weights_high >> 16u) * weight_scale;
             vec4 row_x = bones[first_bone].x * first_weight + bones[second_bone].x * second_weight
                 + bones[third_bone].x * third_weight + bones[fourth_bone].x * fourth_weight;

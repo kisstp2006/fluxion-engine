@@ -273,7 +273,7 @@ internal sealed class BillboardRenderer3D : IDisposable
             return (new Vector3(camera.View.M11, camera.View.M21, camera.View.M31), new Vector3(camera.View.M12, camera.View.M22, camera.View.M32));
         var toward = camera.Orthographic ? -camera.Forward : camera.Eye - at;
         var flat = new Vector3(toward.X, 0, toward.Z);
-        if (flat.LengthSquared() <= 1e-12f) return null;
+        if (flat.LengthSquared() <= Least.Squared) return null;
         return (Vector3.Cross(Vector3.UnitY, Vector3.Normalize(flat)), Vector3.UnitY);
     }
 

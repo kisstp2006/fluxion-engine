@@ -85,7 +85,7 @@ public sealed partial class Mesh3D
         var uvs = new List<Vector2>();
         var indices = new List<uint>();
         var pieces = outline.Length - 1;
-        var loops = Vector2.DistanceSquared(outline[0], outline[^1]) < 1e-12f;
+        var loops = Vector2.DistanceSquared(outline[0], outline[^1]) < Least.Squared;
         var facings = new Vector2[pieces];
         for (var piece = 0; piece < pieces; piece++)
         {

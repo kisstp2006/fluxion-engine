@@ -3,6 +3,7 @@
 // against the error the screen shows, a sphere against the frustum, a meshlet's cone against the eye, and a box on the
 // screen against the pixels it covers and the depth pyramid. Included after types.fxs, view.fxs and placing.fxs, by
 // every shader that culls.
+#include "numbers.fxs"
 
 // The farthest depth under each texel of the picture: level 0 is half the picture's size, each level half the last.
 texture2d depth_pyramid : 0;
@@ -67,8 +68,8 @@ bool faces_away(vec3 apex, vec3 axis, float cutoff) {
 uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
     vec3 low = sphere.xyz - vec3(sphere.w);
     vec3 high = sphere.xyz + vec3(sphere.w);
-    vec2 box_low = vec2(1.0e9);
-    vec2 box_high = vec2(-1.0e9);
+    vec2 box_low = vec2(beyond_all);
+    vec2 box_high = vec2(-beyond_all);
     // Depth is reversed: one at the near plane, nought at the far one, so the nearest is the largest.
     float nearest = 0.0;
     bool behind = false;
@@ -77,7 +78,7 @@ uint screen_test(vec4 sphere, mat4 seen_by, bool against_pyramid) {
         float y = (corner & 2u) != 0u ? high.y : low.y;
         float z = (corner & 4u) != 0u ? high.z : low.z;
         vec4 clip_place = seen_by * vec4(x, y, z, 1.0);
-        if (clip_place.w <= 0.000001) {
+        if (clip_place.w <= least_squared) {
             behind = true;
         } else {
             vec3 projected = clip_place.xyz / clip_place.w;

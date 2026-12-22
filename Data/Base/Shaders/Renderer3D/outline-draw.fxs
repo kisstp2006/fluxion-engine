@@ -51,7 +51,7 @@ fragment {
     // toon materials have outlines.
     vec4 shaded = lit_pixel(surface_place, normal, vec3(0.0), uv, draw_material | material_no_laid_decals | material_drawn_toon, false,
                             frag_coord);
-    vec4 outline = material_at(draw_material, 25u);
-    vec3 colour = material_at(draw_material, 26u).rgb;
+    vec4 outline = material_at(draw_material, material_texel_toon_outline);
+    vec3 colour = material_at(draw_material, material_texel_toon_outline_colour).rgb;
     target = vec4(colour * mix(vec3(1.0), shaded.rgb, outline.w), shaded.a);
 }

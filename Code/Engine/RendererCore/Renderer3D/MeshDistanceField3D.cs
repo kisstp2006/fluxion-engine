@@ -11,6 +11,10 @@ namespace Fluxion.Renderer3D;
 /// whose walls face in or show both faces. The half side gives the thinnest wall a thickness a ray stops at.</summary>
 internal sealed class MeshDistanceField3D
 {
+    /// <summary>How much larger a voxel is made each time a side has too many.</summary>
+    private const float VoxelGrowth = 1.25f;
+    /// <summary>A voxel's diagonal, the root of three, and a little over.</summary>
+    private const float VoxelDiagonal = 1.75f;
     /// <summary>Voxels across the mesh's largest side, the most along any side, and the voxels of margin round it.</summary>
     public const int VoxelsAcross = 48, MostVoxels = 128, Margin = 2;
     /// <summary>The smallest voxel, in the mesh's units: finer only wastes memory on small things.</summary>
@@ -67,9 +71,9 @@ internal sealed class MeshDistanceField3D
         if (smallest < cube * ThinVoxels) cube = MathF.Max(largest / (MostVoxels - 1 - 2 * Margin), LeastVoxel);
         var voxel = new Vector3(Side(size.X, cube), Side(size.Y, cube), Side(size.Z, cube));
         // The grid's voxels along each side, margin and all, kept under the most by larger voxels along it.
-        while (Voxels(size.X, voxel.X) > MostVoxels) voxel.X *= 1.25f;
-        while (Voxels(size.Y, voxel.Y) > MostVoxels) voxel.Y *= 1.25f;
-        while (Voxels(size.Z, voxel.Z) > MostVoxels) voxel.Z *= 1.25f;
+        while (Voxels(size.X, voxel.X) > MostVoxels) voxel.X *= VoxelGrowth;
+        while (Voxels(size.Y, voxel.Y) > MostVoxels) voxel.Y *= VoxelGrowth;
+        while (Voxels(size.Z, voxel.Z) > MostVoxels) voxel.Z *= VoxelGrowth;
         var least = MathF.Min(voxel.X, MathF.Min(voxel.Y, voxel.Z));
         var widest = MathF.Max(voxel.X, MathF.Max(voxel.Y, voxel.Z));
         var (width, height, depth) = (Voxels(size.X, voxel.X), Voxels(size.Y, voxel.Y), Voxels(size.Z, voxel.Z));
@@ -101,7 +105,7 @@ internal sealed class MeshDistanceField3D
                     var distance = MathF.Sqrt(distanceSquared);
                     unsigned[at] = distance;
                     // The next voxel along is about no further than this one's distance and a voxel's diagonal.
-                    bound = (distance + widest * 1.75f) * (distance + widest * 1.75f);
+                    bound = MathF.Pow(distance + widest * VoxelDiagonal, 2);
                     var (first, second, third) = (indices[triangle * 3], indices[triangle * 3 + 1], indices[triangle * 3 + 2]);
                     var (firstCorner, secondCorner, thirdCorner) = (positions[first], positions[second], positions[third]);
                     var nearest = firstCorner * weights.X + secondCorner * weights.Y + thirdCorner * weights.Z;

@@ -11,6 +11,10 @@ namespace Fluxion.Renderer3D;
 /// (lights.fxs's profile_of); and the blue noise on its own for the passes after.</summary>
 internal sealed class LightingTables : IDisposable
 {
+    /// <summary>Schlick's: how fast a surface's reflection grows toward a glance.</summary>
+    private const float FresnelPower = 5;
+    /// <summary>One over two to the thirty-second: turned bits as a share of one.</summary>
+    private const float ShareOfBits = 1f / (1L << 32);
     public const int ReflectanceSide = 32;
     /// <summary>The lighting tables' texels across, the wider of the reflectance's and the area lights' side by side
     /// and the noise's; and down, the reflectance's, then the noise's.</summary>
@@ -81,7 +85,7 @@ internal sealed class LightingTables : IDisposable
             var alpha = roughness * roughness;
             for (var column = 0; column < ReflectanceSide; column++)
             {
-                var cosine = MathF.Max((column + 0.5f) / ReflectanceSide, 1e-4f);
+                var cosine = MathF.Max((column + 0.5f) / ReflectanceSide, Least.Near);
                 var view = new Vector3(MathF.Sqrt(1 - cosine * cosine), 0, cosine);
                 double scale = 0, bias = 0;
                 for (var sample = 0; sample < GlossSamples; sample++)
@@ -96,7 +100,7 @@ internal sealed class LightingTables : IDisposable
                     var light = 2 * viewHalf * half - view;
                     if (light.Z <= 0 || viewHalf <= 0) continue;
                     var visible = SmithVisibility(cosine, light.Z, alpha) * 4 * light.Z * viewHalf / cosineHalf;
-                    var glance = MathF.Pow(1 - viewHalf, 5);
+                    var glance = MathF.Pow(1 - viewHalf, FresnelPower);
                     scale += (1 - glance) * visible;
                     bias += glance * visible;
                 }
@@ -117,7 +121,7 @@ internal sealed class LightingTables : IDisposable
         bits = ((bits & 0x33333333u) << 2) | ((bits & 0xCCCCCCCCu) >> 2);
         bits = ((bits & 0x0F0F0F0Fu) << 4) | ((bits & 0xF0F0F0F0u) >> 4);
         bits = ((bits & 0x00FF00FFu) << 8) | ((bits & 0xFF00FF00u) >> 8);
-        return ((index + 0.5f) / count, bits * 2.3283064365386963e-10f);
+        return ((index + 0.5f) / count, bits * ShareOfBits);
     }
 
     private static float SmithVisibility(float viewCosine, float lightCosine, float alpha)
@@ -125,7 +129,7 @@ internal sealed class LightingTables : IDisposable
         var alphaSquared = alpha * alpha;
         var towardView = lightCosine * MathF.Sqrt((viewCosine - alphaSquared * viewCosine) * viewCosine + alphaSquared);
         var towardLight = viewCosine * MathF.Sqrt((lightCosine - alphaSquared * lightCosine) * lightCosine + alphaSquared);
-        return 0.5f / MathF.Max(towardView + towardLight, 1e-7f);
+        return 0.5f / MathF.Max(towardView + towardLight, Least.Length);
     }
 
     public void Dispose()

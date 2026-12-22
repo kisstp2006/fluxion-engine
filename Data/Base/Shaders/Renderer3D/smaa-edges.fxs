@@ -6,6 +6,7 @@
 #include "view.fxs"
 #include "lighting.fxs"
 #include "picture.fxs"
+#include "luminance.fxs"
 
 texture2d picture : 0;
 image2d rgba8 edges : 0;
@@ -13,7 +14,7 @@ image2d rgba8 edges : 0;
 float luma_at(ivec2 at) {
     ivec2 last = ivec2(int(output_size.x) - 1, int(output_size.y) - 1);
     vec3 colour = texel_fetch(picture, ivec2(clamp(vec2(at), vec2(0.0), vec2(last))), 0).rgb;
-    float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
+    float luma = luminance_of(colour);
     return (picture_flags & picture_linear_target) != 0u ? sqrt(max(luma, 0.0)) : luma;
 }
 

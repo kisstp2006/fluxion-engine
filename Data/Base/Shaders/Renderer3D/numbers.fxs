@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Numbers many shaders share.
+const float two_pi = 6.2831853;
+
+// The least taken for something rather than nothing, so that nothing is divided by nought: of a length, a cosine or a
+// share; of a length squared, or a sum of weights; of light; and of an exposure.
+const float least_length = 0.0001;
+const float least_squared = 0.000001;
+const float least_light = 0.0000001;
+const float least_exposure = 0.0000000001;
+
+// Farther than anything is, in metres.
+const float beyond_all = 1000000.0;
+
+// The most a word and half a word hold; a word of all ones also stands for "none" and for every lane.
+const uint word_full = 4294967295u;
+const uint half_word_full = 65535u;
+const float half_word_steps = 65535.0;

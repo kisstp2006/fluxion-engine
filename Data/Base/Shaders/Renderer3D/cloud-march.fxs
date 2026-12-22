@@ -7,6 +7,8 @@
 // over the sky. Slot 0 is the sky-view lookup, 1 the transmittance lookup, 2 the sky's atlas (sky-sample.fxs), 3 the noise
 // and 4 last frame's picture, and 5 the frame's depth: a texel with no sky in it or the ring round it is left alone (its
 // alpha is -1: nothing was marched there).
+#include "noise.fxs"
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "sky-sample.fxs"
@@ -76,12 +78,12 @@ compute(8, 8) {
         bool reaches = true;
         if (eye.y < bottom) {
             reaches = dir.y > 0.0;
-            t0 = (bottom - eye.y) / max(dir.y, 0.0000001);
-            t1 = (top - eye.y) / max(dir.y, 0.0000001);
+            t0 = (bottom - eye.y) / max(dir.y, least_light);
+            t1 = (top - eye.y) / max(dir.y, least_light);
         } else if (eye.y > top) {
             reaches = dir.y < 0.0;
-            t0 = (top - eye.y) / min(dir.y, -0.0000001);
-            t1 = (bottom - eye.y) / min(dir.y, -0.0000001);
+            t0 = (top - eye.y) / min(dir.y, -least_light);
+            t1 = (bottom - eye.y) / min(dir.y, -least_light);
         } else if (dir.y > 0.0) {
             t1 = (top - eye.y) / dir.y;
         } else if (dir.y < 0.0) {
@@ -95,7 +97,7 @@ compute(8, 8) {
             float steps = sky_cloud_march.x;
             float light_steps = sky_cloud_march.y;
             float dt = (t1 - t0) / steps;
-            float noise = fract(52.9829189 * fract(dot(vec2(at) + vec2(frame * 5.588238), vec2(0.06711056, 0.00583715))));
+            float noise = interleaved_noise(vec2(at), sky_frame);
             float t = t0 + dt * noise;
             vec3 above = clear_sky_ambient() * cloud_albedo;
             // The phase is constant along the entire ray.
@@ -137,7 +139,7 @@ compute(8, 8) {
         // Last frame's picture where this way was then.
         if (sky_cloud_march.w > 0.0) {
             vec4 then = previous_view_projection * vec4(eye + dir * far_away, 1.0);
-            if (then.w > 0.0001) {
+            if (then.w > least_length) {
                 vec2 before = vec2(then.x / then.w * 0.5 + 0.5, 0.5 - then.y / then.w * 0.5);
                 if (before.x > 0.0 && before.y > 0.0 && before.x < 1.0 && before.y < 1.0) {
                     vec4 earlier = sample_level(cloud_history, before, 0.0);

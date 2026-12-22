@@ -18,9 +18,11 @@ public enum AreaShape3D : byte { Rectangle, Disc, Tube }
 [Component(Name = "DirectionalLight3D", SnakeCaseFields = true)]
 public struct DirectionalLight3D
 {
+    /// <summary>The sun's on a clear noon, in lux.</summary>
+    public const float NoonIlluminance = 100_000;
     public Color Color = Color.White;
     /// <summary>Lux on a surface facing it: about 100 000 for the sun at noon, 10 000 for an overcast day.</summary>
-    public float Illuminance = 100_000;
+    public float Illuminance = NoonIlluminance;
     /// <summary>How wide it looks across, in radians: the sun is about half a degree.</summary>
     public float AngularSize = 0.00935f;
     /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
@@ -38,7 +40,7 @@ public struct DirectionalLight3D
 
     public DirectionalLight3D() { }
 
-    public static DirectionalLight3D Sun(float illuminance = 100_000) => new() { Illuminance = illuminance };
+    public static DirectionalLight3D Sun(float illuminance = NoonIlluminance) => new() { Illuminance = illuminance };
 }
 
 /// <summary>Light from the entity's place every way, from a sphere <see cref="Radius"/> across, reaching

@@ -241,7 +241,7 @@ internal sealed class DistanceFields3D : IDisposable
         // In this order a new mesh in the place of one that left is without a field for a frame, and so is composed anew.
         var remade = PutMadeFields(pool);
         StartFields(pool, materials);
-        var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > 1e-6f;
+        var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > Least.Length;
         if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
         (MovedLow, MovedHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
         _leftOut.Clear();
@@ -749,7 +749,7 @@ internal sealed class DistanceFields3D : IDisposable
                 _free.RemoveAt(free);
                 return true;
             }
-            var (cellsAcross, cellsDown) = ((boxWidth + Cell - 1) / Cell, (boxHeight + Cell - 1) / Cell);
+            var (cellsAcross, cellsDown) = (ThreadGroups.For(boxWidth, Cell), ThreadGroups.For(boxHeight, Cell));
             if (cellsAcross > _across || cellsDown > _down) return false;
             var (lowest, lowestX, lowestY) = (uint.MaxValue, 0u, 0u);
             for (var y = 0u; y + cellsDown <= _down; y++)

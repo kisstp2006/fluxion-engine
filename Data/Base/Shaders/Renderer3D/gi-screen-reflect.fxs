@@ -6,6 +6,7 @@
 // the lobe is there. Its share fades to nought toward the screen's edges and where it met a surface's back or nothing.
 // Written unfiltered, in the atlas's units, with the share in alpha; where less than all of it is found and the world
 // has a distance field, the ray is kept for the field to follow on (gi-reflect-trace, gi-reflect-shade).
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "gi-block.fxs"
@@ -37,7 +38,7 @@ vec3 lobe_normal(vec3 n, vec3 v, float alpha, vec2 chance) {
     vec3 tangent = normalize(cross(helper, n));
     vec3 bitangent = cross(n, tangent);
     vec3 v_local = vec3(dot(v, tangent), dot(v, bitangent), dot(v, n));
-    vec3 stretched = normalize(vec3(alpha * v_local.x, alpha * v_local.y, max(v_local.z, 0.0001)));
+    vec3 stretched = normalize(vec3(alpha * v_local.x, alpha * v_local.y, max(v_local.z, least_length)));
     float across_squared = stretched.x * stretched.x + stretched.y * stretched.y;
     vec3 first = across_squared > 0.0 ? vec3(-stretched.y, stretched.x, 0.0) * inversesqrt(across_squared) : vec3(1.0, 0.0, 0.0);
     vec3 second = cross(stretched, first);
@@ -127,7 +128,7 @@ compute(8, 8) {
                                 } else {
                                     // Crossing in this texel, or begun behind what it shows: behind no deeper than a
                                     // surface is thick, it met it.
-                                    float hit_k = enter_depth >= cell_depth ? k + (leaves - k) * (enter_depth - cell_depth) / max(enter_depth - leave_depth, 0.0000001) : k;
+                                    float hit_k = enter_depth >= cell_depth ? k + (leaves - k) * (enter_depth - cell_depth) / max(enter_depth - leave_depth, least_light) : k;
                                     vec2 hit_uv = (from + across * hit_k) / gi_screen_size.zw;
                                     float behind = along_at(hit_uv, start.z + (end.z - start.z) * hit_k) - along_at(hit_uv, cell_depth);
                                     if (behind <= gi_screen_trace.z + 0.02 * here_texel.a) {

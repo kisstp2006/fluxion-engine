@@ -12,6 +12,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
                                  BufferUsage usage = BufferUsage.None, bool scatters = false) : IGivesRoom, IDisposable
     where T : unmanaged
 {
+    /// <summary>The most groups a dispatch has across, and the threads in one.</summary>
+    private const int MostGroups = 65535, GroupThreads = 64;
     /// <summary>So many changed items or fewer are written one by one.</summary>
     private const int WrittenAlone = 16;
     /// <summary>A change of more items at once is kept as a span, not item by item.</summary>
@@ -20,7 +22,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private const int SpanPart = 4;
     /// <summary>The most items one scatter pass puts in place, a word a thread: as many groups of 64 as a dispatch
     /// has across.</summary>
-    private static int MostScattered => 65535 * 64 * sizeof(uint) / Unsafe.SizeOf<T>();
+    private static int MostScattered => MostGroups * GroupThreads * sizeof(uint) / Unsafe.SizeOf<T>();
     private const int PackedAtLeast = 256;
 
     private T[] _items = new T[Math.Max(capacity, 1)];

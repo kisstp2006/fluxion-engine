@@ -19,28 +19,7 @@ attribute uint cluster_number : 5;
 attribute uint facing_word : 6;
 attribute uint lightmap_packed : 7;
 
-texture2d pictures[];
-sampler samplers[];
-
-// A picture's number is its place in the table times eight, plus its sampler.
-vec4 picture_colour(float code, vec2 at) {
-    float index = floor(code * 0.125);
-    return sample(texture2d(pictures[uint(index)], samplers[uint(code - index * 8.0)]), at);
-}
-
-// The table keeps pictures of numbers in linear formats: read as they are.
-vec4 picture_numbers(float code, vec2 at) {
-    return picture_colour(code, at);
-}
-
-vec4 picture_level(float code, vec2 at, float level) {
-    float index = floor(code * 0.125);
-    return sample_level(texture2d(pictures[uint(index)], samplers[uint(code - index * 8.0)]), at, level);
-}
-
-vec4 picture_numbers_level(float code, vec2 at, float level) {
-    return picture_level(code, at, level);
-}
+#include "pictures-table.fxs"
 
 varying vec3 normal;
 varying vec3 smooth_grain;

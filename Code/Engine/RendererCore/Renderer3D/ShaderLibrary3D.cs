@@ -14,11 +14,9 @@ namespace Fluxion.Renderer3D;
 /// <see cref="CompileAhead"/> does so before any device opens, for what <see cref="Asked"/> said an earlier run used.</summary>
 internal sealed class ShaderLibrary3D(Device device)
 {
-    private const string Prefix = "Fluxion.Renderer3D.";
+    internal const string Prefix = "Fluxion.Renderer3D.";
     private const string IncludeMark = "#include \"";
     private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs";
-    /// <summary>The material texel a custom surface shader's numbers start at (look.fxs).</summary>
-    private const int SurfaceValuesTexel = 48;
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
 
@@ -122,7 +120,7 @@ internal sealed class ShaderLibrary3D(Device device)
     public static string Surfaces(IReadOnlyList<SurfaceShader3D> surfaces)
     {
         var text = new StringBuilder();
-        for (var index = 0; index < surfaces.Count; index++) text.Append(surfaces[index].Function(index + 1, SurfaceValuesTexel));
+        for (var index = 0; index < surfaces.Count; index++) text.Append(surfaces[index].Function(index + 1, MaterialTexel.SurfaceValues));
         text.Append("\nvoid custom_surface(uint number) {\n");
         for (var index = 0; index < surfaces.Count; index++)
             text.Append(index == 0 ? "    " : " else ").Append($"if (number == {index + 1}u) {{\n        custom_surface_{index + 1}();\n    }}");

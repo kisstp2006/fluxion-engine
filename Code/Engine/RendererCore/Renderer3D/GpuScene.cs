@@ -93,6 +93,8 @@ internal sealed class GpuScene : IDisposable
     private ulong _structure = ulong.MaxValue;
     private GameWorld? _world;
     private long _frame;
+    /// <summary>The vertices or meshlets a group of the skinning and bounding passes takes.</summary>
+    private const int SlotsPerChunk = 64;
     private int _maxSkinChunks, _maxBoundsChunks;
 
     public GpuScene(Device device, GeometryPool pool, MaterialTable materials, ResourceManager resources)
@@ -315,8 +317,8 @@ internal sealed class GpuScene : IDisposable
         }
         foreach (var gone in lookup.Values) previous[gone].Rooms?.GiveBack();
         _slots = slots;
-        _after = new ulong[(count + 63) / 64];
-        _toon = new ulong[(count + 63) / 64];
+        _after = new ulong[SlotBits.LongsFor(count)];
+        _toon = new ulong[SlotBits.LongsFor(count)];
         _everyFrame.Clear();
         _waiting.Clear();
         _movedLast.Clear();
@@ -356,11 +358,8 @@ internal sealed class GpuScene : IDisposable
         }
         kept.Waiting = false;
         var entry = _pool.Add(mesh, _materials);
-        var bit = 1UL << (slot & 63);
-        if (entry.After.Length != 0) _after[slot >> 6] |= bit;
-        else _after[slot >> 6] &= ~bit;
-        if (entry.Toon.Length != 0) _toon[slot >> 6] |= bit;
-        else _toon[slot >> 6] &= ~bit;
+        _after.Set(slot, entry.After.Length != 0);
+        _toon.Set(slot, entry.Toon.Length != 0);
         var character = entry.Toon.Length != 0 && CharacterOf is { } characterOf ? characterOf(_world!, entity) << CharacterShift : 0;
         var matrix = placed.Matrix;
         var moved = kept.Mesh != entry.Index || matrix != kept.World;
@@ -430,9 +429,8 @@ internal sealed class GpuScene : IDisposable
         (kept.Waiting, kept.Mesh) = (waiting, NoMesh);
         ref var gpu = ref Instances[slot];
         if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
-        var bit = 1UL << (slot & 63);
-        _after[slot >> 6] &= ~bit;
-        _toon[slot >> 6] &= ~bit;
+        _after.Set(slot, false);
+        _toon.Set(slot, false);
         (gpu.Layers, gpu.Mesh) = (0, 0);
         CountRuns(ref kept, 0);
         Instances.Changed(slot, 1);
@@ -525,8 +523,8 @@ internal sealed class GpuScene : IDisposable
                 BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet)), FirstMeshlet = (uint)entry.FirstMeshlet,
                 MeshletCount = (uint)entry.MeshletCount, BoneBase = (uint)kept.BoneBase, MorphWeight = heaviest,
             });
-            _maxSkinChunks = Math.Max(_maxSkinChunks, (mesh.VertexCount + 63) / 64);
-            _maxBoundsChunks = Math.Max(_maxBoundsChunks, (entry.MeshletCount + 63) / 64);
+            _maxSkinChunks = Math.Max(_maxSkinChunks, ThreadGroups.For(mesh.VertexCount, SlotsPerChunk));
+            _maxBoundsChunks = Math.Max(_maxBoundsChunks, ThreadGroups.For(entry.MeshletCount, SlotsPerChunk));
             gpu.VertexBase = (uint)target;
             gpu.PreviousVertexBase = first ? (uint)target : (uint)other;
             gpu.BoundsBase = unchecked((uint)(kept.BoundsBase - entry.FirstMeshlet));

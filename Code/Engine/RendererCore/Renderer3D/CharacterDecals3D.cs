@@ -170,7 +170,7 @@ internal sealed class CharacterDecals3D : IDisposable
     /// <summary>Whether the frame's pass has anything to draw: stamps, or the sheets copied into a larger array.</summary>
     public bool Drawing => StampCount > 0 || (!_previous.IsNone && !_copied);
     public int StampCount { get; private set; }
-    private int FadeRows => (_sheetCapacity + SheetsPerRow - 1) / SheetsPerRow;
+    private int FadeRows => ThreadGroups.For(_sheetCapacity, SheetsPerRow);
 
     /// <summary>The decals for characters in <paramref name="world"/> stamped onto the bent instances of
     /// <paramref name="scene"/> their boxes reach, the first frame each is gathered; those instances marked to take no

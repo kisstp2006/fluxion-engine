@@ -50,6 +50,8 @@ public sealed class LightmapBake3D
 /// the gaps between the charts that the lightmap's bicubic read reaches into.</summary>
 internal sealed class LightmapBaker3D : IDisposable
 {
+    /// <summary>How much smaller charts are made each time they do not fit, and the fewest texels a metre is given.</summary>
+    private const float Shrink = 0.9f, LeastTexelsPerUnit = 0.01f;
     /// <summary>Rays a texel sends in a step, and the most rays a step: as many as the probes trace a frame, so that a
     /// step's trace, one dispatch, takes 25 ms on a Vega 10 (92 ms at 1 << 20 for a 1024×1024 lightmap's 331,426
     /// texels), far from the two seconds after which Windows takes a GPU to have hung.</summary>
@@ -120,7 +122,7 @@ internal sealed class LightmapBaker3D : IDisposable
         }
         // Each instance's square: its lightmap UVs' side in the world, at the texels a metre asked for, but no fewer
         // than its charts' gaps need.
-        var density = MathF.Max(settings.TexelsPerUnit, 0.01f);
+        var density = MathF.Max(settings.TexelsPerUnit, LeastTexelsPerUnit);
         var sides = new int[found.Count];
         for (var at = 0; at < found.Count; at++)
         {
@@ -165,8 +167,8 @@ internal sealed class LightmapBaker3D : IDisposable
         foreach (var round in roundTexels) bake.Round[round] = true;
         bake.TexelsPerStep = Math.Max(1, Math.Min(texelOf.Count, MostRaysAStep / RaysPerStep));
         bake.RaysPerStep = RaysPerStep;
-        var passes = (settings.Rays + RaysPerStep - 1) / RaysPerStep;
-        var chunks = (texelOf.Count + bake.TexelsPerStep - 1) / bake.TexelsPerStep;
+        var passes = ThreadGroups.For(settings.Rays, RaysPerStep);
+        var chunks = ThreadGroups.For(texelOf.Count, bake.TexelsPerStep);
         bake.Steps = passes * chunks;
         _device.Destroy(_texels);
         _device.Destroy(_rays);
@@ -194,7 +196,7 @@ internal sealed class LightmapBaker3D : IDisposable
     {
         if (sides.Length == 0) return (LeastSide, LeastSide);
         var order = Enumerable.Range(0, sides.Length).OrderByDescending(at => sides[at]).ToArray();
-        for (var shrink = 1f; ; shrink *= 0.9f)
+        for (var shrink = 1f; ; shrink *= Shrink)
         {
             for (var side = LeastSide; side <= most; side *= 2)
             {
@@ -233,7 +235,7 @@ internal sealed class LightmapBaker3D : IDisposable
         {
             var (first, second, third) = (uvs[indices[at]] * side + origin, uvs[indices[at + 1]] * side + origin, uvs[indices[at + 2]] * side + origin);
             var area = (second.X - first.X) * (third.Y - first.Y) - (second.Y - first.Y) * (third.X - first.X);
-            if (MathF.Abs(area) < 1e-12f) continue;
+            if (MathF.Abs(area) < Least.Squared) continue;
             var low = Vector2.Max(Vector2.Min(Vector2.Min(first, second), third) - new Vector2(ReachTexels), origin);
             var high = Vector2.Min(Vector2.Max(Vector2.Max(first, second), third) + new Vector2(ReachTexels), origin + new Vector2(side));
             for (var y = (int)MathF.Floor(low.Y); y < (int)MathF.Ceiling(high.Y); y++)
@@ -306,7 +308,7 @@ internal sealed class LightmapBaker3D : IDisposable
         var (ia, ib, ic) = ((int)mesh.Indices[at], (int)mesh.Indices[at + 1], (int)mesh.Indices[at + 2]);
         var place = Vector3.Transform(mesh.Positions[ia] * placeWeights.X + mesh.Positions[ib] * placeWeights.Y + mesh.Positions[ic] * placeWeights.Z, matrix);
         var normal = Vector3.TransformNormal(mesh.Normals[ia] * normalWeights.X + mesh.Normals[ib] * normalWeights.Y + mesh.Normals[ic] * normalWeights.Z, normalMatrix);
-        normal = normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : Vector3.UnitY;
+        normal = normal.LengthSquared() > Least.Squared ? Vector3.Normalize(normal) : Vector3.UnitY;
         texelOf.Add(texel);
         samples.Add(new Vector4(place, 0));
         samples.Add(new Vector4(normal, 0));
@@ -317,7 +319,7 @@ internal sealed class LightmapBaker3D : IDisposable
     private static float Segment(Vector2 point, Vector2 from, Vector2 to)
     {
         var along = to - from;
-        var share = Math.Clamp(Vector2.Dot(point - from, along) / MathF.Max(along.LengthSquared(), 1e-12f), 0, 1);
+        var share = Math.Clamp(Vector2.Dot(point - from, along) / MathF.Max(along.LengthSquared(), Least.Squared), 0, 1);
         return Vector2.Distance(point, from + along * share);
     }
 
@@ -353,7 +355,7 @@ internal sealed class LightmapBaker3D : IDisposable
             }
         }
         if (!ready) return remade;
-        var chunks = (bake.Texels + bake.TexelsPerStep - 1) / bake.TexelsPerStep;
+        var chunks = ThreadGroups.For(bake.Texels, bake.TexelsPerStep);
         var (round, chunk) = (bake.StepsDone / chunks, bake.StepsDone % chunks);
         var first = chunk * bake.TexelsPerStep;
         var count = Math.Min(bake.TexelsPerStep, bake.Texels - first);
@@ -378,8 +380,8 @@ internal sealed class LightmapBaker3D : IDisposable
 
     private (uint X, uint Y) Groups(int items)
     {
-        var groups = (items + GroupSize - 1) / GroupSize;
-        return ((uint)Math.Min(groups, RowGroups), (uint)((groups + RowGroups - 1) / RowGroups));
+        var groups = ThreadGroups.For(items, GroupSize);
+        return ((uint)Math.Min(groups, RowGroups), (uint)(ThreadGroups.For(groups, RowGroups)));
     }
 
     private void Trace(CommandList list, DistanceFields3D fields)
@@ -446,18 +448,9 @@ internal sealed class LightmapBaker3D : IDisposable
             Span<float> numbers = light.AsSpan(texel * Numbers, Numbers);
             // Half the mean light from all round; the mean of the light times its way for the lean.
             var (half, mean) = (0.5f / rays, 1f / rays);
-            numbers[0] = s0.X * half;
-            numbers[1] = s0.Y * half;
-            numbers[2] = s0.Z * half;
-            numbers[3] = s0.W * mean;
-            numbers[4] = s1.X * mean;
-            numbers[5] = s1.Y * mean;
-            numbers[6] = s1.Z * mean;
-            numbers[7] = s1.W * mean;
-            numbers[8] = s2.X * mean;
-            numbers[9] = s2.Y * mean;
-            numbers[10] = s2.Z * mean;
-            numbers[11] = s2.W * mean;
+            (s0 * new Vector4(half, half, half, mean)).CopyTo(numbers);
+            (s1 * mean).CopyTo(numbers[4..]);
+            (s2 * mean).CopyTo(numbers[8..]);
         }
         InSight(lit, chart, round, width, height);
         if (bake.Settings.Denoise) Smooth(light, lit, facing, chart, width, height);
@@ -506,7 +499,7 @@ internal sealed class LightmapBaker3D : IDisposable
                     {
                         // The same edge the other way round: a seam where the lightmap UVs differ.
                         var (uvFrom, uvTo) = (uvs[from], uvs[to]);
-                        if (Vector2.DistanceSquared(uvFrom, other.To) < 1e-12f && Vector2.DistanceSquared(uvTo, other.From) < 1e-12f) continue;
+                        if (Vector2.DistanceSquared(uvFrom, other.To) < Least.Squared && Vector2.DistanceSquared(uvTo, other.From) < Least.Squared) continue;
                         if (Vector3.Dot(mesh.Normals[from], other.ToNormal) < SmoothSeam || Vector3.Dot(mesh.Normals[to], other.FromNormal) < SmoothSeam) continue;
                         var origin = new Vector2(x, y);
                         var (a0, a1) = (uvFrom * side + origin, uvTo * side + origin);
@@ -558,7 +551,7 @@ internal sealed class LightmapBaker3D : IDisposable
                 direction[variable] = residual[variable];
                 energy += residual[variable] * residual[variable];
             }
-            for (var step = 0; step < StitchSteps && energy > 1e-12f; step++)
+            for (var step = 0; step < StitchSteps && energy > Least.Squared; step++)
             {
                 Apply(direction, product);
                 var along = 0f;

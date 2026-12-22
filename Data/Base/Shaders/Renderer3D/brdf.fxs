@@ -6,6 +6,7 @@
 // reflects seen from an angle, (scale, bias) of its colour at a glance (Karis's split sum) in red and green; beside
 // it, lights.fxs's gloss transforms for area lights; under both, shadows.fxs's blue noise; under that, a band for each
 // of lights.fxs's IES profiles.
+#include "numbers.fxs"
 
 texture2d lighting_tables : 6;
 // The tables' texels across and down (Renderer3D's LightingTables).
@@ -48,14 +49,14 @@ float smith_visibility(float n_v, float n_l, float alpha) {
     float alpha_squared = alpha * alpha;
     float toward_view = n_l * sqrt((n_v - alpha_squared * n_v) * n_v + alpha_squared);
     float toward_light = n_v * sqrt((n_l - alpha_squared * n_l) * n_l + alpha_squared);
-    return 0.5 / max(toward_view + toward_light, 0.0000001);
+    return 0.5 / max(toward_view + toward_light, least_light);
 }
 
 // The same along a grain: each direction's share along it (t) and across it (b).
 float smith_visibility_anisotropic(float alpha_t, float alpha_b, float t_v, float b_v, float t_l, float b_l, float n_v, float n_l) {
     float toward_view = n_l * length(vec3(alpha_t * t_v, alpha_b * b_v, n_v));
     float toward_light = n_v * length(vec3(alpha_t * t_l, alpha_b * b_l, n_l));
-    return 0.5 / max(toward_view + toward_light, 0.0000001);
+    return 0.5 / max(toward_view + toward_light, least_light);
 }
 
 // Schlick's Fresnel: what is reflected seen at an angle whose cosine is u, from f0 face on toward f90 at a glance.
@@ -163,7 +164,7 @@ float caps_shared(float first_cosine, float second_cosine, float between_cosine)
         return 0.0;
     }
     float difference = abs(first - second);
-    float overlap = 1.0 - clamp((between - difference) / max(first + second - difference, 0.0001), 0.0, 1.0);
+    float overlap = 1.0 - clamp((between - difference) / max(first + second - difference, least_length), 0.0, 1.0);
     return overlap * overlap * (3.0 - 2.0 * overlap) * smaller_cap;
 }
 
@@ -172,7 +173,7 @@ float caps_shared(float first_cosine, float second_cosine, float between_cosine)
 float specular_occlusion_bent(vec3 bent, vec3 r, float occlusion, float roughness) {
     float open_cosine = sqrt(clamp(1.0 - occlusion, 0.0, 1.0));
     float gloss_cosine = exp2(-3.321928 * roughness * roughness);
-    float shared_part = caps_shared(open_cosine, gloss_cosine, dot(bent, r)) / max(1.0 - gloss_cosine, 0.0001);
+    float shared_part = caps_shared(open_cosine, gloss_cosine, dot(bent, r)) / max(1.0 - gloss_cosine, least_length);
     return mix(1.0, clamp(shared_part, 0.0, 1.0), smoothstep(0.01, 0.09, roughness));
 }
 

@@ -22,6 +22,7 @@ public record struct Color
     private const float CurveScale = 1.055f;
     private const float CurveOffset = 0.055f;
     private const float CurvePower = 2.4f;
+    private static readonly Vector3 LuminanceWeights = new(0.2126f, 0.7152f, 0.0722f);
 
     public static Color Transparent => new(0, 0, 0, 0);
     public static Color Black => new(0, 0, 0);
@@ -85,6 +86,9 @@ public record struct Color
     public readonly Vector4 Linear => new(LinearRgb, A);
 
     public readonly Vector3 LinearRgb => new(Decode(R), Decode(G), Decode(B));
+
+    /// <summary>How bright a linear colour is to the eye, by BT.709's weights.</summary>
+    public static float Luminance(Vector3 linear) => Vector3.Dot(linear, LuminanceWeights);
 
     /// <summary>An amount of light, from nought to one, on the sRGB curve.</summary>
     public static float Encode(float linear)

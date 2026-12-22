@@ -12,6 +12,9 @@ namespace Fluxion.Animation.Animators;
 /// </summary>
 internal sealed class Inertializer
 {
+    /// <summary>The longest the curve may take, as so many times the time it would at the speed it starts with, before it
+    /// would pass nought and come back.</summary>
+    private const float LongestStop = 5;
     private const float Nearness = 1e-5f;
 
     private struct Offset
@@ -79,7 +82,7 @@ internal sealed class Inertializer
         // Moving away from nought it is held instead; toward it, it gets there no sooner than it would overshoot.
         var speed = MathF.Min(offset.Speed, 0);
         var length = duration;
-        if (speed < 0) length = MathF.Min(length, -5 * offset.Start / speed);
+        if (speed < 0) length = MathF.Min(length, -LongestStop * offset.Start / speed);
         length = MathF.Max(length, Nearness);
         var start = offset.Start;
         var pull = (-8 * speed * length - 20 * start) / (length * length);

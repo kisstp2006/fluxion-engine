@@ -2,6 +2,7 @@
 // Depth of field, last: the frame's light written over in place, each pixel the gathered light behind the focus as
 // far as its own circle is wider than a pixel, and the light in front of the focus over that as much as it hides the
 // aperture. The pixel's coverage, in alpha, is kept.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "picture.fxs"
@@ -42,7 +43,7 @@ compute(8, 8) {
             gathered = gathered + seen.rgb * weight;
             weights = weights + weight;
         }
-        vec3 behind = gathered / max(weights, 0.0000001);
+        vec3 behind = gathered / max(weights, least_light);
         vec4 in_front = sample_level(in_front_focus, uv, 0.0);
         vec3 colour = mix(sharp.rgb, behind, smoothstep(sharp_until, blurred_from, abs(circle)));
         colour = mix(colour, in_front.rgb, in_front.a);

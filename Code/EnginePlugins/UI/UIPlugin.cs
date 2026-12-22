@@ -67,6 +67,9 @@ public sealed class Interface : WorldModule
 /// before the world's systems and draws it over the world.</summary>
 public sealed class UserInterface : GameService
 {
+    /// <summary>The smallest a display may say its things are drawn.</summary>
+    private const float LeastDisplayScale = 0.1f;
+
     private const float FallbackFrameSeconds = 1f / 60;
     private const string WindowsSystemFont = "C:/Windows/Fonts/segoeui.ttf";
     private const string WindowsEmojiFont = "C:/Windows/Fonts/seguiemj.ttf";
@@ -183,7 +186,7 @@ public sealed class UserInterface : GameService
         if (_application.Window is { } window)
         {
             var display = window.ContentScale;
-            scale *= Math.Max(display.X, 0.1f);
+            scale *= Math.Max(display.X, LeastDisplayScale);
             var safe = window.SafeArea;
             surface.SafeArea = new Padding { Left = (ushort)Math.Min(safe.Left, ushort.MaxValue),
                 Top = (ushort)Math.Min(safe.Top, ushort.MaxValue), Right = (ushort)Math.Min(safe.Right, ushort.MaxValue),

@@ -13,6 +13,7 @@
 // frame, would otherwise keep one frame's rays alone. The probes are those gi-probe-wake listed. One that missed turns
 // keeps as much as it would have kept had it seen the same at each of them, and no more than a stirred one: its light
 // may have changed meanwhile.
+#include "numbers.fxs"
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 #include "octahedral.fxs"
@@ -83,7 +84,7 @@ compute(256) {
             sum = sum + vec4(light.rgb, sky) * weight;
             weights = weights + weight;
         }
-        vec4 found = sum / max(weights, 0.0001);
+        vec4 found = sum / max(weights, least_length);
         uint at = probe * probe_irradiance_texels + local_index;
         probe_irradiance[at] = mix(found, probe_irradiance[at], float(backs) > most_backs && keep > 0.0 ? 1.0 : keep);
     } else if (local_index < probe_irradiance_texels + probe_moment_texels) {
@@ -103,12 +104,12 @@ compute(256) {
         uint at = probe * probe_moment_texels + texel;
         vec2 before = probe_moments[at];
         // A texel no ray came near this frame learns nothing.
-        vec2 found = weights > 0.0001 ? sum / weights : (keep > 0.0 ? before : vec2(reach, reach * reach));
+        vec2 found = weights > least_length ? sum / weights : (keep > 0.0 ? before : vec2(reach, reach * reach));
         probe_moments[at] = mix(found, before, float(backs) > most_backs && keep > 0.0 ? 1.0 : keep);
     } else if (local_index == 255u) {
         vec3 offset = kept ? was_offset.xyz : vec3(0.0);
-        float nearest_back = 1000000.0;
-        float nearest_face = 1000000.0;
+        float nearest_back = beyond_all;
+        float nearest_face = beyond_all;
         for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
             float far = ray_light[ray].w;
             if (far < 0.0) {
@@ -124,7 +125,7 @@ compute(256) {
         // out on the camera's side.
         vec3 probe_place = vec3(place) * spacing + offset;
         vec3 to_eye = gi_eye.xyz - probe_place;
-        to_eye = to_eye / max(length(to_eye), 0.0001);
+        to_eye = to_eye / max(length(to_eye), least_length);
         float exit_reach = nearest_back + tie * spacing;
         float back_exit = nearest_back;
         vec3 back_way = vec3(0.0);

@@ -2,6 +2,7 @@
 // The shadow counters back to nought before the frame's shadows and its depth are counted, the nearest the camera saw
 // to as far as can be. Told the still round's uniform block: whether a list ran out stays until the lists are made
 // larger, and what the still round drew until it runs again, so a read back now and then misses neither.
+#include "numbers.fxs"
 #include "types.fxs"
 #include "shadow-types.fxs"
 
@@ -14,7 +15,7 @@ compute(64) {
         bool still_told = word >= shadow_meshlets_tested && word <= shadow_triangles;
         bool kept = ran_out ? forget_overflow == 0u : still_told && job_count == 0u;
         if (!kept) {
-            counters[word] = word == seen_nearest ? 4294967295u : 0u;
+            counters[word] = word == seen_nearest ? word_full : 0u;
         }
     }
 }

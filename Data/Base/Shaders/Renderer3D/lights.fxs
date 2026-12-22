@@ -2,18 +2,30 @@
 // The frame's lights as the lit passes read them, and how each kind's light reaches a point: the sun as a disc in the
 // sky, point and spot lights as spheres, rectangles, discs and tubes through linearly transformed cosines (Heitz et
 // al. 2016), IES profiles and cookies; light-bins.fxs has the bins that say which lights reach a pixel, and the walk
-// over them. Included after brdf.fxs and lighting.fxs. Renderer3D's LightList writes each light as eight texels:
-//   0  where it is (xyz), how far it reaches
-//   1  the way it shines (xyz), its kind
-//   2  its colour times its intensity (lux for the sun, candela for points and spots, nits for areas), specular scale
-//   3  the spot's cone (scale and offset of the cosine), its radius (the sun's: the sine of its angular radius),
-//      its profile's band (-1: none)
-//   4  its right (xyz, half the width for an area), its cookie (-1: none)
-//   5  its up (xyz, half the height for an area), how much dust in the air it shows (its volumetric strength; that
-//      plus one, negated, for a light that moves fast: fog-inject.fxs)
-//   6  and 7 kept for shadows.
+// over them. Included after brdf.fxs and lighting.fxs.
+#include "numbers.fxs"
 
 texture2d lights : 3;
+
+// A light's texels, as Renderer3D's LightList and ShadowAtlas3D write them; they name them the same (LightTexel).
+// Where it is (xyz), how far it reaches.
+const uint light_texel_place = 0u;
+// The way it shines (xyz), its kind.
+const uint light_texel_way = 1u;
+// Its colour times its intensity (lux for the sun, candela for points and spots, nits for areas), specular scale.
+const uint light_texel_colour = 2u;
+// The spot's cone (scale and offset of the cosine), its radius (the sun's: the sine of its angular radius), its profile's
+// band (-1: none).
+const uint light_texel_shape = 3u;
+// Its right (xyz, half the width for an area), its cookie (-1: none).
+const uint light_texel_right = 4u;
+// Its up (xyz, half the height for an area; a sun's x is one where the sky draws it), how much dust in the air it shows
+// (its volumetric strength; that plus one, negated, for a light that moves fast: fog-inject.fxs).
+const uint light_texel_up = 5u;
+// The spot's outer tangent (a sun's: how far its shadows reach), its shadow's blur, its size, how far contact shadows go.
+const uint light_texel_soft = 6u;
+// Its shadow's first view, its count of views (nought: no shadow), the bias, the bias along the normal.
+const uint light_texel_shadow = 7u;
 
 const uint texels_per_light = 8u;
 const uint lights_per_row = 512u;
@@ -51,7 +63,7 @@ vec4 light_at(uint light, uint texel) {
 
 // How a light fades to nothing at the end of its reach, falling as light does on the way (Karis 2013's window).
 float reach_window(float distance_squared, float reach) {
-    float ratio = distance_squared / max(reach * reach, 0.000001);
+    float ratio = distance_squared / max(reach * reach, least_squared);
     float window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
     return window * window;
 }
@@ -63,8 +75,8 @@ float sphere_illuminance(float cos_theta, float sin_sigma_squared) {
     if (cos_theta * cos_theta > sin_sigma_squared) {
         result = pi * sin_sigma_squared * clamp(cos_theta, 0.0, 1.0);
     } else {
-        float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.000001));
-        float across = sqrt(max(1.0 / sin_sigma_squared - 1.0, 0.000001));
+        float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, least_squared));
+        float across = sqrt(max(1.0 / sin_sigma_squared - 1.0, least_squared));
         float rise = clamp(-across * (cos_theta / sin_theta), -1.0, 1.0);
         float sin_theta_root = sin_theta * sqrt(1.0 - rise * rise);
         result = (cos_theta * acos(rise) - across * sin_theta_root) * sin_sigma_squared + atan(sin_theta_root / across);
@@ -97,7 +109,7 @@ vec3 edge_flow(vec3 from_corner, vec3 to_corner) {
     float top = 0.8543985 + (0.4965155 + 0.0145206 * level) * level;
     float under = 3.4175940 + (4.1616724 + level) * level;
     float fitted = top / under;
-    float part = cosine > 0.0 ? fitted : 0.5 * inversesqrt(max(1.0 - cosine * cosine, 0.0000001)) - fitted;
+    float part = cosine > 0.0 ? fitted : 0.5 * inversesqrt(max(1.0 - cosine * cosine, least_light)) - fitted;
     return cross(from_corner, to_corner) * part;
 }
 

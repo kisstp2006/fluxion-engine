@@ -12,11 +12,6 @@
 #include "gi-block.fxs"
 #include "gi-fields.fxs"
 
-texture2d_array pictures : 2;
-
-// A picture's number is its layer times eight, plus a sampler the array does without.
-vec4 picture_level(float code, vec2 at, float level) {
-    return sample_level(pictures, vec3(at, floor(code * 0.125)), level);
-}
+#include "pictures-array.fxs"
 
 #include "gi-probe-shade-body.fxs"

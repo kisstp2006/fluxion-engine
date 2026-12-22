@@ -25,6 +25,8 @@ namespace Fluxion.Core.Generators;
 [Generator(LanguageNames.CSharp)]
 public sealed class ApiGenerator : IIncrementalGenerator
 {
+    /// <summary>FNV-1a's start and multiplier.</summary>
+    private const ulong HashStart = 14695981039346656037UL, HashPrime = 1099511628211UL;
     private const string ScriptApiName = "Fluxion.Core.Scripting.ScriptApiAttribute";
     private const string HookName = "Fluxion.Core.Scripting.ScriptHookAttribute";
     private const string ComponentName = "Fluxion.Ecs.ComponentAttribute";
@@ -549,8 +551,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
             if (against.Length > 0) output.AddSource("ScriptApi.g.cs", source.ToString());
             return;
         }
-        var stamp = 14695981039346656037UL;
-        foreach (var letter in stamped.ToString()) stamp = unchecked((stamp ^ letter) * 1099511628211UL);
+        var stamp = HashStart;
+        foreach (var letter in stamped.ToString()) stamp = unchecked((stamp ^ letter) * HashPrime);
         source.Append("[assembly: ").Append(Scripting).Append("ScriptApiStamp(").Append(stamp).AppendLine("UL)]");
         source.AppendLine("namespace Fluxion.Core.Generated;");
         source.AppendLine("file static class ScriptApiRegistration");

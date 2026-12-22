@@ -28,13 +28,16 @@ namespace Fluxion.Samples.Crates;
 internal static class Rules
 {
     public const float FieldWidth = 960, FieldHeight = 540;
-    public const float CrateSize = 36, BallSize = 26, LaserY = 460, LaserInset = 24;
+    public const float CrateSize = 36, CrateFriction = 0.7f, BallSize = 26, LaserY = 460, LaserInset = 24;
     /// <summary>A hundred pixels to the metre, falling as things do on Earth: the engine's default is a gentler 98.</summary>
     public const float Gravity = 981;
     /// <summary>How hard space throws a body up, in pixels a second.</summary>
     public const float Throw = 650;
     public const int PyramidRows = 5;
     public const float PyramidLeft = 520, CrateGap = 2, FloorThickness = 20;
+    /// <summary>The hanging ball: where its rod is pinned, and where it is let go.</summary>
+    public static readonly Vector2 Pin = new(200, 90), Hanging = new(340, 90);
+    public const float PinSize = 10;
     public const float LaserWidth = 2, HitCross = 8;
     public const int DiscSize = 64;
     public const string BasketName = "basket", CounterName = "count";
@@ -90,11 +93,11 @@ public sealed class CratesGame(bool showViews) : GameState
         Ball(790, 200);
         Ball(850, 120);
 
-        var pin = World.Spawn(Transform2D.At(200, 90), Sprite.Solid(Theme.Wall, 10, 10), new Collider2D());
-        var bob = Ball(340, 90);
+        var pin = World.Spawn(Transform2D.At(Rules.Pin.X, Rules.Pin.Y), Sprite.Solid(Theme.Wall, Rules.PinSize, Rules.PinSize), new Collider2D());
+        var bob = Ball(Rules.Hanging.X, Rules.Hanging.Y);
         physics.Sync();
-        var rod = JointDef.Of(JointType.Distance, physics.BodyOf(pin.Id), physics.BodyOf(bob.Id), new Vector2(200, 90));
-        rod.AnchorB = new Vector2(340, 90);
+        var rod = JointDef.Of(JointType.Distance, physics.BodyOf(pin.Id), physics.BodyOf(bob.Id), Rules.Pin);
+        rod.AnchorB = Rules.Hanging;
         physics.Physics.CreateJoint(rod);
 
         FontId font;
@@ -130,7 +133,7 @@ public sealed class CratesGame(bool showViews) : GameState
 
     private Entity Crate(float x, float y) =>
         World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
-            new Collider2D { Friction = 0.7f });
+            new Collider2D { Friction = Rules.CrateFriction });
 
     private Entity Ball(float x, float y) =>
         World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite { Texture = _disc, Tint = Theme.Ball, Width = Rules.BallSize, Height = Rules.BallSize },

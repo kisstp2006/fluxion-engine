@@ -8,6 +8,7 @@
 // gives off, exposed, is left in fog_seen_light, and how much of what is behind it still shows in fog_seen_through.
 // Included after fog.fxs, sky.fxs, lighting.fxs and the sky's strips' reads, by a pass that has the integrated grid
 // as fog_integrated.
+#include "numbers.fxs"
 
 private vec3 fog_seen_light;
 private float fog_seen_through;
@@ -46,7 +47,7 @@ void fog_seen(vec2 pixel, vec3 start, vec3 ray, float metres, float along, bool 
         float into = fog_slice_share(fog_slices, inside) * fog_grid.z;
         vec4 read = fog_cubic(vec3(pixel / (fog_grid.xy * fog_grid.w), (max(into, 1.0) - 0.5) / fog_grid.z));
         grid = mix(vec4(0.0, 0.0, 0.0, 1.0), read, clamp(into, 0.0, 1.0));
-        grid_metres = inside / max(dot(ray, eye_forward.xyz), 0.0001);
+        grid_metres = inside / max(dot(ray, eye_forward.xyz), least_length);
     }
     // Past it.
     vec3 light = vec3(0.0);
@@ -74,7 +75,7 @@ void fog_seen(vec2 pixel, vec3 start, vec3 ray, float metres, float along, bool 
         vec3 near_light = aerial_light;
         float near_through = aerial_through;
         aerial_perspective(uv, metres * 0.001);
-        float share = 1.0 / max(near_through, 0.000001);
+        float share = 1.0 / max(near_through, least_squared);
         light = light + max(aerial_light - near_light, vec3(0.0)) * (share * exposure * through);
         through = through * clamp(aerial_through * share, 0.0, 1.0);
     }
@@ -95,6 +96,6 @@ void fog_seen_at(vec3 here, vec2 pixel) {
     } else {
         vec3 way = here - eye_place.xyz;
         float metres = length(way);
-        fog_seen(pixel, eye_place.xyz, way / max(metres, 0.000001), metres, along, false, false);
+        fog_seen(pixel, eye_place.xyz, way / max(metres, least_squared), metres, along, false, false);
     }
 }

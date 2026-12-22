@@ -3,6 +3,7 @@
 // coarser as the ray leaves each, a step as long as the distance read, until a surface is nearer than a share of a
 // voxel or the ray leaves the last cascade or goes as far as it may. The includer declares the cascades' distances,
 // `texture3d gi_field_0` to `gi_field_3`, read with a linear sampler that repeats. Included after gi-block.fxs.
+#include "numbers.fxs"
 
 // The most steps a shadow's ray, or one out of what it stands in, takes.
 const int most_short_steps = 32;
@@ -130,7 +131,7 @@ vec3 field_normal(int cascade, vec3 p) {
     vec2 k = vec2(1.0, -1.0);
     vec3 slope = k.xyy * field_sample(cascade, p + k.xyy * step_by) + k.yyx * field_sample(cascade, p + k.yyx * step_by)
                + k.yxy * field_sample(cascade, p + k.yxy * step_by) + k.xxx * field_sample(cascade, p + k.xxx * step_by);
-    return slope / max(length(slope), 0.000001);
+    return slope / max(length(slope), least_squared);
 }
 
 // Where a ray along dir from a surface at p (its normal n) begins in the field: off the surface by more than a ray

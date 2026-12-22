@@ -10,6 +10,7 @@
 //   4  its intensity (xyz), 1 if it bends reflections to its box
 //   5  its rank
 // Included by lit.fxs after sky-ambient.fxs, which brings the atlas and its reading.
+#include "numbers.fxs"
 private vec3 probe_diffuse_sum;
 private vec3 probe_specular_sum;
 private vec3 probe_coat_sum;
@@ -33,7 +34,7 @@ ivec2 probe_block_corner(uint slot) {
 vec3 probe_lookup(vec3 way, vec3 p, vec4 middle, vec4 captured, vec4 box, vec4 look) {
     vec3 result = way;
     if (look.w > 0.5) {
-        vec3 inverse_way = vec3(1.0) / (way + vec3(0.000001));
+        vec3 inverse_way = vec3(1.0) / (way + vec3(least_squared));
         vec3 low = (middle.xyz - box.xyz - p) * inverse_way;
         vec3 high = (middle.xyz + box.xyz - p) * inverse_way;
         vec3 far_side = max(low, high);
@@ -46,15 +47,15 @@ vec3 probe_lookup(vec3 way, vec3 p, vec4 middle, vec4 captured, vec4 box, vec4 l
 // Takes what the probe `index` gives a surface at p with the normal n, reflecting `mirrored` (and the coat's `coated`, when it
 // has one), if its box holds p.
 void probe_take(uint index, vec3 p, vec3 n, vec3 mirrored, vec3 coated, float roughness, float coat_roughness, bool has_coat) {
-    vec4 middle = light_at(index, 0u);
-    vec4 box = light_at(index, 3u);
+    vec4 middle = light_at(index, light_texel_place);
+    vec4 box = light_at(index, light_texel_shape);
     vec3 inside = abs(p - middle.xyz);
     vec3 room = box.xyz - inside;
-    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, 0.0001), 0.0, 1.0);
+    float fade = clamp(min(room.x, min(room.y, room.z)) / max(box.w, least_length), 0.0, 1.0);
     if (fade > 0.0) {
-        vec4 captured = light_at(index, 2u);
-        vec4 look = light_at(index, 4u);
-        float weight = fade * light_at(index, 5u).x;
+        vec4 captured = light_at(index, light_texel_colour);
+        vec4 look = light_at(index, light_texel_right);
+        float weight = fade * light_at(index, light_texel_up).x;
         ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
         int side = int(probe_block_side);
         probe_specular_sum = probe_specular_sum + environment_specular(corner, side, probe_lookup(mirrored, p, middle, captured, box, look), roughness) * (look.xyz * weight);

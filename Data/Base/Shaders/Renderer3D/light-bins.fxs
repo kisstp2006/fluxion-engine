@@ -2,6 +2,7 @@
 // The bins that say which lights and decals reach a pixel (Drobot 2017): the lights in each tile of the screen, sixteen
 // to a word, and the range of lights in each bin of depth along the view, and the walk over a pixel's lights. Included
 // after lights.fxs by the passes that light what the screen sees; the fog's passes read lights.fxs without it.
+#include "numbers.fxs"
 
 texture2d light_tiles : 4;
 texture2d depth_bins : 5;
@@ -68,7 +69,7 @@ uint light_walk_step() {
         walk_low = walk_word * bit_lanes;
         uint bits = tile_word(walk_tile, walk_word);
         if (walk_first > walk_low) {
-            bits = bits & ((65535u << (walk_first - walk_low)) & 65535u);
+            bits = bits & ((half_word_full << (walk_first - walk_low)) & half_word_full);
         }
         if (walk_last < walk_low + bit_lanes - 1u) {
             bits = bits & ((2u << (walk_last - walk_low)) - 1u);

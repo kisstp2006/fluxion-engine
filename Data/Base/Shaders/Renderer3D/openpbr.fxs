@@ -12,6 +12,7 @@
 // on the screen, and what transmission lets through is read through the pass's light_behind. Included by lit.fxs, which calls
 // open_read and open_view once a pixel and open_shine, open_area and open_around for its lights; reads the material's
 // texels 16 to 36 (look.fxs).
+#include "numbers.fxs"
 
 // The smoothest a lobe is let be.
 const float open_least_roughness = 0.045;
@@ -87,7 +88,7 @@ vec2 open_mapped_way(float code, vec2 uv, vec2 otherwise) {
     vec2 result = otherwise;
     if (code >= 0.0) {
         vec2 way = picture_numbers(floor(code * 0.25), uv).rg * 2.0 - vec2(1.0);
-        if (dot(way, way) > 0.0001) {
+        if (dot(way, way) > least_length) {
             result = normalize(way);
         }
     }
@@ -97,23 +98,23 @@ vec2 open_mapped_way(float code, vec2 uv, vec2 otherwise) {
 // The material's numbers times their pictures, kept for the lights; what the base colour, the specular roughness,
 // the metalness and the alpha are times.
 vec4 open_read(uint material, vec2 uv) {
-    vec4 base_values = material_at(material, 20u);
-    vec4 specular = material_at(material, 21u);
-    vec4 coat = material_at(material, 22u);
-    vec4 coat_more = material_at(material, 23u);
-    vec4 fuzz = material_at(material, 24u);
-    vec4 fuzz_film = material_at(material, 25u);
-    vec4 transmit = material_at(material, 26u);
-    vec4 scatter = material_at(material, 28u);
-    vec4 subsurface = material_at(material, 16u);
-    vec4 subsurface_colour = material_at(material, 17u);
+    vec4 base_values = material_at(material, material_texel_open_base);
+    vec4 specular = material_at(material, material_texel_open_specular);
+    vec4 coat = material_at(material, material_texel_open_coat);
+    vec4 coat_more = material_at(material, material_texel_open_coat_more);
+    vec4 fuzz = material_at(material, material_texel_open_fuzz);
+    vec4 fuzz_film = material_at(material, material_texel_open_film);
+    vec4 transmit = material_at(material, material_texel_open_transmission);
+    vec4 scatter = material_at(material, material_texel_open_scatter);
+    vec4 subsurface = material_at(material, material_texel_subsurface);
+    vec4 subsurface_colour = material_at(material, material_texel_subsurface_colour);
     // The pictures' codes in OpenPbrInput's order, four a texel.
-    vec4 maps_base = material_at(material, 30u);
-    vec4 maps_specular = material_at(material, 31u);
-    vec4 maps_coat = material_at(material, 32u);
-    vec4 maps_fuzz = material_at(material, 33u);
-    vec4 maps_film = material_at(material, 34u);
-    vec4 maps_colours = material_at(material, 35u);
+    vec4 maps_base = material_at(material, material_texel_open_maps);
+    vec4 maps_specular = material_at(material, material_texel_open_maps + 1u);
+    vec4 maps_coat = material_at(material, material_texel_open_maps + 2u);
+    vec4 maps_fuzz = material_at(material, material_texel_open_maps + 3u);
+    vec4 maps_film = material_at(material, material_texel_open_maps + 4u);
+    vec4 maps_colours = material_at(material, material_texel_open_maps + 5u);
     open_drawn = 1u;
     open_base = vec4(base_values.y * open_mapped(maps_base.z, uv), base_values.w * open_mapped(maps_specular.y, uv), 0.0, scatter.w);
     open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * open_mapped(maps_base.w, uv));
@@ -128,7 +129,7 @@ vec4 open_read(uint material, vec2 uv) {
         open_fuzz_film.y = 0.0;
     }
     open_transmit = vec4(transmit.rgb * open_mapped_colour(maps_film.w, uv), transmit.w * open_mapped(maps_specular.z, uv));
-    open_medium = material_at(material, 27u);
+    open_medium = material_at(material, material_texel_open_medium);
     open_scatter = scatter.rgb;
     open_sub = vec4(subsurface_colour.rgb * open_mapped_colour(maps_colours.x, uv), subsurface.x * open_mapped(maps_specular.w, uv));
     return vec4(base_values.x * open_mapped(maps_base.x, uv), open_mapped(maps_specular.x, uv), open_mapped(maps_base.y, uv),
@@ -220,7 +221,7 @@ float open_visible(float n_v, float n_l, float alpha) {
     float alpha_squared = alpha * alpha;
     float at_light = sqrt(alpha_squared + (1.0 - alpha_squared) * n_l * n_l);
     float at_view = sqrt(alpha_squared + (1.0 - alpha_squared) * n_v * n_v);
-    return 0.5 / max(at_light * n_v + at_view * n_l, 0.0001);
+    return 0.5 / max(at_light * n_v + at_view * n_l, least_length);
 }
 
 // The metal's Fresnel: F82-tint, its edge tinted by the specular colour.
@@ -246,7 +247,7 @@ vec3 open_metal(vec3 colour, float cosine) {
 // bent as F82 bends it there.
 vec3 open_metal_whole(vec3 colour, float n_v, vec2 albedo_fit, vec3 at_view) {
     vec3 schlick_curve = colour + (vec3(1.0) - colour) * open_fifth(1.0 - n_v);
-    return (colour * albedo_fit.x + vec3(albedo_fit.y)) * (at_view / max(schlick_curve, vec3(0.0001)));
+    return (colour * albedo_fit.x + vec3(albedo_fit.y)) * (at_view / max(schlick_curve, vec3(least_length)));
 }
 
 // Belcour and Barla's fit of what a film's path difference gives, in XYZ.
@@ -345,7 +346,7 @@ float open_fujii_albedo(float cosine, float roughness) {
     float scale = 1.0 / (1.0 + 0.28779 * roughness);
     float sine = sqrt(max(1.0 - cosine * cosine, 0.0));
     float shape = sine * (acos(clamp(cosine, -1.0, 1.0)) - sine * cosine)
-        + 2.0 * (sine / max(cosine, 0.0001) * (1.0 - sine * sine * sine) - sine) / 3.0;
+        + 2.0 * (sine / max(cosine, least_length) * (1.0 - sine * sine * sine) - sine) / 3.0;
     return scale + roughness * scale * shape * inverse_pi;
 }
 
@@ -354,13 +355,13 @@ vec3 open_diffuse(vec3 colour, float n_v, float n_l, float l_v, float roughness)
     vec3 result = colour;
     if (roughness > 0.0) {
         float between = l_v - n_l * n_v;
-        float over = between > 0.0 ? between / max(max(n_l, n_v), 0.0001) : between;
+        float over = between > 0.0 ? between / max(max(n_l, n_v), least_length) : between;
         float scale = 1.0 / (1.0 + 0.28779 * roughness);
         vec3 single = colour * (scale * (1.0 + roughness * over));
         float mean = scale * (1.0 + 0.07250 * roughness);
         vec3 many = colour * colour * mean / (vec3(1.0) - colour * max(1.0 - mean, 0.0));
-        result = single + many * (max(1.0 - open_fujii_albedo(n_v, roughness), 0.0001) * max(1.0 - open_fujii_albedo(n_l, roughness), 0.0001)
-                                  / max(1.0 - mean, 0.0001));
+        result = single + many * (max(1.0 - open_fujii_albedo(n_v, roughness), least_length) * max(1.0 - open_fujii_albedo(n_l, roughness), least_length)
+                                  / max(1.0 - mean, least_length));
     }
     return result;
 }
@@ -399,7 +400,7 @@ float open_fuzz_lean(float cosine, float roughness) {
 vec3 open_view_across(vec3 n, vec3 v) {
     vec3 flat_view = v - n * dot(n, v);
     float flat_length = length(flat_view);
-    return flat_length > 0.0001 ? flat_view / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    return flat_length > least_length ? flat_view / flat_length : normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
 }
 
 // The fuzz's lobe times n.l, its albedo left out: the LTC's, seen at v, from l.
@@ -409,7 +410,7 @@ float open_fuzz_lobe(vec3 n, vec3 v, vec3 l, float n_v, float roughness) {
     float lean = open_fuzz_lean(n_v, roughness);
     float n_l = dot(l, n);
     vec3 turned = vec3(scale * dot(l, x_axis) + lean * n_l, scale * dot(l, cross(n, x_axis)), n_l);
-    float stretch = scale / max(dot(turned, turned), 0.000001);
+    float stretch = scale / max(dot(turned, turned), least_squared);
     return max(turned.z, 0.0) * inverse_pi * stretch * stretch;
 }
 
@@ -430,7 +431,7 @@ vec3 open_under_coat(vec3 albedo, float metallic, float n_v) {
         float mirrored = (open_coat_gloss.z * albedo_fit.x + albedo_fit.y) * open_kept(albedo_fit, vec3(open_fresnel(n_v, open_coat_gloss.w))).x;
         float inside_reflected = open_coat_dark.y;
         vec3 under = mix(open_scatter_colour(albedo), albedo * open_specular.w, metallic);
-        vec3 dark = vec3(1.0 - inside_reflected) / max(vec3(1.0) - under * inside_reflected, vec3(0.0001));
+        vec3 dark = vec3(1.0 - inside_reflected) / max(vec3(1.0) - under * inside_reflected, vec3(least_length));
         dark = mix(vec3(1.0), dark, weight * open_coat_dark.x);
         result = mix(vec3(1.0), open_coat.rgb, weight) * (1.0 - weight * clamp(mirrored, 0.0, 1.0)) * dark;
     }
@@ -469,19 +470,19 @@ void open_view(uint material, vec2 uv, vec3 n, vec3 v, vec3 vertex_normal, vec3 
     open_coat_along = vec3(0.0);
     bool grained = open_base.y > 0.0 || open_coat_gloss.y > 0.0;
     if ((open_coat.w > 0.0 || grained) && dot(tangent, tangent) > 0.001) {
-        vec4 maps_colours = material_at(material, 35u);
+        vec4 maps_colours = material_at(material, material_texel_open_maps + 5u);
         if (maps_colours.w >= 0.0) {
             open_coat_normal = mapped_normal(picture_numbers(floor(maps_colours.w * 0.25), uv).xyz, 1.0, tangent, bitangent, vertex_normal);
         }
         if (grained) {
-            vec4 maps_ways = material_at(material, 36u);
-            float turn = material_at(material, 29u).x;
+            vec4 maps_ways = material_at(material, material_texel_open_maps + 6u);
+            float turn = material_at(material, material_texel_open_turn).x;
             vec2 way = open_mapped_way(maps_ways.x, uv, vec2(1.0, 0.0));
             open_along = open_turned_way(way, turn, tangent, bitangent);
             open_coat_along = open_turned_way(open_mapped_way(maps_ways.y, uv, way), turn, tangent, bitangent);
         }
     }
-    float n_v = clamp(dot(n, v), 0.0001, 1.0);
+    float n_v = clamp(dot(n, v), least_length, 1.0);
     float rough = open_roughened(roughness);
     vec2 alphas = open_alphas(rough, open_base.y);
     float mean = sqrt(alphas.x * alphas.y);
@@ -512,7 +513,7 @@ vec3 open_shine(vec3 n, vec3 v, vec3 l, float n_l, float spread, float gloss, ve
     float coat_signed = dot(open_coat_normal, l);
     vec3 result = vec3(0.0);
     if (n_l > 0.0 || signed_gloss > 0.0 || (open_coat.w > 0.0 && coat_signed > 0.0)) {
-        float gloss_n_l = max(signed_gloss, 0.0001);
+        float gloss_n_l = max(signed_gloss, least_length);
         vec3 h = normalize(v + l);
         float n_v = open_lobe.x;
         float h_v = clamp(dot(h, v), 0.0, 1.0);
@@ -540,10 +541,10 @@ vec3 open_shine(vec3 n, vec3 v, vec3 l, float n_l, float spread, float gloss, ve
         vec3 layers = vec3(1.0);
         vec3 over = vec3(0.0);
         if (open_coat.w > 0.0) {
-            float coat_v = max(dot(open_coat_normal, v), 0.0001);
+            float coat_v = max(dot(open_coat_normal, v), least_length);
             layers = open_under_coat(albedo, metallic, coat_v);
             if (coat_signed > 0.0) {
-                float coat_n_l = max(coat_signed, 0.0001);
+                float coat_n_l = max(coat_signed, least_length);
                 vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
                 float coat_mean = sqrt(coat_alphas.x * coat_alphas.y);
                 float coat_fresnel = open_fresnel(h_v, open_coat_gloss.w);
@@ -600,7 +601,7 @@ void open_area_lobes(vec3 n, vec3 v, vec3 x_axis, vec3 y_axis) {
         vec3 grain = normalize(open_along - n * dot(n, open_along));
         vec2 in_lobe = normalize(vec2(dot(lobe_x, grain), dot(lobe_y, grain)));
         float mean_alpha = max(rough, open_least_roughness) * max(rough, open_least_roughness);
-        vec2 by = vec2(mean_alpha) / max(alphas, vec2(0.0001)) - vec2(1.0);
+        vec2 by = vec2(mean_alpha) / max(alphas, vec2(least_length)) - vec2(1.0);
         vec3 drawn_x = open_drawn_x(lobe_x, lobe_y, in_lobe, by);
         lobe_y = open_drawn_y(lobe_x, lobe_y, in_lobe, by);
         lobe_x = drawn_x;
@@ -612,7 +613,7 @@ void open_area_lobes(vec3 n, vec3 v, vec3 x_axis, vec3 y_axis) {
     open_area_coat_whole = 0.0;
     if (open_coat.w > 0.0) {
         vec3 coat_n = open_coat_normal;
-        float coat_v = clamp(dot(coat_n, v), 0.0001, 1.0);
+        float coat_v = clamp(dot(coat_n, v), least_length, 1.0);
         open_area_layers = open_under_coat(open_albedo, open_metallic, coat_v);
         vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
         vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));
@@ -626,7 +627,7 @@ void open_area_lobes(vec3 n, vec3 v, vec3 x_axis, vec3 y_axis) {
             vec3 coat_grain = normalize(open_coat_along - coat_n * dot(coat_n, open_coat_along));
             vec2 in_lobe = normalize(vec2(dot(coat_x, coat_grain), dot(coat_y, coat_grain)));
             float mean_alpha = max(open_coat_gloss.x, open_least_roughness) * max(open_coat_gloss.x, open_least_roughness);
-            vec2 by = vec2(mean_alpha) / max(coat_alphas, vec2(0.0001)) - vec2(1.0);
+            vec2 by = vec2(mean_alpha) / max(coat_alphas, vec2(least_length)) - vec2(1.0);
             vec3 drawn_x = open_drawn_x(coat_x, coat_y, in_lobe, by);
             coat_y = open_drawn_y(coat_x, coat_y, in_lobe, by);
             coat_x = drawn_x;
@@ -710,7 +711,7 @@ vec3 open_transmitted(vec3 here, vec3 n, vec3 v, float roughness, vec3 around) {
     if (open_medium.x > 0.0 && !thin) {
         // Beer's law, along the slant of the ray through the depth it says.
         float cosine = max(dot(n, v), 0.05);
-        tint = pow(max(tint, vec3(0.0001)), vec3(1.0 / sqrt(max(1.0 - (1.0 - cosine * cosine) / (ior * ior), 0.01))));
+        tint = pow(max(tint, vec3(least_length)), vec3(1.0 / sqrt(max(1.0 - (1.0 - cosine * cosine) / (ior * ior), 0.01))));
     }
     float forward = 1.0 + open_medium.w * dot(n, v) * 0.5;
     return seen * tint + open_scatter * around * forward;
@@ -741,7 +742,7 @@ vec3 open_around(vec3 here, vec3 n, vec3 v, vec3 around, vec3 glossy, vec3 coate
     vec3 layers = vec3(1.0);
     vec3 over = vec3(0.0);
     if (open_coat.w > 0.0) {
-        float coat_v = max(dot(open_coat_normal, v), 0.0001);
+        float coat_v = max(dot(open_coat_normal, v), least_length);
         layers = open_under_coat(albedo, metallic, coat_v);
         vec2 coat_alphas = open_alphas(open_coat_gloss.x, open_coat_gloss.y);
         vec2 coat_fit = open_lobe_albedo(coat_v, sqrt(coat_alphas.x * coat_alphas.y));

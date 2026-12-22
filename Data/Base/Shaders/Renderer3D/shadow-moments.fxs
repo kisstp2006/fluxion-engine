@@ -73,7 +73,7 @@ float moment_shadow_of(uint view, bool perspective, vec3 p) {
 // How lit p is by a light, by its moments: a sun's sharpest cascade that holds p, a lamp's view or cube side, whichever
 // way l (toward the light) says.
 float moment_shadow(uint light, bool sun, vec3 p, vec3 l) {
-    vec4 shadow = light_at(light, 7u);
+    vec4 shadow = light_at(light, light_texel_shadow);
     float result = 1.0;
     if ((light_flags & lights_have_shadows) != 0u && shadow.y > 0.5) {
         uint first = uint(shadow.x + 0.5);

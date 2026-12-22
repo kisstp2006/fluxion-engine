@@ -14,6 +14,17 @@ internal enum ButtonKind { Plain, Primary, Quiet }
 /// <summary>The wizard's colours, fonts and small widgets.</summary>
 internal static class Look
 {
+    /// <summary>The rounding of large things, cards and boxes, and of the smallest, chips and ticks.</summary>
+    internal const float CardRounding = 7, ChipRounding = 4;
+    internal const float ButtonHeight = 34, LargeButtonHeight = 36, RowHeight = 32, ToggleHeight = 28, ChipHeight = 18;
+    /// <summary>An icon's side, the room it takes before a word, and the room it takes in a field.</summary>
+    private const float IconSide = 16, IconRoom = 24, FieldIconRoom = 32;
+    private const float ScrollbarWidth = 10, FocusedLine = 1.5f, ChipPadding = 6;
+    /// <summary>From a row's edge to its icon's middle and its word, and from its end to its chip.</summary>
+    private const float RowIcon = 18, RowText = 36, RowEnd = 8;
+    /// <summary>From a toggle's edge to its box and its word.</summary>
+    private const float ToggleBox = 8, ToggleText = 34;
+    private static readonly Vector2 FieldPadding = new(10, 8);
     internal static readonly uint Ground = Pack(12, 13, 15), Surface = Pack(19, 20, 23), Panel = Pack(26, 28, 33),
         Raised = Pack(36, 38, 45), Hover = Pack(46, 49, 57), Line = Pack(38, 40, 46), Edge = Pack(58, 61, 70),
         Text = Pack(240, 242, 245), Dim = Pack(152, 157, 167), Faint = Pack(116, 121, 131),
@@ -23,7 +34,7 @@ internal static class Look
     internal const float Rounding = 5;
     // A click on another widget must also commit the text field being edited.
     private const GuiButtonFlags Click = GuiButtonFlags.AllowWhenBlockedByActiveItem;
-    private const float Small = 12, Body = 14, Large = 16, Huge = 22;
+    private const float Tiny = 11, Small = 12, Body = 14, Large = 16, Huge = 22;
     private static GuiFont? _regular, _strong, _title;
 
     internal static GuiFont? Strong => _strong;
@@ -49,11 +60,11 @@ internal static class Look
         var style = Gui.GetStyle();
         style.WindowPadding = Vector2.Zero;
         style.WindowBorderSize = style.WindowRounding = style.ChildBorderSize = 0;
-        style.FramePadding = new(10, 8);
+        style.FramePadding = FieldPadding;
         style.FrameRounding = Rounding;
         style.FrameBorderSize = 1;
-        style.ScrollbarSize = 10;
-        style.ScrollbarRounding = 5;
+        style.ScrollbarSize = ScrollbarWidth;
+        style.ScrollbarRounding = ScrollbarWidth / 2;
         void Set(GuiCol index, uint color) => style.Colors[(int)index] = Unpack(color);
         Set(GuiCol.Text, Text);
         Set(GuiCol.TextDisabled, Faint);
@@ -80,7 +91,7 @@ internal static class Look
 
     internal static void Title(Vector2 at, string text) => Label(at, text, Text, _title, Huge);
     internal static void Heading(Vector2 at, string text) => Label(at, text, Text, _strong, Large);
-    internal static void Section(Vector2 at, string text) => Label(at, text.ToUpperInvariant(), AccentText, _strong, 11);
+    internal static void Section(Vector2 at, string text) => Label(at, text.ToUpperInvariant(), AccentText, _strong, Tiny);
     internal static void Note(Vector2 at, string text, uint color, float wrap = 0) => Label(at, text, color, null, Small, wrap);
 
     internal static Vector2 Measure(string text, float size = Body, float wrap = 0, GuiFont? font = null) =>
@@ -113,7 +124,7 @@ internal static class Look
     }
 
     internal static bool Button(string text, Vector2 at, float width, ButtonKind kind = ButtonKind.Plain, Icon icon = Icon.None,
-        bool enabled = true, float height = 34)
+        bool enabled = true, float height = ButtonHeight)
     {
         var size = new Vector2(width, height);
         Gui.BeginDisabled(!enabled);
@@ -133,9 +144,9 @@ internal static class Look
         draw.AddRect(at, at + size, edge, Rounding);
         var font = kind == ButtonKind.Primary ? _strong : _regular;
         var text2 = Measure(text, Body, font: font);
-        var mark = icon == Icon.None ? 0 : text.Length == 0 ? 16 : 24;
+        var mark = icon == Icon.None ? 0 : text.Length == 0 ? IconSide : IconRoom;
         var x = at.X + (width - text2.X - mark) / 2;
-        if (icon != Icon.None) Draw(icon, new(x + 8, at.Y + height / 2), color);
+        if (icon != Icon.None) Draw(icon, new(x + IconSide / 2, at.Y + height / 2), color);
         Label(new(x + mark, at.Y + (height - text2.Y) / 2), text, color, font);
         return pressed && enabled;
     }
@@ -145,52 +156,52 @@ internal static class Look
         Gui.SetCursorScreenPos(at);
         Gui.SetNextItemWidth(width);
         Gui.PushStyleColor(GuiCol.Border, wrong ? Bad : Edge);
-        if (icon != Icon.None) Gui.PushStyleVar(GuiStyleVar.FramePadding, new Vector2(32, 8));
+        if (icon != Icon.None) Gui.PushStyleVar(GuiStyleVar.FramePadding, FieldPadding with { X = FieldIconRoom });
         var changed = Gui.InputTextWithHint("##" + id, hint, ref value);
         if (icon != Icon.None) Gui.PopStyleVar();
         Gui.PopStyleColor();
         // An earlier widget must be able to take focus in one click on the next frame.
         Gui.SetItemAllowOverlap();
         var draw = Gui.GetWindowDrawList();
-        if (Gui.IsItemActive()) draw.AddRect(at, at + new Vector2(width, Gui.GetFrameHeight()), wrong ? Bad : Accent, Rounding, thickness: 1.5f);
-        if (icon != Icon.None) Draw(icon, at + new Vector2(17, Gui.GetFrameHeight() / 2), Faint);
+        if (Gui.IsItemActive()) draw.AddRect(at, at + new Vector2(width, Gui.GetFrameHeight()), wrong ? Bad : Accent, Rounding, thickness: FocusedLine);
+        if (icon != Icon.None) Draw(icon, at + new Vector2((FieldIconRoom + 2) / 2, Gui.GetFrameHeight() / 2), Faint);
         return changed;
     }
 
     internal static bool NavigationRow(string text, int count, Icon icon, bool active, Vector2 at, float width)
     {
-        var size = new Vector2(width, 32);
+        var size = new Vector2(width, RowHeight);
         var pressed = Hit("##nav-" + text, at, size, out var hovered);
         if (active || hovered) Gui.GetWindowDrawList().AddRectFilled(at, at + size, active ? Selected : Raised, Rounding);
         var color = active || hovered ? Text : Dim;
-        Draw(icon, at + new Vector2(18, 16), color);
-        Label(at + new Vector2(36, 7), text, color);
-        Chip(at + new Vector2(width - 8, 7), count.ToString(), right: true);
+        Draw(icon, at + new Vector2(RowIcon, RowHeight / 2), color);
+        Label(at + new Vector2(RowText, (RowHeight - ChipHeight) / 2), text, color);
+        Chip(at + new Vector2(width - RowEnd, (RowHeight - ChipHeight) / 2), count.ToString(), right: true);
         return pressed;
     }
 
     /// <summary>A small tag; gives its width. <paramref name="right"/> puts its right edge at the place given.</summary>
     internal static float Chip(Vector2 at, string text, bool right = false, uint? color = null)
     {
-        var width = Measure(text, 11).X + 12;
+        var width = Measure(text, Tiny).X + 2 * ChipPadding;
         if (right) at.X -= width;
-        Gui.GetWindowDrawList().AddRectFilled(at, at + new Vector2(width, 18), Raised, 4);
-        Label(at + new Vector2(6, 2), text, color ?? Dim, null, 11);
+        Gui.GetWindowDrawList().AddRectFilled(at, at + new Vector2(width, ChipHeight), Raised, ChipRounding);
+        Label(at + new Vector2(ChipPadding, 2), text, color ?? Dim, null, Tiny);
         return width;
     }
 
     internal static bool Toggle(string id, string text, Vector2 at, float width, bool on, bool locked)
     {
-        var pressed = Hit("##toggle-" + id, at, new(width, 28), out var hovered);
+        var pressed = Hit("##toggle-" + id, at, new(width, ToggleHeight), out var hovered);
         var draw = Gui.GetWindowDrawList();
-        if (hovered) draw.AddRectFilled(at, at + new Vector2(width, 28), Raised, Rounding);
-        var box = at + new Vector2(8, 6);
-        var end = box + new Vector2(16, 16);
-        draw.AddRectFilled(box, end, on ? locked ? Selected : Accent : Ground, 4);
-        if (!on) draw.AddRect(box, end, Edge, 4);
+        if (hovered) draw.AddRectFilled(at, at + new Vector2(width, ToggleHeight), Raised, Rounding);
+        var box = at + new Vector2(ToggleBox, (ToggleHeight - IconSide) / 2);
+        var end = box + new Vector2(IconSide);
+        draw.AddRectFilled(box, end, on ? locked ? Selected : Accent : Ground, ChipRounding);
+        if (!on) draw.AddRect(box, end, Edge, ChipRounding);
         else Draw(Icon.Check, (box + end) / 2, Text);
-        Label(at + new Vector2(34, 5), text, on ? Text : Dim);
-        if (locked) Chip(at + new Vector2(width - 8, 5), "required", right: true);
+        Label(at + new Vector2(ToggleText, (ToggleHeight - ChipHeight) / 2), text, on ? Text : Dim);
+        if (locked) Chip(at + new Vector2(width - RowEnd, (ToggleHeight - ChipHeight) / 2), "required", right: true);
         return pressed && !locked;
     }
 

@@ -616,15 +616,21 @@ static class Xr
         check(drawing, $"{path}: the headset draws the frames before the steady ones");
         // The renderer's own frame is left out: only the headset's calls are weighed.
         var drawn = 0;
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var (begun, ended, worstFrame, worst) = (0L, 0L, 0, 0L);
         for (var frame = 0; frame < SteadyFrames; frame++)
         {
+            var before = GC.GetAllocatedBytesForCurrentThread();
             headset.BeginFrame();
             drawn += headset.IsDrawing ? 1 : 0;
+            var between = GC.GetAllocatedBytesForCurrentThread();
             headset.EndFrame(drawn: true, Near, Far);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            begun += between - before;
+            ended += after - between;
+            if (after - before > worst) (worst, worstFrame) = (after - before, frame);
         }
-        allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
-        check(drawn == SteadyFrames && allocated == 0, $"{path}: a steady headset frame takes no memory: {allocated} bytes over {drawn} drawn frames");
+        var allocated = begun + ended;
+        check(drawn == SteadyFrames && allocated == 0, $"{path}: a steady headset frame takes no memory: {begun} bytes beginning and {ended} ending {drawn} drawn frames, {worst} of them in frame {worstFrame}");
     }
 
     /// <summary>TheFrameIsTimed: the GPU's time over the frame is read through the headset, and holds both eyes' own.</summary>

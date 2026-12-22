@@ -16,6 +16,8 @@ namespace Fluxion.Renderer3D;
 /// those shadows, each a slot of its own of a uniform buffer (toon-draw.fxs).</summary>
 internal sealed class ToonRenderer3D : IDisposable
 {
+    /// <summary>The shortest a character may be, in metres.</summary>
+    private const float LeastHeight = 0.01f;
     /// <summary>The uniform slot of the toon block, that of a toon draw's numbers, and the texture slot of the atlas in
     /// the opaque lit passes.</summary>
     public const uint UniformSlot = 6, DrawSlot = 4, AtlasSlot = 14;
@@ -253,7 +255,7 @@ internal sealed class ToonRenderer3D : IDisposable
                 if (characters[row].OwnShadow && (byKey || mainSun >= 0) && _tiles < MostTiles)
                 {
                     var scale = MathF.Max(root.Scale.X, MathF.Max(root.Scale.Y, root.Scale.Z));
-                    var reach = MathF.Max(characters[row].Height, 0.01f) * scale;
+                    var reach = MathF.Max(characters[row].Height, LeastHeight) * scale;
                     var middle = root.Position + Vector3.UnitY * (reach * MiddleShare);
                     WriteOwnShadow(texels, _tiles, middle, reach * SphereShare, byKey ? key : toward, byKey ? FromKey : FromSun);
                     _tileOf[slot] = _tiles;
@@ -268,7 +270,7 @@ internal sealed class ToonRenderer3D : IDisposable
         LineReach = MathF.Max(MathF.Floor(settings.LineWidest * lineScale + 0.5f), 1);
         var header = MemoryMarshal.Cast<byte, Vector4>(_block.AsSpan(0, HeaderBytes));
         header[0] = new Vector4(MathF.Max(settings.Bands, 0), MathF.Max(settings.Floor, 0), settings.OwnTonemap ? (float)settings.Tonemap : -1, 0);
-        header[1] = new Vector4(settings.LineWidth * lineScale, MathF.Max(settings.LineDepth, 0.0001f), MathF.Max(settings.LineCrease, 0),
+        header[1] = new Vector4(settings.LineWidth * lineScale, MathF.Max(settings.LineDepth, Least.Near), MathF.Max(settings.LineCrease, 0),
             Math.Clamp(settings.LineStrength, 0, 1));
         header[2] = new Vector4(settings.LineColor.LinearRgb, settings.LineWidest * lineScale);
         header[3] = new Vector4(night, mainSun, 0, 0);
@@ -298,7 +300,7 @@ internal sealed class ToonRenderer3D : IDisposable
             {
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 ref readonly var light = ref lights[row];
-                var shines = Vector3.Dot(light.Color.LinearRgb, new Vector3(0.2126f, 0.7152f, 0.0722f)) * light.Illuminance;
+                var shines = Color.Luminance(light.Color.LinearRgb) * light.Illuminance;
                 if (shines > brightest) (index, brightest, toward) = (at, shines, -placed.Forward);
                 if (light.Body == CelestialBody3D.Sun)
                 {
@@ -341,7 +343,7 @@ internal sealed class ToonRenderer3D : IDisposable
     private static void WriteOwnShadow(Span<Vector4> texels, int tile, Vector3 middle, float radius, Vector3 toward, float from)
     {
         var along = -Vector3.Normalize(toward);
-        var helper = MathF.Abs(along.Y) < 0.99f ? Vector3.UnitY : Vector3.UnitX;
+        var helper = Axes.Beside(along);
         var across = Vector3.Normalize(Vector3.Cross(helper, along));
         var down = Vector3.Cross(along, across);
         var texel = 2 * radius / TileSide;
@@ -482,7 +484,7 @@ internal sealed class ToonRenderer3D : IDisposable
         list.SetTexture(0, depth, point);
         list.SetTexture(1, normals, point);
         list.SetStorageTexture(0, light);
-        list.Dispatch((width + group - 1) / group, (height + group - 1) / group);
+        list.Dispatch(ThreadGroups.For(width, group), ThreadGroups.For(height, group));
     }
 
     private bool InView(Vector4 sphere)

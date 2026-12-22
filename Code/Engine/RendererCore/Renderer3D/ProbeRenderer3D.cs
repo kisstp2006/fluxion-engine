@@ -115,8 +115,7 @@ internal sealed class ProbeRenderer3D : IDisposable
     /// place of its own) reads the same from wherever a probe saw.</summary>
     private void WriteJobs()
     {
-        // Light exposed at an EV100 is the nits times one over 1.2 times two to the EV100: this brings it back.
-        var nitsPerExposed = 1.2f * MathF.Pow(2, CaptureEv100);
+        var nitsPerExposed = Exposures.NitsAt(CaptureEv100);
         Span<Vector4> job = stackalloc Vector4[1];
         for (var face = 0; face < FaceCount; face++)
         {
@@ -274,7 +273,7 @@ internal sealed class ProbeRenderer3D : IDisposable
         var capture = _capture ??= new SceneRenderer3D(graphics, _resources, _path, _owner);
         capture.World = world;
         var probe = found.Probe;
-        var lens = _faceLens with { Near = MathF.Max(probe.Near, 1e-3f), Far = MathF.Max(probe.Far, probe.Near * 2), CullMask = probe.CullMask };
+        var lens = _faceLens with { Near = MathF.Max(probe.Near, Least.Size), Far = MathF.Max(probe.Far, probe.Near * 2), CullMask = probe.CullMask };
         var from = found.Placed.Position + probe.CaptureOffset;
         capture.Capture = new ProbeCapture3D(lens, Transform3D.At(from) with { Rotation = _faceTurns[face] }, CaptureEv100, probe.Shadows, _copies[face]);
         try

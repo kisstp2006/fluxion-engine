@@ -3,6 +3,7 @@
 // probe at a whole place g of the world is in slot g modulo the grid), what each was last (where in the world, and
 // how far it was pushed out of what it stood in), and the rays each sends, the same 64 ways turned together each
 // frame. Included after gi-block.fxs.
+#include "numbers.fxs"
 
 // A probe's state: how far it is pushed from its place in metres (xyz) and whether it is lit (w); the whole place in
 // the world it was for (xyz), and the turn it was last lit (probe_turn), one more (w; nought: never).
@@ -63,7 +64,7 @@ bool probe_state_is(ivec4 kept, ivec3 place) {
 // Ray `ray` of 64: spread evenly over the sphere (a spherical Fibonacci set), then turned as this frame turns them.
 vec3 probe_ray(uint ray) {
     float index = float(ray);
-    float turn = 6.2831853 * fract(index * 0.618034);
+    float turn = two_pi * fract(index * 0.618034);
     float rise = 1.0 - (2.0 * index + 1.0) / float(gi_probe_rays);
     float across = sqrt(max(1.0 - rise * rise, 0.0));
     vec3 way = vec3(cos(turn) * across, sin(turn) * across, rise);

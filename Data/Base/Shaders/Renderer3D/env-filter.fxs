@@ -3,6 +3,7 @@
 // level 0 as it is, levels 1 to 4 the light a GGX lobe of roughness a quarter, a half, three quarters and one gathers
 // (importance sampled, each sample read from the scratch level its lobe's width asks for, Krivanek and Colbert 2008),
 // and level 5 the irradiance, what a surface facing each way is lit with over pi. The scratch map is at slot 0.
+#include "numbers.fxs"
 #include "octahedral.fxs"
 #include "env-job.fxs"
 
@@ -74,7 +75,7 @@ vec3 prefiltered(vec3 n, float roughness) {
             weight = weight + n_l;
         }
     }
-    return total / max(weight, 0.0001);
+    return total / max(weight, least_length);
 }
 
 // What a surface facing n is lit with over pi, from the scratch map's third level.

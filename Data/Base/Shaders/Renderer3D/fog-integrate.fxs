@@ -8,6 +8,7 @@
 // how much of what is behind still shows (a). Cells fog-inject.fxs left out add nothing. Where the cells are seen from
 // behind two eyes, each eye's cell takes theirs where its middle is, between their texels, so that each eye's grid holds
 // the fog where that eye sees it.
+#include "numbers.fxs"
 #include "lighting.fxs"
 #include "sky.fxs"
 #include "fog.fxs"
@@ -54,7 +55,7 @@ compute(8, 8) {
         vec4 near_world = fog_unproject * vec4(ndc, 1.0, 1.0);
         vec4 deep_world = fog_unproject * vec4(ndc, 0.5, 1.0);
         vec3 ray = normalize(deep_world.xyz / deep_world.w - near_world.xyz / near_world.w);
-        float metres_per_along = 1.0 / max(dot(ray, fog_forward.xyz), 0.0001);
+        float metres_per_along = 1.0 / max(dot(ray, fog_forward.xyz), least_length);
         bool air = (light_flags & lighting_has_sky) != 0u && sky_planet.w > 0.0;
         vec2 uv = min(pixel * fog_screen.zw, vec2(1.0));
         bool shared_cells = (fog_flags & fog_shared) != 0u;

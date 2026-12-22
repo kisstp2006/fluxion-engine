@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What the 3D renderer keeps on the GPU, laid out under std430 as Renderer3D's C# structs of the same names are.
 // Included by the shaders that read it, before their own buffers.
+#include "numbers.fxs"
 
 // A thing drawn: where it is now and where it was last frame, its bounds in the world, and what it draws with.
 struct Instance {
@@ -311,11 +312,11 @@ const uint meshlet_triangle_limit = 124u;
 
 // A vertex's lightmap UVs (Vertex.lightmap) put in its instance's place on the lightmap, packed as two 16-bit fractions.
 uint lightmap_word(uint uvs, vec4 place) {
-    vec2 at = clamp(vec2(float(uvs & 65535u), float(uvs >> 16u)) / 65535.0 * place.xy + place.zw, vec2(0.0), vec2(1.0));
-    return uint(at.x * 65535.0 + 0.5) | (uint(at.y * 65535.0 + 0.5) << 16u);
+    vec2 at = clamp(vec2(float(uvs & half_word_full), float(uvs >> 16u)) / half_word_steps * place.xy + place.zw, vec2(0.0), vec2(1.0));
+    return uint(at.x * half_word_steps + 0.5) | (uint(at.y * half_word_steps + 0.5) << 16u);
 }
 
 // A place on the lightmap from lightmap_word's packing.
 vec2 lightmap_place_of(uint word) {
-    return vec2(float(word & 65535u), float(word >> 16u)) / 65535.0;
+    return vec2(float(word & half_word_full), float(word >> 16u)) / half_word_steps;
 }

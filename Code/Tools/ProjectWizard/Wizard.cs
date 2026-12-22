@@ -14,6 +14,19 @@ using Gui = Fluxion.Gui.Gui;
 /// right and what will be made along the bottom.</summary>
 internal sealed class Wizard : IDisposable
 {
+    /// <summary>The sidebar: where its templates begin, from one heading to its rows and one row to the next, and the
+    /// height of the engine's part at its foot.</summary>
+    private const float TemplatesTop = 88, SectionStep = 22, RowStep = 34, EngineHeight = 100;
+    /// <summary>A card's picture: the CardWell it is in, its side, and the round tick on a chosen one.</summary>
+    private const float CardWell = 112, PreviewSide = 80, TickRadius = 9, TickInset = 20, CardPadding = 14;
+    /// <summary>The details: from a rule to what follows it, from a caption to its field, from a field to what follows it,
+    /// and from one module to the next.</summary>
+    private const float RuleStep = 18, CaptionStep = 20, FieldStep = 46, ModuleStep = 30, GroupGap = 10;
+    private const float SearchWidth = 240, TitleRoom = 200, CreateWidth = 160, OpenWidth = 156, FolderWidth = 144, BrowseWidth = 140;
+    /// <summary>The finished project's box: how wide it may be, half the height of all it shows, the round tick before its
+    /// title, and its facts' inset, first column and lines.</summary>
+    private const float CreatedWidth = 640, CreatedHalfHeight = 210, DoneRadius = 16, FactInset = 18, FactColumn = 110, FactLine = 28;
+    private static readonly Vector2 TooltipPadding = new(12, 10);
     private const float SidebarWidth = 224, DetailsWidth = 336, HeaderHeight = 72, FooterHeight = 66, Margin = 20;
     private const float CardHeight = 184, CardGap = 14, CardMinimum = 160;
     private const string AllGroups = "All templates";
@@ -155,23 +168,23 @@ internal sealed class Wizard : IDisposable
         const float edge = 12, width = SidebarWidth - 2 * edge;
         if (_catalog is not null)
         {
-            var y = 88f;
+            var y = TemplatesTop;
             Look.Section(new(Margin, y), "Templates");
-            y += 22;
+            y += SectionStep;
             // While a finished project is shown, choosing a group goes back to the templates.
             if (Look.NavigationRow(AllGroups, _catalog.Starters.Count, Icon.Grid, _group is null && !_created, new(edge, y), width)) Show(null);
             foreach (var group in _catalog.Starters.GroupBy(s => s.Group))
             {
-                y += 34;
+                y += RowStep;
                 if (Look.NavigationRow(group.Key, group.Count(), Icon.Folder, _group == group.Key && !_created, new(edge, y), width)) Show(group.Key);
             }
         }
 
-        var bottom = height - 100;
+        var bottom = height - EngineHeight;
         Look.Rule(new(edge, bottom), width);
         Look.Section(new(Margin, bottom + 14), "Engine");
         Look.Note(new(Margin, bottom + 32), Look.Shorten(_engine, SidebarWidth - 2 * Margin), Look.Dim);
-        if (Look.Button("Change engine", new(edge, bottom + 56), width, icon: Icon.Engine, enabled: _dialog is null, height: 32)) Browse(engine: true);
+        if (Look.Button("Change engine", new(edge, bottom + 56), width, icon: Icon.Engine, enabled: _dialog is null, height: Look.RowHeight)) Browse(engine: true);
     }
 
     private void Show(string? group)
@@ -183,7 +196,7 @@ internal sealed class Wizard : IDisposable
     private void Starters(Vector2 at, Vector2 size)
     {
         Look.Title(at + new Vector2(Margin, 22), "New project");
-        var search = Math.Min(240, size.X - 200);
+        var search = Math.Min(SearchWidth, size.X - TitleRoom);
         Look.Field("search", at + new Vector2(size.X - search - Margin, 19), search, ref _search, "Search templates", icon: Icon.Search);
 
         var found = _catalog!.Starters.Where(s => (_group is null || s.Group == _group) && Matches(s)).ToArray();
@@ -213,19 +226,18 @@ internal sealed class Wizard : IDisposable
         var pressed = Look.Hit("##starter-" + starter.Id, at, size, out var hovered);
         var selected = starter == _starter;
         var draw = Gui.GetWindowDrawList();
-        const float well = 112;
-        draw.AddRectFilled(at, at + size, selected ? Look.Selected : hovered ? Look.Raised : Look.Panel, 7);
-        draw.AddRectFilled(at + Vector2.One, at + new Vector2(size.X - 1, well), Look.Surface, 6, GuiDrawFlags.RoundCornersTop);
-        draw.AddRect(at, at + size, selected ? Look.Accent : hovered ? Look.Edge : Look.Line, 7, thickness: selected ? 2 : 1);
-        _pictures.Draw(starter.Preview, at + new Vector2(size.X / 2, well / 2), new(80));
+        draw.AddRectFilled(at, at + size, selected ? Look.Selected : hovered ? Look.Raised : Look.Panel, Look.CardRounding);
+        draw.AddRectFilled(at + Vector2.One, at + new Vector2(size.X - 1, CardWell), Look.Surface, Look.CardRounding - 1, GuiDrawFlags.RoundCornersTop);
+        draw.AddRect(at, at + size, selected ? Look.Accent : hovered ? Look.Edge : Look.Line, Look.CardRounding, thickness: selected ? 2 : 1);
+        _pictures.Draw(starter.Preview, at + new Vector2(size.X / 2, CardWell / 2), new(PreviewSide));
         if (selected)
         {
-            var mark = at + new Vector2(size.X - 20, 20);
-            draw.AddCircleFilled(mark, 9, Look.Accent);
+            var mark = at + new Vector2(size.X - TickInset, TickInset);
+            draw.AddCircleFilled(mark, TickRadius, Look.Accent);
             Look.Draw(Icon.Check, mark, Look.Text);
         }
-        Look.Label(at + new Vector2(14, well + 13), starter.Name, Look.Text, Look.Strong);
-        Look.Note(at + new Vector2(14, well + 36), starter.Description, selected ? Look.Text : Look.Dim, size.X - 28);
+        Look.Label(at + new Vector2(CardPadding, CardWell + 13), starter.Name, Look.Text, Look.Strong);
+        Look.Note(at + new Vector2(CardPadding, CardWell + 36), starter.Description, selected ? Look.Text : Look.Dim, size.X - 2 * CardPadding);
         return pressed;
     }
 
@@ -244,10 +256,10 @@ internal sealed class Wizard : IDisposable
             Look.Heading(new(x, y), _starter!.Name);
             y += 26;
             Look.Note(new(x, y), _starter.Controls, Look.Dim, width);
-            y += Look.NoteHeight(_starter.Controls, width) + 18;
+            y += Look.NoteHeight(_starter.Controls, width) + RuleStep;
 
             Look.Rule(new(x, y), width);
-            y += 18;
+            y += RuleStep;
             Caption("Project name", ref y);
             if (Look.Field("title", new(x, y), width, ref _title, wrong: string.IsNullOrWhiteSpace(_title)))
             {
@@ -255,26 +267,26 @@ internal sealed class Wizard : IDisposable
                 if (!_customName) _name = ProjectTemplate.SuggestName(_title);
                 Refresh();
             }
-            y += 46;
+            y += FieldStep;
             Caption("C# namespace and folder", ref y);
             if (Look.Field("namespace", new(x, y), width, ref _name, wrong: !ProjectTemplate.IsName(_name)))
             {
                 _customName = _name.Length > 0 && _name != ProjectTemplate.SuggestName(_title);
                 Refresh();
             }
-            y += 46;
+            y += FieldStep;
             Caption("Location", ref y);
             var field = Gui.GetFrameHeight();
             if (Look.Field("parent", new(x, y), width - field - 6, ref _parent, wrong: string.IsNullOrWhiteSpace(_parent))) Refresh();
             if (Look.Button("", new(x + width - field, y), field, icon: Icon.Folder, enabled: _dialog is null, height: field)) Browse(engine: false);
-            y += 52;
+            y += FieldStep + 6;
 
             Look.Rule(new(x, y), width);
-            y += 18;
+            y += RuleStep;
             foreach (var group in _catalog!.Modules.GroupBy(m => m.Group))
             {
                 Look.Section(new(x, y), group.Key);
-                y += 20;
+                y += CaptionStep;
                 foreach (var module in group)
                 {
                     var chosen = _selected.Contains(module.Id);
@@ -285,9 +297,9 @@ internal sealed class Wizard : IDisposable
                         Refresh();
                     }
                     if (Gui.IsItemHovered(GuiHoveredFlags.ForTooltip)) Explain(module);
-                    y += 30;
+                    y += ModuleStep;
                 }
-                y += 10;
+                y += GroupGap;
             }
             Gui.SetCursorScreenPos(origin);
             Gui.Dummy(new(1, y - origin.Y + 8));
@@ -295,7 +307,7 @@ internal sealed class Wizard : IDisposable
             void Caption(string text, ref float line)
             {
                 Look.Note(new(x, line), text, Look.Dim);
-                line += 20;
+                line += CaptionStep;
             }
         }
         Gui.EndChild();
@@ -304,7 +316,7 @@ internal sealed class Wizard : IDisposable
     private void Explain(ProjectModule module)
     {
         var needs = module.Requires.Select(id => _catalog!.Modules.First(m => m.Id == id).Name).ToArray();
-        Gui.PushStyleVar(GuiStyleVar.WindowPadding, new Vector2(12, 10));
+        Gui.PushStyleVar(GuiStyleVar.WindowPadding, TooltipPadding);
         Gui.SetTooltip(needs.Length == 0 ? module.Summary : $"{module.Summary}\nBrings {string.Join(", ", needs)} with it.");
         Gui.PopStyleVar();
     }
@@ -313,8 +325,7 @@ internal sealed class Wizard : IDisposable
     {
         Gui.GetWindowDrawList().AddRectFilled(at, at + size, Look.Panel);
         Look.Rule(at, size.X);
-        const float button = 160;
-        var room = size.X - button - 3 * Margin;
+        var room = size.X - CreateWidth - 3 * Margin;
         if (_error is not null) Look.Note(at + new Vector2(Margin, (size.Y - Look.NoteHeight(_error, room)) / 2), _error, Look.Bad, room);
         else if (_plan is not null)
         {
@@ -322,8 +333,8 @@ internal sealed class Wizard : IDisposable
             var modules = _enabled.Count switch { 0 => "no modules", 1 => "1 module", var count => $"{count} modules" };
             Look.Note(at + new Vector2(Margin, 36), $"The folder will be made with {_plan.Files.Count} files and {modules}.", Look.Good);
         }
-        if (!Look.Button("Create project", at + new Vector2(size.X - button - Margin, 15), button, ButtonKind.Primary, Icon.Plus,
-                enabled: _plan is not null && _dialog is null, height: 36)) return;
+        if (!Look.Button("Create project", at + new Vector2(size.X - CreateWidth - Margin, 15), CreateWidth, ButtonKind.Primary, Icon.Plus,
+                enabled: _plan is not null && _dialog is null, height: Look.LargeButtonHeight)) return;
         // The click may have been the one that ended an edit: what is made is what is shown.
         if (_plan is null) return;
         try
@@ -344,44 +355,43 @@ internal sealed class Wizard : IDisposable
         Look.Title(new(x, 88), "Choose the Fluxion engine");
         Look.Label(new(x, 128), "The templates and modules come from the engine a game is built against.", Look.Dim);
         if (_error is not null) Look.Note(new(x, 158), _error, Look.Bad, size.X - 4 * Margin);
-        if (Look.Button("Browse", new(x, 210), 140, ButtonKind.Primary, Icon.Folder, _dialog is null, 36)) Browse(engine: true);
+        if (Look.Button("Browse", new(x, 210), BrowseWidth, ButtonKind.Primary, Icon.Folder, _dialog is null, Look.LargeButtonHeight)) Browse(engine: true);
     }
 
     private void Created(Vector2 at, Vector2 size)
     {
         var plan = _plan!;
-        var width = Math.Min(size.X - 4 * Margin, 640);
+        var width = Math.Min(size.X - 4 * Margin, CreatedWidth);
         var x = at.X + (size.X - width) / 2;
-        var y = Math.Max(48, size.Y / 2 - 210);
+        var y = Math.Max(48, size.Y / 2 - CreatedHalfHeight);
         var draw = Gui.GetWindowDrawList();
-        draw.AddCircleFilled(new(x + 16, y + 14), 16, Look.Good);
-        Look.Draw(Icon.Check, new(x + 16, y + 14), Look.Text);
+        draw.AddCircleFilled(new(x + DoneRadius, y + 14), DoneRadius, Look.Good);
+        Look.Draw(Icon.Check, new(x + DoneRadius, y + 14), Look.Text);
         Look.Title(new(x + 46, y), $"{_title.Trim()} is ready");
         y += 54;
 
         var fact = y;
-        const float inside = 18, column = 110, line = 28;
         var controls = plan.Starter.Controls;
-        var controlsHeight = Look.NoteHeight(controls, width - 2 * inside - column);
-        var height = 2 * inside + 4 * line + controlsHeight;
-        draw.AddRectFilled(new(x, y), new(x + width, y + height), Look.Panel, 7);
-        draw.AddRect(new(x, y), new(x + width, y + height), Look.Line, 7);
-        fact += inside;
+        var controlsHeight = Look.NoteHeight(controls, width - 2 * FactInset - FactColumn);
+        var height = 2 * FactInset + 4 * FactLine + controlsHeight;
+        draw.AddRectFilled(new(x, y), new(x + width, y + height), Look.Panel, Look.CardRounding);
+        draw.AddRect(new(x, y), new(x + width, y + height), Look.Line, Look.CardRounding);
+        fact += FactInset;
         var modules = plan.Modules.Count == 0 ? "None" : string.Join(", ", plan.Modules.Select(m => m.Name));
         foreach (var (name, value) in (ReadOnlySpan<(string, string)>)[("Location", plan.Folder), ("Template", plan.Starter.Name),
                      ("Namespace", plan.Name), ("Modules", modules)])
         {
-            Look.Note(new(x + inside, fact), name, Look.Faint);
-            Look.Note(new(x + inside + column, fact), Look.Shorten(value, width - 2 * inside - column), Look.Text);
-            fact += line;
+            Look.Note(new(x + FactInset, fact), name, Look.Faint);
+            Look.Note(new(x + FactInset + FactColumn, fact), Look.Shorten(value, width - 2 * FactInset - FactColumn), Look.Text);
+            fact += FactLine;
         }
-        Look.Note(new(x + inside, fact), "Using it", Look.Faint);
-        Look.Note(new(x + inside + column, fact), controls, Look.Text, width - 2 * inside - column);
+        Look.Note(new(x + FactInset, fact), "Using it", Look.Faint);
+        Look.Note(new(x + FactInset + FactColumn, fact), controls, Look.Text, width - 2 * FactInset - FactColumn);
         y += height + 22;
 
-        if (Look.Button("Open solution", new(x, y), 156, ButtonKind.Primary, Icon.Code, height: 36)) Open(plan.Solution);
-        if (Look.Button("Open folder", new(x + 168, y), 144, icon: Icon.Folder, height: 36)) Open(plan.Folder);
-        if (Look.Button("Another project", new(x + width - 156, y), 156, ButtonKind.Quiet, Icon.Plus, height: 36)) Another();
+        if (Look.Button("Open solution", new(x, y), OpenWidth, ButtonKind.Primary, Icon.Code, height: Look.LargeButtonHeight)) Open(plan.Solution);
+        if (Look.Button("Open folder", new(x + OpenWidth + 12, y), FolderWidth, icon: Icon.Folder, height: Look.LargeButtonHeight)) Open(plan.Folder);
+        if (Look.Button("Another project", new(x + width - OpenWidth, y), OpenWidth, ButtonKind.Quiet, Icon.Plus, height: Look.LargeButtonHeight)) Another();
         if (_error is not null) Look.Note(new(x, y + 50), _error, Look.Bad, width);
     }
 

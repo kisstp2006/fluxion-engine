@@ -8,6 +8,10 @@ namespace Fluxion.Renderer3D;
 /// the world against the others. A vertex on the edge of two charts becomes one in each.</summary>
 internal static class LightmapUnwrap3D
 {
+    /// <summary>A triangle's doubled area squared, under which it faces no way.</summary>
+    private const float LeastAreaSquared = 1e-20f;
+    /// <summary>How much wider than its charts' area the square they are packed in is, for what lies empty between them.</summary>
+    private const float PackingRoom = 1.1f;
     /// <summary>How far from a chart's way a triangle may face and still join it: sixty degrees.</summary>
     private const float JoinFacing = 0.5f;
     public const int GapTexels = 2;
@@ -28,7 +32,7 @@ internal static class LightmapUnwrap3D
         {
             var (first, second, third) = (positions[indices[triangle * 3]], positions[indices[triangle * 3 + 1]], positions[indices[triangle * 3 + 2]]);
             var cross = Vector3.Cross(second - first, third - first);
-            facing[triangle] = cross.LengthSquared() > 1e-20f ? Vector3.Normalize(cross) : Vector3.UnitY;
+            facing[triangle] = cross.LengthSquared() > LeastAreaSquared ? Vector3.Normalize(cross) : Vector3.UnitY;
         }
         // The triangles round each edge, by their corners' places welded.
         var placeOf = new Dictionary<(long, long, long), int>();
@@ -86,7 +90,7 @@ internal static class LightmapUnwrap3D
         for (var chart = 0; chart < chartCount; chart++)
         {
             var way = chartWays[chart];
-            var helper = MathF.Abs(way.Y) < 0.99f ? Vector3.UnitY : Vector3.UnitX;
+            var helper = Axes.Beside(way);
             var u = Vector3.Normalize(Vector3.Cross(helper, way));
             axes[chart] = (u, Vector3.Cross(way, u));
         }
@@ -111,12 +115,12 @@ internal static class LightmapUnwrap3D
         var area = 0f;
         for (var chart = 0; chart < chartCount; chart++)
         {
-            sizes[chart] = Vector2.Max(high[chart] - low[chart], new Vector2(1e-6f));
+            sizes[chart] = Vector2.Max(high[chart] - low[chart], new Vector2(Least.Length));
             area += sizes[chart].X * sizes[chart].Y;
         }
         var order = Enumerable.Range(0, chartCount).OrderByDescending(chart => sizes[chart].Y).ToArray();
-        var gap = GapTexels / MathF.Max(texelsPerUnit, 1e-3f);
-        var side = MathF.Sqrt(area) * 1.1f + 2 * gap;
+        var gap = GapTexels / MathF.Max(texelsPerUnit, Least.Size);
+        var side = MathF.Sqrt(area) * PackingRoom + 2 * gap;
         var corners = new Vector2[chartCount];
         while (!Pack(order, sizes, gap, side, corners)) side *= Growth;
         var lightmapUvs = new Vector2[source.Count];

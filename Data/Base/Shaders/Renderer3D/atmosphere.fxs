@@ -4,6 +4,7 @@
 // lookup by how high a ray starts and how steeply it goes (Bruneton 2017), the multiple scattering lookup by how high
 // and how steeply the light is, the sky-view lookup by which way a view goes round the light and up. Included by the
 // passes that make those lookups and by those that read them (atmosphere-march.fxs adds the lookups themselves).
+#include "numbers.fxs"
 #include "sky.fxs"
 
 // The lookups' sizes, in texels.
@@ -94,7 +95,7 @@ vec2 transmittance_uv(float height, float cosine) {
     float ray_length = max(-height * cosine + sqrt(max(discriminant, 0.0)), 0.0);
     float nearest = top - height;
     float farthest = rho + horizon;
-    return vec2((ray_length - nearest) / max(farthest - nearest, 0.000001), rho / horizon);
+    return vec2((ray_length - nearest) / max(farthest - nearest, least_squared), rho / horizon);
 }
 
 // The sky-view lookup's: how far up the view goes (the cosine from straight up) and how it lies round the light (the

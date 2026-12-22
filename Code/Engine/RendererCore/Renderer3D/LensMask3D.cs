@@ -241,7 +241,7 @@ internal sealed class LensMask3D(Device device, ShaderLibrary3D shaders) : IDisp
     private void AddTiles(Vector2 size)
     {
         var (width, height) = ((int)_width, (int)_height);
-        var (across, down) = ((width + TilePixels - 1) / TilePixels, (height + TilePixels - 1) / TilePixels);
+        var (across, down) = (ThreadGroups.For(width, TilePixels), ThreadGroups.For(height, TilePixels));
         if (_rings.Length < across * down) _rings = new int[across * down];
         for (var tileRow = 0; tileRow < down; tileRow++)
             for (var tile = 0; tile < across; tile++)

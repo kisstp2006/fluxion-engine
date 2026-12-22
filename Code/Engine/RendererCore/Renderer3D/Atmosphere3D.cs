@@ -8,6 +8,8 @@ namespace Fluxion.Renderer3D;
 /// needs of it, which is how much of a body's light reaches the camera.</summary>
 internal readonly struct AtmosphereModel
 {
+    /// <summary>The most a haze throws light one way: at one, its phase function would have no width.</summary>
+    private const float MostAnisotropy = 0.99f;
     /// <summary>What a clear day's air does per kilometre at sea level, for red, green and blue: Rayleigh's scattering,
     /// Mie's scattering, and the ozone's absorption at the middle of its layer.</summary>
     private static readonly Vector3 RayleighPerKilometre = new(5.802e-3f, 13.558e-3f, 33.1e-3f);
@@ -27,7 +29,7 @@ internal readonly struct AtmosphereModel
         MieScattering = new Vector3(MieScatteringPerKilometre * haze);
         MieExtinction = new Vector3(MieScatteringPerKilometre * (1 + MathF.Max(sky.HazeAbsorption, 0)) * haze);
         Ozone = OzonePerKilometre * MathF.Max(sky.OzoneDensity, 0);
-        MieAnisotropy = Math.Clamp(sky.HazeAnisotropy, -0.99f, 0.99f);
+        MieAnisotropy = Math.Clamp(sky.HazeAnisotropy, -MostAnisotropy, MostAnisotropy);
         GroundAlbedo = Math.Clamp(sky.GroundAlbedo, 0, 1);
     }
 
@@ -80,6 +82,8 @@ internal readonly struct AtmosphereModel
 /// the astronomers' magnitude law, so that a quarter moon gives a tenth of a full one's light.</summary>
 internal static class MoonPhase
 {
+    /// <summary>A magnitude is this power of ten less light.</summary>
+    private const float TensPerMagnitude = 0.4f;
     /// <summary>The degrees of phase angle the law's two terms are written in, and their sizes.</summary>
     private const float LinearMagnitudePerDegree = 0.026f, QuarticMagnitudePerDegree4 = 4e-9f;
 
@@ -91,7 +95,7 @@ internal static class MoonPhase
         // Seen from the moon, the sun and the camera are the phase angle apart: nought at full moon.
         var degrees = (MathF.PI - apart) * (180 / MathF.PI);
         var squared = degrees * degrees;
-        return MathF.Pow(10, -0.4f * (LinearMagnitudePerDegree * degrees + QuarticMagnitudePerDegree4 * squared * squared));
+        return MathF.Pow(10, -TensPerMagnitude * (LinearMagnitudePerDegree * degrees + QuarticMagnitudePerDegree4 * squared * squared));
     }
 }
 
@@ -115,7 +119,7 @@ internal static class MoonDisc
                 if (across >= 1) continue;
                 var depth = MathF.Sqrt(1 - across);
                 var incoming = Vector3.Dot(right * x + up * y - towardMoon * depth, towardSun);
-                sum += incoming > 0 ? incoming / (incoming + depth + 0.0001f) : 0;
+                sum += incoming > 0 ? incoming / (incoming + depth + Least.Near) : 0;
                 covered++;
             }
         return covered == 0 ? 0 : sum / covered;

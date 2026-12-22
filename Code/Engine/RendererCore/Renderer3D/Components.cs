@@ -62,13 +62,15 @@ public struct RenderView3D
 [Component(Name = "Camera3D", SnakeCaseFields = true)]
 public struct Camera3D
 {
+    /// <summary>What a camera has unless told: how high it sees, in radians, and how near and far, in metres.</summary>
+    public const float UsualFieldOfView = 75 * MathF.PI / 180, UsualNear = 0.05f, UsualFar = 4000;
     public Projection3D Projection;
     /// <summary>Radians, top to bottom.</summary>
-    public float FieldOfView = 75 * MathF.PI / 180;
+    public float FieldOfView = UsualFieldOfView;
     /// <summary>Metres, top to bottom, for an orthographic camera.</summary>
     public float Size = 1;
-    public float Near = 0.05f;
-    public float Far = 4000;
+    public float Near = UsualNear;
+    public float Far = UsualFar;
     public bool Current = true;
     public short Priority;
     /// <summary>The render layers it draws.</summary>
@@ -85,12 +87,12 @@ public struct Camera3D
     public Camera3D() { }
 
     /// <summary>The exposure value its aperture, shutter and ISO make, at ISO 100.</summary>
-    public readonly float Ev100 => MathF.Log2(Aperture * Aperture / MathF.Max(Shutter, 1e-6f) * 100 / MathF.Max(Iso, 1));
+    public readonly float Ev100 => MathF.Log2(Aperture * Aperture / MathF.Max(Shutter, Least.Length) * 100 / MathF.Max(Iso, 1));
 
-    public static Camera3D Perspective(float fieldOfView = 75 * MathF.PI / 180, float near = 0.05f, float far = 4000) =>
+    public static Camera3D Perspective(float fieldOfView = UsualFieldOfView, float near = UsualNear, float far = UsualFar) =>
         new() { FieldOfView = fieldOfView, Near = near, Far = far };
 
-    public static Camera3D Orthographic(float size, float near = 0.05f, float far = 4000) =>
+    public static Camera3D Orthographic(float size, float near = UsualNear, float far = UsualFar) =>
         new() { Projection = Projection3D.Orthographic, Size = size, Near = near, Far = far };
 }
 

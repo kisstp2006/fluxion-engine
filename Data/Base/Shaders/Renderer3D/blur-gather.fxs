@@ -5,6 +5,7 @@
 // included; what is still shows in the share of the shutter nothing moving covered it: the pixel itself where it is
 // still, or what is still behind it round it where it moves. The light moved is kept. What is still and has nothing
 // moving round it is copied as it is.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "picture.fxs"
@@ -20,7 +21,7 @@ const float far_distance = 1000000.0;
 const float depth_softness = 0.02;
 
 float in_front_of(float nearer, float farther) {
-    return clamp(1.0 - (nearer - farther) / max(depth_softness * farther, 0.0001), 0.0, 1.0);
+    return clamp(1.0 - (nearer - farther) / max(depth_softness * farther, least_length), 0.0, 1.0);
 }
 
 // Under this many pixels of half its smear, a pixel counts as still.

@@ -20,6 +20,8 @@ namespace Fluxion.Core.Generators;
 [Generator(LanguageNames.CSharp)]
 public sealed class SceneGenerator : IIncrementalGenerator
 {
+    /// <summary>FNV-1a's start and multiplier.</summary>
+    private const uint HashStart = 2166136261u, HashPrime = 16777619u;
     private const string ComponentName = "Fluxion.Ecs.ComponentAttribute";
     private const string SavedAsName = "Fluxion.Ecs.SavedAsAttribute";
     private const string InlineArrayName = "System.Runtime.CompilerServices.InlineArrayAttribute";
@@ -96,8 +98,8 @@ public sealed class SceneGenerator : IIncrementalGenerator
     /// <summary>A number of the type's name, the same in every build: what its methods are told apart by.</summary>
     internal static int StableNumber(string text)
     {
-        var hash = 2166136261u;
-        foreach (var letter in text) hash = (hash ^ letter) * 16777619u;
+        var hash = HashStart;
+        foreach (var letter in text) hash = (hash ^ letter) * HashPrime;
         return (int)(hash & 0x7FFFFFFF);
     }
 

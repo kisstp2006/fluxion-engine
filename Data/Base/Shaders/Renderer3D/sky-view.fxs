@@ -4,6 +4,7 @@
 // each against its own body's way, so that both light the sky at once. In nits, from the lights' lux: a clear day's
 // sky and the night's moonlit one fit one half float. The transmittance lookup is at slot 0 and the multiple scattering
 // one at slot 1.
+#include "numbers.fxs"
 #include "atmosphere.fxs"
 #include "atmosphere-march.fxs"
 
@@ -27,7 +28,7 @@ compute(8, 8) {
             // The lookup's own frame: the light in the plane x and y, along x as far as it is not straight up.
             vec3 toward_light = vec3(sqrt(max(1.0 - toward.y * toward.y, 0.0)), toward.y, 0.0);
             vec3 dir = vec3(sine * round_cosine, view_cosine, sine * sqrt(max(1.0 - round_cosine * round_cosine, 0.0)));
-            march_sky(vec3(0.0, height, 0.0), dir, toward_light, lux, sky_view_steps, 1000000.0, true, true, true);
+            march_sky(vec3(0.0, height, 0.0), dir, toward_light, lux, sky_view_steps, beyond_all, true, true, true);
             result = march_light;
         }
         sky_view_out[at] = vec4(result, 1.0);

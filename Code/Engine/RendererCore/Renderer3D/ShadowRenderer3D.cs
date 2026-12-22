@@ -45,6 +45,11 @@ public readonly record struct ShadowStatistics3D(int Views, int StillPieces, int
 /// where it changed, and the frame's depth for contact shadows.</summary>
 internal sealed class ShadowRenderer3D : IDisposable
 {
+    private const int FirstMovingWords = 1024;
+    /// <summary>The last texel's place in a piece of the coarse depth: added before dividing, a piece begun counts.</summary>
+    private const int HizLast = (1 << HizShift) - 1;
+    /// <summary>Where in a round's words its overflow and its counts are.</summary>
+    private const int Overflowed = 3, MeshletsWord = 4, KeptWord = 5, TrianglesWord = 6;
     private const int MostJobs = 1024, MostPieces = 1024, RoundCount = 2, UniformSlot = 256;
     private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 24 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
     private const int ShadowsBlockSlot = (ShadowsBlockBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
@@ -151,8 +156,8 @@ internal sealed class ShadowRenderer3D : IDisposable
         _jobs = device.CreateBuffer(BufferKind.Storage, (nuint)(MostJobs * Marshal.SizeOf<GpuShadowJob>()), false, "3D shadow jobs");
         _hizPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 16), false, "3D shadow coarse pieces");
         _momentPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 32), false, "3D shadow moment pieces");
-        _moving = device.CreateBuffer(BufferKind.Storage, 1024 * sizeof(uint), false, "3D moving casters");
-        _movingWords = 1024;
+        _moving = device.CreateBuffer(BufferKind.Storage, FirstMovingWords * sizeof(uint), false, "3D moving casters");
+        _movingWords = FirstMovingWords;
         _planner = new ShadowPlanner(atlasSide);
         MakeAtlas(atlasSide);
         MakeLists(ItemsAtFirst, ClustersAtFirst, VerticesAtFirst, IndicesAtFirst);
@@ -342,7 +347,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             var rect = _clearRects[at];
             var left = rect.Left >> HizShift;
             var top = rect.Top >> HizShift;
-            _hizPieceList[_hizCount++] = new Vector4(left, top, ((rect.Right + 7) >> HizShift) - left, ((rect.Bottom + 7) >> HizShift) - top);
+            _hizPieceList[_hizCount++] = new Vector4(left, top, ((rect.Right + HizLast) >> HizShift) - left, ((rect.Bottom + HizLast) >> HizShift) - top);
         }
         _momentCount = 0;
         if (wantMoments)
@@ -412,7 +417,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private int AddJobs(List<ShadowPiece> pieces, ReadOnlySpan<ShadowView> views, int first, TexelRect[]? rects, out int rectCount)
     {
         Span<(TexelRect Window, TexelRect Atlas)> parts = stackalloc (TexelRect, TexelRect)[4];
-        Span<Vector4> planes = stackalloc Vector4[6];
+        Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
         var job = first;
         rectCount = 0;
         foreach (var piece in pieces)
@@ -433,7 +438,7 @@ internal sealed class ShadowRenderer3D : IDisposable
                 ref var gpu = ref _jobList[job];
                 GpuScene.Rows(matrix, out gpu.ClipX, out gpu.ClipY, out gpu.ClipZ);
                 gpu.ClipW = new Vector4(matrix.M14, matrix.M24, matrix.M34, matrix.M44);
-                for (var plane = 0; plane < 6; plane++) gpu.Planes[plane] = planes[plane];
+                for (var plane = 0; plane < CameraView3D.FrustumPlanes; plane++) gpu.Planes[plane] = planes[plane];
                 gpu.Light = view.Light;
                 gpu.Piece = new Vector4(atlas.Left, atlas.Top, atlas.Width, atlas.Height);
                 gpu.Detail = view.Detail;
@@ -486,11 +491,11 @@ internal sealed class ShadowRenderer3D : IDisposable
         _reading = false;
         if (_readWords[SeenFarthest] >= _readWords[SeenNearest] && _readWords[SeenNearest] != uint.MaxValue)
             (_seenNearest, _seenFarthest) = (_readWords[SeenNearest] / CountedPerUnit, _readWords[SeenFarthest] / CountedPerUnit);
-        if (_askedAt > _grownAt && (_readWords[3] != 0 || _readWords[RoundWords + 3] != 0)) _grow = true;
+        if (_askedAt > _grownAt && (_readWords[Overflowed] != 0 || _readWords[RoundWords + Overflowed] != 0)) _grow = true;
         Statistics = Statistics with
         {
-            StillMeshlets = _readWords[4], StillKept = _readWords[5], StillTriangles = _readWords[6],
-            MoverMeshlets = _readWords[RoundWords + 4], MoverKept = _readWords[RoundWords + 5], MoverTriangles = _readWords[RoundWords + 6],
+            StillMeshlets = _readWords[MeshletsWord], StillKept = _readWords[KeptWord], StillTriangles = _readWords[TrianglesWord],
+            MoverMeshlets = _readWords[RoundWords + MeshletsWord], MoverKept = _readWords[RoundWords + KeptWord], MoverTriangles = _readWords[RoundWords + TrianglesWord],
         };
     }
 
@@ -639,7 +644,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetUniformBuffer(1, _uniforms, (uint)(JobsAt + (job * 2 + kind) * UniformSlot), UniformSlot);
 
     private static (uint Across, uint Down) Groups(uint groups) =>
-        (Math.Clamp(groups, 1, GpuConstants.DispatchWidth), Math.Max((groups + GpuConstants.DispatchWidth - 1) / GpuConstants.DispatchWidth, 1));
+        (Math.Clamp(groups, 1, GpuConstants.DispatchWidth), Math.Max(ThreadGroups.For(groups, GpuConstants.DispatchWidth), 1));
 
     private static uint Slot(uint slot) => slot * ArgumentStride;
 
@@ -648,7 +653,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetPipeline(_reset);
         BindRound(list, 0);
         list.SetStorageBuffer(0, _counters);
-        list.Dispatch((CounterWords + GroupSize - 1) / GroupSize);
+        list.Dispatch(ThreadGroups.For(CounterWords, GroupSize));
     }
 
     private void RecordFrameDepth(CommandList list)
@@ -660,7 +665,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetTexture(0, _graph!.TextureOf(_inputs.Depth), _point);
         list.SetStorageTexture(0, _frameDepth, 0);
         list.SetStorageBuffer(0, _counters);
-        list.Dispatch((_width + ImageGroup - 1) / ImageGroup, (_height + ImageGroup - 1) / ImageGroup);
+        list.Dispatch(ThreadGroups.For(_width, ImageGroup), ThreadGroups.For(_height, ImageGroup));
     }
 
     private void RecordCull(CommandList list, uint round)
@@ -677,7 +682,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetStorageBuffer(6, _moving);
         list.SetTexture(0, _hizTexture, _point);
         var count = round == 0 ? scene.Count : _casters.Moving.Count;
-        var (across, down) = Groups(((uint)count + GroupSize - 1) / GroupSize);
+        var (across, down) = Groups(ThreadGroups.For((uint)count, GroupSize));
         list.Dispatch(across, down, (uint)(round == 0 ? _stillJobs : _moverJobs));
     }
 
@@ -824,7 +829,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         list.SetStorageBuffer(0, _hizPieces);
         var most = 1u;
         for (var at = 0; at < _hizCount; at++) most = Math.Max(most, (uint)Math.Max(_hizPieceList[at].Z, _hizPieceList[at].W));
-        list.Dispatch((most + ImageGroup - 1) / ImageGroup, (most + ImageGroup - 1) / ImageGroup, (uint)_hizCount);
+        list.Dispatch(ThreadGroups.For(most, ImageGroup), ThreadGroups.For(most, ImageGroup), (uint)_hizCount);
         var side = (uint)_planner.AtlasSide >> HizShift;
         for (uint level = 1; level < _hizLevels; level++)
         {
@@ -833,7 +838,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             list.SetStorageTexture(0, _hizTexture, level - 1);
             list.SetStorageTexture(1, _hizTexture, level);
             var size = Math.Max(side >> (int)level, 1);
-            list.Dispatch((size + ImageGroup - 1) / ImageGroup, (size + ImageGroup - 1) / ImageGroup);
+            list.Dispatch(ThreadGroups.For(size, ImageGroup), ThreadGroups.For(size, ImageGroup));
         }
     }
 
@@ -846,7 +851,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         var most = 1u;
         for (var at = 0; at < _momentCount; at++)
             most = Math.Max(most, (uint)Math.Max(_momentPieceList[at * 2].Z, _momentPieceList[at * 2].W));
-        list.Dispatch((most + ImageGroup - 1) / ImageGroup, (most + ImageGroup - 1) / ImageGroup, (uint)_momentCount);
+        list.Dispatch(ThreadGroups.For(most, ImageGroup), ThreadGroups.For(most, ImageGroup), (uint)_momentCount);
     }
 
     public void Dispose()

@@ -20,7 +20,7 @@ internal sealed class LightList : IDisposable
     public const int TexelsPerLight = 8, LightsPerRow = 512;
     /// <summary>The most binned lights a frame lights with: the nearest are kept.</summary>
     public const int MostBinned = 4096;
-    private const int FloatsPerTexel = 4, FloatsPerLight = TexelsPerLight * FloatsPerTexel;
+    private const int FloatsPerTexel = TexelRecords.FloatsPerTexel, FloatsPerLight = TexelsPerLight * FloatsPerTexel;
     private const int FirstCapacity = 64;
     private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
     internal const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
@@ -98,12 +98,11 @@ internal sealed class LightList : IDisposable
                 var record = NextSun();
                 // A sun or moon of the world's sky gives what the air lets through of its light.
                 var colour = light.Color.LinearRgb * light.Illuminance * (sky is null ? Vector3.One : sky.Tint(light, at.Forward));
-                Put(record, 1, at.Forward, KindSun);
-                Put(record, 2, colour, light.Specular);
-                Put(record, 3, Vector3.Zero, NoPicture);
-                record[3 * FloatsPerTexel + 2] = MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f);
+                record.Put(LightTexel.Way, at.Forward, KindSun);
+                record.Put(LightTexel.Color, colour, light.Specular);
+                record.Put(LightTexel.Shape, new Vector3(0, 0, MathF.Sin(MathF.Max(light.AngularSize, 0) * 0.5f)), NoPicture);
                 // A sun or moon of the world's sky is shaded by its clouds: the shading reads this mark.
-                Put(record, 5, sky is { Active: true } && light.Body != CelestialBody3D.None ? Vector3.UnitX : Vector3.Zero, Dust(light.Volumetric, light.FastMoving));
+                record.Put(LightTexel.Up, sky is { Active: true } && light.Body != CelestialBody3D.None ? Vector3.UnitX : Vector3.Zero, Dust(light.Volumetric, light.FastMoving));
                 if (shadowsEnabled && !shadows.IsEmpty && shadows[row].Enabled)
                     Ask(new ShadowRequest
                     {
@@ -146,7 +145,7 @@ internal sealed class LightList : IDisposable
                 if (fade <= 0 || light.Range <= 0) continue;
                 var (candela, band) = Candela(light.Intensity, light.Unit, light.Profile);
                 // Blender's spot: smoothly from the cone's edge over blend of the way in to the axis.
-                var angle = Math.Clamp(light.Angle, 1e-3f, MathF.PI * 0.5f - 1e-3f);
+                var angle = Math.Clamp(light.Angle, Least.Size, MathF.PI * 0.5f - Least.Size);
                 var outer = MathF.Cos(angle);
                 var softening = (1 - outer) * Math.Clamp(light.Blend, 0, 1);
                 var scale = softening > 1 / SharpestCone ? 1 / softening : SharpestCone;
@@ -193,9 +192,8 @@ internal sealed class LightList : IDisposable
     /// <summary>A sun of the frame, by the index it was gathered with: the way its light goes, and its lux.</summary>
     internal (Vector3 Forward, Vector3 Lux) Sun(int index)
     {
-        var record = Record(true, index);
-        return (new Vector3(record[FloatsPerTexel], record[FloatsPerTexel + 1], record[FloatsPerTexel + 2]),
-            new Vector3(record[2 * FloatsPerTexel], record[2 * FloatsPerTexel + 1], record[2 * FloatsPerTexel + 2]));
+        ReadOnlySpan<float> record = Record(true, index);
+        return (record.Get(LightTexel.Way).AsVector3(), record.Get(LightTexel.Color).AsVector3());
     }
 
     /// <summary>A light of the frame casts a shadow.</summary>
@@ -249,13 +247,13 @@ internal sealed class LightList : IDisposable
     {
         var record = NextBinned(at.Position, range, viewRow);
         if (record.IsEmpty) return;
-        Put(record, 0, at.Position, range);
-        Put(record, 1, at.Forward, kind);
-        Put(record, 2, colour, specular);
-        Put(record, 3, new Vector3(cone.X, cone.Y, MathF.Max(radius, 0)), band);
-        Put(record, 4, at.Right, CookieOf(cookie));
-        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation), volumetric);
-        Put(record, 6, new Vector3(coneTangent, 0, 0), 0);
+        record.Put(LightTexel.Place, at.Position, range);
+        record.Put(LightTexel.Way, at.Forward, kind);
+        record.Put(LightTexel.Color, colour, specular);
+        record.Put(LightTexel.Shape, new Vector3(cone.X, cone.Y, MathF.Max(radius, 0)), band);
+        record.Put(LightTexel.Right, at.Right, CookieOf(cookie));
+        record.Put(LightTexel.Up, Vector3.Transform(Vector3.UnitY, at.Rotation), volumetric);
+        record.Put(LightTexel.Soft, new Vector3(coneTangent, 0, 0), 0);
     }
 
     /// <summary>A reflection probe whose light is in the atlas: a binned light of a kind of its own, its box and slot in its texels
@@ -266,19 +264,19 @@ internal sealed class LightList : IDisposable
         var record = NextBinned(probe.Middle, reach, viewRow);
         if (record.IsEmpty) return;
         Flags |= HasProbes;
-        Put(record, 0, probe.Middle, reach);
-        Put(record, 1, Vector3.Zero, KindProbe);
-        Put(record, 2, probe.CapturedFrom, probe.Slot);
-        Put(record, 3, probe.HalfSize, probe.BlendDistance);
-        Put(record, 4, new Vector3(probe.Intensity), probe.BendsToBox ? 1 : 0);
-        Put(record, 5, new Vector3(probe.Rank, 0, 0), 0);
-        Put(record, 6, Vector3.Zero, 0);
+        record.Put(LightTexel.Place, probe.Middle, reach);
+        record.Put(LightTexel.Way, Vector3.Zero, KindProbe);
+        record.Put(LightTexel.Color, probe.CapturedFrom, probe.Slot);
+        record.Put(LightTexel.Shape, probe.HalfSize, probe.BlendDistance);
+        record.Put(LightTexel.Right, new Vector3(probe.Intensity), probe.BendsToBox ? 1 : 0);
+        record.Put(LightTexel.Up, new Vector3(probe.Rank, 0, 0), 0);
+        record.Put(LightTexel.Soft, Vector3.Zero, 0);
     }
 
     /// <summary>An area light: its face's nits from lumens spread evenly over it (π times its area), or as given.</summary>
     private void AddArea(in Transform3D at, in AreaLight3D light, float fade, Vector4 viewRow)
     {
-        var (width, height) = (MathF.Max(light.Width, 1e-3f), MathF.Max(light.Height, 1e-3f));
+        var (width, height) = (MathF.Max(light.Width, Least.Size), MathF.Max(light.Height, Least.Size));
         var (kind, area) = light.Shape switch
         {
             AreaShape3D.Disc => (KindDisc, MathF.PI * width * height * 0.25f),
@@ -290,28 +288,22 @@ internal sealed class LightList : IDisposable
         var record = NextBinned(at.Position, light.Range, viewRow);
         if (record.IsEmpty) return;
         Flags |= HasAreas;
-        Put(record, 0, at.Position, light.Range);
-        Put(record, 1, at.Forward, kind);
-        Put(record, 2, light.Color.LinearRgb * (nits * fade), light.Specular);
-        Put(record, 3, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
-        Put(record, 4, at.Right * (width * 0.5f), CookieOf(light.Cookie));
-        Put(record, 5, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), Dust(light.Volumetric, light.FastMoving));
-        Put(record, 6, Vector3.Zero, 0);
+        record.Put(LightTexel.Place, at.Position, light.Range);
+        record.Put(LightTexel.Way, at.Forward, kind);
+        record.Put(LightTexel.Color, light.Color.LinearRgb * (nits * fade), light.Specular);
+        record.Put(LightTexel.Shape, new Vector3(0, 0, kind == KindTube ? height * 0.5f : 0), NoPicture);
+        record.Put(LightTexel.Right, at.Right * (width * 0.5f), CookieOf(light.Cookie));
+        record.Put(LightTexel.Up, Vector3.Transform(Vector3.UnitY, at.Rotation) * (height * 0.5f), Dust(light.Volumetric, light.FastMoving));
+        record.Put(LightTexel.Soft, Vector3.Zero, 0);
     }
 
-    /// <summary>A light's dust as texel 5 keeps it: its volumetric strength, or for a light that moves fast that plus one,
+    /// <summary>A light's dust as its record keeps it: its volumetric strength, or for a light that moves fast that plus one,
     /// negated (fog-inject.fxs).</summary>
     private float Dust(float volumetric, bool fastMoving)
     {
         var dust = MathF.Max(volumetric, 0);
         HasVolumetric |= dust > 0;
         return fastMoving ? -(dust + 1) : dust;
-    }
-
-    private static void Put(Span<float> record, int texel, Vector3 xyz, float w)
-    {
-        var at = texel * FloatsPerTexel;
-        (record[at], record[at + 1], record[at + 2], record[at + 3]) = (xyz.X, xyz.Y, xyz.Z, w);
     }
 
     private Span<float> NextSun()
@@ -368,7 +360,7 @@ internal sealed class LightList : IDisposable
             _sortedSpheres[at] = _spheres[from];
         }
         // The decals' rows come after the lights' kept rows: those grow by doubling, so that the decals' seldom move.
-        var lightRows = Math.Max((total + LightsPerRow - 1) / LightsPerRow, 1);
+        var lightRows = Math.Max(ThreadGroups.For(total, LightsPerRow), 1);
         var moved = lightRows > _lightRows;
         if (moved) _lightRows = Math.Max(lightRows, _lightRows * 2);
         var rows = _lightRows + _decalRows;
@@ -383,7 +375,7 @@ internal sealed class LightList : IDisposable
         {
             // Whole rows up to the last light: the texture's rows are a light-row each.
             var floatsPerRow = LightsPerRow * FloatsPerLight;
-            var usedRows = (total + LightsPerRow - 1) / LightsPerRow;
+            var usedRows = ThreadGroups.For(total, LightsPerRow);
             if (usedRows * floatsPerRow > _texels.Length) Array.Resize(ref _texels, usedRows * floatsPerRow);
             _device.WriteTexture(Texture, MemoryMarshal.AsBytes(_texels.AsSpan(0, usedRows * floatsPerRow)),
                 new TextureRegion(0, 0, 0, 0, LightsPerRow * TexelsPerLight, (uint)usedRows, 1));
