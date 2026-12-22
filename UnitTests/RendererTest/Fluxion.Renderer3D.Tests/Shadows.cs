@@ -19,6 +19,8 @@ static class Shadows
     /// <summary>Frames while every caster still counts as moving, and enough after for them to stand still.</summary>
     private const int FirstFrames = 3, StillFrames = ShadowCastersStill + 10, ShadowCastersStill = 30;
     private const float Aimed = 0.5f, Grey = 0.8f;
+    /// <summary>How far light goes under the scattering ground, in metres: far less than a shadow is wide.</summary>
+    private const float ScatteredAcross = 0.005f;
     /// <summary>Where the camera looks at the sun's box from: above its shadow, which falls toward it, so that nothing
     /// stands between.</summary>
     private static readonly Vector3 SunCamera = new(-3, 5, 4), SunTarget = new(-0.8f, 0, 0);
@@ -32,7 +34,7 @@ static class Shadows
         }
         SunOnBox(graphics, files, path, check, "noon", 100_000, ShadowFilter3D.Moments);
         foreach (var (name, lumens) in (ReadOnlySpan<(string, float)>)[("dim", 20f), ("bright", 20_000f)]) LowLamp(graphics, files, path, check, name, lumens);
-        Spot(graphics, files, path, check);
+        foreach (var (ground, material) in GroundsOfEveryShading()) Spot(graphics, files, path, check, ground, material);
         Cube(graphics, files, path, check);
         LampBudget(graphics, files, path, check);
         SharedAtlas(graphics, files, path, check);
@@ -152,6 +154,15 @@ static class Shadows
 
     private static Entity Box(Stage stage, Vector3 size, Vector3 at, string name = "box") =>
         stage.Place(stage.Mesh(name, Mesh3D.Box(size, Lighting.Matte(stage, "white", Vector4.One))), at);
+
+    /// <summary>The same grey, shaded each way a lit surface can be: every one takes its shadows by itself.</summary>
+    private static IEnumerable<(string Name, Material Material)> GroundsOfEveryShading()
+    {
+        var grey = new Vector4(Grey, Grey, Grey, 1);
+        yield return ("plain ground", new Material { Color = grey, Specular = 0, Roughness = 1 });
+        yield return ("OpenPBR ground", new Material { Color = grey, Roughness = 1, OpenPbr = new OpenPbrSurface { SpecularWeight = 0 } });
+        yield return ("scattering ground", new Material { Color = grey, Specular = 0, Roughness = 1, Subsurface = 1, SubsurfaceRadius = new Vector3(ScatteredAcross) });
+    }
 
     /// <summary>The light at each point, a few pixels round it, as the picture shows it.</summary>
     private static float At(Stage stage, byte[] picture, Vector3 point) =>
@@ -286,21 +297,22 @@ static class Shadows
         }
     }
 
-    /// <summary>A spot three metres up looking down past a ball a metre up: under the ball dark, round it lit.</summary>
-    private static void Spot(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    /// <summary>A spot three metres up looking down past a ball a metre up: under the ball dark, round it lit, on ground
+    /// shaded each way.</summary>
+    private static void Spot(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check, string ground, Material material)
     {
         var candela = 2000f / (4 * MathF.PI);
         using var stage = Lit(graphics, files, path, new Vector3(0, 4, 4), Vector3.Zero, candela / 9 * Grey / MathF.PI);
-        Ground(stage);
+        stage.Place(stage.Mesh("ground", Mesh3D.Plane(20, stage.Resources.Add(ground, material))), Vector3.Zero);
         stage.Place(stage.Mesh("ball", Mesh3D.Sphere(0.3f, 32, 16, Lighting.Matte(stage, "white", Vector4.One))), new Vector3(0, 1, 0));
         var spot = stage.World.Spawn(Transform3D.At(0, 3, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
             new SpotLight3D { Intensity = 2000, Range = 10, Angle = 0.8f, Blend = 0.1f });
         var without = stage.Draw(FirstFrames);
         spot.Add(new Shadow3D());
         var with = stage.Draw(StillFrames);
-        Capture(stage, path, "spot", with);
+        Capture(stage, path, $"spot-{ground.Replace(' ', '-')}", with);
         Compare(stage, without, with, [new(1, 0, 0), new(-1, 0, 0.5f), new(0.6f, 0, -1)], LitTolerance, [new(0, 0, 0), new(0.15f, 0, 0.1f)], Shadowed,
-            $"{path}, a spot over a ball", check);
+            $"{path}, a spot over a ball on {ground}", check);
     }
 
     /// <summary>A point light a metre up among four boxes: a shadow behind each, the cube's every side used.</summary>
