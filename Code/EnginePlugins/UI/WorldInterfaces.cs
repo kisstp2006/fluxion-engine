@@ -30,6 +30,8 @@ internal sealed class WorldInterfaces(
     private readonly Dictionary<EntityId, Surface> _surfaces = [];
     /// <summary>The textures shown of views drawn elsewhere, by the entity that draws each.</summary>
     private readonly Dictionary<EntityId, Texture> _views = [];
+    /// <summary>The same, as sprites show them.</summary>
+    private readonly Dictionary<EntityId, (Texture Drawn, TextureId Sprite)> _spriteViews = [];
     private readonly List<EntityId> _removed = [];
     private GameWorld? _world;
     private Graphics2D? _graphics2D;
@@ -58,8 +60,22 @@ internal sealed class WorldInterfaces(
         return !root.IsNone && _surfaces.TryGetValue(root.Id, out var surface) ? surface.Layout : null;
     }
 
-    private TextureId? SpritePicture(EntityId id) =>
-        id != _drawing && _surfaces.TryGetValue(id, out var surface) && !surface.SpriteTexture.IsNone ? surface.SpriteTexture : null;
+    /// <summary>What a sprite shows of a separate 2D world, or of a 3D camera with a picture of its own.</summary>
+    private TextureId? SpritePicture(EntityId id)
+    {
+        if (_surfaces.TryGetValue(id, out var surface)) return id != _drawing && !surface.SpriteTexture.IsNone ? surface.SpriteTexture : null;
+        var drawn = graphics.Views.TryGet(id, out var view);
+        if (_spriteViews.TryGetValue(id, out var held))
+        {
+            if (drawn && held.Drawn == view.Texture) return held.Sprite;
+            _graphics2D!.Textures.Release(held.Sprite);
+            _spriteViews.Remove(id);
+        }
+        if (!drawn) return null;
+        var sprite = _graphics2D!.Textures.Attach(view.Texture, view.Width, view.Height);
+        _spriteViews[id] = (view.Texture, sprite);
+        return sprite;
+    }
 
     public void Update(float seconds, Ui screen)
     {
@@ -226,6 +242,8 @@ internal sealed class WorldInterfaces(
         foreach (var id in _removed) Remove(id);
         foreach (var texture in _views.Values) assets.ForgetExternal(texture);
         _views.Clear();
+        foreach (var (_, sprite) in _spriteViews.Values) _graphics2D?.Textures.Release(sprite);
+        _spriteViews.Clear();
     }
 
     public void Dispose()
