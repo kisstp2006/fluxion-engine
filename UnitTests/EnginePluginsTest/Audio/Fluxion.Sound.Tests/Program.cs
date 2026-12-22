@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// How loud and how far to the side a sound in the 3D world is heard, as numbers. Then through a whole application with
+// no window, its sound mixed here: sounds heard from a listener, from the camera and from nowhere, a 2D one as it was,
+// another clip played on the same player in one frame, the master's volume; and a scene that names its clips, alone and
+// in a script's lists, and is written back with them.
+using System.Numerics;
+using System.Text;
+using Fluxion.Audio;
+using Fluxion.Core.Application;
+using Fluxion.Core.Scenes;
+using Fluxion.Core.Scripting;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Plugins.Audio;
+using Fluxion.Renderer2D;
+using Fluxion.Renderer3D;
+
+const float Exact = 1e-5f, Heard = 0.01f;
+const uint SampleRate = 44100;
+var checks = 0;
+void Check(bool condition, string what)
+{
+    if (!condition) throw new Exception("check failed: " + what);
+    checks++;
+}
+void Near(float wanted, float got, float within, string what) => Check(MathF.Abs(wanted - got) <= within, $"{what}: {got} is not within {within} of {wanted}");
+
+// ---- Loudness and side
+
+var usual = new AudioSpatial3D();
+Near(1, usual.GainAt(0), Exact, "at the listener it is as loud as it is");
+Near(1, usual.GainAt(10), Exact, "and at its unit size");
+Near(0.5f, usual.GainAt(20), Exact, "at twice as far half as loud");
+Near(0.001f, usual.GainAt(10_000), Exact, "with no limit it is never quite gone");
+
+var limited = new AudioSpatial3D { UnitSize = 2, MaxDistance = 40 };
+Near(0.25f, limited.GainAt(8), Exact, "a limit leaves what is well inside it");
+Near(2f / 38 / 2, limited.GainAt(38), Exact, "half way through the last tenth it has half faded");
+Check(limited.GainAt(39.9f) is > 0 and < 0.01f && limited.GainAt(40) == 0 && limited.GainAt(50) == 0, "and it is gone at the limit");
+Check(new AudioSpatial3D { UnitSize = 100, MaxDistance = 10 }.GainAt(5) == 1, "a unit size past the limit is the limit");
+Check(new AudioSpatial3D { UnitSize = 0 }.GainAt(0) == 1, "no unit size still has a loudness");
+
+var ear = Transform3D.At(1, 2, 3);
+Near(1, usual.HeardFrom(ear, new Vector3(9, 2, 3)).Pan, Exact, "what is on the right is heard there");
+Near(-1, usual.HeardFrom(ear, new Vector3(-9, 2, 3)).Pan, Exact, "and on the left");
+Near(0, usual.HeardFrom(ear, new Vector3(1, 2, -9)).Pan, Exact, "what is in front is in the middle");
+Near(0, usual.HeardFrom(ear, ear.Position).Pan, Exact, "and what is where the listener is");
+Near(MathF.Sqrt(0.5f), usual.HeardFrom(ear, new Vector3(5, 2, -1)).Pan, Exact, "half way to the right is on its way there");
+Near(0.5f, (usual with { Panning = 0.5f }).HeardFrom(ear, new Vector3(9, 2, 3)).Pan, Exact, "panned as much as it says");
+ear.RotateY(-MathF.PI / 2);
+Near(0, usual.HeardFrom(ear, new Vector3(9, 2, 3)).Pan, Exact, "turned to it, it is in front");
+
+// ---- Played
+
+var folder = Path.Combine(Path.GetTempPath(), "fluxion-sound-tests");
+if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+Directory.CreateDirectory(folder);
+const string StepUid = "uid://5b0c6a52-6d0e-4a7c-9d43-1f1f0f5e7a01", DoorUid = "uid://5b0c6a52-6d0e-4a7c-9d43-1f1f0f5e7a02",
+             GoneUid = "uid://5b0c6a52-6d0e-4a7c-9d43-1f1f0f5e7a03";
+foreach (var (name, uid) in new[] { ("step.wav", StepUid), ("door.wav", DoorUid) })
+{
+    File.WriteAllBytes(Path.Combine(folder, name), Wav.Write<float>(new float[64], WavEncoding.F32, 1, SampleRate));
+    File.WriteAllText(Path.Combine(folder, name + ".uid"), uid + "\n");
+}
+GameApplication NewApplication(params string[] plugins) => new(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+    Plugins = plugins, FixedFrameSeconds = 1f / 60,
+});
+
+// The plugin itself is off: what it does is done here with a device that mixes into what it is handed.
+var application = NewApplication("Renderer2D", "Renderer3D");
+var sounds = Sounds.On(application, Backend.Mixer);
+var mixed = new float[2 * 4096];
+
+// A flat sound, so what is mixed is its gain, quiet enough for two at once.
+float[] flat = new float[4096];
+Array.Fill(flat, 0.4f);
+var hum = sounds.FromSamples(flat, 1, SampleRate);
+
+GameWorld NewWorld()
+{
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    world.AddSystem(new PlayAudio(sounds));
+    return world;
+}
+
+// How loud the left and the right are, once a change of volume has settled.
+(float Left, float Right) Hear()
+{
+    for (var frame = 0; frame < 2; frame++) application.RunFrame();
+    for (var time = 0; time < 4; time++) sounds.Device.Mix(2, SampleRate, mixed);
+    return (mixed[mixed.Length / 2 - 1], mixed[^1]);
+}
+
+AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
+
+{
+    var world = NewWorld();
+    var player = world.Spawn(Transform3D.At(0, 0, -5), Humming(), new AudioSpatial3D());
+    var whole = Hear();
+    Check(whole.Left > 0.1f && whole.Left == whole.Right, $"with nothing to hear from it plays as it is: {whole}");
+
+    var camera = world.Spawn(Transform3D.At(0, 0, 15), new Camera3D());
+    var far = Hear();
+    Near(0.5f, far.Left / whole.Left, Heard, "with no listener the camera hears it, twice its unit size away");
+    Near(far.Left, far.Right, Heard, "in front");
+    camera.Get<Transform3D>().Value = Transform3D.At(5, 0, -5);
+    var side = Hear();
+    Check(side.Left > 0.1f && side.Right < Heard, $"and to its left: {side}");
+
+    var listener = world.Spawn(Transform3D.At(-5, 0, -5), new AudioListener3D());
+    side = Hear();
+    Check(side.Right > 0.1f && side.Left < Heard, $"a listener is heard from before the camera: {side}");
+    listener.Get<AudioListener3D>().Value.Current = false;
+    side = Hear();
+    Check(side.Left > 0.1f && side.Right < Heard, $"unless it is not the current one: {side}");
+
+    listener.Get<AudioListener3D>().Value.Current = true;
+    for (var step = 0; step < 10; step++) world.Step();
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    for (var step = 0; step < 100; step++) world.Step();
+    Check(GC.GetAllocatedBytesForCurrentThread() == before, "a frame of it takes no memory");
+
+    listener.Get<Transform3D>().Value = Transform3D.At(0, 0, 0);
+    var full = Hear();
+    sounds.SetBusVolumeDb(AudioBusId.Master, -6.0206f);
+    Near(0.5f, Hear().Left / full.Left, Heard, "the master turned down turns it down");
+    sounds.SetBusMuted(AudioBusId.Master, true);
+    Check(Hear() == (0, 0), "and muted, silences it");
+    sounds.SetBusMuted(AudioBusId.Master, false);
+    sounds.SetBusVolumeDb(AudioBusId.Master, 0);
+
+    // Two plays in one frame: the last asked for is what plays.
+    var silence = sounds.FromSamples(new float[4096], 1, SampleRate);
+    ref var played = ref player.Get<AudioPlayer>().Value;
+    played.Clip = silence;
+    played.Play();
+    Check(Hear() == (0, 0) && player.Get<AudioPlayer>().Value.Playing, "another clip on the same player takes the first's place");
+    played = ref player.Get<AudioPlayer>().Value;
+    played.Play();
+    played.Clip = hum;
+    played.Play();
+    Near(full.Left, Hear().Left, Heard, "and the last of two plays in a frame is what is heard");
+    player.Get<AudioPlayer>().Value.Stop();
+    Check(Hear() == (0, 0), "stopped, it is heard no more");
+}
+
+{
+    var world = NewWorld();
+    world.Spawn(Transform2D.At(0, 0), new AudioListener2D());
+    world.Spawn(Transform3D.At(50, 0, 0), new AudioListener3D());
+    world.Spawn(Transform2D.At(1000, 0), Humming(), new AudioSpatial2D { Panning = 0 });
+    var half = Hear();
+    world.Spawn(Transform2D.At(0, 0), Humming(), new AudioSpatial2D { Panning = 0 });
+    Near(3, Hear().Left / half.Left, Heard, "in the 2D world, half of its reach away is half as loud, whatever the 3D one has");
+}
+
+sounds.Dispose();
+application.Dispose();
+
+// ---- Named in scenes
+
+using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
+{
+    sounds = application.Plugins.Service<Sounds>();
+    var json = $$"""
+        { "fluxion_scene": 3, "entities": [ { "uuid": "0b8e3c1a-1f0e-4f8b-8a57-3c1a0b8e4f01", "name": "walker",
+          "Transform3D": {}, "AudioPlayer": { "clip": "{{StepUid}}", "volume_db": -3 },
+          "AudioSpatial3D": { "unit_size": 4, "max_distance": 60, "panning": 0.5 }, "AudioListener3D": { "current": false },
+          "scripts": [ { "type": "Walker", "Landing": "{{DoorUid}}", "Steps": ["{{StepUid}}", null, "{{DoorUid}}"],
+                         "Others": ["{{DoorUid}}", "{{GoneUid}}"] } ] } ] }
+        """;
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var walker = Scene.Load(world, Encoding.UTF8.GetBytes(json), new SceneLoadOptions { Files = application.Files, Resources = application.Resources })[0];
+    var (step, door) = (sounds.Load("res://step.wav"), sounds.Load(DoorUid));
+    Check(!step.IsNone && !door.IsNone && step != door, "a clip is loaded by its path and by its id");
+    Check(walker.Get<AudioPlayer>().Value is { VolumeDb: -3 } player && player.Clip == step, "a scene's player has its clip, the one held already");
+    Check(walker.Get<AudioSpatial3D>().Value is { UnitSize: 4, MaxDistance: 60, Panning: 0.5f } && !walker.Get<AudioListener3D>().Value.Current,
+          "the 3D parts are read by their names");
+    var script = walker.GetScript<Walker>()!;
+    Check(script.Landing == door, "a script's field has its clip");
+    Check(script.Steps.SequenceEqual([step, default, door]), "and an array of them");
+    Check(script.Others.Count == 2 && script.Others[0] == door && !script.Others[1].IsNone, "and a list, one that is gone kept");
+    walker.Get<AudioPlayer>().Value.Clip = script.Others[1];
+    walker.Get<AudioPlayer>().Value.Play();
+    application.RunFrame();
+    Check(!walker.Get<AudioPlayer>().Value.Playing, "one that is gone plays nothing");
+    walker.Get<AudioPlayer>().Value.Clip = step;
+
+    var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Indent = 0, Resources = application.Resources }));
+    Check(saved.Contains($"\"clip\":\"{StepUid}\"") && saved.Contains($"\"Landing\":\"{DoorUid}\"")
+          && saved.Contains($"\"Steps\":[\"{StepUid}\",null,\"{DoorUid}\"]") && saved.Contains($"\"Others\":[\"{DoorUid}\",\"{GoneUid}\"]"),
+          $"a scene is written with its clips' ids: {saved}");
+}
+
+Console.WriteLine($"Fluxion.Sound: {checks} checks passed");
+return 0;
+
+internal sealed class Empty : GameState;
+
+/// <summary>Holds clips every way a script may.</summary>
+public sealed class Walker : Script
+{
+    public AudioClipId Landing;
+    public AudioClipId[] Steps = [];
+    public List<AudioClipId> Others = [];
+}

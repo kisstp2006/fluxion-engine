@@ -710,4 +710,12 @@ public sealed class SceneReader
         var resources = _options.Resources ?? throw Wrong(key, "a resource, which a scene read without a resource manager cannot load");
         return resources.Load<T>(id);
     }
+
+    /// <summary>What a plugin gives out for an asset: loaded now, the default for <c>null</c>.</summary>
+    public T Named<T>(ref Utf8JsonReader json, string key) where T : struct, ISceneAsset<T>
+    {
+        var id = Asset(ref json, key);
+        if (id.IsNone) return default;
+        return T.TryLoad(World, id, out var value) ? value : throw Wrong(key, $"no asset, as nothing in this world loads a {typeof(T).Name}");
+    }
 }

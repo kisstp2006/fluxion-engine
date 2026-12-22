@@ -198,6 +198,9 @@ public sealed class SceneWriter
         ResourceValue(handle);
     }
 
+    /// <summary>What a plugin gave out for an asset, by the asset's id; <c>null</c> for none, or one made in memory.</summary>
+    public void Named<T>(string key, T value) where T : struct, ISceneAsset<T> => Asset(key, T.AssetOf(World, value));
+
     // A script's values, with no key: what follows a key the generated code wrote, or an item of a list.
 
     /// <summary>A text, or <c>null</c>.</summary>
@@ -225,6 +228,8 @@ public sealed class SceneWriter
     }
 
     private string Spell(AssetId id) => _options.Resources?.Assets.Spell(id) ?? id.ToString();
+
+    public void NamedValue<T>(T value) where T : struct, ISceneAsset<T> => AssetValue(T.AssetOf(World, value));
 
     public void MemberValue(long value, ReadOnlySpan<string> names)
     {

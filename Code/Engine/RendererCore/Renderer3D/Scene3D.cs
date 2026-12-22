@@ -40,7 +40,11 @@ public sealed class Scene3D : WorldModule
     /// </code></summary>
     public (Vector3 From, Vector3 Along)? RayThrough(Vector2 pointer) => Seen?.RayThrough(pointer, SeenSize);
 
-    protected override void Initialize() => _transforms = World.ModuleOrAdd<Transforms3D>();
+    protected override void Initialize()
+    {
+        _transforms = World.ModuleOrAdd<Transforms3D>();
+        World.ModuleOrAdd<Viewpoint3D>().Source = (out Transform3D placed) => TryFindCamera(out _, out _, out placed);
+    }
 
     /// <summary>Where the world's entities are, for the renderer to place its lights.</summary>
     internal Transforms3D Transforms => _transforms;

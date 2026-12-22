@@ -41,6 +41,7 @@
     <Project Path="Code/Tools/ProjectWizard/Fluxion.ProjectWizard.csproj" />
   </Folder>
   <Folder Name="/UnitTests/">
+    <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.ProjectTool.Tests/Fluxion.ProjectTool.Tests.csproj" />
     <Project Path="UnitTests/AnimationTest/Fluxion.Animation.Tests/Fluxion.Animation.Tests.csproj" />
     <Project Path="UnitTests/CoreTest/Fluxion.Core.Tests/Fluxion.Core.Tests.csproj" />
