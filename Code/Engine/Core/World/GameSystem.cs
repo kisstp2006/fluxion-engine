@@ -97,6 +97,13 @@ public sealed class RunBeforeAttribute(params Type[] systems) : Attribute
     public IReadOnlyList<Type> Systems { get; } = systems;
 }
 
+/// <summary>A system that moves components' fields along animations: what plays by itself in a component (a sprite's
+/// frames) runs before every such system, so that what an animation says of it holds.
+/// <code>
+/// [RunBefore(typeof(AnimatingSystem))]
+/// </code></summary>
+public abstract class AnimatingSystem : GameSystem;
+
 /// <summary>Where a system runs, as its attributes say.</summary>
 public sealed record SystemDescription(Phase Phase, SystemBand Band, PauseBehavior Pause, Type[] After, Type[] Before);
 

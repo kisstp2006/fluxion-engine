@@ -9,15 +9,18 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Id;
 using Fluxion.Physics3D;
 using Fluxion.Plugins.Navigation;
 using Fluxion.Plugins.Physics3D;
+using Fluxion.Renderer3D;
 
 const float FixedStep = 1f / 60;
 const float Gravity = 9.8f;
@@ -408,6 +411,26 @@ void WantTowardNext(Entity agent, float speed)
     Check(near.X > 8 && near.X < 9.6f, $"off the floor, the nearest point of it: {near}");
     region.Get<Transform3D>().Value.Position = new Vector3(100, 0, 0);
     Check(MathF.Abs(navigation.ClosestPoint(new Vector3(100, 1, -7)).X - 100) < 0.01f, "moved, a region carries its floor with it");
+}
+
+{
+    // The same floor and pillar with no collider, only drawn; a hidden mesh over them and one on a body that moves count for nothing.
+    using var application = Make();
+    Resources3D.MakeKeepable(application.Resources);
+    var world = Fresh(application);
+    MeshInstance3D Drawn(Vector3 size) => MeshInstance3D.Of(application.Resources.Add(new AssetId(Uuid.Random()).ToString(), Mesh3D.Box(size)));
+    var region = world.Spawn(new Transform3D(), new NavigationRegion3D());
+    Under(region, world.Spawn(Transform3D.At(0, -0.5f, 0), Drawn(new Vector3(20, 1, 20))));
+    Under(region, world.Spawn(Transform3D.At(0, 1.5f, 0), Drawn(new Vector3(2, 3, 2))));
+    Under(region, world.Spawn(Transform3D.At(0, 1, 0), Drawn(new Vector3(30, 0.5f, 30)) with { Visible = false }));
+    Under(region, world.Spawn(Transform3D.At(5, 0.5f, 5), Drawn(new Vector3(2, 1, 2)), new RigidBody3D { Type = BodyKind3D.Dynamic }));
+    region.BakeNavigationMesh();
+    var way = world.Module<NavigationWorld3D>().FindPath(new Vector3(0, 0, -7), new Vector3(0, 0, 7));
+    Check(way.Length >= 3 && LegsClear(way, 1.1f) && Vector3.Distance(way[^1], new Vector3(0, 0, 7)) < 0.3f, "a region is baked from the meshes that are drawn too");
+    Check(Vector3.Distance(world.Module<NavigationWorld3D>().ClosestPoint(new Vector3(5, 0, 5)), new Vector3(5, 0, 5)) < 0.3f, "but not from one that moves");
+    region.Get<NavigationRegion3D>().Value.Source = NavigationSource3D.Colliders;
+    region.BakeNavigationMesh();
+    Check(region.Get<NavigationRegion3D>().Mesh is not { Polygons.Length: > 0 }, "nor from any where only colliders are asked for");
 }
 
 {

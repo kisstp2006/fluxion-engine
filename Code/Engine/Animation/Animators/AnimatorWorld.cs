@@ -312,7 +312,7 @@ public sealed class AnimatorWorld : WorldModule
 /// <summary>Every animator stepped and posed after the players, before the game's systems.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
 [RunAfter(typeof(Players.AnimatePlayers))]
-public sealed class AnimateAnimators : GameSystem
+public sealed class AnimateAnimators : AnimatingSystem
 {
     private AnimatorWorld _animators = null!;
 

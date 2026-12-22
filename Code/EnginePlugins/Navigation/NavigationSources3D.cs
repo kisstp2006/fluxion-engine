@@ -8,8 +8,8 @@ using PlacedShape = Fluxion.Physics3D.Transform;
 
 namespace Fluxion.Plugins.Navigation;
 
-/// <summary>More of what navigation regions are baked from: a renderer's meshes, a terrain, a level format's own
-/// geometry. Added to a world's <see cref="NavigationWorld3D"/>, it is asked by every region that bakes from meshes.</summary>
+/// <summary>More of what navigation regions are baked from: the renderer's meshes (<see cref="NavigationMeshSource3D"/>), a
+/// terrain, a level format's own geometry. Added to a world's <see cref="NavigationWorld3D"/>, it is asked by every region that bakes from meshes.</summary>
 public interface INavigationGeometrySource
 {
     /// <summary>Adds what <paramref name="region"/> is baked from that this source knows to <paramref name="input"/>:

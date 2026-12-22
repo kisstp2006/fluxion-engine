@@ -477,7 +477,7 @@ public sealed class AnimationPlayers : WorldModule
 
 /// <summary>Every player moved on and every group whose pose changed posed, before the game's systems.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
-public sealed class AnimatePlayers : GameSystem
+public sealed class AnimatePlayers : AnimatingSystem
 {
     private AnimationPlayers _players = null!;
 

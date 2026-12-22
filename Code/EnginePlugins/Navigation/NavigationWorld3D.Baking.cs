@@ -12,8 +12,7 @@ public sealed partial class NavigationWorld3D
     private readonly List<INavigationGeometrySource> _sources = [];
     private readonly NavigationBakeInput _input = new();
 
-    /// <summary>What regions that bake from meshes are baked from besides the colliders: a renderer adds its meshes
-    /// here.</summary>
+    /// <summary>What regions that bake from meshes are baked from besides the colliders and the drawn meshes.</summary>
     public void AddGeometrySource(INavigationGeometrySource source)
     {
         if (!_sources.Contains(source)) _sources.Add(source);

@@ -6,7 +6,7 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Plugins.Navigation;
 
-/// <summary>What a navigation region is baked from: render meshes (through the sources a renderer adds), colliders,
+/// <summary>What a navigation region is baked from: the meshes that are drawn (and what other geometry sources add), colliders,
 /// or both.</summary>
 public enum NavigationSource3D : byte
 {

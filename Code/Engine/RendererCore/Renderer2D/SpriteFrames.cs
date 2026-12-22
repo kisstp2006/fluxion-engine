@@ -176,8 +176,9 @@ public readonly record struct AnimationLooped;
 /// <summary>An <see cref="AnimatedSprite2D"/> moved on to another frame.</summary>
 public readonly record struct FrameChanged;
 
-/// <summary>Plays the sprite animations, before the game's frame.</summary>
+/// <summary>Plays the sprite animations, before the game's frame and before the animations that set a sprite's own.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
+[RunBefore(typeof(AnimatingSystem))]
 public sealed class AnimateSprites2D : GameSystem
 {
     private Scene2D _scene = null!;
