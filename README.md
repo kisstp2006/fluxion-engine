@@ -34,7 +34,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 | Folder | What is in it |
 | --- | --- |
 | `Code/Engine` | The engine's core, its 2D and 3D renderers, and animation |
-| `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, navigation, 2D and 3D physics, scripting, the game's interface, XR |
+| `Code/EnginePlugins` | Its plugins: sound, debug drawing, the tool interface, import, navigation, 2D and 3D physics, CSG shapes, scripting, the game's interface, XR |
 | `Code/Samples`, `Code/Tools` | Its samples; the `fluxion` command line, the source generators, and tools for the renderer's tables and pictures |
 | `UnitTests`, `Data/Base` | Its tests, and its shaders |
 | `Fluxion.slnx`, `Fluxion.props` | The solution, and what a game's projects import to build against the engine |
@@ -45,7 +45,7 @@ The engine is in development: Windows, .NET 10, and ready to be compiled ahead o
 - **2D:** sprites in one instanced draw per texture, text, sprite animation, tile maps, and cameras that fit the field to the window.
 - **3D** on Direct3D 11, Direct3D 12 and Vulkan, through the fluxion-rhi library: meshlets culled on the GPU, shadows, a sky with clouds, volumetric fog, probe GI, cluster LOD, decals, MToon and toon materials, and AgX tone mapping.
 - **XR:** OpenXR headsets through the fluxion-xr library, with a seated rig, both hands, and the left eye mirrored in the window. With no headset the game stays on the monitor and the log says why.
-- **The rest, as plugins:** 2D and 3D physics, navigation, sound, glTF, VRM and FBX import through fluxion-import, animation with VRM's expressions and spring bones, C# scripts reloaded as they are saved, the game's interface, and a developer console.
+- **The rest, as plugins:** 2D and 3D physics, shapes joined and cut out of each other (CSG), navigation, sound, glTF, VRM and FBX import through fluxion-import, animation with VRM's expressions and spring bones, C# scripts reloaded as they are saved, the game's interface, and a developer console.
 
 ### 📦 Build
 

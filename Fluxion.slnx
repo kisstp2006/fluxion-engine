@@ -18,6 +18,7 @@
     <Project Path="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
     <Project Path="Code/EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
     <Project Path="Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/Csg/Fluxion.CsgPlugin.csproj" />
   </Folder>
   <Folder Name="/Samples/">
     <Project Path="Code/Samples/Bistro/Fluxion.Samples.Bistro.csproj" />
@@ -46,6 +47,7 @@
     <Project Path="UnitTests/EnginePluginsTest/Scripting/Fluxion.ScriptingPlugin.Tests/Fluxion.ScriptingPlugin.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/UI/Fluxion.Interface.Tests/Fluxion.Interface.Tests.csproj" />
     <Project Path="UnitTests/EnginePluginsTest/XR/Fluxion.XRPlugin.Tests/Fluxion.XRPlugin.Tests.csproj" />
+    <Project Path="UnitTests/EnginePluginsTest/Csg/Fluxion.CsgPlugin.Tests/Fluxion.CsgPlugin.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer2D.Tests/Fluxion.Renderer2D.Tests.csproj" />
     <Project Path="UnitTests/RendererTest/Fluxion.Renderer3D.Tests/Fluxion.Renderer3D.Tests.csproj" />
   </Folder>
