@@ -197,12 +197,12 @@ static class ControlShaderTests
     }
 
     /// <summary>A camera that looks at a red box and draws into a picture of its own, shown by a control as it is and
-    /// through a shader.</summary>
+    /// through a shader, and by a sprite.</summary>
     private static void CameraPicture(string pictures)
     {
         var folder = Path.Combine(Path.GetTempPath(), "fluxion-control-cameras-" + Environment.ProcessId);
         var picture = Path.Combine(pictures, "control-camera.png");
-        using var application = App(folder, picture, "UI", "Renderer3D");
+        using var application = App(folder, picture, "UI", "Renderer2D", "Renderer3D");
         if (application.Plugins.Service<Graphics3D>() is not { Renderer: not null } graphics)
         {
             Console.WriteLine("Skipped a camera's picture: this device draws no 3D.");
@@ -217,23 +217,27 @@ static class ControlShaderTests
         world.Spawn(new Transform3D { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) }, new Camera3D());
         var camera = world.Spawn(new Transform3D(), new Camera3D(), RenderView3D.Of(64, 64), Exposure3D.At(MathF.Log2(1 / 1.2f)));
         var canvas = world.Spawn(Control.Fill(), new CanvasLayer());
-        var plain = world.Spawn(Box(0, 0, 80, 120), new TextureRect(), new ViewTexture { View = camera.Id });
+        var plain = world.Spawn(Box(0, 0, 80, 60), new TextureRect(), new ViewTexture { View = camera.Id });
         plain.SetParent(canvas);
         var swapped = application.Resources.Add("swap", CanvasShader.Read("swap", "fragment {\n    target = vec4(sample(TEXTURE, UV).bgr, 1.0);\n}\n"));
-        var shaded = world.Spawn(Box(80, 0, 80, 120), new TextureRect(), new ViewTexture { View = camera.Id }, new ControlShader { Shader = swapped });
+        var shaded = world.Spawn(Box(80, 0, 80, 60), new TextureRect(), new ViewTexture { View = camera.Id }, new ControlShader { Shader = swapped });
         shaded.SetParent(canvas);
+        world.Spawn(Transform2D.At(80, 90), new Sprite { Width = 160, Height = 60 }, new ViewTexture { View = camera.Id });
         const int Frames = 4;
         for (var frame = 0; frame < Frames; frame++) application.RunFrame();
         var shown = application.Graphics!.ReadPixels();
         application.Graphics.SaveCapture(picture);
-        var (left, right) = ((60 * (int)Width + 40) * 4, (60 * (int)Width + 120) * 4);
+        var (left, right) = ((30 * (int)Width + 40) * 4, (30 * (int)Width + 120) * 4);
         Check.That(shown[left] > 100 && shown[left + 2] < shown[left] / 3, $"a TextureRect shows a camera's own picture ({shown[left]}, {shown[left + 1]}, {shown[left + 2]})");
         Check.That(Math.Abs(shown[right + 2] - shown[left]) <= Tolerance && Math.Abs(shown[right] - shown[left + 2]) <= Tolerance,
             $"and its shader reads it ({shown[right]}, {shown[right + 1]}, {shown[right + 2]})");
+        var below = (90 * (int)Width + 40) * 4;
+        Check.That(Math.Abs(shown[below] - shown[left]) <= Tolerance && shown[below + 2] < shown[below] / 3,
+            $"a sprite shows it too ({shown[below]}, {shown[below + 1]}, {shown[below + 2]})");
         camera.Get<RenderView3D>().Value.Width = 32;
         for (var frame = 0; frame < Frames; frame++) application.RunFrame();
         shown = application.Graphics.ReadPixels();
-        Check.That(shown[left] > 100 && shown[right + 2] > 100, "and shows it at a new size");
+        Check.That(shown[left] > 100 && shown[right + 2] > 100 && shown[below] > 100, "and each shows it at a new size");
     }
 
     private sealed class Empty : GameState;
