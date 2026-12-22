@@ -36,6 +36,9 @@ internal enum MaterialFeatures : uint
     Custom = 524288,
     /// <summary>Drawn by MToon and the toon extras.</summary>
     Toon = 1048576,
+    /// <summary>Not a material's: a pass with the code for what few frames have, area lights, light profiles, light
+    /// pictures, reflection probes and decals.</summary>
+    FrameExtras = 2097152,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
     Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | Subsurface | Translucent | Custom | Toon,
 }

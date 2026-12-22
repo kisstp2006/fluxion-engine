@@ -16,7 +16,7 @@ static class QualityBench
 {
     /// <summary>The budgets, in milliseconds: High's on a GTX 1660 Ti, Low's on a Vega 10.</summary>
     public const double HighBudget = 8.3, LowBudget = 1000.0 / 60;
-    private const int SettleFrames = 240, Frames = 96, ListedPasses = 12;
+    private const int SettleFrames = 240, Frames = 96, ListedPasses = 24, FramesOnTheWay = 6;
     internal const float SunLux = 100_000, SkyNits = 8000, Ev100 = 12;
     /// <summary>How far the camera turns each frame, in radians, and back again: enough that every pixel moves.</summary>
     private const float TurnPerFrame = 0.002f;
@@ -75,15 +75,18 @@ static class QualityBench
     private static void TimeScene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, string label, Scene scene, bool lowPower,
                                   Quality3D target, double budget)
     {
-        foreach (var quality in (Quality3D[])[Quality3D.Low, Quality3D.Medium, Quality3D.High, Quality3D.Ultra])
+        // FLUXION_BENCH_PRESETS names the presets to time, all of them where it is not given.
+        var only = Environment.GetEnvironmentVariable("FLUXION_BENCH_PRESETS")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var quality in Enum.GetValues<Quality3D>())
         {
+            if (only is not null && !only.Contains(quality.ToString(), StringComparer.OrdinalIgnoreCase)) continue;
             var (frame, passes, left) = Time(graphics, files, path, scene, QualityPreset3D.Of(quality), extras: false, Path.Combine(folder, "quality", $"{scene.File}-{quality}-{graphics.Device.Backend}-{path}.png".ToLowerInvariant()));
             var held = quality != target ? "" : frame <= budget ? $", within its {budget:0.#} ms" : $", OVER its {budget:0.#} ms";
             Console.WriteLine($"{label}, {scene.Name}, {quality}: {frame:F3} ms a frame{held} (frames left out, the clock jumping: {left})");
             foreach (var (pass, milliseconds) in passes.OrderByDescending(pair => pair.Value).Take(ListedPasses))
                 Console.WriteLine($"    {pass}: {milliseconds:F3} ms");
         }
-        if (lowPower) return;
+        if (lowPower || only is not null) return;
         var (withExtras, extraPasses, _) = Time(graphics, files, path, scene, QualityPreset3D.Of(Quality3D.High), extras: true, null);
         Console.WriteLine($"{label}, {scene.Name}, High with depth of field and motion blur: {withExtras:F3} ms a frame");
         foreach (var (pass, milliseconds) in extraPasses.Where(pair => pair.Key.Contains("depth of field") || pair.Key.Contains("motion blur")))
@@ -209,22 +212,31 @@ static class QualityBench
         var timings = new Dictionary<string, List<double>>();
         if (profiled)
         {
+            // A frame has marks for so many passes: the later ones are timed in the frames after.
             stage.Renderer.ProfilePasses = true;
-            for (var frame = 0; frame < Frames; frame++)
+            int most;
+            do
             {
-                Turned(SettleFrames + Frames + frame);
-                stage.Draw();
-                stage.Renderer.ReadStats();
-                if (frame == 0) continue;
-                var passes = stage.Renderer.ReadPassTimings();
-                if (passes.Any(pass => pass.Milliseconds < 0 || pass.Milliseconds > Believed)) continue;
-                foreach (var (pass, milliseconds) in passes)
+                most = 0;
+                for (var frame = 0; frame < Frames; frame++)
                 {
-                    if (!timings.TryGetValue(pass, out var list)) timings[pass] = list = [];
-                    list.Add(milliseconds);
+                    Turned(SettleFrames + Frames + frame);
+                    stage.Draw();
+                    stage.Renderer.ReadStats();
+                    if (frame < FramesOnTheWay) continue;
+                    var passes = stage.Renderer.ReadPassTimings();
+                    most = Math.Max(most, passes.Count);
+                    if (passes.Any(pass => pass.Milliseconds < 0 || pass.Milliseconds > Believed)) continue;
+                    foreach (var (pass, milliseconds) in passes)
+                    {
+                        if (!timings.TryGetValue(pass, out var list)) timings[pass] = list = [];
+                        list.Add(milliseconds);
+                    }
                 }
+                stage.Renderer.ProfiledPast += most;
             }
-            stage.Renderer.ProfilePasses = false;
+            while (most == stage.Renderer.MostProfiledPasses);
+            (stage.Renderer.ProfilePasses, stage.Renderer.ProfiledPast) = (false, 0);
         }
         if (saved is not null)
         {

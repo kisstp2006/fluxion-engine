@@ -82,6 +82,8 @@ const uint material_weighted_blend = 262144u;
 const uint material_custom = 524288u;
 // Drawn by the toon model (toon.fxs).
 const uint material_toon = 1048576u;
+// Not a material's: whether a pass has the code for what few frames have (lit.fxs's frame_has says what).
+const uint frame_extras = 2097152u;
 
 ivec2 material_texel(uint material, uint texel) {
     uint index = material & material_index_mask;

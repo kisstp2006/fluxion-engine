@@ -25,6 +25,8 @@ internal sealed class LightList : IDisposable
     private const float NoPicture = -1, SharpestCone = 10000, FourPi = 4 * MathF.PI;
     internal const uint KindSun = 0, KindPoint = 1, KindSpot = 2, KindRectangle = 3, KindDisc = 4, KindTube = 5;
     public const uint HasAreas = 1, HasProfiles = 2, HasCookies = 4, HasShadows = 16, HasProbes = 64;
+    /// <summary>Those few frames have, which the shading has a pass without.</summary>
+    public const uint Extras = HasAreas | HasProfiles | HasCookies | HasProbes;
     private const uint KindProbe = 6;
 
     private readonly Device _device;

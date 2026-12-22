@@ -69,7 +69,7 @@ public sealed class RenderGraph
     private bool _compiled;
     private Fence _lastFrame;
     private readonly string[] _profiled = new string[Fluxion.Rhi.Rhi.MaxTimestamps];
-    private int _profiledFrom, _profiledTo;
+    private int _profiledFrom, _profiledTo, _passesSkipped;
 
     public RenderGraph(Device device)
     {
@@ -95,8 +95,12 @@ public sealed class RenderGraph
     public bool Compiled => _compiled;
 
     /// <summary>A timestamp after each pass on the drawing queue, from mark <paramref name="firstMark"/> on, for
-    /// <see cref="PassTimings"/>; none for -1.</summary>
-    public void Profile(int firstMark) => (_profiledFrom, _profiledTo) = (firstMark, firstMark);
+    /// <see cref="PassTimings"/>; none for -1. A frame has marks for so many passes: <paramref name="skipped"/> leaves out
+    /// the first of the drawing queue's, so that the later ones are timed in other frames.</summary>
+    public void Profile(int firstMark, int skipped = 0) => (_profiledFrom, _profiledTo, _passesSkipped) = (firstMark, firstMark, skipped);
+
+    /// <summary>How many passes a frame times at most.</summary>
+    public int MostProfiled => _profiled.Length - _profiledFrom - 1;
 
     /// <summary>The GPU's time over each pass <paramref name="marks"/> holds, from the mark before it: the first from
     /// the mark written just before it, in its own list.</summary>
@@ -347,14 +351,15 @@ public sealed class RenderGraph
         _compute.Clear();
         if (firstMark >= 0) _early.Timestamp((uint)firstMark);
         _profiledTo = _profiledFrom;
-        var anyCompute = false;
+        var (anyCompute, toSkip) = (false, _passesSkipped);
         for (var at = 0; at < _ordered.Count; at++)
         {
             var pass = _ordered[at];
             if (!pass.Enabled) continue;
             var list = pass.OnComputeQueue ? _compute : at < _split ? _early : _late;
             anyCompute |= pass.OnComputeQueue;
-            if (!pass.OnComputeQueue && _profiledFrom > 0 && _profiledTo == _profiledFrom)
+            var profiled = !pass.OnComputeQueue && _profiledFrom > 0 && toSkip-- <= 0;
+            if (profiled && _profiledTo == _profiledFrom)
             {
                 // Where the first timed pass begins: a mark the frame wrote earlier may be in a list that runs after it.
                 _profiled[_profiledTo] = string.Empty;
@@ -363,7 +368,7 @@ public sealed class RenderGraph
             PlaceBarriers(list, pass);
             pass.Record(list);
             if (pass.OnComputeQueue) HandOver(list, pass);
-            else if (_profiledFrom > 0 && _profiledTo < _profiled.Length)
+            else if (profiled && _profiledTo < _profiled.Length)
             {
                 _profiled[_profiledTo] = pass.Name;
                 list.Timestamp((uint)_profiledTo++);

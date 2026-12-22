@@ -149,6 +149,10 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _fsrMotion, _fsrCoverage;
     private readonly Pipeline _boundDecals, _binDecalTiles;
     private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _readTexels, _readVolume;
+    /// <summary>The shading without the code for what few frames have, for the frames that have none of it: the same
+    /// picture, drawn faster. Made with the other, so that neither is waited for in the middle of a game.</summary>
+    private Pipeline _plainShade;
+    private bool _frameHasExtras;
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
     private readonly TransparentDraws3D _after;
@@ -304,6 +308,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private bool _upscaled;
     private GameWorld? _world;
     private bool _profiling;
+    private int _profiledPast;
     private Timings _timings;
 
     /// <summary>A renderer drawing with <paramref name="graphics"/>, its meshes, materials and pictures from
@@ -473,19 +478,22 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         }
     }
 
-    private void MakeShading(uint features, string? surfaces)
+    private void MakeShading(uint plainFeatures, string? surfaces)
     {
-        PrepareShading(features, surfaces);
+        var features = plainFeatures | (uint)MaterialFeatures.FrameExtras;
+        PrepareShading(plainFeatures, features, surfaces);
+        Replace(ref _plainShade, Path == GeometryPath3D.Compute
+            ? Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, plainFeatures, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat)
+            : Raster(ShadeName, LightFormat, Shading, default, [], plainFeatures, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
         if (Path == GeometryPath3D.Compute)
         {
-            var name = Materials.Bindless ? "shade" : "shade-array";
-            Replace(ref _shade, Raster(name, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _overdraw, Raster(name, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _shade, Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _overdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
         }
         else
         {
-            Replace(ref _meshShade, Raster("mesh-shade", LightFormat, Shading, default, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _meshOverdraw, Raster("mesh-shade", LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _meshShade, Raster(ShadeName, LightFormat, Shading, default, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _meshOverdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
         }
         if ((features & (uint)MaterialFeatures.Toon) != 0)
             _toon.MakePipelines(features, surfaces, Materials.Bindless, PrepassFormat, LightFormat, DepthFormat);
@@ -497,13 +505,16 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     }
 
     /// <summary>The lit passes <see cref="MakeShading(uint, string?)"/> is about to make, compiled ahead together.</summary>
-    private void PrepareShading(uint features, string? surfaces)
+    private void PrepareShading(uint plainFeatures, uint features, string? surfaces)
     {
-        var wanted = new List<ShaderLibrary3D.Variant> { new(Materials.Bindless ? "shade" : "shade-array", features, surfaces) };
+        var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, plainFeatures, surfaces), new(ShadeName, features, surfaces) };
         if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(features, surfaces, Materials.Bindless));
         if (Pool.AfterIndices.Count > 0) wanted.Add(new(Materials.Bindless ? "transparent" : "transparent-array", features, surfaces));
         _shaders.Prepare(CollectionsMarshal.AsSpan(wanted));
     }
+
+    /// <summary>The shader the opaque surfaces are shaded by.</summary>
+    private string ShadeName => Path != GeometryPath3D.Compute ? "mesh-shade" : Materials.Bindless ? "shade" : "shade-array";
 
     private void Replace(ref Pipeline kept, Pipeline made)
     {
@@ -666,9 +677,24 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         set
         {
             _profiling = value;
-            _graph.Profile(value ? (int)MarkFirstPass : -1);
+            _graph.Profile(value ? (int)MarkFirstPass : -1, _profiledPast);
         }
     }
+
+    /// <summary>How many of the frame's first passes <see cref="ProfilePasses"/> leaves out: a frame times
+    /// <see cref="MostProfiledPasses"/> at most, so the rest are timed in frames of their own.</summary>
+    public int ProfiledPast
+    {
+        get => _profiledPast;
+        set
+        {
+            _profiledPast = value;
+            ProfilePasses = _profiling;
+        }
+    }
+
+    /// <summary>How many passes a frame times at most, while <see cref="ProfilePasses"/>.</summary>
+    public int MostProfiledPasses => _graph.MostProfiled;
 
     /// <summary>The GPU's time over each pass of the frame <see cref="ReadStats"/> last read, while
     /// <see cref="ProfilePasses"/>.</summary>
@@ -1300,6 +1326,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
         var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
             | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0);
+        _frameHasExtras = (flags & (LightList.Extras | MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0;
         var block = new LightingBlock
         {
             InverseViewProjection = inverse,
@@ -2120,7 +2147,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     {
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(overdraw ? _overdraw : _shade);
+        list.SetPipeline(overdraw ? _overdraw : _frameHasExtras ? _shade : _plainShade);
         BindView(list);
         BindPictures(list);
         BindLights(list);
@@ -2135,7 +2162,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     {
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(overdraw ? _meshOverdraw : _meshShade);
+        list.SetPipeline(overdraw ? _meshOverdraw : _frameHasExtras ? _meshShade : _plainShade);
         BindView(list);
         BindMeshBuffers(list);
         list.SetStorageBuffer(5, _counters);
@@ -2792,7 +2819,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<Pipeline> pipelines =
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
-            _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
+            _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _plainShade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer, _mirror,
