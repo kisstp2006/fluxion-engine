@@ -2,6 +2,8 @@
 using Fluxion.Core.Application;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
+using Fluxion.Core.Time;
+using Fluxion.Core.World;
 using Fluxion.Renderer3D;
 using Fluxion.Xr;
 
@@ -33,6 +35,10 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
     private const string NoRenderer = "the 3D renderer does not run on the game's graphics device";
 
     private readonly XrFlatLayers _flat = new(application, settings);
+    private readonly XrVignette _vignette = new();
+    /// <summary>The time whose fixed step runs at the headset's rate, and the step it gets back.</summary>
+    private FrameTime? _paced;
+    private float _ownFixedDelta;
     private bool _tried;
     /// <summary>Whether the game has a 3D world to draw this frame.</summary>
     private bool _surrounded;
@@ -67,6 +73,8 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         application.FrameStarting += FrameStarting;
         application.FrameDrawn += FrameDrawn;
     }
+
+    protected override void WorldMade(GameWorld world) => world.AddSystem(new DrawXrControllers(application.Resources));
 
     private void FrameStarting()
     {
@@ -104,8 +112,22 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         // size, and draws the world itself before and once the session stops.
         application.Graphics!.PacedElsewhere = headset.IsRunning;
         _renderer!.Mirroring = headset.IsRunning;
+        StepWith(headset.IsRunning ? headset.RefreshRate : 0);
         _surrounded = HasWorld3D();
         _flat.Begin(headset, _surrounded, (float)application.LastFrameSeconds);
+    }
+
+    /// <summary>Runs the world's fixed step <paramref name="rate"/> times a second; at its own rate again with nought.</summary>
+    private void StepWith(float rate)
+    {
+        var time = settings.StepWithHeadset && rate > 0 ? application.State?.World.Time : null;
+        if (time != _paced)
+        {
+            if (_paced is not null) _paced.FixedDelta = _ownFixedDelta;
+            _paced = time;
+            if (time is not null) _ownFixedDelta = time.FixedDelta;
+        }
+        if (time is not null) time.FixedDelta = 1 / rate;
     }
 
     private bool HasWorld3D() =>
@@ -127,6 +149,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         if (headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics)
         {
             world = _surrounded && renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
+            if (world) _vignette.Draw(graphics, headset, application.State!.World.ModuleOrAdd<XrTracking3D>().Vignette);
             if (!_surrounded) _flat.DrawRoom(headset, headset.Floor);
             _flat.DrawScreen(headset);
         }
@@ -179,6 +202,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         Headset?.Dispose();
         Headset = null;
         if (application.Graphics is { } graphics) graphics.PacedElsewhere = false;
+        StepWith(0);
         if (_renderer is not null)
         {
             _renderer.Mirroring = false;
@@ -194,5 +218,6 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         application.FrameDrawn -= FrameDrawn;
         Close();
         _flat.Dispose();
+        _vignette.Dispose();
     }
 }

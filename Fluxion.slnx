@@ -16,6 +16,7 @@
     <Project Path="Code/EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
     <Project Path="Code/EnginePlugins/UI/Fluxion.Interface.csproj" />
     <Project Path="Code/EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <Project Path="Code/EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
   </Folder>
   <Folder Name="/Samples/">
     <Project Path="Code/Samples/Bistro/Fluxion.Samples.Bistro.csproj" />

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The dark edge laid over an eye's picture while the player is moved without walking: clear in a round opening straight
+// ahead of the eye, dark past it. The opening is measured in angles, so that both eyes see the same one.
+
+uniform Vignette : 0 {
+    // The tangents of the angles to the picture's left, right, top and bottom.
+    vec4 lens;
+    // The tangents of the angles where the dark begins and where it is full, and how dark it is there.
+    vec4 opening;
+}
+
+varying vec2 place;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    place = corner;
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    vec2 way = vec2(mix(lens.x, lens.y, place.x), mix(lens.w, lens.z, place.y));
+    target = vec4(0.0, 0.0, 0.0, smoothstep(opening.x, opening.y, length(way)) * opening.z);
+}

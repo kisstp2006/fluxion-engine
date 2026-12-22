@@ -5,9 +5,9 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Plugins.XR;
 
-/// <summary>A shader that fills an image of the headset, with the block of values it reads: made the first time it
-/// draws.</summary>
-internal sealed class XrPicture<TBlock>(string shader) : IDisposable where TBlock : unmanaged
+/// <summary>A shader that fills an image of the headset, or is laid <paramref name="over"/> what is in it, with the block of
+/// values it reads: made the first time it draws.</summary>
+internal sealed class XrPicture<TBlock>(string shader, bool over = false) : IDisposable where TBlock : unmanaged
 {
     /// <summary>One triangle that covers the whole image.</summary>
     private const uint CoveringVertices = 3;
@@ -24,7 +24,9 @@ internal sealed class XrPicture<TBlock>(string shader) : IDisposable where TBloc
     {
         Make(graphics, format);
         graphics.Device.UpdateBuffer(_block, 0, new ReadOnlySpan<TBlock>(in values));
-        list.BeginPass(PassDesc.To(image));
+        var pass = PassDesc.To(image);
+        if (over) pass.Colors[0].Load = LoadOp.Keep;
+        list.BeginPass(pass);
         list.SetPipeline(_pipeline);
         list.SetUniformBuffer(0, _block);
         if (!picture.IsNone) list.SetTexture(0, picture, _smooth);
@@ -37,7 +39,7 @@ internal sealed class XrPicture<TBlock>(string shader) : IDisposable where TBloc
         if (_device is not null && format == _format) return;
         Dispose();
         (_device, _format) = (graphics.Device, format);
-        _pipeline = graphics.CreatePicturePipeline(typeof(XRPlugin).Assembly, $"Fluxion.XR.{shader}.fxs", format);
+        _pipeline = graphics.CreatePicturePipeline(typeof(XRPlugin).Assembly, $"Fluxion.XR.{shader}.fxs", format, over ? BlendState.Alpha : default);
         _block = _device.CreateBuffer(BufferKind.Uniform, (nuint)Marshal.SizeOf<TBlock>(), true, shader);
         _smooth = _device.CreateSampler(new SamplerDesc());
     }
