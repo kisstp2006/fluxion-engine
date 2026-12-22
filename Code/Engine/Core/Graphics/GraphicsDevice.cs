@@ -39,6 +39,11 @@ public abstract class RenderLayer
     /// them on a screen (<see cref="GraphicsDevice.Flat"/>).</summary>
     public virtual bool Surrounds => false;
 
+    /// <summary>Whether, this frame, it reads what the layers before it have drawn: asked before the first of them is
+    /// drawn. The window's surface cannot be read, so such a frame is drawn into a texture and then put on the window;
+    /// the target's <see cref="RenderTarget.Texture"/> is what is read.</summary>
+    public virtual bool ReadsTarget => false;
+
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
 
@@ -72,12 +77,20 @@ public sealed class GraphicsDevice : IDisposable
     /// tear.</summary>
     public static readonly BoolCVar VerticalSync = new("renderer.vsync", true, "Wait for the screen between frames.", CVarFlags.Save);
     private const int BytesPerPixel = 4;
+    private const string CopyShader = "Fluxion.Core.copy-picture.fxs";
+    /// <summary>One triangle that covers a whole target.</summary>
+    private const uint CoveringVertices = 3;
 
     private readonly List<RenderLayer> _layers = [];
     private readonly CommandList _clearOnly = new(capacity: 4);
     private readonly GlContext? _glContext;
     private Surface _surface;
     private Texture _offscreen;
+    /// <summary>What a frame that a layer reads is drawn into in the window's place; none while no layer does.</summary>
+    private Texture _readable;
+    private readonly CommandList _copying = new(capacity: 8);
+    private Pipeline _copyPipeline;
+    private Sampler _copySampler;
     private bool _sorted = true;
 
     private GraphicsDevice(Device device, uint width, uint height, GlContext? glContext = null)
@@ -206,10 +219,19 @@ public sealed class GraphicsDevice : IDisposable
     private void MakeOffscreen()
     {
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
-        _offscreen = Device.CreateTexture(new TextureDesc
-        {
-            Dimension = Dimension.D2, Width = _windowWidth, Height = _windowHeight, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
-        }, label: "frame");
+        _offscreen = MakeFrameTexture("frame");
+    }
+
+    private Texture MakeFrameTexture(string label) => Device.CreateTexture(new TextureDesc
+    {
+        Dimension = Dimension.D2, Width = _windowWidth, Height = _windowHeight, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+    }, label: label);
+
+    private void ForgetReadable()
+    {
+        if (_readable.IsNone) return;
+        Device.Destroy(_readable);
+        _readable = default;
     }
 
     public void AddLayer(RenderLayer layer)
@@ -225,6 +247,7 @@ public sealed class GraphicsDevice : IDisposable
     {
         if (width == 0 || height == 0 || (width == _windowWidth && height == _windowHeight)) return;
         (_windowWidth, _windowHeight) = (width, height);
+        ForgetReadable();
         if (_surface.IsNone) MakeOffscreen();
         else Device.Resize(_surface, width, height);
     }
@@ -268,7 +291,15 @@ public sealed class GraphicsDevice : IDisposable
             _sorted = true;
         }
         World3D = null;
-        var (window, flat) = (WindowTarget(ClearColor), WindowTarget(ClearColor));
+        // Flat layers with a picture of their own, and a capture, are drawn into a texture already.
+        if (Flat is null && !_surface.IsNone && _layers.Exists(static layer => layer.ReadsTarget))
+        {
+            if (_readable.IsNone) _readable = MakeFrameTexture("frame to read");
+        }
+        else ForgetReadable();
+        var window = WindowTarget(ClearColor);
+        if (!_readable.IsNone) window = window with { Surface = default, Texture = _readable };
+        var flat = window;
         if (Flat is { } apart) flat = new RenderTarget(default, apart.Texture, apart.Width, apart.Height, apart.ClearColor(ClearColor));
         foreach (var layer in _layers)
         {
@@ -286,7 +317,28 @@ public sealed class GraphicsDevice : IDisposable
             ClearIfUntouched(window);
             Flat.Show(window);
         }
+        if (!_readable.IsNone) CopyPicture(_readable, WindowTarget(null));
         if (!_surface.IsNone) Device.Present(_surface);
+    }
+
+    /// <summary>Copies <paramref name="picture"/> over the whole of <paramref name="into"/>, which is of its size.</summary>
+    public void CopyPicture(Texture picture, in RenderTarget into)
+    {
+        if (_copyPipeline.IsNone)
+        {
+            _copyPipeline = CreatePicturePipeline(typeof(GraphicsDevice).Assembly, CopyShader, ColorFormat);
+            _copySampler = Device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest });
+        }
+        var pass = into.Pass();
+        pass.Colors[0].Load = LoadOp.DontCare;
+        _copying.Clear();
+        _copying.BeginPass(pass);
+        _copying.SetViewport(new Viewport(0, 0, into.Width, into.Height));
+        _copying.SetPipeline(_copyPipeline);
+        _copying.SetTexture(0, picture, _copySampler);
+        _copying.Draw(CoveringVertices);
+        _copying.EndPass();
+        Device.Submit(_copying);
     }
 
     /// <summary>Clears a target no layer drew into.</summary>
@@ -364,7 +416,8 @@ public sealed class GraphicsDevice : IDisposable
             Shader = shader, Cull = Cull.None, Blend = blend, ColorFormats = [format], Label = resource,
             UniformBlocks = [.. module.Blocks.Select(block => block.Name)], Textures = [.. module.Textures.Select(texture => texture.Name)],
         });
-        Device.Destroy(shader);
+        // An OpenGL pipeline draws with its shader's own program: there the shader is left to the device to let go.
+        if (!GlContext.IsGlBackend(Device.Backend)) Device.Destroy(shader);
         return pipeline;
     }
 
@@ -400,6 +453,12 @@ public sealed class GraphicsDevice : IDisposable
         foreach (var layer in _layers.OfType<IDisposable>().ToList()) layer.Dispose();
         _layers.Clear();
         Flat?.Dispose();
+        ForgetReadable();
+        if (!_copyPipeline.IsNone)
+        {
+            Device.Destroy(_copyPipeline);
+            Device.Destroy(_copySampler);
+        }
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
         if (!_surface.IsNone) Device.Destroy(_surface);
         Device.Dispose();

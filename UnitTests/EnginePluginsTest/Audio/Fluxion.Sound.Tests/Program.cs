@@ -78,6 +78,8 @@ var mixed = new float[2 * 4096];
 float[] flat = new float[4096];
 Array.Fill(flat, 0.4f);
 var hum = sounds.FromSamples(flat, 1, SampleRate);
+Near(flat.Length / (float)SampleRate, sounds.SecondsOf(hum), 0.0001f, "a clip says how long it is");
+Check(sounds.SecondsOf(default) == 0 && sounds.AssetOf(hum).IsNone, "no clip has no length, and one made in code no asset");
 
 GameWorld NewWorld()
 {

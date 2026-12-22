@@ -18,6 +18,12 @@ if (args is [("--compare" or "--compare-window"), var sceneFolder, var output, v
     return;
 }
 
+if (args is ["--shaders", var pictures])
+{
+    ControlShaderTests.Run(Path.GetFullPath(pictures));
+    return;
+}
+
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-game-ui-" + Environment.ProcessId);
 Directory.CreateDirectory(folder);
 var picture = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(folder, "hud.png");
@@ -211,6 +217,7 @@ if (args.Length > 1)
     application.RunFrame();
 }
 application.Graphics.SaveCapture(picture);
+ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
 Console.WriteLine($"Passed {Check.Count} checks. Capture {picture}");
 
 sealed class TestApp(GameApplicationOptions options) : GameApplication(options)

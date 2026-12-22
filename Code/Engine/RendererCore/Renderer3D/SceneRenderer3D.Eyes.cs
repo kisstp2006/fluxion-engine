@@ -74,13 +74,14 @@ public sealed partial class SceneRenderer3D
 
     /// <summary>Draws the current camera's scene for two eyes, this renderer the left, <see cref="SecondEye"/> the
     /// right; false with no world or camera, when the eyes are cleared. <paramref name="near"/> and
-    /// <paramref name="far"/> are the planes the eyes were projected with.</summary>
+    /// <paramref name="far"/> are the planes the eyes were projected with, in metres of
+    /// their play space, whatever the scale of the rig the camera hangs from.</summary>
     public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
     {
         // The second eye first, so that the left eye knows whether its fog's cells can be read by both.
         var second = MakeSecondEye(graphics);
         var drawn = DrawEye(graphics, left, second._fog.HasPartner ? right : null);
-        (near, far) = (_camera.Near, _camera.Far);
+        (near, far) = (_camera.Near / _worldPerMetre, _camera.Far / _worldPerMetre);
         drawn &= second.DrawEye(graphics, right);
         _views!.Show(graphics);
         return drawn;

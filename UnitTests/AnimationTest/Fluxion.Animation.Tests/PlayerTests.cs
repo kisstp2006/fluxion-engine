@@ -173,6 +173,7 @@ internal static class PlayerTests
         var child = world.Spawn(Transform2D.At(0, 0));
         child.SetParent(root);
         child.Name = "Child";
+        child.Add(BoneAttachment3D.Of("Head_jnt"));
         var saved = Scene.Save(world, new SceneSaveOptions { Resources = application.Resources });
         var text = Encoding.UTF8.GetString(saved);
         Check(text.Contains($"\"library\": \"{LibraryUid}\""), "the library by its id: " + text);
@@ -183,6 +184,8 @@ internal static class PlayerTests
         Apps.Steps(again, 2);
         Check(roots.Count == 1 && roots[0].Get<AnimationPlayer>().CurrentName == "blink", "read again, it plays by itself");
         Check(!roots[0].Get<Appearance>().Value.Visible, "and poses what it plays");
+        Check(text.Contains("\"bone\": \"Head_jnt\"") && roots[0].Children[0].Get<BoneAttachment3D>().Value.BoneName == "Head_jnt",
+              "what hangs from a bone names it: " + text);
     }
 
     private static void EditorsAddAndScrub()

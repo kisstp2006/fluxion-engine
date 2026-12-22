@@ -121,10 +121,14 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         OnActivated();
     }
 
+    /// <summary>Whether its world is being updated, which it must outlive.</summary>
+    internal bool Updating { get; private set; }
+
     internal void Update()
     {
         var outer = _running;
         _running = this;
+        Updating = true;
         try
         {
             // Each found anew: what a scene brings to life as it opens may ask for another, or leave the state.
@@ -139,6 +143,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
         }
         finally
         {
+            Updating = false;
             _running = outer;
         }
     }

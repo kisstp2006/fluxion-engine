@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Resources;
 using Fluxion.RendererCore.UI;
 using Fluxion.Rhi;
 using UiImage = Fluxion.RendererCore.UI.Image;
@@ -12,7 +13,7 @@ using Font = Fluxion.RendererCore.Fonts.Font;
 namespace Fluxion.Plugins.UI;
 
 /// <summary>Resources shared by the interface's text measurement and its GPU batches.</summary>
-internal sealed class InterfaceAssets(GameFiles files, Font first) : IDisposable
+internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources, Font first) : IDisposable
 {
     /// <summary>The check mark's picture, in pixels a side; its stroke's three points and half its width, as shares of it.</summary>
     private const int CheckMarkSide = 64;
@@ -42,6 +43,11 @@ internal sealed class InterfaceAssets(GameFiles files, Font first) : IDisposable
         _device = device;
         _batcher = batcher;
     }
+
+    public ResourceManager Resources => resources;
+
+    /// <summary>The texture a picture's slot names; none for one let go.</summary>
+    public Texture TextureOf(Picture picture) => new(_textures[(int)picture.Slot]);
 
     public Font Face(ushort slot) => slot < _faces.Count ? _faces[slot] : first;
 

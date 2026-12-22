@@ -13,7 +13,8 @@ namespace Fluxion.Plugins.UI;
 /// apart by the instance's kind.</summary>
 public sealed class InterfaceRenderer : IDisposable
 {
-    /// <summary>A custom command is drawn between the surrounding UI batches.</summary>
+    /// <summary>A custom command is drawn between the surrounding UI batches. Its number's highest bit is the engine's, for
+    /// controls drawn by a <see cref="ControlShader"/>, and such a command is not given to the game.</summary>
     public delegate void CustomDraw(in Command command, Rect? scissor, in RenderTarget target);
     private const string Label = "interface";
     private const int FirstRoom = 1024;
@@ -23,6 +24,7 @@ public sealed class InterfaceRenderer : IDisposable
     private readonly Device _device;
     private readonly CommandList _commands = new(InitialCommands);
     private readonly Batcher _batcher;
+    private readonly ControlShaderRenderer _shaders;
     // The batcher's glyph atlas, asked for once: each ask makes a new wrapper.
     private readonly Atlas _glyphs;
     private readonly Fluxion.Rhi.Shader _shader;
@@ -40,6 +42,7 @@ public sealed class InterfaceRenderer : IDisposable
     {
         _device = graphics.Device;
         _batcher = new Batcher(face, FirstRoom);
+        _shaders = new ControlShaderRenderer(graphics);
         var (shader, module) = graphics.CreateShader(Batcher.Shader, Label);
         _shader = shader;
         _glyphs = _batcher.Atlas;
@@ -89,7 +92,14 @@ public sealed class InterfaceRenderer : IDisposable
 
     /// <summary>Draws <paramref name="commands"/> over what <paramref name="target"/> holds, <paramref name="time"/>
     /// seconds in, for the effects that move.</summary>
-    public void Draw(ReadOnlySpan<Command> commands, in RenderTarget target, double time)
+    public void Draw(ReadOnlySpan<Command> commands, in RenderTarget target, double time) => Draw(commands, target, time, []);
+
+    /// <summary>Whether <paramref name="shader"/> can draw a control on this device.</summary>
+    internal bool CanDraw(CanvasShader shader) => _shaders.CanDraw(shader);
+
+    /// <summary>The same, with the controls drawn by their own shaders that the custom commands of
+    /// <see cref="ShadedControl.CommandOf"/> name.</summary>
+    internal void Draw(ReadOnlySpan<Command> commands, in RenderTarget target, double time, ReadOnlySpan<ShadedControl> shaded)
     {
         DrawCalls = 0;
         float width = target.Width, height = target.Height;
@@ -131,30 +141,53 @@ public sealed class InterfaceRenderer : IDisposable
             (_width, _height) = (target.Width, target.Height);
         }
 
+        _shaders.Prepare(commands, shaded, target.Width, target.Height, time);
         BeginPass(target);
+        var preserved = target with { Clear = null };
         var stride = (uint)_stride;
         foreach (ref readonly var batch in batches)
         {
             if (batch.Custom != uint.MaxValue)
             {
-                if (DrawCustom is null || batch.Custom >= commands.Length) continue;
-                EndPass();
+                if (batch.Custom >= commands.Length) continue;
                 var custom = commands[(int)batch.Custom];
+                if (ShadedControl.IndexOf(custom.As.Custom.Data) is var index and >= 0)
+                {
+                    if (index >= shaded.Length) continue;
+                    if (_shaders.WantsCopy(index, shaded, preserved))
+                    {
+                        EndPass();
+                        _shaders.Copy(preserved);
+                        BeginPass(preserved);
+                    }
+                    Clip(batch);
+                    if (_shaders.Draw(_commands, index, shaded, _sampler)) DrawCalls++;
+                    Bind();
+                    continue;
+                }
+                if (DrawCustom is null) continue;
+                EndPass();
                 var scissor = batch.HasScissor ? new Rect(batch.Scissor.X, batch.Scissor.Y, batch.Scissor.Width, batch.Scissor.Height) : (Rect?)null;
-                var preserved = target with { Clear = null };
                 DrawCustom(in custom, scissor, in preserved);
+                _shaders.Drew();
                 BeginPass(preserved);
                 continue;
             }
             if (batch.Count == 0) continue;
-            if (batch.HasScissor) _commands.SetScissor(new Rect(batch.Scissor.X, batch.Scissor.Y, batch.Scissor.Width, batch.Scissor.Height));
-            else _commands.NoScissor();
+            Clip(batch);
             _commands.SetTexture(0, batch.HasTexture ? new Texture(batch.Texture) : _atlas, _sampler);
             _commands.SetVertexBuffer(1, _instances, batch.First * stride);
             _commands.Draw(QuadCorners, batch.Count);
             DrawCalls++;
+            _shaders.Drew();
         }
         EndPass();
+    }
+
+    private void Clip(in Batch batch)
+    {
+        if (batch.HasScissor) _commands.SetScissor(new Rect(batch.Scissor.X, batch.Scissor.Y, batch.Scissor.Width, batch.Scissor.Height));
+        else _commands.NoScissor();
     }
 
     private void BeginPass(in RenderTarget target)
@@ -162,6 +195,12 @@ public sealed class InterfaceRenderer : IDisposable
         _commands.Clear();
         _commands.BeginPass(target.Pass());
         _commands.SetViewport(new Fluxion.Rhi.Viewport(0, 0, target.Width, target.Height));
+        Bind();
+    }
+
+    /// <summary>What every batch is drawn with.</summary>
+    private void Bind()
+    {
         _commands.SetPipeline(_pipeline);
         _commands.SetVertexBuffer(0, _quad);
         _commands.SetUniformBuffer(0, _frame);
@@ -176,6 +215,7 @@ public sealed class InterfaceRenderer : IDisposable
 
     public void Dispose()
     {
+        _shaders.Dispose();
         _device.Destroy(_instances);
         _device.Destroy(_frame);
         _device.Destroy(_quad);
