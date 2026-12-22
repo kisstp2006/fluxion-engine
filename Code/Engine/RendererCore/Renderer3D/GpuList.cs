@@ -9,7 +9,7 @@ namespace Fluxion.Renderer3D;
 /// scatters, more handed over packed, with the slot of each, for a compute pass to put in place; else, or when most of
 /// the list changed, one span from the first changed to the last.</summary>
 internal sealed class GpuList<T>(Device device, string label, int capacity, BufferKind kind = BufferKind.Storage,
-                                 BufferUsage usage = BufferUsage.None, bool scatters = false) : IDisposable
+                                 BufferUsage usage = BufferUsage.None, bool scatters = false) : IGivesRoom, IDisposable
     where T : unmanaged
 {
     /// <summary>So many changed items or fewer are written one by one.</summary>
@@ -32,6 +32,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private int _gpuCapacity;
     private T[] _packed = [];
     private uint[] _targets = [];
+    /// <summary>Room given back, from the start of the list to its end, no two pieces touching.</summary>
+    private readonly List<(int At, int Count)> _free = [];
 
     public GpuBuffer Buffer { get; private set; }
     public int Count { get; private set; }
@@ -63,18 +65,49 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         return Count++;
     }
 
-    /// <summary>Room for <paramref name="count"/> more, left as they are; where they start.</summary>
+    /// <summary>Room for <paramref name="count"/> more, left as they are, where some was given back or else at the end;
+    /// where they start.</summary>
     public int Reserve(int count)
     {
-        var at = Count;
-        Grow(Count + count);
-        Count += count;
+        var free = _free.FindIndex(room => room.Count >= count);
+        var at = free < 0 ? Count : _free[free].At;
+        if (free < 0)
+        {
+            Grow(Count + count);
+            Count += count;
+        }
+        else if (_free[free].Count == count) _free.RemoveAt(free);
+        else _free[free] = (at + count, _free[free].Count - count);
         Changed(at, count);
         return at;
     }
 
+    /// <summary>Room no longer used, for <see cref="Reserve"/> to give again.</summary>
+    public void GiveBack(int at, int count)
+    {
+        var after = _free.FindIndex(room => room.At > at);
+        if (after < 0) after = _free.Count;
+        if (after < _free.Count && at + count == _free[after].At)
+        {
+            count += _free[after].Count;
+            _free.RemoveAt(after);
+        }
+        if (after > 0 && _free[after - 1].At + _free[after - 1].Count == at)
+        {
+            after--;
+            (at, count) = (_free[after].At, _free[after].Count + count);
+            _free.RemoveAt(after);
+        }
+        if (at + count == Count) Count = at;
+        else _free.Insert(after, (at, count));
+    }
+
     /// <summary>Forgets every item, keeping the room.</summary>
-    public void Clear() => Count = 0;
+    public void Clear()
+    {
+        Count = 0;
+        _free.Clear();
+    }
 
     /// <summary>Writes items to the GPU now where the buffer already has room for them, else with the rest of what
     /// changed: for spans far apart, which <see cref="Upload"/> would write as one span from the first to the last.</summary>

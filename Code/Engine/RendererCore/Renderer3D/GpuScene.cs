@@ -17,7 +17,7 @@ namespace Fluxion.Renderer3D;
 /// the frame's and the last, their bones, their morph weights and their meshlets' bounds.</summary>
 internal sealed class GpuScene : IDisposable
 {
-    private const int FirstInstances = 1024;
+    private const int FirstInstances = 1024, NoMesh = -1;
     private const float EvenScaleTolerance = 1e-3f;
     /// <summary>A work item's meshlets: a wave's lanes.</summary>
     internal const uint RunLength = 32;
@@ -42,6 +42,9 @@ internal sealed class GpuScene : IDisposable
         public Vector4 LocalSphere;
         // Bent instances only.
         public bool Bent;
+        /// <summary>The mesh it bends, and the room it took to.</summary>
+        public GeometryPool.Entry? BentMesh;
+        public GpuRooms? Rooms;
         public int Revision;
         public int BoneBase, WeightBase, BoundsBase, RegionA, RegionB;
         public bool UsingB;
@@ -134,6 +137,8 @@ internal sealed class GpuScene : IDisposable
     /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
     internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
     internal EntityId EntityAt(int slot) => _slots[slot].Entity;
+    /// <summary>The place of a slot's mesh in the pool, or below nought while it has none.</summary>
+    internal int MeshAt(int slot) => _slots[slot].Mesh;
 
     /// <summary>The frame's instances from <paramref name="world"/>, as they stand <paramref name="alpha"/> of the way
     /// through the fixed step.</summary>
@@ -195,6 +200,7 @@ internal sealed class GpuScene : IDisposable
             var material = System.Runtime.CompilerServices.Unsafe.IsNullRef(ref look) ? default : look.Material;
             Place(slot, local, instance, material, transforms, alpha, deformations);
         }
+        _pool.Leave(this);
         for (var at = _waiting.Count - 1; at >= 0; at--)
         {
             var slot = _waiting[at];
@@ -218,7 +224,7 @@ internal sealed class GpuScene : IDisposable
         {
             ref readonly var kept = ref _slots[slot];
             if (kept.Mesh < 0 || kept.Bent) continue;
-            var entry = _pool.Entries[kept.Mesh];
+            var entry = _pool.Entries[kept.Mesh]!;
             ref readonly var gpu = ref Instances[slot];
             if (entry.PageCount > 0 && gpu.Layers != 0) streaming.Ask(entry, kept.World, gpu.Scale);
         }
@@ -233,7 +239,7 @@ internal sealed class GpuScene : IDisposable
             {
                 var slot = word * 64 + BitOperations.TrailingZeroCount(bits);
                 ref readonly var kept = ref _slots[slot];
-                draws.Offer(_pool.Entries[kept.Mesh].After, kept.World, Instances[slot]);
+                draws.Offer(_pool.Entries[kept.Mesh]!.After, kept.World, Instances[slot]);
             }
         }
     }
@@ -255,7 +261,7 @@ internal sealed class GpuScene : IDisposable
             for (var bits = _toon[word]; bits != 0; bits &= bits - 1)
             {
                 var slot = word * 64 + BitOperations.TrailingZeroCount(bits);
-                draws.Offer(_pool.Entries[_slots[slot].Mesh].Toon, Instances[slot]);
+                draws.Offer(_pool.Entries[_slots[slot].Mesh]!.Toon, Instances[slot]);
             }
         }
     }
@@ -298,15 +304,16 @@ internal sealed class GpuScene : IDisposable
             foreach (var entity in chunk.Entities)
             {
                 if (entity.Index >= _slotOf.Length) Array.Resize(ref _slotOf, (int)Math.Max(entity.Index + 1, _slotOf.Length * 2));
-                if (lookup.TryGetValue(entity, out var was))
+                if (lookup.Remove(entity, out var was))
                 {
                     slots[next] = previous[was];
                     Instances[next] = previousInstances[was];
                 }
-                else slots[next] = new Slot { Entity = entity, Mesh = -1 };
+                else slots[next] = new Slot { Entity = entity, Mesh = NoMesh };
                 _slotOf[entity.Index] = next++;
             }
         }
+        foreach (var gone in lookup.Values) previous[gone].Rooms?.GiveBack();
         _slots = slots;
         _after = new ulong[(count + 63) / 64];
         _toon = new ulong[(count + 63) / 64];
@@ -344,14 +351,7 @@ internal sealed class GpuScene : IDisposable
         var mesh = instance.Mesh.IsNone ? null : _resources.Get(instance.Mesh);
         if (mesh is null || !transforms.TryResolve(entity, local, alpha, out var placed))
         {
-            if (!kept.Waiting && mesh is null && !instance.Mesh.IsNone) _waiting.Add(slot);
-            kept.Waiting = mesh is null && !instance.Mesh.IsNone;
-            if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
-            _toon[slot >> 6] &= ~(1UL << (slot & 63));
-            gpu.Layers = 0;
-            gpu.Mesh = 0;
-            CountRuns(ref kept, 0);
-            Instances.Changed(slot, 1);
+            Hide(slot, waiting: mesh is null && !instance.Mesh.IsNone);
             return;
         }
         kept.Waiting = false;
@@ -394,6 +394,7 @@ internal sealed class GpuScene : IDisposable
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.Layers : 0;
         var bent = entry.Bendable && deformations?.Find(entity) is not null;
+        if (kept.Bent && kept.BentMesh != entry) StopBending(slot);
         if (bent)
         {
             if (!kept.Bent) StartBending(slot, entry);
@@ -420,19 +421,55 @@ internal sealed class GpuScene : IDisposable
 
     private uint MaterialOf(Handle<Material> look) => look.IsNone ? GpuConstants.NoMaterial : (uint)_materials.Resolve(look).Index;
 
+    /// <summary>Leaves a slot unseen, looked at again every frame where it is <paramref name="waiting"/> for its
+    /// mesh.</summary>
+    private void Hide(int slot, bool waiting)
+    {
+        ref var kept = ref _slots[slot];
+        if (waiting && !kept.Waiting) _waiting.Add(slot);
+        (kept.Waiting, kept.Mesh) = (waiting, NoMesh);
+        ref var gpu = ref Instances[slot];
+        if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
+        var bit = 1UL << (slot & 63);
+        _after[slot >> 6] &= ~bit;
+        _toon[slot >> 6] &= ~bit;
+        (gpu.Layers, gpu.Mesh) = (0, 0);
+        CountRuns(ref kept, 0);
+        Instances.Changed(slot, 1);
+    }
+
+    /// <summary>No slot draws or bends a mesh that leaves the pool any more.</summary>
+    internal void Forget(GeometryPool.Entry entry)
+    {
+        for (var slot = 0; slot < Count; slot++)
+        {
+            if (_slots[slot].BentMesh == entry) StopBending(slot);
+            if (_slots[slot].Mesh == entry.Index) Hide(slot, waiting: true);
+        }
+    }
+
     /// <summary>A bent instance's own room: two copies of its vertices, its bones, its weights and its meshlets' bounds.</summary>
     private void StartBending(int slot, GeometryPool.Entry entry)
     {
         ref var kept = ref _slots[slot];
-        kept.Bent = true;
+        (kept.Bent, kept.BentMesh) = (true, entry);
+        var rooms = kept.Rooms ??= new GpuRooms();
         kept.Revision = int.MinValue;
-        kept.RegionA = _pool.Vertices.Reserve(entry.Mesh.VertexCount);
-        kept.RegionB = _pool.Vertices.Reserve(entry.Mesh.VertexCount);
-        kept.BoneBase = Bones.Reserve(Math.Max(entry.JointCount, 1));
-        kept.WeightBase = MorphWeights.Reserve(Math.Max(entry.Mesh.MorphCount, 1));
-        kept.BoundsBase = Bounds.Reserve(entry.MeshletCount);
+        kept.RegionA = rooms.Take(_pool.Vertices, entry.Mesh.VertexCount);
+        kept.RegionB = rooms.Take(_pool.Vertices, entry.Mesh.VertexCount);
+        kept.BoneBase = rooms.Take(Bones, Math.Max(entry.JointCount, 1));
+        kept.WeightBase = rooms.Take(MorphWeights, Math.Max(entry.Mesh.MorphCount, 1));
+        kept.BoundsBase = rooms.Take(Bounds, entry.MeshletCount);
         kept.LocalSphere = entry.Mesh.Bounds with { W = entry.Mesh.Bounds.W + entry.MorphReach };
         _bent.Add(slot);
+    }
+
+    private void StopBending(int slot)
+    {
+        ref var kept = ref _slots[slot];
+        (kept.Bent, kept.BentMesh) = (false, null);
+        kept.Rooms!.GiveBack();
+        _bent.Remove(slot);
     }
 
     /// <summary>The bent instances whose bones or weights were written since: their vertices bent into the other copy,
@@ -443,7 +480,7 @@ internal sealed class GpuScene : IDisposable
         {
             ref var kept = ref _slots[slot];
             if (kept.Mesh < 0) continue;
-            var entry = _pool.Entries[kept.Mesh];
+            var entry = _pool.Entries[kept.Mesh]!;
             var deformation = deformations?.Find(kept.Entity);
             ref var gpu = ref Instances[slot];
             if (deformation is null || deformation.Revision == kept.Revision)

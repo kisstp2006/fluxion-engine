@@ -354,9 +354,9 @@ internal sealed class CharacterDecals3D : IDisposable
         foreach (var slot in scene.BentSlots)
         {
             ref readonly var gpu = ref scene.Instances[slot];
-            if (Vector3.Distance(new Vector3(gpu.Sphere.X, gpu.Sphere.Y, gpu.Sphere.Z), middle) > gpu.Sphere.W + reach) continue;
+            if (scene.MeshAt(slot) < 0 || Vector3.Distance(new Vector3(gpu.Sphere.X, gpu.Sphere.Y, gpu.Sphere.Z), middle) > gpu.Sphere.W + reach) continue;
             var entity = scene.EntityAt(slot);
-            var entry = pool.Entries[(int)gpu.Mesh];
+            var entry = pool.Entries[(int)gpu.Mesh]!;
             var mesh = entry.Mesh;
             var facts = FactsOf(mesh, entry.JointCount);
             var bent = deformations?.Find(entity);
@@ -623,7 +623,14 @@ internal sealed class CharacterDecals3D : IDisposable
         }
         var made = new MeshFacts(_device.CreateBuffer<uint>(BufferKind.Index, mesh.Indices, label: $"3D decal stamps {mesh.Name} indices"), joints);
         _meshes.Add(mesh, made);
+        mesh.LetGo += Forget;
         return made;
+    }
+
+    private void Forget(Mesh3D mesh)
+    {
+        mesh.LetGo -= Forget;
+        if (_meshes.Remove(mesh, out var facts)) _device.Destroy(facts.Indices);
     }
 
     private Pipeline MakePipeline(Shader shader, BlendState blend, string name) => _device.CreatePipeline(new PipelineSetup
@@ -648,7 +655,7 @@ internal sealed class CharacterDecals3D : IDisposable
 
     public void Dispose()
     {
-        foreach (var facts in _meshes.Values) _device.Destroy(facts.Indices);
+        foreach (var mesh in _meshes.Keys.ToArray()) Forget(mesh);
         DestroyPipelines();
         if (!_copy.IsNone) _device.Destroy(_copy);
         if (!_sheets.IsNone) _device.Destroy(_sheets);

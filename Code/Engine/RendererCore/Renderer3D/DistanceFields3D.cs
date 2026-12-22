@@ -64,10 +64,14 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly Device _device;
     private readonly Pipeline _compose, _grow;
     private readonly Sampler _linear;
-    private readonly ConcurrentQueue<(int Mesh, MeshDistanceField3D? Field)> _made = new();
+    private readonly ConcurrentQueue<(GeometryPool.Entry Of, MeshDistanceField3D? Field)> _made = new();
+    /// <summary>By their places in the pool, the meshes a field was started for, the fields made, and the box of the
+    /// atlases each took.</summary>
+    private readonly List<GeometryPool.Entry?> _fieldOf = [];
     private readonly List<MeshDistanceField3D?> _fields = [];
+    private readonly List<AtlasBox?> _boxes = [];
     private readonly SkylinePacker3D _packer = new(AtlasSide, AtlasSide);
-    private int _considered, _pending;
+    private int _considered = -1, _pending;
     private uint _atlasDepth = FirstAtlasDepth;
     private bool _warnedFull;
 
@@ -170,6 +174,7 @@ internal sealed class DistanceFields3D : IDisposable
     internal long AskedVoxels { get; private set; }
     internal long PlacedVoxels { get; private set; }
     internal long AtlasVoxels => (long)AtlasSide * AtlasSide * _atlasDepth;
+    internal long PackedVoxels => _packer.Voxels;
     internal int TakenCount => _keptIn.Take(_keptCount).Count(taken => taken);
     internal long AssignedTotal, JobsTotal;
     internal (Vector3 Low, Vector3 High) KeptBox(int slot) => (_keptLow[slot], _keptHigh[slot]);
@@ -233,8 +238,9 @@ internal sealed class DistanceFields3D : IDisposable
     /// voxels are <paramref name="firstVoxel"/> across. Returns whether a texture or buffer was made again.</summary>
     public bool Update(GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, float firstVoxel)
     {
+        // In this order a new mesh in the place of one that left is without a field for a frame, and so is composed anew.
+        var remade = PutMadeFields(pool);
         StartFields(pool, materials);
-        var remade = PutMadeFields();
         var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > 1e-6f;
         if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
         (MovedLow, MovedHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
@@ -252,15 +258,22 @@ internal sealed class DistanceFields3D : IDisposable
 
     private void StartFields(GeometryPool pool, MaterialTable materials)
     {
-        for (; _considered < pool.Entries.Count; _considered++)
+        if (_considered == pool.Revision) return;
+        _considered = pool.Revision;
+        for (var at = 0; at < pool.Entries.Count; at++)
         {
-            var entry = pool.Entries[_considered];
-            while (_fields.Count <= entry.Index)
+            if (at == _fields.Count)
             {
+                _fieldOf.Add(null);
                 _fields.Add(null);
+                _boxes.Add(null);
                 MeshFields.Add(new GpuMeshField());
             }
-            if (entry.Bendable) continue;
+            var entry = pool.Entries[at];
+            if (_fieldOf[at] == entry) continue;
+            if (_boxes[at] is { } box) _packer.GiveBack(box);
+            (_fieldOf[at], _fields[at], _boxes[at]) = (entry, null, null);
+            if (entry is null || entry.Bendable) continue;
             var mesh = entry.Mesh;
             var surfaceMaterials = new int[mesh.Surfaces.Length];
             var surfaceTwoSided = new bool[mesh.Surfaces.Length];
@@ -269,7 +282,6 @@ internal sealed class DistanceFields3D : IDisposable
                 var (index, material) = materials.Resolve(mesh.Surfaces[surface].Material);
                 (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.DoubleSided);
             }
-            var meshIndex = entry.Index;
             _pending++;
             Task.Run(() =>
             {
@@ -280,7 +292,7 @@ internal sealed class DistanceFields3D : IDisposable
                 }
                 finally
                 {
-                    _made.Enqueue((meshIndex, field));
+                    _made.Enqueue((entry, field));
                 }
             });
         }
@@ -290,17 +302,19 @@ internal sealed class DistanceFields3D : IDisposable
     /// slow.</summary>
     internal bool HoldMade { get; set; }
 
-    private bool PutMadeFields()
+    private bool PutMadeFields(GeometryPool pool)
     {
         var remade = false;
         if (HoldMade) return remade;
         while (_made.TryDequeue(out var made))
         {
             _pending--;
-            if (made.Field is not { } field) continue;
-            _fields[made.Mesh] = field;
+            // The mesh may have left while its field was made.
+            var mesh = made.Of.Index;
+            if (made.Field is not { } field || _fieldOf[mesh] != made.Of || pool.Entries[mesh] != made.Of) continue;
+            _fields[mesh] = field;
             AskedVoxels += (long)field.Width * field.Height * field.Depth;
-            remade |= Allot(made.Mesh);
+            remade |= Allot(mesh);
         }
         return remade;
     }
@@ -312,8 +326,8 @@ internal sealed class DistanceFields3D : IDisposable
     {
         MeshDistanceField3D? field = _fields[mesh]!;
         var remade = false;
-        (uint X, uint Y, uint Z) place;
-        while (!_packer.TryPlace((uint)field.Width, (uint)field.Height, (uint)field.Depth, _atlasDepth, out place))
+        AtlasBox box;
+        while (!_packer.TryPlace((uint)field.Width, (uint)field.Height, (uint)field.Depth, _atlasDepth, out box))
         {
             if (_atlasDepth >= MostAtlasDepth)
             {
@@ -335,11 +349,12 @@ internal sealed class DistanceFields3D : IDisposable
             Deepen(earlierDistances, earlierSurfaces, earlierDepth);
             remade = true;
         }
-        Write(mesh, place);
+        _boxes[mesh] = box;
+        Write(mesh, box);
         return remade;
     }
 
-    private void Write(int mesh, (uint X, uint Y, uint Z) place)
+    private void Write(int mesh, in AtlasBox place)
     {
         var field = _fields[mesh]!;
         PlacedVoxels += (long)field.Width * field.Height * field.Depth;
@@ -680,16 +695,60 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>Boxes placed in a 3D atlas of a fixed width and height over a grid of columns, each box where the
     /// columns under its footprint are lowest and those columns then as deep as its back: a shallow box beside deep
     /// ones leaves no slab of room behind it unused, as rows and slabs would.</summary>
+    /// <summary>A box of the atlases a field was given, in texels.</summary>
+    private readonly record struct AtlasBox(uint X, uint Y, uint Z, uint Width, uint Height, uint Depth);
+
     private sealed class SkylinePacker3D(uint width, uint height)
     {
         /// <summary>A column's side, in texels.</summary>
         private const uint Cell = 4;
         private readonly uint _across = width / Cell, _down = height / Cell;
         private readonly uint[] _backs = new uint[width / Cell * (height / Cell)];
+        /// <summary>Boxes given back that others still lie in front of.</summary>
+        private readonly List<AtlasBox> _free = [];
+        /// <summary>What lies before the columns' ends, taken or not.</summary>
+        public long Voxels => _backs.Sum(back => (long)back) * Cell * Cell;
 
-        public bool TryPlace(uint boxWidth, uint boxHeight, uint boxDepth, uint depth, out (uint X, uint Y, uint Z) place)
+        /// <summary>The box is free again: its columns end where it began if nothing lies in front of it, and so do
+        /// those of the free boxes behind it.</summary>
+        public void GiveBack(AtlasBox box)
         {
-            place = default;
+            _free.Add(box);
+            for (var at = _free.Count - 1; at >= 0; at--)
+            {
+                var free = _free[at];
+                if (Farthest(free) > free.Z + free.Depth) continue;
+                SetBacks(free, free.Z);
+                _free.RemoveAt(at);
+                at = _free.Count;
+            }
+        }
+
+        private uint Farthest(in AtlasBox box)
+        {
+            var farthest = 0u;
+            for (var row = box.Y / Cell; row * Cell < box.Y + box.Height; row++)
+                for (var column = box.X / Cell; column * Cell < box.X + box.Width; column++)
+                    farthest = Math.Max(farthest, _backs[row * _across + column]);
+            return farthest;
+        }
+
+        private void SetBacks(in AtlasBox box, uint back)
+        {
+            for (var row = box.Y / Cell; row * Cell < box.Y + box.Height; row++)
+                for (var column = box.X / Cell; column * Cell < box.X + box.Width; column++)
+                    _backs[row * _across + column] = back;
+        }
+
+        public bool TryPlace(uint boxWidth, uint boxHeight, uint boxDepth, uint depth, out AtlasBox place)
+        {
+            var free = _free.FindIndex(box => box.Width >= boxWidth && box.Height >= boxHeight && box.Depth >= boxDepth);
+            place = free < 0 ? default : _free[free];
+            if (free >= 0)
+            {
+                _free.RemoveAt(free);
+                return true;
+            }
             var (cellsAcross, cellsDown) = ((boxWidth + Cell - 1) / Cell, (boxHeight + Cell - 1) / Cell);
             if (cellsAcross > _across || cellsDown > _down) return false;
             var (lowest, lowestX, lowestY) = (uint.MaxValue, 0u, 0u);
@@ -703,10 +762,8 @@ internal sealed class DistanceFields3D : IDisposable
                     if (back < lowest) (lowest, lowestX, lowestY) = (back, x, y);
                 }
             if (lowest + boxDepth > depth) return false;
-            for (var row = lowestY; row < lowestY + cellsDown; row++)
-                for (var column = lowestX; column < lowestX + cellsAcross; column++)
-                    _backs[row * _across + column] = lowest + boxDepth;
-            place = (lowestX * Cell, lowestY * Cell, lowest);
+            place = new AtlasBox(lowestX * Cell, lowestY * Cell, lowest, boxWidth, boxHeight, boxDepth);
+            SetBacks(place, lowest + boxDepth);
             return true;
         }
     }
