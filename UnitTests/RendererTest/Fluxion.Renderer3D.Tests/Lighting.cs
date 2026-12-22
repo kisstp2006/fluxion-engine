@@ -210,14 +210,23 @@ static class Lighting
               $"{path}: a double-sided wall's back and a mirrored wall are lit as a wall's front ({front}, {back}, {mirrored})");
     }
 
+    /// <summary>A coloured light on the wall, in red, green and blue of its linear light, and the bytes Blender 5.3 shows of
+    /// it through AgX.</summary>
+    private static readonly (string Name, Vector3 Light, Vector3 Shown)[] InBlender =
+    [
+        ("a dim violet", new(0.0171f, 0.0133f, 0.1f), new(25, 33, 85)), ("a violet", new(0.0855f, 0.0665f, 0.5f), new(79, 91, 176)),
+        ("a sky blue", new(0.125f, 0.275f, 0.425f), new(107, 142, 164)), ("a dark grey", new(0.018f), new(29)), ("a grey", new(0.09f), new(82)),
+    ];
+    private const float BlenderTolerance = 9;
+
     /// <summary>Each tone curve, the wall exposed to a twentieth, middle grey, white and four times white: in order,
-    /// middle grey in the middle, highlights brought under white but by the clipping curve, and PBR Neutral keeping a
-    /// colour under its knee as it is, less its toe's four hundredths.</summary>
+    /// middle grey in the middle, highlights brought under white but by the clipping curve, PBR Neutral keeping a
+    /// colour under its knee as it is, less its toe's four hundredths, and Blender's AgX showing coloured lights as Blender does.</summary>
     private static void Curves(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = Lit(graphics, files, path, out var environment);
         Wall(stage);
-        stage.World.Spawn(Transform3D.At(0, 0, 3), new DirectionalLight3D { Illuminance = 1000 });
+        var sun = stage.World.Spawn(Transform3D.At(0, 0, 3), new DirectionalLight3D { Illuminance = 1000 });
         var nits = Grey * 1000 / MathF.PI;
         var middle = stage.PixelOf(Vector3.Zero);
         float[] exposed = [0.05f, 0.18f, 1, 4];
@@ -237,6 +246,17 @@ static class Lighting
             else check(Limit.Below(shown[3], 254), $"{path}: {curve} brings four times white under white ({said})");
             if (curve == Tonemap3D.Neutral)
                 check(Limit.Below(MathF.Abs(shown[1] - Encoded(0.18f - 0.04f) * 255), 4), $"{path}: PBR Neutral keeps middle grey, less its toe ({said})");
+        }
+        environment.Get<Environment3D>().Value.Tonemap = Tonemap3D.AgXBlender;
+        foreach (var (name, light, wanted) in InBlender)
+        {
+            var most = MathF.Max(light.X, MathF.Max(light.Y, light.Z));
+            sun.Get<DirectionalLight3D>().Value.Color = Color.FromLinear(light.X / most, light.Y / most, light.Z / most);
+            Expose(stage, nits, most);
+            var picture = stage.Draw(2);
+            var shown = new Vector3(MeanByte(picture, graphics.Width, middle, channel: 0), MeanByte(picture, graphics.Width, middle), MeanByte(picture, graphics.Width, middle, channel: 2));
+            var off = Vector3.Abs(shown - wanted);
+            check(Limit.Below(MathF.Max(off.X, MathF.Max(off.Y, off.Z)), BlenderTolerance), $"{path}: {name} light is shown as Blender shows it ({shown:0} for {wanted:0})");
         }
     }
 

@@ -149,6 +149,9 @@ public enum Tonemap3D : byte
     Filmic,
     /// <summary>None: the light clipped at white.</summary>
     Clip,
+    /// <summary>AgX as Blender's own view transform shows it, for a scene to look as it does there: the shadows darker than
+    /// <see cref="AgX"/>'s, and a coloured light nearer its own hue.</summary>
+    AgXBlender,
 }
 
 /// <summary>How the 3D world around everything looks, on one entity of the world: the light from everywhere, until the
