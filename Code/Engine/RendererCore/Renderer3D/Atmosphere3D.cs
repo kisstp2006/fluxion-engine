@@ -151,7 +151,8 @@ internal struct SkyBlock
     /// strength), and how they are marched (steps along a ray, steps toward the light, how far in metres, the share of a
     /// frame that replaces the history).</summary>
     public Vector4 CloudLayer, CloudWind, CloudMarch;
-    /// <summary>The time in seconds, and the cloud picture's width and height in texels.</summary>
+    /// <summary>The time in seconds, the cloud picture's width and height in texels, and how high the planet's ground is
+    /// up the world's y axis, in metres.</summary>
     public Vector4 Clock;
     /// <summary>The frame's flags and number, and the atlas's row the camera's aerial perspective is in.</summary>
     public uint Flags, Frame, AerialTop, Reserved;

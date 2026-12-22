@@ -49,6 +49,8 @@ static partial class GiScenarios
             new Vector3(0.9f, 1.2f, -3), new Vector3(0.9f, 1.2f, 3), level);
         if (Skipped("the others")) return;
         SkyInMirror(graphics, files, path, folder, check, what);
+        ClearSky(graphics, files, path, folder, check, what);
+        OverGround(graphics, files, path, folder, check, what);
         ThinBars(graphics, files, path, folder, check, what);
         Roughness(graphics, files, path, folder, check, what);
         Kinds(graphics, files, path, folder, check, what);
@@ -178,6 +180,62 @@ static partial class GiScenarios
         var picture = Inspect(stage, $"{what}, a mirror floor at a grazing angle", folder, "mirror-grazing", check);
         var floor = Around(stage, picture, ((int)graphics.Width / 2, (int)(graphics.Height * 0.8f)), 6);
         check(Limit.Below(MathF.Abs(floor / Sky - 1), 0.25f), $"{what}, a mirror floor at a grazing angle: it shows the sky its rays go up to ({floor:F1} nits, the sky {Sky})");
+    }
+
+    /// <summary>A sun as dim as the mirrors' exposure takes, with the sky it lights, in lux, and the way it shines.</summary>
+    private const float DimSunLux = 1000;
+    private static readonly Vector3 HighSun = new(0.25f, -1, 0.15f);
+
+    private static Stage SunlitStage(GraphicsDevice graphics, GameFiles files, GeometryPath3D path)
+    {
+        var stage = MirrorStage(graphics, files, path);
+        stage.World.Spawn(Sky3D.Clear);
+        stage.World.Spawn(new Transform3D { Rotation = DarkAndBright.Facing(HighSun) },
+            new DirectionalLight3D { Illuminance = DimSunLux, Body = CelestialBody3D.Sun }, new Shadow3D { MaxDistance = 20 });
+        stage.Place(stage.Mesh("ground", Mesh3D.Plane(40, Lighting.Matte(stage, "ground", new Vector4(GroundColour, 1)))), Vector3.Zero);
+        return stage;
+    }
+
+    /// <summary>A mirror lying on a sunlit ground under a clear sky shows the sky its rays go up to, as it does without
+    /// following its rays, and not the ground they leave: they go as far as reflections go and meet nothing.</summary>
+    private static void ClearSky(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, string what)
+    {
+        const float Apart = 0.1f;
+        var named = $"{what}, a mirror lying under a clear sky";
+        if (Skipped(named)) return;
+        var shown = new float[2];
+        for (var lit = 0; lit < shown.Length; lit++)
+        {
+            using var stage = SunlitStage(graphics, files, path);
+            if (lit == 0) foreach (var chunk in stage.World.Entities.Query<GlobalIllumination3D>()) chunk.Column<GlobalIllumination3D>(0)[0].Reflections = false;
+            var place = new Vector3(0, 0.5f, -1);
+            stage.Place(stage.Mesh("mirror", Mesh3D.Box(new Vector3(1, 0.1f, 1), Metal(stage, MirrorRoughness))), place);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 1.5f, 0.5f) with { Rotation = DarkAndBright.Facing(new Vector3(0, -1, -1.5f)) };
+            var picture = Inspect(stage, named, folder, $"mirror-clear-sky-{lit}", check);
+            shown[lit] = Around(stage, picture, stage.PixelOf(place + Vector3.UnitY * 0.05f));
+        }
+        Console.WriteLine($"  {named}: {shown[1]:F1} nits followed, {shown[0]:F1} from the probes and the sky");
+        check(shown[0] > 0 && Limit.Below(MathF.Abs(shown[1] / shown[0] - 1), Apart), $"{named}: it shows the sky ({shown[1]:F1} nits, {shown[0]:F1} without following its rays)");
+    }
+
+    /// <summary>A shiny ball just over a ground in a wide roof's shade: from under it comes the shaded ground's light,
+    /// not that of the planet's sunlit ground, which the probes under the ground would see below them.</summary>
+    private static void OverGround(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, string what)
+    {
+        const float Radius = 0.3f, Gap = 0.02f, MostOverGround = 2;
+        var named = $"{what}, a shiny ball over the ground in the shade";
+        if (Skipped(named)) return;
+        using var stage = SunlitStage(graphics, files, path);
+        foreach (var chunk in stage.World.Entities.Query<GlobalIllumination3D>()) chunk.Column<GlobalIllumination3D>(0)[0].Reflections = false;
+        stage.Place(stage.Mesh("roof", Mesh3D.Box(new Vector3(14, 0.2f, 14), Lighting.Matte(stage, "roof", new Vector4(WallColour, 1)))), new Vector3(0, 3, -2));
+        var place = new Vector3(0, Radius + Gap, -2);
+        stage.Place(stage.Mesh("ball", Mesh3D.Sphere(Radius, material: Metal(stage, 0.3f))), place);
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 0.3f, 0) with { Rotation = DarkAndBright.Facing(new Vector3(0, -0.05f, -1)) };
+        var picture = Inspect(stage, named, folder, "mirror-over-ground", check);
+        var under = place + Vector3.Normalize(new Vector3(0, -1, 0.6f)) * Radius;
+        var ball = Around(stage, picture, stage.PixelOf(under), 1);
+        var ground = Around(stage, picture, stage.PixelOf(new Vector3(0.6f, 0, -1.6f)), 1);
+        check(ground > 0 && Limit.Below(ball / ground, MostOverGround), $"{named}: under it, it is no brighter than what it is over ({ball:F1} nits, the ground {ground:F1})");
     }
 
     /// <summary>Glowing bars over a mirror floor, two half-sized texels thick and a pixel thick: they are drawn steady

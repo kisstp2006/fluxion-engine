@@ -26,7 +26,7 @@ compute(64) {
         if (field_inside(origin)) {
             lightmap_rays[at] = vec4(0.0, -1.0, 0.0, 2.0);
         } else {
-            vec2 ended = field_march(origin, dir, 100000.0);
+            vec2 ended = field_march(origin, dir, out_of_the_field);
             float owner = -1.0;
             if (ended.y > 0.5 && ended.y < 2.5) {
                 owner = field_owner(field_last_cascade, origin + dir * ended.x);

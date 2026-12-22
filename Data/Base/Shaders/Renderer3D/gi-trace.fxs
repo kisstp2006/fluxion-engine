@@ -8,6 +8,9 @@
 // The most steps a shadow's ray, or one out of what it stands in, takes.
 const int most_short_steps = 32;
 
+// Farther than the last cascade reaches, in metres: a shadow's ray that goes on until it is out of the field.
+const float out_of_the_field = 100000.0;
+
 // Where the last field_march ended: its cascade.
 private int field_last_cascade;
 

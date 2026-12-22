@@ -51,7 +51,7 @@ compute(64) {
             if (ray.w < 0.5) {
                 radiance = ambient.rgb;
                 if ((light_flags & lighting_has_sky) != 0u) {
-                    radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, 0.5);
+                    radiance = sky_reached(p, dir, 0.5);
                 }
             } else {
                 vec3 origin = field_origin(p, n, dir);

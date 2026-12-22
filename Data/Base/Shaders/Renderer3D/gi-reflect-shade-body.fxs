@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's reflections the distance field followed on (gi-reflect-trace), shaded where they ended and put under
-// what the screen found: a ray that met a surface's front brings its light (gi-hit.fxs); one that met a back, ran out
-// of steps or went as far as reflections go brings the probes' light there; one that met nothing brings the sky's.
+// what the screen found: a ray that met a surface's front brings its light (gi-hit.fxs); one that met a back or ran
+// out of steps brings the probes' light there; one that met nothing brings the sky's, unless something is in its way
+// farther than reflections go: then the probes' light that comes from ahead of it.
 // What the screen found keeps its share, the field's light the rest, and the texel is then wholly found. Included by
 // gi-reflect-shade.fxs and gi-reflect-shade-array.fxs once they have declared their pictures.
 #include "gi-probes.fxs"
@@ -39,19 +40,22 @@ compute(8, 8) {
             vec4 ended = reflection_rays[index * 2u + 1u];
             vec3 end = origin + dir * ended.x;
             vec3 radiance = vec3(0.0);
-            // Where the probes' light is taken and how much of it: whole in the open or at a back, as a surface's colour at
-            // a front. It is read once below, for however the ray ended.
+            // Where the probes' light is taken and how much of it: whole where nothing was met or at a back, as a surface's
+            // colour at a front. It is read once below, for however the ray ended.
             vec3 facing = -dir;
             vec3 probes_share = vec3(1.0);
             vec4 without_probes = vec4(ambient.rgb, 1.0);
             float voxel = gi_read_in_the_open;
-            if (ended.w < 0.5 && ended.x < gi_screen_settings.z * 0.999) {
+            bool met_nothing = ended.w < 0.5;
+            if (met_nothing && (ended.x < gi_screen_settings.z * 0.999 || field_shadow(end, dir, out_of_the_field) > 0.5)) {
                 probes_share = vec3(0.0);
                 radiance = ambient.rgb;
                 if ((light_flags & lighting_has_sky) != 0u) {
-                    radiance = environment_specular(ivec2(int(sky_block_origin_x), int(sky_block_origin_y)), int(sky_block_side), dir, texel.b);
+                    radiance = sky_reached(origin, dir, texel.b);
                 }
-            } else if (ended.w > 0.5 && ended.w < 1.5) {
+            } else if (met_nothing) {
+                facing = dir;
+            } else if (ended.w < 1.5) {
                 int cascade = int(ended.z + 0.5);
                 voxel = gi_field_cascades[cascade].w;
                 vec3 n = field_normal(cascade, end);
