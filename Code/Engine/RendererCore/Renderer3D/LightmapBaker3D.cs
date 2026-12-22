@@ -73,7 +73,10 @@ internal sealed class LightmapBaker3D : IDisposable
     private const int LeastSide = 64, RowGroups = 1024, GroupSize = 64;
 
     private readonly Device _device;
-    private readonly Pipeline _trace, _shade;
+    private readonly ShaderLibrary3D _shaders;
+    private readonly bool _bindless;
+    /// <summary>Made for the first bake: a game that bakes nothing does not wait for them.</summary>
+    private Pipeline _trace, _shade;
     private readonly GpuBuffer _uniform;
     private readonly Sampler _repeat, _point;
     private GpuBuffer _texels, _rays, _sums;
@@ -84,11 +87,14 @@ internal sealed class LightmapBaker3D : IDisposable
     private bool _stepped;
     private bool _remade;
 
+    /// <summary>The shaders that send a bake's rays and light what they meet.</summary>
+    public static string[] Shaders(bool bindless) => ["gi-lightmap-trace", bindless ? "gi-lightmap-shade" : "gi-lightmap-shade-array"];
+
     public LightmapBaker3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
         _device = device;
-        _trace = shaders.CreateCompute("gi-lightmap-trace");
-        _shade = shaders.CreateCompute(bindless ? "gi-lightmap-shade" : "gi-lightmap-shade-array");
+        _shaders = shaders;
+        _bindless = bindless;
         _uniform = device.CreateBuffer(BufferKind.Uniform, 16, true, "3D lightmap bake");
         _repeat = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat });
         _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
@@ -104,6 +110,12 @@ internal sealed class LightmapBaker3D : IDisposable
     /// frames after to light.</summary>
     public LightmapBake3D Start(GameWorld world, ResourceManager resources, LightmapGI settings)
     {
+        if (_trace.IsNone)
+        {
+            var names = Shaders(_bindless);
+            _shaders.Prepare([.. names.Select(name => new ShaderLibrary3D.Variant(name))]);
+            (_trace, _shade) = (_shaders.CreateCompute(names[0]), _shaders.CreateCompute(names[1]));
+        }
         var bake = new LightmapBake3D(settings);
         var transforms = world.ModuleOrAdd<Transforms3D>();
         var found = new List<(EntityId Entity, Mesh3D Mesh, Matrix4x4 Matrix)>();

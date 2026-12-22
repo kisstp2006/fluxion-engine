@@ -665,7 +665,7 @@ public sealed partial class SceneRenderer3D
         // The sprites cut by their alpha first, as the solid surfaces; then the flat things among the sorted surfaces,
         // the farthest first.
         if (_billboards.DrawSolid(list, _characterDecals.Untouched1x1, _linear)) BindTransparent(list, pipeline);
-        _after.Record(list, mode, _drawFlatFartherThan, _rebindTransparent);
+        if (!pipeline.IsNone) _after.Record(list, mode, _drawFlatFartherThan, _rebindTransparent);
         DrawFlatFartherThan(list, float.NegativeInfinity);
         list.EndPass();
     }

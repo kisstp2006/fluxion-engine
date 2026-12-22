@@ -77,9 +77,7 @@ public sealed partial class SceneRenderer3D
             Materials.Upload();
         }
         else if (capturing is not null) (_hasPrevious, _pyramidHolds) = (false, false);
-        if ((Materials.Features & MaterialFeatures.Compiled & ~_shadeFeatures) != 0 || Materials.SurfacesRevision != _surfacesRevision ||
-            (_transparent.IsNone && Pool.AfterIndices.Count > 0))
-            MakeShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
+        RemakeShading();
         // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
         // smear the world as the head turns.
         var focus = capturing is null && !_stereo && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
@@ -186,7 +184,8 @@ public sealed partial class SceneRenderer3D
         _after.Begin(_camera.ViewProjection, LightList.ViewDepthRow(_camera.View), _viewLayers);
         if (lit) Scene.OfferDrawnAfter(_after);
         _after.Finish();
-        var weighted = _after.WeightedCount > 0;
+        // None are drawn before the passes that draw them are made (RemakeShading).
+        var weighted = _after.WeightedCount > 0 && !_accumulate.IsNone;
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
         var screenGi = capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);

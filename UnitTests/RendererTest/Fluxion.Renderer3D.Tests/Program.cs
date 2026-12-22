@@ -389,6 +389,7 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 // ---- Meshlets ------------------------------------------------------------------------------------
 
 run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
+run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together", () => StartingShaders.Names(Check));
 run.Run("shaders", TestRun.NoDevice, "every pass the renderer embeds compiles", () => SharedNames.Compile(Check));
 run.Run("simplifying", TestRun.NoDevice, "meshes made of fewer triangles", () => Simplifying.Run(Check));
 run.Run("meshlets", TestRun.NoDevice, "a mesh cut into meshlets and simplified into coarser levels", () =>
@@ -474,7 +475,7 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios",
     "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -511,6 +512,7 @@ foreach (var (name, _, open) in setups)
         foreach (var path in paths)
         {
             var place = $"{name}, {path}";
+            run.Run("starting", place, "a renderer's shaders compiled together as it starts", () => StartingShaders.Run(graphics, files, path, Check));
             run.Run("lighting", place, "light in physical units, binned, toned, exposed and gathered as it should be", () => Lighting.Run(graphics, files, path, Check));
             run.Run("transparency", place, "blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be",
                     () => Transparency.Run(graphics, files, path, Check));

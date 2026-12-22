@@ -29,8 +29,22 @@ public static class ModelMeshes3D
         var numbers = NumberImages(model);
         for (var image = 0; image < pictures.Length; image++) pictures[image] = PictureOf(model.Images[image], default, numbers[image]);
         var meshes = new Mesh3D[model.Meshes.Count];
-        for (var mesh = 0; mesh < meshes.Length; mesh++) meshes[mesh] = MeshOf(model.Meshes[mesh], []);
+        for (var mesh = 0; mesh < meshes.Length; mesh++)
+        {
+            meshes[mesh] = MeshOf(model.Meshes[mesh], []);
+            // What a toon surface needs of its mesh besides, which the first frame would wait for.
+            if (!IsToon(model, model.Meshes[mesh])) continue;
+            meshes[mesh].PrepareTangents();
+            meshes[mesh].PrepareOutlineNormals();
+        }
         return new ModelDrawing3D(pictures, meshes);
+    }
+
+    private static bool IsToon(ImportedModel model, ModelMesh mesh)
+    {
+        foreach (var surface in mesh.Surfaces)
+            if ((uint)surface.Material < (uint)model.Materials.Count && model.Materials[surface.Material].HasMtoon) return true;
+        return false;
     }
 
     /// <summary>A mesh of the importer's, its meshlets of every level kept with their triangles packed a word each.</summary>
@@ -256,6 +270,7 @@ public sealed class ModelDrawing3D
     internal ModelDrawing3D(Picture?[] pictures, Mesh3D[] meshes) => (_pictures, _meshes) = (pictures, meshes);
 
     public IReadOnlyList<Mesh3D> Meshes => _meshes;
+    internal IReadOnlyList<Picture?> Pictures => _pictures;
 
     /// <summary>Each picture kept in <paramref name="resources"/> as <c>image/i</c> after <paramref name="prefix"/>,
     /// each of <paramref name="model"/>'s materials as <c>material/i</c> and each mesh as <c>mesh/i</c>, its surfaces

@@ -151,6 +151,19 @@ public sealed partial class Mesh3D
         Tangents = words;
     }
 
+    /// <summary>A mesh of other triangles between this one's vertices, which the two share, as are the skin and what was
+    /// made of the vertices to draw them; not the morphs. Its meshlets are cut here, on this thread and not in the first
+    /// frame that draws it.</summary>
+    public Mesh3D WithTriangles(string name, uint[] indices, MeshSurface3D[] surfaces)
+    {
+        var made = new Mesh3D(Positions, Normals, Uvs, indices, surfaces)
+        {
+            Name = name, Joints = Joints, Weights = Weights, OutlineNormals = OutlineNormals, Tangents = Tangents,
+        };
+        made.Cut();
+        return made;
+    }
+
     private Meshlet3D[]? _meshlets;
     private uint[]? _meshletVertices, _meshletTriangles;
 

@@ -352,9 +352,21 @@ internal sealed class MaterialTable : IDisposable
         }
         else
         {
-            _layers.Add(LayerOf(picture));
+            _layers.Add(picture.Layer ?? LayerOf(picture));
+            picture.Layer = null;
             _layersChanged = true;
         }
+    }
+
+    /// <summary>The pictures made ready for the array on this thread, any one, and as many cores, where the device has no
+    /// table: made as they are first drawn, a model's would hold the frame up.</summary>
+    public void Ready(IReadOnlyList<Picture?> pictures)
+    {
+        if (_bindless) return;
+        Parallel.ForEach(pictures, picture =>
+        {
+            if (picture is not null) picture.Layer = LayerOf(picture);
+        });
     }
 
     /// <summary>A picture as a layer of the array: its texels made 256 across, and their levels.</summary>

@@ -24,7 +24,8 @@ public sealed class ImportPlugin : GamePlugin;
 /// skeletons, morphs, person and expressions are kept at theirs too, and its clips as an animation library. With
 /// <paramref name="drawn"/>, when the 3D renderer is on, its meshes and pictures are made for it on the loading thread
 /// and kept at their parts with their materials.</summary>
-public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool animated = false, bool drawn = false)
+public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool animated = false, bool drawn = false,
+                                SceneRenderer3D? renderer = null)
     : ResourceLoader<ModelResource, ModelResource>
 {
     private const char Folder = '/';
@@ -37,6 +38,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path);
         if (!drawn) return model;
         model.Drawing = ModelMeshes3D.Prepare(model.Model);
+        renderer?.Ready(model.Drawing);
         // The renderer keeps its own of every picture: the importer's are given back.
         for (var image = 0; image < model.Model.Images.Count; image++) model.Model.ReleaseImage(image);
         return model;
@@ -75,7 +77,8 @@ public sealed class ModelImports : GameService
         _resources = application.Resources;
         _drawn = application.Plugins.IsEnabled(Renderer3DPluginId);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
-        _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn));
+        _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
+            _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null));
     }
 
     protected override void WorldMade(GameWorld world)

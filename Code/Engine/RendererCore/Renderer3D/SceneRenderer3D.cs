@@ -335,7 +335,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         Pool = owner?.Pool ?? new GeometryPool(_device);
         Materials = owner?.Materials ?? new MaterialTable(_device, resources);
         Scene = owner?.Scene ?? new GpuScene(_device, Pool, Materials, resources);
-        _shaders = new ShaderLibrary3D(_device);
+        _shaders = owner?._shaders ?? new ShaderLibrary3D(_device);
+        if (owner is null) PrepareShaders();
         _point = _device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
         _linear = _device.CreateSampler(new SamplerDesc
         {
@@ -438,9 +439,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
                             bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
-                            Format second = Format.None, Topology topology = Topology.Triangles)
+                            Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
     {
-        var (shader, _) = _shaders.Create(name, features, surfaces);
+        var (shader, _) = _shaders.Create(name, features, surfaces, optimization: optimization);
         var pipeline = _device.CreatePipeline(new PipelineSetup
         {
             Shader = shader,
@@ -458,16 +459,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         return pipeline;
     }
 
-    /// <summary>The shading passes made again with the material extensions <paramref name="features"/> names compiled
-    /// in: once at first, and again when a material brings one they lack.</summary>
     /// <summary>The lit passes' pipelines with the material extensions <paramref name="features"/> names and the
     /// custom surface shaders the materials have run; should those not compile together, as each did alone, without
-    /// them, their materials drawn plain.</summary>
+    /// them, their materials drawn plain. Their shaders are the quickly compiled ones until the optimised are there
+    /// (<see cref="ShaderLibrary3D.Optimised"/>).</summary>
     private void MakeShading(MaterialFeatures features)
     {
         _shadeFeatures = features;
         _surfacesRevision = Materials.SurfacesRevision;
-        var surfaces = Materials.Surfaces.Count > 0 ? ShaderLibrary3D.Surfaces(Materials.Surfaces) : null;
+        _shadeShaders = CompileShading(features);
+        _shadeShaders.Usable.Wait();
+        _shadeOptimization = _shadeShaders.Done.IsCompleted ? HlslOptimization.Full : HlslOptimization.FastCompile;
+        var surfaces = CustomSurfaces();
         try
         {
             MakeShading((uint)features, surfaces);
@@ -478,42 +481,78 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
     }
 
+    /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. In a
+    /// headset, where the world must not stand still, what the materials ask for is compiled beside the frames, and
+    /// they are drawn plain until then.</summary>
+    private void RemakeShading()
+    {
+        var features = _shadeFeatures | (Materials.Features & MaterialFeatures.Compiled);
+        var asked = features != _shadeFeatures || Materials.SurfacesRevision != _surfacesRevision || (_transparent.IsNone && Pool.AfterIndices.Count > 0);
+        var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
+        if (asked ? !_stereo || CompileShading(features).Usable.IsCompleted : optimised) MakeShading(features);
+    }
+
+    private ShaderLibrary3D.Optimised _shadeShaders = null!;
+    private HlslOptimization _shadeOptimization;
+
+    private string? CustomSurfaces() => Materials.Surfaces.Count > 0 ? ShaderLibrary3D.Surfaces(Materials.Surfaces) : null;
+
+    /// <summary>The lit passes' shaders for <paramref name="features"/> being compiled, or compiled already.</summary>
+    private ShaderLibrary3D.Optimised CompileShading(MaterialFeatures features) =>
+        _shaders.Optimise($"{features} {Materials.SurfacesRevision} {Pool.AfterIndices.Count > 0}",
+            ShadingShaders((uint)features, (uint)(features | MaterialFeatures.FrameExtras), CustomSurfaces()));
+
     private void MakeShading(uint plainFeatures, string? surfaces)
     {
         var features = plainFeatures | (uint)MaterialFeatures.FrameExtras;
-        PrepareShading(plainFeatures, features, surfaces);
         Replace(ref _plainShade, Path == GeometryPath3D.Compute
-            ? Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, plainFeatures, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat)
-            : Raster(ShadeName, LightFormat, Shading, default, [], plainFeatures, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            ? Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, plainFeatures, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat)
+            : Raster(ShadeName, LightFormat, Shading, default, [], plainFeatures, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
         if (Path == GeometryPath3D.Compute)
         {
-            Replace(ref _shade, Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _overdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _shade, Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _overdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
         }
         else
         {
-            Replace(ref _meshShade, Raster(ShadeName, LightFormat, Shading, default, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _meshOverdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _meshShade, Raster(ShadeName, LightFormat, Shading, default, [], features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
+            Replace(ref _meshOverdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
         }
         if ((features & (uint)MaterialFeatures.Toon) != 0)
-            _toon.MakePipelines(features, surfaces, Materials.Bindless, PrepassFormat, LightFormat, DepthFormat);
+            _toon.MakePipelines(features, surfaces, Materials.Bindless, _shadeOptimization, PrepassFormat, LightFormat, DepthFormat);
         if (Pool.AfterIndices.Count == 0) return;
-        var transparent = Materials.Bindless ? "transparent" : "transparent-array";
-        Replace(ref _transparent, Raster(transparent, LightFormat, InFront, Over, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
-        Replace(ref _accumulate, Raster(transparent, LightFormat, InFront, Summed, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
-        Replace(ref _reveal, Raster(transparent, RevealFormat, InFront, Revealing, PoolAttributes, features, surfaces: surfaces, stride: PoolVertexStride));
+        Replace(ref _transparent, Raster(TransparentName, LightFormat, InFront, Over, PoolAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, stride: PoolVertexStride));
+        Replace(ref _accumulate, Raster(TransparentName, LightFormat, InFront, Summed, PoolAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, stride: PoolVertexStride));
+        Replace(ref _reveal, Raster(TransparentName, RevealFormat, InFront, Revealing, PoolAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, stride: PoolVertexStride));
     }
 
-    /// <summary>The lit passes <see cref="MakeShading(uint, string?)"/> is about to make, compiled ahead together.</summary>
-    private void PrepareShading(uint plainFeatures, uint features, string? surfaces)
+    /// <summary>Every shader the renderer may want compiled together on all the cores before it makes the first, which a
+    /// game's first start on a machine would wait a minute for one after another. Those of the lit and the toon passes
+    /// are begun with the material extensions drawn (<see cref="CompileShading"/>), and a bake's as it starts.</summary>
+    private void PrepareShaders()
+    {
+        CompileShading(Materials.Features & MaterialFeatures.Compiled);
+        const uint NoExtensions = 0;
+        string[] others = [ShadeName, TransparentName, .. ToonRenderer3D.Shaders(NoExtensions, null, Materials.Bindless).Select(shader => shader.Name),
+            .. LightmapBaker3D.Shaders(Materials.Bindless)];
+        _shaders.Prepare([.. ShaderLibrary3D.Whole(Materials.Bindless, Path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))]);
+    }
+
+    /// <summary>The shaders <see cref="MakeShading(uint, string?)"/> makes, to compile ahead together.</summary>
+    private ShaderLibrary3D.Variant[] ShadingShaders(uint plainFeatures, uint features, string? surfaces)
     {
         var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, plainFeatures, surfaces), new(ShadeName, features, surfaces) };
         if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(features, surfaces, Materials.Bindless));
-        if (Pool.AfterIndices.Count > 0) wanted.Add(new(Materials.Bindless ? "transparent" : "transparent-array", features, surfaces));
-        _shaders.Prepare(CollectionsMarshal.AsSpan(wanted));
+        if (Pool.AfterIndices.Count > 0) wanted.Add(new(TransparentName, features, surfaces));
+        return [.. wanted];
     }
 
-    /// <summary>The shader the opaque surfaces are shaded by.</summary>
+    /// <summary>The pictures of <paramref name="model"/> made ready for this renderer's device, on any thread, so that the
+    /// first frame the model is in does not wait for them.</summary>
+    public void Ready(ModelDrawing3D model) => Materials.Ready(model.Pictures);
+
+    /// <summary>The shaders the opaque surfaces and those drawn after them are shaded by.</summary>
+    private string TransparentName => Materials.Bindless ? "transparent" : "transparent-array";
     private string ShadeName => Path != GeometryPath3D.Compute ? "mesh-shade" : Materials.Bindless ? "shade" : "shade-array";
 
     private void Replace(ref Pipeline kept, Pipeline made)

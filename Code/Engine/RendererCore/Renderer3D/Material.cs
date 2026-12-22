@@ -212,6 +212,8 @@ public sealed class Picture
 
     /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
     internal int GpuIndex { get; set; } = -1;
+    /// <summary>It as a layer of the materials' picture array, where it was made ahead (<see cref="SceneRenderer3D.Ready"/>).</summary>
+    internal byte[][]? Layer { get; set; }
 
     /// <summary>The picture <paramref name="view"/> draws, each frame it draws, clamped at its edges.</summary>
     public static Picture OfView(EntityId view) =>

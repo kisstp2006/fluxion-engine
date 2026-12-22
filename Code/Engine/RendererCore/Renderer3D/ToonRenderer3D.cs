@@ -119,13 +119,13 @@ internal sealed class ToonRenderer3D : IDisposable
 
     /// <summary>The passes of the toon draws made, or made again, with the lit passes' material extensions and custom
     /// surface shaders; their pictures from the table or from an array.</summary>
-    public void MakePipelines(uint features, string? surfaces, bool bindless, Format prepassFormat, Format lightFormat, Format depthFormat)
+    public void MakePipelines(uint features, string? surfaces, bool bindless, HlslOptimization optimization, Format prepassFormat, Format lightFormat, Format depthFormat)
     {
         var suffix = Suffix(bindless);
-        Replace(ref _outlinePrepass, Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, null, false, prepassFormat, depthFormat,
+        Replace(ref _outlinePrepass, Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, null, false, optimization, prepassFormat, depthFormat,
             new DepthState(true, true, Compare.Greater)));
-        Replace(ref _outline, Raster(OutlineShader + suffix, features, surfaces, false, lightFormat, depthFormat, new DepthState(true, false, Compare.GreaterEqual)));
-        Replace(ref _ownShadow, Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, null, true, Format.None, Format.Depth32Float,
+        Replace(ref _outline, Raster(OutlineShader + suffix, features, surfaces, false, optimization, lightFormat, depthFormat, new DepthState(true, false, Compare.GreaterEqual)));
+        Replace(ref _ownShadow, Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, null, true, optimization, Format.None, Format.Depth32Float,
             new DepthState(true, true, Compare.Less)));
         if (_lineArt.IsNone) _lineArt = _shaders.CreateCompute(LineArtShader);
     }
@@ -143,9 +143,9 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The toon passes read their pictures from the table, or from an array where there is none.</summary>
     private static string Suffix(bool bindless) => bindless ? "" : "-array";
 
-    private Pipeline Raster(string name, uint features, string? surfaces, bool depthOnly, Format colour, Format depth, DepthState test)
+    private Pipeline Raster(string name, uint features, string? surfaces, bool depthOnly, HlslOptimization optimization, Format colour, Format depth, DepthState test)
     {
-        var (shader, _) = _shaders.Create(name, features, surfaces, depthOnly);
+        var (shader, _) = _shaders.Create(name, features, surfaces, depthOnly, optimization);
         var pipeline = _device.CreatePipeline(new PipelineSetup
         {
             Shader = shader,
