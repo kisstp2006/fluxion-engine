@@ -68,7 +68,9 @@ internal sealed class GiRenderer3D : IDisposable
     private const float NormalBias = 0.15f, ViewBias = 0.6f, VisibilityReach = 2, EdgeProbes = 1;
 
     private readonly Device _device;
-    private readonly GpuBuffer _uniform;
+    /// <summary>The block as the world's own camera reads it, and as another one does, to which the light found on the
+    /// screen means nothing.</summary>
+    private readonly GpuBuffer _uniform, _elsewhere;
     private readonly Sampler _linear, _point;
     private GiBlock _block;
     private int _unsettled;
@@ -113,13 +115,14 @@ internal sealed class GiRenderer3D : IDisposable
         _copy = shaders.CreateCompute("gi-atlas-copy");
         _noEarlier = _lightmapPlanes = device.CreateTexture(new TextureDesc { Width = 1, Height = 1, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled }, new byte[8], "3D GI no atlas");
         _uniform = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination");
+        _elsewhere = device.CreateBuffer(BufferKind.Uniform, GiBlock.Size, true, "3D global illumination elsewhere");
         _linear = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp });
         _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest });
         AtlasWidth = ProbeGi3D.Width;
         AtlasHeight = ProbeGi3D.Height + Screen.AtlasHeight;
         Atlas = MakeAtlas();
         Fields.BindBlock = Probes.BindBlock = Screen.BindBlock = Baker.BindBlock = BindBlock;
-        _device.UpdateBuffer(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref _block, 1));
+        UploadBlock();
     }
 
     public DistanceFields3D Fields { get; }
@@ -276,7 +279,7 @@ internal sealed class GiRenderer3D : IDisposable
                 _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
                 FillLightmap();
                 _block.Flags = (uint)only;
-                _device.UpdateBuffer(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref _block, 1));
+                UploadBlock();
             }
             _lightmapChanged = false;
             return remade | Baker.Update(ready: false);
@@ -313,7 +316,7 @@ internal sealed class GiRenderer3D : IDisposable
         _lightmapChanged = false;
         _block.Flags = (uint)flags;
         _block.Frame = frame;
-        _device.UpdateBuffer(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref _block, 1));
+        UploadBlock();
         return remade | Baker.Update(ready: Fields.Pending == 0 && Fields.Waiting == 0);
     }
 
@@ -472,14 +475,22 @@ internal sealed class GiRenderer3D : IDisposable
         _copying = false;
     }
 
+    private void UploadBlock()
+    {
+        _device.UpdateBuffer(_uniform, 0, MemoryMarshal.CreateReadOnlySpan(ref _block, 1));
+        var elsewhere = _block;
+        elsewhere.Flags &= ~(uint)(GiFlags.Screen | GiFlags.Reflections);
+        _device.UpdateBuffer(_elsewhere, 0, MemoryMarshal.CreateReadOnlySpan(ref elsewhere, 1));
+    }
+
     /// <summary>The GI block, for the GI's own passes.</summary>
     public void BindBlock(CommandList list) => list.SetUniformBuffer(UniformSlot, _uniform, 0, GiBlock.Size);
 
     /// <summary>What the lit passes read of the light from everywhere: the atlas and the block, its flags nought when the
-    /// world has none.</summary>
-    public void Bind(CommandList list)
+    /// world has none. Another camera than the world's own, <paramref name="elsewhere"/>, reads no light of the screen's.</summary>
+    public void Bind(CommandList list, bool elsewhere = false)
     {
-        list.SetUniformBuffer(UniformSlot, _uniform, 0, GiBlock.Size);
+        list.SetUniformBuffer(UniformSlot, elsewhere ? _elsewhere : _uniform, 0, GiBlock.Size);
         list.SetTexture(AtlasSlot, Atlas, _linear);
     }
 
@@ -495,6 +506,7 @@ internal sealed class GiRenderer3D : IDisposable
         _device.Destroy(_noEarlier);
         if (!_earlier.IsNone) _device.Destroy(_earlier);
         _device.Destroy(_uniform);
+        _device.Destroy(_elsewhere);
         _device.Destroy(_linear);
         _device.Destroy(_point);
         _device.Destroy(Atlas);

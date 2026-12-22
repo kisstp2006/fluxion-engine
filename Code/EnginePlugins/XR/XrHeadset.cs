@@ -154,7 +154,7 @@ public sealed class XrHeadset : IDisposable
             var instance = XrInstance.Create(runtime, new InstanceOptions
             {
                 RequiredExtensions = [binding.Extension],
-                Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask, XrExtensions.TouchPlus],
+                Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask, XrExtensions.TouchPlus, XrExtensions.HandTracking],
             });
             headset = new XrHeadset(device, instance, settings);
             if (headset.Open(binding, native, sameCard) is not { } refused)
@@ -227,7 +227,7 @@ public sealed class XrHeadset : IDisposable
         _play = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
         _view = session.CreateReferenceSpace(ReferenceSpaceType.View, Posef.Identity);
         _blendMode = system.BlendModes[0];
-        _controllers = new XrControllers(_instance, session);
+        _controllers = new XrControllers(_instance, session, _settings.HandTracking);
         return null;
     }
 
@@ -256,7 +256,7 @@ public sealed class XrHeadset : IDisposable
         _record.Waited(System.Diagnostics.Stopwatch.GetTimestamp(), _frame.ShouldRender, DisplayPeriod(session));
         if (session.BeginFrame() < 0) return;
         _frameBegun = true;
-        if (session.State == SessionState.Focused) _controllers!.Read(_play!, _frame.PredictedDisplayTime);
+        if (session.State == SessionState.Focused) _controllers!.Read(_play!, _frame.PredictedDisplayTime, Head);
         if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
 
         var time = _frame.PredictedDisplayTime;
@@ -364,6 +364,10 @@ public sealed class XrHeadset : IDisposable
     /// <summary>What a hand's controller holds and where it is this frame; nothing unless the game has the focus.</summary>
     public XrHandInput Hand(XrHand hand) => _controllers is null ? default : _controllers[hand];
 
+    /// <summary>A hand's joints in the play space this frame, by <see cref="HandJoint"/>; empty while the headset does not
+    /// follow them.</summary>
+    public ReadOnlySpan<HandJointPlace> Joints(XrHand hand) => _controllers is null ? default : _controllers.Joints(hand);
+
     /// <summary>The hands' controllers as one gamepad, connected while the session runs.</summary>
     internal PadReading AsPad() => _controllers?.AsPad(IsRunning) ?? default;
 
@@ -385,15 +389,13 @@ public sealed class XrHeadset : IDisposable
     }
 
     /// <summary>Remakes the play space, between frames, so that the point on its floor under the head is its origin and
-    /// the way the head faces, turned level, is its -z; looking straight up or down, the head faces no way, and the turn
-    /// is kept. False, with nothing done, before the first frame and while the runtime cannot say where the head is.</summary>
+    /// the way the head faces, turned level, is its -z; looking straight down or up, it faces where its top or its chin
+    /// points. False, with nothing done, before the first frame and while the runtime cannot say where the head is.</summary>
     public bool Recenter()
     {
         var time = _frame.PredictedDisplayTime;
         if (IsLost || _session is null || time <= 0 || _view!.Locate(_play!, time, out var head) < 0 || (head.Flags & PlacedValid) != PlacedValid) return false;
-        var facing = Vector3.Transform(-Vector3.UnitZ, head.Pose.Orientation);
-        var turn = facing.X * facing.X + facing.Z * facing.Z < LeastLevelFacing ? 0 : MathF.Atan2(-facing.X, -facing.Z);
-        var level = new Posef { Position = head.Pose.Position with { Y = 0 }, Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, turn) };
+        var level = new Posef { Position = head.Pose.Position with { Y = 0 }, Orientation = Turning.Level(head.Pose.Orientation) };
         _centre = Compose(_centre, level);
         PlaceThePlaySpace();
         return true;

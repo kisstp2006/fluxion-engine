@@ -4,6 +4,15 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
+/// <summary>The render layers with a meaning of their own; the rest are the game's.</summary>
+public static class RenderLayers3D
+{
+    /// <summary>Drawn in a headset's eyes alone: what of the wearer's body they see of themselves.</summary>
+    public const uint OwnEyes = 1u << 30;
+    /// <summary>Drawn everywhere but in a headset's eyes: the wearer's head, which would be in their way.</summary>
+    public const uint OthersEyes = 1u << 31;
+}
+
 /// <summary>A mesh drawn where the entity's <see cref="Core.Spatial.Transform3D"/> puts it, with its own materials
 /// unless a <see cref="Material3D"/> beside it says otherwise.</summary>
 [Component(Name = "MeshInstance3D", SnakeCaseFields = true)]

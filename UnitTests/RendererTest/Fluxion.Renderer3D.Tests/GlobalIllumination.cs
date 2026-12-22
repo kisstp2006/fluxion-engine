@@ -202,8 +202,17 @@ static class GlobalIllumination
             stage.World.Spawn(Transform3D.At(lamp) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
                 new SpotLight3D { Intensity = SpotLumens, Angle = SpotAngle, Blend = SpotBlend, Range = 20, Radius = 0.05f });
             Look(stage, new Vector3(0, 1.2f, 4), new Vector3(0, RoomHeight, -2));
+            // A second camera, a mirror's say, close to the ceiling: all it sees is lit by what the room passes on.
+            const uint side = 32;
+            var second = stage.World.Spawn(Transform3D.At(ceiling - Vector3.UnitY / 2) with { Rotation = DarkAndBright.Facing(Vector3.UnitY) },
+                new Camera3D(), RenderView3D.Of(side, side), Exposure3D.At(MathF.Log2(expected / 1.2f)));
             var measured = Measure(stage, ceiling, out var picture, folder, $"gi-lamp-{(on ? "on" : "off")}");
             var what = $"{graphics.Device.Backend} {path}, a lamp in a closed room, GI {(on ? "on" : "off")}";
+            var seen = new byte[side * side * 4];
+            check(graphics.Views.TryGet(second.Id, out var view), $"{what}: a second camera draws");
+            graphics.Device.ReadTexture(view.Texture, seen);
+            var light = seen[(side / 2 * side + side / 2) * 4 + 1];
+            check(on ? light > 100 : light < 40, $"{what}: a second camera sees the ceiling as {(on ? "bright" : "dark")} as it is ({light} of 255)");
             check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
             if (on) check(Limit.Below(MathF.Abs(measured / expected - 1), LampTolerance), $"{what}: the ceiling takes the room's light ({measured:0.000} nits, {expected:0.000} reckoned)");
             else check(Limit.Below(measured, expected * 0.02f), $"{what}: the ceiling is dark ({measured:0.0000} nits)");

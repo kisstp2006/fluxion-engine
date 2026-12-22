@@ -9,7 +9,8 @@
 //
 // The left stick pushed forward aims a teleport and the right one turns by steps; T walks by the left stick instead, and
 // back. A squeezed grip picks up what the hand touches: the crates, the balls, and the small things on the bench. R
-// recentres the room on where the head is. Everything is made in code.
+// recentres the room on where the head is. A player who chose a VRM avatar wears it and sees it in the mirror; the hands
+// may be bare, a pinch for the trigger and a fist for the grip. Everything in the room is made in code.
 using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.Resources;
@@ -18,7 +19,9 @@ using Fluxion.Core.World;
 using Fluxion.Platform;
 using Fluxion.Plugins.Physics3D;
 using Fluxion.Plugins.XR;
+using Fluxion.Plugins.XRBody;
 using Fluxion.Plugins.XRInteraction;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 
 namespace Fluxion.Samples.VrRoom;
@@ -43,6 +46,12 @@ internal static class Room
     public static readonly Vector3 Bench = new(1.2f, 0.75f, 0.4f), BenchPlace = new(0, 0.375f, 2.35f);
     public const float ToySize = 0.09f, ToyGap = 0.2f;
     public const int Toys = 5;
+    /// <summary>The mirror beside the bench, turned toward the player's place, its frame's width, and how finely it shows
+    /// the room, in pixels up it.</summary>
+    public static readonly Vector2 Mirror = new(0.9f, 1.9f);
+    public static readonly Vector3 MirrorPlace = new(-1.5f, 1.05f, 1.2f);
+    public const float MirrorFrame = 0.05f;
+    public const uint MirrorPixels = 1536;
     /// <summary>Where the right hand rests about the eyes until the headset finds it, the left mirrored: low and ahead.</summary>
     public static readonly Vector3 RestingHand = new(0.2f, -0.45f, -0.3f);
 }
@@ -114,6 +123,18 @@ public sealed class VrRoomGame : GameState
             else PlaceBox($"toy {toy}", new Vector3(Room.ToySize), colour, at, loose: true);
         }
 
+        // The mirror: a frame a little behind the glass, and the camera that sees what the glass shows.
+        var towardPlayer = Room.Eyes - Room.MirrorPlace;
+        var mirrorTurn = MathF.Atan2(towardPlayer.X, towardPlayer.Z);
+        var facing = Quaternion.CreateFromAxisAngle(Vector3.UnitY, mirrorTurn);
+        PlaceBox("mirror frame", new Vector3(Room.Mirror.X + 2 * Room.MirrorFrame, Room.Mirror.Y + 2 * Room.MirrorFrame, Room.MirrorFrame), Surface("frame", new Vector3(0.12f), roughness: 0.4f),
+            Room.MirrorPlace - Vector3.Transform(Vector3.UnitZ, facing) * Room.MirrorFrame, mirrorTurn);
+        var behind = World.Spawn(new Transform3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far), Exposure3D.At(Room.Ev100),
+            RenderView3D.Of((uint)(Room.MirrorPixels * Room.Mirror.X / Room.Mirror.Y), Room.MirrorPixels));
+        World.Spawn(Transform3D.At(Room.MirrorPlace) with { Rotation = facing }, new Mirror { Size = Room.Mirror, Camera = behind.Id },
+            new Sprite3D { DoubleSided = false }, new ViewTexture { View = behind.Id });
+        World.AddSystem(new ReflectMirrors());
+
         World.Spawn(Sky3D.Clear);
         World.Spawn(new Transform3D { Rotation = Transform3D.Facing(Room.SunWay, Vector3.UnitY) ?? Quaternion.Identity },
             new DirectionalLight3D { Illuminance = Room.SunLux, Body = CelestialBody3D.Sun }, new Shadow3D { MaxDistance = Room.ShadowReach });
@@ -122,7 +143,8 @@ public sealed class VrRoomGame : GameState
         World.Spawn(Transform3D.At(0, middle, 0), new FogVolume { Size = new Vector3(Room.Side, Room.WallHeight, Room.Side), Density = Room.FogDensity });
 
         // The play space's origin, seated, with the head under it: the camera, which the headset moves while it shows the room.
-        _origin = World.Spawn(Transform3D.At(Room.Eyes), new XrOrigin3D { Floor = XrFloor.Seated }, new XrLocomotion3D());
+        // The player wears their own avatar there, once they chose one: the console's avatar FILE.vrm.
+        _origin = World.Spawn(Transform3D.At(Room.Eyes), new XrOrigin3D { Floor = XrFloor.Seated }, new XrLocomotion3D(), new XrBody3D());
         World.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(Room.FieldOfView, Room.Near, Room.Far),
             Exposure3D.At(Room.Ev100)).SetParent(_origin);
 

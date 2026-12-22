@@ -80,7 +80,7 @@ public sealed record Expression(string Name)
     public ExpressionOverride OverrideBlink { get; init; }
     public ExpressionOverride OverrideLookAt { get; init; }
     public ExpressionOverride OverrideMouth { get; init; }
-    public IReadOnlyList<MorphBind> Morphs { get; init; } = [];
+    public MorphBind[] Morphs { get; init; } = [];
 }
 
 /// <summary>A model's expressions: its presets first in <see cref="ExpressionPreset"/>'s order, then its own, no more
@@ -249,9 +249,9 @@ public sealed record SpringCollider(BonePlace Place, float Radius)
 
 /// <summary>A chain of joints that swings as one: each joint before those it carries, the rig's colliders that keep
 /// its tails out by their places, and what its tails move with (none for the world).</summary>
-public sealed record Spring(string Name, IReadOnlyList<SpringJoint> Joints)
+public sealed record Spring(string Name, SpringJoint[] Joints)
 {
-    public IReadOnlyList<int> Colliders { get; init; } = [];
+    public int[] Colliders { get; init; } = [];
     public BonePlace? Center { get; init; }
 }
 

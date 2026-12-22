@@ -31,4 +31,7 @@ public sealed class XrSettings
 
     /// <summary>Whether the hand controllers are a controller and a mouse to the game.</summary>
     public bool ControllersAsGamepad = true, ControllersAsMouse = true;
+
+    /// <summary>Whether the player's bare hands are followed, where the headset can, and stand in for controllers.</summary>
+    public bool HandTracking = true;
 }

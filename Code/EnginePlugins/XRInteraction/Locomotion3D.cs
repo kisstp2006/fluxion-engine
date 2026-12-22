@@ -192,13 +192,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         var stick = _tracking.Hand(rules.MoveHand).Stick;
         var push = Past(MathF.Min(stick.Length(), 1));
         if (push <= 0) return false;
-        var looks = origin.Rotation * _tracking.Head.Orientation;
-        // Looking straight down, the top of the head points the way forward.
-        var forward = Vector3.Transform(-Vector3.UnitZ, looks);
-        if (new Vector2(forward.X, forward.Z).LengthSquared() < XrHeadset.LeastLevelFacing) forward = Vector3.Transform(Vector3.UnitY, looks);
-        forward = Vector3.Normalize(forward with { Y = 0 });
-        var right = Vector3.Cross(forward, Vector3.UnitY);
-        var way = Vector3.Normalize(right * stick.X + forward * stick.Y);
+        var way = Vector3.Transform(Vector3.Normalize(new Vector3(stick.X, 0, -stick.Y)), Turning.Level(origin.Rotation * _tracking.Head.Orientation));
         var feet = Feet(rules, origin);
         var step = SlideAlongWalls(rules, feet, HeadIn(origin).Y, way * (push * rules.WalkSpeed * Time.Delta));
         var ahead = Feet(rules, origin with { Position = origin.Position + step });

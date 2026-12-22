@@ -8,7 +8,8 @@ using Fluxion.Renderer3D;
 namespace Fluxion.Plugins.XR;
 
 /// <summary>Draws a controller of the engine's own where an <see cref="XrController3D"/> beside it is held, its trigger,
-/// grip, stick and buttons moving with the player's fingers, while the headset tracks the hand. The controller's
+/// grip, stick and buttons moving with the player's fingers, while the headset tracks the hand; and the bare hand, where the
+/// headset sees one that holds none. The controller's
 /// <see cref="XrController3D.Pose"/> is to be <see cref="XrHandPose.Grip"/>.</summary>
 [Component(Name = "XrControllerModel3D", SnakeCaseFields = true)]
 public struct XrControllerModel3D
@@ -137,7 +138,7 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
             {
                 if (!World.EntityOf(chunk.Entities[row]).Parent.TryGet<XrController3D>(out var controller)) continue;
                 var hand = controller.Value.Hand;
-                meshes[row].Visible = controller.Value.Tracked;
+                meshes[row].Visible = controller.Value.Tracked && !_tracking.Hand(hand).Bare;
                 places[row] = XrControllerMeshes.PlaceOf(parts[row].Part, hand, _tracking.Hand(hand));
             }
         }

@@ -237,9 +237,9 @@ internal sealed class AnimatorIk
     private static void TwoBones(SkeletonPose pose, int upper, int lower, int end, Vector3 pole, Vector3 goal, float weight)
     {
         var locals = pose.Locals;
-        var upperPlaced = GlobalOf(pose, upper);
-        var lowerPlaced = GlobalOf(pose, lower);
-        var endPlaced = GlobalOf(pose, end);
+        var upperPlaced = pose.PlaceOf(upper);
+        var lowerPlaced = pose.PlaceOf(lower);
+        var endPlaced = pose.PlaceOf(end);
         var top = upperPlaced.Translation;
         var middle = lowerPlaced.Translation;
         var bottom = endPlaced.Translation;
@@ -270,7 +270,7 @@ internal sealed class AnimatorIk
     /// <paramref name="weight"/>.</summary>
     private static void TurnEnd(SkeletonPose pose, int end, Quaternion goal, float weight)
     {
-        var parent = GlobalOf(pose, pose.Skeleton.Bones[end].Parent).Rotation;
+        var parent = pose.PlaceOf(pose.Skeleton.Bones[end].Parent).Rotation;
         var now = parent * pose.Locals[end].Rotation;
         pose.Locals[end].Rotation = Quaternion.Normalize(Quaternion.Conjugate(parent) * Rotations.Slerp(now, goal, weight));
     }
@@ -279,7 +279,7 @@ internal sealed class AnimatorIk
     /// <paramref name="weight"/>.</summary>
     private void Look(SkeletonPose pose, int head, Vector3 target, float weight)
     {
-        var placed = GlobalOf(pose, head);
+        var placed = pose.PlaceOf(head);
         var toward = target - placed.Translation;
         if (toward.LengthSquared() < Nearness) return;
         var facing = Vector3.Normalize(Vector3.Transform(_headForward, placed.Rotation));
@@ -287,19 +287,8 @@ internal sealed class AnimatorIk
         var angle = 2 * MathF.Acos(Math.Clamp(MathF.Abs(turn.W), 0, 1));
         if (angle > MostHeadTurn) turn = Rotations.Slerp(Quaternion.Identity, turn, MostHeadTurn / angle);
         turn = Rotations.Slerp(Quaternion.Identity, turn, weight);
-        var parent = GlobalOf(pose, pose.Skeleton.Bones[head].Parent).Rotation;
+        var parent = pose.PlaceOf(pose.Skeleton.Bones[head].Parent).Rotation;
         pose.Locals[head].Rotation = Quaternion.Normalize(Quaternion.Conjugate(parent) * turn * placed.Rotation);
-    }
-
-    /// <summary>Where a bone is in its skeleton's space as the pose has its bones now; the identity for none.</summary>
-    private static BoneTransform GlobalOf(SkeletonPose pose, int bone)
-    {
-        var placed = BoneTransform.Identity;
-        var bones = pose.Skeleton.Bones;
-        var locals = pose.Locals;
-        for (var steps = 0; bone >= 0 && bone < locals.Length && steps <= bones.Length; steps++, bone = bones[bone].Parent)
-            placed = placed.In(locals[bone]);
-        return placed;
     }
 
     private static float Angle(Vector3 first, Vector3 second)

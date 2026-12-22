@@ -12,6 +12,8 @@ public struct XrHandInput
     /// <see cref="GripTracked"/>.</summary>
     public Posef Aim, Grip;
     public bool AimTracked, GripTracked;
+    /// <summary>Whether this is a bare hand the headset sees, standing in for a controller.</summary>
+    public bool Bare;
     /// <summary>How fast the held controller moves, in metres a second, and turns, in radians a second about each axis of
     /// the play space; nought where the runtime does not say.</summary>
     public Vector3 Velocity, Spin;
@@ -43,8 +45,10 @@ internal sealed class XrControllers : IDisposable
     private readonly XrAction _trigger, _squeeze, _stick, _stickPress, _primary, _secondary, _menu, _buzz;
     private readonly XrHandInput[] _held = new XrHandInput[HandCount];
     private readonly bool[] _squeezed = new bool[HandCount];
+    /// <summary>The player's hands without controllers, where the headset follows them.</summary>
+    private readonly XrBareHands? _bare;
 
-    public XrControllers(XrInstance instance, XrSession session)
+    public XrControllers(XrInstance instance, XrSession session, bool followHands)
     {
         _session = session;
         var set = instance.CreateActionSet("fluxion-rig", "Fluxion rig");
@@ -78,6 +82,7 @@ internal sealed class XrControllers : IDisposable
         instance.SuggestBindings(XrPaths.OculusTouch, suggested);
         if (instance.Has(XrExtensions.TouchPlus)) instance.SuggestBindings(XrPaths.MetaTouchPlus, suggested);
         session.AttachActionSets(_sets);
+        if (followHands && instance.Has(XrExtensions.HandTracking)) _bare = XrBareHands.TryMake(session);
         for (var hand = 0; hand < HandCount; hand++)
         {
             _spaces[hand * PosesPerHand] = session.CreateActionSpace(aim, _hands[hand], Posef.Identity);
@@ -87,8 +92,12 @@ internal sealed class XrControllers : IDisposable
 
     public ref readonly XrHandInput this[XrHand hand] => ref _held[(int)hand];
 
-    /// <summary>Reads both hands, placed in <paramref name="play"/> at <paramref name="time"/>.</summary>
-    public void Read(XrSpace play, long time)
+    /// <summary>A hand's joints in the play space, by <see cref="HandJoint"/>; empty while the headset does not see them.</summary>
+    public ReadOnlySpan<HandJointPlace> Joints(XrHand hand) => _bare is null ? default : _bare.Joints(hand);
+
+    /// <summary>Reads both hands, placed in <paramref name="play"/> at <paramref name="time"/>, the head last seen at
+    /// <paramref name="head"/>.</summary>
+    public void Read(XrSpace play, long time, in Posef head)
     {
         if (_session.SyncActions(_sets) < 0)
         {
@@ -104,11 +113,17 @@ internal sealed class XrControllers : IDisposable
             held.Stick = _stick.GetState(_session, _hands[hand], out Vector2State stick) >= 0 && stick.IsActive ? stick.Current : default;
             (held.Primary, held.Secondary) = (Pressed(_primary, hand), Pressed(_secondary, hand));
             (held.StickPressed, held.Menu) = (Pressed(_stickPress, hand), Pressed(_menu, hand));
+            held.Bare = false;
         }
+        _bare?.Read(play, time, head, _held);
     }
 
     /// <summary>Nothing is held and no hand is found: what a game out of the focus sees.</summary>
-    public void LetGo() => Array.Clear(_held);
+    public void LetGo()
+    {
+        Array.Clear(_held);
+        _bare?.LetGo();
+    }
 
     /// <summary>Buzzes a hand for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from 0 to 1.</summary>
     public void Buzz(XrHand hand, float strength, float seconds) =>
@@ -171,6 +186,7 @@ internal sealed class XrControllers : IDisposable
     /// <summary>Lets go of the hands' spaces; the actions go once the session has, with <see cref="DisposeActions"/>.</summary>
     public void Dispose()
     {
+        _bare?.Dispose();
         foreach (var space in _spaces) space?.Dispose();
     }
 

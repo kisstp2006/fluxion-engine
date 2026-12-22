@@ -142,7 +142,7 @@ public static class VrmExtensions
             var colliders = Items(Member(spring, "colliderGroups"))
                 .SelectMany(at => at.TryGetInt32(out var index) && (uint)index < (uint)groups.Count ? groups[index] : []).Distinct().ToArray();
             var center = NodeOf(spring, "center", nodes) is { } centerNode ? nodes.PlaceOf(centerNode) : ((string, string)?)null;
-            rig.Springs.Add(new Spring(Text(spring, "name"), joints)
+            rig.Springs.Add(new Spring(Text(spring, "name"), [.. joints])
             {
                 Colliders = colliders,
                 Center = center is var (centerPath, centerBone) ? new BonePlace(centerPath, centerBone) : null,

@@ -13,7 +13,11 @@
   <ItemGroup>
     <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <ProjectReference Include="../../EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="../../EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
+    <ProjectReference Include="../../EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
     <ProjectReference Include="../../EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>
