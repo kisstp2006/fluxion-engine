@@ -32,12 +32,12 @@ static class Views
 
     /// <summary>A second camera, behind the first and looking away from it at a red box, drawing into a picture of its
     /// own, which a sprite before the wall shows: red where the sprite is, the wall around it, and the box nowhere
-    /// else, the first camera seeing none of it.</summary>
+    /// else, the first camera seeing none of it. Resting, it goes on showing the box after that is gone.</summary>
     private static void CameraOnSprite(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = Dark(graphics, files, path, out _);
         Wall(stage, WallColour, -3);
-        stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(40, 40, 1), Unlit(stage, "red", new Vector3(1, 0, 0)))), new Vector3(0, 0, 80));
+        var box = stage.Place(stage.Mesh("red box", Mesh3D.Box(new Vector3(40, 40, 1), Unlit(stage, "red", new Vector3(1, 0, 0)))), new Vector3(0, 0, 80));
         var camera = stage.World.Spawn(new Transform3D { Position = new Vector3(0, 0, 60), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) },
             new Camera3D(), RenderView3D.Of(Side, Side), Exposure3D.At(MathF.Log2(1 / 1.2f)));
         stage.World.Spawn(Transform3D.At(0, 0, 0), new Sprite3D { PixelSize = 1f / Side, Billboard = Billboard3D.Enabled }, new ViewTexture { View = camera.Id });
@@ -48,6 +48,13 @@ static class Views
               $"{path}: and a sprite showing it shows what it sees, the red box {Said(shown)}");
         var beside = Middle(stage, picture, new Vector3(1.5f, 0, 0));
         check(Limit.AtMost(Vector3.Distance(beside, WallColour), 0.02), $"{path}: and the wall beside it, the main camera seeing no box {Said(beside)}");
+        camera.Get<RenderView3D>().Value.Active = false;
+        box.Destroy();
+        shown = Middle(stage, Draw(stage, 3), Vector3.Zero);
+        check(Limit.Above(shown.X, 0.3) && Limit.Below(shown.Y, shown.X / 4), $"{path}: a view that rests shows the last picture it drew {Said(shown)}");
+        camera.Remove<RenderView3D>();
+        Draw(stage, 1);
+        check(!graphics.Views.TryGet(camera.Id, out _), $"{path}: and lets it go with its component");
     }
 
     /// <summary>A 2D world's picture, green on its left and blue on its right, on a quad beside it: green on the quad's
