@@ -161,17 +161,7 @@ internal sealed partial class ControlTree
         foreach (var id in _removed) _input.Remove(id);
     }
 
-    private static bool AcceptsInput(Entity entity)
-    {
-        for (var parent = entity; !parent.IsNone; parent = parent.Parent)
-            if (parent.TryGet<UiProcessing>(out var processing) && processing.Value.Mode != ProcessingMode.Inherit)
-                return processing.Value.Mode switch
-                {
-                    ProcessingMode.Always => true, ProcessingMode.Pausable => !entity.World.Paused,
-                    ProcessingMode.WhenPaused => entity.World.Paused, _ => false,
-                };
-        return !entity.World.Paused;
-    }
+    private static bool AcceptsInput(Entity entity) => Processing.Runs(entity);
 
     private unsafe void DrawRoot(Ui ui, Entity entity, Vector2 extent, float scale, float seconds)
     {

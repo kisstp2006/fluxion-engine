@@ -711,11 +711,6 @@ public sealed class SceneReader
         return resources.Load<T>(id);
     }
 
-    /// <summary>What a plugin gives out for an asset: loaded now, the default for <c>null</c>.</summary>
-    public T Named<T>(ref Utf8JsonReader json, string key) where T : struct, ISceneAsset<T>
-    {
-        var id = Asset(ref json, key);
-        if (id.IsNone) return default;
-        return T.TryLoad(World, id, out var value) ? value : throw Wrong(key, $"no asset, as nothing in this world loads a {typeof(T).Name}");
-    }
+    /// <summary>What a plugin gives out by a name: see <see cref="ISceneNamed{TSelf}"/>.</summary>
+    public T Named<T>(ref Utf8JsonReader json, string key) where T : struct, ISceneNamed<T> => T.Read(this, ref json, key);
 }

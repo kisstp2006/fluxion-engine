@@ -4,8 +4,8 @@
 // hold their defaults, under the names its save has (the [SavedAs] names, the
 // snake-case ones, or the field's own), handed to the engine by a module
 // initializer. An entity is written by its UUID, an asset by its id, a
-// resource, or a value a plugin gives out for one (ISceneAsset), by the id of
-// its asset, an enum by its member's name, a nested struct whole, a list up
+// resource by the id of its asset, a value a plugin gives out by its name
+// (ISceneNamed), an enum by its member's name, a nested struct whole, a list up
 // to its last item that is not its default's, a name kept in bytes as text. A
 // field no scene can hold leaves its component out of scenes, with a warning
 // that says why.
@@ -29,7 +29,7 @@ public sealed class SceneGenerator : IIncrementalGenerator
     private const string EntityName = "Fluxion.Ecs.EntityId";
     private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
     private const string HandleName = "Fluxion.Core.Resources.Handle<T>";
-    private const string SceneAssetName = "Fluxion.Core.Scenes.ISceneAsset<TSelf>";
+    private const string SceneNamedName = "Fluxion.Core.Scenes.ISceneNamed<TSelf>";
     private const string Scenes = "global::Fluxion.Core.Scenes.";
     private const string Unsafe = "global::System.Runtime.CompilerServices.Unsafe";
     private const int MostDepth = 8;
@@ -151,9 +151,9 @@ public sealed class SceneGenerator : IIncrementalGenerator
 
     internal static string TypeOf(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-    /// <summary>Whether a scene holds a value of <paramref name="type"/> as the asset it was loaded from.</summary>
-    internal static bool IsSceneAsset(ITypeSymbol type) =>
-        type.IsValueType && type.AllInterfaces.Any(contract => contract.OriginalDefinition.ToDisplayString() == SceneAssetName);
+    /// <summary>Whether a scene holds a value of <paramref name="type"/> by a name its plugin gives it.</summary>
+    internal static bool IsSceneNamed(ITypeSymbol type) =>
+        type.IsValueType && type.AllInterfaces.Any(contract => contract.OriginalDefinition.ToDisplayString() == SceneNamedName);
 
     private static void WriteFields(Writing writing, INamedTypeSymbol type, string value, string defaults, bool snakeCase, bool compare, int depth)
     {
@@ -230,11 +230,11 @@ public sealed class SceneGenerator : IIncrementalGenerator
             return;
         }
         var display = type.OriginalDefinition.ToDisplayString();
-        if (type.ToDisplayString() == EntityName || type.ToDisplayString() == AssetIdName || display == HandleName || IsSceneAsset(type))
+        if (type.ToDisplayString() == EntityName || type.ToDisplayString() == AssetIdName || display == HandleName || IsSceneNamed(type))
         {
             var (reading, writer) = type.ToDisplayString() == EntityName ? ("Entity", "Entity")
                 : type.ToDisplayString() == AssetIdName ? ("Asset", "Asset")
-                : IsSceneAsset(type) ? ($"Named<{TypeOf(type)}>", "Named")
+                : IsSceneNamed(type) ? ($"Named<{TypeOf(type)}>", "Named")
                 : ($"Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>", "Resource");
             read.Append(target).Append(" = reader.").Append(reading).Append("(ref json, ").Append(keyText).AppendLine("); return true; }");
             if (defaults != null) differs = $"!{source}.Equals({defaults})";

@@ -370,7 +370,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         if (display == AssetIdName) return $"reader.Asset(ref json, {key})";
         if (type.OriginalDefinition.ToDisplayString() == HandleName)
             return $"reader.Resource<{TypeOf(((INamedTypeSymbol)type).TypeArguments[0])}>(ref json, {key})";
-        if (IsSceneAsset(type)) return $"reader.Named<{TypeOf(type)}>(ref json, {key})";
+        if (IsSceneNamed(type)) return $"reader.Named<{TypeOf(type)}>(ref json, {key})";
         if (Vector(type) is { } vector) return $"reader.{vector}(ref json, {key})";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType)
             return $"({TypeOf(type)})reader.Member(ref json, {key}, {MemberNames(code, enumType)})";
@@ -395,7 +395,7 @@ public sealed class ScriptGenerator : IIncrementalGenerator
         if (display == EntityName || display == EntityIdName) return $"writer.EntityValue({source});";
         if (display == AssetIdName) return $"writer.AssetValue({source});";
         if (type.OriginalDefinition.ToDisplayString() == HandleName) return $"writer.ResourceValue({source});";
-        if (IsSceneAsset(type)) return $"writer.NamedValue({source});";
+        if (IsSceneNamed(type)) return $"writer.NamedValue({source});";
         if (Vector(type) != null) return $"writer.VectorValue({source});";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType) return $"writer.MemberValue((long){source}, {MemberNames(code, enumType)});";
         if (ItemOf(type, out _) is { } item) return WriteList(code, type, item, depth) is { } list ? $"{list}(writer, {source});" : null;
