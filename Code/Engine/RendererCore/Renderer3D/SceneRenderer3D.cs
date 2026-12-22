@@ -1081,7 +1081,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _itemsNeeded = ItemsNeeded();
         remade |= Size(Scene.Count, Pool.Meshlets.Count, _itemsNeeded);
         if (remade) Reimport();
-        _viewLayers = lens.CullMask;
+        _viewLayers = lens.CullMask & ~(_stereo ? RenderLayers3D.OthersEyes : RenderLayers3D.OwnEyes);
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
         if (main) scene.Seen = _camera;
         if (main)
@@ -2090,13 +2090,14 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _sky.Bind(list);
     }
 
-    /// <summary>The light from everywhere the lit passes read: the world's, a second eye's from its owner, or an empty
-    /// block for a probe's faces.</summary>
+    /// <summary>The light from everywhere the lit passes read: the world's, a second eye's and a render view's from
+    /// their owner, or an empty block for a probe's faces.</summary>
     private void BindGi(CommandList list)
     {
-        if ((_stereo ? _gi ?? _owner?._gi : _gi) is { } gi)
+        var viewing = !ViewOf.IsNone;
+        if ((_stereo || viewing ? _gi ?? _owner?._gi : _gi) is { } gi)
         {
-            gi.Bind(list);
+            gi.Bind(list, elsewhere: viewing);
             return;
         }
         list.SetUniformBuffer(GiRenderer3D.UniformSlot, _noGiBlock, 0, GiBlock.Size);

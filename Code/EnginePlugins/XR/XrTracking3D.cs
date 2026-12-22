@@ -31,6 +31,9 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
     [ScriptApi]
     public float Vignette { get; set; }
 
+    /// <summary>Whether something else draws the player's hands, an avatar say, so that the bare ones are not.</summary>
+    public bool HandsDrawn { get; set; }
+
     /// <summary>The hand whose ray the game takes for its pointer: the one that pulled its trigger last.</summary>
     public XrHand PointingHand { get; internal set; } = XrHand.Right;
 
@@ -56,6 +59,9 @@ public sealed class XrTracking3D : WorldModule, IScriptCurrent<XrTracking3D>
         placed = pose == XrHandPose.Aim ? held.Aim : held.Grip;
         return pose == XrHandPose.Aim ? held.AimTracked : held.GripTracked;
     }
+
+    /// <summary>A hand's joints in the play space, by <see cref="HandJoint"/>; empty while the headset does not see them.</summary>
+    public ReadOnlySpan<HandJointPlace> Joints(XrHand hand) => _headset is null ? default : _headset.Joints(hand);
 
     /// <summary>How far a hand's trigger is pulled, from 0 to 1.</summary>
     [ScriptApi]

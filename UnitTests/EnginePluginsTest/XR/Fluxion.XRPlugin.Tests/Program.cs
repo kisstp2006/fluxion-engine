@@ -14,7 +14,11 @@ using Fluxion.Core.World;
 using Fluxion.Platform;
 using Fluxion.Plugins.Physics3D;
 using Fluxion.Plugins.XR;
+using Fluxion.Plugins.XRBody;
 using Fluxion.Plugins.XRInteraction;
+using Fluxion.Animation.Avatars;
+using Fluxion.Animation.Humanoid;
+using Fluxion.Animation.Skeletons;
 using Fluxion.Plugins.XR.Testing;
 using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
@@ -55,6 +59,8 @@ GameApplication Make(params string[] more)
     {
         Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(folder, "frame.png"), SoftwareCapture = true,
         GraphicsBackend = Fluxion.Rhi.Backend.D3D11, Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"),
+        // The game goes on by the headset's refresh each frame, however slow the computer is.
+        FixedFrameSeconds = 1f / 72,
         Plugins = ["Renderer3D", "XR", .. more],
     });
     application.SetState(new Empty());
@@ -96,6 +102,13 @@ Entity HeadOf(Entity origin)
     foreach (var child in origin.Children)
         if (child.Has<XrCamera3D>()) return child;
     return Entity.None;
+}
+
+IEnumerable<Component<MeshInstance3D>> MeshesOf(Entity entity)
+{
+    if (entity.TryGet<MeshInstance3D>(out var mesh)) yield return mesh;
+    foreach (var child in ChildrenOf(entity))
+        foreach (var below in MeshesOf(child)) yield return below;
 }
 
 List<Entity> ChildrenOf(Entity entity)
@@ -650,8 +663,8 @@ using (var run = WithHeadset())
     camera.Get<XrOrigin3D>().Value.Recenter = true;
     RunFrames(run.Application, RecenterFrames);
     var placed = Placed(HeadOf(camera));
-    Check(Close(placed, Transform3D.At(rigPlace) with { Rotation = down.Orientation }),
-          $"recentring while looking straight down moves the origin under the head and keeps its turn: {placed.Position}, {placed.Rotation}");
+    Check(Close(placed, Transform3D.At(rigPlace) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2) }),
+          $"recentring while looking straight down moves the origin under the head, turned the way its top points: {placed.Position}, {placed.Rotation}");
 }
 
 // ---- A2DGameIsPlayedOnABigScreen -----------------------------------------------------------------
@@ -880,6 +893,57 @@ using (var run = WithHeadset())
     Check(!ChildrenOf(hand).Any(part => part.Get<MeshInstance3D>().Value.Visible) && hand.Children.Count == parts, "and it is not drawn while it is not tracked");
 }
 
+// ---- ABareHandStandsInForAController -------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    const float open = 0.05f, closed = 1.1f;
+    var camera = CameraOf(run.World);
+    var hand = run.World.Spawn(new Transform3D(), new XrController3D { Hand = XrHand.Right, Pose = XrHandPose.Grip }, new XrControllerModel3D());
+    hand.SetParent(camera);
+    var tracking = run.World.ModuleOrAdd<XrTracking3D>();
+    var palm = Yawed(new Vector3(0.2f, 1.2f, -0.4f), 0);
+    run.Simulated.SetHandJoints(left: false, BareHand.At(left: false, palm, open));
+    RunFrames(run.Application, FocusedFrames);
+    Check(tracking.Joints(XrHand.Right).Length == XrHandTracker.JointCount && tracking.Joints(XrHand.Left).IsEmpty, "the joints of a hand that is seen are there, and none of one that is not");
+    Check(!tracking.Hand(XrHand.Right).Bare, "a hand that holds a controller is no bare one");
+
+    run.Simulated.SetControllerHeld(left: false, false);
+    RunFrames(run.Application, OneFrame);
+    var bare = tracking.Hand(XrHand.Right);
+    Check(bare is { Bare: true, GripTracked: true, AimTracked: true, Trigger: 0, Squeeze: 0 }, $"an open bare hand presses nothing: {bare.Trigger}, {bare.Squeeze}");
+    Check(Vector3.Distance(bare.Grip.Position, palm.Position - Vector3.UnitY * 0.025f) < Tolerance, $"it holds things under its palm: {bare.Grip.Position}");
+    var (fingers, thumb, outOfBack) = (Vector3.Transform(-Vector3.UnitY, bare.Grip.Orientation), Vector3.Transform(-Vector3.UnitZ, bare.Grip.Orientation), Vector3.Transform(Vector3.UnitX, bare.Grip.Orientation));
+    Check(Vector3.Distance(fingers, -Vector3.UnitZ) < Tolerance && Vector3.Distance(thumb, -Vector3.UnitX) < Tolerance && Vector3.Distance(outOfBack, Vector3.UnitY) < Tolerance,
+          $"turned as a controller in that hand would be: {fingers}, {thumb}, {outOfBack}");
+    Check(Vector3.Transform(-Vector3.UnitZ, bare.Aim.Orientation).Z < -0.5f, "and points ahead");
+    var shown = ChildrenOf(hand).Where(part => part.Get<MeshInstance3D>().Value.Visible).ToList();
+    Check(shown.Count > 0 && shown.TrueForAll(part => part.Has<XrHandPart3D>()), $"the hand is drawn and the controller is not: {shown.Count} parts");
+    var tip = shown.First(part => part.Get<XrHandPart3D>().Value is { From: HandJoint.IndexTip, To: HandJoint.IndexTip });
+    Check(Vector3.Distance(Placed(tip).Position, Placed(camera).Apply(tracking.Joints(XrHand.Right)[(int)HandJoint.IndexTip].Pose.Position)) < Tolerance, "with its finger where the player's is");
+
+    run.Simulated.SetHandJoints(left: false, BareHand.At(left: false, palm, open, pinching: true));
+    RunFrames(run.Application, OneFrame);
+    Check(tracking.Hand(XrHand.Right) is { Trigger: 1, Squeeze: 0 }, "a pinch pulls the trigger alone");
+    run.Simulated.SetHandJoints(left: false, BareHand.At(left: false, palm, closed));
+    RunFrames(run.Application, OneFrame);
+    Check(tracking.Hand(XrHand.Right).Squeeze == 1, $"a closed hand squeezes: {tracking.Hand(XrHand.Right).Squeeze}");
+
+    long allocated = 0;
+    for (var frame = 0; frame < 2 * SteadyFrames; frame++)
+    {
+        if (frame == SteadyFrames) allocated = GC.GetAllocatedBytesForCurrentThread();
+        run.World.Step();
+    }
+    allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+    Check(allocated == 0, $"drawing it takes no memory: {allocated} bytes");
+
+    run.Simulated.SetHandJoints(left: false, null);
+    RunFrames(run.Application, OneFrame);
+    Check(!tracking.Hand(XrHand.Right).GripTracked && tracking.Joints(XrHand.Right).IsEmpty && !ChildrenOf(hand).Any(part => part.Get<MeshInstance3D>().Value.Visible),
+          "and a hand out of sight is gone");
+}
+
 // ---- TheVignetteDarkensTheEdges ------------------------------------------------------------------
 
 using (var run = WithHeadset())
@@ -1036,6 +1100,61 @@ using (var run = WithHeadset(interaction))
     RunFrames(run.Application, StartingFrames);
     Check(!ball.Has<XrHeld3D>() && speed == thrown && ball.Get<RigidBody3D>().Value is { GravityScale: 1, LinearVelocity.Z: < -4 },
           $"an opened hand throws it with its own speed: {speed}, then {ball.Get<RigidBody3D>().Value.LinearVelocity}");
+}
+
+// ---- TheAvatarIsWorn -----------------------------------------------------------------------------
+
+BodyTests.Run(Check);
+
+// The player's own avatar: any whole VRM will do, and none is in the repository.
+if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } avatarFile)
+{
+    var profile = Path.Combine(folder, "vr-player");
+    XrBodyService.ProfileFolderForTests = profile;
+    using var run = WithHeadset("Animation", "Import", "XRBody");
+    run.Application.Plugins.Service<XrBodyService>().ChooseAvatar(avatarFile);
+    var world = run.World;
+    var origin = world.Spawn(Transform3D.At(1, 0, 2), new XrOrigin3D { Floor = XrFloor.Standing }, new XrBody3D());
+    world.Spawn(new Transform3D(), new XrCamera3D(), Camera3D.Perspective(MathF.PI / 3, Near, Far)).SetParent(origin);
+    var eyes = new Vector3(0, 1.7f, 0);
+    run.Simulated.Head = Yawed(eyes, 0);
+    var (left, right) = (Yawed(new Vector3(-0.2f, 1.2f, -0.35f), 0), Yawed(new Vector3(0.25f, 1.4f, -0.3f), 0));
+    run.Simulated.SetHand(left: true, left, left);
+    run.Simulated.SetHand(left: false, right, right);
+    RunFrames(run.Application, StartingFrames);
+    run.Application.Resources.FinishAll();
+    for (var frame = 0; frame < 400 && !(origin.Get<XrBody3D>().Value.Worn is { IsNone: false } made && MeshesOf(world.EntityOf(made)).Any(mesh => mesh.Value.Visible && mesh.Value.Layers == RenderLayers3D.OwnEyes)); frame++)
+    {
+        RunFrames(run.Application, OneFrame);
+        Thread.Sleep(5);
+    }
+    RunFrames(run.Application, 90);
+    var avatar = world.EntityOf(origin.Get<XrBody3D>().Value.Worn);
+    Check(avatar.IsAlive, "the player wears the avatar they chose");
+    var pose = world.Module<SkeletonPoses>().Of(avatar.Id)!;
+    var rig = run.Application.Resources.Get(avatar.Get<Avatar3D>().Value.Rig)!;
+    Vector3 BoneAt(HumanBone bone) => Placed(avatar).Apply(BoneTransform.FromMatrix(pose.Globals[pose.Skeleton.Find(rig.PlaceOf(bone)!.Value.Bone)]).Translation);
+    var between = (BoneAt(HumanBone.LeftEye) + BoneAt(HumanBone.RightEye)) / 2;
+    Check(Vector3.Distance(between, new Vector3(1, 1.7f, 2)) < 0.01f, $"its eyes are where the player's are: {between}");
+    Check(MathF.Abs(Placed(avatar).Scale.Y * 1.0f - PlayerProfile.Read(profile).EyeHeight / 1.4927f) < 0.05f, $"it is as tall as the player: {Placed(avatar).Scale.Y}");
+    foreach (var (bone, grip) in new[] { (HumanBone.LeftHand, left), (HumanBone.RightHand, right) })
+        Check(Vector3.Distance(BoneAt(bone), grip.Position + new Vector3(1, 0, 2)) < 0.12f, $"its {bone} holds what the player holds: {BoneAt(bone)}");
+    Check(BoneAt(HumanBone.LeftFoot).Y is > 0 and < 0.15f && BoneAt(HumanBone.RightFoot).Y is > 0 and < 0.15f, "it stands on the floor");
+    Check(BoneAt(HumanBone.LeftHand).X < BoneAt(HumanBone.RightHand).X && BoneAt(HumanBone.LeftToes).Z < BoneAt(HumanBone.LeftFoot).Z, "and faces as the player does");
+    var layers = MeshesOf(avatar).Select(mesh => mesh.Value.Layers).ToList();
+    Check(layers.Contains(RenderLayers3D.OwnEyes) && layers.Contains(RenderLayers3D.OthersEyes), $"the wearer sees it without its head: {string.Join(", ", layers)}");
+    long allocated = 0;
+    for (var frame = 0; frame < 2 * SteadyFrames; frame++)
+    {
+        if (frame == SteadyFrames) allocated = GC.GetAllocatedBytesForCurrentThread();
+        world.Step();
+    }
+    allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+    Check(allocated == 0, $"wearing it takes no memory once it is on: {allocated} bytes");
+    origin.Remove<XrBody3D>();
+    RunFrames(run.Application, OneFrame);
+    Check(!avatar.IsAlive, "and it is taken off again");
+    XrBodyService.ProfileFolderForTests = null;
 }
 
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------

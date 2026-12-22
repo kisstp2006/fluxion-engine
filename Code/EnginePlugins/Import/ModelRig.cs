@@ -189,7 +189,7 @@ public sealed class ModelRig
             {
                 Preset = held.Preset >= 0 && ExpressionSet.TryPreset(held.Name, out var preset) ? preset : null,
                 Binary = held.Binary,
-                Morphs = morphs,
+                Morphs = [.. morphs],
             };
             expressions.Add(json is { } root ? VrmExtensions.Overridden(root, made) : made);
             if (expressions.Count - (expressions.Count(expression => expression.Preset is not null)) >= Expressions3D.MaxCustom) break;

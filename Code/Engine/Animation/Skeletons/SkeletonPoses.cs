@@ -62,6 +62,24 @@ public sealed class SkeletonPose
         }
     }
 
+    /// <summary>Where one bone is in the skeleton's space with the bones as they are now, worked out from those above it
+    /// alone: for what moves a limb a bone at a time. The identity for no bone.</summary>
+    public BoneTransform PlaceOf(int bone)
+    {
+        var placed = BoneTransform.Identity;
+        var bones = Skeleton.Bones;
+        for (var steps = 0; bone >= 0 && bone < bones.Length && steps <= bones.Length; steps++, bone = bones[bone].Parent)
+            placed = placed.In(_locals[bone]);
+        return placed;
+    }
+
+    /// <summary>Turns a bone so that it is turned <paramref name="turn"/> in the skeleton's space: <see cref="Moved"/> after.</summary>
+    public void TurnTo(int bone, Quaternion turn) =>
+        _locals[bone].Rotation = Quaternion.Normalize(Quaternion.Conjugate(PlaceOf(Skeleton.Bones[bone].Parent).Rotation) * turn);
+
+    /// <summary>Moves a bone to <paramref name="place"/> in the skeleton's space: <see cref="Moved"/> after.</summary>
+    public void MoveTo(int bone, Vector3 place) => _locals[bone].Translation = PlaceOf(Skeleton.Bones[bone].Parent).ApplyInverse(place);
+
     /// <summary>A bone moved: its places are worked out again when next asked.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Moved()

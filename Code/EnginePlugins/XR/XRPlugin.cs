@@ -74,7 +74,11 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         application.FrameDrawn += FrameDrawn;
     }
 
-    protected override void WorldMade(GameWorld world) => world.AddSystem(new DrawXrControllers(application.Resources));
+    protected override void WorldMade(GameWorld world)
+    {
+        world.AddSystem(new DrawXrControllers(application.Resources));
+        world.AddSystem(new DrawXrHands(application.Resources));
+    }
 
     private void FrameStarting()
     {

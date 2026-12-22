@@ -75,7 +75,7 @@ public sealed partial class AvatarWorld
     {
         if (_springs.TryGetValue(root, out var held) && held.Rig == rig) return held;
         var joints = 0;
-        foreach (var spring in rig.Springs) joints += spring.Joints.Count;
+        foreach (var spring in rig.Springs) joints += spring.Joints.Length;
         var made = new SpringState
         {
             Rig = rig,
@@ -158,7 +158,7 @@ public sealed partial class AvatarWorld
         {
             var center = state.Centers[spring] is { } found ? WorldOf(found) ?? BoneTransform.Identity : BoneTransform.Identity;
             var last = state.CenterAt[spring];
-            for (var joint = 0; joint < state.Rig.Springs[spring].Joints.Count; joint++, at++)
+            for (var joint = 0; joint < state.Rig.Springs[spring].Joints.Length; joint++, at++)
             {
                 state.Now[at] = center.ApplyInverse(now.Apply(was.ApplyInverse(last.Apply(state.Now[at]))));
                 state.Before[at] = center.ApplyInverse(now.Apply(was.ApplyInverse(last.Apply(state.Before[at]))));
@@ -243,7 +243,7 @@ public sealed partial class AvatarWorld
 
     /// <summary>Where a tail is after one step: see the type. Kept as far from its joint as it hangs at rest, and out
     /// of each of the colliders it names.</summary>
-    public static Vector3 Stepped(in SpringStep step, IReadOnlyList<int> names, ReadOnlySpan<PlacedCollider> placed)
+    public static Vector3 Stepped(in SpringStep step, ReadOnlySpan<int> names, ReadOnlySpan<PlacedCollider> placed)
     {
         var length = Vector3.Distance(step.RestTail, step.Head);
         var joint = step.Joint;

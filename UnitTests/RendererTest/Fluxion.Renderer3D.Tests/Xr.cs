@@ -598,8 +598,8 @@ static class Xr
         check(headset is { IsLost: true, IsDrawing: false }, $"{path}: the next frame finds the headset lost");
         headset.Dispose();
         var destroyed = run.Simulated.Destroyed;
-        // Each kind together, whatever its count: a colour and a depth for each eye, then the hands' and the head's spaces.
-        string[] order = ["xrDestroySwapchain", "xrDestroySpace", "xrDestroySession", "xrDestroyAction", "xrDestroyActionSet", "xrDestroyInstance"];
+        // Each kind together, whatever its count: a colour and a depth for each eye, then the hands' trackers and the hands' and the head's spaces.
+        string[] order = ["xrDestroySwapchain", "xrDestroyHandTrackerEXT", "xrDestroySpace", "xrDestroySession", "xrDestroyAction", "xrDestroyActionSet", "xrDestroyInstance"];
         var kinds = destroyed.Where((call, at) => at == 0 || call != destroyed[at - 1]);
         check(kinds.SequenceEqual(order) && destroyed.Count(call => call == order[0]) == 2 * XrHeadset.EyeCount,
               $"{path}: the swapchains go before the spaces, the session, the actions and the instance: {string.Join(", ", destroyed)}");
