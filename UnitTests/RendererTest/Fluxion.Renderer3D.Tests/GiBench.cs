@@ -9,15 +9,16 @@ using Fluxion.Rhi;
 /// <summary>The GPU's time the light from everywhere costs a frame at 1080p: Crytek Sponza under a high sun, from its
 /// court, drawn with the probes, the field, the screen's light and its reflections, and drawn without them under the
 /// sky's ambient light; the frames' medians apart, from the frame's first pass to its tone pass, against the budget,
-/// and the median of each pass the GI adds or makes longer. The graph times only its first passes, so their sum may
-/// leave some out: the frame's time is the one weighed. Also how long each first frame takes, which makes its
+/// and the median of each pass the GI adds or makes longer. A frame times only so many passes, so they are timed some at
+/// a time, over runs of frames. Also how long each first frame takes, which makes its
 /// pipelines: the one with the GI after the one without, so that only the GI's own are new (Direct3D 11's HLSL
 /// compiler is slow).</summary>
 static class GiBench
 {
     /// <summary>The budget, in milliseconds.</summary>
     public const double Budget = 1.8;
-    private const int SettleFrames = 240, Frames = 96;
+    private const int SettleFrames = 240, Frames = 192, FramesPerRun = 48;
+    private const int FirstTold = 4;
     private const float SunLux = 100_000, SkyNits = 8000, Ev100 = 12;
     /// <summary>The least a pass must lengthen by, in milliseconds, to be listed as the GI's.</summary>
     private const double Listed = 0.01;
@@ -46,7 +47,7 @@ static class GiBench
         foreach (var (pass, milliseconds) in on.OrderByDescending(pair => pair.Value))
         {
             var longer = milliseconds - off.GetValueOrDefault(pass);
-            if (longer >= Listed) Console.WriteLine($"    {pass}: {milliseconds:F3} ms{(off.ContainsKey(pass) ? $" ({longer:F3} ms longer)" : "")}");
+            if (Math.Abs(longer) >= Listed) Console.WriteLine($"    {pass}: {milliseconds:F3} ms{(off.ContainsKey(pass) ? $" ({longer:F3} ms longer)" : "")}");
         }
     }
 
@@ -74,12 +75,15 @@ static class GiBench
         for (var frame = 0; frame < SettleFrames; frame++) stage.Draw();
         stage.Renderer.ProfilePasses = true;
         var timings = new Dictionary<string, List<double>>();
-        var (frames, timed, leftOut) = (new List<double>(Frames), 0, 0);
+        var (frames, leftOut) = (new List<double>(Frames), 0);
         for (var frame = 0; frame < Frames; frame++)
         {
+            var run = frame / FramesPerRun;
+            if (frame % FramesPerRun == 0) stage.Renderer.ProfiledPast = run * stage.Renderer.MostProfiledPasses;
             stage.Draw();
             var whole = stage.Renderer.ReadStats().FrameMilliseconds;
-            if (frame == 0) continue;
+            // The first frames of a run may still tell of the passes timed before it.
+            if (frame % FramesPerRun < FirstTold) continue;
             var passes = stage.Renderer.ReadPassTimings();
             if (whole <= 0 || whole > Believed || passes.Any(pass => pass.Milliseconds < 0 || pass.Milliseconds > Believed))
             {
@@ -87,14 +91,13 @@ static class GiBench
                 continue;
             }
             frames.Add(whole);
-            timed = Math.Max(timed, passes.Count);
             foreach (var (pass, milliseconds) in passes)
             {
                 if (!timings.TryGetValue(pass, out var list)) timings[pass] = list = [];
                 list.Add(milliseconds);
             }
         }
-        stage.Renderer.ProfilePasses = false;
+        (stage.Renderer.ProfilePasses, stage.Renderer.ProfiledPast) = (false, 0);
         var target = graphics.Device.CreateTexture(new TextureDesc { Width = graphics.Width, Height = graphics.Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled },
             label: "the GI bench's picture");
         try
@@ -105,7 +108,7 @@ static class GiBench
         {
             graphics.Device.Destroy(target);
         }
-        return (timings.ToDictionary(pair => pair.Key, pair => Median(pair.Value)), Median(frames), timed, leftOut);
+        return (timings.ToDictionary(pair => pair.Key, pair => Median(pair.Value)), Median(frames), timings.Count, leftOut);
     }
 
     private static double Median(List<double> values)

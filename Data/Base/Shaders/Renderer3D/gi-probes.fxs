@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes round the camera as the GI passes keep them: a cascade's probes in a grid wrapped round in its slots (a
 // probe at a whole place g of the world is in slot g modulo the grid), what each was last (where in the world, and
-// how far it was pushed out of what it stood in), and the rays each sends, the same 64 ways turned together each
-// frame. Included after gi-block.fxs.
+// how far it was pushed out of what it stood in). Included after gi-block.fxs.
 #include "numbers.fxs"
 
 // A probe's state: how far it is pushed from its place in metres (xyz) and whether it is lit (w); the whole place in
@@ -59,14 +58,4 @@ ivec3 probe_world_place(int cascade, uint slot) {
 // Whether a probe's state, kept for the whole place `kept`, is the one at `place`.
 bool probe_state_is(ivec4 kept, ivec3 place) {
     return kept.w != 0 && kept.x == place.x && kept.y == place.y && kept.z == place.z;
-}
-
-// Ray `ray` of 64: spread evenly over the sphere (a spherical Fibonacci set), then turned as this frame turns them.
-vec3 probe_ray(uint ray) {
-    float index = float(ray);
-    float turn = two_pi * fract(index * 0.618034);
-    float rise = 1.0 - (2.0 * index + 1.0) / float(gi_probe_rays);
-    float across = sqrt(max(1.0 - rise * rise, 0.0));
-    vec3 way = vec3(cos(turn) * across, sin(turn) * across, rise);
-    return vec3(dot(gi_ray_turn[0].xyz, way), dot(gi_ray_turn[1].xyz, way), dot(gi_ray_turn[2].xyz, way));
 }

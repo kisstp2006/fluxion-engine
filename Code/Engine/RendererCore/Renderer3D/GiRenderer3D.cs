@@ -11,7 +11,6 @@ namespace Fluxion.Renderer3D;
 
 [InlineArray(4)] internal struct GiVectors4 { private Vector4 _first; }
 [InlineArray(8)] internal struct GiVectors8 { private Vector4 _first; }
-[InlineArray(3)] internal struct GiVectors3 { private Vector4 _first; }
 [InlineArray(4)] internal struct GiWordRows { private GiWords _first; }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -21,7 +20,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 928;
+    public const int Size = 880;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -30,7 +29,6 @@ internal struct GiBlock
     public GiVectors4 FieldCascades;
     public Vector4 FieldGrid, FieldAtlas, ScreenPlaces, ScreenSize, ScreenSettings, Lightmap, LightmapSettings;
     public GiVectors8 VolumeCorners, VolumeCounts, VolumeSettings;
-    public GiVectors3 RayTurn;
     public GiWordRows Lights;
     public Vector4 Eye, ScreenTrace, StirLow, StirHigh;
     public uint Flags, Frame, VolumeCount, LightCount;
@@ -303,7 +301,7 @@ internal sealed class GiRenderer3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);
         _block.FieldGrid = new Vector4(DistanceFields3D.Side, DistanceFields3D.Cascades, StopVoxels, MostSteps);
         _block.FieldAtlas = Fields.AtlasScale;
-        TurnRays(frame);
+        Probes.TurnRays(RayTurn(frame));
         _block.Eye = new Vector4(eye, 1);
         Screen.Fill(ref _block, ProbeGi3D.Height, settings);
         ChooseHitLights(lights, eye);
@@ -330,17 +328,14 @@ internal sealed class GiRenderer3D : IDisposable
     public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI settings) => Baker.Start(world, _resources, settings);
 
     /// <summary>A turn of the probes' rays for the frame, its axis and angle from the frame's number, the same each run.</summary>
-    private void TurnRays(uint frame)
+    private static Matrix4x4 RayTurn(uint frame)
     {
         var random = new XorShift(frame);
         var rise = random.Next() * 2 - 1;
         var around = random.Next() * MathF.Tau;
         var across = MathF.Sqrt(MathF.Max(1 - rise * rise, 0));
         var axis = new Vector3(across * MathF.Cos(around), rise, across * MathF.Sin(around));
-        var turn = Matrix4x4.CreateFromAxisAngle(axis, random.Next() * MathF.Tau);
-        _block.RayTurn[0] = new Vector4(turn.M11, turn.M21, turn.M31, 0);
-        _block.RayTurn[1] = new Vector4(turn.M12, turn.M22, turn.M32, 0);
-        _block.RayTurn[2] = new Vector4(turn.M13, turn.M23, turn.M33, 0);
+        return Matrix4x4.CreateFromAxisAngle(axis, random.Next() * MathF.Tau);
     }
 
     /// <summary>The brightest lights near the eye beside the suns, by their light over their distance squared: those a

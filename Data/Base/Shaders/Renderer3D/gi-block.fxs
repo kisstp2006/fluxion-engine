@@ -52,8 +52,6 @@ uniform GlobalIllumination : 7 {
     vec4 gi_volume_corners[8];
     vec4 gi_volume_counts[8];
     vec4 gi_volume_settings[8];
-    // The rays' turn this frame, as three rows of a rotation: what keeps the probes from seeing the same few ways.
-    vec4 gi_ray_turn[3];
     // The lights beside the suns that light what a ray meets, by their place in the lights texture: four a vector.
     uvec4 gi_lights[4];
     // Where the camera the probes are placed round is.
