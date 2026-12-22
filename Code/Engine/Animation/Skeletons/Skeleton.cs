@@ -2,6 +2,7 @@
 using System.Text;
 using System.Text.Json;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Ecs;
 
 namespace Fluxion.Animation.Skeletons;
@@ -226,17 +227,29 @@ public struct Skeleton3D
     public static Skeleton3D Of(Handle<Skeleton> skeleton) => new() { Skeleton = skeleton };
 }
 
+/// <summary>A bone's name, kept as its number in <see cref="Clips.AnimationNames"/> while the game runs; a scene has the
+/// name.</summary>
+public readonly record struct BoneName(int Number) : ISceneNamed<BoneName>
+{
+    public static implicit operator BoneName(string name) => new(Clips.AnimationNames.Intern(name));
+
+    public override string ToString() => Clips.AnimationNames.TextOf(Number);
+
+    static BoneName ISceneNamed<BoneName>.Read(SceneReader reader, ref Utf8JsonReader json, string key) => reader.Text(ref json, key);
+
+    static void ISceneNamed<BoneName>.Write(SceneWriter writer, BoneName bone) => writer.TextValue(bone.ToString());
+}
+
 /// <summary>An entity under a <see cref="Skeleton3D"/>'s, moved to the bone of its name each frame: its transform the
 /// bone's place in the skeleton's space. What hangs under it moves with it: a prop in a hand, a hat.</summary>
 [Component(Name = "BoneAttachment3D", SnakeCaseFields = true)]
 public struct BoneAttachment3D
 {
-    /// <summary>The bone's name, kept in <see cref="Clips.AnimationNames"/>.</summary>
-    public int Bone;
+    public BoneName Bone;
 
-    public static BoneAttachment3D Of(string bone) => new() { Bone = Clips.AnimationNames.Intern(bone) };
+    public static BoneAttachment3D Of(string bone) => new() { Bone = bone };
 
-    public readonly string BoneName => Clips.AnimationNames.TextOf(Bone);
+    public readonly string BoneName => Bone.ToString();
 }
 
 /// <summary>The names of a mesh's morphs, by their places: what a morph's track finds its weight by.</summary>
