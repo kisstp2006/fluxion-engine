@@ -398,10 +398,11 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 
 run.Run("shader-names", TestRun.NoDevice, "the numbers the renderer and its shaders share by name", () => SharedNames.Run(Check));
 run.Run("shader-names", TestRun.NoDevice, "the shaders a start compiles together", () => StartingShaders.Names(Check));
-run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, and meshes cut once, kept on disk", () =>
+run.Run("kept-on-disk", TestRun.NoDevice, "pictures compressed once, meshes cut once and their fields made once, kept on disk", () =>
 {
     KeptOnDisk.Pictures(Check);
     KeptOnDisk.Meshes(Check);
+    KeptOnDisk.Fields(Check);
 });
 run.Run("triangle-tree", TestRun.NoDevice, "the tree of triangles that rays are followed through", () => PathTracing.Tree(Check));
 run.Run("shaders", TestRun.NoDevice, "every pass the renderer embeds compiles", () => SharedNames.Compile(Check));
@@ -491,7 +492,7 @@ string[] deviceGroups =
 [
     "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios", "path-tracing",
-    "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "letting-go", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 if (setups.Count > 0) remembered.CompileAhead(setups.Select(setup => setup.Backend).ToHashSet());
@@ -575,6 +576,7 @@ foreach (var (name, _, open) in setups)
             });
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("letting-go", place, "meshes let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
+            run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",
                     () => StreamedPictures.Run(graphics, files, path, Check));

@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Fluxion.Core.Project;
 
-// Run the actual CLI outside the engine and the games, like a build agent would.
+// Run the actual CLI outside the engine and the games, like a build agent would. FLUXION_TEST_STARTERS names the starters
+// made and run, apart by commas; all of them where it is not set.
+const int ProcessorsPerGame = 3, CommandsAtOnce = 4;
 var catalog = new ProjectCatalog(ProjectCatalog.FindEngine());
 var work = Directory.CreateTempSubdirectory("Fluxion CLI ");
+var buildHelpers = work.Name;
 var checks = 0;
+var watch = Stopwatch.StartNew();
 try
 {
-    foreach (var command in new[] { "new", "run", "api" })
-    {
-        Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help");
-        Invoke(2, command, "--unknown");
-    }
-    Invoke(2, "api", "--out");
-    Invoke(2, "api", "--out", "a.json", "--out", "b.json");
-    Invoke(1, "api", "missing");
-    Invoke(1, "run", "missing");
-    Invoke(2, "new", "Test", "--engine");
-    Invoke(1, "new", "Test", "--modules", "missing-module");
+    (int Expected, string[] Command)[] wrong =
+    [
+        (2, ["new", "--unknown"]), (2, ["run", "--unknown"]), (2, ["api", "--unknown"]), (2, ["api", "--out"]),
+        (2, ["api", "--out", "a.json", "--out", "b.json"]), (1, ["api", "missing"]), (1, ["run", "missing"]), (2, ["new", "Test", "--engine"]),
+        (1, ["new", "Test", "--modules", "missing-module"]),
+    ];
+    var few = new ParallelOptions { MaxDegreeOfParallelism = CommandsAtOnce };
+    Parallel.ForEach(wrong, few, each => Invoke(each.Expected, each.Command));
+    Parallel.ForEach(["new", "run", "api"], few, command => Check(Invoke(0, command, "--help").Contains("fluxion " + command), command + " help"));
     Check(!work.EnumerateFileSystemInfos().Any(), "invalid commands wrote files");
 
     var list = Invoke(0, "new", "--list", "--engine", catalog.EngineFolder);
@@ -27,9 +30,18 @@ try
     using var engineApi = JsonDocument.Parse(Invoke(0, "api"));
     Check(engineApi.RootElement.GetProperty("functions").GetArrayLength() > 0, "empty engine API");
 
-    foreach (var starter in catalog.Starters)
+    var starters = catalog.Starters.ToArray();
+    if (Environment.GetEnvironmentVariable("FLUXION_TEST_STARTERS") is { Length: > 0 } named)
+        starters = [.. named.Split(',').Select(catalog.Starter)];
+    // A game with the modules of them all, built as "new" says to: the engine's projects are then built, and the games run
+    // side by side only read them.
+    var everything = Path.Combine(work.FullName, "everything");
+    string[] modules = [.. starters.SelectMany(starter => starter.Requires).Distinct()];
+    Invoke(0, ["new", "Everything", everything, .. modules.Length > 0 ? (string[])["--modules", string.Join(',', modules)] : []]);
+    Dotnet(0, "build", Path.Combine(everything, "Everything.slnx"), "-v", "q");
+    Said("the engine built for them");
+    Parallel.ForEach(starters, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(Environment.ProcessorCount / ProcessorsPerGame, 1) }, starter =>
     {
-        Console.WriteLine($"Testing {starter.Id}");
         var folder = Path.Combine(work.FullName, starter.Id);
         string[] create = ["new", "Égi út", folder, "--template", starter.Id, "--namespace", "ExampleGame"];
         var preview = Invoke(0, [.. create, "--dry-run"]);
@@ -37,12 +49,13 @@ try
         Invoke(0, create);
         Invoke(1, create);
         var stats = Path.Combine(work.FullName, starter.Id + ".json");
-        Invoke(0, "run", folder, "--", "--headless", "--frames", "3", "--user", Path.Combine(work.FullName, "User"),
+        Invoke(0, "run", folder, "--", "--headless", "--frames", "3", "--user", Path.Combine(work.FullName, "User " + starter.Id),
             "--console", "off", "--stats", stats);
         using var report = JsonDocument.Parse(File.ReadAllText(stats));
         Check(report.RootElement.GetProperty("frames").GetInt32() == 3, "game arguments");
-    }
-    var game = Path.Combine(work.FullName, catalog.Starters[0].Id);
+        Said(starter.Id + " made, built and run");
+    });
+    var game = Path.Combine(work.FullName, starters[0].Id);
     var file = Path.Combine(work.FullName, "output", "api.json");
     Check(Invoke(0, "api", game, "--out", file).Length == 0, "unexpected stdout for --out");
     using var gameApi = JsonDocument.Parse(File.ReadAllText(file));
@@ -51,24 +64,29 @@ try
 }
 finally
 {
+    Dotnet(0, "build-server", "shutdown", "--msbuild");
     work.Delete(recursive: true);
 }
 
 void Check(bool ok, string detail)
 {
     if (!ok) throw new InvalidOperationException(detail);
-    checks++;
+    Interlocked.Increment(ref checks);
 }
 
-string Invoke(int expected, params string[] arguments)
+void Said(string what) => Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{watch.Elapsed.TotalSeconds,6:0.0} s  {what}"));
+
+string Invoke(int expected, params string[] arguments) => Dotnet(expected, [Path.Combine(AppContext.BaseDirectory, "fluxion.dll"), .. arguments]);
+
+string Dotnet(int expected, params string[] arguments)
 {
     var start = new ProcessStartInfo("dotnet")
     {
         WorkingDirectory = work.FullName, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
     };
-    // A build's helpers kept for the next one would stay in the games' folders, which could not be deleted then.
-    start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
-    start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "fluxion.dll"));
+    // A build's helpers are kept for the next one, which then starts in a fraction of the time: but this test's alone,
+    // which it stops at its end, and not those of whoever else builds on this computer.
+    start.Environment["MSBUILDNODEHANDSHAKESALT"] = buildHelpers;
     foreach (var argument in arguments) start.ArgumentList.Add(argument);
     using var process = Process.Start(start)!;
     var output = process.StandardOutput.ReadToEndAsync();
@@ -79,6 +97,6 @@ string Invoke(int expected, params string[] arguments)
         process.WaitForExit();
         throw new TimeoutException(string.Join(" ", arguments));
     }
-    Check(process.ExitCode == expected, $"fluxion {string.Join(" ", arguments)} returned {process.ExitCode}, expected {expected}\n{error.Result}\n{output.Result}");
+    Check(process.ExitCode == expected, $"dotnet {string.Join(" ", arguments)} returned {process.ExitCode}, expected {expected}\n{error.Result}\n{output.Result}");
     return output.Result;
 }

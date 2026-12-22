@@ -11,6 +11,10 @@ namespace Fluxion.Core.Scenes;
 /// reads nothing itself; one by one, as its entities ask for them, they would be read on a single core.</summary>
 internal sealed class SceneFiles
 {
+    /// <summary>How deep in a scene's JSON an entity's components are named: in the file, its list of entities and the
+    /// entity.</summary>
+    private const int ComponentDepth = 3;
+
     private readonly GameFiles _files;
     private readonly ResourceManager _resources;
     private readonly HashSet<string> _named = new(StringComparer.Ordinal);
@@ -19,9 +23,12 @@ internal sealed class SceneFiles
 
     public SceneFiles(ReadOnlySpan<byte> scene, GameFiles files, ResourceManager resources)
     {
-        (_files, _resources) = (files, resources);
+        (_files, _resources, Contents) = (files, resources, new SceneContents(resources));
         Find(scene);
     }
+
+    /// <summary>What the scene is seen to hold, for those that take it in before it opens.</summary>
+    public SceneContents Contents { get; }
 
     /// <summary>How much of them is read, nought to one.</summary>
     public float Progress => _loading.Count == 0 ? 1 : (float)_loading.Count(static file => file.Finished) / _loading.Count;
@@ -59,7 +66,9 @@ internal sealed class SceneFiles
             while (json.Read())
             {
                 if (json.TokenType == JsonTokenType.String && NamesFile(json.ValueSpan)) Start(json.GetString()!, isInstance);
-                isInstance = json.TokenType == JsonTokenType.PropertyName && json.ValueTextEquals("instance"u8);
+                var isName = json.TokenType == JsonTokenType.PropertyName;
+                isInstance = isName && json.ValueTextEquals("instance"u8);
+                if (isName && json.CurrentDepth == ComponentDepth) Contents.AddComponent(json.GetString()!);
             }
         }
         catch (JsonException)
@@ -74,6 +83,7 @@ internal sealed class SceneFiles
         // A part is read with the whole file it is of.
         if (name.IndexOf(AssetDatabase.PartSeparator) is var part and >= 0) name = name[..part];
         if (!_named.Add(name)) return;
+        Contents.AddFile(name);
         if (_resources.LoadFile(name) is { } loading) _loading.Add(loading);
         else if (isInstance && !_resources.IsKind(name) && _files.TryReadBytes(name, out var scene)) Find(scene);
     }

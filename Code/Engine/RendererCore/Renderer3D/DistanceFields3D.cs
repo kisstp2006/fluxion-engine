@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -72,6 +74,8 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly List<AtlasBox?> _boxes = [];
     private readonly SkylinePacker3D _packer = new(AtlasSide, AtlasSide);
     private int _considered = -1, _pending;
+    /// <summary>Whether the atlases were made again since the last <see cref="Update"/>.</summary>
+    private bool _remadeBetween;
     private uint _atlasDepth = FirstAtlasDepth;
     private bool _warnedFull;
 
@@ -147,6 +151,8 @@ internal sealed class DistanceFields3D : IDisposable
     public GpuList<GpuMeshField> MeshFields { get; }
     /// <summary>Mesh fields still being made on the CPU.</summary>
     public int Pending => _pending;
+    /// <summary>How many meshes' fields are not made yet: the rest of the pending ones only wait for the next frame.</summary>
+    internal int BeingMade => _pending - _made.Count;
     /// <summary>Bricks composed this frame, and those still waiting.</summary>
     public int Composed => _jobs.Count;
     public int Waiting => _dirtyCount.Sum();
@@ -239,7 +245,8 @@ internal sealed class DistanceFields3D : IDisposable
     public bool Update(GpuScene scene, GeometryPool pool, MaterialTable materials, Vector3 eye, float firstVoxel)
     {
         // In this order a new mesh in the place of one that left is without a field for a frame, and so is composed anew.
-        var remade = PutMadeFields(pool);
+        var remade = PutMadeFields(pool, Stopwatch.GetTimestamp() + PuttingTicks) | _remadeBetween;
+        _remadeBetween = false;
         StartFields(pool, materials);
         var everything = scene.Layout != _layout || MathF.Abs(firstVoxel - _firstVoxel) > Least.Length;
         if (everything) (_layout, _firstVoxel, _placed) = (scene.Layout, firstVoxel, false);
@@ -254,6 +261,15 @@ internal sealed class DistanceFields3D : IDisposable
         remade |= MeshFields.Upload();
         remade |= WriteJobs();
         return remade;
+    }
+
+    /// <summary>The fields of the pool's meshes, for a scene not open yet: started, and those made put in the atlases until
+    /// the time <paramref name="until"/>. How many are not in yet.</summary>
+    public int Ready(GeometryPool pool, MaterialTable materials, long until)
+    {
+        _remadeBetween |= PutMadeFields(pool, until);
+        StartFields(pool, materials);
+        return _pending;
     }
 
     private void StartFields(GeometryPool pool, MaterialTable materials)
@@ -283,12 +299,13 @@ internal sealed class DistanceFields3D : IDisposable
                 (surfaceMaterials[surface], surfaceTwoSided[surface]) = (index, material.DoubleSided);
             }
             _pending++;
-            Task.Run(() =>
+            BackgroundWork.Run(() =>
             {
                 MeshDistanceField3D? field = null;
                 try
                 {
-                    field = MeshDistanceField3D.Make(mesh, surfaceMaterials, surfaceTwoSided);
+                    field = MeshFieldCache.FieldOf(mesh, surfaceTwoSided);
+                    field?.ShowSurfacesWith(surfaceMaterials);
                 }
                 finally
                 {
@@ -302,7 +319,10 @@ internal sealed class DistanceFields3D : IDisposable
     /// slow.</summary>
     internal bool HoldMade { get; set; }
 
-    private bool PutMadeFields(GeometryPool pool)
+    /// <summary>How long a frame puts fields made since into the atlases: one at least, and the rest in the next.</summary>
+    private static readonly long PuttingTicks = Stopwatch.Frequency / 500;
+
+    private bool PutMadeFields(GeometryPool pool, long until)
     {
         var remade = false;
         if (HoldMade) return remade;
@@ -315,6 +335,7 @@ internal sealed class DistanceFields3D : IDisposable
             _fields[mesh] = field;
             AskedVoxels += (long)field.Width * field.Height * field.Depth;
             remade |= Allot(mesh);
+            if (Stopwatch.GetTimestamp() >= until && !SceneRenderer3D.Repeatable) break;
         }
         return remade;
     }

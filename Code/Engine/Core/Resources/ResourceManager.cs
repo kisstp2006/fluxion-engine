@@ -8,6 +8,7 @@ using Fluxion.Core.Assets;
 using Fluxion.Core.Application;
 using Fluxion.Core.Files;
 using Fluxion.Core.Scripting;
+using Fluxion.Core.Threading;
 
 namespace Fluxion.Core.Resources;
 
@@ -128,6 +129,18 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         return _kinds.TryGetValue(Path.GetExtension(key), out var load) ? load(key) : null;
     }
 
+    /// <summary>The resources here that are one of <paramref name="files"/>, by their keys, or a part of one.</summary>
+    internal IEnumerable<T> LoadedFrom<T>(HashSet<string> files) where T : class
+    {
+        if (StoreOrNull<T>() is not { } store) yield break;
+        for (var slot = 0; slot < store.Slots; slot++)
+        {
+            if (store.At(slot) is not { Resource: { } resource, Path: var path }) continue;
+            var part = path.IndexOf(AssetDatabase.PartSeparator);
+            if (files.Contains(part < 0 ? path : path[..part])) yield return resource;
+        }
+    }
+
     internal bool IsKind(string path) => _kinds.ContainsKey(Path.GetExtension(KeyOf(path)));
 
     /// <summary>Loads the file <paramref name="key"/> is a part of, for its parts to be found.</summary>
@@ -153,7 +166,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
     /// <summary>The name a resource is kept by: an asset's <c>res://</c> path however it was asked for, a scheme's
     /// path as it is, and the system's full path.</summary>
-    private string KeyOf(string path)
+    internal string KeyOf(string path)
     {
         if (path.StartsWith(AssetId.Scheme, StringComparison.Ordinal))
             return _files.Assets.PathOf(path) ?? path;
@@ -277,7 +290,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         var handle = store.HandleAt(slot);
         var decoding = new Decoding<T>(this, store, handle, key);
         store.At(slot).Decoding = decoding;
-        ThreadPool.UnsafeQueueUserWorkItem(decoding, preferLocal: false);
+        BackgroundWork.Run(decoding.Execute);
         return handle;
     }
 
@@ -410,6 +423,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
         internal ref Entry At(int slot) => ref _entries[slot];
 
+        /// <summary>The slots used so far, those let go among them.</summary>
+        internal int Slots => _used;
+
         internal void Made(int slot, T resource) =>
             (_entries[slot].Resource, _entries[slot].State, _entries[slot].Decoding) = (resource, ResourceState.Ready, null);
 
@@ -517,7 +533,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         }
     }
 
-    private abstract class Decoding : IThreadPoolWorkItem
+    private abstract class Decoding
     {
         public abstract void Execute();
         /// <summary>On the game's thread, once it is decoded: the resource made, or the load failed. Called again, it does

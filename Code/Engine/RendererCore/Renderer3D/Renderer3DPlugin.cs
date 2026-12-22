@@ -56,7 +56,9 @@ public sealed class Graphics3D : GameService
 
     protected override void Start()
     {
-        if (Renderer is not null) _application.Graphics!.AddLayer(Renderer);
+        if (Renderer is null) return;
+        _application.Graphics!.AddLayer(Renderer);
+        _application.SceneReadiers.Add(Renderer);
     }
 
     protected override void WorldMade(GameWorld world)
@@ -68,7 +70,9 @@ public sealed class Graphics3D : GameService
 
     protected override void Stop()
     {
-        if (Renderer is not null) _application.Graphics?.RemoveLayer(Renderer);
+        if (Renderer is null) return;
+        _application.Graphics?.RemoveLayer(Renderer);
+        _application.SceneReadiers.Remove(Renderer);
     }
 
     protected override void Dispose(bool disposing)

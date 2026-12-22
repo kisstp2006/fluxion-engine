@@ -84,6 +84,10 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         return at;
     }
 
+    /// <summary>Has the list and its buffer grow at once to hold <paramref name="count"/> more items, where they would
+    /// otherwise grow several times as those are added.</summary>
+    public void MakeRoom(int count) => Grow(Count + count);
+
     /// <summary>Room no longer used, for <see cref="Reserve"/> to give again.</summary>
     public void GiveBack(int at, int count)
     {
