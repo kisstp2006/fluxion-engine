@@ -28,15 +28,39 @@ const float kernel_falloff = 2.29;
 // The least a pixel's history is trusted for: a sample on the pixel's middle still leaves it this much.
 const float least_confidence = 0.05;
 
+// The drawn pixels a group's threads take their neighbourhoods from, each its colour in squeezed YCoCg and its depth
+// (less than none where the lens's filled tile is no surface), and its coverage and whether it is a toon surface's:
+// read once each for all the threads. The drawn world is never larger than the picture, so a group's eight pixels
+// across fall on eight drawn ones at most, and a ring of one goes round those.
+const uint group_side = 8u;
+const uint tile_side = 10u;
+const uint tile_texels = 100u;
+shared vec4 tile[100];
+shared vec2 tile_cover[100];
+
+// The drawn pixel whose jittered sample is nearest the middle of a pixel of the picture (a sample sits at its pixel's
+// middle less the jitter).
+ivec2 drawn_pixel_of(ivec2 at) {
+    vec2 place = (vec2(at) + vec2(0.5)) * output_size.zw * screen.xy + picture_jitter.xy;
+    return ivec2(clamp(floor(place), vec2(0.0), screen.xy - vec2(1.0)));
+}
+
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
     bool on_screen = at.x < int(output_size.x) && at.y < int(output_size.y);
     ivec2 last = ivec2(int(screen.x) - 1, int(screen.y) - 1);
+    ivec2 tile_corner = drawn_pixel_of(ivec2(group_id.xy * group_side)) - ivec2(1, 1);
+    for (uint texel = local_index; texel < tile_texels; texel = texel + group_side * group_side) {
+        ivec2 near = ivec2(clamp(vec2(tile_corner + ivec2(int(texel % tile_side), int(texel / tile_side))), vec2(0.0), vec2(last)));
+        vec4 lit = texel_fetch(frame_light, near, 0);
+        float depth_value = texel_fetch(depth, near, 0).x;
+        tile[texel] = vec4(ycocg(squeezed(max(lit.rgb, vec3(0.0)))), lens_filled(depth_value, lit.a) ? -1.0 : depth_value);
+        float near_toon = toon_of_alpha(lit.a);
+        tile_cover[texel] = vec2(min(lit.a - toon_alpha * near_toon, 1.0), near_toon);
+    }
+    group_barrier();
     vec2 uv = (vec2(at) + vec2(0.5)) * output_size.zw;
-    // The drawn pixel whose jittered sample is nearest the middle of this one (a sample sits at its pixel's middle less
-    // the jitter).
-    vec2 drawn_place = uv * screen.xy + picture_jitter.xy;
-    ivec2 centre_at = ivec2(clamp(floor(drawn_place), vec2(0.0), vec2(last)));
+    ivec2 centre_at = drawn_pixel_of(at);
     // Under the tiles the lens fills nothing was shaded and nothing is seen: nothing is kept, and no surface, so that a
     // pixel whose history comes from there takes none.
     if (on_screen && lens_filled(texel_fetch(depth, centre_at, 0).x, texel_fetch(frame_light, centre_at, 0).a)) {
@@ -63,29 +87,36 @@ compute(8, 8) {
         ivec2 nearest_at = centre_at;
         float farthest = 2.0;
         ivec2 farthest_at = centre_at;
+        // How far the middle sample fell from this pixel's middle, in the picture's pixels; and what a sample counts for, a
+        // column's share times a row's.
+        vec2 middle_away = (vec2(centre_at) + vec2(0.5) - picture_jitter.xy - uv * screen.xy) * picture_jitter.zw;
+        vec3 across = vec3(-1.0, 0.0, 1.0) * picture_jitter.z + vec3(middle_away.x);
+        vec3 down = vec3(-1.0, 0.0, 1.0) * picture_jitter.w + vec3(middle_away.y);
+        vec3 column_share = exp(across * across * -kernel_falloff);
+        vec3 row_share = exp(down * down * -kernel_falloff);
+        ivec2 in_tile = centre_at - tile_corner;
         for (int dy = -1; dy <= 1; dy = dy + 1) {
+            float in_row = dy < 0 ? row_share.x : (dy == 0 ? row_share.y : row_share.z);
             for (int dx = -1; dx <= 1; dx = dx + 1) {
-                ivec2 near = ivec2(clamp(vec2(centre_at + ivec2(dx, dy)), vec2(0.0), vec2(last)));
-                vec4 lit = texel_fetch(frame_light, near, 0);
-                vec3 colour = ycocg(squeezed(max(lit.rgb, vec3(0.0))));
-                float near_toon = toon_of_alpha(lit.a);
+                ivec2 near = centre_at + ivec2(dx, dy);
+                uint texel = uint((in_tile.y + dy) * int(tile_side) + in_tile.x + dx);
+                vec4 kept_there = tile[texel];
+                vec3 colour = kept_there.xyz;
                 smallest = min(smallest, colour);
                 largest = max(largest, colour);
                 mean = mean + colour;
                 square = square + colour * colour;
-                vec2 cover = vec2(min(lit.a - toon_alpha * near_toon, 1.0), near_toon);
+                vec2 cover = tile_cover[texel];
                 least_cover = min(least_cover, cover);
                 most_cover = max(most_cover, cover);
-                // How far the sample fell from this pixel's middle, in the picture's pixels.
-                vec2 away = (vec2(centre_at + ivec2(dx, dy)) + vec2(0.5) - picture_jitter.xy - uv * screen.xy) * picture_jitter.zw;
-                float weight = exp(-kernel_falloff * dot(away, away));
+                float weight = (dx < 0 ? column_share.x : (dx == 0 ? column_share.y : column_share.z)) * in_row;
                 gathered = gathered + colour * weight;
                 gathered_cover = gathered_cover + cover * weight;
                 gathered_weight = gathered_weight + weight;
                 closest = max(closest, weight);
                 // The lens's filled tiles are not surfaces: a pixel beside them moves and is revealed as its own do.
-                float depth_value = texel_fetch(depth, near, 0).x;
-                bool surface = !lens_filled(depth_value, lit.a);
+                float depth_value = kept_there.w;
+                bool surface = depth_value >= 0.0;
                 if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;
@@ -101,6 +132,9 @@ compute(8, 8) {
         vec3 now = gathered / max(gathered_weight, least_squared);
         float coverage = gathered_cover.x / max(gathered_weight, least_squared);
         float toon_now = gathered_cover.y / max(gathered_weight, least_squared);
+        // A neighbour past the drawn world's edge was the pixel on it.
+        nearest_at = ivec2(clamp(vec2(nearest_at), vec2(0.0), vec2(last)));
+        farthest_at = ivec2(clamp(vec2(farthest_at), vec2(0.0), vec2(last)));
         vec2 motion = texel_fetch(motions, nearest_at, 0).zw;
         if ((light_flags & lighting_has_sky) != 0u && nearest <= 0.0 && eye_place.w < 0.5) {
             motion = sky_motion(uv);

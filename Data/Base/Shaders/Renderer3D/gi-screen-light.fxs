@@ -41,11 +41,14 @@ uint bits_set(uint word) {
     return (bytes * 16843009u) >> 24u;
 }
 
-// Where in [0, 1] across the half circle a point at `delta` from the texel is, its angle measured in the slice from
-// the view toward `across`, against the normal's angle there.
-float sector_place(vec3 delta, vec3 v, vec3 across, float normal_angle) {
-    float angle = atan2(dot(delta, across), dot(delta, v)) - normal_angle;
-    return sin(clamp(angle, -0.5 * pi, 0.5 * pi)) * 0.5 + 0.5;
+// Where in [0, 1] across the half circle a point at `delta` from the texel is: the sine of its angle in the slice, from
+// the view toward `across`, less the normal's angle there, whose cosine and sine `normal_turn` is; past a quarter turn
+// either way, that end. The normal faces the viewer, so a point so far round is on the side of the view it leans to.
+float sector_place(vec3 delta, vec3 v, vec3 across, vec2 normal_turn) {
+    vec2 toward = vec2(dot(delta, v), dot(delta, across));
+    float sine = (toward.y * normal_turn.x - toward.x * normal_turn.y) / max(length(toward), least_length);
+    float end = toward.y >= 0.0 ? 1.0 : -1.0;
+    return (dot(toward, normal_turn) >= 0.0 ? sine : end) * 0.5 + 0.5;
 }
 
 compute(8, 8) {
@@ -81,7 +84,7 @@ compute(8, 8) {
                     vec3 slice_normal = cross(across, v);
                     vec3 projected = n - slice_normal * dot(n, slice_normal);
                     float projected_length = length(projected);
-                    float normal_angle = atan2(dot(projected, across), dot(projected, v));
+                    vec2 normal_turn = vec2(dot(projected, v), dot(projected, across)) / max(projected_length, least_length);
                     uint hidden = 0u;
                     vec3 slice_light = vec3(0.0);
                     [[dont_unroll]] for (int sample_index = 0; sample_index < steps * 2; sample_index = sample_index + 1) {
@@ -98,8 +101,8 @@ compute(8, 8) {
                                 float apart = length(delta);
                                 if (apart < radius && apart > least_length) {
                                     vec3 behind = delta - normalize(eye_place.xyz - q) * thickness;
-                                    float front_place = sector_place(delta, v, across, normal_angle);
-                                    float back_place = sector_place(behind, v, across, normal_angle);
+                                    float front_place = sector_place(delta, v, across, normal_turn);
+                                    float back_place = sector_place(behind, v, across, normal_turn);
                                     uint bits = sectors(min(front_place, back_place), max(front_place, back_place));
                                     uint newly = bits & ~hidden;
                                     if (newly != 0u) {
