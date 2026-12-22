@@ -213,6 +213,8 @@ public sealed class InputActions : IScriptCurrent<InputActions>
 {
     /// <summary>The version <see cref="Write"/> puts at the top of a file, and <see cref="Read"/> takes.</summary>
     public const int FileVersion = 1;
+    /// <summary>What a file calls the headset's controllers, where it names a controller by its slot's number.</summary>
+    private const string HeadsetPadName = "headset";
     private const string VersionField = "fluxion_input_map";
 
     public static readonly IReadOnlyList<InputActionDefinition> Builtin =
@@ -427,7 +429,8 @@ public sealed class InputActions : IScriptCurrent<InputActions>
                 if (binding.Direction == AxisDirection.Negative) writer.WriteString("direction", "negative");
                 break;
         }
-        if (binding.Pad != InputBinding.AnyPad) writer.WriteNumber("pad", binding.Pad);
+        if (binding.Pad == InputBinding.HeadsetPad) writer.WriteString("pad", HeadsetPadName);
+        else if (binding.Pad != InputBinding.AnyPad) writer.WriteNumber("pad", binding.Pad);
         writer.WriteEndObject();
     }
 
@@ -458,7 +461,10 @@ public sealed class InputActions : IScriptCurrent<InputActions>
 
     private static InputBinding ReadBinding(JsonElement element)
     {
-        var pad = element.TryGetProperty("pad", out var padElement) ? padElement.GetInt32() : InputBinding.AnyPad;
+        var pad = !element.TryGetProperty("pad", out var padElement) ? InputBinding.AnyPad
+            : padElement.ValueKind != JsonValueKind.String ? padElement.GetInt32()
+            : padElement.ValueEquals(HeadsetPadName) ? InputBinding.HeadsetPad
+            : throw new FormatException($"no controller is called '{padElement.GetString()}'");
         var type = element.GetProperty("type").GetString();
         return type switch
         {

@@ -70,7 +70,7 @@ static class XrBench
     {
         // What the timing before made of its scene is let go first, as the quality bench does.
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        using var stage = Lighting.Lit(graphics, files, path, out var environment, 1f / XrHeadset.WantedRefreshRate);
+        using var stage = Lighting.Lit(graphics, files, path, out var environment, 1f / new XrSettings().RefreshRate);
         environment.Get<Environment3D>().Value = environment.Get<Environment3D>().Value with
         {
             AmbientIntensity = QualityBench.SkyNits, Tonemap = Tonemap3D.AgX, Glow = true, Temperature = 0.1f, Contrast = 1.05f,
@@ -96,7 +96,7 @@ static class XrBench
         {
             RecommendedWidth = size.Width, RecommendedHeight = size.Height, MaxWidth = size.Width, MaxHeight = size.Height,
         }, new RhiSwapchainImages(device));
-        using var headset = XrHeadset.TryOpen(graphics, simulated.Runtime, out var why, sameCard: false) ??
+        using var headset = XrHeadset.TryOpen(graphics, simulated.Runtime, new XrSettings(), out var why, sameCard: false) ??
                             throw new InvalidOperationException($"The simulated headset does not open: {why}");
         var marks = new CommandList();
         var frame = 0;

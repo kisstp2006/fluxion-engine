@@ -45,6 +45,10 @@ public sealed class World2DPointers : WorldModule
     private Vector2 _at;
     private float _distance = float.PositiveInfinity;
 
+    /// <summary>The ray a player's hand points along in the 3D world, by where it starts and its way, which is then the
+    /// pointer instead of the mouse; null where no hand points.</summary>
+    public (Vector3 From, Vector3 Way)? HandRay { get; set; }
+
     protected override void Initialize() { }
 
     /// <summary>Forgets the last frame's: before the meshes are asked again.</summary>

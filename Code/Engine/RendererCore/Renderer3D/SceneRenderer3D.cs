@@ -516,6 +516,7 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
     private static float Exposure(float ev100) => 1 / (1.2f * MathF.Pow(2, ev100));
 
     public override int Order => RenderOrder.World;
+    public override bool Surrounds => true;
 
     public GeometryPath3D Path { get; }
 
@@ -1083,10 +1084,11 @@ public sealed class SceneRenderer3D : RenderLayer, IDisposable
         _viewLayers = lens.CullMask;
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
         if (main) scene.Seen = _camera;
-        if (main && !_stereo)
+        if (main)
         {
+            // The window only mirrors a headset's eyes: there a hand points, or nothing does.
             var mouse = world.Input.Mouse;
-            PointScreens(world, scene, mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
+            PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
         }
         WriteView(scene);
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);

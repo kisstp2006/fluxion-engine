@@ -97,6 +97,36 @@ internal static partial class Program
         Check(!input.Pads.Any.Connected && !input.AnythingHeld, "unplugged");
     }
 
+    /// <summary>A headset's hands are one controller, in a slot of their own or bound by name.</summary>
+    private static void HeadsetPad()
+    {
+        var input = new InputManager();
+        input.Actions.Reset([new InputActionDefinition("jump", [InputBinding.OfPadButton(GamepadButton.A, InputBinding.HeadsetPad)])]);
+        var held = new PadReading { Connected = true };
+        held.Hold(GamepadButton.A, true);
+        held.Push(GamepadAxis.LeftX, 1);
+        input.BeginFrame();
+        input.Pads.ReadHeadset(held);
+        input.Pads.Read([]);
+        input.UpdateActions();
+        Check(input.Pads.Headset.Connected && input.Pads[0].Connected && input.Pads.Any.JustPressed(GamepadButton.A) && input.Pads.Headset.LeftStick == Vector2.UnitX,
+              "the hands take the first free slot");
+        Check(input.Actions["jump"].JustPressed, "an action bound to the headset hears them");
+
+        var written = input.Actions.Write();
+        var again = new InputManager();
+        again.Actions.Reset([new("jump", [])]);
+        Check(written.Contains("\"headset\"") && again.Actions.Read(written) == input.Actions.Count && again.Actions["jump"].Bindings.Single().Pad == InputBinding.HeadsetPad,
+              "an input map file names them");
+        Check(Throws<FormatException>(() => again.Actions.Read(written.Replace("\"headset\"", "\"wheel\""))), "a controller by any other name is refused");
+
+        input.BeginFrame();
+        input.Pads.ReadHeadset(default);
+        input.Pads.Read([]);
+        input.UpdateActions();
+        Check(!input.Pads.Headset.Connected && !input.Pads.Any.Connected && !input.Actions["jump"].IsDown, "gone, it lets go of everything");
+    }
+
     private static void Actions()
     {
         var input = new InputManager();

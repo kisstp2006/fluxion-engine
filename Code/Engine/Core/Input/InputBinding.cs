@@ -19,6 +19,8 @@ public readonly record struct InputBinding
 {
     /// <summary>Any controller, rather than the one in a slot.</summary>
     public const int AnyPad = -1;
+    /// <summary>The headset's two hand controllers, whichever slot they are in.</summary>
+    public const int HeadsetPad = -2;
 
     public InputBindingKind Kind { get; private init; }
     public Key Key { get; private init; }
@@ -29,7 +31,7 @@ public readonly record struct InputBinding
     public GamepadButton PadButton { get; private init; }
     public GamepadAxis PadAxis { get; private init; }
     public AxisDirection Direction { get; private init; }
-    /// <summary>The controller's slot, from nought, or <see cref="AnyPad"/>.</summary>
+    /// <summary>The controller's slot, from nought, <see cref="AnyPad"/> or <see cref="HeadsetPad"/>.</summary>
     public int Pad { get; private init; }
 
     public static InputBinding OfKey(Key key, bool physical = true) =>
@@ -62,7 +64,12 @@ public readonly record struct InputBinding
         _ => PadAxisName(PadAxis, Direction) + PadSuffix(),
     };
 
-    private string PadSuffix() => Pad == AnyPad ? "" : $" (pad {Pad + 1})";
+    private string PadSuffix() => Pad switch
+    {
+        AnyPad => "",
+        HeadsetPad => " (headset)",
+        _ => $" (pad {Pad + 1})",
+    };
 
     private static string PadButtonName(GamepadButton button) => button switch
     {

@@ -2,6 +2,7 @@
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.XR;
@@ -62,6 +63,22 @@ public sealed class FollowXrRig3D : GameSystem
         _following = _tracking.HeadsetOpen;
         if (_tracking.Running) PlaceTheHead();
         PlaceTheHands();
+        World.ModuleOrAdd<World2DPointers>().HandRay = RayOfTheHand();
+    }
+
+    /// <summary>The ray the pointing hand points along in the world, for the 2D worlds shown on meshes; none while the
+    /// headset does not track it.</summary>
+    private (Vector3 From, Vector3 Way)? RayOfTheHand()
+    {
+        if (!_tracking.TryHand(_tracking.PointingHand, XrHandPose.Aim, out var aim)) return null;
+        foreach (var chunk in World.Entities.Query<XrOrigin3D>())
+        {
+            if (chunk.Length == 0) continue;
+            if (!World.ModuleOrAdd<Transforms3D>().TryWorldTransform(chunk.Entities[0], out var origin)) return null;
+            var held = Transform3D.Compose(origin, Transform3D.At(aim.Position) with { Rotation = aim.Orientation });
+            return (held.Position, Vector3.Transform(-Vector3.UnitZ, held.Rotation));
+        }
+        return null;
     }
 
     /// <summary>The headset is gone: the rig made for the game goes with it, which leaves the game's own camera current

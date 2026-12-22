@@ -114,8 +114,8 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     {
         _library = library;
         _device = graphics.Device;
-        var (plain, plainModule) = graphics.CreateShader(ReadShader(ShaderResource), "sprites");
-        var (multiply, multiplyModule) = graphics.CreateShader(ReadShader(MultiplyShaderResource), "multiplied sprites");
+        var (plain, plainModule) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(SpriteRenderer).Assembly, ShaderResource), "sprites");
+        var (multiply, multiplyModule) = graphics.CreateShader(GraphicsDevice.ReadShader(typeof(SpriteRenderer).Assembly, MultiplyShaderResource), "multiplied sprites");
         (_plain, _multiply) = (plain, multiply);
         _pipelines[(int)SpriteBlend.Alpha] = PipelineFor(plain, plainModule, BlendState.Alpha);
         _pipelines[(int)SpriteBlend.Additive] = PipelineFor(plain, plainModule, BlendState.Additive);
@@ -526,14 +526,6 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// <summary>A blend of the colour that leaves the alpha as it was.</summary>
     private static BlendState ColourOnly(BlendFactor source, BlendFactor destination, BlendOp operation) =>
         new(true, source, destination, operation, BlendFactor.Zero, BlendFactor.One, BlendOp.Add);
-
-    private static string ReadShader(string resource)
-    {
-        using var stream = typeof(SpriteRenderer).Assembly.GetManifestResourceStream(resource)
-            ?? throw new InvalidOperationException($"no {resource} in the assembly");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
 
     public void Dispose()
     {

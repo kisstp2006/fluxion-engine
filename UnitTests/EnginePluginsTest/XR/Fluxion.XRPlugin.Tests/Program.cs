@@ -5,12 +5,16 @@
 // the rig following the head and the hands, seated, standing and recentred, and a lost session handing the game back,
 // its own camera and quality included.
 using System.Numerics;
+using Fluxion.Core.Configuration;
 using Fluxion.Core.Application;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Input;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
+using Fluxion.Platform;
 using Fluxion.Plugins.XR;
 using Fluxion.Plugins.XR.Testing;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 using Fluxion.Xr;
@@ -23,6 +27,7 @@ const int FocusedFrames = 5;
 const int SteadyFrames = 10;
 const long NotAFormat = 999;
 const string RuntimeVariable = "XR_RUNTIME_JSON";
+const string LeftTrigger = "/user/hand/left/input/trigger/value", RightTrigger = "/user/hand/right/input/trigger/value";
 const float HalfEyes = 0.0315f, Near = 0.1f, Far = 200;
 const int RecenterFrames = 2;
 const float Tolerance = 1e-4f, RigExposure = 1.5f;
@@ -99,6 +104,23 @@ Transform3D AsTransform(Posef pose) => Transform3D.At(pose.Position) with { Rota
 bool Close(in Transform3D one, in Transform3D other) =>
     Vector3.Distance(one.Position, other.Position) < Tolerance &&
     MathF.Min((one.Rotation - other.Rotation).Length(), (one.Rotation + other.Rotation).Length()) < Tolerance;
+
+// A hand at a place, pointing at another.
+Posef AimedAt(Vector3 from, Vector3 at)
+{
+    var way = Vector3.Normalize(at - from);
+    return new Posef { Position = from, Orientation = Quaternion.CreateFromYawPitchRoll(MathF.Atan2(-way.X, -way.Z), MathF.Asin(way.Y), 0) };
+}
+
+(byte Red, byte Green, byte Blue, byte Alpha) PixelOf(Device device, Texture image, int x, int y)
+{
+    var info = device.InfoOf(image);
+    var pixels = new byte[info.Width * info.Height * 4];
+    device.ReadTexture(image, pixels);
+    var at = (y * (int)info.Width + x) * 4;
+    var swapped = info.Format is Format.Bgra8UnormSrgb or Format.Bgra8Unorm;
+    return (pixels[at + (swapped ? 2 : 0)], pixels[at + 1], pixels[at + (swapped ? 0 : 2)], pixels[at + 3]);
+}
 
 Posef Yawed(Vector3 position, float degrees) =>
     new() { Position = position, Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, float.DegreesToRadians(degrees)) };
@@ -206,11 +228,11 @@ using (var run = WithHeadset())
     Check(headset is not null && run.Service.MonitorReason is null, $"the headset opens at the first frame: {run.Service.MonitorReason}");
     Check(run.Simulated.EndFrameCalls >= FocusedFrames && run.Application.Graphics!.PacedElsewhere,
           $"it takes every frame and sets the pace: {run.Simulated.EndFrameCalls} frames ended");
-    Check(headset!.RefreshRate == XrHeadset.WantedRefreshRate, $"at the rate asked for: {headset.RefreshRate}");
+    Check(headset!.RefreshRate == new XrSettings().RefreshRate, $"at the rate asked for: {headset.RefreshRate}");
     var frame = run.Simulated.LastFrame;
-    Check(frame.LayerCount == 1 && frame.Layers[0].Kind == SimulatedLayerKind.Projection && frame.Layers[0].ViewCount == XrHeadset.EyeCount,
-          $"each frame shows one projection of both eyes: {frame.LayerCount} layers");
-    var views = frame.Layers[0].Views;
+    Check(frame.LayerCount == 2 && frame.Layers[0].Kind == SimulatedLayerKind.Quad && frame.Layers[1].Kind == SimulatedLayerKind.Projection && frame.Layers[1].ViewCount == XrHeadset.EyeCount,
+          $"each frame shows one projection of both eyes over the screen: {frame.LayerCount} layers");
+    var views = frame.Layers[1].Views;
     for (var eye = 0; eye < XrHeadset.EyeCount; eye++)
     {
         var view = views[eye];
@@ -238,7 +260,7 @@ using (var run = WithHeadset())
     }
     allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
     Check(allocated == 0 && !headset.IsDrawing && !headset.IsLost, $"a steady headset frame takes no memory: {allocated} bytes");
-    Check(headset.Hand(XrHand.Left, XrHandPose.Grip, out _) && tracking.TryHand(XrHand.Right, XrHandPose.Aim, out _),
+    Check(headset.Hand(XrHand.Left).GripTracked && tracking.TryHand(XrHand.Right, XrHandPose.Aim, out _),
           "the steady frames read the hands");
 }
 
@@ -366,6 +388,8 @@ using (var run = WithHeadset())
 // A game that set a high quality and turned its antialiasing off, which a headset that chose its own would turn on.
 using (var run = WithHeadset())
 {
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
     var renderer = run.Application.Plugins.Service<Graphics3D>().Renderer!;
     renderer.Quality = Quality3D.High;
     renderer.Antialiasing = Antialiasing3D.None;
@@ -608,10 +632,217 @@ using (var run = WithHeadset())
           $"recentring while looking straight down moves the origin under the head and keeps its turn: {placed.Position}, {placed.Rotation}");
 }
 
+// ---- A2DGameIsPlayedOnABigScreen -----------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var settings = run.Application.Plugins.Settings<XrSettings>();
+    var graphics = run.Application.Graphics!;
+    run.Simulated.Head = Posef.Identity;
+    var painted = new Painted(new Color4(1, 0, 0, 1));
+    graphics.AddLayer(painted);
+    RunFrames(run.Application, OneFrame);
+    Check((painted.Width, painted.Height) == (64, 64), $"before the headset shows the game it is drawn at the window's size: {painted.Width}x{painted.Height}");
+    RunFrames(run.Application, FocusedFrames);
+    var (width, height) = (settings.ScreenPixelsAcross, settings.ScreenPixelsDown);
+    Check((painted.Width, painted.Height) == (width, height) && (graphics.Width, graphics.Height) == (width, height),
+          $"and then at the screen's: {painted.Width}x{painted.Height}");
+    var screen = run.Simulated.LastFrame.Layers[0];
+    Check(screen.Kind == SimulatedLayerKind.Quad && screen.QuadSize.X == settings.ScreenWidth && Math.Abs(screen.QuadSize.Y - settings.ScreenWidth * height / width) < Tolerance,
+          $"the headset shows it as a screen of its shape: {screen.QuadSize}");
+    Check(Vector3.Distance(screen.QuadPose.Position, new Vector3(0, 0, -settings.ScreenDistance)) < Tolerance, $"in front of the player: {screen.QuadPose.Position}");
+    var headset = run.Service.Headset!;
+    Check(PixelOf(graphics.Device, headset.ScreenImage, width / 4, height / 4) is (> 250, < 5, < 5, 255), $"with the game's picture on it: {PixelOf(graphics.Device, headset.ScreenImage, width / 4, height / 4)}");
+    var floor = PixelOf(graphics.Device, headset.Eye(XrHeadset.Left).Color, (int)RhiSwapchainImages.EyeSize / 2, (int)RhiSwapchainImages.EyeSize - 2);
+    Check(floor is { Red: > 5 and < 80, Blue: > 5 and < 90, Alpha: 255 }, $"in a dim room: {floor}");
+    // The window is square, so the picture leaves bars above and below.
+    var window = graphics.ReadPixels();
+    Check(window[(32 * 64 + 32) * 4] > 250 && window[32 * 4] < 5, $"and the window shows the same, in its own shape: {window[(32 * 64 + 32) * 4]}, {window[32 * 4]}");
+    run.Simulated.Lose();
+    RunFrames(run.Application, OneFrame);
+    Check((graphics.Width, graphics.Height) == (64, 64) && graphics.Flat is null, "a lost headset gives the game back to the window");
+}
+
+// ---- TheHandsAreTheMouse -------------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var settings = run.Application.Plugins.Settings<XrSettings>();
+    run.Simulated.Head = Posef.Identity;
+    var mouse = run.Application.Input.Mouse;
+    var size = new Vector2(settings.ScreenPixelsAcross, settings.ScreenPixelsDown);
+    void Aim(bool left, Vector3 at)
+    {
+        var from = new Vector3(left ? -0.2f : 0.2f, -0.3f, -0.2f);
+        var aim = AimedAt(from, at);
+        run.Simulated.SetHand(left, aim, aim);
+    }
+    Vector3 OnScreen(float across, float down) =>
+        new((across - 0.5f) * settings.ScreenWidth, (0.5f - down) * settings.ScreenWidth * size.Y / size.X, -settings.ScreenDistance);
+
+    Aim(left: false, OnScreen(0.25f, 0.75f));
+    Aim(left: true, OnScreen(0.5f, 0.1f));
+    RunFrames(run.Application, FocusedFrames);
+    Check(Vector2.Distance(mouse.Position, size * new Vector2(0.25f, 0.75f)) < 1, $"the pointer is where the right hand points: {mouse.Position}");
+    run.Simulated.SetInput(RightTrigger, 1f);
+    RunFrames(run.Application, OneFrame);
+    Check(mouse.IsDown(MouseButton.Left) && mouse.JustPressed(MouseButton.Left), "its trigger is the left button");
+    run.Simulated.SetInput(RightTrigger, 0.5f);
+    RunFrames(run.Application, OneFrame);
+    Check(mouse.IsDown(MouseButton.Left), "held while it is let go halfway");
+    Aim(left: false, new Vector3(5, 0, -settings.ScreenDistance));
+    RunFrames(run.Application, OneFrame);
+    Check(mouse.IsDown(MouseButton.Left) && mouse.Position.X == size.X, $"and while the hand drags past the edge, where the pointer stays: {mouse.Position}");
+    run.Simulated.SetInput(RightTrigger, 0f);
+    RunFrames(run.Application, OneFrame);
+    Check(!mouse.IsDown(MouseButton.Left) && mouse.JustReleased(MouseButton.Left), "and let go with it");
+    run.Simulated.SetInput(RightTrigger, 1f);
+    RunFrames(run.Application, OneFrame);
+    Check(!mouse.IsDown(MouseButton.Left), "a trigger pulled past the screen presses nothing");
+    run.Simulated.SetInput(RightTrigger, 0f);
+    RunFrames(run.Application, OneFrame);
+    run.Simulated.SetInput(LeftTrigger, 1f);
+    RunFrames(run.Application, OneFrame);
+    Check(run.Service.Flat.Pointer.Hand == XrHand.Left && mouse.IsDown(MouseButton.Left) && Vector2.Distance(mouse.Position, size * new Vector2(0.5f, 0.1f)) < 1,
+          $"the hand that pulls its trigger is the one that points: {mouse.Position}");
+    run.Simulated.SetInput(LeftTrigger, 0f);
+    run.Simulated.SetInput("/user/hand/left/input/squeeze/value", 1f);
+    RunFrames(run.Application, OneFrame);
+    Check(mouse.IsDown(MouseButton.Right) && !mouse.IsDown(MouseButton.Left), "and its grip is the right button");
+    run.Simulated.Lose();
+    RunFrames(run.Application, StartingFrames);
+    Check(mouse.Held == MouseButtons.None, $"a lost headset holds no button: {mouse.Held}");
+}
+
+// ---- TheScreenIsMovedByItsHandle -----------------------------------------------------------------
+
+{
+    var settings = new XrSettings();
+    var screen = new XrScreen(settings);
+    screen.Become(big: true);
+    screen.Follow(Posef.Identity, 0);
+    var from = new Vector3(0.2f, -0.3f, 0);
+    Check(!screen.TryHold(AimedAt(from, screen.Middle)), "the screen itself is not taken hold of");
+    Check(screen.TryHold(AimedAt(from, screen.HandleMiddle)) && screen.IsHeld, "its handle is");
+    var aim = AimedAt(from, screen.HandleMiddle);
+    screen.Drag(aim with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4) * aim.Orientation }, default, 0);
+    screen.Follow(Posef.Identity, 0);
+    Check(Math.Abs(screen.Middle.X + screen.Distance * MathF.Sin(MathF.PI / 4)) < Tolerance && Math.Abs(screen.Middle.Length() - settings.ScreenDistance) < Tolerance,
+          $"turning the hand carries it round the player: {screen.Middle}");
+    var (width, distance, shape) = (screen.Size.X, screen.Distance, screen.Size.X / screen.Size.Y);
+    screen.Drag(aim, new Vector2(1, -1), 0.5f);
+    Check(screen.Size.X > width && screen.Distance < distance && Math.Abs(screen.Size.X / screen.Size.Y - shape) < Tolerance,
+          $"and the stick sizes it and brings it nearer, keeping its shape: {screen.Size}, {screen.Distance}");
+    screen.LetGo();
+    screen.PlaceAgain();
+    screen.Follow(Posef.Identity, 0);
+    Check(!screen.IsHeld && screen.Middle.X == 0, $"recentring puts it back in front: {screen.Middle}");
+    var again = new XrScreen(settings);
+    again.Become(big: true);
+    Check(again.Size == screen.Size && again.Distance == screen.Distance, $"and the next run starts with the size and distance it was left at: {again.Size}, {again.Distance}");
+    CVars.Find("xr.screen_width")!.Reset();
+    CVars.Find("xr.screen_distance")!.Reset();
+}
+
+// ---- A3DGamesInterfaceFollowsLoosely -------------------------------------------------------------
+
+{
+    var settings = new XrSettings();
+    var screen = new XrScreen(settings);
+    screen.Become(big: false);
+    var head = Yawed(new Vector3(0, 1.6f, 0), 0);
+    screen.Follow(head, 0);
+    var first = screen.Middle;
+    Check(Vector3.Distance(first, new Vector3(0, 1.6f - settings.InterfaceDrop, -settings.InterfaceDistance)) < Tolerance, $"the panel starts before the head: {first}");
+    const float FrameSeconds = 1 / 72f;
+    var turned = Yawed(head.Position, settings.InterfaceTurn / 2);
+    for (var frame = 0; frame < 72; frame++) screen.Follow(turned, FrameSeconds);
+    Check(screen.Middle == first, $"it waits while the head looks about: {screen.Middle}");
+    turned = Yawed(head.Position, 90);
+    screen.Follow(turned, FrameSeconds);
+    Check(screen.Middle != first && screen.Middle.X > -settings.InterfaceDistance / 2, $"and glides, not jumps, once the head turns away: {screen.Middle}");
+    for (var frame = 0; frame < 144; frame++) screen.Follow(turned, FrameSeconds);
+    Check(screen.Middle.X < -settings.InterfaceDistance * 0.9f, $"until it is before the head again: {screen.Middle}");
+    Check(screen.TryPoint(AimedAt(head.Position, screen.Middle), out var share, out _) && Vector2.Distance(share, new Vector2(0.5f)) < Tolerance, $"facing it: {share}");
+}
+
+// ---- A3DGameKeepsItsInterfaceOnAPanel ------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
+    run.Simulated.Head = Posef.Identity;
+    var graphics = run.Application.Graphics!;
+    var settings = run.Application.Plugins.Settings<XrSettings>();
+    graphics.AddLayer(new Painted(null));
+    RunFrames(run.Application, FocusedFrames);
+    var frame = run.Simulated.LastFrame;
+    Check(frame.LayerCount == 2 && frame.Layers[1].QuadSize.X == settings.InterfaceWidth && (frame.Layers[1].Flags & CompositionLayerFlags.BlendTextureSourceAlpha) != 0,
+          $"the interface is a panel over the world: {frame.Layers[1].QuadSize}, {frame.Layers[1].Flags}");
+    var empty = PixelOf(graphics.Device, run.Service.Headset!.ScreenImage, 10, 10);
+    Check(empty is (0, 0, 0, 0), $"and is clear where nothing is drawn: {empty}");
+}
+
+// ---- AHandPresses2DWorldsOnMeshes ----------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
+    run.Simulated.Head = Posef.Identity;
+    var graphics3D = run.Application.Plugins.Service<Graphics3D>();
+    var panel = Transform3D.At(rigPlace + new Vector3(0, 0, -2));
+    var shown = run.World.Spawn(panel, MeshInstance3D.Of(graphics3D.AddMesh("panel", Mesh3D.Box(new Vector3(1, 1, 0.01f), graphics3D.AddMaterial("plain", new Material { Name = "plain" })))), new World2D());
+    var aim = AimedAt(new Vector3(0.2f, 0, 0), new Vector3(0.25f, 0.25f, -2));
+    run.Simulated.SetHand(left: false, aim, aim);
+    RunFrames(run.Application, FocusedFrames);
+    Check(run.World.Module<World2DPointers>().TryGet(shown.Id, out var at) && at.X > 320 && at.Y < 200, $"a hand's ray finds the point of the 2D world it meets: {at}");
+    run.Simulated.SetHand(left: false, aim, aim with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) });
+    RunFrames(run.Application, StartingFrames);
+    Check(!run.World.Module<World2DPointers>().TryGet(shown.Id, out _), "and none where the hand points away");
+}
+
+// ---- TheHandsAreAGamepad -------------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    var pads = run.Application.Input.Pads;
+    RunFrames(run.Application, FocusedFrames);
+    Check(pads.Headset.Connected && pads.Any.Connected && pads[0].Connected, "the hands are the first controller");
+    run.Simulated.SetInput("/user/hand/left/input/thumbstick", new Vector2(0, 1));
+    run.Simulated.SetInput("/user/hand/right/input/a/click", true);
+    run.Simulated.SetInput("/user/hand/left/input/menu/click", true);
+    run.Simulated.SetInput(RightTrigger, 1f);
+    run.Simulated.SetInput("/user/hand/left/input/squeeze/value", 1f);
+    RunFrames(run.Application, OneFrame);
+    var pad = pads.Any;
+    Check(pad.LeftStick == new Vector2(0, -1), $"their sticks are its sticks, up negative: {pad.LeftStick}");
+    Check(pad.JustPressed(GamepadButton.A) && pad.IsDown(GamepadButton.Start) && pad.IsDown(GamepadButton.LeftBumper) && !pad.IsDown(GamepadButton.X),
+          "their buttons its buttons, and a squeezed grip a shoulder button");
+    Check(pad.Axis(GamepadAxis.RightTrigger) == 1, $"their triggers its triggers: {pad.Axis(GamepadAxis.RightTrigger)}");
+    run.Simulated.Lose();
+    RunFrames(run.Application, StartingFrames);
+    Check(!pads.Any.Connected && !pads.Any.IsDown(GamepadButton.A), "and it is unplugged with the headset");
+}
+
+// ---- AHandIsBuzzed -------------------------------------------------------------------------------
+
+using (var run = WithHeadset())
+{
+    run.Service.Buzz(XrHand.Left, 1, 1);
+    RunFrames(run.Application, FocusedFrames);
+    run.Service.Buzz(XrHand.Left, 0.5f, 0.25f);
+    Check(run.Simulated.LastHaptic(left: true) is (250_000_000, _, 0.5f) && run.Simulated.LastHaptic(left: false) is null,
+          $"a hand is buzzed as long and as hard as asked: {run.Simulated.LastHaptic(left: true)}");
+}
+
 // ---- ALostSessionReturnsTheGameToTheMonitor ------------------------------------------------------
 
 using (var run = WithHeadset())
 {
+    run.World.ModuleOrAdd<Scene3D>();
+    CameraOf(run.World);
     run.Images.LiveWrappers = () => run.Service.Headset?.LiveWrappers ?? 0;
     RunFrames(run.Application, StartingFrames);
     run.Simulated.Show();
@@ -644,6 +875,24 @@ Console.WriteLine($"Fluxion.XRPlugin: {checks} checks passed");
 return 0;
 
 internal sealed class Empty : GameState;
+
+/// <summary>A flat layer of one colour, or of nothing, that says what size it was drawn at.</summary>
+internal sealed class Painted(Color4? color) : RenderLayer
+{
+    private readonly CommandList _commands = new();
+    public uint Width, Height;
+
+    public override int Order => RenderOrder.Interface;
+
+    public override void Render(GraphicsDevice graphics, in RenderTarget target)
+    {
+        (Width, Height) = (target.Width, target.Height);
+        _commands.Clear();
+        _commands.BeginPass((color is { } all ? target with { Clear = all } : target).Pass());
+        _commands.EndPass();
+        graphics.Device.Submit(_commands);
+    }
+}
 
 /// <summary>An application with the simulated runtime on its device, let go of in that order.</summary>
 internal sealed class HeadsetRun(GameApplication application, SimulatedRuntime simulated, RhiSwapchainImages images) : IDisposable

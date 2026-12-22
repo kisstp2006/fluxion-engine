@@ -598,11 +598,11 @@ static class Xr
         check(headset is { IsLost: true, IsDrawing: false }, $"{path}: the next frame finds the headset lost");
         headset.Dispose();
         var destroyed = run.Simulated.Destroyed;
-        // Four swapchains, then the hands' four spaces, the head's and the play space, then the session, the hands' two
-        // actions and their set, and the instance.
-        string[] order = ["xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySwapchain", "xrDestroySpace", "xrDestroySpace", "xrDestroySpace",
-                          "xrDestroySpace", "xrDestroySpace", "xrDestroySpace", "xrDestroySession", "xrDestroyAction", "xrDestroyAction", "xrDestroyActionSet", "xrDestroyInstance"];
-        check(destroyed.SequenceEqual(order), $"{path}: the swapchains go before the spaces, the session, the actions and the instance: {string.Join(", ", destroyed)}");
+        // Each kind together, whatever its count: a colour and a depth for each eye, then the hands' and the head's spaces.
+        string[] order = ["xrDestroySwapchain", "xrDestroySpace", "xrDestroySession", "xrDestroyAction", "xrDestroyActionSet", "xrDestroyInstance"];
+        var kinds = destroyed.Where((call, at) => at == 0 || call != destroyed[at - 1]);
+        check(kinds.SequenceEqual(order) && destroyed.Count(call => call == order[0]) == 2 * XrHeadset.EyeCount,
+              $"{path}: the swapchains go before the spaces, the session, the actions and the instance: {string.Join(", ", destroyed)}");
         check(run.Images.MostWrappersAtDestroy == 0, $"{path}: and the wrapped images before their swapchains: {run.Images.MostWrappersAtDestroy} were alive");
     }
 
@@ -741,7 +741,7 @@ static class Xr
                                      new SimulatedRuntime(RhiSwapchainImages.TestHeadset, images) { Head = new Posef { Orientation = Quaternion.Identity } });
             if (!depth) run.Simulated.Extensions.Remove(XrExtensions.Depth);
             if (!mask) run.Simulated.Extensions.Remove(XrExtensions.VisibilityMask);
-            var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, out var why, sameCard: false);
+            var headset = XrHeadset.TryOpen(graphics, run.Simulated.Runtime, new XrSettings(), out var why, sameCard: false);
             if (headset is null) run.Dispose();
             check(headset is not null, $"{path}: the simulated headset opens on the device: {why}");
             run.Headset = headset!;
