@@ -48,6 +48,8 @@ public sealed class SceneReader
     private readonly List<(ScriptType Type, byte[] Name)> _scriptTypes = [];
     /// <summary>The types of the scripts read so far of the list being read: which of its type an instance's is.</summary>
     private readonly List<ScriptType> _listed = [];
+    /// <summary>The names of scripts this scene gave that no code here has, each said once.</summary>
+    private readonly HashSet<string> _unknownScripts = [];
     private Scripts? _scripts;
     /// <summary>The scene's text, held in place while it is read.</summary>
     private unsafe byte* _whole;
@@ -393,6 +395,7 @@ public sealed class SceneReader
             if (type is not null) _listed.Add(type);
             if (type is not { CanCreate: true })
             {
+                SayUnknown(json);
                 World.ModuleOrAdd<SceneKept>().KeepScript(entity, RawText(ref json));
                 _item++;
                 continue;
@@ -420,6 +423,15 @@ public sealed class SceneReader
         }
         _item = -1;
         _component = "";
+    }
+
+    /// <summary>Says, once in a scene for each name, that a script of it is kept as it is written but runs nothing: a
+    /// misspelt or renamed class is found by it.</summary>
+    private void SayUnknown(Utf8JsonReader item)
+    {
+        Find(ref item, "type"u8);
+        var name = item.GetString()!;
+        if (_unknownScripts.Add(name)) Log.Warning($"{Where("")}: no code here has a script \"{name}\" to put on an entity, and it does nothing");
     }
 
     /// <summary>The type a script's object says, looked for ahead of its fields: null when no script type has that name.</summary>

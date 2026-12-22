@@ -247,13 +247,16 @@ internal static partial class Program
                 { "fluxion_scene": 3, "entities": [
                   { "uuid": "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f", "name": "keeper", "scripts": [
                     { "type": "Game.FromANewerBuild", "Power": 9 },
+                    { "type": "Game.FromANewerBuild" },
                     { "type": "{{GateType}}", "Open": true, "Gone": 1 } ] }
                 ] }
                 """;
             Scene.Load(world, Encoding.UTF8.GetBytes(kept), source: "kept.json");
             Check(world.Find("keeper").GetScript<Gate>() is { Open: true }, "a known script is read beside an unknown one");
-            Check(log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/1/Gone") && said.Contains("has no field")),
+            Check(log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/2/Gone") && said.Contains("has no field")),
                   "a field the type no longer has is said, where: " + string.Join(" | ", log.Said));
+            Check(log.Said.Count(said => said.Contains("Game.FromANewerBuild")) == 1 && log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/0")),
+                  "a script no assembly here has is said, where, and once: " + string.Join(" | ", log.Said));
             var written = Encoding.UTF8.GetString(Scene.Save(world));
             Check(written.Contains("Game.FromANewerBuild") && written.Contains("\"Power\": 9"), "and one of a type no assembly here has is kept and written back");
 
