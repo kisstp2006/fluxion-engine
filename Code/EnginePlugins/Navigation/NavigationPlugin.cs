@@ -41,6 +41,7 @@ public sealed class NavigationMeshes : GameService
         var navigation = world.ModuleOrAdd<NavigationWorld3D>();
         navigation.Resources = _application.Resources;
         navigation.Files = _application.Files;
+        navigation.AddGeometrySource(new NavigationMeshSource3D(_application.Resources));
     }
 }
 

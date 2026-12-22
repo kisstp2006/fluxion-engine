@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Fluxion.Plugins.Navigation</RootNamespace>
-    <Description>Navigation for the 3D world: meshes baked from the still colliders under a NavigationRegion3D, regions and links joined into one map, paths found across it, and NavigationAgent3D following them and keeping out of each other's way.</Description>
+    <Description>Navigation for the 3D world: meshes baked from the still colliders and drawn meshes under a NavigationRegion3D, regions and links joined into one map, paths found across it, and NavigationAgent3D following them and keeping out of each other's way.</Description>
     <!-- Offers the plugin to new projects. -->
     <FluxionModule>Navigation</FluxionModule>
     <FluxionModuleName>Navigation</FluxionModuleName>
@@ -22,6 +22,7 @@
     <Using Include="System.Runtime.InteropServices" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
     <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"

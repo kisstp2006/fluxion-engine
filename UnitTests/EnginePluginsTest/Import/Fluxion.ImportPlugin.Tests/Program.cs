@@ -260,6 +260,15 @@ AssetId animationsId;
 }
 
 Directory.Delete(folder, recursive: true);
+{
+    // However they are added: an animation's word on a sprite's frame is the last.
+    var world = new GameWorld();
+    world.AddSystem(new Fluxion.Animation.Animators.AnimateAnimators());
+    world.AddSystem(new Fluxion.Animation.Players.AnimatePlayers());
+    world.AddSystem(new Fluxion.Renderer2D.AnimateSprites2D());
+    Check(world.Schedule.SystemsIn(Phase.Update)[0] is Fluxion.Renderer2D.AnimateSprites2D, "sprites play their frames before the animations that set them");
+}
+
 Console.WriteLine($"Fluxion.ImportPlugin: {checks} checks passed");
 return 0;
 

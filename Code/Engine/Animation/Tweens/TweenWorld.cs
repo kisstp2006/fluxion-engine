@@ -273,7 +273,7 @@ public sealed class TweenWorld : WorldModule
 
 /// <summary>Every tween moved on, before the game's systems.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
-public sealed class MoveTweens : GameSystem
+public sealed class MoveTweens : AnimatingSystem
 {
     private TweenWorld _tweens = null!;
 
