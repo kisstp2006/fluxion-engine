@@ -173,7 +173,7 @@ internal sealed class ClusterStreaming
                         _stampOf[vertex] = _stamp;
                         page.VertexCount++;
                     }
-            var vertexBytes = BlockArena<GpuVertex>.BlockItems(LeastVertices, page.VertexCount) * Marshal.SizeOf<GpuVertex>();
+            var vertexBytes = VertexBytes(page);
             page.Bytes = vertexBytes + BlockArena<uint>.BlockItems(LeastWords, page.WordCount) * sizeof(uint);
             _pagedBytes += page.Bytes;
             _pagedVertexBytes += vertexBytes;
@@ -193,6 +193,28 @@ internal sealed class ClusterStreaming
             _dropKeys = new double[_pages.Count];
         }
     }
+
+    /// <summary>A mesh that leaves the pool takes its pages with it; those after them move up.</summary>
+    public void Remove(GeometryPool.Entry entry)
+    {
+        foreach (var page in CollectionsMarshal.AsSpan(_pages).Slice(entry.FirstPage, entry.PageCount))
+        {
+            _pagedBytes -= page.Bytes;
+            _pagedVertexBytes -= VertexBytes(page);
+            if (!page.Kept) continue;
+            _vertices!.Give(page.VertexBlock);
+            _words!.Give(page.WordBlock);
+            _keptBytes -= page.Bytes;
+            _keptCount--;
+        }
+        _pages.RemoveRange(entry.FirstPage, entry.PageCount);
+        for (var at = entry.FirstPage; at < _pages.Count; at += _pages[at].Entry.PageCount)
+            _pages[at].Entry.FirstPage = at;
+        foreach (var page in CollectionsMarshal.AsSpan(_pages)[entry.FirstPage..])
+            foreach (ref var parent in page.Parents.AsSpan()) parent -= entry.PageCount;
+    }
+
+    private static long VertexBytes(Page page) => BlockArena<GpuVertex>.BlockItems(LeastVertices, page.VertexCount) * Marshal.SizeOf<GpuVertex>();
 
     /// <summary>Asks for an instance's pages whose error shows enough to it.</summary>
     public void Ask(GeometryPool.Entry entry, in Matrix4x4 world, float scale)

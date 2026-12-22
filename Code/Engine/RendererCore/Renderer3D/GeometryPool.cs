@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.InteropServices;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -6,14 +7,12 @@ namespace Fluxion.Renderer3D;
 /// <summary>Every mesh drawn, kept on the GPU in buffers shared by all: their vertices in one pool, their meshlets of
 /// every level of detail and the meshlets' vertex and triangle words, the meshes themselves and their levels, and for
 /// bent meshes their joints and weights, their morphs by vertex and the bones each meshlet hangs from. A mesh is added
-/// the first frame it is drawn in. With a budget for streaming, an unbent mesh's finer levels come and go a page at a
-/// time: see <see cref="ClusterStreaming"/>.</summary>
+/// the first frame it is drawn in, and leaves once its last holder has let it go. With a budget for streaming, an
+/// unbent mesh's finer levels come and go a page at a time: see <see cref="ClusterStreaming"/>.</summary>
 internal sealed class GeometryPool : IDisposable
 {
     private const int FirstVertices = 1 << 16, FirstMeshlets = 1 << 12, FirstMeshes = 64;
     private const float WeightScale = 65535;
-    /// <summary>The most vertices a meshlet's counts can say it has.</summary>
-    private const int MostMeshletVertices = 256;
 
     /// <summary>What the CPU keeps of a mesh on the GPU: where its parts are, and the spheres each joint's vertices are
     /// in, for a bent instance's bounds.</summary>
@@ -21,6 +20,8 @@ internal sealed class GeometryPool : IDisposable
     {
         public required Mesh3D Mesh;
         public int Index, FirstMeshlet, MeshletCount, VertexBase;
+        /// <summary>All it takes in the pool's lists.</summary>
+        public GpuRooms Rooms { get; } = new();
         /// <summary>The most work items of 32 meshlets an instance of it hands on: those of every level.</summary>
         public uint Runs;
         /// <summary>Each joint's vertices' sphere, in the mesh's space, grown by the morphs; a radius below nought is a
@@ -89,15 +90,40 @@ internal sealed class GeometryPool : IDisposable
     /// <summary>The corners of the triangles of the surfaces drawn after the opaque ones, each its vertex's number in its
     /// mesh.</summary>
     public GpuList<uint> AfterIndices { get; }
-    public List<Entry> Entries { get; } = [];
+    /// <summary>The meshes by their place; none where one left.</summary>
+    public List<Entry?> Entries { get; } = [];
+    /// <summary>Counts up when a mesh comes or leaves.</summary>
+    public int Revision { get; private set; }
     public ClusterStreaming Streaming { get; }
+    private readonly List<Mesh3D> _leaving = [];
+
+    private Entry? EntryOf(Mesh3D mesh) =>
+        mesh.GpuIndex >= 0 && mesh.GpuIndex < Entries.Count && Entries[mesh.GpuIndex] is { } entry && entry.Mesh == mesh ? entry : null;
+
+    /// <summary>The meshes let go since the last time leave: <paramref name="scene"/> stops drawing each, and its room
+    /// is there for others.</summary>
+    public void Leave(GpuScene scene)
+    {
+        foreach (var mesh in _leaving)
+        {
+            mesh.LetGo -= _leaving.Add;
+            if (EntryOf(mesh) is not { } entry) continue;
+            scene.Forget(entry);
+            if (entry.PageCount > 0) Streaming.Remove(entry);
+            entry.Rooms.GiveBack();
+            Entries[entry.Index] = null;
+            mesh.GpuIndex = -1;
+            Revision++;
+        }
+        _leaving.Clear();
+    }
 
     /// <summary>A mesh's place on the GPU, adding it the first time: its meshlets ordered solid first, then alpha-tested,
     /// each kind finest level first, each with its material's place; the surfaces drawn after the opaque ones as lists of
     /// corners instead, and the mesh then kept whole.</summary>
     public Entry Add(Mesh3D mesh, MaterialTable materials)
     {
-        if (mesh.GpuIndex >= 0) return Entries[mesh.GpuIndex];
+        if (EntryOf(mesh) is { } known) return known;
         var meshlets = mesh.Meshlets;
         var meshletVertices = mesh.MeshletVertices;
         var meshletTriangles = mesh.MeshletTriangles;
@@ -119,14 +145,16 @@ internal sealed class GeometryPool : IDisposable
             if (material.Toon is { Outlined: true }) mesh.PrepareOutlineNormals();
             anyToon |= material.Toon is not null && !material.DrawnAfter;
         }
-        var entry = new Entry { Mesh = mesh, Index = Entries.Count };
+        var entry = new Entry { Mesh = mesh };
+        var rooms = entry.Rooms;
+        entry.Index = rooms.Take(Meshes, 1);
         var vertexCount = mesh.VertexCount;
         // A streamed mesh keeps here only the vertices of the meshlets never dropped; its pages bring the rest.
         var streamed = !anyAfter && !anyToon && Streaming.Takes(mesh);
         int[]? keptPlace = null;
         var keptCount = vertexCount;
         if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
-        entry.VertexBase = Vertices.Reserve(keptCount);
+        entry.VertexBase = rooms.Take(Vertices, keptCount);
         for (var vertex = 0; vertex < vertexCount; vertex++)
         {
             var place = keptPlace is null ? vertex : keptPlace[vertex];
@@ -134,15 +162,27 @@ internal sealed class GeometryPool : IDisposable
         }
 
         var skinBase = GpuConstants.NoSkin;
-        if (mesh.Skinned) skinBase = (uint)AddSkin(mesh);
+        if (mesh.Skinned) skinBase = (uint)AddSkin(mesh, rooms);
         var morphBase = GpuConstants.NoMorphs;
         var vertexReach = mesh.MorphCount > 0 ? new float[vertexCount] : null;
-        if (vertexReach is not null) morphBase = (uint)AddMorphs(mesh, vertexReach);
+        if (vertexReach is not null) morphBase = (uint)AddMorphs(mesh, vertexReach, rooms);
         entry.MorphReach = vertexReach is null ? 0 : vertexReach.Max();
 
-        entry.FirstMeshlet = Meshlets.Count;
-        var levelCount = 1;
-        foreach (ref readonly var meshlet in meshlets) levelCount = Math.Max(levelCount, meshlet.Level + 1);
+        // A streamed mesh's meshlet in a page starts away, its words brought with the page.
+        bool Away(in Meshlet3D meshlet) => streamed && meshlet.ParentError < float.MaxValue;
+        int levelCount = 1, wordCount = 0;
+        foreach (ref readonly var meshlet in meshlets)
+        {
+            levelCount = Math.Max(levelCount, meshlet.Level + 1);
+            if (surfaceAfter[meshlet.Surface]) continue;
+            entry.MeshletCount++;
+            if (!Away(meshlet)) wordCount += meshlet.VertexCount + meshlet.TriangleCount;
+        }
+        entry.FirstMeshlet = rooms.Take(Meshlets, entry.MeshletCount);
+        var (nextMeshlet, nextWord) = (entry.FirstMeshlet, rooms.Take(MeshletData, wordCount));
+        var bent = mesh.Skinned || mesh.MorphCount > 0;
+        var nextSkin = bent ? rooms.Take(MeshletSkins, entry.MeshletCount) : 0;
+        var bones = new List<uint>();
         var levels = new GpuLevel[levelCount];
         var levelLow = new Vector3[levelCount];
         var levelHigh = new Vector3[levelCount];
@@ -150,7 +190,6 @@ internal sealed class GeometryPool : IDisposable
             (levels[level].LeastError, levelLow[level], levelHigh[level]) = (float.MaxValue, new Vector3(float.MaxValue), new Vector3(float.MinValue));
         var solid = 0;
         Span<bool> jointUsed = mesh.Skinned ? new bool[JointCount(mesh)] : default;
-        Span<uint> keptWords = stackalloc uint[MostMeshletVertices];
         var finerAway = streamed ? new int[levelCount] : null;
         if (streamed) entry.PlaceOfMeshlet = new int[meshlets.Length];
         foreach (var at in KindAndLevelOrder(meshlets, surfaceMasked, levelCount))
@@ -160,12 +199,12 @@ internal sealed class GeometryPool : IDisposable
             ref var level = ref levels[meshlet.Level];
             if (surfaceMasked[meshlet.Surface])
             {
-                if (level.MaskedCount++ == 0) level.FirstMasked = (uint)Meshlets.Count;
+                if (level.MaskedCount++ == 0) level.FirstMasked = (uint)nextMeshlet;
             }
             else
             {
                 solid++;
-                if (level.SolidCount++ == 0) level.FirstSolid = (uint)Meshlets.Count;
+                if (level.SolidCount++ == 0) level.FirstSolid = (uint)nextMeshlet;
             }
             level.LeastError = MathF.Min(level.LeastError, meshlet.LodError);
             level.MostParentError = MathF.Max(level.MostParentError, meshlet.ParentError);
@@ -174,47 +213,45 @@ internal sealed class GeometryPool : IDisposable
                 var (center, radius) = (new Vector3(sphere.X, sphere.Y, sphere.Z), new Vector3(sphere.W));
                 (levelLow[meshlet.Level], levelHigh[meshlet.Level]) = (Vector3.Min(levelLow[meshlet.Level], center - radius), Vector3.Max(levelHigh[meshlet.Level], center + radius));
             }
-            // A streamed mesh's meshlet in a page starts away, its words brought with the page; one simplified from a
-            // page starts with its finer meshlets away.
-            var away = streamed && meshlet.ParentError < float.MaxValue;
+            // One simplified from a page starts with its finer meshlets away.
+            var away = Away(meshlet);
             var fromPage = streamed && meshlet.Source != Meshlet3D.NoGroup;
-            if (streamed) entry.PlaceOfMeshlet[at] = Meshlets.Count;
+            if (streamed) entry.PlaceOfMeshlet[at] = nextMeshlet;
             if (fromPage) finerAway![meshlet.Level]++;
             int vertexOffset = 0, triangleOffset = 0;
             if (!away)
             {
-                var words = meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount);
-                if (keptPlace is null) vertexOffset = MeshletData.Add(words);
-                else
-                {
-                    for (var word = 0; word < words.Length; word++) keptWords[word] = (uint)keptPlace[words[word]];
-                    vertexOffset = MeshletData.Add(keptWords[..words.Length]);
-                }
-                triangleOffset = MeshletData.Add(meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
+                vertexOffset = nextWord;
+                foreach (var vertex in meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount))
+                    MeshletData[nextWord++] = keptPlace is null ? vertex : (uint)keptPlace[vertex];
+                triangleOffset = nextWord;
+                foreach (var triangle in meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)) MeshletData[nextWord++] = triangle;
             }
             var counts = (uint)meshlet.VertexCount | (uint)meshlet.TriangleCount << 8;
             if (meshlet.ConeCutoff >= 1) counts |= GpuConstants.MeshletNoCone;
             if (surfaceTwoSided[meshlet.Surface]) counts |= GpuConstants.MeshletDoubleSided;
             if (away) counts |= GpuConstants.MeshletAway;
             if (fromPage) counts |= GpuConstants.MeshletFinerAway;
-            var skin = 0u;
-            if (mesh.Skinned || mesh.MorphCount > 0)
-                skin = (uint)AddMeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed);
-            Meshlets.Add(new GpuMeshlet
+            var skin = nextSkin;
+            if (bent)
+                MeshletSkins[nextSkin++] = MeshletSkin(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount), vertexReach, jointUsed, bones);
+            Meshlets[nextMeshlet++] = new GpuMeshlet
             {
                 Sphere = new Vector4(meshlet.Center, meshlet.Radius),
                 Cone = new Vector4(meshlet.ConeAxis, meshlet.ConeCutoff),
                 Apex = meshlet.ConeApex,
                 VertexOffset = (uint)vertexOffset, TriangleOffset = (uint)triangleOffset, Counts = counts,
-                Material = (uint)surfaceMaterials[meshlet.Surface], Skin = skin,
+                Material = (uint)surfaceMaterials[meshlet.Surface], Skin = (uint)skin,
                 LodSphere = meshlet.LodSphere, ParentSphere = meshlet.ParentSphere,
                 LodError = meshlet.LodError, ParentError = meshlet.ParentError, Level = (uint)meshlet.Level,
                 UvDensity = UvDensity(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount),
                     meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)),
-            });
+            };
         }
-        entry.MeshletCount = Meshlets.Count - entry.FirstMeshlet;
-        var firstLevel = Levels.Reserve(levelCount);
+        var firstBone = (uint)rooms.Take(MeshletBones, CollectionsMarshal.AsSpan(bones));
+        if (bent)
+            foreach (ref var skin in MeshletSkins.Items.Slice(nextSkin - entry.MeshletCount, entry.MeshletCount)) skin.FirstBone += firstBone;
+        var firstLevel = rooms.Take(Levels, levelCount);
         if (streamed) (entry.FirstLevel, entry.LeastErrors, entry.FinerAway) = (firstLevel, new float[levelCount], finerAway!);
         for (var level = 0; level < levelCount; level++)
         {
@@ -231,9 +268,9 @@ internal sealed class GeometryPool : IDisposable
             entry.Runs += RunsOf(levels[level].SolidCount) + RunsOf(levels[level].MaskedCount);
         }
         if (mesh.Skinned) entry.JointSpheres = JointSpheres(mesh, entry.MorphReach);
-        if (anyAfter) entry.After = AfterSurfaces(mesh, surfaceAfter, surfaceMaterials, materials);
-        if (anyToon) entry.Toon = ToonDraws(mesh, surfaceAfter, surfaceMaterials, materials);
-        Meshes.Add(new GpuMesh
+        if (anyAfter) entry.After = AfterSurfaces(mesh, surfaceAfter, surfaceMaterials, materials, rooms);
+        if (anyToon) entry.Toon = ToonDraws(mesh, surfaceAfter, surfaceMaterials, materials, rooms);
+        Meshes.Set(entry.Index, new GpuMesh
         {
             Sphere = mesh.Bounds with { W = mesh.Bounds.W + entry.MorphReach },
             FirstMeshlet = (uint)entry.FirstMeshlet, SolidMeshlets = (uint)solid, MaskedMeshlets = (uint)(entry.MeshletCount - solid),
@@ -241,14 +278,17 @@ internal sealed class GeometryPool : IDisposable
             FirstLevel = (uint)firstLevel, LevelCount = (uint)levelCount,
         });
         mesh.GpuIndex = entry.Index;
-        Entries.Add(entry);
+        mesh.LetGo += _leaving.Add;
+        while (Entries.Count <= entry.Index) Entries.Add(null);
+        Entries[entry.Index] = entry;
+        Revision++;
         if (streamed) Streaming.Add(entry);
         return entry;
     }
 
     /// <summary>The surfaces of <paramref name="mesh"/> drawn after the opaque ones, their corners added to
     /// <see cref="AfterIndices"/>.</summary>
-    private AfterSurface[] AfterSurfaces(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials)
+    private AfterSurface[] AfterSurfaces(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials, GpuRooms rooms)
     {
         var after = new List<AfterSurface>();
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
@@ -260,7 +300,7 @@ internal sealed class GeometryPool : IDisposable
             foreach (var corner in corners) (low, high) = (Vector3.Min(low, mesh.Positions[corner]), Vector3.Max(high, mesh.Positions[corner]));
             var material = materials.Resolve(handle).Material;
             var refracts = material.Transmission > 0 || material.OpenPbr is { TransmissionWeight: > 0 };
-            after.Add(new AfterSurface(AfterIndices.Add(corners), indexCount, (uint)surfaceMaterials[surface], (low + high) / 2,
+            after.Add(new AfterSurface(rooms.Take(AfterIndices, corners), indexCount, (uint)surfaceMaterials[surface], (low + high) / 2,
                 material.Transparency == Transparency3D.WeightedBlended, refracts, material.DoubleSided));
         }
         return [.. after];
@@ -268,7 +308,7 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>The toon surfaces of <paramref name="mesh"/> drawn with the opaque ones, their corners added to
     /// <see cref="AfterIndices"/> for their outlines and own shadows.</summary>
-    private ToonDraw3D[] ToonDraws(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials)
+    private ToonDraw3D[] ToonDraws(Mesh3D mesh, bool[] surfaceAfter, int[] surfaceMaterials, MaterialTable materials, GpuRooms rooms)
     {
         var toon = new List<ToonDraw3D>();
         for (var surface = 0; surface < mesh.Surfaces.Length; surface++)
@@ -277,7 +317,7 @@ internal sealed class GeometryPool : IDisposable
             var material = materials.Resolve(handle).Material;
             if (surfaceAfter[surface] || material.Toon is not { } look || indexCount == 0) continue;
             var face = look.Part is ToonPart3D.Face or ToonPart3D.FaceDetail;
-            toon.Add(new ToonDraw3D(AfterIndices.Add(mesh.Indices.AsSpan(firstIndex, indexCount)), indexCount, (uint)surfaceMaterials[surface],
+            toon.Add(new ToonDraw3D(rooms.Take(AfterIndices, mesh.Indices.AsSpan(firstIndex, indexCount)), indexCount, (uint)surfaceMaterials[surface],
                 look.Outlined, !face, material.DoubleSided));
         }
         return [.. toon];
@@ -340,11 +380,11 @@ internal sealed class GeometryPool : IDisposable
         return most + 1;
     }
 
-    private int AddSkin(Mesh3D mesh)
+    private int AddSkin(Mesh3D mesh, GpuRooms rooms)
     {
         var joints = mesh.Joints!;
         var weights = mesh.Weights!;
-        var at = SkinVertices.Reserve(mesh.VertexCount);
+        var at = rooms.Take(SkinVertices, mesh.VertexCount);
         for (var vertex = 0; vertex < mesh.VertexCount; vertex++)
         {
             var weight = weights[vertex];
@@ -364,14 +404,14 @@ internal sealed class GeometryPool : IDisposable
     private static uint Fraction(float weight) => (uint)Math.Clamp(MathF.Round(weight * WeightScale), 0, WeightScale);
 
     /// <summary>Each vertex's morph deltas, together: a range for each vertex, and how far its morphs reach.</summary>
-    private int AddMorphs(Mesh3D mesh, float[] vertexReach)
+    private int AddMorphs(Mesh3D mesh, float[] vertexReach, GpuRooms rooms)
     {
         var morphs = mesh.Morphs!;
         var perVertex = new int[mesh.VertexCount];
         foreach (var morph in morphs)
             foreach (var delta in morph) perVertex[delta.Vertex]++;
-        var first = MorphDeltas.Reserve(perVertex.Sum());
-        var rangeBase = MorphRanges.Reserve(mesh.VertexCount);
+        var first = rooms.Take(MorphDeltas, perVertex.Sum());
+        var rangeBase = rooms.Take(MorphRanges, mesh.VertexCount);
         var next = first;
         for (var vertex = 0; vertex < mesh.VertexCount; vertex++)
         {
@@ -389,12 +429,13 @@ internal sealed class GeometryPool : IDisposable
         return rangeBase;
     }
 
-    /// <summary>The joints a meshlet's vertices hang from, and how far their morphs reach.</summary>
-    private int AddMeshletSkin(Mesh3D mesh, ReadOnlySpan<uint> vertices, float[]? vertexReach, Span<bool> used)
+    /// <summary>The joints a meshlet's vertices hang from, added to <paramref name="bones"/>, and how far their morphs
+    /// reach.</summary>
+    private static GpuMeshletSkin MeshletSkin(Mesh3D mesh, ReadOnlySpan<uint> vertices, float[]? vertexReach, Span<bool> used, List<uint> bones)
     {
         used.Clear();
         var reach = 0f;
-        var firstBone = MeshletBones.Count;
+        var firstBone = bones.Count;
         foreach (var vertex in vertices)
         {
             if (vertexReach is not null) reach = MathF.Max(reach, vertexReach[vertex]);
@@ -406,10 +447,10 @@ internal sealed class GeometryPool : IDisposable
                 var joint = mesh.Joints![vertex * 4 + slot];
                 if (each[slot] <= 0 || used[joint]) continue;
                 used[joint] = true;
-                MeshletBones.Add(joint);
+                bones.Add(joint);
             }
         }
-        return MeshletSkins.Add(new GpuMeshletSkin { FirstBone = (uint)firstBone, BoneCount = (uint)(MeshletBones.Count - firstBone), Reach = reach });
+        return new GpuMeshletSkin { FirstBone = (uint)firstBone, BoneCount = (uint)(bones.Count - firstBone), Reach = reach };
     }
 
     private static Vector4[] JointSpheres(Mesh3D mesh, float morphReach)

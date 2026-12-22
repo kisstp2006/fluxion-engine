@@ -221,6 +221,10 @@ public sealed partial class Mesh3D
     /// <summary>Where it is kept on the GPU; -1 until it is.</summary>
     internal int GpuIndex { get; set; } = -1;
 
+    /// <summary>Tells those who keep something for it that its last holder let it go.</summary>
+    internal event Action<Mesh3D>? LetGo;
+    internal void OnLetGo() => LetGo?.Invoke(this);
+
     /// <summary>Cuts its triangles into meshlets and simplifies them into coarser levels, as the importer does a
     /// model's meshes.</summary>
     [MemberNotNull(nameof(_meshlets), nameof(_meshletVertices), nameof(_meshletTriangles))]

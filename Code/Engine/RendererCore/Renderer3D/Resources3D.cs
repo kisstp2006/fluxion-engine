@@ -22,5 +22,11 @@ public static class Resources3D
             throw new InvalidDataException($"{path}: a {typeof(T).Name} is made with its model or in code, not read from a file of its own");
 
         protected override T Create(T decoded, string path) => decoded;
+
+        public override void Release(T resource)
+        {
+            if (resource is Mesh3D mesh) mesh.OnLetGo();
+            base.Release(resource);
+        }
     }
 }

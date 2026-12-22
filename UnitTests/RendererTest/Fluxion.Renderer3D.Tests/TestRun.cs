@@ -16,9 +16,9 @@ sealed class TestRun
     /// <summary>Every group, in the order a run takes them.</summary>
     public static readonly string[] Groups =
     [
-        "cameras", "meshlets", "materialx-import", "surface-reading", "graph",
+        "cameras", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph",
         "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows", "gi",
-        "gi-scenarios", "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
+        "gi-scenarios", "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin", "opengl",
     ];
 
     /// <summary>Groups by the names of the modes that ran them before groups had names: "light", the lighting and what
@@ -27,7 +27,7 @@ sealed class TestRun
     {
         ["light"] = ["cameras", "graph", "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr",
             "sky", "shadows", "opengl"],
-        ["levels"] = ["cameras", "meshlets", "materialx-import", "surface-reading", "graph", "cluster-levels", "streamed-levels", "streamed-pictures", "opengl"],
+        ["levels"] = ["cameras", "meshlets", "simplifying", "materialx-import", "surface-reading", "graph", "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "opengl"],
     };
 
     /// <summary>Groups a run takes only when FLUXION_TEST_GROUPS names them: the light from everywhere in its many

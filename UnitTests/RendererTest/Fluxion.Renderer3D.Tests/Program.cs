@@ -39,6 +39,11 @@ using Fluxion.Rhi;
 
 const uint Width = 256, Height = 192;
 var mode = args.Length > 0 ? args[0] : "test";
+if (mode == "simplify-bench")
+{
+    Simplifying.Measure();
+    return;
+}
 var run = new TestRun(mode);
 void Check(bool condition, string what) => run.Check(condition, what);
 
@@ -154,6 +159,7 @@ if (mode == "gi")
     var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
     foreach (var path in meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : (GeometryPath3D[])[GeometryPath3D.Compute])
     {
+        if (part is null or "letting-go") LettingGo.Fields(gpu, files, path, run.Say);
         if (part is null or "rooms") GlobalIllumination.Run(gpu, files, path, folder, run.Say);
         if (part is null or "reflections") Reflections.Run(gpu, files, path, folder, run.Say);
         if (part is null or "lightmaps") GlobalIllumination.Lightmapped(gpu, files, path, folder, run.Say);
@@ -382,6 +388,7 @@ run.Run("xr", TestRun.NoDevice, "an eye's off-axis projection meets its field of
 
 // ---- Meshlets ------------------------------------------------------------------------------------
 
+run.Run("simplifying", TestRun.NoDevice, "meshes made of fewer triangles", () => Simplifying.Run(Check));
 run.Run("meshlets", TestRun.NoDevice, "a mesh cut into meshlets and simplified into coarser levels", () =>
 {
     var sphere = Mesh3D.Sphere(1, 48, 24);
@@ -467,7 +474,7 @@ string[] deviceGroups =
 [
     "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios",
-    "cluster-levels", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
+    "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
 if (setups.Count > 0) remembered.CompileAhead(setups.Select(setup => setup.Backend).ToHashSet());
@@ -533,6 +540,7 @@ foreach (var (name, _, open) in setups)
                 run.Run("shadows", place, "shadows without acne or peter-panning, kept still, scrolled and moving", () => Shadows.Run(graphics, files, path, Check));
                 run.Run("gi", place, "the light from everywhere: rooms lit as reckoned and closed ones without leaks, reflections, lightmaps", () =>
                 {
+                    LettingGo.Fields(graphics, files, path, Check);
                     GlobalIllumination.Run(graphics, files, path, folder, Check);
                     Reflections.Run(graphics, files, path, folder, Check);
                     GlobalIllumination.Lightmapped(graphics, files, path, folder, Check);
@@ -541,6 +549,7 @@ foreach (var (name, _, open) in setups)
                         () => GiScenarios.Run(graphics, files, path, folder, Check, null));
             }
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
+            run.Run("letting-go", place, "meshes let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",
                     () => StreamedPictures.Run(graphics, files, path, Check));

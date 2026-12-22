@@ -263,16 +263,21 @@ internal sealed class MeshDecalRenderer3D : IDisposable
             _device.CreateBuffer<float>(BufferKind.Vertex, vertices, label: $"3D mesh decal {mesh.Name}"),
             _device.CreateBuffer<uint>(BufferKind.Index, mesh.Indices, label: $"3D mesh decal {mesh.Name} indices"));
         _meshes.Add(mesh, made);
+        mesh.LetGo += Forget;
         return made;
+    }
+
+    private void Forget(Mesh3D mesh)
+    {
+        mesh.LetGo -= Forget;
+        if (!_meshes.Remove(mesh, out var buffers)) return;
+        _device.Destroy(buffers.Vertices);
+        _device.Destroy(buffers.Indices);
     }
 
     public void Dispose()
     {
-        foreach (var buffers in _meshes.Values)
-        {
-            _device.Destroy(buffers.Vertices);
-            _device.Destroy(buffers.Indices);
-        }
+        foreach (var mesh in _meshes.Keys.ToArray()) Forget(mesh);
         _device.Destroy(_uniforms);
         _device.Destroy(Untouched1x1);
         if (!_buffer.IsNone) _device.Destroy(_buffer);
