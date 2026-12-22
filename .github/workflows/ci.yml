@@ -102,6 +102,8 @@ jobs:
         run: dotnet run --project UnitTests/EnginePluginsTest/Navigation/Fluxion.Navigation.Tests -c Release --no-build
       - name: 3D physics
         run: dotnet run --project UnitTests/EnginePluginsTest/Physics3D/Fluxion.Physics3DPlugin.Tests -c Release --no-build
+      - name: Ragdolls
+        run: dotnet run --project UnitTests/EnginePluginsTest/Ragdoll/Fluxion.RagdollPlugin.Tests -c Release --no-build
       - name: CSG shapes
         run: dotnet run --project UnitTests/EnginePluginsTest/Csg/Fluxion.CsgPlugin.Tests -c Release --no-build
       - name: Scripting
