@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Commands;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
@@ -415,7 +416,12 @@ public class GameApplication : IDisposable
         // keeps that pace.
         if (Window?.IsIconified == true && Graphics?.PacedElsewhere != true) Context.PumpWait(MinimizedWaitMilliseconds);
         else Context.Pump();
-        while (Context.Poll(out var happened)) HandleEvent(happened);
+        while (Context.Poll(out var happened))
+        {
+            PlaceOnFlatLayers(ref happened);
+            HandleEvent(happened);
+        }
+        while (_sent.TryDequeue(out var sent)) HandleEvent(sent);
         Input.Pads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
@@ -423,7 +429,9 @@ public class GameApplication : IDisposable
         Plugins.Update();
         State?.Update();
         var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (Graphics is not null && Window?.IsIconified != true) Graphics.DrawFrame();
+        // A minimised window is not drawn into, though a headset still shows the flat layers.
+        var windowShown = Window?.IsIconified != true;
+        if (Graphics is not null && (windowShown || Graphics.Flat is not null)) Graphics.DrawFrame(windowShown);
         FrameDrawn?.Invoke();
         if (_stats is not null)
         {
@@ -444,6 +452,44 @@ public class GameApplication : IDisposable
 
     private static float Milliseconds(long from, long to) =>
         (float)System.Diagnostics.Stopwatch.GetElapsedTime(from, to).TotalMilliseconds;
+
+    private readonly Queue<Event> _sent = new();
+
+    /// <summary>Hears an event as though the platform had told it, after the platform's own of this frame, or of the next
+    /// where this one's were heard: how a headset's controllers move the pointer. Its window is 0, and its position is on
+    /// the flat layers as the game draws them.</summary>
+    public void Send(in Event happened) => _sent.Enqueue(happened);
+
+    /// <summary>Moves a pointer event from where the window shows the flat layers to where the game draws them, which differ
+    /// only while a headset shows them on a screen of their own.</summary>
+    private void PlaceOnFlatLayers(ref Event happened)
+    {
+        if (Graphics is not { Flat: not null } graphics) return;
+        void Place(ref double x, ref double y)
+        {
+            var placed = graphics.FromWindow(new Vector2((float)x, (float)y));
+            (x, y) = (placed.X, placed.Y);
+        }
+        switch (happened.Kind)
+        {
+            case EventKind.Cursor:
+                ref var cursor = ref happened.Cursor;
+                var (fromX, fromY) = (cursor.X - cursor.Dx, cursor.Y - cursor.Dy);
+                Place(ref cursor.X, ref cursor.Y);
+                Place(ref fromX, ref fromY);
+                (cursor.Dx, cursor.Dy) = (cursor.X - fromX, cursor.Y - fromY);
+                break;
+            case EventKind.MouseButton:
+                Place(ref happened.Button.X, ref happened.Button.Y);
+                break;
+            case EventKind.Touch:
+                Place(ref happened.Touch.X, ref happened.Touch.Y);
+                break;
+            case EventKind.Drop:
+                Place(ref happened.Paths.X, ref happened.Paths.Y);
+                break;
+        }
+    }
 
     /// <summary>One platform event: a close ends the application, and the rest of this window's, and the process's
     /// own, go to the input.</summary>

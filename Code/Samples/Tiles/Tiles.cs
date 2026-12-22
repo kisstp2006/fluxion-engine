@@ -191,15 +191,15 @@ public sealed class TilesGame(bool showViews) : GameState
         }
     }
 
-    /// <summary>Ground painted where the left button is held, erased where the right one is; a crate where space
-    /// went down.</summary>
+    /// <summary>Ground painted where the left button is held, erased where the right one is; a crate where space or a
+    /// controller's A went down.</summary>
     [RunIn(Phase.Update)]
     internal sealed class Edit(TilesGame game, Scene2D scene) : GameSystem
     {
         protected override void Update()
         {
             var at = scene.PointerInWorld;
-            if (Input.Keyboard.JustPressed(Key.Space)) game.Crate(at.X, at.Y);
+            if (Input.Keyboard.JustPressed(Key.Space) || Input.Pads.Any.JustPressed(GamepadButton.A)) game.Crate(at.X, at.Y);
             var maps = World.Module<TileMaps>();
             if (maps.CellAt(game._level.Id, at) is not { } cell) return;
             if (Input.Mouse.IsDown(MouseButton.Left)) game._level.SetTile(cell.X, cell.Y, Sheet.Ground);

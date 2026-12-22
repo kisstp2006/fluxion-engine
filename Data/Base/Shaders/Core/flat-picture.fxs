@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The frame's flat layers over the window, as the monitor shows them while a headset has them on a screen of their
+// own: read smoothly over the place they are drawn in. Their colours were blended onto nothing, so they are already
+// multiplied by how much they cover.
+
+texture2d picture : 0;
+
+// Where on the picture, from its top left (0, 0) to its bottom right (1, 1).
+varying vec2 place;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    place = vec2(corner.x, 1.0 - corner.y);
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = sample_level(picture, place, 0.0);
+}

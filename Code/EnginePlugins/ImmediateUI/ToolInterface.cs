@@ -265,7 +265,12 @@ public sealed class ToolInterface : GameService
         }
         // A frame begun but never drawn (a hidden window) is ended before the next.
         if (_frameOpen) EndFrame();
-        if (_backend is not null) _backend.NewFrame();
+        if (_backend is not null)
+        {
+            _backend.NewFrame();
+            // While a headset shows the tools, they fill its screen rather than the window.
+            if (_application.Graphics is { Flat: { } flat }) gui.IO.DisplaySize = new Vector2(flat.Width, flat.Height) / gui.IO.DisplayFramebufferScale;
+        }
         else
         {
             var graphics = _application.Graphics;

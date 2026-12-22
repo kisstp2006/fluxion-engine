@@ -3,6 +3,7 @@
 // their order, the first clearing, and the last frame saved as a PNG; and
 // Direct3D 11's compiled shaders and a driver's pipelines kept on disk and
 // read from there.
+using System.Numerics;
 using Fluxion.Core.Graphics;
 using Fluxion.Rhi;
 using Fluxion.ShaderCompiler;
@@ -47,6 +48,43 @@ internal static partial class Program
     }
 
     /// <summary>The compute shader embedded as file, written as HLSL 5.0 for Direct3D 11.</summary>
+    /// <summary>The flat layers drawn into a picture of their own, as for a headset, and shown in the window in its shape.</summary>
+    private static void FlatLayersApart()
+    {
+        using var application = new GameApplication(new GameApplicationOptions
+        {
+            Backend = Fluxion.Platform.Backend.None, CapturePath = Path.Combine(NewFolder("flat"), "frame.png"), FrameLimit = 0, Width = 64, Height = 64,
+            UserRoot = TestUserFolder, ProjectRoot = NewFolder("flat-project"),
+        });
+        var graphics = application.Graphics!;
+        var drawn = new List<string>();
+        graphics.ClearColor = new Color4(0, 1, 0, 1);
+        graphics.AddLayer(new Recorder("interface", RenderOrder.Interface, drawn));
+        application.RunFrame();
+        Check(graphics.Flat is null && graphics.FromWindow(new Vector2(10, 20)) == new Vector2(10, 20), "the flat layers are the window's");
+
+        var flat = graphics.DrawFlatApart(128, 64);
+        Check((graphics.Width, graphics.Height) == (128, 64) && graphics.DrawFlatApart(128, 64) == flat, "apart, the game's size is the picture's, kept while the size is");
+        Check(flat.PlaceIn(64, 64) == new Viewport(0, 16, 64, 32), $"in the window it keeps its shape, in the middle: {flat.PlaceIn(64, 64)}");
+        Check(graphics.FromWindow(new Vector2(32, 32)) == new Vector2(64, 32) && graphics.FromWindow(new Vector2(0, 16)) == Vector2.Zero,
+              "a place in the window is found on the picture");
+        flat.Opaque = true;
+        application.RunFrame();
+        var window = graphics.ReadPixels();
+        byte Green(int x, int y) => window[(y * 64 + x) * 4 + 1];
+        Check(Green(32, 32) == 255 && Green(32, 4) == 0 && Green(32, 60) == 0, $"it is shown between two bars: {Green(32, 32)}, {Green(32, 4)}");
+
+        application.Send(new Event { Kind = EventKind.Cursor, Cursor = new CursorData { X = 100, Y = 40 } });
+        application.Send(new Event { Kind = EventKind.MouseButton, Button = new ButtonData { Button = MouseButton.Left, Action = KeyAction.Press, X = 100, Y = 40 } });
+        application.RunFrame();
+        Check(application.Input.Mouse.Position == new Vector2(100, 40) && application.Input.Mouse.JustPressed(MouseButton.Left),
+              $"a sent event is heard where it says on the picture: {application.Input.Mouse.Position}");
+
+        graphics.DrawFlatInWindow();
+        application.RunFrame();
+        Check(graphics.Flat is null && (graphics.Width, graphics.Height) == (64, 64) && graphics.ReadPixels()[1] == 255, "and back in the window they fill it");
+    }
+
     private static string ComputeHlsl(string file)
     {
         using var stream = typeof(Program).Assembly.GetManifestResourceStream(file) ?? throw new FileNotFoundException(file);

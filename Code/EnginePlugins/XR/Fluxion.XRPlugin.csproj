@@ -24,6 +24,7 @@
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <EmbeddedResource Include="../../../Data/Base/Shaders/XR/*.fxs;../../../Data/Base/Shaders/Renderer3D/encoding.fxs" LogicalName="Fluxion.XR.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Fluxion.XRPlugin.Tests" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
   </ItemGroup>

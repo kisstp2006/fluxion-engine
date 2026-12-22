@@ -170,13 +170,13 @@ public sealed class CratesGame(bool showViews) : GameState
         }
     }
 
-    /// <summary>Space: every moving body flung up, by writing its velocity.</summary>
+    /// <summary>Space, or a controller's A: every moving body flung up, by writing its velocity.</summary>
     [RunIn(Phase.Fixed)]
     internal sealed class ThrowUp : GameSystem
     {
         protected override void Update()
         {
-            if (!Input.Keyboard.JustPressed(Key.Space)) return;
+            if (!Input.Keyboard.JustPressed(Key.Space) && !Input.Pads.Any.JustPressed(GamepadButton.A)) return;
             foreach (var chunk in World.Entities.Query<RigidBody2D>())
                 foreach (ref var body in chunk.Column<RigidBody2D>(0))
                     if (body.Type == BodyKind.Dynamic) body.LinearVelocity.Y -= Rules.Throw;

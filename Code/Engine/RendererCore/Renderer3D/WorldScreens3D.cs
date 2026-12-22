@@ -83,15 +83,20 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
 
     /// <summary>Where the ray through <paramref name="pointer"/>, in pixels of a picture <paramref name="width"/> by
     /// <paramref name="height"/> seen through <paramref name="camera"/>, meets the nearest screen, for its 2D world's
-    /// controls; nowhere where it meets none, or the 2D world takes no pointer.</summary>
+    /// controls; nowhere where it meets none, or the 2D world takes no pointer. A hand that points
+    /// (<see cref="World2DPointers.HandRay"/>) is asked instead.</summary>
     public void Point(GameWorld world, Transforms3D transforms, in CameraView3D camera, Vector2 pointer, uint width, uint height)
     {
         var pointers = world.ModuleOrAdd<World2DPointers>();
         pointers.Clear();
-        if (_screens.Count == 0 || width == 0 || height == 0 || !Matrix4x4.Invert(camera.PlainViewProjection, out var unseen)) return;
-        var across = new Vector2(pointer.X / width * 2 - 1, 1 - pointer.Y / height * 2);
-        var near = Unproject(across, NearDepth, unseen);
-        var direction = Vector3.Normalize(Unproject(across, FartherDepth, unseen) - near);
+        if (_screens.Count == 0) return;
+        if (pointers.HandRay is not var (near, direction))
+        {
+            if (width == 0 || height == 0 || !Matrix4x4.Invert(camera.PlainViewProjection, out var unseen)) return;
+            var across = new Vector2(pointer.X / width * 2 - 1, 1 - pointer.Y / height * 2);
+            near = Unproject(across, NearDepth, unseen);
+            direction = Vector3.Normalize(Unproject(across, FartherDepth, unseen) - near);
+        }
         foreach (var chunk in world.Entities.Query<Transform3D, World2D, MeshInstance3D>())
         {
             var places = chunk.Column<Transform3D>(0);

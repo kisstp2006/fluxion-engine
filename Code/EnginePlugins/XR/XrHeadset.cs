@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Input;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 using Fluxion.Xr;
@@ -20,24 +21,15 @@ public sealed class XrHeadset : IDisposable
 {
     public const int Left = 0, Right = 1, EyeCount = 2;
 
-    /// <summary>The display's refresh rate asked for when the runtime offers it, in hertz.</summary>
-    public const float WantedRefreshRate = 72f;
-
     /// <summary>How far above the floor a standing player's eyes are taken to be where the runtime has no stage, in
     /// metres: the play space is then the local one moved this far down.</summary>
     public const float GuessedEyeHeight = 1.6f;
 
-    /// <summary>A pose for each hand's aim and grip.</summary>
-    internal const int HandSlots = 4;
-
     /// <summary>The least squared length of the head's facing along the floor that says which way it faces: below it the
     /// head looks less than a tenth of a degree from straight up or down.</summary>
-    private const float LeastLevelFacing = 1e-6f;
+    internal const float LeastLevelFacing = 1e-6f;
 
     private const double NanosecondsPerSecond = 1e9;
-
-    private const string HandActions = "fluxion-rig";
-    private const string AimPath = "/input/aim/pose", GripPath = "/input/grip/pose";
 
     /// <summary>The eyes' colour formats, best first: sRGB before UNORM.</summary>
     internal static readonly Format[] ColorFormats = [Format.Rgba8UnormSrgb, Format.Bgra8UnormSrgb, Format.Rgba8Unorm, Format.Bgra8Unorm];
@@ -62,7 +54,7 @@ public sealed class XrHeadset : IDisposable
     private readonly Device _device;
     private readonly XrInstance _instance;
     /// <summary>Each eye's colour swapchain, then each eye's depth one, which are null without depth.</summary>
-    private readonly Chain?[] _chains = new Chain?[2 * EyeCount];
+    private readonly XrImages?[] _chains = new XrImages?[2 * EyeCount];
     private readonly View[] _views = new View[EyeCount];
     private readonly ProjectionView[] _projection = new ProjectionView[EyeCount];
     private readonly StereoEye3D[] _eyes = new StereoEye3D[EyeCount];
@@ -71,18 +63,17 @@ public sealed class XrHeadset : IDisposable
     private readonly VisibilityMask[] _masks = [new(), new()];
     private readonly HiddenArea3D[] _hidden = [new(), new()];
     private readonly CommandList _clear = new(capacity: 2 * EyeCount);
-    /// <summary>Each hand's aim and grip, as <see cref="SlotOf"/> numbers them: their spaces, and where this frame found
-    /// them.</summary>
-    private readonly XrSpace?[] _handSpaces = new XrSpace?[HandSlots];
-    private readonly Posef[] _hands = new Posef[HandSlots];
-    private readonly bool[] _handsTracked = new bool[HandSlots];
+    private readonly XrSettings _settings;
     private readonly XrFrameRecord _record = new();
     private XrSession? _session;
     /// <summary>The play space, where the head, the hands and the eyes are read and the eyes are shown.</summary>
     private XrSpace? _play;
     private XrSpace? _view;
-    /// <summary>The hands' one action set, in an array as syncing takes it.</summary>
-    private XrActionSet[]? _handSet;
+    private XrControllers? _controllers;
+    /// <summary>The images of the screen the flat layers are shown on, once there is one, and whether one is drawn into this
+    /// frame.</summary>
+    private XrImages? _screen;
+    private bool _screenDrawn;
     private XrFloor _floor = XrFloor.Seated;
     /// <summary>Where recentring put the play space's origin, in the space its floor is measured from.</summary>
     private Posef _centre = Posef.Identity;
@@ -91,8 +82,9 @@ public sealed class XrHeadset : IDisposable
     private bool _frameBegun;
     private bool _disposed;
 
-    private XrHeadset(Device device, XrInstance instance)
+    private XrHeadset(Device device, XrInstance instance, XrSettings settings)
     {
+        _settings = settings;
         _device = device;
         _instance = instance;
     }
@@ -119,6 +111,9 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The format of the eyes' colour images.</summary>
     public Format EyeFormat { get; private set; }
 
+    /// <summary>The floor the play space is on.</summary>
+    public XrFloor Floor => _floor;
+
     /// <summary>The display's refresh rate now, in hertz; 0 where the runtime does not say.</summary>
     public float RefreshRate => _disposed || _session is null ? 0f : _session.RefreshRate;
 
@@ -129,7 +124,7 @@ public sealed class XrHeadset : IDisposable
     public XrFrameTiming Timing => _record.Read(RefreshRate);
 
     /// <summary>How many of the swapchains' images are wrapped as the device's textures.</summary>
-    internal int LiveWrappers => _chains.Sum(chain => chain?.Images.Count(image => !image.IsNone) ?? 0);
+    internal int LiveWrappers => _chains.Sum(chain => chain?.Wrapped ?? 0) + (_screen?.Wrapped ?? 0);
 
     /// <summary>One eye: its size from the opening on, what its lens hides from the session's start, and while
     /// <see cref="IsDrawing"/> its pose in the head's space, its lens and this frame's images.</summary>
@@ -145,7 +140,7 @@ public sealed class XrHeadset : IDisposable
     /// throws; whatever was made before the failure is let go of. Without <paramref name="sameCard"/> the runtime's card is
     /// not compared with the device's, as for the simulated runtime, which names a card no machine has.
     /// </summary>
-    public static XrHeadset? TryOpen(GraphicsDevice graphics, XrRuntime runtime, out string why, bool sameCard = true)
+    public static XrHeadset? TryOpen(GraphicsDevice graphics, XrRuntime runtime, XrSettings settings, out string why, bool sameCard = true)
     {
         var device = graphics.Device;
         if (device.Native is not { } native || BindingOf(device.Backend, native) is not { } binding)
@@ -158,9 +153,10 @@ public sealed class XrHeadset : IDisposable
         {
             var instance = XrInstance.Create(runtime, new InstanceOptions
             {
-                RequiredExtensions = [binding.Extension], Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask],
+                RequiredExtensions = [binding.Extension],
+                Extensions = [XrExtensions.Depth, XrExtensions.RefreshRate, XrExtensions.VisibilityMask, XrExtensions.TouchPlus],
             });
-            headset = new XrHeadset(device, instance);
+            headset = new XrHeadset(device, instance, settings);
             if (headset.Open(binding, native, sameCard) is not { } refused)
             {
                 why = "";
@@ -189,9 +185,6 @@ public sealed class XrHeadset : IDisposable
     /// <summary>Whether the eyes and the head may be read this frame: the runtime vouches for their orientations and
     /// positions. A frame without draws nothing and shows no layer.</summary>
     internal static bool Tracked(ViewStateFlags views, SpaceLocationFlags head) => (views & ViewsValid) == ViewsValid && (head & PlacedValid) == PlacedValid;
-
-    /// <summary>Where a hand's pose is kept among the <see cref="HandSlots"/>.</summary>
-    internal static int SlotOf(XrHand hand, XrHandPose pose) => 2 * (int)hand + (int)pose;
 
     private static GraphicsBinding? BindingOf(Backend backend, NativeDevice native) => backend switch
     {
@@ -225,60 +218,20 @@ public sealed class XrHeadset : IDisposable
         for (var eye = 0; eye < EyeCount; eye++)
         {
             var view = system.Views[eye];
-            MakeChain(eye, session, SwapchainUsageFlags.ColorAttachment, color, OutsideState.RenderTarget, view);
-            if (HasDepth) MakeChain(EyeCount + eye, session, SwapchainUsageFlags.DepthStencilAttachment, DepthFormat, OutsideState.DepthWrite, view);
-            var whole = new Rect2Di { Extent = new Extent2Di { Width = (int)view.RecommendedWidth, Height = (int)view.RecommendedHeight } };
-            _projection[eye].Color = new SwapchainSubImage { Swapchain = ColorOf(eye).Swapchain, Rect = whole };
+            _chains[eye] = new XrImages(_device, session, color, view.RecommendedWidth, view.RecommendedHeight);
+            if (HasDepth) _chains[EyeCount + eye] = new XrImages(_device, session, DepthFormat, view.RecommendedWidth, view.RecommendedHeight);
+            _projection[eye].Color = ColorOf(eye).Whole;
             _eyes[eye].Width = view.RecommendedWidth;
             _eyes[eye].Height = view.RecommendedHeight;
         }
         _play = session.CreateReferenceSpace(ReferenceSpaceType.Local, Posef.Identity);
         _view = session.CreateReferenceSpace(ReferenceSpaceType.View, Posef.Identity);
         _blendMode = system.BlendModes[0];
-        MakeHands(session);
+        _controllers = new XrControllers(_instance, session);
         return null;
     }
 
-    /// <summary>The hands: one action set with an aim and a grip pose for each hand, bound on Touch controllers and attached
-    /// for good, and a space for each hand's aim and grip.</summary>
-    private void MakeHands(XrSession session)
-    {
-        var set = _instance.CreateActionSet(HandActions, "Fluxion rig");
-        _handSet = [set];
-        ulong[] hands = [_instance.StringToPath(XrPaths.LeftHand), _instance.StringToPath(XrPaths.RightHand)];
-        var aim = set.CreateAction("aim", "Aim", ActionType.PoseInput, hands);
-        var grip = set.CreateAction("grip", "Grip", ActionType.PoseInput, hands);
-        _instance.SuggestBindings(XrPaths.OculusTouch,
-        [
-            new(aim, XrPaths.LeftHand + AimPath), new(aim, XrPaths.RightHand + AimPath),
-            new(grip, XrPaths.LeftHand + GripPath), new(grip, XrPaths.RightHand + GripPath),
-        ]);
-        session.AttachActionSets(_handSet);
-        for (var hand = XrHand.Left; hand <= XrHand.Right; hand++)
-            for (var pose = XrHandPose.Aim; pose <= XrHandPose.Grip; pose++)
-                _handSpaces[SlotOf(hand, pose)] = session.CreateActionSpace(pose == XrHandPose.Aim ? aim : grip, hands[(int)hand], Posef.Identity);
-    }
-
-    /// <summary>A swapchain of one layer at the eye's recommended size, kept at <paramref name="slot"/> before its images are
-    /// wrapped as the device's textures, so that a wrap that fails still leaves everything to <see cref="Dispose"/>.</summary>
-    private void MakeChain(int slot, XrSession session, SwapchainUsageFlags usage, Format format, OutsideState state, ViewConfigurationView view)
-    {
-        var swapchain = session.CreateSwapchain(new SwapchainDesc
-        {
-            Usage = usage, Format = _device.NativeFormat(format), Width = view.RecommendedWidth, Height = view.RecommendedHeight,
-            SampleCount = 1, FaceCount = 1, ArraySize = 1, MipCount = 1,
-        });
-        var chain = _chains[slot] = new Chain(swapchain, new Texture[swapchain.Images.Length]);
-        for (var index = 0; index < chain.Images.Length; index++)
-            chain.Images[index] = _device.Wrap(new OutsideTextureDesc
-            {
-                Image = swapchain.Images[index],
-                Texture = new TextureDesc { Dimension = Dimension.D2, Width = view.RecommendedWidth, Height = view.RecommendedHeight, Format = format, Usage = Usage.RenderTarget },
-                State = state,
-            }, "headset image");
-    }
-
-    private Chain ColorOf(int eye) => _chains[eye]!;
+    private XrImages ColorOf(int eye) => _chains[eye]!;
 
     /// <summary>
     /// Takes the runtime's events and, while the session runs, waits for and begins the next frame, noting for
@@ -290,7 +243,7 @@ public sealed class XrHeadset : IDisposable
     public void BeginFrame()
     {
         IsDrawing = false;
-        Array.Clear(_handsTracked);
+        _controllers?.LetGo();
         if (IsLost || _session is not { } session) return;
         TakeEvents(session);
         if (_instance.IsLost) Lose(InstanceLost);
@@ -303,7 +256,7 @@ public sealed class XrHeadset : IDisposable
         _record.Waited(System.Diagnostics.Stopwatch.GetTimestamp(), _frame.ShouldRender, DisplayPeriod(session));
         if (session.BeginFrame() < 0) return;
         _frameBegun = true;
-        if (session.State == SessionState.Focused) LocateHands(session);
+        if (session.State == SessionState.Focused) _controllers!.Read(_play!, _frame.PredictedDisplayTime);
         if (session.State is not (SessionState.Visible or SessionState.Focused) || !_frame.ShouldRender) return;
 
         var time = _frame.PredictedDisplayTime;
@@ -311,10 +264,10 @@ public sealed class XrHeadset : IDisposable
             !Tracked(viewsFound, head.Flags)) return;
         Head = head.Pose;
         for (var slot = 0; slot < _chains.Length; slot++)
-            if (_chains[slot] is { } chain && !Acquire(chain))
+            if (_chains[slot] is { } chain && !chain.Acquire())
             {
                 // The images taken so far go back, so that the next frame finds them.
-                for (var taken = 0; taken < slot; taken++) _chains[taken]?.Swapchain.Release();
+                for (var taken = 0; taken < slot; taken++) _chains[taken]?.Release();
                 return;
             }
 
@@ -346,9 +299,11 @@ public sealed class XrHeadset : IDisposable
     /// Ends the frame <see cref="BeginFrame"/> began, and nothing when it began none. While drawing, the colour images are
     /// cleared black unless <paramref name="drawn"/>, the device's work is handed to the GPU once, the images go back to the
     /// runtime and the eyes are shown as a projection layer, with their depth when drawn, the camera's planes
-    /// <paramref name="near"/> and <paramref name="far"/> metres away.
+    /// <paramref name="near"/> and <paramref name="far"/> metres away; a <paramref name="far"/> of 0 says there is none. The
+    /// flat layers, where <see cref="BeginScreen"/> took an image for them, lie where <paramref name="screen"/> is: over the
+    /// eyes, or, on a 2D game's big screen, under them, seen where the eyes are clear.
     /// </summary>
-    public void EndFrame(bool drawn, float near, float far)
+    internal void EndFrame(bool drawn, float near, float far, XrScreen? screen = null)
     {
         if (!_frameBegun || _session is not { } session) return;
         _frameBegun = false;
@@ -361,11 +316,34 @@ public sealed class XrHeadset : IDisposable
             var released = true;
             foreach (var chain in _chains)
                 if (chain is not null)
-                    released &= chain.Swapchain.Release() >= 0;
-            if (released) AddProjection(session, drawn && HasDepth, near, far);
+                    released &= chain.Release();
+            var screenShown = _screenDrawn && _screen!.Release() && screen is not null;
+            _screenDrawn = false;
+            var under = screenShown && screen!.IsBig;
+            if (under) AddScreen(session, screen!);
+            if (released) AddProjection(session, drawn && HasDepth && far > 0, near, far, under ? CompositionLayerFlags.BlendTextureSourceAlpha : default);
+            if (screenShown && !under) AddScreen(session, screen!);
         }
         session.EndFrame(_frame.PredictedDisplayTime, _blendMode);
         _record.Ended();
+    }
+
+    /// <summary>The image the flat layers' screen was last drawn into, for the tests.</summary>
+    internal Texture ScreenImage => _screen?.Current ?? default;
+
+    /// <summary>While <see cref="IsDrawing"/>, the image of <see cref="EyeFormat"/> to draw the flat layers' screen into,
+    /// <paramref name="width"/> by <paramref name="height"/> pixels; none where the runtime refuses one.</summary>
+    internal Texture BeginScreen(uint width, uint height)
+    {
+        if (!IsDrawing || _session is not { } session) return default;
+        if (_screen?.Width != width || _screen.Height != height)
+        {
+            _screen?.Dispose();
+            _screen = null;
+            _screen = new XrImages(_device, session, EyeFormat, width, height);
+        }
+        _screenDrawn = _screen.Acquire();
+        return _screenDrawn ? _screen.Current : default;
     }
 
     /// <summary>The display's period in seconds, from the session's refresh rate, or as the runtime predicted it for this
@@ -383,13 +361,16 @@ public sealed class XrHeadset : IDisposable
         if (renderer.TryReadStereoMilliseconds(out var frame, out _)) _record.FrameTook(frame);
     }
 
-    /// <summary>Where a hand aims or is held in the play space this frame; false unless the game has the focus and the
-    /// runtime tracks the hand.</summary>
-    public bool Hand(XrHand hand, XrHandPose pose, out Posef placed)
+    /// <summary>What a hand's controller holds and where it is this frame; nothing unless the game has the focus.</summary>
+    public XrHandInput Hand(XrHand hand) => _controllers is null ? default : _controllers[hand];
+
+    /// <summary>The hands' controllers as one gamepad, connected while the session runs.</summary>
+    internal PadReading AsPad() => _controllers?.AsPad(IsRunning) ?? default;
+
+    /// <summary>Buzzes a hand for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from 0 to 1.</summary>
+    public void Buzz(XrHand hand, float strength, float seconds)
     {
-        var slot = SlotOf(hand, pose);
-        placed = _hands[slot];
-        return _handsTracked[slot];
+        if (IsRunning) _controllers?.Buzz(hand, strength, seconds);
     }
 
     /// <summary>Places the play space on <paramref name="floor"/>, forgetting any recentring, between frames. Seated, it is
@@ -444,15 +425,6 @@ public sealed class XrHeadset : IDisposable
         Position = outer.Position + Vector3.Transform(inner.Position, outer.Orientation),
     };
 
-    /// <summary>Reads the hands' actions and finds each hand's aim and grip in the play space at this frame's time.</summary>
-    private void LocateHands(XrSession session)
-    {
-        if (_handSet is null || session.SyncActions(_handSet) < 0) return;
-        for (var slot = 0; slot < HandSlots; slot++)
-            if (_handSpaces[slot]!.Locate(_play!, _frame.PredictedDisplayTime, out var hand) >= 0 && (hand.Flags & PlacedValid) == PlacedValid)
-                (_hands[slot], _handsTracked[slot]) = (hand.Pose, true);
-    }
-
     /// <summary>Lets go of the wrapped images, then the swapchains, the spaces, the session, the hands' actions and the
     /// instance. Disposing again does nothing.</summary>
     public void Dispose()
@@ -460,19 +432,16 @@ public sealed class XrHeadset : IDisposable
         if (_disposed) return;
         _disposed = true;
         IsDrawing = false;
-        Array.Clear(_handsTracked);
-        foreach (var chain in _chains)
-            for (var index = 0; index < (chain?.Images.Length ?? 0); index++)
-            {
-                if (!chain!.Images[index].IsNone) _device.Destroy(chain.Images[index]);
-                chain.Images[index] = default;
-            }
-        foreach (var chain in _chains) chain?.Swapchain.Dispose();
-        foreach (var hand in _handSpaces) hand?.Dispose();
+        _controllers?.LetGo();
+        // Every wrapped image goes before the first swapchain does.
+        XrImages?[] all = [.. _chains, _screen];
+        foreach (var images in all) images?.Unwrap();
+        foreach (var images in all) images?.Dispose();
+        _controllers?.Dispose();
         _view?.Dispose();
         _play?.Dispose();
         _session?.Dispose();
-        if (_handSet is [var set]) set.Dispose();
+        _controllers?.DisposeActions();
         _instance.Dispose();
     }
 
@@ -548,23 +517,20 @@ public sealed class XrHeadset : IDisposable
         IsLost = true;
     }
 
-    /// <summary>Asks for <see cref="WantedRefreshRate"/> where the runtime offers it; a refusal leaves the display at the
+    /// <summary>Asks for the project's refresh rate where the runtime offers it; a refusal leaves the display at the
     /// runtime's rate and the session as it is.</summary>
-    private static void AskForRefreshRate(XrSession session)
+    private void AskForRefreshRate(XrSession session)
     {
-        if (!session.RefreshRates.Contains(WantedRefreshRate)) return;
+        if (!session.RefreshRates.Contains(_settings.RefreshRate)) return;
         try
         {
-            session.RequestRefreshRate(WantedRefreshRate);
+            session.RequestRefreshRate(_settings.RefreshRate);
         }
         catch (XrException refused)
         {
             Log.Warning($"The headset keeps the runtime's refresh rate: {refused.Message}");
         }
     }
-
-    private static bool Acquire(Chain chain) =>
-        chain.Swapchain.Acquire(out chain.Index) >= 0 && chain.Swapchain.Wait() == XrResult.Success;
 
     private void ClearColor()
     {
@@ -577,28 +543,22 @@ public sealed class XrHeadset : IDisposable
         _device.Submit(_clear);
     }
 
-    private void AddProjection(XrSession session, bool withDepth, float near, float far)
+    private void AddScreen(XrSession session, XrScreen screen) =>
+        session.Layers.AddQuad(_play!, _screen!.Whole, screen.Pose, screen.Size, flags: CompositionLayerFlags.BlendTextureSourceAlpha);
+
+    private void AddProjection(XrSession session, bool withDepth, float near, float far, CompositionLayerFlags flags)
     {
         for (var eye = 0; eye < EyeCount; eye++)
         {
             ref var view = ref _projection[eye];
             view.Pose = _views[eye].Pose;
             view.Fov = _views[eye].Fov;
-            view.Depth = withDepth ? new SwapchainSubImage { Swapchain = _chains[EyeCount + eye]!.Swapchain, Rect = view.Color.Rect } : default;
+            view.Depth = withDepth ? _chains[EyeCount + eye]!.Whole : default;
             view.MaxDepth = 1f;
             // Depth is reversed, one at the near plane, so the runtime's near end of the range is the camera's far plane.
             view.NearZ = far;
             view.FarZ = near;
         }
-        session.Layers.AddProjection(_play!, _projection);
-    }
-
-    /// <summary>A swapchain, its images as the device's textures, and the one acquired this frame.</summary>
-    private sealed class Chain(XrSwapchain swapchain, Texture[] images)
-    {
-        public XrSwapchain Swapchain { get; } = swapchain;
-        public Texture[] Images { get; } = images;
-        public uint Index;
-        public Texture Current => Images[Index];
+        session.Layers.AddProjection(_play!, _projection, flags);
     }
 }

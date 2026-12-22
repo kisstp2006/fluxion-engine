@@ -46,6 +46,9 @@ public sealed class Pads : IScriptCurrent<Pads>
     /// <summary>The controller in a slot, from nought.</summary>
     public PadView this[int slot] => new(this, slot);
 
+    /// <summary>A headset's two hand controllers, as one controller.</summary>
+    public PadView Headset => new(this, InputBinding.HeadsetPad);
+
     /// <summary>Every connected controller at once: a button any of them holds, the stick leaning furthest.</summary>
     public PadView Any => new(this, InputBinding.AnyPad);
 
@@ -102,12 +105,39 @@ public sealed class Pads : IScriptCurrent<Pads>
         }
     }
 
+    private PadReading _headset;
+    private int _headsetSlot = NoSlot;
+    private const int NoSlot = int.MinValue;
+
+    /// <summary>What a headset's hand controllers hold, for the next <see cref="Read"/>: they take the first slot no other
+    /// controller is in, so a game made for a controller hears them too. Not connected, the slot is let go.</summary>
+    public void ReadHeadset(in PadReading held) => _headset = held;
+
+    private int SlotForHeadset(ReadOnlySpan<Gamepad> devices)
+    {
+        bool Free(ReadOnlySpan<Gamepad> all, int slot) => slot >= all.Length || !all[slot].Connected;
+        if (!_headset.Connected) return NoSlot;
+        if (_headsetSlot != NoSlot && Free(devices, _headsetSlot)) return _headsetSlot;
+        for (var slot = 0; slot < MaxCount; slot++)
+            if (Free(devices, slot)) return slot;
+        return NoSlot;
+    }
+
+    /// <summary>The slot a binding's controller is in now.</summary>
+    private int SlotOf(int pad) => pad == InputBinding.HeadsetPad ? _headsetSlot : pad;
+
     /// <summary>The controllers as the platform last read them. An unplugged one lets go of everything.</summary>
     public void Read(ReadOnlySpan<Gamepad> devices)
     {
         Span<float> axes = stackalloc float[AxisCount];
+        _headsetSlot = SlotForHeadset(devices);
         for (var slot = 0; slot < MaxCount; slot++)
         {
+            if (slot == _headsetSlot)
+            {
+                ReadSlot(slot, connected: true, _headset.Down, _headset.Axes);
+                continue;
+            }
             var connected = slot < devices.Length && devices[slot].Connected;
             // An empty slot that stays empty, most of the sixteen: skipped before anything is cleared or called.
             ref readonly var state = ref _pads[slot];
@@ -165,6 +195,7 @@ public sealed class Pads : IScriptCurrent<Pads>
 
     internal ReadOnlySpan<PadState> States(int slot)
     {
+        slot = SlotOf(slot);
         if (slot == InputBinding.AnyPad) return _pads;
         return (uint)slot < MaxCount ? _pads.AsSpan(slot, 1) : [];
     }
@@ -178,6 +209,7 @@ public sealed class Pads : IScriptCurrent<Pads>
             if (_anyStale) Gather();
             return ref _any;
         }
+        slot = SlotOf(slot);
         if ((uint)slot < MaxCount) return ref _pads[slot];
         return ref NoPad;
     }
@@ -190,6 +222,7 @@ public sealed class Pads : IScriptCurrent<Pads>
             if (_anyStale) Gather();
             return direction == AxisDirection.Negative ? _anyNegative[(int)axis] : _any.Axes[(int)axis];
         }
+        slot = SlotOf(slot);
         if ((uint)slot >= MaxCount || !_pads[slot].Connected) return 0;
         var value = _pads[slot].Axes[(int)axis];
         return MathF.Max(direction == AxisDirection.Negative ? -value : value, 0);
@@ -279,6 +312,24 @@ public sealed class Pads : IScriptCurrent<Pads>
 internal struct PadAxes
 {
     private float _element;
+}
+
+/// <summary>What a controller the platform does not know holds now: its buttons and how far its axes are pushed.</summary>
+public struct PadReading
+{
+    internal ushort Down;
+    internal PadAxes Axes;
+
+    public bool Connected { get; set; }
+
+    public void Hold(GamepadButton button, bool held)
+    {
+        if (held) Down |= Pads.ButtonBit(button);
+        else Down &= (ushort)~Pads.ButtonBit(button);
+    }
+
+    /// <summary>A stick's axis from -1 to 1, down and right positive; a trigger from 0 to 1.</summary>
+    public void Push(GamepadAxis axis, float value) => Axes[(int)axis] = value;
 }
 
 /// <summary>One controller slot as it stood at the top of this frame. Buttons are a bit each.</summary>

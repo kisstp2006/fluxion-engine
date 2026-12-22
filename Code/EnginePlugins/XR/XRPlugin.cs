@@ -7,10 +7,10 @@ using Fluxion.Xr;
 
 namespace Fluxion.Plugins.XR;
 
-/// <summary>The 3D world in an OpenXR headset. Turned on by <c>"XR"</c> in <c>plugins.enabled</c> or by
+/// <summary>The game in an OpenXR headset. Turned on by <c>"XR"</c> in <c>plugins.enabled</c> or by
 /// <c>--plugin XR</c>; <see cref="XrService"/> opens the headset and says why when the game stays on the monitor.</summary>
 [Plugin("XR", Version = "1.0.0", MinimumEngine = "0.5",
-        Description = "The 3D world in an OpenXR headset: both eyes drawn by the 3D renderer into the runtime's images at the headset's pace, the monitor mirroring the left eye, and the camera and controllers following the head and hands.")]
+        Description = "The game in an OpenXR headset: a 3D world all round the player with its interface on a panel, a 2D game on a big screen, the camera and controllers following the head and hands, and the monitor mirroring it.")]
 [DependsOn(typeof(Renderer3DPlugin))]
 public sealed class XRPlugin : GamePlugin;
 
@@ -24,14 +24,18 @@ public sealed class XRPlugin : GamePlugin;
 /// renderer is made ready for the eyes as the session begins, the frames are timed on the GPU as they go, and the log says
 /// how they came when the headset closes. While the session runs the window only mirrors the left eye: it is black from
 /// the session's beginning until the first eye is drawn, and stays black on a runtime that keeps the session from being
-/// shown; a session begun again shows the last one's last eye until it draws its own.
+/// shown; a session begun again shows the last one's last eye until it draws its own. The game's flat layers are shown
+/// on a screen in the headset, where the hands are its mouse, and in every game the hands are a gamepad.
 /// </summary>
-public sealed class XrService(GameApplication application) : GameService
+public sealed class XrService(GameApplication application, XrSettings settings) : GameService
 {
     private const string NoGraphics = "the game has no graphics device";
     private const string NoRenderer = "the 3D renderer does not run on the game's graphics device";
 
+    private readonly XrFlatLayers _flat = new(application, settings);
     private bool _tried;
+    /// <summary>Whether the game has a 3D world to draw this frame.</summary>
+    private bool _surrounded;
     /// <summary>The 3D world's renderer, which draws the eyes while the headset is open; null with none.</summary>
     private SceneRenderer3D? _renderer;
 
@@ -43,6 +47,20 @@ public sealed class XrService(GameApplication application) : GameService
 
     /// <summary>Why the game is on the monitor; null while the headset shows it, and before the first frame.</summary>
     public string? MonitorReason { get; private set; }
+
+    /// <summary>Buzzes a hand's controller for <paramref name="seconds"/> as hard as <paramref name="strength"/> says, from
+    /// 0 to 1; nothing without a headset.</summary>
+    public void Buzz(XrHand hand, float strength, float seconds) => Headset?.Buzz(hand, strength, seconds);
+
+    /// <summary>The screen of a 2D game goes back in front of the player, and a 3D game's play space is centred on them.</summary>
+    public void Recenter()
+    {
+        _flat.Screen.PlaceAgain();
+        if (application.State?.World is { } world) world.ModuleOrAdd<XrTracking3D>().RecenterWanted = true;
+    }
+
+    /// <summary>Where the flat layers are shown, for the tests.</summary>
+    internal XrFlatLayers Flat => _flat;
 
     protected override void Start()
     {
@@ -60,6 +78,8 @@ public sealed class XrService(GameApplication application) : GameService
         }
         else if (Headset is { } headset) TakeFrame(headset, tracking);
         tracking?.Fill(Headset);
+        if (tracking is not null) tracking.PointingHand = _flat.Pointer.Hand;
+        if (settings.ControllersAsGamepad) application.Input.Pads.ReadHeadset(Headset?.AsPad() ?? default);
     }
 
     private void TakeFrame(XrHeadset headset, XrTracking3D? tracking)
@@ -84,12 +104,18 @@ public sealed class XrService(GameApplication application) : GameService
         // size, and draws the world itself before and once the session stops.
         application.Graphics!.PacedElsewhere = headset.IsRunning;
         _renderer!.Mirroring = headset.IsRunning;
+        _surrounded = HasWorld3D();
+        _flat.Begin(headset, _surrounded, (float)application.LastFrameSeconds);
     }
 
-    /// <summary>The renderer made ready for the eyes as the session begins, before its first frame.</summary>
+    private bool HasWorld3D() =>
+        application.State is { } state && state.World.TryGetModule<Scene3D>(out var scene) && scene.TryFindCamera(out _, out _, out _);
+
+    /// <summary>The renderer made ready for the eyes as the session begins, before its first frame, where there is a world
+    /// for it to draw.</summary>
     private void Began()
     {
-        if (Headset is { } headset && _renderer is { } renderer && application.Graphics is { } graphics)
+        if (HasWorld3D() && Headset is { } headset && _renderer is { } renderer && application.Graphics is { } graphics)
             renderer.PrepareEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), headset.EyeFormat);
     }
 
@@ -97,10 +123,15 @@ public sealed class XrService(GameApplication application) : GameService
     {
         if (Headset is not { } headset) return;
         float near = 0, far = 0;
-        var drawn = headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics &&
-                    renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
-        headset.EndFrame(drawn, near, far);
-        if (drawn) headset.TimeFrame(_renderer!);
+        var world = false;
+        if (headset.IsDrawing && _renderer is { } renderer && application.Graphics is { } graphics)
+        {
+            world = _surrounded && renderer.RenderEyes(graphics, headset.Eye(XrHeadset.Left), headset.Eye(XrHeadset.Right), out near, out far);
+            if (!_surrounded) _flat.DrawRoom(headset, headset.Floor);
+            _flat.DrawScreen(headset);
+        }
+        headset.EndFrame(world || !_surrounded, near, far, _flat.Screen);
+        if (world) headset.TimeFrame(_renderer!);
     }
 
     private void Open()
@@ -121,7 +152,7 @@ public sealed class XrService(GameApplication application) : GameService
             OnMonitor(missing);
             return;
         }
-        Headset = XrHeadset.TryOpen(graphics, runtime, out var why, sameCard: RuntimeForTests is null);
+        Headset = XrHeadset.TryOpen(graphics, runtime, settings, out var why, sameCard: RuntimeForTests is null);
         if (Headset is null)
         {
             OnMonitor(why);
@@ -144,6 +175,7 @@ public sealed class XrService(GameApplication application) : GameService
     private void Close()
     {
         if (Headset is { } headset) Log.Info(headset.Timing.ToString());
+        _flat.End();
         Headset?.Dispose();
         Headset = null;
         if (application.Graphics is { } graphics) graphics.PacedElsewhere = false;
@@ -161,5 +193,6 @@ public sealed class XrService(GameApplication application) : GameService
         application.FrameStarting -= FrameStarting;
         application.FrameDrawn -= FrameDrawn;
         Close();
+        _flat.Dispose();
     }
 }

@@ -9,8 +9,7 @@ namespace Fluxion.Plugins.XR;
 /// as asked before the frame locates anything in it.</summary>
 public sealed class XrTracking3D : WorldModule
 {
-    private readonly Posef[] _hands = new Posef[XrHeadset.HandSlots];
-    private readonly bool[] _handsTracked = new bool[XrHeadset.HandSlots];
+    private readonly XrHandInput[] _hands = new XrHandInput[XrControllers.HandCount];
 
     /// <summary>The head in the play space, as last tracked.</summary>
     public Posef Head { get; internal set; } = Posef.Identity;
@@ -21,6 +20,9 @@ public sealed class XrTracking3D : WorldModule
     /// <summary>Whether a headset is open: only then is a game without a rig given one.</summary>
     public bool HeadsetOpen { get; internal set; }
 
+    /// <summary>The hand whose ray the game takes for its pointer: the one that pulled its trigger last.</summary>
+    public XrHand PointingHand { get; internal set; } = XrHand.Right;
+
     /// <summary>The floor the origin asks for, taken as the next frame starts, and whether it asks to be recentred, kept
     /// until the headset has.</summary>
     internal XrFloor FloorWanted;
@@ -28,13 +30,16 @@ public sealed class XrTracking3D : WorldModule
 
     protected override void Initialize() { }
 
+    /// <summary>What a hand's controller holds and where it is; nothing unless the game has the focus.</summary>
+    public ref readonly XrHandInput Hand(XrHand hand) => ref _hands[(int)hand];
+
     /// <summary>Where a hand aims or is held in the play space this frame; false unless the game has the focus and the
     /// runtime tracks the hand.</summary>
     public bool TryHand(XrHand hand, XrHandPose pose, out Posef placed)
     {
-        var slot = XrHeadset.SlotOf(hand, pose);
-        placed = _hands[slot];
-        return _handsTracked[slot];
+        ref readonly var held = ref _hands[(int)hand];
+        placed = pose == XrHandPose.Aim ? held.Aim : held.Grip;
+        return pose == XrHandPose.Aim ? held.AimTracked : held.GripTracked;
     }
 
     /// <summary>What <paramref name="headset"/> saw this frame; with none, nothing is tracked.</summary>
@@ -43,11 +48,6 @@ public sealed class XrTracking3D : WorldModule
         HeadsetOpen = headset is not null;
         Running = headset is { IsRunning: true };
         if (headset is not null) Head = headset.Head;
-        for (var hand = XrHand.Left; hand <= XrHand.Right; hand++)
-            for (var pose = XrHandPose.Aim; pose <= XrHandPose.Grip; pose++)
-            {
-                var slot = XrHeadset.SlotOf(hand, pose);
-                _handsTracked[slot] = headset is not null && headset.Hand(hand, pose, out _hands[slot]);
-            }
+        for (var hand = XrHand.Left; hand <= XrHand.Right; hand++) _hands[(int)hand] = headset?.Hand(hand) ?? default;
     }
 }

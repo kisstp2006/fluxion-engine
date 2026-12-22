@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
+using System.Reflection;
 using Fluxion.Core.Configuration;
 using Fluxion.Platform;
 using Fluxion.Rhi;
@@ -32,6 +34,10 @@ public abstract class RenderLayer
 
     /// <summary>Whether this layer draws to the frame target and consumes its clear.</summary>
     public virtual bool WritesTarget => true;
+
+    /// <summary>Whether it draws the 3D world, which a headset shows all round the player; the others are flat, and it shows
+    /// them on a screen (<see cref="GraphicsDevice.Flat"/>).</summary>
+    public virtual bool Surrounds => false;
 
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
@@ -76,8 +82,8 @@ public sealed class GraphicsDevice : IDisposable
     {
         Device = device;
         _glContext = glContext;
-        Width = Math.Max(width, 1);
-        Height = Math.Max(height, 1);
+        _windowWidth = Math.Max(width, 1);
+        _windowHeight = Math.Max(height, 1);
         _syncChanged = _ => ApplyPresentMode();
         VerticalSync.Changed += _syncChanged;
     }
@@ -110,8 +116,12 @@ public sealed class GraphicsDevice : IDisposable
     }
 
     public Device Device { get; }
-    public uint Width { get; private set; }
-    public uint Height { get; private set; }
+    /// <summary>The size the game draws its flat layers at: the window's, or the <see cref="Flat"/> picture's.</summary>
+    public uint Width => Flat?.Width ?? _windowWidth;
+    public uint Height => Flat?.Height ?? _windowHeight;
+    private uint _windowWidth, _windowHeight;
+    /// <summary>The flat layers' own picture while a headset shows them; null while they are drawn into the window.</summary>
+    public FlatPicture? Flat { get; private set; }
     public Color4 ClearColor { get; set; } = Color4.Black;
     /// <summary>Frames drawn into a texture of the device's own, which <see cref="ReadPixels"/> reads, instead of the
     /// window.</summary>
@@ -196,7 +206,7 @@ public sealed class GraphicsDevice : IDisposable
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
         _offscreen = Device.CreateTexture(new TextureDesc
         {
-            Dimension = Dimension.D2, Width = Width, Height = Height, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+            Dimension = Dimension.D2, Width = _windowWidth, Height = _windowHeight, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
         }, label: "frame");
     }
 
@@ -211,14 +221,41 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>The window's new size in pixels.</summary>
     public void Resize(uint width, uint height)
     {
-        if (width == 0 || height == 0 || (width == Width && height == Height)) return;
-        (Width, Height) = (width, height);
+        if (width == 0 || height == 0 || (width == _windowWidth && height == _windowHeight)) return;
+        (_windowWidth, _windowHeight) = (width, height);
         if (_surface.IsNone) MakeOffscreen();
         else Device.Resize(_surface, width, height);
     }
 
-    /// <summary>The frame: each layer in order, the first clearing the target, then the picture shown.</summary>
-    public void DrawFrame()
+    /// <summary>From the next frame on, the flat layers are drawn into a picture of their own, <paramref name="width"/> by
+    /// <paramref name="height"/> pixels, which the window shows too. The game lays itself out for that size.</summary>
+    public FlatPicture DrawFlatApart(uint width, uint height)
+    {
+        if (Flat is { } made && made.Width == width && made.Height == height) return made;
+        DrawFlatInWindow();
+        return Flat = new FlatPicture(this, width, height);
+    }
+
+    /// <summary>The flat layers go back into the window.</summary>
+    public void DrawFlatInWindow()
+    {
+        Flat?.Dispose();
+        Flat = null;
+    }
+
+    /// <summary>A point of the window, in its pixels, where the game draws its flat layers.</summary>
+    public Vector2 FromWindow(Vector2 point)
+    {
+        if (Flat is not { } flat || flat.PlaceIn(_windowWidth, _windowHeight) is not { Width: > 0 } place) return point;
+        return (point - new Vector2(place.X, place.Y)) * (flat.Width / place.Width);
+    }
+
+    /// <summary>The window, or the texture drawn into instead of one.</summary>
+    private RenderTarget WindowTarget(Color4? clear) => new(_surface, _offscreen, _windowWidth, _windowHeight, clear);
+
+    /// <summary>The frame: each layer in order, the first clearing the target, then the picture shown. A window that is not
+    /// <paramref name="windowShown"/> gets nothing, and the flat layers are drawn only into their own picture.</summary>
+    public void DrawFrame(bool windowShown = true)
     {
         if (!_sorted)
         {
@@ -228,21 +265,36 @@ public sealed class GraphicsDevice : IDisposable
             _layers.AddRange(ordered);
             _sorted = true;
         }
-        Color4? clear = ClearColor;
         World3D = null;
+        var (window, flat) = (WindowTarget(ClearColor), WindowTarget(ClearColor));
+        if (Flat is { } apart) flat = new RenderTarget(default, apart.Texture, apart.Width, apart.Height, apart.ClearColor(ClearColor));
         foreach (var layer in _layers)
         {
-            layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, clear));
-            if (layer.WritesTarget) clear = null;
+            // Without a picture of their own, the flat layers and the world share the window and its one clear.
+            var surrounds = layer.Surrounds && Flat is not null;
+            if (surrounds && !windowShown) continue;
+            ref var target = ref surrounds ? ref window : ref flat;
+            layer.Render(this, target);
+            if (layer.WritesTarget) target = target with { Clear = null };
         }
-        if (clear is not null)
+        ClearIfUntouched(flat);
+        if (!windowShown) return;
+        if (Flat is not null)
         {
-            _clearOnly.Clear();
-            _clearOnly.BeginPass(new RenderTarget(_surface, _offscreen, Width, Height, clear).Pass());
-            _clearOnly.EndPass();
-            Device.Submit(_clearOnly);
+            ClearIfUntouched(window);
+            Flat.Show(window);
         }
         if (!_surface.IsNone) Device.Present(_surface);
+    }
+
+    /// <summary>Clears a target no layer drew into.</summary>
+    private void ClearIfUntouched(in RenderTarget target)
+    {
+        if (target.Clear is null) return;
+        _clearOnly.Clear();
+        _clearOnly.BeginPass(target.Pass());
+        _clearOnly.EndPass();
+        Device.Submit(_clearOnly);
     }
 
     /// <summary>A frame of <paramref name="layer"/> alone on black: what the engine shows when the game's own layers
@@ -250,7 +302,7 @@ public sealed class GraphicsDevice : IDisposable
     public void DrawOnly(RenderLayer layer)
     {
         World3D = null;
-        layer.Render(this, new RenderTarget(_surface, _offscreen, Width, Height, Color4.Black));
+        layer.Render(this, WindowTarget(Color4.Black));
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
@@ -258,7 +310,7 @@ public sealed class GraphicsDevice : IDisposable
     public byte[] ReadPixels()
     {
         if (_offscreen.IsNone) throw new InvalidOperationException("only a device drawing into a texture of its own can read its frame");
-        var pixels = new byte[(int)(Width * Height * BytesPerPixel)];
+        var pixels = new byte[(int)(_windowWidth * _windowHeight * BytesPerPixel)];
         Device.ReadTexture(_offscreen, pixels);
         return pixels;
     }
@@ -266,9 +318,45 @@ public sealed class GraphicsDevice : IDisposable
     /// <summary>Writes the last frame as a PNG.</summary>
     public void SaveCapture(string path)
     {
-        var png = Fluxion.Image.Image.EncodePng(ReadPixels(), (int)Width, (int)Height);
+        var png = Fluxion.Image.Image.EncodePng(ReadPixels(), (int)_windowWidth, (int)_windowHeight);
         if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
         File.WriteAllBytes(path, png);
+    }
+
+    private const string IncludeMark = "#include \"";
+
+    /// <summary>The text of a shader file built into <paramref name="assembly"/>, with the files it includes, which are
+    /// built in under names that start alike.</summary>
+    public static string ReadShader(Assembly assembly, string resource)
+    {
+        using var stream = assembly.GetManifestResourceStream(resource) ?? throw new InvalidOperationException($"no {resource} in {assembly.GetName().Name}");
+        using var reader = new StreamReader(stream);
+        var text = new System.Text.StringBuilder();
+        while (reader.ReadLine() is { } line)
+        {
+            if (!line.StartsWith(IncludeMark, StringComparison.Ordinal))
+            {
+                text.AppendLine(line);
+                continue;
+            }
+            var folder = resource[..(resource.LastIndexOf('.', resource.LastIndexOf('.') - 1) + 1)];
+            text.Append(ReadShader(assembly, folder + line[IncludeMark.Length..line.LastIndexOf('"')]));
+        }
+        return text.ToString();
+    }
+
+    /// <summary>A pipeline that covers a picture of <paramref name="format"/> with one triangle, coloured by the shader
+    /// built into <paramref name="assembly"/> as <paramref name="resource"/>.</summary>
+    public Pipeline CreatePicturePipeline(Assembly assembly, string resource, Format format, BlendState blend = default)
+    {
+        var (shader, module) = CreateShader(ReadShader(assembly, resource), resource);
+        var pipeline = Device.CreatePipeline(new PipelineSetup
+        {
+            Shader = shader, Cull = Cull.None, Blend = blend, ColorFormats = [format], Label = resource,
+            UniformBlocks = [.. module.Blocks.Select(block => block.Name)], Textures = [.. module.Textures.Select(texture => texture.Name)],
+        });
+        Device.Destroy(shader);
+        return pipeline;
     }
 
     /// <summary>A shader of the engine's language (<c>.fxs</c>), compiled for this device's backend.</summary>
@@ -302,6 +390,7 @@ public sealed class GraphicsDevice : IDisposable
         VerticalSync.Changed -= _syncChanged;
         foreach (var layer in _layers.OfType<IDisposable>().ToList()) layer.Dispose();
         _layers.Clear();
+        Flat?.Dispose();
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
         if (!_surface.IsNone) Device.Destroy(_surface);
         Device.Dispose();

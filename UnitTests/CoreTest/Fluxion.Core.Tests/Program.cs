@@ -352,6 +352,7 @@ internal static partial class Program
         HandlesAllocateNothing();
         KeysAndButtons();
         Controllers();
+        HeadsetPad();
         Actions();
         FixedClock();
         InputMapFile();
@@ -374,6 +375,7 @@ internal static partial class Program
         OldScenesRead();
         NewProjects();
         GraphicsCaptured();
+        FlatLayersApart();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();
