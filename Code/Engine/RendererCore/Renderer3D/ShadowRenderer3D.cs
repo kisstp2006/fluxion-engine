@@ -487,7 +487,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// last made larger, what the last still round and the moving casters drew.</summary>
     private void TakeReadBack()
     {
-        if (!_reading || !_device.TryTake<uint>(_readBack, _readWords)) return;
+        if (!_reading || !SceneRenderer3D.TryTake(_device, _readBack, _readWords)) return;
         _reading = false;
         if (_readWords[SeenFarthest] >= _readWords[SeenNearest] && _readWords[SeenNearest] != uint.MaxValue)
             (_seenNearest, _seenFarthest) = (_readWords[SeenNearest] / CountedPerUnit, _readWords[SeenFarthest] / CountedPerUnit);

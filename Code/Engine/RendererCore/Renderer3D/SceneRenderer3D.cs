@@ -507,16 +507,28 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
         // A render view's world stands still with its owner's.
         var inHeadset = _stereo || (!ViewOf.IsNone && _owner!.Mirroring);
-        var ready = first?.ShadesAsAsked ?? (!inHeadset || KeepsFirstShading || CompileShading(features).Usable.IsCompleted);
-        if (asked ? ready : optimised && !KeepsFirstShading) MakeShading(features);
+        var ready = first?.ShadesAsAsked ?? (!inHeadset || Repeatable || CompileShading(features).Usable.IsCompleted);
+        if (asked ? ready : optimised && !Repeatable) MakeShading(features);
     }
 
     /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
     private bool ShadesAsAsked => _surfacesRevision == Materials.SurfacesRevision && (!_transparent.IsNone || Pool.AfterIndices.Count == 0);
 
-    /// <summary>For the tests, which hold pictures against each other to the last bit: no shaders are changed between
-    /// two, and those the materials ask for are waited for.</summary>
-    internal static bool KeepsFirstShading;
+    /// <summary>For the tests, which hold pictures against each other to the last bit: a frame hangs on nothing that comes
+    /// when it is ready. No shaders are changed between two frames, those the materials ask for are waited for, and so is
+    /// what the GPU tells of the frame before.</summary>
+    internal static bool Repeatable;
+
+    /// <summary>What the GPU copied for <paramref name="readback"/>, where it has, or once it has where frames are
+    /// <see cref="Repeatable"/>.</summary>
+    internal static bool TryTake(Device device, Readback readback, Span<uint> into)
+    {
+        if (device.TryTake(readback, into)) return true;
+        if (!Repeatable) return false;
+        device.Flush();
+        while (!device.TryTake(readback, into)) Thread.Yield();
+        return true;
+    }
 
     private ShaderLibrary3D.Optimised _shadeShaders = null!;
     private HlslOptimization _shadeOptimization;
