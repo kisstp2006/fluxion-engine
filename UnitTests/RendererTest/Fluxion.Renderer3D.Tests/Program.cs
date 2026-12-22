@@ -475,7 +475,7 @@ if (hardware)
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
-    "starting", "lighting", "picture-effects", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
+    "starting", "lighting", "picture-effects", "lens", "transparency", "surfaces", "decals", "toon", "spheres", "openpbr", "matrix", "fog", "particles", "views", "xr", "sky", "shadows",
     "gi", "gi-scenarios",
     "cluster-levels", "letting-go", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
@@ -520,12 +520,14 @@ foreach (var (name, _, open) in setups)
                     () => Particles.Run(graphics, files, path, Check));
             run.Run("views", place, "a second camera's picture on a sprite, a 2D world's on a mesh, and the pointer through the mesh's UVs",
                     () => Views.Run(graphics, files, path, Check));
-            run.Run("xr", place, "two eyes, each from its own place, with its depth, without depth of field or motion blur, the left mirrored in the window",
+            run.Run("xr", place, "two eyes, each from its own place, with its depth, without depth of field, motion blur or a lens, the left mirrored in the window",
                     () => Xr.Run(graphics, files, path, Check));
             run.Run("surfaces", place, "custom surface shaders drawn as their materials and their own numbers say", () => SurfaceShaders.Run(graphics, files, path, Check));
             run.Run("decals", place, "box and mesh decals laid on every channel, in their order, faded and thousands at once", () => Decals.Run(graphics, files, path, Check));
             run.Run("picture-effects", place, "glow, grading, depth of field, motion blur, SMAA and upscaling as they reckon", () =>
                     PictureEffects.Run(graphics, files, path, Check));
+            run.Run("lens", place, "a lens's vignette, grain, aberration, distortion, sharpening and flare as they reckon, and nothing where all are nought",
+                    () => LensEffects.Run(graphics, files, path, folder, Check));
             run.Run("toon", place, "toon surfaces stepped, outlined, lined and shadowed as MToon and their extras say", () =>
             {
                 Toon.Run(graphics, files, path, Check);

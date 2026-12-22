@@ -13,7 +13,7 @@ using Fluxion.Xr.Simulation;
 
 /// <summary>Two eyes drawn as a headset asks: an eye's off-axis projection meeting its field of view's edges, each eye
 /// seeing a box from its own place and leaving its depth beside its colour, the two eyes showing a lit box alike,
-/// exposed as set or metered, under one sky and through one fog grid, and without depth of field or motion blur, the
+/// exposed as set or metered, under one sky and through one fog grid, and without depth of field, motion blur or a lens, the
 /// VR preset holding its floor, and the box drawn through the simulated headset into the images its runtime shows, the
 /// frame timed on the GPU.</summary>
 static class Xr
@@ -77,7 +77,7 @@ static class Xr
     private const int LeastMidTone = 30, MostMidTone = 225;
     /// <summary>The sun's way: down and away from the eyes, so it lights the box from above and in front.</summary>
     private static readonly Quaternion SunTurn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 4);
-    /// <summary>The camera's steps sideways while the eyes are drawn with and without depth of field and motion blur, how
+    /// <summary>The camera's steps sideways while the eyes are drawn with and without depth of field, motion blur and a lens, how
     /// far each goes, the focus nearer than the box, and how far apart the two may show any channel.</summary>
     private const int MovingFrames = 8;
     private const float MovingStep = 0.05f, NearFocus = 0.3f;
@@ -366,7 +366,7 @@ static class Xr
             }
             var (across, down) = (at / 4 % (int)EyeSide, at / 4 / (int)EyeSide);
             check(Limit.AtMost(apart, EffectTolerance),
-                  $"{path}: the {eye} eye shows the moving box without depth of field or motion blur: {apart} apart at ({across}, {down}), channel {at % 4}");
+                  $"{path}: the {eye} eye shows the moving box without depth of field, motion blur or a lens: {apart} apart at ({across}, {down}), channel {at % 4}");
         }
     }
 
@@ -390,7 +390,7 @@ static class Xr
     }
 
     /// <summary>Both eyes' pictures of the lit box after the camera stepped sideways <see cref="MovingFrames"/> times, on a
-    /// fresh stage, with a near focus and motion blur on the camera where <paramref name="effects"/> asks.</summary>
+    /// fresh stage, with a near focus, motion blur and a lens on the camera where <paramref name="effects"/> asks.</summary>
     private static (byte[] Left, byte[] Right) Moving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool effects)
     {
         using var stage = LitBox(graphics, files, path);
@@ -402,6 +402,7 @@ static class Xr
         {
             stage.Camera.Add(new DepthOfField3D { FocusDistance = NearFocus, SensorHeight = LargeFilm });
             stage.Camera.Add(new MotionBlur3D());
+            stage.Camera.Add(new Lens3D { Vignette = 1, FilmGrain = 1, ChromaticAberration = 0.1f, Distortion = 0.5f, Sharpen = 1, Flare = 1 });
         }
         using var eyes = new Eyes(graphics.Device);
         for (var frame = 0; frame < MovingFrames; frame++)

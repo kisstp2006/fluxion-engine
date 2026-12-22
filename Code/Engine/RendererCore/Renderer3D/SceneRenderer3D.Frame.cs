@@ -81,6 +81,9 @@ public sealed partial class SceneRenderer3D
         // A headset's eyes leave out the depth of field, as the wearer's own eyes focus, and the motion blur, which would
         // smear the world as the head turns.
         var focus = capturing is null && !_stereo && cameraEntity.TryGet<DepthOfField3D>(out var focusGiven) ? focusGiven.Value : (DepthOfField3D?)null;
+        // Nor do a camera's lens and film change them; debug views show what is drawn as it is.
+        var effects = capturing is null && !_stereo && scene.DebugView == DebugView3D.None && cameraEntity.TryGet<Lens3D>(out var effectsGiven)
+            ? effectsGiven.Value.Clamped : (Lens3D?)null;
         if ((_toon.Made || focus is not null) && !_lightStorage)
         {
             _lightStorage = true;
@@ -93,7 +96,7 @@ public sealed partial class SceneRenderer3D
         _camera = CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis);
         if (main)
         {
-            (scene.Seen, scene.SeenSize) = (_camera, new Vector2(_outWidth, _outHeight));
+            (scene.Seen, scene.SeenSize, scene.SeenThrough) = (_camera, new Vector2(_outWidth, _outHeight), effects ?? default);
             // The window only mirrors a headset's eyes: there a hand points, or nothing does.
             var mouse = world.Input.Mouse;
             PointScreens(world, scene, _stereo || mouse.Locked || !mouse.Inside ? new Vector2(-1, -1) : mouse.Position);
@@ -158,6 +161,7 @@ public sealed partial class SceneRenderer3D
         if (capturing is null && Antialiasing == Antialiasing3D.Smaa) _post.TonedFor(ToneFormat());
         WriteLighting(world, environment, cameraEntity, lens);
         var blur = capturing is null && !_stereo && cameraEntity.TryGet<MotionBlur3D>(out var blurGiven) ? blurGiven.Value : (MotionBlur3D?)null;
+        _lensEffects.Prepare(effects, _lights, _camera);
         // The window shows the left eye a frame late, when its light is gone: it is toned beside the eye now.
         var mirrored = _stereo && _owner is null && Mirroring;
         if (mirrored) MakeMirrorPicture(ToneFormat());

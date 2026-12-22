@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a camera's lens and film do to the picture (Lens3D), at uniform slot 3 as LensRenderer3D writes it: the picture
+// bent, its colours apart, its edges sharpened, a flare of the lamps in view, its corners darker and a grain over it.
+// Included by tone-lens.fxs, whose body asks for each where it belongs.
+#include "encoding.fxs"
+
+uniform Lens : 3 {
+    // How much farther from the middle each colour (red, green, blue) is read for its distance from it squared, one in
+    // the corners; and what all of it is scaled by.
+    vec4 lens_curve;
+    vec4 lens_scale;
+    // The vignette, the film's grain and the sharpening; and whether the colours are read apart (one) or not (nought).
+    vec4 lens_strengths;
+    // Each lamp that may flare: its place on the picture (from nought to one), how far along the view a surface must be
+    // not to hide it, and how large it is, as a radius over the picture's height.
+    vec4 flare_place[4];
+    // The light a white surface at the eye would throw back of the lamp's, in nits, times the flare's strength in w.
+    vec4 flare_light[4];
+}
+
+texture2d lens_depth : 7;
+
+// How much the corners darken at a vignette of one, for the distance from the middle squared, in pictures.
+const float vignette_reach = 2.2;
+// The grain's height, as a share of the encoded white, and how much of it is there in black and white and in between.
+const float grain_height = 0.2;
+const float grain_ends = 0.35;
+const float grain_middle = 1.3;
+// A lamp is seen as far as its pixels' exposed light is between these, read this many times round it, this far out.
+const float lamp_dim = 3.0;
+const float lamp_bright = 9.0;
+const int lamp_readings = 12;
+const float lamp_ring = 0.7;
+// The brightest exposed light a flare is made of.
+const float flare_most = 3.0;
+
+// Where on the picture a pixel shows, bent as the lens bends one colour.
+vec2 bent(vec2 pixel, float curve, float scale) {
+    vec2 from_middle = pixel * output_size.zw - vec2(0.5);
+    float aspect = output_size.x * output_size.w;
+    vec2 wide = from_middle * vec2(aspect, 1.0);
+    float out_squared = dot(wide, wide) / (0.25 * (aspect * aspect + 1.0));
+    vec2 place = (vec2(0.5) + from_middle * ((1.0 + curve * out_squared) * scale)) * output_size.xy;
+    return clamp(place, vec2(0.5), output_size.xy - vec2(0.5));
+}
+
+vec2 lens_place(vec2 pixel) {
+    return bent(pixel, lens_curve.y, lens_scale.y);
+}
+
+vec3 light_at(vec2 place) {
+    return sample_level(frame_light, place * output_size.zw, 0.0).rgb;
+}
+
+// The light a pixel shows, read at its place between the frame's pixels: red and blue at places of their own, and
+// pushed away from its neighbours' mean as far as it is sharpened. The alpha is read between pixels only where it marks
+// no toon surfaces.
+vec4 lens_light(vec4 fetched, vec2 pixel, vec2 place) {
+    vec4 light = sample_level(frame_light, place * output_size.zw, 0.0);
+    light.a = (light_flags & lighting_temporal) != 0u ? light.a : fetched.a;
+    if (lens_strengths.w > 0.0) {
+        light.r = light_at(bent(pixel, lens_curve.x, lens_scale.x)).r;
+        light.b = light_at(bent(pixel, lens_curve.z, lens_scale.z)).b;
+    }
+    if (lens_strengths.z > 0.0) {
+        vec3 around = light_at(place + vec2(1.0, 0.0)) + light_at(place - vec2(1.0, 0.0))
+            + light_at(place + vec2(0.0, 1.0)) + light_at(place - vec2(0.0, 1.0));
+        light = vec4(max(light.rgb + (light.rgb - around * 0.25) * lens_strengths.z, vec3(0.0)), light.a);
+    }
+    return light;
+}
+
+// How much of a lamp shows at a place on the picture: none behind a surface; all of a sun where nothing at all was drawn,
+// the background standing for the sky.
+float lamp_seen(vec2 place, float nearest) {
+    float seen = 0.0;
+    if (place.x >= 0.0 && place.y >= 0.0 && place.x < 1.0 && place.y < 1.0) {
+        vec2 drawn = place * screen.xy;
+        float surface = picture_view_depth(drawn, texel_fetch(lens_depth, ivec2(drawn), 0).x, beyond_all);
+        if (surface >= nearest) {
+            vec4 light = texel_fetch(frame_light, ivec2(place * output_size.xy), 0);
+            float brightest = max(light.r, max(light.g, light.b));
+            seen = light.a < 0.5 && nearest >= beyond_all ? 1.0 : clamp((brightest - lamp_dim) / (lamp_bright - lamp_dim), 0.0, 1.0);
+        }
+    }
+    return seen;
+}
+
+// A lamp's colour times how bright its flare is: exposed as the frame was, and as much of it as is seen.
+vec3 flare_shown(int lamp) {
+    vec3 shown = vec3(0.0);
+    vec4 light = flare_light[lamp];
+    if (light.w > 0.0) {
+        vec4 place = flare_place[lamp];
+        float aspect = output_size.x * output_size.w;
+        float seen = 0.0;
+        for (int reading = 0; reading < lamp_readings; reading = reading + 1) {
+            float turn = float(reading) * two_pi / float(lamp_readings);
+            seen = seen + lamp_seen(place.xy + vec2(cos(turn) / aspect, sin(turn)) * (place.w * lamp_ring), place.z);
+        }
+        // The exposure the frame was drawn with: the adapt pass has written the next one's since.
+        float exposure = exposure_settings.x > 0.0 ? exposure_settings.x : texel_fetch(exposure_state, ivec2(0, 0), 0).y;
+        vec3 exposed = light.rgb * exposure;
+        float brightest = max(exposed.r, max(exposed.g, exposed.b));
+        shown = exposed * (min(brightest, flare_most) / max(brightest, least_light) * light.w * seen / float(lamp_readings));
+    }
+    return shown;
+}
+
+// A soft round spot of a size, over the picture's height.
+float ghost(vec2 from_lamp, vec2 to_middle, float along, float size) {
+    return 1.0 - smoothstep(size * 0.4, size, length(from_lamp - to_middle * along));
+}
+
+// The flare of one lamp: ghosts along the line from it through the picture's middle, a halo round it, a streak across it
+// and a thin ring.
+vec3 flare_of(vec3 lamp_colour, vec2 lamp, vec2 at) {
+    vec3 flare = vec3(0.0);
+    if (max(lamp_colour.r, max(lamp_colour.g, lamp_colour.b)) > 0.0) {
+        vec2 upright = vec2(output_size.x * output_size.w, 1.0);
+        vec2 from_lamp = (at - lamp) * upright;
+        vec2 to_middle = (vec2(0.5) - lamp) * upright;
+        float away = length(from_lamp);
+        flare = vec3(0.5, 0.8, 1.0) * (ghost(from_lamp, to_middle, 0.45, 0.03) * 0.2)
+            + vec3(1.0, 0.7, 0.4) * (ghost(from_lamp, to_middle, 0.8, 0.05) * 0.1)
+            + vec3(0.6, 1.0, 0.6) * (ghost(from_lamp, to_middle, 1.25, 0.02) * 0.16)
+            + vec3(0.7, 0.6, 1.0) * (ghost(from_lamp, to_middle, 1.6, 0.07) * 0.06)
+            + vec3(1.0, 0.9, 0.7) * (ghost(from_lamp, to_middle, 2.1, 0.035) * 0.12)
+            + vec3(1.0, 0.95, 0.85) * (exp(away * -22.0) * 0.35)
+            + vec3(0.8, 0.9, 1.0) * (exp(abs(from_lamp.y) * -160.0 - abs(from_lamp.x) * 4.0) * 0.3)
+            + vec3(0.9, 0.7, 1.0) * ((1.0 - smoothstep(0.0, 0.015, abs(away - 0.32))) * 0.04);
+    }
+    return flare * lamp_colour;
+}
+
+// The toned light with its corners darkened, and the film's grain over it as the picture is encoded: another each
+// frame, most in the middle tones.
+vec3 lens_finished(vec3 colour, vec2 pixel) {
+    vec2 from_middle = pixel * output_size.zw - vec2(0.5);
+    vec3 result = colour * clamp(1.0 - dot(from_middle, from_middle) * lens_strengths.x * vignette_reach, 0.0, 1.0);
+    if (lens_strengths.y > 0.0) {
+        vec3 kept = encoded(max(result, vec3(0.0)));
+        float tone = dot(min(kept, vec3(1.0)), vec3(1.0 / 3.0));
+        float height = lens_strengths.y * grain_height * (grain_ends + grain_middle * tone * (1.0 - tone));
+        result = decoded(max(kept + vec3((interleaved_noise(pixel, picture_frame) - 0.5) * height), vec3(0.0)));
+    }
+    return result;
+}

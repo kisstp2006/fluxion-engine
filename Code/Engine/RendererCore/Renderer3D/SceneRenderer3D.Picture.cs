@@ -106,7 +106,7 @@ public sealed partial class SceneRenderer3D
     /// <summary>Where <paramref name="pointer"/>, in the picture's pixels, meets the 2D worlds shown on meshes, through
     /// the camera of the frame drawn last: for their controls.</summary>
     internal void PointScreens(GameWorld world, Scene3D scene, Vector2 pointer) =>
-        _screens?.Point(world, scene.Transforms, _camera, pointer, _outWidth, _outHeight);
+        _screens?.Point(world, scene.Transforms, _camera, scene.SeenThrough.Place(pointer, scene.SeenSize), _outWidth, _outHeight);
 
     /// <summary>The "live pictures" pass, where the materials' pictures are layers of an array: each picture a view
     /// drew put into its layer (picture-layer.fxs).</summary>
@@ -169,7 +169,8 @@ public sealed partial class SceneRenderer3D
     private void Tone(CommandList list)
     {
         var format = ToneFormat();
-        MakeTone(format);
+        if (_lensEffects.On) MakeToneLens(format);
+        else MakeTone(format);
         if (_post.SmaaOn)
         {
             var pass = new PassDesc { ColorCount = 1 };
@@ -178,8 +179,15 @@ public sealed partial class SceneRenderer3D
         }
         else list.BeginPass(_target.Pass());
         list.SetViewport(new Viewport(0, 0, _outWidth, _outHeight));
-        list.SetPipeline(_tone);
+        list.SetPipeline(_lensEffects.On ? _toneLens : _tone);
         BindTone(list);
+        if (_lensEffects.On)
+        {
+            _lensEffects.Bind(list);
+            list.SetTexture(0, FrameLight, _linear);
+            list.SetTexture(7, _graph.TextureOf(_gDepth), _point);
+            list.SetTexture(SlotExposure, _exposureState, _point);
+        }
         list.Draw(3);
         if (_lens.On && !_post.SmaaOn) _lens.PaintColour(list, _toneFormat);
         list.EndPass();
@@ -192,6 +200,15 @@ public sealed partial class SceneRenderer3D
         if (!_tone.IsNone && format == _toneFormat) return;
         Replace(ref _tone, Raster("tone", format, Everything, default, [], depthTarget: false));
         _toneFormat = format;
+        OutputsMade++;
+    }
+
+    /// <summary>The same for a camera whose lens changes its picture (tone-lens.fxs).</summary>
+    private void MakeToneLens(Format format)
+    {
+        if (!_toneLens.IsNone && format == _toneLensFormat) return;
+        Replace(ref _toneLens, Raster("tone-lens", format, Everything, default, [], depthTarget: false));
+        _toneLensFormat = format;
         OutputsMade++;
     }
 
