@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using Fluxion.Audio;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
@@ -23,25 +25,36 @@ public sealed class AudioPlugin : GamePlugin;
 
 /// <summary>A clip <see cref="Sounds"/> loaded. Default: none. A scene names it by its file's <c>uid://</c>, in a
 /// component's or a script's field.</summary>
-public readonly record struct AudioClipId(uint Index) : ISceneAsset<AudioClipId>
+public readonly record struct AudioClipId(uint Index) : ISceneNamed<AudioClipId>
 {
     public bool IsNone => Index == 0;
 
-    static bool ISceneAsset<AudioClipId>.TryLoad(GameWorld world, AssetId asset, out AudioClipId clip)
+    static AudioClipId ISceneNamed<AudioClipId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
-        var has = world.TryGetModule<WorldSounds>(out var module);
-        clip = has ? module.Sounds.LoadNamed(asset) : default;
-        return has;
+        var asset = reader.Asset(ref json, key);
+        return asset.IsNone ? default : WorldSounds.Of(reader, key).LoadNamed(asset);
     }
 
-    static AssetId ISceneAsset<AudioClipId>.AssetOf(GameWorld world, AudioClipId clip) =>
-        world.TryGetModule<WorldSounds>(out var module) ? module.Sounds.AssetOf(clip) : AssetId.None;
+    static void ISceneNamed<AudioClipId>.Write(SceneWriter writer, AudioClipId clip) =>
+        writer.AssetValue(writer.World.TryGetModule<WorldSounds>(out var module) ? module.Sounds.AssetOf(clip) : AssetId.None);
 }
 
-/// <summary>A bus sounds are mixed on: <see cref="Master"/>, or one <see cref="Sounds.AddBus"/> made.</summary>
-public readonly record struct AudioBusId(byte Index)
+/// <summary>A bus sounds are mixed on: <see cref="Master"/>, or one <see cref="Sounds.AddBus"/> made. A scene names it
+/// by its name, so the game adds its buses before it loads one.</summary>
+public readonly record struct AudioBusId(byte Index) : ISceneNamed<AudioBusId>
 {
     public static AudioBusId Master => default;
+
+    static AudioBusId ISceneNamed<AudioBusId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
+    {
+        var name = reader.Text(ref json, key);
+        var bus = WorldSounds.Of(reader, key).BusNamed(name);
+        if (bus == Master && name != Sounds.MasterName) Log.Warning($"no bus is called \"{name}\": what a scene has on it is mixed on the master");
+        return bus;
+    }
+
+    static void ISceneNamed<AudioBusId>.Write(SceneWriter writer, AudioBusId bus) =>
+        writer.TextValue(writer.World.TryGetModule<WorldSounds>(out var module) ? module.Sounds.NameOf(bus) : Sounds.MasterName);
 }
 
 /// <summary>What a <see cref="AudioPlayer.Play"/>, <see cref="AudioPlayer.Stop"/> or <see cref="AudioPlayer.Seek"/>
@@ -51,7 +64,8 @@ public enum AudioRequest : byte { None, Play, Stop, Seek }
 /// <summary>A sound its entity plays: data the audio pass makes the sound do, once a frame after the game's late
 /// systems. <see cref="Play"/>, <see cref="Stop"/> and <see cref="Seek"/> ask that pass; <see cref="Playing"/> and
 /// <see cref="Position"/> say what it found. <see cref="AudioFinished"/> is said when a sound that does not loop
-/// comes to its end.</summary>
+/// comes to its end. It is held while its entity does not run, as in a paused world, unless a <see cref="Processing"/>
+/// on it or above it says otherwise; and it stops when its entity or it goes or is switched off.</summary>
 [Component(Name = "AudioPlayer", SnakeCaseFields = true)]
 [ScriptApi]
 public struct AudioPlayer
@@ -161,7 +175,12 @@ public sealed class Sounds : GameService
             Log.Warning($"no sound ({failed.Message}): the game plays silently");
             Device = new Device(Backend.None);
         }
+        Silent = Device.Info.Backend == Backend.None;
     }
+
+    /// <summary>Whether the device plays nothing at all: a voice on it never says that it ended, and is taken to end
+    /// as it starts.</summary>
+    internal bool Silent { get; }
 
     /// <summary>Sounds on a device of one's own choosing: a test's, that mixes into what it is handed.</summary>
     internal static Sounds On(GameApplication application, Backend backend) => new(application, backend);
@@ -239,6 +258,8 @@ public sealed class Sounds : GameService
         return AudioBusId.Master;
     }
 
+    internal string NameOf(AudioBusId bus) => bus.Index < _buses.Count ? _buses[bus.Index].Name : MasterName;
+
     public void SetBusVolumeDb(AudioBusId bus, float db)
     {
         var held = _buses[bus.Index];
@@ -277,18 +298,73 @@ public sealed class Sounds : GameService
     }
 }
 
-/// <summary>The sounds of the application a world is in, for the scenes read into it.</summary>
+/// <summary>A world's side of the sounds: what its scenes load clips from, and the voices its players have, which stop
+/// with them.</summary>
 internal sealed class WorldSounds(Sounds sounds) : WorldModule
 {
+    /// <summary>What plays a voice, whether it is held, and the last audio pass that found it playing.</summary>
+    internal struct Voiced
+    {
+        public EntityId Entity;
+        public bool Held;
+        public uint Pass;
+    }
+
+    private readonly Dictionary<ulong, Voiced> _voices = [];
+    private uint _pass;
+
     public Sounds Sounds { get; } = sounds;
 
     protected override void Initialize() { }
+
+    public static Sounds Of(SceneReader reader, string key)
+    {
+        if (!reader.World.TryGetModule<WorldSounds>(out var module)) reader.Fail(key, "no sound, as this world has none");
+        return module.Sounds;
+    }
+
+    public void BeginPass() => _pass++;
+
+    public void Add(ulong voice, EntityId entity, bool held) => _voices[voice] = new Voiced { Entity = entity, Held = held };
+
+    /// <summary>The voice <paramref name="entity"/> plays; a null reference for one that is not its own, as a player
+    /// copied from another's has.</summary>
+    public ref Voiced Find(ulong voice, EntityId entity)
+    {
+        ref var voiced = ref CollectionsMarshal.GetValueRefOrNullRef(_voices, voice);
+        if (!Unsafe.IsNullRef(ref voiced) && voiced.Entity != entity) return ref Unsafe.NullRef<Voiced>();
+        return ref voiced;
+    }
+
+    /// <summary>Keeps the voice past this pass.</summary>
+    public void Keep(ref Voiced voiced) => voiced.Pass = _pass;
+
+    /// <summary>Stops the voices no player kept in this pass: ended, or their player gone, switched off or on to
+    /// another sound.</summary>
+    public void EndPass()
+    {
+        foreach (var (voice, voiced) in _voices)
+            if (voiced.Pass != _pass) Stop(voice);
+    }
+
+    private void Stop(ulong voice)
+    {
+        Sounds.Device.Stop(new Voice(voice));
+        _voices.Remove(voice);
+    }
+
+    public override void Dispose()
+    {
+        foreach (var voice in _voices.Keys) Stop(voice);
+        base.Dispose();
+    }
 }
 
 /// <summary>The audio pass: every player's requests, autoplay and place made into what its voice does.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast, Pause = PauseBehavior.Always)]
 internal sealed class PlayAudio(Sounds sounds) : GameSystem
 {
+    private WorldSounds _voices = null!;
     private Transforms2D _transforms = null!;
     private Transforms3D _transforms3D = null!;
     private Viewpoint3D _viewpoint = null!;
@@ -299,6 +375,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
 
     protected override void OnAdded()
     {
+        _voices = World.Module<WorldSounds>();
         _transforms = World.ModuleOrAdd<Transforms2D>();
         _transforms3D = World.ModuleOrAdd<Transforms3D>();
         _viewpoint = World.ModuleOrAdd<Viewpoint3D>();
@@ -312,9 +389,10 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
     protected override void Update()
     {
         var device = sounds.Device;
-        var held = World.Paused;
+        var silent = sounds.Silent;
         // A frame that gives no time starts nothing: an editor's world never starts the sounds of what it edits.
-        var startsNothing = Time.Delta == 0 && !held;
+        var startsNothing = Time.Delta == 0 && !World.Paused;
+        _voices.BeginPass();
         var listener = Listener();
         _listener3D = Listener3D();
         var master = sounds.MasterGain;
@@ -331,22 +409,32 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                     player.Started = true;
                     if (player.Autoplay && player.Request == AudioRequest.None) player.Play();
                 }
+                if (player.Voice != 0 && Unsafe.IsNullRef(ref _voices.Find(player.Voice, entity)))
+                {
+                    player.Voice = 0;
+                    player.Position = 0;
+                }
+                if (player.Voice == 0 && player.Request == AudioRequest.None)
+                {
+                    player.Playing = false;
+                    continue;
+                }
+                var held = player.Paused || !Processing.Runs(World.EntityOf(entity));
                 var voice = new Voice(player.Voice);
                 switch (player.Request)
                 {
                     case AudioRequest.Play when !startsNothing:
-                        if (player.Voice != 0) device.Stop(voice);
                         var clip = sounds.ClipOf(player.Clip);
                         player.Voice = clip.Handle == 0 ? 0 : device.Play(clip, new PlayDesc
                         {
                             Volume = 0, Pitch = player.Pitch, Speed = 1, Start = player.From, Output = sounds.SubmixOf(player.Bus),
-                            Loop = player.Loop, Paused = player.Paused || held,
+                            Loop = player.Loop, Paused = held,
                         }).Handle;
                         voice = new Voice(player.Voice);
+                        if (player.Voice != 0) _voices.Add(player.Voice, entity, held);
                         player.Request = AudioRequest.None;
                         break;
                     case AudioRequest.Stop:
-                        if (player.Voice != 0) device.Stop(voice);
                         player.Voice = 0;
                         player.Position = 0;
                         player.Request = AudioRequest.None;
@@ -362,7 +450,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                     continue;
                 }
                 var status = device.Status(voice);
-                if (!status.Playing)
+                if (status.Ends > 0 || silent && !held)
                 {
                     player.Voice = 0;
                     player.Playing = false;
@@ -375,11 +463,15 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                 device.SetPan(voice, pan);
                 device.SetPitch(voice, player.Pitch);
                 device.SetLooping(voice, player.Loop);
-                device.SetPaused(voice, player.Paused || held);
+                ref var voiced = ref _voices.Find(player.Voice, entity);
+                if (voiced.Held != held) device.SetPaused(voice, held);
+                voiced.Held = held;
+                _voices.Keep(ref voiced);
                 player.Playing = true;
                 player.Position = (float)status.Position;
             }
         }
+        _voices.EndPass();
     }
 
     /// <summary>Where the sounds are heard from: the first current listener, or the middle of the camera's view.</summary>

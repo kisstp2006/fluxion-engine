@@ -247,10 +247,3 @@ public struct UiAppearance
 
     public UiAppearance() { }
 }
-
-public enum ProcessingMode : byte { Inherit, Pausable, WhenPaused, Always, Disabled }
-
-[Component(Name = "Processing", SnakeCaseFields = true)]
-public struct UiProcessing { public ProcessingMode Mode; }
-
-

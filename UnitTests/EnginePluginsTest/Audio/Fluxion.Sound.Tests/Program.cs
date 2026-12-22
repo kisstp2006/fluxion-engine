@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // How loud and how far to the side a sound in the 3D world is heard, as numbers. Then through a whole application with
 // no window, its sound mixed here: sounds heard from a listener, from the camera and from nowhere, a 2D one as it was,
-// another clip played on the same player in one frame, the master's volume; and a scene that names its clips, alone and
-// in a script's lists, and is written back with them.
+// another clip played on the same player in one frame, the master's volume, sounds held while they or the world are
+// paused, and stopped with what plays them; and a scene that names its clips and its bus, alone and in a script's
+// lists, and is written back with them.
 using System.Numerics;
 using System.Text;
 using Fluxion.Audio;
@@ -82,6 +83,7 @@ GameWorld NewWorld()
 {
     application.SetState(new Empty());
     var world = application.State!.World;
+    world.AddModule(new WorldSounds(sounds));
     world.AddSystem(new PlayAudio(sounds));
     return world;
 }
@@ -143,8 +145,6 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     played.Clip = hum;
     played.Play();
     Near(full.Left, Hear().Left, Heard, "and the last of two plays in a frame is what is heard");
-    player.Get<AudioPlayer>().Value.Stop();
-    Check(Hear() == (0, 0), "stopped, it is heard no more");
 }
 
 {
@@ -157,17 +157,78 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     Near(3, Hear().Left / half.Left, Heard, "in the 2D world, half of its reach away is half as loud, whatever the 3D one has");
 }
 
-sounds.Dispose();
+// ---- Held, and stopped
+
+{
+    var world = NewWorld();
+    var ended = 0;
+    // Two seconds that count up, so what is heard says where in it the sound is; played once.
+    var rising = new float[2 * SampleRate];
+    for (var at = 0; at < rising.Length; at++) rising[at] = (float)at / rising.Length;
+    var climb = sounds.FromSamples(rising, 1, SampleRate);
+    var player = world.Spawn(new AudioPlayer { Clip = climb, Autoplay = true });
+    player.Connect((Entity _, in AudioFinished _) => ended++);
+    ref AudioPlayer Player() => ref player.Get<AudioPlayer>().Value;
+    var first = Hear().Left;
+    Check(first > 0, "it plays");
+
+    void GoesOn(string how)
+    {
+        var next = Hear().Left;
+        Check(next > first && next < first * 4 && ended == 0, $"{how}, it goes on from where it was: {next} after {first}");
+        first = next;
+    }
+
+    Player().Paused = true;
+    for (var time = 0; time < 5; time++) Check(Hear() == (0, 0), "a paused player is silent");
+    Check(Player().Playing && ended == 0, "and still in its sound");
+    Player().Paused = false;
+    GoesOn("unpaused");
+
+    world.Paused = true;
+    for (var time = 0; time < 5; time++) Check(Hear() == (0, 0), "a paused world is silent");
+    Check(Player().Playing && ended == 0, "its sounds held");
+    var menu = world.Spawn(new Processing { Mode = ProcessingMode.WhenPaused });
+    var click = world.Spawn(Humming());
+    click.SetParent(menu);
+    Check(Hear().Left > 0.1f, "a pause menu is heard in it, by what it hangs from");
+    world.Paused = false;
+    click.Get<AudioPlayer>().Value.Stop();
+    GoesOn("when the world goes on");
+
+    for (var time = 0; time < 4; time++) Hear();
+    Check(ended == 1 && !Player().Playing && Hear() == (0, 0), $"it ends once: {ended}");
+    Player().Play();
+    Check(Hear().Left > 0 && Player().Playing, "and plays again when asked");
+    Player().Stop();
+
+    void StopsWith(string what, Action<Entity> gone)
+    {
+        var humming = world.Spawn(Humming());
+        Check(Hear().Left > 0.1f, "a sound is heard");
+        gone(humming);
+        Check(Hear() == (0, 0), "and not once " + what);
+    }
+    StopsWith("its entity is destroyed", static entity => entity.Destroy());
+    StopsWith("its player is removed", static entity => entity.Remove<AudioPlayer>());
+    StopsWith("its player is switched off", entity => world.Entities.SetEnabled<AudioPlayer>(entity.Id, false));
+    StopsWith("its entity is switched off", entity => world.Tree.SetEnabled(entity.Id, false));
+    StopsWith("its world is gone", _ => application.SetState(new Empty()));
+    Check(ended == 1, "none of which is an end");
+}
+
 application.Dispose();
+sounds.Dispose();
 
 // ---- Named in scenes
 
 using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
 {
     sounds = application.Plugins.Service<Sounds>();
+    var music = sounds.AddBus("Music");
     var json = $$"""
         { "fluxion_scene": 3, "entities": [ { "uuid": "0b8e3c1a-1f0e-4f8b-8a57-3c1a0b8e4f01", "name": "walker",
-          "Transform3D": {}, "AudioPlayer": { "clip": "{{StepUid}}", "volume_db": -3 },
+          "Transform3D": {}, "AudioPlayer": { "clip": "{{StepUid}}", "volume_db": -3, "bus": "Music" },
           "AudioSpatial3D": { "unit_size": 4, "max_distance": 60, "panning": 0.5 }, "AudioListener3D": { "current": false },
           "scripts": [ { "type": "Walker", "Landing": "{{DoorUid}}", "Steps": ["{{StepUid}}", null, "{{DoorUid}}"],
                          "Others": ["{{DoorUid}}", "{{GoneUid}}"] } ] } ] }
@@ -180,6 +241,7 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     Check(walker.Get<AudioPlayer>().Value is { VolumeDb: -3 } player && player.Clip == step, "a scene's player has its clip, the one held already");
     Check(walker.Get<AudioSpatial3D>().Value is { UnitSize: 4, MaxDistance: 60, Panning: 0.5f } && !walker.Get<AudioListener3D>().Value.Current,
           "the 3D parts are read by their names");
+    Check(walker.Get<AudioPlayer>().Value.Bus == music, "and the bus by its own");
     var script = walker.GetScript<Walker>()!;
     Check(script.Landing == door, "a script's field has its clip");
     Check(script.Steps.SequenceEqual([step, default, door]), "and an array of them");
@@ -191,9 +253,9 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     walker.Get<AudioPlayer>().Value.Clip = step;
 
     var saved = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Indent = 0, Resources = application.Resources }));
-    Check(saved.Contains($"\"clip\":\"{StepUid}\"") && saved.Contains($"\"Landing\":\"{DoorUid}\"")
+    Check(saved.Contains("\"bus\":\"Music\"") && saved.Contains($"\"clip\":\"{StepUid}\"") && saved.Contains($"\"Landing\":\"{DoorUid}\"")
           && saved.Contains($"\"Steps\":[\"{StepUid}\",null,\"{DoorUid}\"]") && saved.Contains($"\"Others\":[\"{DoorUid}\",\"{GoneUid}\"]"),
-          $"a scene is written with its clips' ids: {saved}");
+          $"a scene is written with its bus's name and its clips' ids: {saved}");
 }
 
 Console.WriteLine($"Fluxion.Sound: {checks} checks passed");
