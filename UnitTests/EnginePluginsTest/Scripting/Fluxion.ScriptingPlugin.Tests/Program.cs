@@ -145,11 +145,15 @@ void BuildsRead()
           && failed.Diagnostics[0].Message == "CS0103: The name 'Helth' does not exist in the current context", "an error with its file, line, column and code");
     Check(failed.Diagnostics[1] is { Severity: Severity.Warning, Line: 3, Column: 1, Code: 4 }, "a warning, its span's start");
     Check(failed.Diagnostics[2] is { Severity: Severity.Error, File: @"C:\Meadow\Plugins\Plugins.csproj", Line: 0, Code: 4025 }, "an error of no line");
-    var succeeded = ProjectBuild.Read(@"C:\Meadow\Game\Game.csproj", """
+    const string Both = """
           Plugins -> C:\Meadow\Plugins\bin\Debug\net10.0\Meadow.Plugins.dll
           Game -> C:\Meadow\Game\bin\Debug\net10.0\Meadow.dll
-        """, succeeded: true);
+        """;
+    var succeeded = ProjectBuild.Read(@"C:\Meadow\Game\Game.csproj", Both, succeeded: true);
     Check(succeeded.AssemblyPath == @"C:\Meadow\Game\bin\Debug\net10.0\Meadow.dll" && succeeded.Diagnostics.Count == 0, "the assembly the project built, not one it used");
+    Check(ProjectBuild.Read(@"C:\Meadow\Plugins\Plugins.csproj", Both, succeeded: true).AssemblyPath == @"C:\Meadow\Plugins\bin\Debug\net10.0\Meadow.Plugins.dll",
+          "and the one it used, for its own project");
+    Check(!ProjectBuild.Read(@"C:\Meadow\Other\Other.csproj", Both, succeeded: true).Succeeded, "none for a project the build says nothing of");
 }
 
 // A project another uses, reloaded: the one using it is built again against it, and both are swapped in one reload.

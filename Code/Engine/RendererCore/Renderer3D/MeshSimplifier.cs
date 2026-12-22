@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Threading;
 
 namespace Fluxion.Renderer3D;
 
@@ -207,7 +208,7 @@ internal sealed class MeshSimplifier
     private static void ForAll(int count, Action<int> one)
     {
         if (count > 0)
-            Parallel.ForEach(Partitioner.Create(0, count, DoneAtOnce), range =>
+            Parallel.ForEach(Partitioner.Create(0, count, DoneAtOnce), BackgroundWork.SharedAlike, range =>
             {
                 for (var at = range.Item1; at < range.Item2; at++) one(at);
             });

@@ -3,6 +3,7 @@ using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Humanoid;
 using Fluxion.Animation.Skeletons;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Import;
 using Fluxion.Renderer3D;
@@ -42,7 +43,7 @@ internal sealed class OwnEyesView
                          resources.Get(skin.Value.Skin) is { } binding)
                 {
                     drawn.Value.Layers = RenderLayers3D.OthersEyes;
-                    _making.Add((entity, Task.Run(() => WithoutHead(mesh, binding, ofHead))));
+                    _making.Add((entity, BackgroundWork.Run(() => WithoutHead(mesh, binding, ofHead))));
                 }
             }
             foreach (var child in entity.Children) Sort(child, onHead);

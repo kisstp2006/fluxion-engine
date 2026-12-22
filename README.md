@@ -89,7 +89,20 @@ Direct3D 11 is the default, and Direct3D 12 for Sponza and Bistro.
 
 ### 🧪 Tests
 
-Each project under `UnitTests` is a console program that fails when a check does not hold:
+Each project under `UnitTests` is a console program that fails when a check does not hold. `run-tests` builds
+and runs them side by side: those that what you changed since the last push can reach, or all of them:
+
+```bash
+dotnet run --project Code/Tools/RunTests -c Release                  # what your changes reach
+dotnet run --project Code/Tools/RunTests -c Release -- all           # everything, before a push
+dotnet run --project Code/Tools/RunTests -c Release -- --failed      # what failed the last time
+dotnet run --project Code/Tools/RunTests -c Release -- --only 3D --groups toon,decals
+```
+
+It follows the references between the projects, so a change to the 3D physics runs the tests of what is built
+on it alone. A change to the 3D renderer is drawn on Direct3D 12, and on Vulkan, Direct3D 11 and the processor
+too where shaders or the way to the graphics card changed; `all` always runs those. `--list` only says what
+would run. One alone:
 
 ```bash
 dotnet run --project UnitTests/CoreTest/Fluxion.Core.Tests -c Release

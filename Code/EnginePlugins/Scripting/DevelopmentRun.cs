@@ -79,8 +79,14 @@ public sealed class DevelopmentRun : IDisposable
         AssemblyLoadContext.Default.ResolvingUnmanagedDll += run.ResolveNative;
         try
         {
-            if (File.Exists(run._plugins)) run.PluginsModule = run.Load(run._plugins);
-            run.GameModule = run.Load(run._game);
+            if (File.Exists(run._plugins))
+            {
+                // Building the Game project builds the Plugins one it references; where it fails, each says its own errors.
+                var (game, plugins) = ProjectBuild.RunWith(run._game, run._plugins);
+                run.PluginsModule = run.Load(plugins ?? ProjectBuild.Run(run._plugins));
+                run.GameModule = run.Load(game);
+            }
+            else run.GameModule = run.Load(ProjectBuild.Run(run._game));
             return run;
         }
         catch
@@ -92,9 +98,9 @@ public sealed class DevelopmentRun : IDisposable
 
     // The host checks API stamps and initializes plugins during Load, so its dependencies
     // must already be resolvable. Hand it the same build to avoid building twice.
-    private ulong Load(string project)
+    private ulong Load(ProjectBuildResult built)
     {
-        var built = ProjectBuild.Run(project);
+        var project = built.Project;
         _output = Path.GetDirectoryName(built.AssemblyPath);
         if (project == _game) _gameAssembly = built.AssemblyPath;
         Scripting.CSharp.Built(built);

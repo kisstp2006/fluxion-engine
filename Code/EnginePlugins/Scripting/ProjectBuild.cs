@@ -51,6 +51,23 @@ public static partial class ProjectBuild
     /// not changed.</summary>
     public static ProjectBuildResult Run(string project, bool restore = true, CancellationToken cancel = default)
     {
+        var (output, succeeded) = Build(project, restore, cancel);
+        return Read(project, output, succeeded);
+    }
+
+    /// <summary>Builds <paramref name="project"/> once, and gives what that says of it and of
+    /// <paramref name="reference"/>, which it references; null for the reference where the build failed or left it out:
+    /// it is then to be built alone.</summary>
+    public static (ProjectBuildResult Built, ProjectBuildResult? Reference) RunWith(string project, string reference)
+    {
+        var (output, succeeded) = Build(project, restore: true, default);
+        var referenced = Read(reference, output, succeeded);
+        return (Read(project, output, succeeded), referenced.Succeeded ? referenced : null);
+    }
+
+    /// <summary>What <c>dotnet build</c> says of a project, and whether it built.</summary>
+    private static (string Output, bool Succeeded) Build(string project, bool restore, CancellationToken cancel)
+    {
         project = Path.GetFullPath(project);
         var start = new ProcessStartInfo("dotnet")
         {
@@ -66,7 +83,7 @@ public static partial class ProjectBuild
         var errors = build.StandardError.ReadToEndAsync(cancel);
         var output = build.StandardOutput.ReadToEnd();
         build.WaitForExit();
-        return Read(project, output + "\n" + errors.GetAwaiter().GetResult(), build.ExitCode == 0);
+        return (output + "\n" + errors.GetAwaiter().GetResult(), build.ExitCode == 0);
     }
 
     /// <summary>What MSBuild's output says of <paramref name="project"/>'s build: each diagnostic once, and the

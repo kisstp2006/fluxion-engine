@@ -77,7 +77,8 @@ public sealed partial class SceneRenderer3D
             _meshDecals.Gather(world, scene.Transforms, world.Time.Alpha);
             _characterDecals.Gather(world, scene.Transforms, world.Time.Alpha, Scene, Pool);
             Pool.Streaming.Update(Scene, CameraView3D.From(lens, placed, _width, _height, _frame, jitterLength, offAxis), scene.LodErrorPixels, _outHeight);
-            remade = Pool.Upload();
+            remade = Pool.Upload() | _remadeBetween;
+            _remadeBetween = false;
             remade |= Scene.Upload();
             Materials.PlaceLive(graphics.Views);
             Materials.Upload(ClockOf(world));

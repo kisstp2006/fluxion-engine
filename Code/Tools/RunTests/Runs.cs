@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Xml.Linq;
+
+namespace Fluxion.RunTests;
+
+/// <summary>One program of tests run with its arguments and environment. <paramref name="Seconds"/> is about how long it
+/// takes, for the longest to start first, and <paramref name="Threads"/> how many of the processor's it keeps busy.</summary>
+sealed record Run(string Name, string Project, int Seconds, int Threads = 1)
+{
+    public string[] Arguments { get; init; } = [];
+    public (string Name, string Value)[] Environment { get; init; } = [];
+    /// <summary>For a run that draws what another draws, by another graphics API or on another device: only a change to how
+    /// the engine speaks to the graphics card reaches it.</summary>
+    public bool OtherDevice { get; init; }
+}
+
+/// <summary>Every run of the engine's tests, and which of them a change can reach.</summary>
+sealed class Runs(string engine, string libraries)
+{
+    private const string Groups = "FLUXION_TEST_GROUPS", Only = "FLUXION_TEST_ONLY", Card = "FLUXION_TEST_GPU", Starters = "FLUXION_TEST_STARTERS";
+    private const string Core = "Fluxion.Core.Tests", Tool = "Fluxion.ProjectTool.Tests", Renderer = "Fluxion.Renderer3D.Tests", Interface = "Fluxion.Interface.Tests";
+    /// <summary>The 3D groups that draw otherwise on a device of the processor's own.</summary>
+    private const string SoftwareGroups = "surfaces,decals,picture-effects,toon,cluster-levels,streamed-levels,streamed-pictures,pictures,models";
+    /// <summary>The starter that needs no module.</summary>
+    private const string EmptyStarter = "empty";
+    private const string Templates = "Code/Tools/ProjectTool/Templates/";
+
+    /// <summary>What decides how the engine speaks to the graphics card, beside the libraries that do.</summary>
+    private static readonly string[] CardPaths =
+        ["Data/Base/Shaders/", "Code/Engine/Core/Graphics/", "Code/Engine/RendererCore/Renderer3D/ShaderLibrary3D.cs", "Code/Engine/RendererCore/Renderer3D/DriverShaders3D.cs",
+            "Code/Engine/RendererCore/Renderer3D/RenderGraph"];
+    private static readonly string[] CardLibraries = ["fluxion-rhi/", "fluxion-shader/"];
+    /// <summary>What no C# test reads: the documentation, the CI, and the engine as it was in Zig.</summary>
+    private static readonly string[] Untested = [".github/", ".gitignore", ".gitattributes", "LICENSE", "src/", "tests/", "tools/", "examples/", "runtime/", "Scenes/", "build.zig"];
+
+    private readonly Projects _projects = Projects.Of(engine, libraries);
+
+    public Run[] All { get; } =
+    [
+        new("ProjectTool", Tool, 200, 3),
+        new("Renderer3D on Direct3D 12", Renderer, 200, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D12"), (Groups, "-gi")] },
+        new("Renderer3D on Direct3D 11", Renderer, 210, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D11"), (Groups, "-opengl")], OtherDevice = true },
+        new("Renderer3D on Vulkan", Renderer, 200, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "Vulkan"), (Groups, "-opengl")], OtherDevice = true },
+        new("Renderer3D on the processor", Renderer, 120, 4) { Arguments = ["quick"], Environment = [(Card, "0"), (Groups, SoftwareGroups)], OtherDevice = true },
+        new("Light from everywhere", Renderer, 60) { Environment = [(Card, "1"), (Only, "D3D12 HighPerformance"), (Groups, "gi")] },
+        new("Light from everywhere on the second card", Renderer, 130) { Environment = [(Card, "1"), (Only, "D3D12 LowPower"), (Groups, "gi")], OtherDevice = true },
+        new("XR", "Fluxion.XRPlugin.Tests", 70, 3),
+        new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
+        new("Animation", "Fluxion.Animation.Tests", 10),
+        new("Core", Core, 10),
+        new("Renderer2D", "Fluxion.Renderer2D.Tests", 10),
+        new("Interface", Interface, 10),
+        new("Interface shaders", Interface, 10) { Arguments = ["--shaders", "pictures"] },
+        new("CSG", "Fluxion.CsgPlugin.Tests", 5),
+        new("ImmediateUI", "Fluxion.ImmediateUI.Tests", 5),
+        new("Import", "Fluxion.ImportPlugin.Tests", 5),
+        new("Navigation", "Fluxion.Navigation.Tests", 5),
+        new("Physics3D", "Fluxion.Physics3DPlugin.Tests", 5),
+        new("Ragdoll", "Fluxion.RagdollPlugin.Tests", 5),
+        new("Sound", "Fluxion.Sound.Tests", 5),
+    ];
+
+    /// <summary>The project file of a run.</summary>
+    public string ProjectOf(Run run) => Array.Find(_projects.All, project => project.EndsWith($"/{run.Project}.csproj", StringComparison.Ordinal))
+        ?? throw new InvalidOperationException($"no project {run.Project}");
+
+    /// <summary>The test projects no run is of: one is to be added for each.</summary>
+    public IEnumerable<string> WithoutRun() => _projects.All.Where(project => project.EndsWith(".Tests.csproj", StringComparison.Ordinal) && !All.Any(run => ProjectOf(run) == project));
+
+    /// <summary>The libraries' folders the tests are built from.</summary>
+    public IEnumerable<string> Libraries() => All.SelectMany(run => _projects.BuiltFrom(ProjectOf(run)))
+        .Where(project => project.StartsWith(libraries, StringComparison.OrdinalIgnoreCase)).Select(project => libraries + project[libraries.Length..].Split('/')[0] + "/").Distinct();
+
+    /// <summary>The runs <paramref name="files"/> can reach, and those that only draw the same again on other
+    /// devices.</summary>
+    public (List<Run> Reached, List<Run> OnOtherDevices) ReachedBy(IReadOnlyCollection<string> files)
+    {
+        var (reached, others) = (new List<Run>(), new List<Run>());
+        var changes = files.Select(file => new Change(this, file)).Where(change => !change.Untested).ToArray();
+        var card = Array.Exists(changes, change => change.Card || change.Unknown);
+        foreach (var run in All)
+        {
+            if (run.Project == Tool)
+            {
+                if (StartersReachedBy(changes) is not { } starters) continue;
+                reached.Add(run with { Environment = [(Starters, starters)] });
+                continue;
+            }
+            var from = _projects.BuiltFrom(ProjectOf(run));
+            if (Array.Exists(changes, change => change.Reaches(from) || run.Project == Core && change.ReadByCore)) (run.OtherDevice && !card ? others : reached).Add(run);
+        }
+        return (reached, others);
+    }
+
+    /// <summary>The starters of new games to make and run for the changes, apart by commas; all of them where it is empty,
+    /// and null where neither they nor the tool that makes them is reached.</summary>
+    private string? StartersReachedBy(Change[] changes)
+    {
+        var tool = _projects.BuiltFrom(ProjectOf(All.First(run => run.Project == Tool)));
+        if (Array.Exists(changes, change => change.Reaches(tool) && change.Template is null)) return "";
+        var modules = _projects.Modules;
+        var starters = new List<string>();
+        foreach (var folder in Directory.EnumerateDirectories(engine + Templates))
+        {
+            var (id, description) = (Path.GetFileName(folder), Path.Combine(folder, "template.xml"));
+            if (!File.Exists(description)) continue;
+            var needed = ((string?)XDocument.Load(description).Root!.Attribute("Requires") ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries);
+            var from = needed.SelectMany(module => modules[module]).SelectMany(_projects.BuiltFrom).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (Array.Exists(changes, change => change.Template == id || change.Template is null && change.Reaches(from))) starters.Add(id);
+        }
+        // What the templates share is in folders that are no starter's.
+        if (Array.Exists(changes, change => change.Template is { } id && !File.Exists($"{engine}{Templates}{id}/template.xml"))) return "";
+        // The tool lists the modules by their project files.
+        if (starters.Count == 0 && Array.Exists(changes, change => change.IsModuleProject)) starters.Add(EmptyStarter);
+        return starters.Count == 0 ? null : string.Join(',', starters);
+    }
+
+    /// <summary>One changed file, and what it is to the tests.</summary>
+    private sealed class Change
+    {
+        private readonly HashSet<string> _with;
+        private readonly string? _library;
+
+        public Change(Runs runs, string file)
+        {
+            var (engine, libraries) = (runs.Engine, runs.LibrariesFolder);
+            var inEngine = file.StartsWith(engine, StringComparison.OrdinalIgnoreCase) ? file[engine.Length..] : null;
+            _library = inEngine is null ? libraries + file[libraries.Length..].Split('/')[0] + "/" : null;
+            _with = inEngine is null ? [] : runs._projects.With(file);
+            Untested = file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || inEngine is not null && Array.Exists(Runs.Untested, inEngine.StartsWith);
+            Unknown = !Untested && _library is null && _with.Count == 0;
+            Card = inEngine is null ? CardLibraries.Any(library => _library!.EndsWith("/" + library, StringComparison.Ordinal)) : Array.Exists(CardPaths, inEngine.StartsWith);
+            Template = inEngine?.StartsWith(Templates, StringComparison.Ordinal) == true ? inEngine[Templates.Length..].Split('/')[0] : null;
+            var inCode = inEngine?.StartsWith("Code/Engine", StringComparison.Ordinal) == true;
+            IsModuleProject = inCode && file.EndsWith(".csproj", StringComparison.Ordinal);
+            ReadByCore = Template is not null || IsModuleProject || inCode && file.EndsWith("Plugin.cs", StringComparison.Ordinal);
+        }
+
+        /// <summary>Whether no test reads it.</summary>
+        public bool Untested { get; }
+        /// <summary>Whether nothing here says what it is: it is taken to reach everything.</summary>
+        public bool Unknown { get; }
+        /// <summary>Whether it is part of how the engine speaks to the graphics card.</summary>
+        public bool Card { get; }
+        /// <summary>The folder of the templates it is in.</summary>
+        public string? Template { get; }
+        public bool IsModuleProject { get; }
+        /// <summary>Whether the core's tests read it as they run: they hold the plugins and templates against each other.</summary>
+        public bool ReadByCore { get; }
+
+        /// <summary>Whether it is part of one of the projects something is built from.</summary>
+        public bool Reaches(HashSet<string> builtFrom) =>
+            Unknown || (_library is not null ? builtFrom.Any(project => project.StartsWith(_library, StringComparison.OrdinalIgnoreCase)) : _with.Overlaps(builtFrom));
+    }
+
+    private string Engine => engine;
+    private string LibrariesFolder => libraries;
+}

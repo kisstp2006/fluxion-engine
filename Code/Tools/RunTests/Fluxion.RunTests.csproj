@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>run-tests</AssemblyName>
+    <RootNamespace>Fluxion.RunTests</RootNamespace>
+    <Description>Builds and runs the engine's tests side by side: all of them, or only those a change can reach.</Description>
+  </PropertyGroup>
+</Project>

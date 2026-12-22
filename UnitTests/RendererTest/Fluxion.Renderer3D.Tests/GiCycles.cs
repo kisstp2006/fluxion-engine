@@ -91,7 +91,7 @@ static partial class GiScenarios
         text.Append("]}");
         var scene = text.ToString();
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scene)))[..16].ToLowerInvariant();
-        var picture = Path.Combine(folder, "cycles", $"room-{key}.bin");
+        var picture = Path.Combine(References.Folder, "cycles", $"room-{key}.bin");
         long expected = (long)width * height * 4 * sizeof(float);
         if (!File.Exists(picture) || new FileInfo(picture).Length != expected)
         {
