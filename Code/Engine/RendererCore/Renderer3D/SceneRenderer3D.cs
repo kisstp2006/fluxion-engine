@@ -485,8 +485,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. In a
     /// headset, where the world must not stand still, what the materials ask for is compiled beside the frames, and
-    /// they are drawn plain until then; the optimised shaders are left for the next start, as a driver stops the first frame
-    /// drawn with a shader this large for seconds.</summary>
+    /// they are drawn plain until then.</summary>
     private void RemakeShading()
     {
         var features = _shadeFeatures | (Materials.Features & MaterialFeatures.Compiled);
@@ -494,8 +493,11 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
         // A render view's world stands still with its owner's.
         var inHeadset = _stereo || (!ViewOf.IsNone && _owner!.Mirroring);
-        if (asked ? !inHeadset || CompileShading(features).Usable.IsCompleted : optimised && !inHeadset) MakeShading(features);
+        if (asked ? !inHeadset || CompileShading(features).Usable.IsCompleted : optimised && !KeepsFirstShading) MakeShading(features);
     }
+
+    /// <summary>For the tests, which hold pictures against each other to the last bit: no shaders are changed between two.</summary>
+    internal static bool KeepsFirstShading;
 
     private ShaderLibrary3D.Optimised _shadeShaders = null!;
     private HlslOptimization _shadeOptimization;

@@ -38,9 +38,10 @@ internal sealed class ShaderLibrary3D(Device device)
 
     private readonly Dictionary<string, Optimised> _optimised = [];
 
-    /// <summary>Shaders so large that Direct3D 11's compiler takes half a minute to optimise them. Where no earlier run kept
+    /// <summary>Shaders so large that Direct3D 11's compiler takes minutes to optimise them. Where no earlier run kept
     /// them, <see cref="Usable"/> ends once each is there quickly compiled, which draws the same more slowly, and
-    /// <see cref="Done"/> once each is there optimised.</summary>
+    /// <see cref="Done"/> once each is there optimised; each after the driver has compiled them in its turn, so that the
+    /// first frame drawn with them does not stand still (<see cref="DriverShaders3D"/>).</summary>
     public sealed record Optimised(Task Usable, Task Done);
 
     /// <summary><paramref name="variants"/> being compiled beside the frames, once under <paramref name="key"/> for every
@@ -48,12 +49,34 @@ internal sealed class ShaderLibrary3D(Device device)
     public Optimised Optimise(string key, Variant[] variants)
     {
         if (_optimised.TryGetValue(key, out var known)) return known;
-        var done = Task.Run(() => Prepare(variants));
-        var usable = device.Backend != Backend.D3D11 ? done : Task.Run(() =>
+        var done = Beside(() => PrepareDriver(HlslOptimization.Full, variants));
+        var usable = device.Backend != Backend.D3D11 ? done : Beside(() =>
         {
-            if (!done.Wait(KeptWithin)) Prepare(HlslOptimization.FastCompile, variants);
+            if (!done.Wait(KeptWithin)) PrepareDriver(HlslOptimization.FastCompile, variants);
         });
         return _optimised[key] = new Optimised(usable, done);
+    }
+
+    /// <summary><paramref name="work"/> on a thread of its own: the thread pool's are the game's, whose frames would wait for
+    /// one while each compiles for a minute.</summary>
+    private static Task Beside(Action work) =>
+        Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary><paramref name="work"/> done for every index up to <paramref name="count"/>, in order, on threads of their own,
+    /// one a core, that leave the cores to the game's where it runs beside.</summary>
+    private static void OnOwnThreads(int count, Action<int> work)
+    {
+        var next = -1;
+        var threads = new Thread[Math.Min(Environment.ProcessorCount, count)];
+        for (var thread = 0; thread < threads.Length; thread++)
+        {
+            threads[thread] = new Thread(() =>
+            {
+                for (var index = Interlocked.Increment(ref next); index < count; index = Interlocked.Increment(ref next)) work(index);
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "shader compiler" };
+            threads[thread].Start();
+        }
+        foreach (var thread in threads) thread.Join();
     }
 
     /// <summary>Told of every shader a library is asked for, with the backend it is for, whether it was compiled
@@ -78,6 +101,29 @@ internal sealed class ShaderLibrary3D(Device device)
         }
         CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, optimization));
     }
+
+    /// <summary>Compiled, and then drawn with once where the driver would hold up a frame for it.</summary>
+    private void PrepareDriver(HlslOptimization optimization, Variant[] variants)
+    {
+        Prepare(optimization, variants);
+        if (_driver is null) return;
+        var wanted = new List<(ShaderSources, ShaderAttribute[])>();
+        foreach (var variant in variants)
+        {
+            try
+            {
+                var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+                if (module.Has(ShaderStage.Fragment)) wanted.Add((SourcesOf(module, variant.Name, optimization), module.Attributes));
+            }
+            catch (ShaderException)
+            {
+                // Said when the shader is made.
+            }
+        }
+        _driver.Compile(wanted);
+    }
+
+    private readonly DriverShaders3D? _driver = DriverShaders3D.For(device);
 
     /// <summary>The names of the shaders this device may run: every embedded file that no other includes, less those that
     /// read their pictures the way this device does not and, without <paramref name="meshShaders"/>, those of mesh
@@ -104,7 +150,7 @@ internal sealed class ShaderLibrary3D(Device device)
     {
         var modules = new CompiledShader?[wanted.Count];
         // What fails here fails again, and is said, when the shader is made.
-        Parallel.For(0, wanted.Count, index =>
+        OnOwnThreads(wanted.Count, index =>
         {
             var (backend, variant) = wanted[index];
             if (backend is not (Backend.D3D11 or Backend.D3D12)) return;
@@ -127,7 +173,7 @@ internal sealed class ShaderLibrary3D(Device device)
         // FXC's time grows faster than a stage's length: the longest first, a core taking one stage at a time, so that no
         // long one is left to the end.
         var longestFirst = stages.OrderByDescending(stage => stage.Text.Length).ToArray();
-        Parallel.ForEach(Partitioner.Create(longestFirst, EnumerablePartitionerOptions.NoBuffering), stage => precompileHlsl(stage.Target, stage.Text));
+        OnOwnThreads(longestFirst.Length, index => precompileHlsl(longestFirst[index].Target, longestFirst[index].Text));
     }
 
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
@@ -139,8 +185,13 @@ internal sealed class ShaderLibrary3D(Device device)
     {
         Asked?.Invoke(device.Backend, new Variant(name, features, surfaces, depthOnly));
         var module = Compile(device.Backend, device.ShaderCache, name, features, surfaces, depthOnly);
+        return (device.CreateShader(SourcesOf(module, name, optimization)), module);
+    }
+
+    private static ShaderSources SourcesOf(CompiledShader module, string name, HlslOptimization optimization)
+    {
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
-        var shader = device.CreateShader(new ShaderSources
+        return new ShaderSources
         {
             HlslVertex = hlsl.VertexText, HlslFragment = hlsl.FragmentText, HlslCompute = hlsl.Text(ShaderStage.Compute),
             DxilVertex = dxil.Bytes(ShaderStage.Vertex), DxilFragment = dxil.Bytes(ShaderStage.Fragment), DxilCompute = dxil.Bytes(ShaderStage.Compute),
@@ -148,8 +199,7 @@ internal sealed class ShaderLibrary3D(Device device)
             SpirvVertex = spirv.VertexWords, SpirvFragment = spirv.FragmentWords, SpirvCompute = spirv.Words(ShaderStage.Compute),
             SpirvTask = spirv.Words(ShaderStage.Task), SpirvMesh = spirv.Words(ShaderStage.Mesh),
             Label = name, HlslOptimization = optimization,
-        });
-        return (shader, module);
+        };
     }
 
     public Pipeline CreateCompute(string name)

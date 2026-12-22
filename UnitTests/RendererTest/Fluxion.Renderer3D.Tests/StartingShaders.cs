@@ -35,6 +35,15 @@ static class StartingShaders
         var library = new ShaderLibrary3D(device);
         var (key, wanted) = ("a test's", new ShaderLibrary3D.Variant[] { new("hiz-reduce"), new("taa") });
         var compiled = library.Optimise(key, wanted);
+        // The pool's threads are the game's: a frame that asks for one must not wait until a shader is compiled.
+        var mostTaken = 0;
+        while (!compiled.Done.IsCompleted)
+        {
+            ThreadPool.GetMaxThreads(out var all, out _);
+            ThreadPool.GetAvailableThreads(out var free, out _);
+            mostTaken = Math.Max(mostTaken, all - free);
+        }
+        check(mostTaken < 2, $"starting: shaders compiled beside the frames leave the thread pool to the game ({mostTaken} of its threads taken)");
         compiled.Usable.Wait();
         foreach (var (name, _, _, _) in wanted)
         {

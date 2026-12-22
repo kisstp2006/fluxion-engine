@@ -44,6 +44,7 @@ if (mode == "simplify-bench")
     Simplifying.Measure();
     return;
 }
+SceneRenderer3D.KeepsFirstShading = true;
 var run = new TestRun(mode);
 void Check(bool condition, string what) => run.Check(condition, what);
 
