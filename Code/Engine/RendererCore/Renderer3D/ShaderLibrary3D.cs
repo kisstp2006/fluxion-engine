@@ -16,6 +16,10 @@ internal sealed class ShaderLibrary3D(Device device)
 {
     internal const string Prefix = "Fluxion.Renderer3D.";
     private const string IncludeMark = "#include \"";
+    private const string FileEnd = ".fxs";
+    /// <summary>The end of the name of a shader that reads its pictures from an array, where one without it reads a table,
+    /// and how the line begins that opens a mesh shader's stage.</summary>
+    private const string ReadsArray = "-array", MeshStage = "\nmesh(";
     private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs";
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
@@ -27,6 +31,29 @@ internal sealed class ShaderLibrary3D(Device device)
     /// <summary>A shader as <see cref="Create"/> is asked for it.</summary>
     public readonly record struct Variant(string Name, uint Features = AllFeatures, string? Surfaces = null, bool DepthOnly = false);
 
+    /// <summary>How long shaders kept from an earlier run may take to be found; those that take longer are being compiled.</summary>
+    private static readonly TimeSpan KeptWithin = TimeSpan.FromSeconds(1);
+
+    private readonly Dictionary<string, Optimised> _optimised = [];
+
+    /// <summary>Shaders so large that Direct3D 11's compiler takes half a minute to optimise them. Where no earlier run kept
+    /// them, <see cref="Usable"/> ends once each is there quickly compiled, which draws the same more slowly, and
+    /// <see cref="Done"/> once each is there optimised.</summary>
+    public sealed record Optimised(Task Usable, Task Done);
+
+    /// <summary><paramref name="variants"/> being compiled beside the frames, once under <paramref name="key"/> for every
+    /// renderer that shares this library.</summary>
+    public Optimised Optimise(string key, Variant[] variants)
+    {
+        if (_optimised.TryGetValue(key, out var known)) return known;
+        var done = Task.Run(() => Prepare(variants));
+        var usable = device.Backend != Backend.D3D11 ? done : Task.Run(() =>
+        {
+            if (!done.Wait(KeptWithin)) Prepare(HlslOptimization.FastCompile, variants);
+        });
+        return _optimised[key] = new Optimised(usable, done);
+    }
+
     /// <summary>Told of every shader a library is asked for, with the backend it is for, whether it was compiled
     /// already or not; from any thread. A tool remembers what a run used, to hand it to <see cref="CompileAhead"/> in the
     /// next.</summary>
@@ -36,7 +63,9 @@ internal sealed class ShaderLibrary3D(Device device)
     /// for Direct3D 12, each with DXC, kept in the process for <see cref="Create"/>; for Direct3D 11, which compiles HLSL
     /// as it makes a shader, every stage at once, its bytecode then waiting in the shader cache. Vulkan's SPIR-V is
     /// written as fast as it is asked for, and there is nothing to do.</summary>
-    public void Prepare(params ReadOnlySpan<Variant> variants)
+    public void Prepare(params ReadOnlySpan<Variant> variants) => Prepare(HlslOptimization.Full, variants);
+
+    private void Prepare(HlslOptimization optimization, ReadOnlySpan<Variant> variants)
     {
         if (device.Backend is not (Backend.D3D11 or Backend.D3D12)) return;
         var wanted = new (Backend, Variant)[variants.Length];
@@ -45,7 +74,21 @@ internal sealed class ShaderLibrary3D(Device device)
             Asked?.Invoke(device.Backend, variants[index]);
             wanted[index] = (device.Backend, variants[index]);
         }
-        CompileAll(wanted, device.ShaderCache, device.PrecompileHlsl);
+        CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, optimization));
+    }
+
+    /// <summary>The names of the shaders this device may run: every embedded file that no other includes, less those that
+    /// read their pictures the way this device does not and, without <paramref name="meshShaders"/>, those of mesh
+    /// shaders.</summary>
+    public static IEnumerable<string> Whole(bool pictureTable, bool meshShaders)
+    {
+        var names = typeof(ShaderLibrary3D).Assembly.GetManifestResourceNames()
+            .Where(name => name.StartsWith(Prefix, StringComparison.Ordinal) && name.EndsWith(FileEnd, StringComparison.Ordinal))
+            .Select(name => name[Prefix.Length..^FileEnd.Length]).ToHashSet(StringComparer.Ordinal);
+        var included = names.SelectMany(name => Lines(name + FileEnd)).Select(IncludedBy).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return names.Where(name => !included.Contains(name + FileEnd)
+            && (pictureTable ? !name.EndsWith(ReadsArray, StringComparison.Ordinal) : !names.Contains(name + ReadsArray))
+            && (meshShaders || !Source(name + FileEnd).Contains(MeshStage, StringComparison.Ordinal)));
     }
 
     /// <summary>The shaders <paramref name="wanted"/> names compiled before a device asks for them, on every core: for
@@ -88,9 +131,9 @@ internal sealed class ShaderLibrary3D(Device device)
     /// <summary>The shader <paramref name="name"/> (no extension) for this device, with what it binds; a lit pass with
     /// only the material extensions <paramref name="features"/> names compiled in, and the custom surface shaders
     /// <paramref name="surfaces"/> writes (<see cref="Surfaces"/>); one that draws depth alone where
-    /// <paramref name="depthOnly"/> says.</summary>
+    /// <paramref name="depthOnly"/> says; quickly compiled where <paramref name="optimization"/> does.</summary>
     public (Fluxion.Rhi.Shader Shader, CompiledShader Module) Create(string name, uint features = AllFeatures, string? surfaces = null,
-                                                                     bool depthOnly = false)
+                                                                     bool depthOnly = false, HlslOptimization optimization = HlslOptimization.Full)
     {
         Asked?.Invoke(device.Backend, new Variant(name, features, surfaces, depthOnly));
         var module = Compile(device.Backend, device.ShaderCache, name, features, surfaces, depthOnly);
@@ -102,7 +145,7 @@ internal sealed class ShaderLibrary3D(Device device)
             DxilTask = dxil.Bytes(ShaderStage.Task), DxilMesh = dxil.Bytes(ShaderStage.Mesh),
             SpirvVertex = spirv.VertexWords, SpirvFragment = spirv.FragmentWords, SpirvCompute = spirv.Words(ShaderStage.Compute),
             SpirvTask = spirv.Words(ShaderStage.Task), SpirvMesh = spirv.Words(ShaderStage.Mesh),
-            Label = name,
+            Label = name, HlslOptimization = optimization,
         });
         return (shader, module);
     }
@@ -139,7 +182,7 @@ internal sealed class ShaderLibrary3D(Device device)
             Backend.Vulkan => ShaderTargets.SpirvVulkan,
             _ => throw new NotSupportedException($"the 3D renderer draws with Direct3D 11, Direct3D 12 or Vulkan, not {backend}"),
         };
-        var source = Source(name + ".fxs", features, surfaces);
+        var source = Source(name + FileEnd, features, surfaces);
         var compiled = Fluxion.ShaderCompiler.ShaderCompiler.Compile(source,
                                                                      new ShaderOptions { Targets = target, DepthOnly = depthOnly, DxilCache = cache });
         if (!compiled.Ok) throw new ShaderException(compiled.Status, $"{name}.fxs:\n{compiled.Log}");
@@ -172,16 +215,22 @@ internal sealed class ShaderLibrary3D(Device device)
             text.Append(surfaces);
             return;
         }
-        using var stream = typeof(ShaderLibrary3D).Assembly.GetManifestResourceStream(Prefix + file)
-            ?? throw new InvalidOperationException($"the 3D renderer has no shader {file}");
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        while (reader.ReadLine() is { } line)
+        foreach (var line in Lines(file))
         {
-            if (line.StartsWith(IncludeMark, StringComparison.Ordinal))
-            {
-                Append(text, line[IncludeMark.Length..line.LastIndexOf('"')], included, features, surfaces);
-            }
+            if (IncludedBy(line) is { } other) Append(text, other, included, features, surfaces);
             else text.Append(line).Append('\n');
         }
     }
+
+    private static IEnumerable<string> Lines(string file)
+    {
+        using var stream = typeof(ShaderLibrary3D).Assembly.GetManifestResourceStream(Prefix + file)
+            ?? throw new InvalidOperationException($"the 3D renderer has no shader {file}");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (reader.ReadLine() is { } line) yield return line;
+    }
+
+    /// <summary>The file a line puts in its place; null for any other line.</summary>
+    private static string? IncludedBy(string line) =>
+        line.StartsWith(IncludeMark, StringComparison.Ordinal) ? line[IncludeMark.Length..line.LastIndexOf('"')] : null;
 }

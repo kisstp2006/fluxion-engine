@@ -102,13 +102,6 @@ internal sealed class OwnEyesView
             }
             if (indices.Count > first) surfaces.Add(surface with { FirstIndex = first, IndexCount = indices.Count - first });
         }
-        if (indices.Count == 0) return null;
-        var headless = new Mesh3D(mesh.Positions, mesh.Normals, mesh.Uvs, [.. indices], [.. surfaces])
-        {
-            Name = $"{mesh.Name} without its head", Joints = mesh.Joints, Weights = mesh.Weights, OutlineNormals = mesh.OutlineNormals,
-        };
-        // Asked for here, so that they are cut on this thread and not in the first frame that draws it.
-        _ = headless.Meshlets;
-        return headless;
+        return indices.Count == 0 ? null : mesh.WithTriangles($"{mesh.Name} without its head", [.. indices], [.. surfaces]);
     }
 }

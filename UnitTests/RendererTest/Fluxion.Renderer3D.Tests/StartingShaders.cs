@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Resources;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+
+/// <summary>The shaders a first start compiles together: all a renderer makes are among them, and the largest may draw
+/// quickly compiled until they are there optimised.</summary>
+static class StartingShaders
+{
+    public static void Names(Action<bool, string> check)
+    {
+        var (arrays, tables) = (ShaderLibrary3D.Whole(false, false).ToHashSet(), ShaderLibrary3D.Whole(true, true).ToHashSet());
+        check(arrays.Contains("shade-array") && !arrays.Contains("shade") && tables.Contains("shade") && !tables.Contains("shade-array"),
+            "starting: a device compiles the shaders that read pictures its own way, from an array or a table");
+        check(!arrays.Contains("mesh-shade") && tables.Contains("mesh-shade"), "starting: the shaders of mesh shaders are compiled only where there are some");
+        check(!tables.Contains("types") && arrays.Contains("cull-instances") && tables.Contains("cull-instances"), "starting: a file others include is not compiled alone");
+    }
+
+    public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        var device = graphics.Device;
+        var asked = new HashSet<string>();
+        void Heard(Backend backend, ShaderLibrary3D.Variant variant)
+        {
+            lock (asked) asked.Add(variant.Name);
+        }
+        ShaderLibrary3D.Asked += Heard;
+        using (new SceneRenderer3D(graphics, new ResourceManager(files), path)) ShaderLibrary3D.Asked -= Heard;
+        var table = (device.Caps.Features & Features.Bindless) != 0;
+        var missed = asked.Except(ShaderLibrary3D.Whole(table, path == GeometryPath3D.MeshShaders)).ToArray();
+        check(asked.Count > 0 && missed.Length == 0, $"starting: every shader a renderer makes was compiled ahead ({asked.Count} asked for; not among them: {string.Join(", ", missed)})");
+
+        var library = new ShaderLibrary3D(device);
+        var (key, wanted) = ("a test's", new ShaderLibrary3D.Variant[] { new("hiz-reduce"), new("taa") });
+        var compiled = library.Optimise(key, wanted);
+        compiled.Usable.Wait();
+        foreach (var (name, _, _, _) in wanted)
+        {
+            var (quick, _) = library.Create(name, optimization: HlslOptimization.FastCompile);
+            check(!quick.IsNone, $"starting: {name} is there quickly compiled");
+            device.Destroy(quick);
+        }
+        compiled.Done.Wait();
+        check(ReferenceEquals(compiled, library.Optimise(key, wanted)), "starting: what is compiled for one renderer serves the others");
+    }
+}
