@@ -70,6 +70,10 @@ dotnet build Code/Samples/Pong -c Release -p:FluxionDeps=<folder>/
 | `Creatures` | A sprite sheet, animation, things riding on other things, and a camera that follows |
 | `Crates` | 2D physics: crates, a ramp, a ball on a rod, and a basket that counts what falls in |
 | `Tiles` | Tile maps: a level painted from a tile set, every way a tile turns, and crates on the tiles |
+| `Shapes` | The first steps in 3D: meshes, materials, sun and sky, a click in the world, and shapes cut out of each other as they move |
+| `Light` | One lamp in a closed room: the walls' colours on everything as light bounces, reflections, and a lightmap baked on a key |
+| `Shadows` | What is hard for a shadow, under a lamp, a spot lamp or the sun, from the side or the top |
+| `Stress` | 144 rooms of more than 20,000 things and a lamp each, to walk through and time |
 | `VrRoom` | A room to stand in with a headset on, with things to pick up and throw, or to watch on the monitor without one |
 | `Sponza`, `Bistro` | Two large models to look round, on the monitor or in a headset: see [Scenes](#-scenes) |
 

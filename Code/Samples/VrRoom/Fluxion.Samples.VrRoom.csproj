@@ -1,24 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <IsAotCompatible>true</IsAotCompatible>
-    <InvariantGlobalization>true</InvariantGlobalization>
     <RootNamespace>Fluxion.Samples.VrRoom</RootNamespace>
-    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
-    <ProjectReference Include="../../EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
-    <ProjectReference Include="../../EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
-    <ProjectReference Include="../../EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
-    <ProjectReference Include="../../EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
-    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
-    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
-                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(EngineCode)Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+    <ProjectReference Include="$(EngineCode)EnginePlugins/XR/Fluxion.XRPlugin.csproj" />
+    <ProjectReference Include="$(EngineCode)EnginePlugins/XRBody/Fluxion.XRBodyPlugin.csproj" />
+    <ProjectReference Include="$(EngineCode)EnginePlugins/ImmediateUI/Fluxion.ImmediateUI.csproj" />
+    <ProjectReference Include="$(EngineCode)EnginePlugins/XRInteraction/Fluxion.XRInteractionPlugin.csproj" />
   </ItemGroup>
 </Project>

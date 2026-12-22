@@ -24,8 +24,12 @@
     <Project Path="Code/Samples/Bistro/Fluxion.Samples.Bistro.csproj" />
     <Project Path="Code/Samples/Crates/Fluxion.Samples.Crates.csproj" />
     <Project Path="Code/Samples/Creatures/Fluxion.Samples.Creatures.csproj" />
+    <Project Path="Code/Samples/Light/Fluxion.Samples.Light.csproj" />
     <Project Path="Code/Samples/Pong/Fluxion.Samples.Pong.csproj" />
+    <Project Path="Code/Samples/Shadows/Fluxion.Samples.Shadows.csproj" />
+    <Project Path="Code/Samples/Shapes/Fluxion.Samples.Shapes.csproj" />
     <Project Path="Code/Samples/Sponza/Fluxion.Samples.Sponza.csproj" />
+    <Project Path="Code/Samples/Stress/Fluxion.Samples.Stress.csproj" />
     <Project Path="Code/Samples/Tiles/Fluxion.Samples.Tiles.csproj" />
     <Project Path="Code/Samples/VrRoom/Fluxion.Samples.VrRoom.csproj" />
   </Folder>
