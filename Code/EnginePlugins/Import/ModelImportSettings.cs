@@ -6,7 +6,8 @@ namespace Fluxion.Plugins.Import;
 /// <summary>How a model is brought in: <c>&lt;file&gt;.import</c> beside it, in JSON.
 /// <code>
 /// { "scale": 0.01, "loop_animations": true, "max_image_size": 2048,
-///   "humanoid_animations": true, "humanoid_bones": { "hips": "mixamorig:Hips", "spine": "mixamorig:Spine" } }
+///   "humanoid_animations": true, "humanoid_bones": { "hips": "mixamorig:Hips", "spine": "mixamorig:Spine" },
+///   "materials": [{ "name": "M_Metal", "material": "uid://…" }], "cast_shadow": false }
 /// </code></summary>
 public sealed class ModelImportSettings
 {
@@ -29,6 +30,13 @@ public sealed class ModelImportSettings
     /// <summary>The longest side a picture is kept at, halved until it fits; 0 keeps its own.</summary>
     public int MaxImageSize { get; init; }
 
+    /// <summary>The material files its materials are drawn with instead of its own, by its materials' names: a set of
+    /// models sharing their materials. The pictures only its own would show are not brought in.</summary>
+    public IReadOnlyDictionary<string, string> Materials { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Whether its meshes keep light from what is behind them.</summary>
+    public bool CastShadow { get; init; } = true;
+
     /// <summary>The settings a <c>.import</c> file's JSON gives; what it leaves out stays as it is by default.</summary>
     public static ModelImportSettings Parse(ReadOnlySpan<byte> json)
     {
@@ -38,12 +46,18 @@ public sealed class ModelImportSettings
         if (root.TryGetProperty("humanoid_bones", out var listed) && listed.ValueKind == JsonValueKind.Object)
             foreach (var bone in listed.EnumerateObject())
                 if (bone.Value.GetString() is { } node) bones[bone.Name] = node;
+        var materials = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("materials", out var given) && given.ValueKind == JsonValueKind.Array)
+            foreach (var material in given.EnumerateArray())
+                if (material.GetProperty("name").GetString() is { } name && material.GetProperty("material").GetString() is { Length: > 0 } file) materials[name] = file;
         return new ModelImportSettings
         {
             Scale = root.TryGetProperty("scale", out var scale) ? scale.GetSingle() : 1,
             LoopAnimations = root.TryGetProperty("loop_animations", out var loop) && loop.GetBoolean(),
             HumanoidAnimations = root.TryGetProperty("humanoid_animations", out var humanoid) && humanoid.GetBoolean(),
             HumanoidBones = bones,
+            Materials = materials,
+            CastShadow = !root.TryGetProperty("cast_shadow", out var shadow) || shadow.GetBoolean(),
             MaxImageSize = root.TryGetProperty("max_image_size", out var size) ? size.GetInt32() : 0,
         };
     }

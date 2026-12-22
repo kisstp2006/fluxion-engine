@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a custom surface shader reads of its material's pictures at a place of its own choosing: included by lit.fxs
+// between surface.fxs and custom-surfaces.fxs, once picture_level is defined.
+
+// The material's emission picture at a place, linear, without the emission's colour: white where it has none. A screen
+// bent, torn or read for each colour apart is read with it.
+vec3 emissionPicture(vec2 place) {
+    float code = material_at(custom_material, material_texel_maps).w;
+    vec3 result = vec3(1.0);
+    if (code >= 0.0) {
+        result = picture_level(code, place, 0.0).rgb;
+    }
+    return result;
+}

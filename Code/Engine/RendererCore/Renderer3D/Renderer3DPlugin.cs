@@ -23,6 +23,9 @@ public sealed class Graphics3D : GameService
     {
         _application = application;
         Resources3D.MakeKeepable(application.Resources);
+        Pictures = new PictureFiles(application.Files);
+        application.Resources.AddLoader(new PictureLoader(Pictures));
+        application.Resources.AddLoader(new MaterialLoader(Pictures, application.Files, application.Resources));
         if (application.Graphics is not { } graphics) return;
         try
         {
@@ -38,6 +41,9 @@ public sealed class Graphics3D : GameService
     public SceneRenderer3D? Renderer { get; }
 
     public ResourceManager Resources => _application.Resources;
+
+    /// <summary>What reads the project's pictures for materials, on any thread.</summary>
+    public PictureFiles Pictures { get; }
 
     /// <summary>A mesh made in code, kept under <paramref name="name"/>.</summary>
     public Handle<Mesh3D> AddMesh(string name, Mesh3D mesh) => Resources.Add(name, mesh);

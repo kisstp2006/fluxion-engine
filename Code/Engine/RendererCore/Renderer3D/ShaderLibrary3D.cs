@@ -20,6 +20,8 @@ internal sealed class ShaderLibrary3D(Device device)
     /// <summary>The end of the name of a shader that reads its pictures from an array, where one without it reads a table,
     /// and how the line begins that opens a mesh shader's stage.</summary>
     private const string ReadsArray = "-array", MeshStage = "\nmesh(";
+    /// <summary>The end of the name of a file only a custom surface shader checked alone is put together with.</summary>
+    private const string ForChecking = "-check";
     private const string FeaturesFile = "features.fxs", SurfacesFile = "custom-surfaces.fxs";
     /// <summary>Every material extension: what features.fxs itself says.</summary>
     public const uint AllFeatures = uint.MaxValue;
@@ -86,7 +88,7 @@ internal sealed class ShaderLibrary3D(Device device)
             .Where(name => name.StartsWith(Prefix, StringComparison.Ordinal) && name.EndsWith(FileEnd, StringComparison.Ordinal))
             .Select(name => name[Prefix.Length..^FileEnd.Length]).ToHashSet(StringComparer.Ordinal);
         var included = names.SelectMany(name => Lines(name + FileEnd)).Select(IncludedBy).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        return names.Where(name => !included.Contains(name + FileEnd)
+        return names.Where(name => !included.Contains(name + FileEnd) && !name.EndsWith(ForChecking, StringComparison.Ordinal)
             && (pictureTable ? !name.EndsWith(ReadsArray, StringComparison.Ordinal) : !names.Contains(name + ReadsArray))
             && (meshShaders || !Source(name + FileEnd).Contains(MeshStage, StringComparison.Ordinal)));
     }

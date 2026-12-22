@@ -90,27 +90,42 @@ public static class ModelMeshes3D
     {
         var numbers = new bool[model.Images.Count];
         var colours = new bool[model.Images.Count];
-        foreach (var material in model.Materials)
-        {
-            ref readonly var pbr = ref material.Pbr;
-            Mark(colours, pbr.BaseColorTexture, pbr.EmissiveTexture, pbr.SpecularColorTexture, pbr.SheenColorTexture);
-            Mark(numbers, pbr.MetallicRoughnessTexture, pbr.NormalTexture, pbr.OcclusionTexture, pbr.SpecularTexture);
-            Mark(numbers, pbr.ClearcoatTexture, pbr.ClearcoatRoughnessTexture, pbr.ClearcoatNormalTexture, pbr.SheenRoughnessTexture);
-            Mark(numbers, pbr.TransmissionTexture, pbr.ThicknessTexture, pbr.IridescenceTexture, pbr.IridescenceThicknessTexture);
-            Mark(numbers, pbr.AnisotropyTexture, default, default, default);
-            if (!material.HasMtoon) continue;
-            ref readonly var toon = ref material.Mtoon;
-            Mark(colours, toon.ShadeMultiplyTexture, toon.MatcapTexture, toon.RimMultiplyTexture, default);
-            Mark(numbers, toon.ShadingShiftTexture, toon.OutlineWidthTexture, toon.UvAnimationMaskTexture, default);
-        }
+        foreach (var material in model.Materials) MarkImages(material, colours, numbers);
         for (var image = 0; image < numbers.Length; image++) numbers[image] &= !colours[image];
         return numbers;
+    }
+
+    /// <summary>Marks the images a material's colours are read from, and those its numbers are.</summary>
+    private static void MarkImages(ModelMaterial material, bool[] colours, bool[] numbers)
+    {
+        ref readonly var pbr = ref material.Pbr;
+        Mark(colours, pbr.BaseColorTexture, pbr.EmissiveTexture, pbr.SpecularColorTexture, pbr.SheenColorTexture);
+        Mark(numbers, pbr.MetallicRoughnessTexture, pbr.NormalTexture, pbr.OcclusionTexture, pbr.SpecularTexture);
+        Mark(numbers, pbr.ClearcoatTexture, pbr.ClearcoatRoughnessTexture, pbr.ClearcoatNormalTexture, pbr.SheenRoughnessTexture);
+        Mark(numbers, pbr.TransmissionTexture, pbr.ThicknessTexture, pbr.IridescenceTexture, pbr.IridescenceThicknessTexture);
+        Mark(numbers, pbr.AnisotropyTexture, default, default, default);
+        if (!material.HasMtoon) return;
+        ref readonly var toon = ref material.Mtoon;
+        Mark(colours, toon.ShadeMultiplyTexture, toon.MatcapTexture, toon.RimMultiplyTexture, default);
+        Mark(numbers, toon.ShadingShiftTexture, toon.OutlineWidthTexture, toon.UvAnimationMaskTexture, default);
 
         static void Mark(bool[] marks, in TextureRef first, in TextureRef second, in TextureRef third, in TextureRef fourth)
         {
             foreach (var texture in (ReadOnlySpan<TextureRef>)[first, second, third, fourth])
                 if (texture.Image >= 0 && texture.Image < marks.Length) marks[texture.Image] = true;
         }
+    }
+
+    /// <summary>Which of a model's images the materials <paramref name="counted"/> says are drawn with.</summary>
+    public static bool[] ImagesOf(ImportedModel model, Func<ModelMaterial, bool> counted)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(counted);
+        var (colours, numbers) = (new bool[model.Images.Count], new bool[model.Images.Count]);
+        foreach (var material in model.Materials)
+            if (counted(material)) MarkImages(material, colours, numbers);
+        for (var image = 0; image < colours.Length; image++) colours[image] |= numbers[image];
+        return colours;
     }
 
     /// <summary>A material of the importer's as the renderer's, with every extension the renderer draws. Every picture
@@ -274,8 +289,9 @@ public sealed class ModelDrawing3D
 
     /// <summary>Each picture kept in <paramref name="resources"/> as <c>image/i</c> after <paramref name="prefix"/>,
     /// each of <paramref name="model"/>'s materials as <c>material/i</c> and each mesh as <c>mesh/i</c>, its surfaces
-    /// given their materials; the meshes' handles in the model's order.</summary>
-    public Handle<Mesh3D>[] Keep(ImportedModel model, ResourceManager resources, string prefix)
+    /// given their materials, or the ones <paramref name="given"/> has in their places; the meshes' handles in the model's
+    /// order.</summary>
+    public Handle<Mesh3D>[] Keep(ImportedModel model, ResourceManager resources, string prefix, ReadOnlySpan<Handle<Material>> given = default)
     {
         var pictures = new Handle<Picture>[_pictures.Length];
         for (var image = 0; image < pictures.Length; image++)
@@ -285,14 +301,15 @@ public sealed class ModelDrawing3D
             made[material] = ModelMeshes3D.MaterialOf(model, model.Materials[material], pictures, resources, $"{prefix}image");
         ModelMeshes3D.MarkToonParts(model, made);
         var materials = new Handle<Material>[made.Length];
-        for (var material = 0; material < materials.Length; material++) materials[material] = resources.Add($"{prefix}material/{material}", made[material]!);
+        for (var material = 0; material < materials.Length; material++)
+            materials[material] = material < given.Length && !given[material].IsNone ? given[material] : resources.Add($"{prefix}material/{material}", made[material]!);
         var meshes = new Handle<Mesh3D>[_meshes.Length];
         for (var mesh = 0; mesh < meshes.Length; mesh++)
         {
             var surfaces = _meshes[mesh].Surfaces;
-            var given = model.Meshes[mesh].Surfaces;
+            var read = model.Meshes[mesh].Surfaces;
             for (var at = 0; at < surfaces.Length; at++)
-                if (given[at].Material is var material and >= 0 && material < materials.Length) surfaces[at] = surfaces[at] with { Material = materials[material] };
+                if (read[at].Material is var material and >= 0 && material < materials.Length) surfaces[at] = surfaces[at] with { Material = materials[material] };
             meshes[mesh] = resources.Add($"{prefix}mesh/{mesh}", _meshes[mesh]);
         }
         return meshes;

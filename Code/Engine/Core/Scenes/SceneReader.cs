@@ -246,6 +246,7 @@ public sealed class SceneReader
     private EntityId ReadInstance(string path, Uuid uuid)
     {
         var files = _options.Files ?? throw Wrong(Scene.InstanceKey, "an instance, which a scene read without its files cannot make");
+        if (World.TryGetModule<SceneInstancers>(out var instancers) && instancers.For(files.Assets.PathOf(path) ?? path) is { } make) return MakeInstance(make, path, uuid);
         if (_within.Count >= MostNesting || !_within.Add(path))
             throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
         try
@@ -267,6 +268,32 @@ public sealed class SceneReader
         finally
         {
             _within.Remove(path);
+        }
+    }
+
+    /// <summary>An instance of a file another plugin makes entities of, each given its UUID by its path from the root.</summary>
+    private EntityId MakeInstance(SceneInstancers.Make make, string path, Uuid uuid)
+    {
+        var resources = _options.Resources ?? throw Wrong(Scene.InstanceKey, "an instance of a file that a scene read without a resource manager cannot load");
+        GameEntity root;
+        try
+        {
+            root = make(World, resources, path);
+        }
+        catch (Exception wrong) when (wrong is IOException or FormatException or InvalidOperationException)
+        {
+            throw new SceneException($"{_source}: cannot make the instance of \"{path}\": {wrong.Message}");
+        }
+        var first = _spawned.Count;
+        Take(root.Id, "");
+        World.ModuleOrAdd<SceneKept>().MarkInstance(root.Id, path, _spawned[first..]);
+        return root.Id;
+
+        void Take(EntityId entity, string at)
+        {
+            _spawned.Add(entity);
+            if (!World.Tree.TrySetUuid(entity, at.Length == 0 ? uuid : SceneInstancers.UuidOf(uuid, at))) World.Tree.UuidOrNew(entity);
+            foreach (var child in World.Tree.ChildrenOf(entity)) Take(child.Id, at.Length == 0 ? child.Name ?? "" : $"{at}/{child.Name}");
         }
     }
 

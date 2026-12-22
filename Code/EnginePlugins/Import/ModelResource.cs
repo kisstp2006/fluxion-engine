@@ -51,6 +51,13 @@ public sealed class ModelResource : IDisposable
     /// <summary>The sphere around its meshes as they stand at rest, in its root's space: the middle and the radius.</summary>
     public Vector4 Bounds { get; internal set; }
 
+    /// <summary>Whether its meshes keep light from what is behind them, as its <c>.import</c> says.</summary>
+    public bool CastShadow { get; internal init; } = true;
+
+    /// <summary>The material files its materials are drawn with, by its materials' places, none for its own; and those
+    /// files read with their pictures on the loading thread, until the materials are made.</summary>
+    internal (string? Path, MaterialFile? Read)[] GivenMaterials { get; set; } = [];
+
     /// <summary>Its meshes and pictures made for the 3D renderer on the loading thread, until they are kept.</summary>
     internal ModelDrawing3D? Drawing { get; set; }
 

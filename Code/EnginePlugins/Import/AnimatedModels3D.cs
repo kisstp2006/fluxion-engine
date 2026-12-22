@@ -44,7 +44,11 @@ internal static class ModelDrawings
 
     public static void Keep(ModelResource model, ModelDrawing3D drawing, ResourceManager resources, string prefix)
     {
-        model.DrawnMeshes = drawing.Keep(model.Model, resources, prefix);
+        var given = new Handle<Material>[model.GivenMaterials.Length];
+        for (var material = 0; material < given.Length; material++)
+            if (model.GivenMaterials[material].Path is { } path) given[material] = resources.Load<Material>(path);
+        model.DrawnMeshes = drawing.Keep(model.Model, resources, prefix, given);
+        model.GivenMaterials = [];
         model.Drawing = null;
         var rig = model.Rig;
         var nodes = rig.Nodes;

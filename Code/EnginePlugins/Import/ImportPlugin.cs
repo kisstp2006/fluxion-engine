@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Renderer3D;
 
@@ -25,7 +27,7 @@ public sealed class ImportPlugin : GamePlugin;
 /// <paramref name="drawn"/>, when the 3D renderer is on, its meshes and pictures are made for it on the loading thread
 /// and kept at their parts with their materials.</summary>
 public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool animated = false, bool drawn = false,
-                                SceneRenderer3D? renderer = null)
+                                SceneRenderer3D? renderer = null, PictureFiles? pictures = null)
     : ResourceLoader<ModelResource, ModelResource>
 {
     private const char Folder = '/';
@@ -38,10 +40,25 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path);
         if (!drawn) return model;
         model.Drawing = ModelMeshes3D.Prepare(model.Model);
+        if (pictures is not null && settings.Materials.Count > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
         renderer?.Ready(model.Drawing);
         // The renderer keeps its own of every picture: the importer's are given back.
         for (var image = 0; image < model.Model.Images.Count; image++) model.Model.ReleaseImage(image);
         return model;
+    }
+
+    /// <summary>The material files the settings give the model's materials, read here with their pictures so that the
+    /// game's thread finds them ready.</summary>
+    private (string? Path, MaterialFile? Read)[] GivenTo(Fluxion.Import.ImportedModel model, ModelImportSettings settings, PictureFiles pictures, string path)
+    {
+        var given = new (string? Path, MaterialFile? Read)[model.Materials.Count];
+        for (var material = 0; material < given.Length; material++)
+        {
+            if (!settings.Materials.TryGetValue(model.Materials[material].Name, out var named)) continue;
+            if (files.TryReadBytes(named, out var bytes)) given[material] = (named, MaterialFile.Read(bytes, named, pictures, files));
+            else Log.Warning($"{path}: the material {named} its import gives {model.Materials[material].Name} is not there");
+        }
+        return given;
     }
 
     /// <summary>A file the model names, beside it in the project; a path from the machine it was made on is looked
@@ -78,11 +95,21 @@ public sealed class ModelImports : GameService
         _drawn = application.Plugins.IsEnabled(Renderer3DPluginId);
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
-            _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null));
+            _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
+    }
+
+    /// <summary>A model as a scene's entity names it for its instance.</summary>
+    private static Entity Instance(GameWorld world, ResourceManager resources, string path)
+    {
+        var handle = resources.Load<ModelResource>(path);
+        return resources.Get(handle) is { } model ? ModelScenes.Spawn(world, model, Path.GetFileNameWithoutExtension(resources.PathOf(handle)!))
+            : throw new InvalidOperationException(resources.ErrorOf(handle));
     }
 
     protected override void WorldMade(GameWorld world)
     {
         if (_drawn) world.ModuleOrAdd<AnimatedModels3D>().Resources = _resources;
+        var instancers = world.ModuleOrAdd<SceneInstancers>();
+        foreach (var extension in ModelImporter.Extensions) instancers.Add(extension, Instance);
     }
 }

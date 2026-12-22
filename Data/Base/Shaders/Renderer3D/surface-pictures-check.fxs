@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What surface-pictures.fxs defines, with nothing bound: for a custom surface shader checked alone, on one line.
+vec3 emissionPicture(vec2 place) {
+    return vec3(place, 1.0);
+}

@@ -17,11 +17,11 @@ public readonly record struct SurfaceValue(string Name, SurfaceValueKind Kind, V
 /// <c>fragment { }</c> stage that says what the surface is, free functions and constants beside it, and at most one
 /// uniform block at slot 3 of its own numbers, each with its default after <c>=</c>. The stage starts with ALBEDO,
 /// ALPHA, METALLIC, ROUGHNESS, EMISSION, NORMAL_MAP and AO as its material has them and changes what it likes; it
-/// reads UV, COLOR, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, CAMERA_POSITION and TIME, and calls toLinear. The
-/// engine lights what it leaves in every shading model a material has, PBR, OpenPBR or unlit, and in every pass that
-/// draws it. A material's own numbers are kept with its other values (<see cref="Material.SurfaceValues"/>), not
-/// bound at slot 3. A file that cannot be drawn says why in <see cref="Problem"/>, at its own lines and columns, and
-/// its materials are drawn plain.</summary>
+/// reads UV, COLOR, WORLD_POSITION, WORLD_NORMAL, WORLD_TANGENT, CAMERA_POSITION, EMISSION_COLOR and TIME, and calls
+/// toLinear and emissionPicture(place), the material's emission picture read anywhere. The engine lights what it
+/// leaves in every shading model a material has, PBR, OpenPBR or unlit, and in every pass that draws it. A material's
+/// own numbers are kept with its other values (<see cref="Material.SurfaceValues"/>), not bound at slot 3. A file that
+/// cannot be drawn says why in <see cref="Problem"/>, at its own lines and columns, and its materials are drawn plain.</summary>
 public sealed class SurfaceShader3D
 {
     public const string Extension = ".shader3d";
@@ -53,7 +53,7 @@ public sealed class SurfaceShader3D
         ["float"] = SurfaceValueKind.Float, ["int"] = SurfaceValueKind.Int, ["uint"] = SurfaceValueKind.Uint,
         ["vec2"] = SurfaceValueKind.Vec2, ["vec3"] = SurfaceValueKind.Vec3, ["vec4"] = SurfaceValueKind.Vec4,
     };
-    private static readonly Lazy<string> Inputs = new(() => OneLine(ShaderLibrary3D.Source("surface.fxs")));
+    private static readonly Lazy<string> Inputs = new(() => OneLine(ShaderLibrary3D.Source("surface.fxs") + ShaderLibrary3D.Source("surface-pictures-check.fxs")));
 
     private readonly List<Token> _tokens;
     private readonly HashSet<string> _declared = new(StringComparer.Ordinal);
