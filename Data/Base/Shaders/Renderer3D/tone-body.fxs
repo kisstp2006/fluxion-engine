@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The picture: the frame's light, mixed with its glow (as much of it spread wide as the glow's intensity says, which
 // keeps its sum), local exposure's grid sliced where each pixel's light falls (Unreal's bilateral local exposure), the
-// grading's lookup, a tone curve (AgX, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'
+// grading's lookup, a tone curve (AgX, AgX as Blender shows it, Khronos PBR Neutral, ACES as Hill fits it, Hable's filmic, or none; toon surfaces'
 // own where the toon settings give one, as far as a pixel is toon surfaces, which temporal antialiasing keeps apart so
 // that the jitter does not switch the curve of a pixel on a toon surface's edge), the background where little was
 // drawn, and the output's encoding: sRGB, scRGB or HDR10's PQ in Rec. 2020, the paper white in nits, each with
@@ -20,6 +20,7 @@ const uint curve_agx = 0u;
 const uint curve_neutral = 1u;
 const uint curve_aces = 2u;
 const uint curve_filmic = 3u;
+const uint curve_agx_blender = 5u;
 const uint output_scrgb = 1u;
 const uint output_hdr10 = 2u;
 const uint output_into_srgb = 3u;
@@ -34,18 +35,39 @@ const float agx_most_stops = 4.026069;
 const float neutral_start = 0.76;
 const float neutral_desaturation = 0.15;
 
+// Light in AgX's log space, nought to one.
+vec3 agx_stops(vec3 inset) {
+    return (clamp(log2(max(inset, vec3(least_exposure))), vec3(agx_least_stops), vec3(agx_most_stops)) - vec3(agx_least_stops)) / (agx_most_stops - agx_least_stops);
+}
+
 // AgX as Sobotka made it and Wrensch fitted it: into its log space, a sixth-degree curve, and back.
 vec3 agx(vec3 colour) {
     vec3 inset = vec3(dot(vec3(0.842479062253094, 0.0784335999999992, 0.0792237451477643), colour),
                       dot(vec3(0.0423282422610123, 0.878468636469772, 0.0791661274605434), colour),
                       dot(vec3(0.0423756549057051, 0.0784336, 0.879142973793104), colour));
-    vec3 x = (clamp(log2(max(inset, vec3(least_exposure))), vec3(agx_least_stops), vec3(agx_most_stops)) - vec3(agx_least_stops)) / (agx_most_stops - agx_least_stops);
+    vec3 x = agx_stops(inset);
     vec3 x2 = x * x;
     vec3 x4 = x2 * x2;
     vec3 curved = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - vec3(0.00232);
     vec3 outset = vec3(dot(vec3(1.19687900512017, -0.0980208811401368, -0.0990297440797205), curved),
                        dot(vec3(-0.0528968517574562, 1.15190312990417, -0.0989611768448433), curved),
                        dot(vec3(-0.0529716355144438, -0.0980434501171241, 1.15107367264116), curved));
+    return pow(max(outset, vec3(0.0)), vec3(2.2));
+}
+
+// AgX as Blender's view transform shows it: the shadows darker, and a blue or a pink light nearer its own hue. The same
+// steps, their numbers fitted to what Blender 5.3 makes of five thousand colours from 2^-9 to 2^6, greys kept grey: 1.5
+// of 255 off on average.
+vec3 agx_blender(vec3 colour) {
+    vec3 inset = vec3(dot(vec3(0.742269, 0.200689, 0.057042), colour), dot(vec3(0.087229, 0.798056, 0.114716), colour),
+                      dot(vec3(0.058837, 0.117123, 0.82404), colour));
+    vec3 x = agx_stops(inset);
+    vec3 low = ((3.5307 * x - vec3(14.23721)) * x + vec3(5.15936)) * x - vec3(0.529);
+    vec3 high = ((11.29678 * x + vec3(0.98453)) * x - vec3(49.07999)) * x + vec3(43.93429);
+    vec3 squared = x * x;
+    vec3 curved = low + high * squared * squared;
+    vec3 outset = vec3(dot(vec3(1.312095, -0.232862, -0.079232), curved), dot(vec3(-0.105299, 1.138566, -0.033267), curved),
+                       dot(vec3(-0.089461, -0.153789, 1.24325), curved));
     return pow(max(outset, vec3(0.0)), vec3(2.2));
 }
 
@@ -93,6 +115,8 @@ vec3 toned(vec3 colour, uint curve) {
         result = aces(colour);
     } else if (curve == curve_filmic) {
         result = filmic(colour);
+    } else if (curve == curve_agx_blender) {
+        result = agx_blender(colour);
     }
     return clamp(result, vec3(0.0), vec3(1.0));
 }
