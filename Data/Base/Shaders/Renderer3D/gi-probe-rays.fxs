@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The ways every probe's rays go this frame, the same for all of them: spread evenly over the sphere, then turned
+// together, another turn each frame. They come from the processor rather than from each shader's own sums, as the
+// blending weighs every ray for every texel, and reads them from a block a thread's whole wave shares.
+uniform ProbeRays : 1 {
+    vec4 gi_ray_ways[64];
+}
+
+vec3 probe_ray(uint ray) {
+    return gi_ray_ways[ray].xyz;
+}

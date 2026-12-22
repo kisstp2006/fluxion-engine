@@ -6,6 +6,7 @@
 // kept in the atlas's units, no brighter than the block says. Included by gi-probe-shade.fxs and
 // gi-probe-shade-array.fxs once they have declared their pictures.
 #include "gi-probes.fxs"
+#include "gi-probe-rays.fxs"
 
 texture2d sky_atlas : 0;
 texture3d mesh_surfaces : 7;

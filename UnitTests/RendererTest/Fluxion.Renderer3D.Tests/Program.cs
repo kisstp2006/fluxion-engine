@@ -193,6 +193,13 @@ if (mode == "gibench")
         GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
+if (mode == "gatherbench")
+{
+    // The processor's time over a hundred thousand instances a frame, on the first GPU.
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    GatherBench.Run(gpu, files, "gatherbench");
+    return;
+}
 if (mode == "qualitybench")
 {
     // Every quality preset timed at 1080p in Sponza and Bistro, on the first GPU (the low-power one, "low") through
