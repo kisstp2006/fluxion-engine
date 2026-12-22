@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.Csg</RootNamespace>
+    <Description>Solids joined, cut and met in the scene: walls with their doors and windows cut out, arches and round pillars, drawn, collided with and walked on as meshes of their own.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Csg</FluxionModule>
+    <FluxionModuleName>CSG shapes</FluxionModuleName>
+    <FluxionModuleGroup>Graphics</FluxionModuleGroup>
+    <FluxionModuleSummary>Walls with doors cut out: boxes, cylinders and balls joined and cut.</FluxionModuleSummary>
+    <FluxionModuleRequires>Renderer3D,Physics3D</FluxionModuleRequires>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.Numerics" />
+    <ProjectReference Include="../../Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+    <ProjectReference Include="../Physics3D/Fluxion.Physics3DPlugin.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <InternalsVisibleTo Include="Fluxion.CsgPlugin.Tests" />
+  </ItemGroup>
+</Project>
