@@ -66,6 +66,8 @@ string Invoke(int expected, params string[] arguments)
     {
         WorkingDirectory = work.FullName, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
     };
+    // A build's helpers kept for the next one would stay in the games' folders, which could not be deleted then.
+    start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
     start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "fluxion.dll"));
     foreach (var argument in arguments) start.ArgumentList.Add(argument);
     using var process = Process.Start(start)!;
