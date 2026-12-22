@@ -424,7 +424,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             _meshPrepass = Raster("mesh-prepass", PrepassFormat, Prepass, default, []);
             _meshPrepassMasked = Raster("mesh-prepass-masked", PrepassFormat, Prepass, default, []);
         }
-        MakeShading(Materials.Features & MaterialFeatures.Compiled);
+        MakeShading(secondEye ? owner!._shadeFeatures : Materials.Features & MaterialFeatures.Compiled);
         _subsurfaceBack = Raster("subsurface-back", LightFormat, Everything, default, [new VertexAttribute(0, VertexFormat.UInt, 0)], depthTarget: false,
             stride: sizeof(uint), step: VertexStep.PerInstance);
         _composite = Raster("weighted-composite", LightFormat, Everything, Over, [], depthTarget: false);
@@ -498,18 +498,24 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
 
     /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. In a
     /// headset, where the world must not stand still, what the materials ask for is compiled beside the frames, and
-    /// they are drawn plain until then.</summary>
+    /// they are drawn plain until then: by the second eye as long as by the first, so that both show the same.</summary>
     private void RemakeShading()
     {
-        var features = _shadeFeatures | (Materials.Features & MaterialFeatures.Compiled);
-        var asked = features != _shadeFeatures || Materials.SurfacesRevision != _surfacesRevision || (_transparent.IsNone && Pool.AfterIndices.Count > 0);
+        var first = _stereo ? _owner : null;
+        var features = first?._shadeFeatures ?? (_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled));
+        var asked = features != _shadeFeatures || !ShadesAsAsked;
         var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
         // A render view's world stands still with its owner's.
         var inHeadset = _stereo || (!ViewOf.IsNone && _owner!.Mirroring);
-        if (asked ? !inHeadset || CompileShading(features).Usable.IsCompleted : optimised && !KeepsFirstShading) MakeShading(features);
+        var ready = first?.ShadesAsAsked ?? (!inHeadset || KeepsFirstShading || CompileShading(features).Usable.IsCompleted);
+        if (asked ? ready : optimised && !KeepsFirstShading) MakeShading(features);
     }
 
-    /// <summary>For the tests, which hold pictures against each other to the last bit: no shaders are changed between two.</summary>
+    /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
+    private bool ShadesAsAsked => _surfacesRevision == Materials.SurfacesRevision && (!_transparent.IsNone || Pool.AfterIndices.Count == 0);
+
+    /// <summary>For the tests, which hold pictures against each other to the last bit: no shaders are changed between
+    /// two, and those the materials ask for are waited for.</summary>
     internal static bool KeepsFirstShading;
 
     private ShaderLibrary3D.Optimised _shadeShaders = null!;
