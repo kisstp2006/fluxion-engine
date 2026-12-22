@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Fluxion.Rhi;
 
@@ -100,6 +102,9 @@ internal sealed class GeometryPool : IDisposable
     private Entry? EntryOf(Mesh3D mesh) =>
         mesh.GpuIndex >= 0 && mesh.GpuIndex < Entries.Count && Entries[mesh.GpuIndex] is { } entry && entry.Mesh == mesh ? entry : null;
 
+    /// <summary>Whether <paramref name="mesh"/> is on the GPU already.</summary>
+    public bool Holds(Mesh3D mesh) => EntryOf(mesh) is not null;
+
     /// <summary>The meshes let go since the last time leave: <paramref name="scene"/> stops drawing each, and its room
     /// is there for others.</summary>
     public void Leave(GpuScene scene)
@@ -155,11 +160,9 @@ internal sealed class GeometryPool : IDisposable
         var keptCount = vertexCount;
         if (streamed) keptPlace = ClusterStreaming.KeptVertices(mesh, out keptCount);
         entry.VertexBase = rooms.Take(Vertices, keptCount);
-        for (var vertex = 0; vertex < vertexCount; vertex++)
-        {
-            var place = keptPlace is null ? vertex : keptPlace[vertex];
-            if (place >= 0) Vertices[entry.VertexBase + place] = Vertex(mesh, vertex);
-        }
+        OnEveryCore(vertexCount, VerticesAtOnce, (from, to) => PackVertices(mesh, entry.VertexBase, keptPlace, from, to));
+        var densities = new float[meshlets.Length];
+        OnEveryCore(meshlets.Length, MeshletsAtOnce, (from, to) => FindUvDensities(mesh, densities, from, to));
 
         var skinBase = GpuConstants.NoSkin;
         if (mesh.Skinned) skinBase = (uint)AddSkin(mesh, rooms);
@@ -244,8 +247,7 @@ internal sealed class GeometryPool : IDisposable
                 Material = (uint)surfaceMaterials[meshlet.Surface], Skin = (uint)skin,
                 LodSphere = meshlet.LodSphere, ParentSphere = meshlet.ParentSphere,
                 LodError = meshlet.LodError, ParentError = meshlet.ParentError, Level = (uint)meshlet.Level,
-                UvDensity = UvDensity(mesh, meshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount),
-                    meshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount)),
+                UvDensity = densities[at],
             };
         }
         var firstBone = (uint)rooms.Take(MeshletBones, CollectionsMarshal.AsSpan(bones));
@@ -284,6 +286,38 @@ internal sealed class GeometryPool : IDisposable
         Revision++;
         if (streamed) Streaming.Add(entry);
         return entry;
+    }
+
+    /// <summary>So many vertices and meshlets are packed on one core at a time.</summary>
+    private const int VerticesAtOnce = 4096, MeshletsAtOnce = 32;
+
+    /// <summary>A mesh is packed as it is first drawn, and the frame waits: so on every core.</summary>
+    private static void OnEveryCore(int count, int atOnce, Action<int, int> pack)
+    {
+        if (count <= atOnce) pack(0, count);
+        else Parallel.ForEach(Partitioner.Create(0, count, atOnce), range => pack(range.Item1, range.Item2));
+    }
+
+    // Compiled well at the first call: most meshes are packed once, before the runtime would have it so.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void PackVertices(Mesh3D mesh, int first, int[]? keptPlace, int from, int to)
+    {
+        for (var vertex = from; vertex < to; vertex++)
+        {
+            var place = keptPlace is null ? vertex : keptPlace[vertex];
+            if (place >= 0) Vertices[first + place] = Vertex(mesh, vertex);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static void FindUvDensities(Mesh3D mesh, float[] densities, int from, int to)
+    {
+        for (var at = from; at < to; at++)
+        {
+            ref readonly var meshlet = ref mesh.Meshlets[at];
+            densities[at] = UvDensity(mesh, mesh.MeshletVertices.Slice(meshlet.VertexOffset, meshlet.VertexCount),
+                                      mesh.MeshletTriangles.Slice(meshlet.TriangleOffset, meshlet.TriangleCount));
+        }
     }
 
     /// <summary>The surfaces of <paramref name="mesh"/> drawn after the opaque ones, their corners added to
@@ -373,6 +407,7 @@ internal sealed class GeometryPool : IDisposable
         int KeyOf(in Meshlet3D meshlet) => (surfaceMasked[meshlet.Surface] ? levelCount : 0) + meshlet.Level;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static int JointCount(Mesh3D mesh)
     {
         var most = 0;
@@ -382,10 +417,17 @@ internal sealed class GeometryPool : IDisposable
 
     private int AddSkin(Mesh3D mesh, GpuRooms rooms)
     {
+        var at = rooms.Take(SkinVertices, mesh.VertexCount);
+        OnEveryCore(mesh.VertexCount, VerticesAtOnce, (from, to) => PackSkin(mesh, at, from, to));
+        return at;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void PackSkin(Mesh3D mesh, int at, int from, int to)
+    {
         var joints = mesh.Joints!;
         var weights = mesh.Weights!;
-        var at = rooms.Take(SkinVertices, mesh.VertexCount);
-        for (var vertex = 0; vertex < mesh.VertexCount; vertex++)
+        for (var vertex = from; vertex < to; vertex++)
         {
             var weight = weights[vertex];
             var total = weight.X + weight.Y + weight.Z + weight.W;
@@ -398,12 +440,12 @@ internal sealed class GeometryPool : IDisposable
                 WeightsHigh = Fraction(weight.Z) | Fraction(weight.W) << 16,
             };
         }
-        return at;
     }
 
     private static uint Fraction(float weight) => (uint)Math.Clamp(MathF.Round(weight * WeightScale), 0, WeightScale);
 
     /// <summary>Each vertex's morph deltas, together: a range for each vertex, and how far its morphs reach.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private int AddMorphs(Mesh3D mesh, float[] vertexReach, GpuRooms rooms)
     {
         var morphs = mesh.Morphs!;
@@ -431,6 +473,7 @@ internal sealed class GeometryPool : IDisposable
 
     /// <summary>The joints a meshlet's vertices hang from, added to <paramref name="bones"/>, and how far their morphs
     /// reach.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static GpuMeshletSkin MeshletSkin(Mesh3D mesh, ReadOnlySpan<uint> vertices, float[]? vertexReach, Span<bool> used, List<uint> bones)
     {
         used.Clear();
@@ -453,6 +496,7 @@ internal sealed class GeometryPool : IDisposable
         return new GpuMeshletSkin { FirstBone = (uint)firstBone, BoneCount = (uint)(bones.Count - firstBone), Reach = reach };
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static Vector4[] JointSpheres(Mesh3D mesh, float morphReach)
     {
         var count = JointCount(mesh);
