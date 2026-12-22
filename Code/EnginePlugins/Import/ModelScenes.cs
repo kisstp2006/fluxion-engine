@@ -88,7 +88,7 @@ public static class ModelScenes
         {
             var mesh = nodes[node].Mesh;
             if (mesh < 0 || mesh >= model.DrawnMeshes.Length || entities[node] is not { } entity) continue;
-            entity.Add(MeshInstance3D.Of(model.DrawnMeshes[mesh]));
+            entity.Add(MeshInstance3D.Of(model.DrawnMeshes[mesh]) with { CastShadow = model.CastShadow });
             var skin = nodes[node].Skin;
             if (skin < 0 || skin >= model.SkinBindings.Length || model.SkinBindings[skin].IsNone) continue;
             var holder = rig.Skeletons[rig.SkeletonOfSkin[skin]].Node;

@@ -132,6 +132,9 @@ public sealed class AssetDatabase
     /// <summary><c>res://</c> and the asset's path from the root.</summary>
     public string? PathOf(AssetId id) => RelativePathOf(id) is { } relative ? ProjectScheme + relative : null;
 
+    /// <summary>The <c>res://</c> path of an asset spelt by its id, <c>uid://…</c>; null for any other text.</summary>
+    public string? PathOf(string id) => id.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && AssetId.TryParse(id, out var asset) ? PathOf(asset) : null;
+
     /// <summary>The asset's path from a folder of the project (<c>res://levels</c>) or from another asset's folder:
     /// <c>../art/hero.png</c>.</summary>
     public string? RelativePath(AssetId id, string fromFolder)

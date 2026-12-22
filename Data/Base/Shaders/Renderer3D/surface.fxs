@@ -13,6 +13,8 @@ private float ROUGHNESS;
 private vec3 EMISSION;
 private vec3 NORMAL_MAP;
 private float AO;
+// The emission without its picture, in nits: what emissionPicture (surface-pictures.fxs) is times.
+private vec3 EMISSION_COLOR;
 // Where it is: the material's picture place, the vertex colour (white: meshes keep none), the place, normal and
 // tangent in the world, the eye in the world, and the seconds the world has run.
 private vec2 UV;

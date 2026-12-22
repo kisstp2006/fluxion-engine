@@ -18,6 +18,7 @@
 #include "picture-code.fxs"
 #include "openpbr.fxs"
 #include "surface.fxs"
+#include "surface-pictures.fxs"
 #include "custom-surfaces.fxs"
 #include "shadows.fxs"
 #include "light-bins.fxs"
@@ -458,6 +459,7 @@ void custom_run(uint material, vec2 uv, vec3 here, vec3 n, vec3 tangent, vec4 ba
     METALLIC = metallic;
     ROUGHNESS = roughness;
     EMISSION = emitted;
+    EMISSION_COLOR = material_at(material, material_texel_emission).rgb;
     NORMAL_MAP = normal_texel;
     AO = occlusion;
     UV = uv;

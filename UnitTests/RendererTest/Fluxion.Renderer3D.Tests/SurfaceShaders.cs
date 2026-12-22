@@ -201,6 +201,18 @@ static class SurfaceShaders
         var measured = Around(stage, picture, new Vector3(0, 0, 0.8f));
         var expected = new Vector3(0.25f, 0.5f, 0.75f);
         check(Close(measured, expected), $"{path}: a lit surface emits what its shader says: {Said(expected)} ({Said(measured)})");
+
+        // A picture read somewhere else than where the pixel is: the left half shows the right half's colour.
+        const string Turned = "fragment {\n    ALBEDO = vec3(0.0);\n    EMISSION = emissionPicture(vec2(1.0 - UV.x, UV.y)) * EMISSION_COLOR;\n}\n";
+        var halves = stage.Resources.Add("halves", Picture.FromRgba(2, 1, [255, 0, 0, 255, 0, 0, 255, 255], PictureSampling.Nearest));
+        var turned = stage.Resources.Add("turned", new Material
+        {
+            Name = "turned", Roughness = 1, Emission = new Vector3(0.5f), EmissionPicture = halves, Surface = SurfaceShader3D.Read("turned", Turned),
+        });
+        var left = new Vector3(-0.2f, 0, 1);
+        Quad(stage, "turned", turned, new Vector3(0, 0, 1));
+        measured = Around(stage, Draw(stage), left);
+        check(Close(measured, new Vector3(0, 0, 0.5f)), $"{path}: a surface shader reads its material's emission picture where it likes: blue ({Said(measured)})");
     }
 
     /// <summary>A red sheet, solid as its material says, made half see-through by its shader, over a grey wall.</summary>

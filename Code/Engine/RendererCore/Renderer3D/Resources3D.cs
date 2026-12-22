@@ -4,7 +4,8 @@ using Fluxion.Core.Resources;
 namespace Fluxion.Renderer3D;
 
 /// <summary>Makes meshes, materials and pictures something a resource manager keeps: each made in code, by an import or
-/// a test, and read from no file of its own; and IES profiles, read from theirs.</summary>
+/// a test; and IES profiles, read from their files. With <see cref="Graphics3D"/> materials and pictures are read from
+/// files too (<see cref="MaterialFile"/>, <see cref="PictureFiles"/>).</summary>
 public static class Resources3D
 {
     public static void MakeKeepable(ResourceManager resources)

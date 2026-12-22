@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Import;
+using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.Import;
 
@@ -34,11 +35,15 @@ public static class ModelImporter
         try
         {
             Parallel.For(0, model.Meshes.Count, index => model.ProcessMesh(index, MeshWork));
-            Parallel.For(0, model.Images.Count, index => model.ProcessImage(index, ImageWork, settings.MaxImageSize));
+            var shown = ModelMeshes3D.ImagesOf(model, material => !settings.Materials.ContainsKey(material.Name));
+            Parallel.For(0, model.Images.Count, index =>
+            {
+                if (settings.Materials.Count == 0 || shown[index]) model.ProcessImage(index, ImageWork, settings.MaxImageSize);
+            });
             model.FinishToon();
             var humanBones = HumanBonesOf(model, settings);
             var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), humanBones);
-            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source, humanBones));
+            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source, humanBones)) { CastShadow = settings.CastShadow };
         }
         catch
         {
