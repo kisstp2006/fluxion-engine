@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Fluxion.Samples.Shapes</RootNamespace>
+    <AssemblyName>shapes</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(EngineCode)Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+    <ProjectReference Include="$(EngineCode)Engine/RendererCore/Renderer2D/Fluxion.Renderer2D.csproj" />
+    <ProjectReference Include="$(EngineCode)EnginePlugins/Csg/Fluxion.CsgPlugin.csproj" />
+  </ItemGroup>
+</Project>

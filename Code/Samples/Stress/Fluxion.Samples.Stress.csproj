@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Fluxion.Samples.Stress</RootNamespace>
+    <AssemblyName>stress</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(EngineCode)Engine/RendererCore/Renderer3D/Fluxion.Renderer3D.csproj" />
+  </ItemGroup>
+</Project>
