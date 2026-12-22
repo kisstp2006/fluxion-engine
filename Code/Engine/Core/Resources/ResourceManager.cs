@@ -74,6 +74,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         else _stores[slot] = new Store<T>(loader);
     }
 
+    /// <summary>Whether something loads <typeparamref name="T"/> yet.</summary>
+    public bool Loads<T>() where T : class => StoreOrNull<T>() is not null;
+
     /// <summary>The older code's loaders made the newer code's, and the stores of its own resource types moved to the
     /// newer types, each resource made again in its slot: a handle to one names it still.</summary>
     [RequiresUnreferencedCode(Scripting.CodeReload.Why)]

@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using Fluxion.Animation.Animators;
 using Fluxion.Animation.Skeletons;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -46,7 +47,11 @@ internal static class ModelDrawings
     {
         var given = new Handle<Material>[model.GivenMaterials.Length];
         for (var material = 0; material < given.Length; material++)
-            if (model.GivenMaterials[material].Path is { } path) given[material] = resources.Load<Material>(path);
+        {
+            if (model.GivenMaterials[material].Path is not { } path) continue;
+            given[material] = resources.Load<Material>(path);
+            if (resources.ErrorOf(given[material]) is { } problem) Log.Warning($"{prefix}: a material its import gives is drawn plain: {problem}");
+        }
         model.DrawnMeshes = drawing.Keep(model.Model, resources, prefix, given);
         model.GivenMaterials = [];
         model.Drawing = null;
