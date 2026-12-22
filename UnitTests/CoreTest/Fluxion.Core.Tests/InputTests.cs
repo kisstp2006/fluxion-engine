@@ -313,6 +313,11 @@ internal static partial class Program
         protected override void OnDeactivated() => log.Add("menu off");
     }
 
+    internal sealed class Leaves(GameApplication application, Func<GameState> next) : GameSystem
+    {
+        protected override void Update() => application.SetState(next());
+    }
+
     private sealed class LevelState(List<string> log) : GameState
     {
         protected override void OnActivated() => log.Add("level on, pause gone: " + (Application.Input.Actions.Find("pause") == null));
@@ -336,6 +341,20 @@ internal static partial class Program
         Check(log.SequenceEqual(["menu on, pause there: True", "before", "update", "after", "before", "update", "after", "menu off",
                                  "level on, pause gone: True", "level off"]),
               "states start, run around their world, and go: " + string.Join(", ", log));
+
+        // A state left from inside its own world, by one of its systems.
+        log.Clear();
+        using (var application = new GameApplication(new GameApplicationOptions { Backend = Backend.None, FixedFrameSeconds = FrameSeconds, UserRoot = TestUserFolder }))
+        {
+            var left = new LevelState(log);
+            application.SetState(left);
+            left.World.AddSystem(new Leaves(application, () => new LevelState(log)));
+            left.World.AddSystem(new LogUpdate(log));
+            application.RunFrame();
+            Check(application.State != left && application.State is LevelState, "a system moves the game to another state");
+        }
+        Check(log.SequenceEqual(["level on, pause gone: True", "update", "level off", "level on, pause gone: True", "level off"]),
+              "and the systems after it still have their world: " + string.Join(", ", log));
     }
 
     [RunIn(Phase.Fixed)]
