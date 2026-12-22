@@ -6,6 +6,7 @@ using Fluxion.Core.Files;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
+using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Renderer3D;
 
@@ -87,6 +88,7 @@ public sealed class ModelImports : GameService
     private const string Renderer3DPluginId = "Renderer3D";
     private readonly ResourceManager _resources;
     private readonly bool _drawn;
+    private readonly AssetDatabase _assets;
 
     public ModelImports(GameApplication application)
     {
@@ -96,6 +98,8 @@ public sealed class ModelImports : GameService
         if (_drawn) _resources.AddLoader(new Fluxion.Animation.MadeInCodeLoader<SkinBinding>());
         _resources.AddLoader(new ModelLoader(application.Files, _resources, application.Plugins.IsEnabled(AnimationPluginId), _drawn,
             _drawn ? application.Plugins.Service<Graphics3D>().Renderer : null, _drawn ? application.Plugins.Service<Graphics3D>().Pictures : null));
+        foreach (var extension in ModelImporter.Extensions) _resources.AddWhole(extension, path => _resources.Load<ModelResource>(path));
+        _assets = application.Files.Assets;
     }
 
     /// <summary>A model as a scene's entity names it for its instance.</summary>
@@ -106,9 +110,25 @@ public sealed class ModelImports : GameService
             : throw new InvalidOperationException(resources.ErrorOf(handle));
     }
 
+    /// <summary>The triangles of a model's mesh, by the part's id.</summary>
+    private MeshShape? ShapeOf(AssetId id)
+    {
+        if (!_assets.TryGetPart(id, out var owner, out var part) || _assets.PathOf(owner) is not { } path || !ModelImporter.CanImport(path)) return null;
+        var handle = _resources.Load<ModelResource>(path);
+        if (_resources.Get(handle) is { } resource)
+            for (var index = 0; index < resource.Model.Meshes.Count; index++)
+                if (part == ModelResource.PartName(ModelResource.MeshPart, index))
+                {
+                    var mesh = resource.Model.Meshes[index];
+                    return new MeshShape(mesh.Positions.ToArray(), mesh.Indices.ToArray());
+                }
+        return null;
+    }
+
     protected override void WorldMade(GameWorld world)
     {
         if (_drawn) world.ModuleOrAdd<AnimatedModels3D>().Resources = _resources;
+        world.ModuleOrAdd<MeshShapes>().Find = ShapeOf;
         var instancers = world.ModuleOrAdd<SceneInstancers>();
         foreach (var extension in ModelImporter.Extensions) instancers.Add(extension, Instance);
     }

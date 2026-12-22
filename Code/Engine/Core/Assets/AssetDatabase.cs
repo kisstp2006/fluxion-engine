@@ -13,7 +13,8 @@ namespace Fluxion.Core.Assets;
 /// </code>
 /// What an importer makes of a file - a model's meshes, materials, pictures and animations - is kept as the file's
 /// parts, each by its <see cref="AssetId.Part"/> id, at the file's path and the part's name after a <c>#</c>:
-/// <c>res://models/robot.glb#animations</c>.</summary>
+/// <c>res://models/robot.glb#animations</c>. What is saved spells one by the file's id and the name,
+/// <c>uid://…#mesh/0</c>, so that it is found before the file has been read.</summary>
 public sealed class AssetDatabase
 {
     public const string UidExtension = ".uid";
@@ -133,7 +134,22 @@ public sealed class AssetDatabase
     public string? PathOf(AssetId id) => RelativePathOf(id) is { } relative ? ProjectScheme + relative : null;
 
     /// <summary>The <c>res://</c> path of an asset spelt by its id, <c>uid://…</c>; null for any other text.</summary>
-    public string? PathOf(string id) => id.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && AssetId.TryParse(id, out var asset) ? PathOf(asset) : null;
+    public string? PathOf(string id) => id.StartsWith(AssetId.Scheme, StringComparison.Ordinal) && TryParse(id, out var asset) ? PathOf(asset) : null;
+
+    /// <summary>An asset's id from how it is saved: <c>uid://…</c>, or a part's, <c>uid://…#mesh/0</c>, which is kept as
+    /// its file's from here on; false for any other text.</summary>
+    public bool TryParse(string text, out AssetId id)
+    {
+        var split = text.IndexOf(PartSeparator);
+        if (split < 0) return AssetId.TryParse(text, out id);
+        id = AssetId.None;
+        if (split == text.Length - 1 || !AssetId.TryParse(text.AsSpan(0, split), out var owner) || owner.IsNone) return false;
+        id = AddPart(owner, text[(split + 1)..]);
+        return true;
+    }
+
+    /// <summary>How an asset is saved: <see cref="TryParse"/> reads it back.</summary>
+    public string Spell(AssetId id) => TryGetPart(id, out var owner, out var name) ? owner.ToString() + PartSeparator + name : id.ToString();
 
     /// <summary>The asset's path from a folder of the project (<c>res://levels</c>) or from another asset's folder:
     /// <c>../art/hero.png</c>.</summary>

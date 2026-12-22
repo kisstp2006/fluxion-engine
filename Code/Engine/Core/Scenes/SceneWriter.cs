@@ -174,7 +174,7 @@ public sealed class SceneWriter
     public void Asset(string key, AssetId id)
     {
         if (id.IsNone) Json.WriteNull(key);
-        else Json.WriteString(key, id.ToString());
+        else Json.WriteString(key, Spell(id));
     }
 
     /// <summary>An enum member by its name, or its number when it has none.</summary>
@@ -221,8 +221,10 @@ public sealed class SceneWriter
     public void AssetValue(AssetId id)
     {
         if (id.IsNone) Json.WriteNullValue();
-        else Json.WriteStringValue(id.ToString());
+        else Json.WriteStringValue(Spell(id));
     }
+
+    private string Spell(AssetId id) => _options.Resources?.Assets.Spell(id) ?? id.ToString();
 
     public void MemberValue(long value, ReadOnlySpan<string> names)
     {
