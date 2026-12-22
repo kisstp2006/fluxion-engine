@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A picture copied pixel for pixel into a target of its own size, whichever way up the graphics API keeps its rows.
+
+texture2d picture : 0;
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = texel_fetch(picture, ivec2(frag_coord.xy), 0);
+}

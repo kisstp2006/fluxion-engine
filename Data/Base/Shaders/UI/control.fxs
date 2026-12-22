@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The engine's part of a control's own shader: added after a game's .shader file, so that the file's lines keep their
+// numbers. The file's fragment stage has become the function control_stage, which leaves its colour in control_target.
+
+uniform ControlFrame : 0 {
+    // The control's first corner in pixels, and the way from it to the next corner across.
+    vec4 control_place;
+    // The way from the first corner to the next one down, and the screen's size in pixels.
+    vec4 control_down;
+    // The part of its picture it shows: its first corner and its last.
+    vec4 control_region;
+    vec4 control_colour;
+    // What the interface fades and tints the control with, where the file does not read COLOR; else white.
+    vec4 control_fade;
+    // One over the screen's width and height.
+    vec2 SCREEN_PIXEL_SIZE;
+    // Seconds, as the interface's clock counts them.
+    float TIME;
+    // Which way SCREEN_UV counts down: -1 where a texture's first row is its top, 1 where it is its bottom.
+    float control_flip;
+}
+
+varying vec2 control_uv;
+varying vec2 control_view;
+
+// Where in its picture the pixel is, from its top left.
+private vec2 UV;
+// The control's colour, its fade in it.
+private vec4 COLOR;
+// Where on the screen the pixel is, from its top left.
+private vec2 VIEW_UV;
+// Where to sample SCREEN_TEXTURE for what is under the pixel.
+private vec2 SCREEN_UV;
+
+vertex {
+    vec2 corner = vec2(float(vertex_index & 1), float(vertex_index >> 1));
+    vec2 pixel = control_place.xy + control_place.zw * corner.x + control_down.xy * corner.y;
+    control_uv = mix(control_region.xy, control_region.zw, corner);
+    control_view = pixel / control_down.zw;
+    position = vec4(control_view.x * 2.0 - 1.0, 1.0 - control_view.y * 2.0, 0.0, 1.0);
+}
+
+fragment {
+    UV = control_uv;
+    COLOR = control_colour;
+    VIEW_UV = control_view;
+    SCREEN_UV = vec2(VIEW_UV.x, 0.5 - (VIEW_UV.y - 0.5) * control_flip);
+    control_stage();
+    target = control_target * control_fade;
+}
