@@ -20,6 +20,11 @@ public sealed class Deformations3D : WorldModule
         public int Revision;
     }
 
+    /// <summary>Grows each time an entity's first entry is made or its last is removed: the meshes drawn bent are others.</summary>
+    internal int Structure { get; private set; }
+    /// <summary>Whose entries there are; none in the places between.</summary>
+    internal ReadOnlySpan<EntityId> Owners => _owners;
+
     private Entry?[] _entries = new Entry?[64];
     private EntityId[] _owners = new EntityId[64];
 
@@ -58,7 +63,9 @@ public sealed class Deformations3D : WorldModule
     public void Remove(EntityId entity)
     {
         var index = (int)entity.Index;
-        if (index < _owners.Length && _owners[index] == entity) (_entries[index], _owners[index]) = (null, default);
+        if (entity.IsNone || index >= _owners.Length || _owners[index] != entity) return;
+        (_entries[index], _owners[index]) = (null, default);
+        Structure++;
     }
 
     internal Entry? Find(EntityId entity)
@@ -76,7 +83,11 @@ public sealed class Deformations3D : WorldModule
             Array.Resize(ref _owners, size);
             Array.Resize(ref _entries, size);
         }
-        if (_owners[index] != entity || _entries[index] is null) (_entries[index], _owners[index]) = (new Entry(), entity);
+        if (_owners[index] != entity || _entries[index] is null)
+        {
+            (_entries[index], _owners[index]) = (new Entry(), entity);
+            Structure++;
+        }
         return _entries[index]!;
     }
 }
