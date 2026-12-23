@@ -42,6 +42,7 @@ static class Shadows
         HiddenLamps(graphics, files, path, check);
         HiddenAtEdges(graphics, files, path, check);
         Contact(graphics, files, path, check);
+        ContactSeenLow(graphics, files, path, check);
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
         CutOut(graphics, files, path, check);
@@ -155,6 +156,25 @@ static class Shadows
         check(Limit.Above(At(stage, off, new Vector3(-0.03f, 0, 0)), 0.1f), $"{path}: the contact test starts with a lit floor");
         Compare(stage, off, on, [new(-0.18f, 0, 0), new(-0.03f, 0, 0.3f)], LitTolerance,
             [new(-0.03f, 0, 0)], Shadowed, $"{path}, contact shadow alone", check);
+    }
+
+    /// <summary>A bare floor seen from low down and far off, where a pixel spans more of it than the contact ray's start is
+    /// above it: the ray must not take the floor for something in its way.</summary>
+    private static void ContactSeenLow(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lux = 100_000;
+        using var stage = Lit(graphics, files, path, new Vector3(0, 2, 8), new Vector3(0, 0, -4), lux * Grey / MathF.PI);
+        Ground(stage);
+        var sun = Sun(stage, lux, Vector3.Normalize(new Vector3(1, -1, 0.5f)));
+        sun.Add(new Shadow3D { ContactLength = 0 });
+        var off = stage.Draw(FirstFrames);
+        sun.Get<Shadow3D>().Value.ContactLength = 0.1f;
+        var on = stage.Draw(FirstFrames);
+        var darkest = 1f;
+        for (var x = -2f; x <= 2; x += 0.5f)
+            for (var z = -6f; z <= 4; z += 0.5f)
+                darkest = MathF.Min(darkest, At(stage, on, new Vector3(x, 0, z)) / At(stage, off, new Vector3(x, 0, z)));
+        check(Limit.AtLeast(darkest, 1 - LitTolerance), $"{path}: a contact shadow takes no light off the bare floor it stands on ({darkest:P0} let through where least)");
     }
 
     /// <summary>A card a metre up, the right of its picture cut out and the picture turned round by the material's
