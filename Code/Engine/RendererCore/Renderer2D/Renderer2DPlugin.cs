@@ -23,11 +23,11 @@ public sealed class Graphics2D : GameService
 {
     private readonly GameApplication _application;
 
-    public Graphics2D(GameApplication application)
+    public Graphics2D(GameApplication application, RenderingSettings2D settings)
     {
         _application = application;
         var device = application.Graphics?.Device;
-        Textures = new Textures2D(device, application.Files);
+        Textures = new Textures2D(device, application.Files) { DefaultFilter = settings.DefaultTextureFilter };
         Fonts = new Fonts2D(device, application.Files);
         SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
@@ -111,7 +111,7 @@ public sealed class Graphics2D : GameService
     /// <summary>The picture's size, for the systems that place things by it before it is drawn.</summary>
     private void Fit(Scene2D scene)
     {
-        if (_application.Graphics is { } graphics) (scene.Width, scene.Height) = (graphics.Width, graphics.Height);
+        if (_application.Graphics is { } graphics) (scene.Width, scene.Height, scene.CanvasScale) = (graphics.Width, graphics.Height, graphics.Area.Scale);
         else if (_application.Window is { } window) (scene.Width, scene.Height) = window.FramebufferSize;
     }
 

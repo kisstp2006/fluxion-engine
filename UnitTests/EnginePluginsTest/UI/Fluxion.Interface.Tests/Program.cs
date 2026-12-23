@@ -217,6 +217,7 @@ if (args.Length > 1)
     application.RunFrame();
 }
 application.Graphics.SaveCapture(picture);
+StretchTests.Run(folder);
 ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
 Console.WriteLine($"Passed {Check.Count} checks. Capture {picture}");
 

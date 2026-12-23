@@ -291,9 +291,13 @@ internal static partial class Program
         Check(!plan.Files.Any(p => p is "template.xml" or "template.png"), "a template's own description stays out of the project");
         plan.Create();
         using var project = ProjectFile.FromText(File.ReadAllText(Path.Combine(folder, ProjectFile.FileName)));
-        Check(project.Name == title && project.EnabledPlugins.SequenceEqual(["Renderer2D", "Physics2D"])
-              && File.ReadAllText(Path.Combine(folder, "Game/Program.cs")).Contains("{{ModuleReferences}}"),
-              "display titles survive JSON and C# escaping without template substitution");
+        Check(project.Name == title && project.EnabledPlugins.SequenceEqual(["Renderer2D", "Physics2D"]) && !File.ReadAllText(Path.Combine(folder, "Game/Program.cs")).Contains("{{ModuleReferences}}"),
+              "a title is in the project's file alone, as it was given");
+        var tool = ProjectTemplate.Plan(catalog, folder + " tool", "Tasks", "app");
+        tool.Create();
+        using (var tasks = ProjectFile.FromText(File.ReadAllText(Path.Combine(tool.Folder, ProjectFile.FileName))))
+            Check(tasks.Settings<DisplaySettings>() is { Width: 780, Height: 580, MinWidth: 520, MinHeight: 400 } && !tool.Files.Any(p => p.Contains("template")),
+                  "a template says how large its project's window is, in the project's file");
         var refs = System.Xml.Linq.XDocument.Load(Path.Combine(folder, "Plugins/Plugins.csproj")).Descendants("ProjectReference");
         Check(refs.Select(r => (string?)r.Attribute("Include")).SequenceEqual(plan.Modules.Select(m => "$(FluxionEngine)" + m.Project)),
               "each enabled plugin has its own build reference");

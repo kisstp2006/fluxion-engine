@@ -378,6 +378,12 @@ internal static partial class Program
         NewProjects();
         GraphicsCaptured();
         FlatLayersApart();
+        ProjectObeyed();
+        ProjectWrittenBack();
+        MainSceneOpened();
+        StretchPlaced();
+        StretchDrawn();
+        WindowAsAsked();
         OtherBackendsTried();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();

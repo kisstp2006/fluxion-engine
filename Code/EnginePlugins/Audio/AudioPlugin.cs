@@ -39,8 +39,8 @@ public readonly record struct AudioClipId(uint Index) : ISceneNamed<AudioClipId>
         writer.AssetValue(writer.World.TryGetModule<WorldSounds>(out var module) ? module.Sounds.AssetOf(clip) : AssetId.None);
 }
 
-/// <summary>A bus sounds are mixed on: <see cref="Master"/>, or one <see cref="Sounds.AddBus"/> made. A scene names it
-/// by its name, so the game adds its buses before it loads one.</summary>
+/// <summary>What a component holds an <see cref="AudioBus"/> by. A scene names it by its name: the project's buses are
+/// there before the first, and the game adds any of its own before it loads one.</summary>
 public readonly record struct AudioBusId(byte Index) : ISceneNamed<AudioBusId>
 {
     public static AudioBusId Master => default;
@@ -48,13 +48,13 @@ public readonly record struct AudioBusId(byte Index) : ISceneNamed<AudioBusId>
     static AudioBusId ISceneNamed<AudioBusId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         var name = reader.Text(ref json, key);
-        var bus = WorldSounds.Of(reader, key).BusNamed(name);
-        if (bus == Master && name != Sounds.MasterName) Log.Warning($"no bus is called \"{name}\": what a scene has on it is mixed on the master");
-        return bus;
+        if (WorldSounds.Of(reader, key).Buses.TryGet(name, out var bus)) return bus;
+        Log.Warning($"no bus is called \"{name}\": what a scene has on it is mixed on the master");
+        return Master;
     }
 
     static void ISceneNamed<AudioBusId>.Write(SceneWriter writer, AudioBusId bus) =>
-        writer.TextValue(writer.World.TryGetModule<WorldSounds>(out var module) ? module.Sounds.NameOf(bus) : Sounds.MasterName);
+        writer.TextValue(writer.World.TryGetModule<WorldSounds>(out var module) ? module.Sounds.Buses[bus].Name : Sounds.MasterName);
 }
 
 /// <summary>What a <see cref="AudioPlayer.Play"/>, <see cref="AudioPlayer.Stop"/> or <see cref="AudioPlayer.Seek"/>
@@ -158,7 +158,6 @@ public sealed class Sounds : GameService
     private readonly GameApplication _application;
     private readonly List<(Clip Clip, AssetId Asset)> _clips = [default];
     private readonly Dictionary<string, AudioClipId> _byPath = [];
-    private readonly List<(string Name, Submix Submix, float VolumeDb, bool Muted)> _buses = [(MasterName, Submix.Master, 0, false)];
 
     public Sounds(GameApplication application)
         : this(application, application.Window is not null && application.FixedFrameSeconds is null && OperatingSystem.IsWindows() ? Backend.Wasapi : Backend.None) { }
@@ -176,6 +175,7 @@ public sealed class Sounds : GameService
             Device = new Device(Backend.None);
         }
         Silent = Device.Info.Backend == Backend.None;
+        Buses = new AudioBuses(Device, application.Plugins.TryGetSettings<AudioSettings>(out var settings) ? settings.Buses : []);
     }
 
     /// <summary>Whether the device plays nothing at all: a voice on it never says that it ended, and is taken to end
@@ -186,6 +186,9 @@ public sealed class Sounds : GameService
     internal static Sounds On(GameApplication application, Backend backend) => new(application, backend);
 
     public Device Device { get; }
+
+    /// <summary>What the sounds are mixed on, by name.</summary>
+    public AudioBuses Buses { get; }
 
     public static float Linear(float db) => db <= SilentDb ? 0 : MathF.Pow(10, db / 20);
 
@@ -247,48 +250,21 @@ public sealed class Sounds : GameService
     public AssetId AssetOf(AudioClipId clip) => clip.Index < (uint)_clips.Count ? _clips[(int)clip.Index].Asset : AssetId.None;
 
     /// <summary>A bus that sends into <paramref name="output"/>, <paramref name="volumeDb"/> loud.</summary>
-    public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default)
-    {
-        if (_buses.Count > byte.MaxValue) throw new InvalidOperationException("there are as many buses as there can be");
-        _buses.Add((name, Device.CreateSubmix(Linear(volumeDb), SubmixOf(output)), volumeDb, false));
-        return new AudioBusId((byte)(_buses.Count - 1));
-    }
+    public AudioBusId AddBus(string name, float volumeDb = 0, AudioBusId output = default) =>
+        Buses.Add(name, volumeDb, Buses[output]);
 
     /// <summary>The bus called <paramref name="name"/>, or <see cref="AudioBusId.Master"/>.</summary>
-    public AudioBusId BusNamed(string name)
-    {
-        for (var index = 0; index < _buses.Count; index++)
-            if (_buses[index].Name == name) return new AudioBusId((byte)index);
-        return AudioBusId.Master;
-    }
+    public AudioBusId BusNamed(string name) =>
+        Buses.TryGet(name, out var bus) ? bus : AudioBusId.Master;
 
-    internal string NameOf(AudioBusId bus) => bus.Index < _buses.Count ? _buses[bus.Index].Name : MasterName;
+    public void SetBusVolumeDb(AudioBusId bus, float db) => Buses[bus].VolumeDb = db;
 
-    public void SetBusVolumeDb(AudioBusId bus, float db)
-    {
-        var held = _buses[bus.Index];
-        _buses[bus.Index] = held with { VolumeDb = db };
-        Apply(bus);
-    }
+    public void SetBusMuted(AudioBusId bus, bool muted) => Buses[bus].Muted = muted;
 
-    public void SetBusMuted(AudioBusId bus, bool muted)
-    {
-        var held = _buses[bus.Index];
-        _buses[bus.Index] = held with { Muted = muted };
-        Apply(bus);
-    }
-
-    private void Apply(AudioBusId bus)
-    {
-        var (_, submix, db, muted) = _buses[bus.Index];
-        // The master's own volume is every voice's: it is held as the voices' gain instead.
-        if (bus.Index != 0) Device.SetVolume(submix, muted ? 0 : Linear(db));
-    }
-
-    internal Submix SubmixOf(AudioBusId bus) => bus.Index < _buses.Count ? _buses[bus.Index].Submix : Submix.Master;
+    internal Submix SubmixOf(AudioBusId bus) => bus.Index < Buses.Count ? Buses[bus].Submix : Submix.Master;
 
     /// <summary>How loud the master is: what every voice is scaled by.</summary>
-    internal float MasterGain => _buses[0].Muted ? 0 : Linear(_buses[0].VolumeDb);
+    internal float MasterGain => Buses.Master.Gain;
 
     protected override void WorldMade(GameWorld world)
     {

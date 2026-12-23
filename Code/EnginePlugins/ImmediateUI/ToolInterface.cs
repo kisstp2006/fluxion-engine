@@ -274,7 +274,7 @@ public sealed class ToolInterface : GameService
         else
         {
             var graphics = _application.Graphics;
-            gui.IO.DisplaySize = graphics is null ? new Vector2(1, 1) : new Vector2(graphics.Width, graphics.Height);
+            gui.IO.DisplaySize = graphics is null ? new Vector2(1, 1) : new Vector2(graphics.WholeWidth, graphics.WholeHeight);
             gui.IO.DeltaTime = _application.LastFrameSeconds > 0 ? (float)_application.LastFrameSeconds : FallbackFrameSeconds;
         }
         Gui.NewFrame();
@@ -411,6 +411,7 @@ public sealed class ToolInterface : GameService
     private sealed class Layer(ToolInterface tools) : RenderLayer
     {
         public override int Order => RenderOrder.Tools;
+        public override bool CoversWindow => true;
         public override void Render(GraphicsDevice graphics, in RenderTarget target) => tools.Render(target);
     }
 }

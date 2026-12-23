@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.Time;
@@ -35,12 +36,17 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     private static T Inactive<T>() => throw new InvalidOperationException("the state is not active");
     public Camera Camera { get; } = new();
 
-    /// <summary>The actions the state's player has, over the built-in ones. Set into the input when the state
+    /// <summary>The actions the state's player has, over the project's and the built-in ones. Set into the input when the state
     /// starts.</summary>
     protected virtual IEnumerable<InputActionDefinition> InputActions => [];
 
     /// <summary>The world the state runs, made when it starts; it reads the application's input.</summary>
-    protected virtual GameWorld CreateWorld() => new(new FrameTime(Application.FixedFrameSeconds), Application.Input);
+    protected virtual GameWorld CreateWorld()
+    {
+        var time = new FrameTime(Application.FixedFrameSeconds);
+        Application.Settings<TimeSettings>().ApplyTo(time);
+        return new GameWorld(time, Application.Input);
+    }
 
     /// <summary>The world is made and the actions are set: add the modules, systems and entities.</summary>
     protected virtual void OnActivated() { }
@@ -111,7 +117,7 @@ public abstract class GameState : IDisposable, IScriptCurrent<GameState>
     internal void Activate(GameApplication application)
     {
         _application = application;
-        application.Input.Actions.Reset(InputActions);
+        application.Input.Actions.Reset([.. application.InputActions, .. InputActions]);
         _world = CreateWorld();
         _world.AddSystem(new ProcessInputSystem(application));
         _world.AddSystem(new FixedTimers());

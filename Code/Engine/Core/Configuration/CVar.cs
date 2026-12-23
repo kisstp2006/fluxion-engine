@@ -74,7 +74,17 @@ public abstract class CVar<TValue> : CVar where TValue : IEquatable<TValue>
         _value = defaultValue;
     }
 
-    public TValue Default { get; }
+    /// <summary>What it is until somebody sets it: the engine's own choice, or the project's.</summary>
+    public TValue Default { get; private set; }
+
+    /// <summary>What it is until somebody sets it, as a project chooses it for its game. The player's own choice stays, and
+    /// is kept in the settings file only where it is another.</summary>
+    public void SetDefault(TValue value)
+    {
+        var untouched = IsDefault;
+        Default = Hold(value);
+        if (untouched) Value = Default;
+    }
 
     public TValue Value
     {

@@ -18,6 +18,9 @@ public sealed class Scene2D : WorldModule
     /// <summary>The picture the world is drawn into, in pixels.</summary>
     public uint Width { get; internal set; } = 1;
     public uint Height { get; internal set; } = 1;
+    /// <summary>What the world is drawn larger by to fill its picture, as the display's stretch says
+    /// (<see cref="GameArea.Scale"/>): a camera's zoom is on top of it.</summary>
+    public float CanvasScale { get; internal set; } = 1;
 
     public Textures2D Textures => (Library ?? throw new InvalidOperationException("the world has no 2D renderer: turn on the Renderer2D plugin")).Textures;
     public Fonts2D Fonts => (Library ?? throw new InvalidOperationException("the world has no 2D renderer: turn on the Renderer2D plugin")).Fonts;
@@ -57,11 +60,15 @@ public sealed class Scene2D : WorldModule
     }
 
     /// <summary>What the world's camera sees on a picture <paramref name="width"/> by <paramref name="height"/>.</summary>
-    public View2D ViewOn(float width, float height) =>
-        TryFindCamera(out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height) : View2D.Screen(width, height);
+    public View2D ViewOn(float width, float height) => ViewOn(default, width, height);
 
-    public View2D ViewOn(Entity worldRoot, float width, float height) =>
-        TryFindCamera(worldRoot, out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height) : View2D.Screen(width, height);
+    /// <summary>The same for the 2D world under <paramref name="worldRoot"/>, whose picture is its own: only the main world is
+    /// drawn at the <see cref="CanvasScale"/>.</summary>
+    public View2D ViewOn(Entity worldRoot, float width, float height)
+    {
+        var scale = worldRoot.IsNone ? CanvasScale : 1;
+        return TryFindCamera(worldRoot, out _, out var lens, out var placed) ? View2D.Through(lens, placed, width, height, scale) : View2D.Screen(width, height, scale);
+    }
 
     /// <summary>What the world's camera sees on its picture.</summary>
     public View2D View => ViewOn(Width, Height);

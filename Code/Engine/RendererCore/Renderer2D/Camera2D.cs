@@ -56,14 +56,17 @@ public struct Camera2D
 /// picture's size. The box that culls and the matrix that draws are two readings of it.</summary>
 public readonly record struct View2D(float X, float Y, float ZoomX, float ZoomY, float Rotation, float Width, float Height, uint CullMask)
 {
-    /// <summary>The world in pixels, from the top left: what is drawn with no camera.</summary>
-    public static View2D Screen(float width, float height) => new(width / 2, height / 2, 1, 1, 0, width, height, uint.MaxValue);
+    /// <summary>The world in pixels, from the top left: what is drawn with no camera. Each is <paramref name="canvasScale"/>
+    /// of the picture's.</summary>
+    public static View2D Screen(float width, float height, float canvasScale = 1) =>
+        new(width / (2 * canvasScale), height / (2 * canvasScale), canvasScale, canvasScale, 0, width, height, uint.MaxValue);
 
     /// <summary>What <paramref name="camera"/>, placed at <paramref name="placed"/>, sees on a picture
-    /// <paramref name="width"/> by <paramref name="height"/>.</summary>
-    public static View2D Through(in Camera2D camera, in Transform2D placed, float width, float height)
+    /// <paramref name="width"/> by <paramref name="height"/>, where a pixel the camera reckons in is
+    /// <paramref name="canvasScale"/> of the picture's.</summary>
+    public static View2D Through(in Camera2D camera, in Transform2D placed, float width, float height, float canvasScale = 1)
     {
-        var scale = camera.PixelsPerUnit(width, height);
+        var scale = camera.PixelsPerUnit(width / canvasScale, height / canvasScale) * canvasScale;
         var zoomX = Positive(scale * placed.ScaleX);
         var zoomY = Positive(scale * placed.ScaleY);
         var middle = camera.Limited(camera.Target(placed), width / (2 * zoomX), height / (2 * zoomY));

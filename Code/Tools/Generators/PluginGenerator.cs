@@ -33,6 +33,9 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private const string ApplicationName = "Fluxion.Core.Application.GameApplication";
     private const string ContextName = "Fluxion.Core.Plugins.PluginContext";
     private const string AssetIdName = "Fluxion.Core.Assets.AssetId";
+    private const string SettingValueName = "Fluxion.Core.Project.ISettingValue<";
+    /// <summary>The types SettingsValues has a TryRead and a Write of its own for.</summary>
+    private static readonly string[] ReadApart = ["System.Numerics.Vector2", "System.Numerics.Vector3", "Fluxion.Core.Graphics.Color"];
     private const string GeneratedNamespace = "Fluxion.Generated";
     private const string ClassPrefix = "PluginsOf_";
     private const string Plugins = "global::Fluxion.Core.Plugins.";
@@ -208,8 +211,8 @@ public sealed class PluginGenerator : IIncrementalGenerator
             if (field.IsStatic || field.IsConst || field.IsReadOnly || field.DeclaredAccessibility != Accessibility.Public) continue;
             var key = SnakeCase(field.Name);
             var secret = AttributeOf(field, SecretName) != null;
-            var read = ReadOf(field, key);
-            var write = WriteOf(field, key);
+            var read = ReadOf(field, section, key);
+            var write = WriteOf(field.Type, "settings." + field.Name, key);
             if (read == null || write == null)
                 return new(Kind.Settings, typeName, space, "", $"its field {field.Name} is a {field.Type.Name}, which a settings file does not hold", where);
             fields.Add($"new {Project}SettingField({Literal(key)}, {Literal(field.Name)}, typeof({TypeOf(field.Type)}), {(secret ? "true" : "false")})");
@@ -225,10 +228,26 @@ public sealed class PluginGenerator : IIncrementalGenerator
         return new(Kind.Settings, typeName, space, code, null, where);
     }
 
-    private static string? ReadOf(IFieldSymbol field, string key)
+    /// <summary>The value read into the field, or a warning in the log where the file has something else there.</summary>
+    private static string? ReadOf(IFieldSymbol field, string section, string key)
     {
         var target = "settings." + field.Name;
-        var type = field.Type;
+        var held = HeldBy(field.Type);
+        if (TakeOf(held, target) is not { } take) return null;
+        var nothing = SymbolEqualityComparer.Default.Equals(held, field.Type) ? "" : $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) {target} = null; else ";
+        return $"{nothing}{take} else {Project}SettingsValues.PassedOver({Literal(section)}, {Literal(key)}, value);";
+    }
+
+    /// <summary>What a nullable field holds when it holds something; any other field's own type.</summary>
+    private static ITypeSymbol HeldBy(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : type;
+
+    private static bool IsSettingValue(ITypeSymbol type) =>
+        type.AllInterfaces.Any(implemented => implemented.OriginalDefinition.ToDisplayString().StartsWith(SettingValueName, StringComparison.Ordinal));
+
+    /// <summary>An <c>if</c> that takes the value where it is one of the type's; null for a type no settings file holds.</summary>
+    private static string? TakeOf(ITypeSymbol type, string target)
+    {
         switch (type.SpecialType)
         {
             case SpecialType.System_String:
@@ -247,13 +266,17 @@ public sealed class PluginGenerator : IIncrementalGenerator
         }
         if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String })
             return $"if ({Project}SettingsValues.Strings(value) is {{ }} strings) {target} = strings;";
+        if (type is IArrayTypeSymbol { ElementType: var element } && IsSettingValue(element))
+            return $"if ({Project}SettingsValues.TryReadAll<{TypeOf(element)}>(value, out var values)) {target} = values;";
+        if (IsSettingValue(type)) return $"if ({Project}SettingsValues.TryRead<{TypeOf(type)}>(value, out var made)) {target} = made;";
+        if (ReadApart.Contains(type.ToDisplayString())) return $"if ({Project}SettingsValues.TryRead(value, out {TypeOf(type)} part)) {target} = part;";
         if (type.ToDisplayString() == AssetIdName)
-            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String && global::Fluxion.Core.Assets.AssetId.TryParse(value.GetString(), out var id)) {target} = id;";
+            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String && (global::Fluxion.Core.Assets.AssetId.TryParse(value.GetString(), out var id) || value.GetString() is \"\")) {target} = id;";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
         {
-            var cases = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
-                .Select(member => $"case {Literal(SnakeCase(member.Name))}: {target} = {TypeOf(enumeration)}.{member.Name}; break; "));
-            return $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.String) switch (value.GetString()) {{ {cases}}}";
+            var names = string.Concat(enumeration.GetMembers().OfType<IFieldSymbol>().Where(member => member.IsConst)
+                .Select(member => $"{Literal(SnakeCase(member.Name))} => {TypeOf(enumeration)}.{member.Name}, "));
+            return $"if ((value.ValueKind == global::System.Text.Json.JsonValueKind.String ? value.GetString() : null) switch {{ {names}_ => ({TypeOf(enumeration)}?)null }} is {{ }} member) {target} = member;";
         }
         return null;
     }
@@ -261,10 +284,11 @@ public sealed class PluginGenerator : IIncrementalGenerator
     private static string Number(string target, string kind) =>
         $"if (value.ValueKind == global::System.Text.Json.JsonValueKind.Number && value.TryGet{kind}(out var number)) {target} = number;";
 
-    private static string? WriteOf(IFieldSymbol field, string key)
+    private static string? WriteOf(ITypeSymbol type, string source, string key)
     {
-        var source = "settings." + field.Name;
-        var type = field.Type;
+        // Nothing is written of a field that holds none.
+        if (HeldBy(type) is var held && !SymbolEqualityComparer.Default.Equals(held, type))
+            return WriteOf(held, "held", key) is { } write ? $"if ({source} is {{ }} held) {{ {write} }}" : null;
         switch (type.SpecialType)
         {
             case SpecialType.System_String: return $"writer.WriteString({Literal(key)}, {source});";
@@ -276,6 +300,9 @@ public sealed class PluginGenerator : IIncrementalGenerator
         }
         if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String })
             return $"{Project}SettingsValues.WriteStrings(writer, {Literal(key)}, {source});";
+        if (type is IArrayTypeSymbol { ElementType: var element } && IsSettingValue(element)) return $"{Project}SettingsValues.WriteAll(writer, {Literal(key)}, {source});";
+        if (IsSettingValue(type)) return $"writer.WritePropertyName({Literal(key)}); {Project}SettingsValues.WriteOne(writer, {source});";
+        if (ReadApart.Contains(type.ToDisplayString())) return $"{Project}SettingsValues.Write(writer, {Literal(key)}, {source});";
         if (type.ToDisplayString() == AssetIdName) return $"writer.WriteString({Literal(key)}, {source}.IsNone ? \"\" : {source}.ToString());";
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } enumeration)
         {
@@ -286,17 +313,26 @@ public sealed class PluginGenerator : IIncrementalGenerator
         return null;
     }
 
-    /// <summary>GameId as game_id, HTTPPort as http_port, Physics2D as physics_2d: a project file's keys and enum values.</summary>
+    /// <summary>GameId as game_id, HTTPPort as http_port, Physics2D as physics_2d, D3D11 as d3d11, F5 as f5: a project
+    /// file's keys and enum values. A number starts a word of its own, unless the word before it is a single letter or
+    /// has a number already; a capital after a number goes on with it, unless a word starts there.</summary>
     private static string SnakeCase(string name)
     {
         var built = new StringBuilder();
+        var wordLength = 0;
+        var numbered = false;
         for (var at = 0; at < name.Length; at++)
         {
             var letter = name[at];
-            var breaks = at > 0 && (char.IsUpper(letter) && (!char.IsUpper(name[at - 1]) || at + 1 < name.Length && char.IsLower(name[at + 1]))
-                                    || char.IsDigit(letter) && !char.IsDigit(name[at - 1]));
-            if (breaks && name[at - 1] != '_') built.Append('_');
+            var startsWord = at + 1 < name.Length && char.IsLower(name[at + 1]);
+            var breaks = char.IsUpper(letter) ? at > 0 && (char.IsLower(name[at - 1]) || startsWord) : char.IsDigit(letter) && wordLength > 1 && !numbered;
+            if (breaks && name[at - 1] != '_')
+            {
+                built.Append('_');
+                (wordLength, numbered) = (0, false);
+            }
             built.Append(char.ToLowerInvariant(letter));
+            (wordLength, numbered) = letter == '_' ? (0, false) : (wordLength + 1, numbered || char.IsDigit(letter));
         }
         return built.ToString();
     }

@@ -74,7 +74,7 @@ public static class SpriteFramesFile
         var texture = TextureId.None;
         if (TextOf(given, "texture") is { } picture)
         {
-            var filter = NamedOf(given, "filter", TextureFilter.Linear, source);
+            var filter = NamedOf(given, "filter", textures.DefaultFilter, source);
             var wrap = NamedOf(given, "wrap", TextureWrap.Clamp, source);
             if (textures.IdOf(picture) is { IsNone: false } asset) texture = textures.LoadNamed(asset, filter, wrap);
             else Log.Warning($"{source}: the picture {picture} has no id, as no .uid file is beside it, and is left out");
@@ -136,7 +136,7 @@ public static class SpriteFramesFile
             {
                 var (filter, wrap) = textures.ReadingOf(frame.Texture);
                 json.WriteString("texture", asset.ToString());
-                if (filter != TextureFilter.Linear) json.WriteString("filter", NameOf(filter));
+                if (filter != textures.DefaultFilter) json.WriteString("filter", NameOf(filter));
                 if (wrap != TextureWrap.Clamp) json.WriteString("wrap", NameOf(wrap));
             }
             if (frame.Width > 0 && frame.Height > 0)
