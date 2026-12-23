@@ -455,6 +455,48 @@ static class PictureEffects
         var beside = library is not null && File.Exists(Path.Combine(AppContext.BaseDirectory, library));
         check(has == beside, $"{path}: {device.Backend} {(has ? "has" : "has no")} upscaler, with AMD's library {(beside ? "beside it" : "not there")}");
         Upscaled(graphics, files, path, check, Antialiasing3D.Fsr, has ? "upscaled by FSR" : "upscaled for FSR, by temporal antialiasing");
+        var (waited, ahead) = (Gathered(graphics, files, path, waiting: true), Gathered(graphics, files, path, waiting: false));
+        check(waited.AsSpan().SequenceEqual(ahead), $"{path}: upscaled for FSR, the picture is the same whether or not the graphics card is waited for on the way");
+    }
+
+    private const float EdgeNits = 500, EdgeAimed = 1;
+
+    /// <summary>A glowing plane whose slanted edge crosses the middle of the picture, and a bar beside it.</summary>
+    private static void PlaceSlantedEdge(Stage stage)
+    {
+        stage.Camera.Get<Camera3D>().Value.Jitter = true;
+        Expose(stage, EdgeNits, EdgeAimed);
+        var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
+        stage.Place(stage.Mesh("edge", Mesh3D.Plane(40, Glowing(stage, "edge", EdgeNits))), Vector3.Transform(new Vector3(20, 0, 0), rotation), rotation * FacingCamera);
+        stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.05f, 2, 0.05f), Glowing(stage, "bar", EdgeNits * 0.5f))), new Vector3(-1.2f, 0, 0.2f));
+    }
+
+    /// <summary>The slanted edge upscaled over many frames, drawn one after another with nothing to hold the processor
+    /// back, or with a picture read every few of them, which waits for the graphics card. The picture is large, so that
+    /// a graphics card not waited for falls far behind.</summary>
+    private static float[] Gathered(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool waiting)
+    {
+        const int Frames = 192, FramesBetweenWaits = 16;
+        const uint Width = 1280, Height = 720;
+        using var stage = Linear(graphics, files, path, out _, out var small);
+        graphics.Device.Destroy(small);
+        var target = graphics.Device.CreateTexture(new TextureDesc
+        {
+            Width = Width, Height = Height, Format = Format.Rgba16Float, Usage = Usage.RenderTarget | Usage.Sampled,
+        }, label: "upscaled over many frames");
+        try
+        {
+            PlaceSlantedEdge(stage);
+            stage.Renderer.RenderScale = 0.5f;
+            stage.Renderer.Antialiasing = Antialiasing3D.Fsr;
+            if (!waiting) return stage.DrawInto(target, Frames);
+            for (var frame = FramesBetweenWaits; frame < Frames; frame += FramesBetweenWaits) stage.DrawInto(target, FramesBetweenWaits);
+            return stage.DrawInto(target, FramesBetweenWaits);
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
     }
 
     /// <summary>A slanted bright edge drawn whole and gathered, then drawn at half the picture's size and upscaled: the
@@ -464,12 +506,7 @@ static class PictureEffects
         using var stage = Linear(graphics, files, path, out _, out var target);
         try
         {
-            const float Nits = 500, Aimed = 1;
-            stage.Camera.Get<Camera3D>().Value.Jitter = true;
-            Expose(stage, Nits, Aimed);
-            var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
-            stage.Place(stage.Mesh("edge", Mesh3D.Plane(40, Glowing(stage, "edge", Nits))), Vector3.Transform(new Vector3(20, 0, 0), rotation), rotation * FacingCamera);
-            stage.Place(stage.Mesh("bar", Mesh3D.Box(new Vector3(0.05f, 2, 0.05f), Glowing(stage, "bar", Nits * 0.5f))), new Vector3(-1.2f, 0, 0.2f));
+            PlaceSlantedEdge(stage);
             var middleY = (int)graphics.Height / 2;
             float[] Drawn(float scale, bool moving)
             {
@@ -488,7 +525,7 @@ static class PictureEffects
             var whole = Drawn(1, false);
             var half = Drawn(0.5f, false);
             check(stage.Renderer.DrawnSize == (graphics.Width / 2, graphics.Height / 2), $"{path}: at half scale the world is drawn {stage.Renderer.DrawnSize}");
-            var white = Nits / (Nits / Aimed) * Shown;
+            var white = EdgeAimed * Shown;
             // The mean difference of two pictures' greens, as a share of white.
             double Apart(float[] picture, float[] other)
             {
