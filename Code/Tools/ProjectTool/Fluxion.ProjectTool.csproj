@@ -16,5 +16,6 @@
     <Compile Remove="*/**/*.cs" />
     <ProjectReference Include="../../Engine/Core/Fluxion.Core.csproj" />
     <ProjectReference Include="../../EnginePlugins/Scripting/Fluxion.ScriptingPlugin.csproj" />
+    <ProjectReference Include="../PluginKernel/Fluxion.Plugins.Kernel.csproj" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,36 @@
+<Project>
+  <!-- What a plugin's project builds with: import it at the project's end. It refers to the kernel, takes the plugin's
+       words along, and writes the plugin's card, editor-plugin.json, beside its DLL.
+
+       FluxionCommand is how the program "fluxion" is run. In the engine's own folder it is built first. -->
+  <PropertyGroup>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net10.0</TargetFramework>
+    <Nullable Condition="'$(Nullable)' == ''">enable</Nullable>
+    <ImplicitUsings Condition="'$(ImplicitUsings)' == ''">enable</ImplicitUsings>
+    <!-- The packages the plugin uses are to lie beside it, as its program does not bring them. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <PluginKernelProject>$(MSBuildThisFileDirectory)../Fluxion.Plugins.Kernel.csproj</PluginKernelProject>
+    <PluginToolProject>$(MSBuildThisFileDirectory)../../ProjectTool/Fluxion.ProjectTool.csproj</PluginToolProject>
+    <BuildPluginTool Condition="'$(FluxionCommand)' == '' And Exists('$(PluginToolProject)')">true</BuildPluginTool>
+    <FluxionCommand Condition="'$(BuildPluginTool)' == 'true'">dotnet "$(MSBuildThisFileDirectory)../../ProjectTool/bin/$(Configuration)/net10.0/fluxion.dll"</FluxionCommand>
+    <FluxionCommand Condition="'$(FluxionCommand)' == ''">fluxion</FluxionCommand>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Never copied beside the plugin: its classes would then be there twice, once for the program and once for the plugin. -->
+    <ProjectReference Include="$(PluginKernelProject)" Private="false" ExcludeAssets="runtime" Condition="Exists('$(PluginKernelProject)')" />
+    <ProjectReference Include="$(PluginToolProject)" ReferenceOutputAssembly="false" Private="false" Condition="'$(BuildPluginTool)' == 'true'" />
+    <Content Include="words/**/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="WriteEditorPluginCard" AfterTargets="CopyFilesToOutputDirectory"
+          Inputs="$(TargetPath);@(Content);$(MSBuildProjectFullPath)" Outputs="$(TargetDir)editor-plugin.json">
+    <PropertyGroup>
+      <PluginReferences>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)plugin-references.txt</PluginReferences>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(PluginReferences)" Lines="@(ReferencePathWithRefAssemblies->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Exec Command="$(FluxionCommand) plugin card &quot;$(TargetPath)&quot; --references &quot;$(PluginReferences)&quot;" StandardOutputImportance="low" />
+    <ItemGroup>
+      <FileWrites Include="$(TargetDir)editor-plugin.json;$(PluginReferences)" />
+    </ItemGroup>
+  </Target>
+</Project>

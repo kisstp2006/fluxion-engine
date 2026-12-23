@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Code/Tools/PluginKernel/Fluxion.Plugins.Kernel.csproj" />
+    <!-- For its command lines, and for the compiler it brings, which makes the plugins the tests load. -->
+    <ProjectReference Include="../../../Code/Tools/ProjectTool/Fluxion.ProjectTool.csproj" />
+    <AssemblyMetadata Include="EngineRoot" Value="$(MSBuildThisFileDirectory)../../../" />
+  </ItemGroup>
+</Project>
