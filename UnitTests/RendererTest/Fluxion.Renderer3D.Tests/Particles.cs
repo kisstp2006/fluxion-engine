@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OneSided, CutSprite, Labels, DebugLines];
+            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OneSided, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -172,6 +172,64 @@ static class Particles
         }
         check(Limit.AtMost(worst, 1), $"{path}: particles thrown up fall as gravity says, within their steps' error (worst {worst:0.##} of it)");
         check(Limit.AtMost(sideways, 0.001), $"{path}: particles thrown straight up stay over the emitter");
+    }
+
+    /// <summary>Emitters of every kind flown about: none of their particles is ever outside the box their settings say, and
+    /// what they left in view is drawn once they are out of it, until it is gone.</summary>
+    private static void Bounded(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Kinds = 20, Moves = 12, FramesAMove = 8;
+        using var stage = Dark(graphics, files, path, out _);
+        var random = new Random(11);
+        float Any(float most) => (random.NextSingle() * 2 - 1) * most;
+        Vector3 Way(float most) => new(Any(most), Any(most), Any(most));
+        var emitters = new Entity[Kinds];
+        for (var kind = 0; kind < Kinds; kind++)
+        {
+            emitters[kind] = Emitter(stage, Vector3.Zero, new Particles3D
+            {
+                Amount = 200, Lifetime = 0.2f + random.NextSingle(), LocalCoords = kind % 4 == 3, Seed = (uint)kind + 1, Explosiveness = random.NextSingle(),
+                EmissionShape = (EmissionShape3D)(kind % 5), EmissionRadius = random.NextSingle(), EmissionExtents = Way(1), Direction = Way(1), Spread = random.NextSingle() * 3,
+                SpeedMin = Any(3), SpeedMax = Any(3), Gravity = Way(10), LinearAccelMin = Any(5), LinearAccelMax = Any(5), RadialAccelMin = Any(5), RadialAccelMax = Any(5),
+                TangentialAccelMin = Any(5), TangentialAccelMax = Any(5), DampingMax = random.NextSingle(), Size = 0,
+            });
+            emitters[kind].Get<Transform3D>().Value.Scale = Way(2);
+        }
+        var (outside, alive) = (0, 0);
+        for (var move = 0; move < Moves; move++)
+        {
+            foreach (var emitter in emitters) emitter.Get<Transform3D>().Value.Position = Way(4);
+            Draw(stage, FramesAMove);
+            for (var kind = 0; kind < Kinds; kind++)
+            {
+                var ((low, high), _) = stage.Renderer.ParticleRenderer.SeenOf(emitters[kind].Id);
+                var placed = emitters[kind].Get<Transform3D>().Value;
+                foreach (var particle in Read(stage, emitters[kind]))
+                {
+                    if (!particle.Alive) continue;
+                    alive++;
+                    var place = new Vector3(particle.Place.X, particle.Place.Y, particle.Place.Z);
+                    if (kind % 4 == 3) place = Vector3.Transform(place, placed.Matrix);
+                    var error = new Vector3(1e-3f);
+                    if (Vector3.Min(place + error, low) != low || Vector3.Max(place - error, high) != high) outside++;
+                }
+            }
+        }
+        check(alive > Kinds * Moves * 50 && outside == 0, $"{path}: no particle leaves the box its emitter's settings say ({outside} of {alive})");
+        foreach (var emitter in emitters) emitter.Destroy();
+
+        var trail = Emitter(stage, Vector3.Zero, Still(new Vector4(1, 0, 0, 1), SpriteBlend.Additive, 64, Vector3.Zero) with { Lifetime = 0.5f, Preprocess = 0.5f });
+        bool Drawn() => stage.Renderer.ParticleRenderer.SeenOf(trail.Id).Drawn;
+        Draw(stage);
+        var before = Drawn();
+        trail.Get<Transform3D>().Value.Position = new Vector3(1000, 0, 0);
+        var left = Middle(stage, Draw(stage), Vector3.Zero);
+        check(before && Drawn() && Limit.Above(left.X, 0.5), $"{path}: what an emitter left in view is drawn after it is gone {Said(left)}");
+        Draw(stage, 90);
+        check(!Drawn(), $"{path}: and not once none of it is alive");
+        trail.Get<Transform3D>().Value.Position = Vector3.Zero;
+        var back = Middle(stage, Draw(stage, 40), Vector3.Zero);
+        check(Drawn() && Limit.Above(back.X, 0.5), $"{path}: an emitter that comes back into view is drawn again {Said(back)}");
     }
 
     /// <summary>A one-shot: its places started once, all gone a lifetime after the last, and the emitter turned off.</summary>

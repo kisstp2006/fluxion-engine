@@ -72,7 +72,10 @@ internal sealed class ParticleRenderer3D : IDisposable
         public GpuBuffer Particles, Light, Order, Quads;
         public uint Capacity, Places, Pairs, Generation, BurstSerial;
         public ulong Frame = ulong.MaxValue;
-        public bool Seen;
+        public ParticleBounds3D Bounds;
+        /// <summary>The seconds its particles were moved by here since they were last cleared.</summary>
+        public double Aged;
+        public bool Seen, Drawn;
     }
 
     /// <summary>An emitter this frame: its buffers, its block's slot, how it is drawn, and its sort's slots.</summary>
@@ -139,6 +142,8 @@ internal sealed class ParticleRenderer3D : IDisposable
         var simulation = world.ModuleOrAdd<Particles3DWorld>();
         simulation.Advance();
         var emitters = simulation.Emitters;
+        Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
+        CameraView3D.Planes(camera.PlainViewProjection, planes);
         Write(0, new ViewBlock
         {
             Right = new Vector4(camera.View.M11, camera.View.M21, camera.View.M31, 0),
@@ -153,7 +158,7 @@ internal sealed class ParticleRenderer3D : IDisposable
             {
                 if (!emitters.TryGetValue(entities[row], out var emitter) || emitter.Places == 0) continue;
                 if (!transforms.TryResolve(entities[row], places[row], alpha, out var placed)) placed = places[row];
-                Add(emitter, all[row], placed, layers, materials, depthRow);
+                Add(emitter, all[row], placed, layers, materials, depthRow, planes);
             }
         }
         foreach (var (entity, held) in _held)
@@ -172,7 +177,8 @@ internal sealed class ParticleRenderer3D : IDisposable
         SkipUndrawn();
     }
 
-    private void Add(Particles3DWorld.Emitter emitter, in Particles3D settings, in Transform3D placed, uint layers, MaterialTable materials, Vector4 depthRow)
+    private void Add(Particles3DWorld.Emitter emitter, in Particles3D settings, in Transform3D placed, uint layers, MaterialTable materials, Vector4 depthRow,
+                     ReadOnlySpan<Vector4> planes)
     {
         if (!_held.TryGetValue(emitter.Entity, out var held)) _held[emitter.Entity] = held = new Held();
         held.Seen = true;
@@ -249,7 +255,11 @@ internal sealed class ParticleRenderer3D : IDisposable
             BurstFirst = emitter.BurstFirst, BurstCount = bursts, BurstSerial = held.BurstSerial, ToCycle = (uint)(toCycle - fromCycle),
         });
         held.BurstSerial += bursts;
-        var drawn = (settings.Layers & layers) != 0;
+        if (clear) held.Bounds.Clear(held.Aged = 0);
+        if (moves) held.Aged += emitter.Moved;
+        held.Bounds.Add(settings, placed, held.Aged);
+        // One out of view is only moved on.
+        var drawn = held.Drawn = (settings.Layers & layers) != 0 && !held.Bounds.Outside(planes);
         var frame = new Frame
         {
             Held = held, Grown = grown, Slot = slot, Moves = moves, Drawn = drawn, Blend = settings.Blend, NoDepthTest = settings.NoDepthTest,
@@ -437,6 +447,9 @@ internal sealed class ParticleRenderer3D : IDisposable
         _device.ReadBuffer<Particle>(held.Particles, 0, particles);
         return particles;
     }
+
+    /// <summary>The box <paramref name="entity"/>'s particles are in, and whether the last frame drew them: for the tests.</summary>
+    internal ((Vector3 Low, Vector3 High) Box, bool Drawn) SeenOf(EntityId entity) => (_held[entity].Bounds.Box, _held[entity].Drawn);
 
     public void Dispose()
     {
