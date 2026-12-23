@@ -33,6 +33,7 @@ public static class Resources3D
         public override void Release(T resource)
         {
             if (resource is Mesh3D mesh) mesh.OnLetGo();
+            if (resource is Picture picture) picture.OnLetGo();
             base.Release(resource);
         }
     }

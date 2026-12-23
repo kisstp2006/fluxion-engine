@@ -9,7 +9,7 @@ using Fluxion.Renderer3D;
 
 /// <summary>Meshes let go leave the GPU: one mesh after another shown in place of the last, still and bent, takes no
 /// more room than the first few did, and is drawn as one that never took another's place; and one let go while it is
-/// still shown is drawn no more.</summary>
+/// still shown is drawn no more. So do pictures.</summary>
 static class LettingGo
 {
     private const int Warming = 4, Swaps = 40;
@@ -17,6 +17,7 @@ static class LettingGo
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
+        PicturesSwapped(graphics, files, path, check);
         foreach (var bent in (bool[])[false, true])
         {
             var what = $"{path}: {(bent ? "bent" : "still")} meshes swapped";
@@ -49,6 +50,50 @@ static class LettingGo
             afterwards = stage.Draw(2);
             check(Limit.AtMost(Pictures.Differing(afterwards, empty), 0), $"{what}: one let go while shown is drawn no more");
             check(beside.IsAlive && stage.Renderer.Pool.Entries.Count(entry => entry is not null) == 1, $"{what}: the one beside it stays");
+        }
+    }
+
+    /// <summary>Pictures let go leave the GPU, kept whole or streamed: one after another shown in place of the last takes the
+    /// place of one before, and what still names one let go is drawn without a picture, not with the next that came.</summary>
+    private static void PicturesSwapped(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Side = 128;
+        foreach (var streamed in (bool[])[false, true])
+        {
+            using var stage = new Stage(graphics, files, path);
+            var table = stage.Renderer.Materials;
+            if (!table.Bindless) return;
+            if (streamed) table.Streaming.Budget = Budget;
+            var what = $"{path}: pictures {(streamed ? "streamed" : "kept whole")} swapped";
+            var (shown, forgotten) = (new Material(), new Material());
+            stage.Place(stage.Mesh("shown", Mesh3D.Box(Vector3.One, stage.Resources.Add("shown", shown))), new Vector3(-1, 0, 0));
+            stage.Place(stage.Mesh("forgotten", Mesh3D.Box(Vector3.One, stage.Resources.Add("forgotten", forgotten))), new Vector3(1, 0, 0));
+            var held = default(Handle<Picture>);
+            var (before, wrong) = (0, 0);
+            for (var swap = 0; swap <= Swaps; swap++)
+            {
+                var last = held;
+                var red = swap % 2 == 0;
+                held = stage.Resources.Add($"picture {swap}", Plain(red ? (byte)255 : (byte)0, red ? (byte)0 : (byte)255));
+                shown.Picture = held;
+                if (swap == 0) forgotten.Picture = held;
+                if (!last.IsNone) stage.Resources.Release(last);
+                var drawn = stage.Draw();
+                var colour = Pictures.At(drawn, graphics.Width, stage.PixelOf(new Vector3(-1, 0, 0.5f)));
+                var beside = Pictures.At(drawn, graphics.Width, stage.PixelOf(new Vector3(1, 0, 0.5f)));
+                if (!Pictures.Near(colour, red ? 255 : 0, red ? 0 : 255, 0) || swap > 0 && !Pictures.Near(beside, 255, 255, 255)) wrong++;
+                if (swap == Warming * 2) before = table.PictureCount;
+            }
+            check(wrong == 0, $"{what} {Swaps} times: each is drawn as it is, and one let go as none ({wrong} frames wrong)");
+            check(Limit.AtMost(table.PictureCount, before), $"{what}: they take the places of those before ({before} at first, {table.PictureCount} at last)");
+            check(table.PicturesKept <= 2, $"{what}: only those named are kept ({table.PicturesKept})");
+        }
+
+        static Picture Plain(byte red, byte green)
+        {
+            var texels = new byte[Side * Side * 4];
+            for (var at = 0; at < texels.Length; at += 4) (texels[at], texels[at + 1], texels[at + 3]) = (red, green, 255);
+            return Picture.FromRgba(Side, Side, texels);
         }
     }
 

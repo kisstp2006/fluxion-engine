@@ -52,7 +52,7 @@ internal sealed class DecalList3D : IDisposable
     private Vector4[] _sphereOf = new Vector4[FirstCapacity];
     private float[] _records = new float[FloatsPerRow];
     private int[] _free = new int[FirstCapacity];
-    private int _freeCount, _slotsUsed, _capacity = FirstCapacity, _nextNumber;
+    private int _freeCount, _slotsUsed, _capacity = FirstCapacity, _nextNumber, _picturesMoved;
     private int _dirtyFrom = int.MaxValue, _dirtyTo;
     private bool _rewriteAll = true;
     private long _frame;
@@ -97,6 +97,11 @@ internal sealed class DecalList3D : IDisposable
     {
         _frame++;
         Remade = false;
+        if (_picturesMoved != _materials.PicturesMoved)
+        {
+            _picturesMoved = _materials.PicturesMoved;
+            WriteAllAgain();
+        }
         if (_nextNumber >= Numbers / 2) Renumber();
         Farthest = 0;
         Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
@@ -246,7 +251,12 @@ internal sealed class DecalList3D : IDisposable
         SortVisible(live);
         for (var at = 0; at < live; at++) _number[_visible[at]] = at;
         _nextNumber = live;
-        // A record keeps its number: every record is written again.
+        // A record keeps its number.
+        WriteAllAgain();
+    }
+
+    private void WriteAllAgain()
+    {
         for (var slot = 0; slot < _slotsUsed; slot++) _fadeWas[slot] = float.NaN;
     }
 

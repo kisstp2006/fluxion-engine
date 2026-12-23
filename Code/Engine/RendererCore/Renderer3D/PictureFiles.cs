@@ -92,4 +92,10 @@ internal sealed class PictureLoader(PictureFiles pictures) : ResourceLoader<Pict
     protected override Picture Decode(byte[] bytes, string path) => pictures.Read(path, PictureUse.Colour);
 
     protected override Picture Create(Picture decoded, string path) => decoded;
+
+    public override void Release(Picture resource)
+    {
+        resource.OnLetGo();
+        base.Release(resource);
+    }
 }

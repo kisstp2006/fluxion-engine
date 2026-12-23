@@ -219,6 +219,9 @@ public sealed class Picture
     internal byte[][]? Layer { get; set; }
     /// <summary>What read it from its file, kept as long as it is (<see cref="PictureFiles"/>).</summary>
     internal object? Reading { get; set; }
+    /// <summary>Told when the last who loaded it lets it go.</summary>
+    internal event Action<Picture>? LetGo;
+    internal void OnLetGo() => LetGo?.Invoke(this);
 
     /// <summary>The picture <paramref name="view"/> draws, each frame it draws, clamped at its edges.</summary>
     public static Picture OfView(EntityId view) =>
