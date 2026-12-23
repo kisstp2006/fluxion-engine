@@ -343,7 +343,7 @@ internal static class ModelTests
         return Glb(Encoding.UTF8.GetBytes(json.Replace("BINARY_LENGTH", binary.Length.ToString(System.Globalization.CultureInfo.InvariantCulture))), binary);
     }
 
-    private static byte[] Glb(byte[] json, byte[] binary)
+    internal static byte[] Glb(byte[] json, byte[] binary)
     {
         const int Header = 12, ChunkHeader = 8, Align = 4;
         var jsonLength = (json.Length + Align - 1) / Align * Align;

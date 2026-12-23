@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Threading;
 using Fluxion.Import;
 using Fluxion.Renderer3D;
@@ -47,7 +48,9 @@ public static class ModelImporter
             model.FinishToon();
             var humanBones = HumanBonesOf(model, settings);
             var animations = model.Animations.Count == 0 ? null : model.Clips(ClipFlagsOf(model, settings), humanBones);
-            return new ModelResource(model, animations, new ModelRig(model, animations, bytes, settings.Scale, source, humanBones)) { CastShadow = settings.CastShadow };
+            // What the file held that is left out or mended, in its author's log rather than nowhere.
+            foreach (var note in model.Notes) Log.Warning($"{source}: {note}");
+            return new ModelResource(model, animations, new ModelRig(model, animations, settings.Scale, source, humanBones)) { CastShadow = settings.CastShadow };
         }
         catch
         {

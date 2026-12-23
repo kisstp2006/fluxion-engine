@@ -87,9 +87,48 @@ public sealed record LookAtMaps
     public RangeMap VerticalUp { get; init; } = new();
 }
 
-/// <summary>What a VRM says of itself: its name, its authors and what its licence allows.</summary>
-public sealed record AvatarMeta(string Name = "", string Version = "", string Authors = "", string License = "", string AllowedUsers = "",
-                                bool ViolentUsage = false, bool SexualUsage = false, bool CommercialUsage = false);
+/// <summary>Who may wear an avatar.</summary>
+public enum AllowedUsers : byte { OnlyAuthor, OnlySeparatelyLicensed, Everyone }
+
+/// <summary>What an avatar may be used for: each what those before it are, and more.</summary>
+public enum AllowedCommerce : byte { PersonalNonProfit, PersonalProfit, Corporation }
+
+/// <summary>Whether an avatar may be changed, and the changed one given on.</summary>
+public enum AllowedModification : byte { Prohibited, Allowed, AllowedAndRedistributed }
+
+/// <summary>What a VRM says of itself: who made it, and what may be done with it. Where it says something its VRM version
+/// has not, the least is allowed.</summary>
+public sealed record AvatarMeta
+{
+    public string Name { get; init; } = "";
+    /// <summary>The avatar's own version, as its author counts them.</summary>
+    public string Version { get; init; } = "";
+    /// <summary>The version of VRM it is written in.</summary>
+    public string SpecVersion { get; init; } = "";
+    public IReadOnlyList<string> Authors { get; init; } = [];
+    public string Copyright { get; init; } = "";
+    public string Contact { get; init; } = "";
+    /// <summary>What it was made after.</summary>
+    public IReadOnlyList<string> References { get; init; } = [];
+    public string ThirdPartyLicenses { get; init; } = "";
+    /// <summary>A VRM 0.x's licence by name, <c>CC_BY</c> say; empty for a VRM 1.0, which has its address.</summary>
+    public string LicenseName { get; init; } = "";
+    public string LicenseUrl { get; init; } = "";
+    public string OtherLicenseUrl { get; init; } = "";
+    public string OtherPermissionUrl { get; init; } = "";
+
+    public AllowedUsers Users { get; init; }
+    public AllowedCommerce Commerce { get; init; }
+    public AllowedModification Modification { get; init; }
+    public bool Redistribution { get; init; }
+    /// <summary>Whether who made it has to be named where it is shown.</summary>
+    public bool CreditNeeded { get; init; } = true;
+    /// <summary>Whether it may do violent things; null where the file does not say, as for each below.</summary>
+    public bool? ViolentUse { get; init; }
+    public bool? SexualUse { get; init; }
+    public bool? PoliticalOrReligiousUse { get; init; }
+    public bool? AntisocialOrHatefulUse { get; init; }
+}
 
 /// <summary>
 /// A model's person: where each of its bones is and how it is turned at rest, how it faces and looks, what it says of
