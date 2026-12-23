@@ -63,6 +63,7 @@ sealed class Runs(string engine, string libraries)
         new("Interface shaders", Interface, 10) { Arguments = ["--shaders", "pictures"] },
         new("CSG", "Fluxion.CsgPlugin.Tests", 5),
         new("ImmediateUI", "Fluxion.ImmediateUI.Tests", 5),
+        new("Icons", "Fluxion.IconFontMaker.Tests", 5),
         new("Import", "Fluxion.ImportPlugin.Tests", 5),
         new("Navigation", "Fluxion.Navigation.Tests", 5),
         new("Physics3D", "Fluxion.Physics3DPlugin.Tests", 5),

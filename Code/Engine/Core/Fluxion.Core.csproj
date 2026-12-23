@@ -26,6 +26,13 @@
     <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
     <EmbeddedResource Include="../../../Data/Base/Shaders/Core/*.fxs" LogicalName="Fluxion.Core.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../Data/Base/Icons/Icons.ttf" LogicalName="Fluxion.Core.Icons.ttf" />
+    <!-- The credits and their licences, each licence of a part in this repository from beside that part. -->
+    <EmbeddedResource Include="../../../Data/Base/Credits/*" LogicalName="Fluxion.Core.Credits.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../Data/Base/Icons/SystemUIcons/UNLICENSE.txt" LogicalName="Fluxion.Core.Credits.SystemUIcons.txt" />
+    <EmbeddedResource Include="../../Tools/ProjectWizard/Fonts/Inter-OFL.txt" LogicalName="Fluxion.Core.Credits.Inter.txt" />
+    <EmbeddedResource Include="../../../runtime/web/NotoSans-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoSans.txt" />
+    <EmbeddedResource Include="../../../runtime/web/NotoColorEmoji-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoColorEmoji.txt" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
   </ItemGroup>

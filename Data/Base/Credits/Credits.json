@@ -1,0 +1,87 @@
+{
+  // Whose work the engine is made with, as its About window and EngineCredits show it. What "covers" names is what the
+  // credit is for: files and folders of the engine, of a library beside it (../), or libraries beside the program.
+  "engine": {
+    "name": "Fluxion", "use": "A game engine in C#, with 2D and 3D, VR, and tools of its own.", "author": "TIGames",
+    "licence": "MIT OR Apache-2.0", "link": "https://github.com/kisstp2006/fluxion-engine", "text": "Fluxion.txt"
+  },
+  "credits": [
+    {
+      "name": "Dear ImGui", "use": "The design the tool interface follows.", "author": "Omar Cornut",
+      "licence": "MIT", "link": "https://github.com/ocornut/imgui", "text": "DearImGui.txt"
+    },
+    {
+      "name": "Lato", "use": "The tool interface's font.", "author": "Łukasz Dziedzic",
+      "licence": "SIL Open Font License 1.1", "link": "https://www.latofonts.com/", "text": "Lato.txt",
+      "covers": ["../fluxion-gui/Data/Base/Fonts/"]
+    },
+    {
+      "name": "Inter", "use": "The project creator's font.", "author": "The Inter Project Authors",
+      "licence": "SIL Open Font License 1.1", "link": "https://github.com/rsms/inter", "text": "Inter.txt",
+      "covers": ["Code/Tools/ProjectWizard/Fonts/"]
+    },
+    {
+      "name": "Noto Sans", "use": "A font for games in a browser.", "author": "The Noto Project Authors",
+      "licence": "SIL Open Font License 1.1", "link": "https://github.com/notofonts/latin-greek-cyrillic", "text": "NotoSans.txt",
+      "covers": ["runtime/web/NotoSans-Regular.ttf"]
+    },
+    {
+      "name": "Noto Color Emoji", "use": "The emoji of games in a browser.", "author": "Google",
+      "licence": "SIL Open Font License 1.1", "link": "https://github.com/googlefonts/noto-emoji", "text": "NotoColorEmoji.txt",
+      "covers": ["runtime/web/NotoColorEmoji.ttf", "runtime/web/NotoColorEmojiFlags.ttf"]
+    },
+    {
+      "name": "Clay", "use": "The way a game's interface is laid out, by way of Ply.", "author": "Nic Barker",
+      "licence": "zlib", "link": "https://github.com/nicbarker/clay", "text": "Clay.txt",
+      "covers": ["../fluxion-ui/Code/RendererCore/UI/"]
+    },
+    {
+      "name": "Ply", "use": "The layout of a game's interface is a port of its.", "author": "RedDev",
+      "licence": "0BSD", "link": "https://github.com/TheRedDeveloper/ply-engine", "text": "Ply.txt",
+      "covers": ["../fluxion-ui/Code/RendererCore/UI/"]
+    },
+    {
+      "name": "AMD FidelityFX SDK", "use": "FSR, which makes a larger picture of a smaller one.", "author": "Advanced Micro Devices",
+      "licence": "MIT", "link": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK", "text": "FidelityFX.txt",
+      "covers": ["amd_fidelityfx_dx12.dll", "amd_fidelityfx_vk.dll"]
+    },
+    {
+      "name": "DirectX Shader Compiler", "use": "Makes the shaders for Direct3D 12.", "author": "Microsoft and the LLVM team",
+      "licence": "University of Illinois/NCSA, MIT and Microsoft's terms", "link": "https://github.com/microsoft/DirectXShaderCompiler", "text": "DirectXShaderCompiler.txt",
+      "covers": ["dxcompiler.dll", "dxil.dll"]
+    },
+    {
+      "name": ".NET", "use": "The runtime, its libraries and the C# compiler.", "author": ".NET Foundation and Contributors",
+      "licence": "MIT", "link": "https://github.com/dotnet/runtime", "text": "DotNet.txt"
+    },
+    {
+      "name": "musl", "use": "Sine, cosine and arc tangent, the same on every machine.", "author": "Rich Felker and others, and Sun Microsystems",
+      "licence": "MIT", "link": "https://musl.libc.org/", "text": "Musl.txt",
+      "covers": [
+        "../fluxion-audio/Code/EnginePlugins/Audio/Implementation/fluxion_audio_trig.c",
+        "../fluxion-physics/Code/EnginePlugins/Physics2D/Implementation/fluxion_physics_trig.c",
+        "../fluxion-ui/Code/RendererCore/UI/Implementation/fluxion_ui_trig.c"
+      ]
+    },
+    {
+      "name": "smbPitchShift", "use": "Changes how high a sound is.", "author": "Stephan M. Bernsee",
+      "licence": "The Wide Open License", "link": "https://blogs.zynaptiq.com/bernsee/pitch-shifting-using-the-ft/", "text": "SmbPitchShift.txt",
+      "covers": ["../fluxion-audio/Code/EnginePlugins/Audio/Implementation/fluxion_audio_vocoder.c"]
+    },
+    {
+      "name": "System UIcons", "use": "The icons.", "author": "Corey Ginnivan",
+      "licence": "The Unlicense", "link": "https://systemuicons.com/", "publicDomain": true, "text": "SystemUIcons.txt",
+      "covers": ["Data/Base/Icons/"]
+    },
+    {
+      "name": "stb_vorbis", "use": "Reads Ogg Vorbis sounds.", "author": "Sean Barrett",
+      "licence": "The Unlicense", "link": "https://github.com/nothings/stb", "publicDomain": true, "text": "StbVorbis.txt",
+      "covers": ["../fluxion-audio/Code/ThirdParty/stb_vorbis/"]
+    },
+    {
+      "name": "minimp3", "use": "Reads MP3 sounds.", "author": "lieff",
+      "licence": "CC0 1.0", "link": "https://github.com/lieff/minimp3", "publicDomain": true, "text": "Minimp3.txt",
+      "covers": ["../fluxion-audio/Code/ThirdParty/minimp3/"]
+    }
+  ]
+}

@@ -365,6 +365,7 @@ internal static partial class Program
         Application();
         InputAllocatesNothing();
         FilesBySchemes();
+        Credits();
         AssetIds();
         GeneratedAssets();
         PlayerSettingsFile();
