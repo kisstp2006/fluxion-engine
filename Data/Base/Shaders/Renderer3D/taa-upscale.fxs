@@ -19,7 +19,8 @@ texture2d history_depth : 4;
 texture2d history_toon : 5;
 image2d rgba16f resolved : 0;
 image2d r32f resolved_depth : 1;
-image2d r32f resolved_toon : 2;
+// The toon share, and how long a thin thing's history is still kept (thin_held).
+image2d rg16f resolved_toon : 2;
 
 #include "taa-common.fxs"
 
@@ -27,6 +28,24 @@ image2d r32f resolved_toon : 2;
 const float kernel_falloff = 2.29;
 // The least a pixel's history is trusted for: a sample on the pixel's middle still leaves it this much.
 const float least_confidence = 0.05;
+
+// Something thinner than a drawn pixel, a wire or a railing, is hit by a sample only in some frames of the jitter's round,
+// and the box of the other frames' samples would take it out of the history again. So where the middle sample is nearer
+// than what is on both its sides, the history is held: whole for half a round after a sample last hit, less and less in
+// the other half. One taken away is seen as long. How much nearer, as a share of its depth; the frames of a round for each
+// drawn pixel's share of the picture's; and how far, in the picture's pixels, a thing may move by itself in a frame and
+// still be held: where it is while no sample hits it is known only of what stands still.
+const float thin_nearer = 0.004;
+const float jitter_round = 8.0;
+const float most_own_motion = 0.05;
+// Two depths a pixel's ray is laid through.
+const float ray_near = 1.0;
+const float ray_far = 0.5;
+// The bits of the three neighbours round each corner of the middle sample.
+const uint corner_low_left = 11u;
+const uint corner_low_right = 38u;
+const uint corner_high_left = 200u;
+const uint corner_high_right = 416u;
 
 // The drawn pixels a group's threads take their neighbourhoods from, each its colour in squeezed YCoCg and its depth
 // (less than none where the lens's filled tile is no surface), and its coverage and whether it is a toon surface's:
@@ -43,6 +62,26 @@ shared vec2 tile_cover[100];
 ivec2 drawn_pixel_of(ivec2 at) {
     vec2 place = (vec2(at) + vec2(0.5)) * output_size.zw * screen.xy + picture_jitter.xy;
     return ivec2(clamp(floor(place), vec2(0.0), screen.xy - vec2(1.0)));
+}
+
+// How far the camera's own move took a place of the world across the picture since the last frame.
+vec2 camera_motion(vec4 world) {
+    vec4 now = motion_view_projection * world;
+    vec4 then = previous_view_projection * world;
+    return (now.xy / now.w - then.xy / then.w) * vec2(0.5, -0.5);
+}
+
+vec4 world_at(vec2 uv, float depth_value) {
+    vec4 world = inverse_view_projection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth_value, 1.0);
+    return world / world.w;
+}
+
+// The place on a pixel's ray that was as far along last frame's view as depth_then.
+vec4 place_then(vec2 uv, float depth_then) {
+    vec4 near = world_at(uv, ray_near);
+    vec4 far = world_at(uv, ray_far);
+    float along_near = dot(previous_view_depth_row, near);
+    return mix(near, far, (depth_then - along_near) / (dot(previous_view_depth_row, far) - along_near));
 }
 
 compute(8, 8) {
@@ -66,7 +105,7 @@ compute(8, 8) {
     if (on_screen && lens_filled(texel_fetch(depth, centre_at, 0).x, texel_fetch(frame_light, centre_at, 0).a)) {
         resolved[at] = lens_unseen;
         resolved_depth[at] = far_away;
-        resolved_toon[at] = 0.0;
+        resolved_toon[at] = vec2(0.0);
     } else if (on_screen) {
         vec4 centre = texel_fetch(frame_light, centre_at, 0);
         float toon = toon_of_alpha(centre.a);
@@ -95,6 +134,9 @@ compute(8, 8) {
         vec3 column_share = exp(across * across * -kernel_falloff);
         vec3 row_share = exp(down * down * -kernel_falloff);
         ivec2 in_tile = centre_at - tile_corner;
+        float middle_depth = tile[uint(in_tile.y * int(tile_side) + in_tile.x)].w;
+        // Which of the eight round the middle sample are farther than it, a bit each.
+        uint behind = 0u;
         for (int dy = -1; dy <= 1; dy = dy + 1) {
             float in_row = dy < 0 ? row_share.x : (dy == 0 ? row_share.y : row_share.z);
             for (int dx = -1; dx <= 1; dx = dx + 1) {
@@ -117,6 +159,9 @@ compute(8, 8) {
                 // The lens's filled tiles are not surfaces: a pixel beside them moves and is revealed as its own do.
                 float depth_value = kept_there.w;
                 bool surface = depth_value >= 0.0;
+                if (surface && depth_value < middle_depth * (1.0 - thin_nearer)) {
+                    behind = behind | (1u << uint((dy + 1) * 3 + dx + 1));
+                }
                 if (surface && depth_value > nearest) {
                     nearest = depth_value;
                     nearest_at = near;
@@ -145,36 +190,67 @@ compute(8, 8) {
         vec3 result = unsqueezed(clamp(rgb_of(now), vec3(0.0), vec3(most_squeezed)));
         float result_coverage = coverage;
         float result_toon = toon_now;
+        // Thin: at every corner of the middle sample something is farther.
+        bool thin = (behind & corner_low_left) != 0u && (behind & corner_low_right) != 0u && (behind & corner_high_left) != 0u
+            && (behind & corner_high_right) != 0u;
+        if (thin) {
+            vec2 centre_uv = (vec2(centre_at) + vec2(0.5)) * screen.zw;
+            vec2 own = texel_fetch(motions, centre_at, 0).zw - camera_motion(world_at(centre_uv, middle_depth));
+            thin = length(own * output_size.xy) < most_own_motion;
+        }
+        float thin_held = thin ? 1.0 : 0.0;
         bool inside = before_uv.x >= 0.0 && before_uv.y >= 0.0 && before_uv.x <= 1.0 && before_uv.y <= 1.0;
         if (temporal.w > 0.5 && inside) {
             vec4 state = texel_fetch(exposure_state, ivec2(0, 0), 0);
-            vec4 before = history_at(before_uv, output_size);
-            before.rgb = before.rgb * (frame_exposure() / max(state.y, least_exposure));
             ivec2 before_at = ivec2(min(before_uv * output_size.xy, output_size.xy - vec2(1.0)));
             float was = texel_fetch(history_depth, before_at, 0).x;
             float nearest_then = view_depth_at(vec2(nearest_at) + vec2(0.5), nearest, previous_view_depth_row);
             float farthest_then = view_depth_at(vec2(farthest_at) + vec2(0.5), farthest, previous_view_depth_row);
-            bool revealed = was < nearest_then - (depth_share_kept * nearest_then + depth_kept)
-                || was > farthest_then + depth_share_kept * farthest_then + depth_kept;
+            bool uncovered = was < nearest_then - (depth_share_kept * nearest_then + depth_kept);
+            vec2 toon_before = sample_level(history_toon, before_uv, 0.0).xy;
+            bool holds = toon_before.y > 0.0 && reactive <= 0.0 && !thin;
+            // What was here is nearer than all that is seen now. A thin thing may only have been missed by this frame's samples:
+            // it is held if it was where the camera's move says it has come from.
+            if (holds && uncovered) {
+                vec4 place = place_then(uv, was);
+                vec2 from = uv - camera_motion(place);
+                ivec2 from_at = ivec2(clamp(from * output_size.xy, vec2(0.0), output_size.xy - vec2(1.0)));
+                vec2 toon_there = sample_level(history_toon, from, 0.0).xy;
+                holds = toon_there.y > 0.0 && abs(texel_fetch(history_depth, from_at, 0).x - was) <= depth_share_kept * was + depth_kept;
+                if (holds) {
+                    uncovered = false;
+                    before_uv = from;
+                    toon_before = toon_there;
+                    motion = uv - from;
+                    // Its depth stays with it, so that it is cleared once it is held no more.
+                    resolved_depth[at] = dot(view_depth_row, place);
+                }
+            }
+            bool revealed = uncovered || was > farthest_then + depth_share_kept * farthest_then + depth_kept;
+            vec4 before = history_at(before_uv, output_size);
+            before.rgb = before.rgb * (frame_exposure() / max(state.y, least_exposure));
             float speed = length(motion * output_size.xy);
             float moving = clamp(speed * 0.5, 0.0, 1.0);
             float gamma = mix(1.25, 0.85, moving);
             float opened = clamp(temporal.x / temporal.y - 1.0, 0.0, 1.0) * (1.0 - moving);
             vec3 low = min(mean - spread * gamma, mix(now, smallest, opened));
             vec3 high = max(mean + spread * gamma, mix(now, largest, opened));
-            vec3 kept = clamp(ycocg(squeezed(before.rgb)), low, high);
-            // A settled history takes the least share of the samples near enough to count; a young one more.
-            float share = max(1.0 / (temporal.w + 1.0), temporal.z) * max(closest, least_confidence);
+            thin_held = revealed || reactive > 0.0 ? 0.0 : max(thin_held, toon_before.y - 1.0 / (jitter_round * picture_jitter.z * picture_jitter.w));
+            float hold = holds ? clamp(toon_before.y * 2.0, 0.0, 1.0) : 0.0;
+            vec3 was_light = ycocg(squeezed(before.rgb));
+            vec3 kept = mix(clamp(was_light, low, high), was_light, hold);
+            // Only samples near enough count.
+            float share = share_of_now(speed) * max(closest, least_confidence);
             share = mix(share, 1.0, reactive);
             share = revealed ? 1.0 : share;
             result = mix(unsqueezed(clamp(rgb_of(kept), vec3(0.0), vec3(most_squeezed))),
                          unsqueezed(clamp(rgb_of(now), vec3(0.0), vec3(most_squeezed))), share);
             // The coverage's and the toon share's histories are held to what is around too, as the colour's is: or a wall
             // that moved on would leave its edge drawn on the empty background.
-            result_coverage = mix(clamp(before.a, least_cover.x, most_cover.x), coverage, share);
-            result_toon = mix(clamp(sample_level(history_toon, before_uv, 0.0).x, least_cover.y, most_cover.y), toon_now, share);
+            result_coverage = mix(mix(clamp(before.a, least_cover.x, most_cover.x), min(before.a, 1.0), hold), coverage, share);
+            result_toon = mix(mix(clamp(toon_before.x, least_cover.y, most_cover.y), toon_before.x, hold), toon_now, share);
         }
         resolved[at] = vec4(result, result_coverage);
-        resolved_toon[at] = result_toon;
+        resolved_toon[at] = vec2(result_toon, thin_held);
     }
 }

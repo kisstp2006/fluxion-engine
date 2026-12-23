@@ -23,7 +23,7 @@ texture2d history_depth : 4;
 texture2d history_toon : 5;
 image2d rgba16f resolved : 0;
 image2d r32f resolved_depth : 1;
-image2d r32f resolved_toon : 2;
+image2d rg16f resolved_toon : 2;
 
 #include "taa-common.fxs"
 
@@ -55,7 +55,7 @@ compute(8, 8) {
     if (on_screen && tile[(local_id.y + 1u) * tile_side + local_id.x + 1u].w < 0.0) {
         resolved[at] = lens_unseen;
         resolved_depth[at] = far_away;
-        resolved_toon[at] = 0.0;
+        resolved_toon[at] = vec2(0.0);
     } else if (on_screen) {
         vec4 centre = texel_fetch(frame_light, at, 0);
         // A toon surface's pixel is marked past its coverage (toon-alpha.fxs).
@@ -142,7 +142,7 @@ compute(8, 8) {
             // Clamped channel by channel: pulled along the line to the box's middle instead, a highlight's history would
             // lose its light for the least difference of colour from a grey box, whose colour has no room.
             vec3 kept = clamp(ycocg(squeezed(before.rgb)), low, high);
-            float share = max(1.0 / (temporal.w + 1.0), temporal.z);
+            float share = share_of_now(speed);
             share = mix(share, 1.0, reactive);
             share = revealed ? 1.0 : share;
             result = mix(unsqueezed(clamp(rgb_of(kept), vec3(0.0), vec3(most_squeezed))), centre.rgb, share);
@@ -152,6 +152,6 @@ compute(8, 8) {
             result_toon = mix(clamp(sample_level(history_toon, before_uv, 0.0).x, least_cover.y, most_cover.y), toon, share);
         }
         resolved[at] = vec4(result, result_coverage);
-        resolved_toon[at] = result_toon;
+        resolved_toon[at] = vec2(result_toon, 0.0);
     }
 }
