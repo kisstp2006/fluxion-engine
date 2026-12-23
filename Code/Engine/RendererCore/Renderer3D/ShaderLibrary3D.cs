@@ -99,7 +99,7 @@ internal sealed class ShaderLibrary3D(Device device)
             Asked?.Invoke(device.Backend, variants[index]);
             wanted[index] = (device.Backend, variants[index]);
         }
-        CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, optimization));
+        CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, Allowed(optimization)));
     }
 
     /// <summary>Compiled, and then drawn with once where the driver would hold up a frame for it.</summary>
@@ -144,7 +144,7 @@ internal sealed class ShaderLibrary3D(Device device)
     /// <paramref name="cache"/> (fluxion-rhi's hooks), where the devices opened with it look it up. Vulkan's SPIR-V is
     /// written as fast as it is asked for.</summary>
     public static void CompileAhead(nint cache, IReadOnlyList<(Backend Backend, Variant Variant)> wanted) =>
-        CompileAll(wanted, cache, (target, text) => Fluxion.Rhi.Rhi.PrecompileHlsl(cache, target, text));
+        CompileAll(wanted, cache, (target, text) => Fluxion.Rhi.Rhi.PrecompileHlsl(cache, target, text, Allowed(HlslOptimization.Full)));
 
     private static void CompileAll(IReadOnlyList<(Backend Backend, Variant Variant)> wanted, nint cache, Func<string, string, Result> precompileHlsl)
     {
@@ -188,6 +188,11 @@ internal sealed class ShaderLibrary3D(Device device)
         return (device.CreateShader(SourcesOf(module, name, optimization)), module);
     }
 
+    /// <summary>For the tests: Direct3D 11's shaders are never optimised, which takes minutes and draws the same.</summary>
+    internal static bool NeverOptimised;
+
+    private static HlslOptimization Allowed(HlslOptimization optimization) => NeverOptimised ? HlslOptimization.FastCompile : optimization;
+
     private static ShaderSources SourcesOf(CompiledShader module, string name, HlslOptimization optimization)
     {
         var (hlsl, dxil, spirv) = (module[ShaderTarget.Hlsl50], module[ShaderTarget.Dxil], module[ShaderTarget.SpirvVulkan]);
@@ -198,7 +203,7 @@ internal sealed class ShaderLibrary3D(Device device)
             DxilTask = dxil.Bytes(ShaderStage.Task), DxilMesh = dxil.Bytes(ShaderStage.Mesh),
             SpirvVertex = spirv.VertexWords, SpirvFragment = spirv.FragmentWords, SpirvCompute = spirv.Words(ShaderStage.Compute),
             SpirvTask = spirv.Words(ShaderStage.Task), SpirvMesh = spirv.Words(ShaderStage.Mesh),
-            Label = name, HlslOptimization = optimization,
+            Label = name, HlslOptimization = Allowed(optimization),
         };
     }
 
