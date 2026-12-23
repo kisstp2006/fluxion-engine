@@ -333,7 +333,11 @@ public sealed class EntityTree
             }
         }
         Settle(entity);
+        Hung?.Invoke(entity);
     }
+
+    /// <summary>Told each entity that was hung from another parent, or from none.</summary>
+    internal event Action<EntityId>? Hung;
 
     /// <summary>A parent's children in their order; the roots for none.</summary>
     public EntityChildren ChildrenOf(EntityId parent) => new(this, parent);

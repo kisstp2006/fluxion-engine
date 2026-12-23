@@ -110,6 +110,9 @@ internal sealed class ShadowCasters
     private Vector4[] _stillSpheres = new Vector4[1024];
     private uint[] _bits = new uint[32];
     private int _layout = -1;
+    /// <summary>The scene's frame these were last brought up to: a view may draw fewer frames than the scene has.</summary>
+    private long _frame;
+    private readonly List<int> _moved = [], _restyled = [];
 
     /// <summary>The slots moving now.</summary>
     public List<int> Moving { get; } = new(256);
@@ -147,6 +150,8 @@ internal sealed class ShadowCasters
             Array.Resize(ref _bits, Math.Max(SlotBits.IntsFor(size), Words));
         }
         var frame = scene.Frame;
+        var since = _frame;
+        _frame = frame;
         if (scene.Layout != _layout)
         {
             _layout = scene.Layout;
@@ -165,12 +170,11 @@ internal sealed class ShadowCasters
             }
             return;
         }
-        foreach (var slot in scene.MovedThisFrame) Start(slot, count);
+        scene.ChangedSince(since, _moved, _restyled);
+        foreach (var slot in _moved) Start(slot, count);
         // A still caster shown, hidden or restyled in place: its shadow drawn again where it stands.
-        foreach (var slot in scene.RestyledThisFrame)
+        foreach (var slot in _restyled)
             if (slot < count && !_moving[slot] && scene.Instances[slot].Sphere.W > 0) Changed.Add(scene.Instances[slot].Sphere);
-        foreach (var slot in scene.BentSlots)
-            if (scene.ChangedFrame(slot) == frame) Start(slot, count);
         for (var at = Moving.Count - 1; at >= 0; at--)
         {
             var slot = Moving[at];
