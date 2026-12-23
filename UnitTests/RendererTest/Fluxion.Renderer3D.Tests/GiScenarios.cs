@@ -57,6 +57,8 @@ static partial class GiScenarios
 
     /// <summary>How much of a still picture's light may change from one frame to the next.</summary>
     private const float MostFlicker = 0.03f;
+    /// <summary>The steps from frame to frame a still picture is watched over.</summary>
+    private const int WatchedSteps = 24;
 
     /// <summary>What a scenario's house holds that it moves.</summary>
     private sealed record House(Stage Stage, Entity Door, Entity Sun);
@@ -67,6 +69,7 @@ static partial class GiScenarios
         if (only is null or "light") Light(graphics, files, path, folder, check);
         if (only is null or "mirrors") Mirrors(graphics, files, path, folder, check);
         if (only is null or "robust") Robust(graphics, files, path, folder, check);
+        if (only is null or "moving") Moving(graphics, files, path, folder, check);
         if (only is null or "scenes") Scenes(graphics, files, path, folder, check);
     }
 
@@ -229,7 +232,7 @@ static partial class GiScenarios
         check(Lighting.Finite(picture), $"{what}: no NaN and nothing infinite");
         var (count, share) = Sparks(picture, (int)stage.Graphics.Width, (int)stage.Graphics.Height);
         if (sparks) check(Limit.AtMost(share, MostSparks), $"{what}: no lone bright pixels ({count}, {share:P3} of them)");
-        var flicker = Change(next, picture);
+        var flicker = Flicker(target, next, Change(next, picture));
         if (Environment.GetEnvironmentVariable("FLUXION_GI_DEBUG") == "probes" && stage.Renderer.Gi is { Active: true })
             GlobalIllumination.SayProbeStates(stage, what);
         if (Environment.GetEnvironmentVariable("FLUXION_GI_DEBUG") == "mean")
@@ -310,6 +313,20 @@ static partial class GiScenarios
             sum += then;
         }
         return (float)(difference / Math.Max(sum, 1e-9));
+    }
+
+    /// <summary>How much of its light a still picture changes by from frame to frame, on average over
+    /// <see cref="WatchedSteps"/>: two frames alone may be the one step a rare bright ray comes in, or miss it.</summary>
+    private static float Flicker(Target target, float[] last, float first)
+    {
+        var sum = first;
+        for (var step = 1; step < WatchedSteps; step++)
+        {
+            var drawn = target.Draw(1);
+            sum += Change(drawn, last);
+            last = drawn;
+        }
+        return sum / WatchedSteps;
     }
 
     /// <summary>A picture the stage draws into, as large as its device's.</summary>

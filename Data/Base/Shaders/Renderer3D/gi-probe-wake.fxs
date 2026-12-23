@@ -50,7 +50,7 @@ bool probe_near_surface(int cascade, ivec3 place) {
     float near = (half_diagonal + gi_probe_settings.x) * spacing + field_error_voxels * window.w;
     vec3 low = window.xyz + vec3(field_kept_in * window.w);
     vec3 high = window.xyz + vec3((gi_field_grid.x - field_kept_in) * window.w);
-    vec3 middle = vec3(place) * spacing;
+    vec3 middle = probe_stands_at(cascade, place);
     bool found = false;
     [[dont_unroll]] for (uint at = 0u; at < 64u && !found; at = at + 1u) {
         vec3 cube = vec3(float(at % 4u), float((at / 4u) % 4u), float(at / 16u)) - vec3(1.5);

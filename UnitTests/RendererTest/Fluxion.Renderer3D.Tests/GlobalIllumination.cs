@@ -50,6 +50,9 @@ static class GlobalIllumination
     /// nearest cascade has three times that many turns and the next that many; and fewer than how many of the nearest
     /// cascade's probes over the floor are lit at every turn (557 when this was set).</summary>
     private const int RefreshTurns = 8, TurnsWatched = 3 * RefreshTurns, MostAwake = 600;
+    /// <summary>The least share of the probes far from every surface that nothing wakes: a ray that skims the floor's edge until
+    /// it is out of steps ends in the open, and reads the eight probes there.</summary>
+    private const float LeastIdle = 0.99f;
     /// <summary>Where the eye is over the floor; where a box rests on it; where one left out of the GI hangs in the air,
     /// and where one is set down in the air later.</summary>
     private static readonly Vector3 IdleEye = new(0.5f, 1.5f, 0.5f), RestingAt = new(-3, IdleBox / 2, 3), HeldAt = new(-2.5f, 3.5f, -2.5f),
@@ -66,7 +69,7 @@ static class GlobalIllumination
 
     /// <summary>Probes no surface reads are lit only to keep their light. Over a floor in the open, every probe of the
     /// nearest cascade is lit at its first turn; then those a point of the floor reads are lit at every turn, those far
-    /// from every surface one turn in <see cref="RefreshTurns"/>, and fewer than <see cref="MostAwake"/> at every turn;
+    /// from every surface, but the few a ray ends beside, one turn in <see cref="RefreshTurns"/>, and fewer than <see cref="MostAwake"/> at every turn;
     /// those round a box left out of the GI, which the distance field does not hold, are lit at every turn as its
     /// surfaces read them; and a box set down in the air, or moved through it, has the probes round it lit at every turn
     /// of their cascade from the first once the field holds it there, and those round where it was one in eight again.</summary>
@@ -107,8 +110,8 @@ static class GlobalIllumination
                 (far, farRefreshed) = (far + 1, farRefreshed + (Refreshed(turns, 0, place) ? 1 : 0));
         }
         check(read > 0 && readAwake == read, $"{what}: every probe a point of the floor reads is lit at every turn ({readAwake} of {read})");
-        check(far > 0 && farRefreshed == far,
-              $"{what}: every probe farther than {FarFromSurfaces} spacings from every surface is lit one turn in {RefreshTurns}, to keep its light ({farRefreshed} of {far})");
+        check(far > 0 && Limit.AtLeast(farRefreshed, far * LeastIdle),
+              $"{what}: the probes farther than {FarFromSurfaces} spacings from every surface are lit one turn in {RefreshTurns}, to keep their light ({farRefreshed} of {far})");
         check(Limit.Below(awake, MostAwake), $"{what}: fewer than {MostAwake} of the nearest cascade's probes are lit at every turn ({awake})");
         check(Round(HeldAt, spacing).All(place => Awake(turns, 0, place)), $"{what}: the probes round a box left out of the GI are lit at every turn");
         check(Round(WokenAt, spacing).All(place => Refreshed(turns, 0, place)), $"{what}: the probes round where a box will be set down are lit one turn in {RefreshTurns}");
@@ -610,8 +613,9 @@ static class GlobalIllumination
             if (shift.Length() > 1e-4f) shifted++;
         }
         Console.WriteLine($"  {what}: the nearest cascade's probes: {inside} in something, {shifted} moved between two frames");
-        var (frames, low, high) = gi.Stir.Stirred;
-        Console.WriteLine($"  {what}: stirred for {frames} more frames, from {low} to {high}; the fields moved from {gi.Fields.MovedLow} to {gi.Fields.MovedHigh}");
+        foreach (var (where, keep, sure) in gi.Stir.Stirred)
+            Console.WriteLine($"  {what}: stirred from {where.Low} to {where.High}, keeping {keep:0.000}, {sure:P0} sure");
+        Console.WriteLine($"  {what}: the fields moved from {gi.Fields.MovedLow} to {gi.Fields.MovedHigh}");
     }
 
     /// <summary>What the GI holds, said: for finding why a picture is wrong.</summary>
@@ -726,12 +730,12 @@ static class GlobalIllumination
             // The rays of a probe of the nearest cascade, as the last frame shaded them: x,y,z of its world place.
             var parts = chosen.Split(',').Select(int.Parse).ToArray();
             var slot = ((parts[2] & 15) * 8 + (parts[1] & 7)) * 16 + (parts[0] & 15);
-            var rays = new float[ProbeGi3D.Updated * ProbeGi3D.Rays * 4];
+            var rays = new float[ProbeGi3D.Updated * ProbeGi3D.AllRays * 4];
             device.ReadBuffer(gi.Probes.RayResults, 0, rays.AsSpan());
             var line = new System.Text.StringBuilder($"    rays of ({chosen}):");
             for (var ray = 0; ray < ProbeGi3D.Rays; ray++)
             {
-                var at = (slot * ProbeGi3D.Rays + ray) * 4;
+                var at = (slot * ProbeGi3D.AllRays + ray) * 4;
                 var value = 0.2126f * rays[at] + 0.7152f * rays[at + 1] + 0.0722f * rays[at + 2];
                 line.Append($" {ray}:{value:0.00}@{rays[at + 3]:0.00}");
             }
@@ -767,14 +771,15 @@ static class GlobalIllumination
         gi.Probes.TraceOnly = true;
         stage.Draw();
         gi.Probes.TraceOnly = false;
-        var ends = new float[ProbeGi3D.Updated * ProbeGi3D.Rays * 4];
+        var ends = new float[ProbeGi3D.Updated * ProbeGi3D.AllRays * 4];
         device.ReadBuffer(gi.Probes.RayResults, 0, ends.AsSpan());
         for (var half = 0; half < 2; half++)
         {
             var kinds = new int[4];
             var (owned, near, nearest) = (0, 0.0, float.MaxValue);
-            for (var ray = half * ProbeGi3D.PerCascade * ProbeGi3D.Rays; ray < (half + 1) * ProbeGi3D.PerCascade * ProbeGi3D.Rays; ray++)
+            for (var ray = half * ProbeGi3D.PerCascade * ProbeGi3D.AllRays; ray < (half + 1) * ProbeGi3D.PerCascade * ProbeGi3D.AllRays; ray++)
             {
+                if (ray % ProbeGi3D.AllRays >= ProbeGi3D.Rays) continue;
                 kinds[Math.Clamp((int)ends[ray * 4 + 3], 0, 3)]++;
                 if (ends[ray * 4 + 1] >= 0) owned++;
                 if (ends[ray * 4 + 3] is > 0.5f and < 1.5f) near += ends[ray * 4];
@@ -793,13 +798,13 @@ static class GlobalIllumination
         }
         Console.WriteLine($"  probes: {placed} placed, {lit} lit");
         stage.Draw();
-        var rays = new float[ProbeGi3D.Updated * ProbeGi3D.Rays * 4];
+        var rays = new float[ProbeGi3D.Updated * ProbeGi3D.AllRays * 4];
         device.ReadBuffer(gi.Probes.RayResults, 0, rays.AsSpan());
         var (closed, closedLight, closedBrightest, frontLight, fronts) = (0, 0.0, 0f, 0.0, 0);
         for (var probe = 0; probe < ProbeGi3D.PerCascade; probe++)
         {
             var (met, light) = (0, 0.0);
-            for (var ray = probe * ProbeGi3D.Rays; ray < (probe + 1) * ProbeGi3D.Rays; ray++)
+            for (var ray = probe * ProbeGi3D.AllRays; ray < probe * ProbeGi3D.AllRays + ProbeGi3D.Rays; ray++)
             {
                 var far = rays[ray * 4 + 3];
                 var value = (rays[ray * 4] + rays[ray * 4 + 1] + rays[ray * 4 + 2]) / 3;
@@ -813,7 +818,7 @@ static class GlobalIllumination
             }
             if (met == ProbeGi3D.Rays)
             {
-                for (var ray = probe * ProbeGi3D.Rays; ray < (probe + 1) * ProbeGi3D.Rays; ray++)
+                for (var ray = probe * ProbeGi3D.AllRays; ray < probe * ProbeGi3D.AllRays + ProbeGi3D.Rays; ray++)
                     closedBrightest = MathF.Max(closedBrightest, (rays[ray * 4] + rays[ray * 4 + 1] + rays[ray * 4 + 2]) / 3);
                 closed++;
                 closedLight += light / ProbeGi3D.Rays;

@@ -17,7 +17,7 @@ static partial class GiScenarios
     private const float GlowNits = 100, MirrorEv100 = 7, MirrorRoughness = 0.02f;
     /// <summary>The least share of the box's light a mirror must show of it, on the screen or off it, and the most the
     /// reflection may change from one frame to the next as the box moves smoothly.</summary>
-    private const float LeastReflected = 0.6f, MostReflectionStep = 0.2f;
+    private const float LeastReflected = 0.8f, MostReflectionStep = 0.2f;
     /// <summary>The fewest frames a box leaving the picture must be read in its mirror once off it, and how far down or
     /// up the camera looks for a mirror floor or ceiling to keep it, in radians.</summary>
     private const int LeastOffScreen = 5;

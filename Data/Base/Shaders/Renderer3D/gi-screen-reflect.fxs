@@ -14,6 +14,8 @@
 
 texture2d colour_before : 0;
 texture2d nearest : 1;
+texture2d depth : 2;
+texture2d normals : 3;
 texture2d gi_atlas : 8;
 image2d rgba16f found : 0;
 buffer vec4 reflection_rays : 0;
@@ -51,6 +53,22 @@ vec3 lobe_normal(vec3 n, vec3 v, float alpha, vec2 chance) {
     vec3 drawn = first * along_first + second * along_second + stretched * sqrt(max(1.0 - along_first * along_first - along_second * along_second, 0.0));
     vec3 h = normalize(vec3(alpha * drawn.x, alpha * drawn.y, max(drawn.z, 0.0)));
     return normalize(tangent * h.x + bitangent * h.y + n * h.z);
+}
+
+// The nearest of the four pixels under a half depth texel.
+ivec2 met_pixel(ivec2 texel) {
+    vec2 last_pixel = screen.xy - vec2(1.0);
+    ivec2 nearest_pixel = texel * 2;
+    float nearest_depth = -1.0;
+    for (int corner = 0; corner < 4; corner = corner + 1) {
+        ivec2 pixel = ivec2(min(vec2(texel * 2 + ivec2(corner & 1, corner >> 1)), last_pixel));
+        float pixel_depth = texel_fetch(depth, pixel, 0).r;
+        if (pixel_depth > nearest_depth) {
+            nearest_pixel = pixel;
+            nearest_depth = pixel_depth;
+        }
+    }
+    return nearest_pixel;
 }
 
 // How much of a reflection found at uv is kept by its nearness to the screen's edges.
@@ -144,15 +162,15 @@ compute(8, 8) {
                     if (met >= 0.0) {
                         vec2 hit_place = from + across * met;
                         vec2 hit_uv = hit_place / gi_screen_size.zw;
-                        vec4 hit_texel = depth_texel(ivec2(clamp(hit_place, vec2(0.0), gi_screen_size.zw - vec2(1.0))));
-                        float met_along = along_at(hit_uv, met_depth);
-                        vec3 q = screen_place(hit_uv, met_along);
-                        vec2 then = screen_before_of(q);
-                        // A back met is what the screen cannot show the front of. Half the depth texels keep the
-                        // farthest of their pixels: where the texel holds what lies behind the surface met (a thin
-                        // bar's), its normal is not that surface's, and the front is taken as met.
-                        bool texel_met = abs(hit_texel.a - met_along) < 0.05 * met_along + 0.05;
-                        float facing = texel_met ? smoothstep(0.2, -0.1, dot(screen_normal(hit_texel.xy), dir)) : 1.0;
+                        // The pixel met: the half depth texel's nearest, whose depth the pyramid holds. The others may
+                        // show what lies behind it, at the edge of a surface or beside a thin bar.
+                        ivec2 pixel = met_pixel(ivec2(clamp(hit_place, vec2(0.0), gi_screen_size.zw - vec2(1.0))));
+                        vec4 surface_met = texel_fetch(normals, pixel, 0);
+                        vec2 seen_at = clamp(hit_uv * screen.xy, vec2(pixel), vec2(pixel) + vec2(1.0)) * screen.zw;
+                        // Where that surface was drawn the frame before, moved with it.
+                        vec2 then = seen_at - surface_met.zw;
+                        // A back met is what the screen cannot show the front of.
+                        float facing = smoothstep(0.2, -0.1, dot(screen_normal(surface_met.xy), dir));
                         if (screen_inside(then) && facing > 0.0) {
                             float wide = length(hit_place - from) * alpha * 0.5;
                             float level_read = clamp(log2(1.0 + wide), 0.0, widest_level);

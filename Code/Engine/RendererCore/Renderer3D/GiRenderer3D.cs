@@ -20,7 +20,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 880;
+    public const int Size = 1008;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -30,7 +30,9 @@ internal struct GiBlock
     public Vector4 FieldGrid, FieldAtlas, ScreenPlaces, ScreenSize, ScreenSettings, Lightmap, LightmapSettings;
     public GiVectors8 VolumeCorners, VolumeCounts, VolumeSettings;
     public GiWordRows Lights;
-    public Vector4 Eye, ScreenTrace, StirLow, StirHigh;
+    public Vector4 Eye, ScreenTrace;
+    public GiVectors4 StirLow, StirHigh;
+    public Vector4 Stir, ProbeAnchor;
     public uint Flags, Frame, VolumeCount, LightCount;
 }
 
@@ -104,6 +106,7 @@ internal sealed class GiRenderer3D : IDisposable
     /// <summary>Whether the lightmap's planes are put in the atlas this frame: it is new, or the atlas is.</summary>
     private bool _lightmapCopying;
     private readonly ProbeStir3D _stir = new();
+    private readonly MovingRoomRide _ride = new();
     private readonly int[] _hitLights = new int[MostHitLights];
     private readonly float[] _hitScores = new float[MostHitLights];
 
@@ -290,7 +293,8 @@ internal sealed class GiRenderer3D : IDisposable
         var settings = Settings;
         var spacing = MathF.Max(settings.ProbeSpacing, LeastSpacing);
         remade |= Fields.Update(scene, pool, materials, eye, spacing / FieldVoxelsPerSpacing);
-        Probes.Update(eye, spacing, Fields.LeftOut, NormalBias);
+        _ride.Update(world, eye);
+        Probes.Update(eye, _ride.Gone, spacing, Fields.LeftOut, NormalBias);
         _block = default;
         _block.AtlasSize = new Vector4(AtlasWidth, AtlasHeight, 1f / AtlasWidth, 1f / AtlasHeight);
         var hysteresis = Math.Clamp(settings.Hysteresis, 0, MostHysteresis);
@@ -301,7 +305,6 @@ internal sealed class GiRenderer3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) _block.FieldCascades[cascade] = Fields.CascadeCorner(cascade);
         _block.FieldGrid = new Vector4(DistanceFields3D.Side, DistanceFields3D.Cascades, StopVoxels, MostSteps);
         _block.FieldAtlas = Fields.AtlasScale;
-        Probes.TurnRays(RayTurn(frame));
         _block.Eye = new Vector4(eye, 1);
         Screen.Fill(ref _block, ProbeGi3D.Height, settings);
         ChooseHitLights(lights, eye);
@@ -326,17 +329,6 @@ internal sealed class GiRenderer3D : IDisposable
     /// <summary>Starts baking the world's lightmap with <paramref name="settings"/>: the frames drawn after take it
     /// further while the world has a <see cref="GlobalIllumination3D"/>, whose field and probes it is lit through.</summary>
     public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI settings) => Baker.Start(world, _resources, settings);
-
-    /// <summary>A turn of the probes' rays for the frame, its axis and angle from the frame's number, the same each run.</summary>
-    private static Matrix4x4 RayTurn(uint frame)
-    {
-        var random = new XorShift(frame);
-        var rise = random.Next() * 2 - 1;
-        var around = random.Next() * MathF.Tau;
-        var across = MathF.Sqrt(MathF.Max(1 - rise * rise, 0));
-        var axis = new Vector3(across * MathF.Cos(around), rise, across * MathF.Sin(around));
-        return Matrix4x4.CreateFromAxisAngle(axis, random.Next() * MathF.Tau);
-    }
 
     /// <summary>The brightest lights near the eye beside the suns, by their light over their distance squared: those a
     /// probe's ray is lit by where it meets something.</summary>

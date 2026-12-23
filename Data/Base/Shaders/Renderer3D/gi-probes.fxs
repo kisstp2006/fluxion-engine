@@ -4,12 +4,17 @@
 // how far it was pushed out of what it stood in). Included after gi-block.fxs.
 #include "numbers.fxs"
 
-// A probe's state: how far it is pushed from its place in metres (xyz) and whether it is lit (w); the whole place in
+// A probe's state: how far it is pushed from its place in metres (xyz) and how many turns' light its own is the mean of
+// (w: nought where it was never lit, below nought where it is not lit for standing in something); the whole place in
 // the world it was for (xyz), and the turn it was last lit (probe_turn), one more (w; nought: never).
 struct ProbeState {
     vec4 offset;
     ivec4 place;
 }
+
+// What a probe remembers of its last turn, to tell by whether the light changed since: how bright each of the eight rays
+// it repeats came back, and after them how much the light had changed of late.
+const uint probe_echo_floats = 9u;
 
 const uint probe_irradiance_texels = 36u;
 const uint probe_moment_texels = 196u;
@@ -51,8 +56,32 @@ uint probe_turn(int cascade) {
 ivec3 probe_world_place(int cascade, uint slot) {
     ivec3 dims = ivec3(gi_probe_grid.xyz);
     ivec3 wrapped = ivec3(int(slot % uint(dims.x)), int((slot / uint(dims.x)) % uint(dims.y)), int(slot / uint(dims.x * dims.y)));
-    ivec3 origin = ivec3(floor(gi_probe_cascades[cascade].xyz / gi_probe_cascades[cascade].w + vec3(0.5)));
+    ivec3 origin = ivec3(floor((gi_probe_cascades[cascade].xyz - gi_probe_anchor.xyz) / gi_probe_cascades[cascade].w + vec3(0.5)));
     return origin + ivec3(uvec3(wrapped - origin) & uvec3(dims - ivec3(1)));
+}
+
+// Where in the world the probe at a cascade's whole place stands, before it is pushed.
+vec3 probe_stands_at(int cascade, ivec3 place) {
+    return gi_probe_anchor.xyz + vec3(place) * gi_probe_cascades[cascade].w;
+}
+
+// What a probe standing there keeps of its last light at the most, for the changes of late round it (the block's stirred
+// boxes): whatever its rays tell (x), and where they tell that the light changed there (y).
+vec2 probe_stirred_keep(vec3 stands) {
+    vec2 keep = vec2(gi_settings.w);
+    for (int box = 0; box < 4; box = box + 1) {
+        vec3 inside = min(stands - gi_stir_low[box].xyz, gi_stir_high[box].xyz - stands);
+        if (float(box) < gi_stir.x && min(inside.x, min(inside.y, inside.z)) >= 0.0) {
+            keep = min(keep, vec2(mix(gi_settings.w, gi_stir_low[box].w, gi_stir_high[box].w), gi_stir_low[box].w));
+        }
+    }
+    return keep;
+}
+
+// Whether its rays are to tell: the ones to be sent again are.
+bool probe_listens(vec3 stands) {
+    vec2 keep = probe_stirred_keep(stands);
+    return keep.y < keep.x;
 }
 
 // Whether a probe's state, kept for the whole place `kept`, is the one at `place`.

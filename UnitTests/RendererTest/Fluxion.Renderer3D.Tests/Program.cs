@@ -175,7 +175,7 @@ if (mode == "scenarios")
     var backend = args.Length > 1 && Enum.TryParse<Fluxion.Rhi.Backend>(args[1], ignoreCase: true, out var named) ? named : Fluxion.Rhi.Backend.D3D12;
     using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false, backend: backend, adapter: args.Contains("low") ? Adapter.LowPower : Adapter.HighPerformance);
     var meshPath = (gpu.Device.Caps.Features & Features.MeshShaders) != 0 && gpu.Device.Backend != Fluxion.Rhi.Backend.D3D11;
-    var only = args.Skip(2).FirstOrDefault(arg => arg is "views" or "light" or "mirrors" or "robust" or "scenes");
+    var only = args.Skip(2).FirstOrDefault(arg => arg is "views" or "light" or "mirrors" or "robust" or "moving" or "scenes");
     var pathNamed = args.Skip(2).Select(arg => Enum.TryParse<GeometryPath3D>(arg, ignoreCase: true, out var path) ? path : (GeometryPath3D?)null).FirstOrDefault(path => path is not null);
     GeometryPath3D[] paths = pathNamed is { } chosen ? [chosen] : meshPath ? [GeometryPath3D.Compute, GeometryPath3D.MeshShaders] : [GeometryPath3D.Compute];
     foreach (var path in paths)

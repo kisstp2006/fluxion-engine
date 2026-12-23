@@ -7,127 +7,210 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>Where the light changed this frame, for the probes there to follow it faster than their hysteresis lets
-/// them: round what moved, came or went in the distance field, round a light that changed (everywhere for a sun), and
-/// everywhere when the sky did. A probe cannot tell this from its own rays: a few of them that meet a small bright
-/// patch, sunlight through a window, make its light scatter from frame to frame as much as a door shut would, and
-/// followed faster it keeps too little of that patch's light.</summary>
+/// <summary>Where the light changed of late, for the probes there to follow it faster than their hysteresis lets them:
+/// round what moved, came or went in the distance field, round a light that changed (everywhere for a sun), and
+/// everywhere when the sky did. Each light has a box of its own, and so have the field and the sky. What changed just now
+/// every probe in its box follows; what goes on changing, a flashlight in a shaking hand or a fan, only those whose own
+/// rays, sent the same way twice, tell that it reaches them (gi-probe-blend.fxs), so that the others keep their light
+/// still.</summary>
 internal sealed class ProbeStir3D
 {
     /// <summary>What the probes round a change keep of their last light while it changes, eased back to the hysteresis
     /// elsewhere over so many frames after it stops; and what a probe lit again after it missed a turn keeps.</summary>
     public const float Hysteresis = 0.85f;
     public const int Frames = 30;
+    /// <summary>The frames without a change after which one that went on is taken to have ended.</summary>
+    private const int StillFrames = 3;
     /// <summary>How far past what moved its probes are stirred, as much as it is large, and at least, in metres.</summary>
     private const float Reach = 1, LeastReach = 2;
-    private const float Everywhere = 1e30f;
+    private const float Everywhere = 1e18f;
+    /// <summary>The boxes the shaders are given: more changes than that at once share them.</summary>
+    private const int MostBoxes = 4;
 
-    private readonly Dictionary<EntityId, (int Print, Vector3 Low, Vector3 High, uint Seen)> _lights = [];
+    /// <summary>A box of the world, low above high for none.</summary>
+    internal struct Box()
+    {
+        public Vector3 Low = new(float.MaxValue), High = new(float.MinValue);
+
+        public Box(Vector3 low, Vector3 high) : this() => (Low, High) = (low, high);
+
+        public readonly bool IsNone => Low.X > High.X;
+        public readonly float Across => IsNone ? 0 : (High - Low).Length();
+        public readonly Box With(in Box other) => new(Vector3.Min(Low, other.Low), Vector3.Max(High, other.High));
+
+        public readonly bool HoldsMiddleOf(in Box other)
+        {
+            var middle = (other.Low + other.High) / 2;
+            return middle.X >= Low.X && middle.Y >= Low.Y && middle.Z >= Low.Z && middle.X <= High.X && middle.Y <= High.Y && middle.Z <= High.Z;
+        }
+    }
+
+    /// <summary>One thing that changes the light: where it did over the last frames, for how long it has gone on, and how
+    /// long ago it last did.</summary>
+    private sealed class Change
+    {
+        private Box _lately = new(), _before = new();
+        private int _gathered, _lasted;
+        private int _ago = Frames + 1;
+
+        public bool IsOver => _ago > Frames;
+        public Box Where => _lately.With(_before);
+
+        public void Happens(in Box box)
+        {
+            if (box.IsNone) return;
+            // Somewhere it did not reach before: something new, whatever else went on.
+            if (IsOver || !Where.HoldsMiddleOf(box)) _lasted = 0;
+            _lately = _lately.With(box);
+            _ago = 0;
+        }
+
+        /// <summary>A frame ends: the places it changed longest ago are let go of.</summary>
+        public void Pass()
+        {
+            if (IsOver) return;
+            _ago++;
+            _lasted++;
+            if (++_gathered < Frames && !IsOver) return;
+            (_before, _lately, _gathered) = (IsOver ? new Box() : _lately, new Box(), 0);
+        }
+
+        /// <summary>What the probes there keep of their last light, against <paramref name="hysteresis"/> elsewhere.</summary>
+        public float Keep(float hysteresis) => MathF.Min(float.Lerp(Hysteresis, hysteresis, MathF.Max(_ago, 0) / (float)Frames), hysteresis);
+
+        /// <summary>How surely every probe there is to follow it, whatever its rays tell: wholly as it begins and once it has
+        /// ended, less and less while it goes on.</summary>
+        public float Sure => _ago >= StillFrames ? 1 : Math.Clamp(2 - _lasted / (float)Frames, 0, 1);
+    }
+
+    private sealed class Light
+    {
+        public readonly Change Change = new();
+        public int Print;
+        public Box Where;
+        public uint Seen;
+    }
+
+    private readonly Dictionary<EntityId, Light> _lights = [];
     private readonly List<EntityId> _gone = [];
+    private readonly Change _field = new(), _sky = new();
+    private readonly (Box Where, float Keep, float Sure)[] _boxes = new (Box, float, float)[MostBoxes];
+    private int _boxCount;
     private uint _frame;
     private int _skyPrint;
-    private int _frames;
-    private Vector3 _low = new(float.MaxValue), _high = new(float.MinValue);
 
     public void Update(GameWorld world, DistanceFields3D fields)
     {
         _frame++;
-        var (low, high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
-        void Grow(Vector3 from, Vector3 to)
+        _field.Pass();
+        _sky.Pass();
+        foreach (var light in _lights.Values) light.Change.Pass();
+        var moved = new Box(fields.MovedLow, fields.MovedHigh);
+        if (!moved.IsNone)
         {
-            low = Vector3.Min(low, from);
-            high = Vector3.Max(high, to);
+            var size = moved.High - moved.Low;
+            var margin = new Vector3(MathF.Max(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) * Reach, LeastReach));
+            _field.Happens(new Box(moved.Low - margin, moved.High + margin));
         }
-        if (fields.MovedLow.X <= fields.MovedHigh.X)
-        {
-            var margin = MathF.Max(MathF.Max(fields.MovedHigh.X - fields.MovedLow.X, MathF.Max(fields.MovedHigh.Y - fields.MovedLow.Y,
-                fields.MovedHigh.Z - fields.MovedLow.Z)) * Reach, LeastReach);
-            Grow(fields.MovedLow - new Vector3(margin), fields.MovedHigh + new Vector3(margin));
-        }
-        var transforms = world.ModuleOrAdd<Transforms3D>();
-        var alpha = world.Time.Alpha;
-        var everywhere = new Vector3(Everywhere);
-        void Look<T>(float range, T light, EntityId entity, in Transform3D local) where T : struct
-        {
-            if (!transforms.TryResolve(entity, local, alpha, out var at)) return;
-            var print = new HashCode();
-            print.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(ref light)));
-            print.Add(at.Position);
-            print.Add(at.Rotation);
-            var (from, to) = range < 0 ? (-everywhere, everywhere) : (at.Position - new Vector3(range), at.Position + new Vector3(range));
-            ref var seen = ref CollectionsMarshal.GetValueRefOrAddDefault(_lights, entity, out var known);
-            var printed = print.ToHashCode();
-            if (!known || seen.Print != printed)
-            {
-                if (known) Grow(seen.Low, seen.High);
-                Grow(from, to);
-            }
-            seen = (printed, from, to, _frame);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
-        {
-            var places = chunk.Column<Transform3D>(0);
-            var lights = chunk.Column<DirectionalLight3D>(1);
-            var entities = chunk.Entities;
-            for (var row = 0; row < lights.Length; row++) Look(-1, lights[row], entities[row], places[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, PointLight3D>())
-        {
-            var places = chunk.Column<Transform3D>(0);
-            var lights = chunk.Column<PointLight3D>(1);
-            var entities = chunk.Entities;
-            for (var row = 0; row < lights.Length; row++) Look(lights[row].Range, lights[row], entities[row], places[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
-        {
-            var places = chunk.Column<Transform3D>(0);
-            var lights = chunk.Column<SpotLight3D>(1);
-            var entities = chunk.Entities;
-            for (var row = 0; row < lights.Length; row++) Look(lights[row].Range, lights[row], entities[row], places[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
-        {
-            var places = chunk.Column<Transform3D>(0);
-            var lights = chunk.Column<AreaLight3D>(1);
-            var entities = chunk.Entities;
-            for (var row = 0; row < lights.Length; row++)
-                Look(lights[row].Range + MathF.Max(lights[row].Width, lights[row].Height), lights[row], entities[row], places[row]);
-        }
-        // A light gone darkens where it lit.
-        foreach (var (entity, seen) in _lights)
-            if (seen.Seen != _frame)
-            {
-                Grow(seen.Low, seen.High);
-                _gone.Add(entity);
-            }
-        foreach (var entity in _gone) _lights.Remove(entity);
-        _gone.Clear();
+        LookAtLights(world);
         var sky = new HashCode();
         foreach (var chunk in world.Entities.Query<Environment3D>())
             foreach (var environment in chunk.Column<Environment3D>(0)) sky.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Environment3D>(in environment)));
         foreach (var chunk in world.Entities.Query<Sky3D>())
             foreach (var air in chunk.Column<Sky3D>(0)) sky.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Sky3D>(in air)));
         var skyPrint = sky.ToHashCode();
-        if (skyPrint != _skyPrint) Grow(-everywhere, everywhere);
+        if (skyPrint != _skyPrint) _sky.Happens(Whole);
         _skyPrint = skyPrint;
-        if (low.X <= high.X)
-        {
-            if (_frames == 0) (_low, _high) = (low, high);
-            else (_low, _high) = (Vector3.Min(_low, low), Vector3.Max(_high, high));
-            _frames = Frames;
-        }
-        else if (_frames > 0 && --_frames == 0) (_low, _high) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
     }
 
-    /// <summary>The frames the stirred box has left, and the box, for the tests to look into.</summary>
-    internal (int Frames, Vector3 Low, Vector3 High) Stirred => (_frames, _low, _high);
+    private static Box Whole => new(new Vector3(-Everywhere), new Vector3(Everywhere));
 
-    /// <summary>The block's stirred box, what the probes in it keep of their last light against
-    /// <paramref name="hysteresis"/> elsewhere, and what a probe that missed a turn keeps.</summary>
+    private void LookAtLights(GameWorld world)
+    {
+        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
+        {
+            var lights = chunk.Column<DirectionalLight3D>(1);
+            for (var row = 0; row < lights.Length; row++) Look(world, null, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, PointLight3D>())
+        {
+            var lights = chunk.Column<PointLight3D>(1);
+            for (var row = 0; row < lights.Length; row++) Look(world, lights[row].Range, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
+        {
+            var lights = chunk.Column<SpotLight3D>(1);
+            for (var row = 0; row < lights.Length; row++) Look(world, lights[row].Range, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
+        }
+        foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
+        {
+            var lights = chunk.Column<AreaLight3D>(1);
+            for (var row = 0; row < lights.Length; row++)
+                Look(world, lights[row].Range + MathF.Max(lights[row].Width, lights[row].Height), lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
+        }
+        foreach (var (entity, light) in _lights)
+        {
+            if (light.Seen == _frame) continue;
+            // One gone darkens where it lit, and is forgotten once that has settled.
+            if (light.Seen == _frame - 1) light.Change.Happens(light.Where);
+            else if (light.Change.IsOver) _gone.Add(entity);
+        }
+        foreach (var entity in _gone) _lights.Remove(entity);
+        _gone.Clear();
+    }
+
+    /// <summary>Whether a light, reaching so far (everywhere for a sun), is as it was the frame before.</summary>
+    private void Look<T>(GameWorld world, float? range, T settings, EntityId entity, in Transform3D local) where T : struct
+    {
+        if (!world.ModuleOrAdd<Transforms3D>().TryResolve(entity, local, world.Time.Alpha, out var at)) return;
+        var hash = new HashCode();
+        hash.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(ref settings)));
+        hash.Add(at.Position);
+        hash.Add(at.Rotation);
+        var print = hash.ToHashCode();
+        var where = range is { } reach ? new Box(at.Position - new Vector3(reach), at.Position + new Vector3(reach)) : Whole;
+        if (!_lights.TryGetValue(entity, out var light)) _lights[entity] = light = new Light { Where = where, Print = ~print };
+        if (light.Print != print) light.Change.Happens(where.With(light.Where));
+        (light.Print, light.Where, light.Seen) = (print, where, _frame);
+    }
+
+    /// <summary>The boxes the shaders were given last, for the tests to look into.</summary>
+    internal ReadOnlySpan<(Box Where, float Keep, float Sure)> Stirred => _boxes.AsSpan(0, _boxCount);
+
+    /// <summary>The block's stirred boxes, each with what the probes in it keep of their last light against
+    /// <paramref name="hysteresis"/> elsewhere and how surely they are to; and what a probe that missed a turn keeps.</summary>
     public void Fill(ref GiBlock block, float hysteresis)
     {
-        var eased = MathF.Min(float.Lerp(hysteresis, Hysteresis, _frames / (float)Frames), hysteresis);
-        block.StirLow = new Vector4(Vector3.Clamp(_low, new Vector3(-Everywhere), new Vector3(Everywhere)), eased);
-        block.StirHigh = new Vector4(Vector3.Clamp(_high, new Vector3(-Everywhere), new Vector3(Everywhere)), Hysteresis);
+        _boxCount = 0;
+        Take(_field, hysteresis);
+        Take(_sky, hysteresis);
+        foreach (var light in _lights.Values) Take(light.Change, hysteresis);
+        for (var at = 0; at < MostBoxes; at++)
+        {
+            var (where, keep, sure) = at < _boxCount ? _boxes[at] : (new Box(), hysteresis, 0);
+            block.StirLow[at] = new Vector4(Vector3.Clamp(where.Low, new Vector3(-Everywhere), new Vector3(Everywhere)), keep);
+            block.StirHigh[at] = new Vector4(Vector3.Clamp(where.High, new Vector3(-Everywhere), new Vector3(Everywhere)), sure);
+        }
+        block.Stir = new Vector4(_boxCount, Hysteresis, 0, 0);
+    }
+
+    private void Take(Change change, float hysteresis)
+    {
+        if (change.IsOver) return;
+        var (where, keep, sure) = (change.Where, change.Keep(hysteresis), change.Sure);
+        if (_boxCount < MostBoxes)
+        {
+            _boxes[_boxCount++] = (where, keep, sure);
+            return;
+        }
+        // No box left: it shares the one that grows least by it.
+        var (chosen, least) = (0, float.MaxValue);
+        for (var at = 0; at < MostBoxes; at++)
+        {
+            var grown = _boxes[at].Where.With(where).Across - _boxes[at].Where.Across;
+            if (grown < least) (chosen, least) = (at, grown);
+        }
+        ref var box = ref _boxes[chosen];
+        box = (box.Where.With(where), MathF.Min(box.Keep, keep), MathF.Max(box.Sure, sure));
     }
 }
