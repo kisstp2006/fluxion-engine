@@ -18,6 +18,8 @@ const uint gi_data_row = 2048u;
 private uint gi_on_screen;
 // The roughness the screen's reflections are traced at for this pixel next frame: one where it reflects nothing.
 private float gi_surface_roughness;
+// Whether most of its light is what it gives off.
+private uint gi_surface_glows;
 // The pixel's place on the lightmap, from the shading pass, or below nought where its instance is not lightmapped.
 private vec2 gi_lightmap_place;
 // The probes' light the way a mirror reflects (rgb) and how much sky that way (a), from the last gi_probe_light.

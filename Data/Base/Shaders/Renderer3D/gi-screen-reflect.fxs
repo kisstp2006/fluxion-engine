@@ -4,13 +4,14 @@
 // it passes in front of all of a cell, down where it may not - to the first surface it goes behind no deeper than a
 // surface is thick; what it meets there brings the frame before's light, from the colour pyramid's level as wide as
 // the lobe is there. Its share fades to nought toward the screen's edges and where it met a surface's back or nothing.
-// Written unfiltered, in the atlas's units, with the share in alpha; where less than all of it is found and the world
+// Of what glows and is asked for its light besides (gi-reflect-glow) it brings its share. Written unfiltered, in the atlas's units, with the share in alpha; where less than all of it is found and the world
 // has a distance field, the ray is kept for the field to follow on (gi-reflect-trace, gi-reflect-shade).
 #include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
 #include "gi-block.fxs"
 #include "gi-screen.fxs"
+#include "gi-reflect-glows.fxs"
 
 texture2d colour_before : 0;
 texture2d nearest : 1;
@@ -69,12 +70,6 @@ ivec2 met_pixel(ivec2 texel) {
         }
     }
     return nearest_pixel;
-}
-
-// How much of a reflection found at uv is kept by its nearness to the screen's edges.
-float edge_kept(vec2 uv) {
-    vec2 to_edge = min(uv, vec2(1.0) - uv);
-    return smoothstep(0.0, 0.06, min(to_edge.x, to_edge.y));
 }
 
 compute(8, 8) {
@@ -174,8 +169,12 @@ compute(8, 8) {
                         if (screen_inside(then) && facing > 0.0) {
                             float wide = length(hit_place - from) * alpha * 0.5;
                             float level_read = clamp(log2(1.0 + wide), 0.0, widest_level);
-                            seen = sample_level(colour_before, then, level_read).rgb / (screen_exposure_before() * gi_settings.y);
-                            share = facing * edge_kept(hit_uv) * edge_kept(then);
+                            vec4 before = sample_level(colour_before, then, level_read);
+                            // What glows is asked for besides (gi-reflect-glow): the ray brings its share of that.
+                            float glow = clamp(before.a / max(luminance_of(before.rgb), least_light), 0.0, 1.0);
+                            float asked = alpha > reflect_mirror ? glow * (1.0 - lobe_share(lobe_likely(n, v, dir, alpha))) : 0.0;
+                            seen = before.rgb * (1.0 - asked) / (screen_exposure_before() * gi_settings.y);
+                            share = facing * screen_edge_kept(hit_uv) * screen_edge_kept(then);
                         }
                     }
                 }

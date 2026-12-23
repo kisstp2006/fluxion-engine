@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The parts of what glows in the screen's reflections (gi-reflect-glows.fxs): a group eight by
+// eight half-sized texels. The group's threads weigh every part between them, each some of them by its own surface's lobe
+// or by another texel's of the group; each texel draws a few of the parts by those weights, weighs them again by its own
+// lobe, and asks one of them with a ray through the distance field. What it gives is added to what the texel reflects.
+#include "view.fxs"
+#include "lighting.fxs"
+#include "gi-block.fxs"
+#include "gi-screen.fxs"
+#include "gi-probes.fxs"
+#include "gi-glows.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+texture2d gi_atlas : 8;
+#include "gi-trace.fxs"
+#include "gi-owners.fxs"
+#include "gi-reflect-glows.fxs"
+
+readonly buffer GlowPart glows : 0;
+readonly buffer vec4 glow_light : 1;
+image2d rgba16f found : 0;
+
+// The threads of a group, and as many parts as each weighs: together as many as Glows3D ever gives.
+const uint threads = 64u;
+const uint parts_a_thread = 8u;
+// The parts a texel draws by the group's weights.
+const uint drawn_parts = 8u;
+// The least rough a group's weights take a surface to be, for its texels' lobes do not all go one way; and what a part counts
+// for where no lobe goes.
+const float group_roughness = 0.25;
+const float any_way = 0.02;
+// The surfaces a thread tries, its own first, for one to weigh by.
+const uint tries = 4u;
+
+shared vec4 texel_place[64];
+shared vec4 texel_normal[64];
+shared float part_weights[512];
+shared float thread_weights[64];
+
+// How much of a part shows from a way: `toward` leads from the part.
+float part_shown(uint at, vec3 toward) {
+    vec4 against = glows[at].against;
+    float round_share = glows[at].place.w;
+    return glow_shown(glows[at].along_x, against.x, round_share, toward) + glow_shown(glows[at].along_y, against.y, round_share, toward)
+        + glow_shown(glows[at].along_z, against.z, round_share, toward);
+}
+
+compute(8, 8) {
+    ivec2 at = ivec2(global_id.xy);
+    ivec2 size = ivec2(gi_screen_size.zw);
+    screen_rays();
+    vec4 texel = vec4(0.0, 0.0, 0.0, screen_far);
+    if (at.x < size.x && at.y < size.y) {
+        texel = texel_fetch(gi_atlas, ivec2(gi_screen_size.xy) + at, 0);
+    }
+    float alpha = texel.b * texel.b;
+    bool reflects = texel.a < screen_far * 0.5 && texel.b <= gi_screen_settings.w && alpha > reflect_mirror;
+    vec3 p = screen_place(screen_uv(vec2(at)), min(texel.a, screen_far));
+    vec3 n = screen_normal(texel.xy);
+    texel_place[local_index] = vec4(p, reflects ? alpha : -1.0);
+    texel_normal[local_index] = vec4(n, 0.0);
+    group_barrier();
+
+    // Each frame another surface for each part.
+    uint turned = local_index + stirred_bits(frame_index + (group_id.x * 73u + group_id.y) * 1973u);
+    uint judge = local_index;
+    bool judges = false;
+    for (uint trial = 0u; trial < tries && !judges; trial = trial + 1u) {
+        judge = (turned + trial * 27u) % threads;
+        judges = texel_place[judge].w > 0.0;
+    }
+    float sum = 0.0;
+    vec3 judge_place = texel_place[judge].xyz;
+    vec3 judge_normal = texel_normal[judge].xyz;
+    vec3 judge_view = normalize(eye_place.xyz - judge_place);
+    float judge_alpha = max(texel_place[judge].w, group_roughness);
+    for (uint own = 0u; own < parts_a_thread; own = own + 1u) {
+        uint part = local_index * parts_a_thread + own;
+        float weight = 0.0;
+        if (part < gi_glows.x && judges) {
+            vec3 to_part = glows[part].place.xyz - judge_place;
+            float squared = max(dot(to_part, to_part), least_squared);
+            vec3 way = to_part / sqrt(squared);
+            float bright = glow_light[part].w * glows[part].against.w / (squared + glows[part].against.w);
+            weight = bright * (lobe_likely(judge_normal, judge_view, way, judge_alpha) + any_way);
+        }
+        part_weights[part] = weight;
+        sum = sum + weight;
+    }
+    thread_weights[local_index] = sum;
+    group_barrier();
+
+    if (reflects) {
+        float total = 0.0;
+        for (uint thread = 0u; thread < threads; thread = thread + 1u) {
+            total = total + thread_weights[thread];
+        }
+        vec3 v = normalize(eye_place.xyz - p);
+        float begun = screen_hash(at, 7u);
+        float choice = screen_hash(at, 8u);
+        // How far off its part's middle a ray is aimed.
+        float turn = two_pi * screen_hash(at, 9u);
+        float off = sqrt(screen_hash(at, 10u));
+        uint walked = 0u;
+        float passed = 0.0;
+        uint chosen = 0u;
+        float chosen_gives = 0.0;
+        vec3 chosen_place = vec3(0.0);
+        float gives_in_all = 0.0;
+        for (uint draw = 0u; draw < drawn_parts && total > 0.0; draw = draw + 1u) {
+            float aim = total * (float(draw) + begun) / float(drawn_parts);
+            // The aims only grow: the threads' sums are gone through once.
+            while (walked < threads - 1u && passed + thread_weights[walked] <= aim) {
+                passed = passed + thread_weights[walked];
+                walked = walked + 1u;
+            }
+            uint part = walked * parts_a_thread;
+            float within = passed;
+            uint last = part + parts_a_thread - 1u;
+            while (part < last && within + part_weights[part] <= aim) {
+                within = within + part_weights[part];
+                part = part + 1u;
+            }
+            if (part_weights[part] > 0.0) {
+                vec3 middle = glows[part].place.xyz;
+                vec3 to_middle = middle - p;
+                vec3 way = to_middle / max(length(to_middle), least_length);
+                float shown = part_shown(part, -way);
+                vec3 helper = abs(way.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                vec3 across = normalize(cross(helper, way));
+                vec3 aimed_at = middle + (across * cos(turn) + cross(way, across) * sin(turn)) * (off * sqrt(2.0 * shown / two_pi));
+                vec3 to_place = aimed_at - p;
+                float squared = max(dot(to_place, to_place), least_squared);
+                float likely = lobe_likely(n, v, to_place / sqrt(squared), alpha);
+                float gives = likely * (1.0 - lobe_share(likely)) * shown / (squared + shown);
+                float bright = gives * glow_light[part].w * total / (part_weights[part] * float(drawn_parts));
+                gives_in_all = gives_in_all + bright;
+                if (bright > 0.0 && choice * gives_in_all < bright) {
+                    choice = choice * gives_in_all / bright;
+                    chosen = part;
+                    chosen_gives = bright;
+                    chosen_place = aimed_at;
+                } else if (gives_in_all > 0.0) {
+                    choice = (choice * gives_in_all - bright) / max(gives_in_all - bright, least_squared);
+                }
+            }
+        }
+        if (chosen_gives > 0.0) {
+            vec3 origin = field_origin(p, n, normalize(chosen_place - p));
+            vec3 to_place = chosen_place - origin;
+            float far = length(to_place);
+            vec3 dir = to_place / max(far, least_length);
+            if (glow_reached(origin, dir, far, glows[chosen].instance)) {
+                // Its colour, as bright as all that were drawn give together.
+                vec3 light = glow_light[chosen].rgb * (gives_in_all / glow_light[chosen].w);
+                vec4 before = found[at];
+                found[at] = vec4(before.rgb + min(light, vec3(gi_settings.z)), before.a);
+            }
+        }
+    }
+}

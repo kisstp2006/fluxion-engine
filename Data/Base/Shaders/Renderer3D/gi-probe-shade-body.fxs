@@ -3,7 +3,8 @@
 // environment blurred, without the sun's disc, which the surfaces' own lighting has) or the ambient light; one that
 // met a back brings none and is kept as a back face for the probe to be pushed out by; one that ran out of steps
 // brings the probes' light where it stopped; one that met a front brings that surface's light (gi-hit.fxs). Each is
-// kept in the atlas's units, no brighter than the block says. Included by gi-probe-shade.fxs and
+// kept in the atlas's units, no brighter than the block says. Of what glows and the probes ask for its light besides
+// (gi-probe-glow.fxs) a ray brings its share. Included by gi-probe-shade.fxs and
 // gi-probe-shade-array.fxs once they have declared their pictures.
 #include "gi-probes.fxs"
 #include "gi-probe-rays.fxs"
@@ -25,6 +26,7 @@ buffer vec4 probe_rays : 1;
 readonly buffer uint probe_list : 4;
 
 #include "gi-hit.fxs"
+#include "gi-glows.fxs"
 
 compute(72) {
     uint update = probe_list[group_id.x];
@@ -66,6 +68,8 @@ compute(72) {
         } else {
             voxel = gi_field_cascades[ended].w;
             radiance = hit_direct(p, n, ray.y, voxel);
+            float glow_area = ray.y < 0.0 ? 0.0 : field_instances[uint(ray.y)].glow_area;
+            radiance = max(radiance - hit_emitted * (1.0 - glow_share_of_rays(glow_area, ray.x * ray.x)), vec3(0.0));
             facing = n;
             probes_share = (gi_flags & gi_bounces) != 0u ? hit_colour : vec3(0.0);
         }

@@ -10,7 +10,8 @@ namespace Fluxion.Renderer3D;
 /// slots so that a probe stays put in the world as the camera moves. Each frame the nearest cascade and one of the
 /// others are lit again: those a surface may read, those read of late where a ray ended away from one, those new to
 /// their place and every one a turn in eight are listed (gi-probe-wake), the rest left with their last light; every
-/// listed probe sends 64 rays through the distance field (gi-probe-trace), each shaded where it ended (gi-probe-shade),
+/// listed probe sends 64 rays through the distance field (gi-probe-trace), each shaded where it ended (gi-probe-shade), and
+/// asks what glows for its light (gi-probe-glow),
 /// and the probe takes them into its irradiance and distances and is pushed out of what it stands in (gi-probe-blend);
 /// then they are put in the GI atlas (gi-probe-publish).</summary>
 internal sealed class ProbeGi3D : IDisposable
@@ -27,7 +28,9 @@ internal sealed class ProbeGi3D : IDisposable
     public const int Width = ProbesPerRow * IrradianceSide, Height = IrradianceHeight + VisibilityHeight + DataHeight;
     /// <summary>Probes lit a frame: the nearest cascade's and one other's.</summary>
     public const int Updated = 2 * PerCascade;
-    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, EchoBytes = (Repeated + 1) * sizeof(float), AtlasTexelBytes = 8;
+    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, EchoBytes = (Repeated + 2) * sizeof(float), AtlasTexelBytes = 8;
+    /// <summary>What a probe keeps of asking what glows a turn (gi-glows.fxs's glow_answers), and the threads of the pass that reads what they give off.</summary>
+    private const int GlowAnswers = 17, GlowGroup = 64;
     /// <summary>The probes woken a group, and the words of a bit for each probe.</summary>
     private const int WakeGroup = 64, HeldWords = Count / 32;
     /// <summary>Where the passes that read the probes where a ray ended in the open find <see cref="ReadMarks"/>.</summary>
@@ -39,9 +42,9 @@ internal sealed class ProbeGi3D : IDisposable
     private const uint TurnsACycle = 32;
 
     private readonly Device _device;
-    private readonly Pipeline _reset, _wake, _trace, _shade, _blend, _publish;
+    private readonly Pipeline _reset, _wake, _trace, _shade, _lightGlows, _askGlows, _blend, _publish;
     private readonly Sampler _repeat, _point;
-    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _echoes, _list, _arguments, _held, _read, _rayWays;
+    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _echoes, _list, _arguments, _held, _read, _rayWays, _glowLight, _glowGiven;
     /// <summary>The probes' states, rays and irradiance, the frame's probes to light and the indirect dispatch they are
     /// lit by, whose first word is how many were lit, for the tests to look into.</summary>
     internal GpuBuffer States => _states;
@@ -65,8 +68,8 @@ internal sealed class ProbeGi3D : IDisposable
     private Vector3 _anchor;
     private int _first, _second;
     private uint _frames;
-    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gEchoes, _gList, _gArguments, _gHeld;
-    private int _resetPass, _wakePass, _tracePass, _shadePass, _blendPass, _publishPass;
+    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gEchoes, _gList, _gArguments, _gHeld, _gGlows, _gGlowLight, _gGlowGiven;
+    private int _resetPass, _wakePass, _tracePass, _shadePass, _lightGlowsPass, _askGlowsPass, _blendPass, _publishPass;
 
     public ProbeGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
@@ -75,6 +78,8 @@ internal sealed class ProbeGi3D : IDisposable
         _wake = shaders.CreateCompute("gi-probe-wake");
         _trace = shaders.CreateCompute("gi-probe-trace");
         _shade = shaders.CreateCompute(bindless ? "gi-probe-shade" : "gi-probe-shade-array");
+        _lightGlows = shaders.CreateCompute(bindless ? "gi-glow-light" : "gi-glow-light-array");
+        _askGlows = shaders.CreateCompute("gi-probe-glow");
         _blend = shaders.CreateCompute("gi-probe-blend");
         _publish = shaders.CreateCompute("gi-probe-publish");
         _repeat = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Linear, MagFilter = Filter.Linear, WrapU = Wrap.Repeat, WrapV = Wrap.Repeat, WrapW = Wrap.Repeat });
@@ -89,6 +94,8 @@ internal sealed class ProbeGi3D : IDisposable
         _arguments = device.CreateBuffer<uint>(BufferKind.Storage, [0, 1, 1, 0], label: "3D probes to light, counted", usage: BufferUsage.Indirect);
         _held = device.CreateBuffer<uint>(BufferKind.Storage, _heldWords, label: "3D probes held awake");
         _read = device.CreateBuffer<uint>(BufferKind.Storage, new uint[Count], label: "3D probes read in the open");
+        _glowLight = device.CreateBuffer(BufferKind.Storage, Glows3D.Most * 16, label: "3D glows' light");
+        _glowGiven = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * GlowAnswers * 16), label: "3D glows' light at the probes");
         _rayWays = device.CreateBuffer(BufferKind.Uniform, RayWaysBytes, true, "3D probe rays' ways");
     }
 
@@ -250,7 +257,14 @@ internal sealed class ProbeGi3D : IDisposable
             .Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Binds(_gList).Reads(_gArguments).Writes(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
-        _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Writes(_gEchoes).Binds(_gList).Reads(_gArguments).Index;
+        _gGlows = graph.Import(fields.Glows.Parts.Buffer, "glows");
+        _gGlowLight = graph.Import(_glowLight, "glows' light");
+        _gGlowGiven = graph.Import(_glowGiven, "glows' light at the probes");
+        _lightGlowsPass = graph.AddPass("light glows", LightGlows).Binds(_gGlows).Writes(_gGlowLight).Index;
+        var ask = graph.AddPass("ask glows", AskGlows).Binds(_gStates).Binds(_gGlows).Binds(_gGlowLight).Writes(_gGlowGiven).Binds(_gList).Reads(_gArguments);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) ask.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
+        _askGlowsPass = ask.Index;
+        _blendPass = graph.AddPass("blend probes", Blend).Binds(_gGlows).Binds(_gGlowGiven).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Writes(_gEchoes).Binds(_gList).Reads(_gArguments).Index;
         _publishPass = graph.AddPass("publish probes", list => Publish(list, graph.TextureOf(atlas)))
             .Binds(_gStates).Binds(_gIrradiance).Binds(_gMoments).Writes(atlas).Index;
         Fields = fields;
@@ -264,9 +278,18 @@ internal sealed class ProbeGi3D : IDisposable
         graph.SetEnabled(_wakePass, on);
         graph.SetEnabled(_tracePass, on);
         graph.SetEnabled(_shadePass, on && !TraceOnly);
+        GlowsLit = on && !TraceOnly && Fields!.Glows.Parts.Count > 0;
+        graph.SetEnabled(_lightGlowsPass, GlowsLit);
+        graph.SetEnabled(_askGlowsPass, GlowsLit);
         graph.SetEnabled(_blendPass, on && !TraceOnly);
         graph.SetEnabled(_publishPass, on && !TraceOnly);
     }
+
+    /// <summary>Whether what glows is asked for its light this frame, and what each part of it gives off (gi-glow-light).</summary>
+    public bool GlowsLit { get; private set; }
+    public GpuBuffer GlowLight => _glowLight;
+    public GraphResource GlowsResource => _gGlows;
+    public GraphResource GlowLightResource => _gGlowLight;
 
     /// <summary>Whether the rays are only traced, their ends left in the rays buffer: for the tests to look into.</summary>
     internal bool TraceOnly { get; set; }
@@ -297,11 +320,7 @@ internal sealed class ProbeGi3D : IDisposable
         BindBlock?.Invoke(list);
         list.SetStorageBuffer(0, _states);
         list.SetStorageBuffer(1, _rays);
-        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++)
-        {
-            list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
-            list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), Fields.Owners[cascade], _point);
-        }
+        BindFields(list);
         list.SetStorageBuffer(4, _list);
         list.SetUniformBuffer(RayWaysSlot, _rayWays, 0, RayWaysBytes);
         list.DispatchIndirect(_arguments);
@@ -324,6 +343,42 @@ internal sealed class ProbeGi3D : IDisposable
         list.DispatchIndirect(_arguments);
     }
 
+    /// <summary>What glows made again this frame, put in the graph in place of the old.</summary>
+    public void Reimport(RenderGraph graph) => graph.Replace(_gGlows, Fields!.Glows.Parts.Buffer);
+
+    private void LightGlows(CommandList list)
+    {
+        list.SetPipeline(_lightGlows);
+        BindShading?.Invoke(list);
+        BindBlock?.Invoke(list);
+        list.SetStorageBuffer(0, Fields!.Glows.Parts.Buffer);
+        list.SetStorageBuffer(1, _glowLight);
+        list.Dispatch((uint)ThreadGroups.For(Fields.Glows.Parts.Count, GlowGroup));
+    }
+
+    private void AskGlows(CommandList list)
+    {
+        list.SetPipeline(_askGlows);
+        BindBlock?.Invoke(list);
+        BindFields(list);
+        list.SetStorageBuffer(0, _states);
+        list.SetStorageBuffer(1, Fields!.Glows.Parts.Buffer);
+        list.SetStorageBuffer(2, _glowLight);
+        list.SetStorageBuffer(3, _glowGiven);
+        list.SetStorageBuffer(4, _list);
+        list.DispatchIndirect(_arguments);
+    }
+
+    /// <summary>The cascades' distances and owners, for rays through them.</summary>
+    private void BindFields(CommandList list)
+    {
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++)
+        {
+            list.SetTexture((uint)cascade, Fields!.Distances[cascade], _repeat);
+            list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), Fields.Owners[cascade], _point);
+        }
+    }
+
     private void Blend(CommandList list)
     {
         list.SetPipeline(_blend);
@@ -334,6 +389,8 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(3, _moments);
         list.SetStorageBuffer(4, _list);
         list.SetStorageBuffer(5, _echoes);
+        list.SetStorageBuffer(6, _glowGiven);
+        list.SetStorageBuffer(7, Fields!.Glows.Parts.Buffer);
         list.SetUniformBuffer(RayWaysSlot, _rayWays, 0, RayWaysBytes);
         list.DispatchIndirect(_arguments);
     }
@@ -355,6 +412,10 @@ internal sealed class ProbeGi3D : IDisposable
         _device.Destroy(_wake);
         _device.Destroy(_trace);
         _device.Destroy(_shade);
+        _device.Destroy(_lightGlows);
+        _device.Destroy(_askGlows);
+        _device.Destroy(_glowLight);
+        _device.Destroy(_glowGiven);
         _device.Destroy(_blend);
         _device.Destroy(_publish);
         _device.Destroy(_repeat);

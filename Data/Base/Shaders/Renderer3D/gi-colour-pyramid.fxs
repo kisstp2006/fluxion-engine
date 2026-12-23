@@ -3,12 +3,14 @@
 // pixels' light over those of them on the nearest surface drawn there - as near as a tenth of its depth - so that
 // what shows through a crack between surfaces, or round an edge, does not lend its light to the surface in front
 // (the screen GI reads a texel as that surface's); where nothing was drawn on any, the light from everywhere. In
-// alpha the nearest of their depths, as colour-pyramid.fxs keeps it. Its other levels are the GPU's own mips of it.
+// alpha how much of it is the glow of what the reflections ask besides (gi-reflect-glow.fxs), as luminance. Its other levels are the GPU's own mips of it.
 #include "view.fxs"
 #include "lighting.fxs"
+#include "luminance.fxs"
 
 texture2d frame_light : 0;
 texture2d depth : 1;
+texture2d surfaces : 2;
 image2d rgba16f first_level : 0;
 
 compute(8, 8) {
@@ -26,14 +28,17 @@ compute(8, 8) {
         }
         vec3 drawn = vec3(0.0);
         float drawn_count = 0.0;
+        float glow = 0.0;
         for (int corner = 0; corner < 4; corner = corner + 1) {
             ivec2 pixel = ivec2(clamp(vec2(at * 2 + ivec2(corner & 1, corner >> 1)), vec2(0.0), screen.xy - vec2(1.0)));
             float depth_value = texel_fetch(depth, pixel, 0).r;
             if (depth_value > 0.0 && depth_value >= nearest * 0.9) {
-                drawn = drawn + texel_fetch(frame_light, pixel, 0).rgb;
+                vec3 light = texel_fetch(frame_light, pixel, 0).rgb;
+                drawn = drawn + light;
+                glow = glow + (texel_fetch(surfaces, pixel, 0).g < 0.0 ? luminance_of(light) : 0.0);
                 drawn_count = drawn_count + 1.0;
             }
         }
-        first_level[at] = vec4(drawn_count > 0.0 ? drawn / drawn_count : everywhere * 0.25, nearest);
+        first_level[at] = vec4(drawn_count > 0.0 ? drawn / drawn_count : everywhere * 0.25, glow / max(drawn_count, 1.0));
     }
 }

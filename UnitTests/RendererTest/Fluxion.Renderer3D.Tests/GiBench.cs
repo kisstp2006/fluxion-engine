@@ -10,7 +10,8 @@ using Fluxion.Rhi;
 /// court, drawn with the probes, the field, the screen's light and its reflections, and drawn without them under the
 /// sky's ambient light; the frames' medians apart, from the frame's first pass to its tone pass, against the budget,
 /// and the median of each pass the GI adds or makes longer. A frame times only so many passes, so they are timed some at
-/// a time, over runs of frames. Also how long each first frame takes, which makes its
+/// a time, over runs of frames. Then again with small bulbs that glow hung along the court, for what asking them for
+/// their light costs. Also how long each first frame takes, which makes its
 /// pipelines: the one with the GI after the one without, so that only the GI's own are new (Direct3D 11's HLSL
 /// compiler is slow).</summary>
 static class GiBench
@@ -25,6 +26,9 @@ static class GiBench
     /// <summary>The longest a pass or a frame is believed to take, in milliseconds: past it the device's clock jumped
     /// (a Vega 10 on Direct3D 11 once gave a pass 1.8e13 ms), and the frame's sample is left out.</summary>
     private const double Believed = 1000;
+    /// <summary>The bulbs hung along the court: rows, and in each so many, so far apart.</summary>
+    private const int BulbRows = 4, BulbsARow = 40;
+    private const float BulbApart = 0.45f, BulbSize = 0.06f, BulbNits = 20_000;
 
     /// <summary>Times the GI and saves the frames timed, without it and with it, under <paramref name="folder"/>'s
     /// "gi" as "bench-{backend}-{path}-off.png" and "-on.png", the frame with it setting the white of both.</summary>
@@ -38,6 +42,7 @@ static class GiBench
         }
         var (off, frameOff, timedOff, leftOff) = Time(graphics, files, path, model, gi: false, out var firstOff, out var pictureOff);
         var (on, frameOn, timedOn, leftOn) = Time(graphics, files, path, model, gi: true, out var firstOn, out var pictureOn);
+        var (bulbs, frameBulbs, _, _) = Time(graphics, files, path, model, gi: true, out _, out _, bulbs: true);
         var white = GlobalIllumination.White(pictureOn);
         foreach (var (picture, which) in (ReadOnlySpan<(float[], string)>)[(pictureOff, "off"), (pictureOn, "on")])
             GlobalIllumination.Save(picture, graphics.Width, graphics.Height, Path.Combine(folder, "gi", $"bench-{graphics.Device.Backend}-{path}-{which}.png".ToLowerInvariant()), white);
@@ -49,6 +54,9 @@ static class GiBench
             var longer = milliseconds - off.GetValueOrDefault(pass);
             if (Math.Abs(longer) >= Listed) Console.WriteLine($"    {pass}: {milliseconds:F3} ms{(off.ContainsKey(pass) ? $" ({longer:F3} ms longer)" : "")}");
         }
+        Console.WriteLine($"    with {BulbRows * BulbsARow} bulbs that glow: {frameBulbs - frameOn:F3} ms a frame more ({frameBulbs:F3} ms)");
+        foreach (var (pass, milliseconds) in bulbs.OrderByDescending(pair => pair.Value - on.GetValueOrDefault(pair.Key)))
+            if (milliseconds - on.GetValueOrDefault(pass) is var longer && Math.Abs(longer) >= Listed) Console.WriteLine($"      {pass}: {milliseconds:F3} ms ({longer:F3} ms longer)");
     }
 
     private static double Total(Dictionary<string, double> passes) => passes.Values.Sum();
@@ -57,13 +65,21 @@ static class GiBench
     /// passes were timed and how many frames were left out; how long the first frame took in seconds, and a frame drawn
     /// after them.</summary>
     private static (Dictionary<string, double> Passes, double Frame, int Timed, int LeftOut) Time(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Fluxion.Import.ImportedModel model, bool gi, out double firstSeconds,
-        out float[] picture)
+        out float[] picture, bool bulbs = false)
     {
         var stage = Lighting.Lit(graphics, files, path, out var environment);
         using var _ = stage;
         environment.Get<Environment3D>().Value.AmbientIntensity = SkyNits;
         if (gi) stage.World.Spawn(new GlobalIllumination3D());
         Models.Spawn(stage, model, "sponza", new Models.Spawned());
+        if (bulbs)
+        {
+            var glow = stage.Resources.Add("bulb", new Material { Name = "bulb", Color = new Vector4(0, 0, 0, 1), Emission = new Vector3(BulbNits), Specular = 0, Roughness = 1 });
+            var bulb = stage.Mesh("bulb", Mesh3D.Box(new Vector3(BulbSize), glow));
+            for (var row = 0; row < BulbRows; row++)
+                for (var one = 0; one < BulbsARow; one++)
+                    stage.Place(bulb, new Vector3((one - BulbsARow / 2) * BulbApart, 1.5f + row, (row % 2 == 0 ? 1 : -1) * 2));
+        }
         stage.World.Spawn(Transform3D.At(0, 30, 0) with { Rotation = DarkAndBright.Facing(new Vector3(0.25f, -1, 0.15f)) }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
         var (from, at) = (new Vector3(-9, 1.7f, 0), new Vector3(9, 3, 0));

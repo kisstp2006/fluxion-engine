@@ -23,6 +23,10 @@ static partial class GiScenarios
     private static readonly Vector3 LiftSize = new(2.4f, 2.5f, 2.4f);
     private const float ScreenGamma = 2.2f;
     private const float LiftSpeed = 6, LiftWall = 0.1f;
+    /// <summary>The cells of a picture, across and down, its noise is told by where it is worst.</summary>
+    private const int NoiseCellsAcross = 16, NoiseCellsDown = 12;
+    /// <summary>The steps of a screen from black to white.</summary>
+    private const float ScreenSteps = 255;
 
     private static void Moving(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check)
     {
@@ -31,6 +35,13 @@ static partial class GiScenarios
             if (!Skipped($"lift {framesASecond}"))
                 InRounds($"{what}, inside a lift at {framesASecond} frames a second", $"lift-{framesASecond}", () => Lift(graphics, files, path, framesASecond),
                     folder, check, MostLiftNoise, MostLiftLag);
+        if (!Skipped("glowing lift"))
+            InRounds($"{what}, inside a lift lit by what glows small in it", "glowing-lift", () => Lift(graphics, files, path, 80, glowing: true), folder, check, MostLiftNoise, MostLiftLag);
+        foreach (var still in (ReadOnlySpan<bool>)[true, false])
+        {
+            var name = still ? "a hall where nothing moves" : "a hall where a crate slides along a wall";
+            if (!Skipped(name)) InRounds($"{what}, {name}", still ? "hall-still" : "hall-crate", () => HallWithCrate(graphics, files, path, still), folder, check, MostLiftNoise, MostLungeLag);
+        }
         if (!Skipped("lunge"))
             InRounds($"{what}, what lunges at a shaking flashlight", "lunge", () => Lunge(graphics, files, path), folder, check, MostLungeNoise, MostLungeLag);
     }
@@ -56,14 +67,23 @@ static partial class GiScenarios
                 if (looked >= 0 && frame >= RoundFrames * RoundsBefore) pictures[looked].Add(picture);
             }
         }
-        var (noise, lag) = (0f, 0f);
+        var (noise, lag, worst) = (0f, 0f, 0f);
+        foreach (var kept in pictures)
+            for (var one = 1; one < kept.Count; one++)
+                worst = MathF.Max(worst, WorstCell(kept[one], kept[one - 1], (int)round.Stage.Graphics.Width, (int)round.Stage.Graphics.Height));
         var still = build();
         using (still.Stage)
         {
             using var target = new Target(still.Stage);
+            var frame = 0;
             for (var looked = 0; looked < FramesLookedAt.Length; looked++)
             {
-                still.Put(FramesLookedAt[looked]);
+                // It goes there as in the rounds: the probes ride with a room, and stand in it by where it set out.
+                for (; frame <= FramesLookedAt[looked]; frame++)
+                {
+                    still.Put(frame);
+                    target.Draw(1);
+                }
                 GlobalIllumination.AwaitFields(still.Stage);
                 target.Draw(Settling);
                 var kept = pictures[looked];
@@ -72,11 +92,30 @@ static partial class GiScenarios
                 lag += Change(Mean(kept), settled) / FramesLookedAt.Length;
                 if (looked > 0) continue;
                 GlobalIllumination.Save(Unseen(kept[0]), still.Stage.Graphics.Width, still.Stage.Graphics.Height, Path.Combine(folder, "gi", file + ".png"), white: 1);
+                // How far apart two rounds are there, brightened to be seen.
+                const float Brightened = 10;
+                var apart = kept[1].Zip(kept[0], (now, before) => MathF.Abs(now - before) * Brightened).ToArray();
+                GlobalIllumination.Save(Unseen(apart), still.Stage.Graphics.Width, still.Stage.Graphics.Height, Path.Combine(folder, "gi", file + "-noise.png"), white: 1);
                 GlobalIllumination.Save(Unseen(settled), still.Stage.Graphics.Width, still.Stage.Graphics.Height, Path.Combine(folder, "gi", file + "-settled.png"), white: 1);
             }
         }
-        check(Limit.AtMost(noise, mostNoise), $"{what}: the same frame of two rounds is the same but for {noise:P1} of its light");
+        check(Limit.AtMost(noise, mostNoise), $"{what}: the same frame of two rounds is the same but for {noise:P2} of its light, and where they differ most by {worst:0.00} steps of a screen's {ScreenSteps:0}");
         check(Limit.AtMost(lag, mostLag), $"{what}: its light is {lag:P1} from what it settles to standing still");
+    }
+
+    /// <summary>How far apart two pictures, as a screen shows them, are on average in the cell where they are farthest, in steps of
+    /// the screen.</summary>
+    private static float WorstCell(float[] picture, float[] against, int width, int height)
+    {
+        var (apart, counts) = (new float[NoiseCellsAcross * NoiseCellsDown], new int[NoiseCellsAcross * NoiseCellsDown]);
+        for (var y = 0; y < height; y++)
+            for (var x = 0; x < width; x++)
+            {
+                var (at, cell) = ((y * width + x) * 4, y * NoiseCellsDown / height * NoiseCellsAcross + x * NoiseCellsAcross / width);
+                apart[cell] += MathF.Abs(GlobalIllumination.Luminance(picture, at) - GlobalIllumination.Luminance(against, at)) * ScreenSteps;
+                counts[cell]++;
+            }
+        return apart.Zip(counts, (sum, count) => sum / count).Max();
     }
 
     /// <summary>A picture as a screen shows it, no brighter than its white and as even to the eye as its numbers are: a
@@ -97,11 +136,11 @@ static partial class GiScenarios
         return mean;
     }
 
-    /// <summary>A closed lift lit by a lamp under its ceiling, one of its walls red, in a dark shaft: the camera stands
-    /// in it. It goes up for half a round and down for the other.</summary>
-    private static Round Lift(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, int framesASecond)
+    /// <summary>A closed lift lit by a lamp under its ceiling, one of its walls red, in a dark shaft, or lit by two small
+    /// strips that glow where a panel of buttons and a sign would be: the camera stands in it. It goes up for half a round and down for the other.</summary>
+    private static Round Lift(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, int framesASecond, bool glowing = false)
     {
-        const float Ev100 = 5, LampLumens = 800, ShaftHalf = 1.6f, ShaftHigh = 40;
+        const float Ev100 = 5, LampLumens = 800, StripNits = 3000, ShaftHalf = 1.6f, ShaftHigh = 40;
         var stage = Lighting.Lit(graphics, files, path, out var environment, 1f / framesASecond);
         environment.Get<Environment3D>().Value.AmbientIntensity = 0;
         stage.World.Spawn(new GlobalIllumination3D());
@@ -126,7 +165,14 @@ static partial class GiScenarios
         // What the lift is to the light from everywhere; its parts are placed one by one below.
         parts.Add((stage.World.Spawn(Transform3D.At(0, 0, 0), new MovingRoom3D { Middle = new Vector3(0, half.Y, 0), Extents = half }), Vector3.Zero));
         var lampAt = new Vector3(0, LiftSize.Y - 0.3f, 0);
-        parts.Add((stage.World.Spawn(Transform3D.At(lampAt), new PointLight3D { Intensity = LampLumens, Radius = 0.05f, Range = 10 }, new Shadow3D()), lampAt));
+        if (glowing)
+        {
+            var glow = Glowing(stage, "strip", new Vector3(StripNits));
+            foreach (var (name, at, size) in (ReadOnlySpan<(string, Vector3, Vector3)>)
+                [("sign", new(-0.4f, 2.2f, -half.Z + 0.07f), new(0.5f, 0.08f, 0.02f)), ("buttons", new(half.X - 0.07f, 1.2f, -0.6f), new(0.02f, 0.3f, 0.06f))])
+                parts.Add((stage.Place(stage.Mesh(name, Mesh3D.Box(size, glow)), at), at));
+        }
+        else parts.Add((stage.World.Spawn(Transform3D.At(lampAt), new PointLight3D { Intensity = LampLumens, Radius = 0.05f, Range = 10 }, new Shadow3D()), lampAt));
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
         stage.Camera.Get<Camera3D>().Value.Near = 0.05f;
         stage.Renderer.Output = Output3D.ScRgb;
@@ -140,6 +186,29 @@ static partial class GiScenarios
         }
         return new Round(stage, Put);
     }
+
+    /// <summary>A hall lit by one lamp and a thin strip that glows, and in it a crate that slides along its wall and back, or
+    /// stands <paramref name="still"/>.</summary>
+    private static Round HallWithCrate(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, bool still)
+    {
+        const float Ev100 = 5, LampLumens = 800, StripNits = 4000, Slide = 1.5f;
+        var stage = Lighting.Lit(graphics, files, path, out var environment, 1 / 60f);
+        environment.Get<Environment3D>().Value.AmbientIntensity = 0;
+        stage.World.Spawn(new GlobalIllumination3D());
+        foreach (var slab in Hall()) stage.Place(stage.Mesh(slab.Name, Mesh3D.Box(slab.High - slab.Low, Lighting.Matte(stage, slab.Name, new Vector4(slab.Colour, 1)))), (slab.Low + slab.High) / 2);
+        stage.Place(stage.Mesh("strip", Mesh3D.Box(new Vector3(2, 0.03f, 0.03f), Glowing(stage, "strip", new Vector3(StripNits)))), new Vector3(-1.5f, 2.6f, -4.9f));
+        stage.World.Spawn(Transform3D.At(2, 2.8f, -1), new PointLight3D { Intensity = LampLumens, Radius = 0.05f, Range = 15 }, new Shadow3D());
+        var crate = stage.Place(stage.Mesh("crate", Mesh3D.Box(new Vector3(1, 1.4f, 1), Lighting.Matte(stage, "crate", new Vector4(0.5f, 0.35f, 0.2f, 1)))), Vector3.Zero);
+        stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+        stage.Renderer.Output = Output3D.ScRgb;
+        Look(stage, new Vector3(1, 1.6f, 2), new Vector3(-0.8f, 1, -4));
+        void Put(int frame) =>
+            crate.Get<Transform3D>().Value.Position = new Vector3(-0.8f + (still ? 0 : Slide * MathF.Sin(MathF.Tau * frame / RoundFrames)), 0.7f, -3.8f);
+        return new Round(stage, Put);
+    }
+
+    private static Handle<Material> Glowing(Stage stage, string name, Vector3 nits) =>
+        stage.Resources.Add($"glowing {name}", new Material { Name = $"glowing {name}", Color = new Vector4(0, 0, 0, 1), Emission = nits, Specular = 0, Roughness = 1 });
 
     /// <summary>A dark room, and in it a pale figure the distance field leaves out, as it does what is bent, coming at a
     /// shaking camera whose flashlight follows it.</summary>

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The probes lit this frame take in their rays (Majercik et al. 2019): a group a probe, its rays read once into the
 // group. A thread for each of its 6x6 texels of irradiance (the rays' light weighed by how near each comes to the
-// texel's way, and the share of them that saw the sky) and of its 14x14 of distance (the rays' distance and its square,
+// texel's way, and the share of them that saw the sky; and what the parts of what glows that it asked gave it) and of its 14x14 of distance (the rays' distance and its square,
 // weighed sharply toward the texel's way), each blended into what it kept by the block's hysteresis, or by less where
 // the light changed of late: in the block's stirred boxes, where the change is new or over, and where it goes on, by as
 // much as the rays sent again the ways they went last turn say (rays gone other ways cannot tell a change from a small bright patch a few of them meet, and followed faster the
-// probe would keep too little of that patch's light, and flicker); and one thread that pushes a
+// probe would keep too little of that patch's light, and flicker), and what it kept is let go of where they say that most of
+// the light went or came at once, as when a lamp is switched; and one thread that pushes a
 // probe standing in something out through the back faces its rays met, or away from a front face too near. A probe new
 // to its slot keeps nothing of what was there. A probe whose rays came from inside something saw nothing a surface
 // outside would: it keeps its last light, and is unlit (its state's w below nought) until rays from where it was pushed
@@ -19,6 +20,7 @@
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 #include "gi-probe-rays.fxs"
+#include "gi-glows.fxs"
 #include "octahedral.fxs"
 
 buffer ProbeState probe_states : 0;
@@ -27,6 +29,8 @@ buffer vec4 probe_irradiance : 2;
 buffer vec2 probe_moments : 3;
 readonly buffer uint probe_list : 4;
 buffer float probe_echoes : 5;
+readonly buffer vec4 probe_glow : 6;
+readonly buffer GlowPart glows : 7;
 
 shared vec4 ray_light[64];
 // How far each went, no further than counts; below nought where it met a back.
@@ -51,6 +55,9 @@ const float clear_of = 0.125;
 const float change_least = 0.03;
 const float change_whole = 0.12;
 const float change_kept = 0.95;
+// How much of the light must have changed at once for what a probe kept to be of another light than this, and for all of it to be.
+const float sudden_least = 0.3;
+const float sudden_whole = 0.7;
 // Turns since the last past this many count as no more: what is kept over them is nought already.
 const uint most_turns_since = 64u;
 
@@ -91,6 +98,8 @@ compute(256) {
     vec4 was_offset = probe_states[probe].offset;
     uint echo = probe * probe_echo_floats;
     float changed_before = probe_echoes[echo + gi_repeated_rays];
+    float glow_before = probe_echoes[echo + gi_repeated_rays + 1u];
+    float glow_now = gi_glows.x > 0u ? probe_glow[update * glow_answers + glow_rays].r : 0.0;
     if (local_index < gi_repeated_rays) {
         light_again[local_index] = brightness_of(probe_rays[update * gi_all_probe_rays + gi_probe_rays + local_index]);
         light_before[local_index] = probe_echoes[echo + local_index];
@@ -98,7 +107,8 @@ compute(256) {
     group_barrier();
     vec2 stirred_keep = probe_stirred_keep(probe_stands_at(cascade, place) + was_offset.xyz);
     float changed = 0.0;
-    if (stirred_keep.y < stirred_keep.x) {
+    float sudden = 0.0;
+    if (stirred_keep.y < gi_settings.w) {
         float apart = 0.0;
         float brightest = 0.0;
         for (uint repeated = 0u; repeated < gi_repeated_rays; repeated = repeated + 1u) {
@@ -107,12 +117,18 @@ compute(256) {
             apart = apart + abs(now - before);
             brightest = brightest + max(now, before);
         }
-        changed = clamp((apart / max(brightest, least_light) - change_least) / (change_whole - change_least), 0.0, 1.0);
+        // What glows, as so many rays more: it would come of them all alike. The last of it gone out counts too.
+        apart = apart + abs(glow_now - glow_before) * float(gi_repeated_rays);
+        brightest = brightest + max(glow_now, glow_before) * float(gi_repeated_rays);
+        float change = apart / max(brightest, least_light);
+        changed = clamp((change - change_least) / (change_whole - change_least), 0.0, 1.0);
+        // Once: a change that goes on, a door before a lamp, would have the probe begin again every turn.
+        sudden = smoothstep(sudden_least, sudden_whole, change) * (1.0 - changed_before);
         changed = max(changed, changed_before * change_kept);
     }
     group_barrier();
     bool inside = float(rays_met_back) > back_share * float(gi_probe_rays);
-    float turns_kept = kept ? max(was_offset.w, 0.0) : 0.0;
+    float turns_kept = kept ? max(was_offset.w, 0.0) * (1.0 - sudden) : 0.0;
     float keep = min(mix(stirred_keep.x, stirred_keep.y, changed), turns_kept / (turns_kept + 1.0));
     uint missed = turns_since < most_turns_since ? turns_since : most_turns_since;
     keep = kept && missed > 1u ? min(pow(keep, float(missed)), gi_stir.y) : keep;
@@ -130,6 +146,13 @@ compute(256) {
             weights = weights + weight;
         }
         vec4 found = sum / max(weights, least_length);
+        [[dont_unroll]] for (uint asked = 0u; asked < glow_rays && asked < gi_glows.x; asked = asked + 1u) {
+            vec4 given = probe_glow[update * glow_answers + asked];
+            if (given.r + given.g + given.b > 0.0) {
+                vec3 toward = glows[uint(given.a)].place.xyz - (probe_stands_at(cascade, place) + was_offset.xyz);
+                found = found + vec4(given.rgb * max(dot(way, toward / max(length(toward), least_length)), 0.0), 0.0);
+            }
+        }
         uint at = probe * probe_irradiance_texels + local_index;
         probe_irradiance[at] = mix(found, probe_irradiance[at], inside && keep > 0.0 ? 1.0 : keep);
     } else if (local_index < probe_irradiance_texels + probe_moment_texels) {
@@ -201,5 +224,6 @@ compute(256) {
             probe_echoes[echo + repeated] = brightness_of(ray_light[repeated * gi_repeated_apart]);
         }
         probe_echoes[echo + gi_repeated_rays] = changed;
+        probe_echoes[echo + gi_repeated_rays + 1u] = glow_now;
     }
 }

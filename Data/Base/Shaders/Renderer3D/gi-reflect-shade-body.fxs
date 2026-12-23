@@ -24,6 +24,7 @@ readonly buffer vec4 reflection_rays : 0;
 image2d rgba16f found : 0;
 
 #include "gi-hit.fxs"
+#include "gi-reflect-glows.fxs"
 
 compute(8, 8) {
     ivec2 at = ivec2(global_id.xy);
@@ -61,6 +62,14 @@ compute(8, 8) {
                 vec3 n = field_normal(cascade, end);
                 if (dot(n, dir) < 0.0) {
                     radiance = hit_direct(end, n, ended.y, voxel);
+                    float glow_area = ended.y < 0.0 ? 0.0 : field_instances[uint(ended.y)].glow_area;
+                    if (glow_area > 0.0) {
+                        // Of what glows and is asked for besides (gi-reflect-glow), the ray brings its share.
+                        float alpha = texel.b * texel.b;
+                        vec3 v = normalize(eye_place.xyz - p);
+                        float asked = alpha > reflect_mirror ? 1.0 - lobe_share(lobe_likely(screen_normal(texel.xy), v, dir, alpha)) : 0.0;
+                        radiance = max(radiance - hit_emitted * asked, vec3(0.0));
+                    }
                     facing = n;
                     probes_share = (gi_flags & gi_bounces) != 0u ? hit_colour : vec3(0.0);
                     without_probes = vec4(0.0);

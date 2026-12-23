@@ -19,7 +19,8 @@ struct MeshField {
 }
 
 // An instance as the field has it (GpuFieldInstance): the rows from the world into its mesh's space, its mesh (or
-// no_field_mesh), its own material for every surface (or no_material), and its least scale.
+// no_field_mesh), its own material for every surface (or no_material), its least scale, and the area of each part of what
+// glows of it the probes ask for (gi-glows.fxs), nought where they ask for none.
 struct FieldInstance {
     vec4 inverse_x;
     vec4 inverse_y;
@@ -27,7 +28,7 @@ struct FieldInstance {
     uint mesh;
     uint material;
     float scale;
-    uint unused;
+    float glow_area;
 }
 
 readonly buffer FieldInstance field_instances : 2;

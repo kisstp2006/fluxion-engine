@@ -20,7 +20,7 @@ internal record struct GiWords(uint X, uint Y, uint Z, uint W);
 [StructLayout(LayoutKind.Sequential)]
 internal struct GiBlock
 {
-    public const int Size = 1008;
+    public const int Size = 1024;
 
     public Vector4 AtlasSize, Settings;
     public GiVectors4 ProbeCascades;
@@ -33,6 +33,7 @@ internal struct GiBlock
     public Vector4 Eye, ScreenTrace;
     public GiVectors4 StirLow, StirHigh;
     public Vector4 Stir, ProbeAnchor;
+    public GiWords Glows;
     public uint Flags, Frame, VolumeCount, LightCount;
 }
 
@@ -307,6 +308,7 @@ internal sealed class GiRenderer3D : IDisposable
         _block.FieldAtlas = Fields.AtlasScale;
         _block.Eye = new Vector4(eye, 1);
         Screen.Fill(ref _block, ProbeGi3D.Height, settings);
+        _block.Glows.X = (uint)Fields.Glows.Parts.Count;
         ChooseHitLights(lights, eye);
         var flags = GiFlags.Probes | GiFlags.Field;
         if (settings.Bounce) flags |= GiFlags.Bounces;
@@ -406,7 +408,7 @@ internal sealed class GiRenderer3D : IDisposable
     private GraphResource _skyAtlas;
 
     /// <summary>The screen's passes, where the frame's depth is drawn and before it is shaded.</summary>
-    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, _gAtlas, Fields, _skyAtlas, Probes.ReadResource);
+    public void BuildScreen(RenderGraph graph, in ScreenInputs3D frame) => Screen.Build(graph, frame, _gAtlas, Fields, _skyAtlas, Probes);
 
     private void CopyProbes(CommandList list)
     {
@@ -430,6 +432,7 @@ internal sealed class GiRenderer3D : IDisposable
     public void Reimport(RenderGraph graph)
     {
         Fields.Reimport(graph);
+        Probes.Reimport(graph);
         Screen.Reimport(graph);
         Baker.Reimport(graph);
         graph.Replace(_gAtlas, Atlas);
@@ -452,7 +455,7 @@ internal sealed class GiRenderer3D : IDisposable
             _litBeforeFields = false;
             Probes.Forget(Atlas);
         }
-        Screen.Enable(graph, ScreenLight, ScreenReflections, Active);
+        Screen.Enable(graph, ScreenLight, ScreenReflections, Active, Probes.GlowsLit);
         Baker.Enable(graph);
         graph.SetEnabled(_copyPass, _copying);
         graph.SetEnabled(_lightmapPass, _lightmapCopying);

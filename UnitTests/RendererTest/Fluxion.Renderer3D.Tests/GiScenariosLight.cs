@@ -29,6 +29,8 @@ static partial class GiScenarios
             [new Slab("ground", new(-40, -0.2f, -40), new(40, 0, 40), new(0.5f))], [], 1000, new(0, 3, 6), new(0, 0, -2), fieldOfView), indirect: false);
         AgainstCycles(graphics, files, path, folder, check, CornellBox(), indirect: true);
         AgainstCycles(graphics, files, path, folder, check, GlowingRoom(), indirect: false);
+        AgainstCycles(graphics, files, path, folder, check, GlowingArch(), indirect: false);
+        AgainstCycles(graphics, files, path, folder, check, GlowingRing(), indirect: false);
         var house = HouseSlabs();
         var corner = new Vector3(-Width / 2, 1, -Depth / 2);
         // The sky through a window: its light comes past the window's edges, and off the ground outside.
@@ -49,6 +51,7 @@ static partial class GiScenarios
         if (!Skipped("shuttered")) Shuttered(graphics, files, path, folder, check, late: true);
         if (!Skipped("door")) Door(graphics, files, path, folder, check);
         if (!Skipped("lamp carried")) MovingLamp(graphics, files, path, folder, check);
+        if (!Skipped("strip switched")) SwitchedStrip(graphics, files, path, check);
     }
 
     /// <summary>Rooms whose light is found by following paths, against Cycles', which finds it the same way: lit by a lamp
@@ -102,6 +105,84 @@ static partial class GiScenarios
             new("right", new(2, 0, -2.5f), new(2.2f, 3, 2.5f), white),
             new("panel", new(-0.5f, 2.95f, -0.5f), new(0.5f, 3, 0.5f), new(0.7f), new(2000)),
         ], [], 0, new(0.5f, 1.5f, 2.2f), new(-0.5f, 0.8f, -2.5f), MathF.PI / 3);
+    }
+
+    /// <summary>A hall lit only by a thin arch that glows, as a stage's row of bulbs does: two posts and a beam, two centimetres
+    /// thick.</summary>
+    private static Room GlowingArch()
+    {
+        const float Thick = 0.02f, Half = 1.6f, High = 2.4f;
+        var glow = new Vector3(6000);
+        return new Room("a closed hall lit only by a thin glowing arch", [
+            .. Hall(),
+            new("left post", new(-Half, 0, -2), new(-Half + Thick, High, -2 + Thick), Vector3.Zero, glow),
+            new("right post", new(Half - Thick, 0, -2), new(Half, High, -2 + Thick), Vector3.Zero, glow),
+            new("beam", new(-Half, High, -2), new(Half, High + Thick, -2 + Thick), Vector3.Zero, glow),
+        ], [], 0, new(1, 1.6f, 4.2f), new(-0.5f, 1.2f, -4), MathF.PI / 3);
+    }
+
+    /// <summary>A thin strip that glows, the only light of a hall, switched off and on again: the hall goes dark, and is lit as it
+    /// was.</summary>
+    private static void SwitchedStrip(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Ev100 = 4, MostLeft = 0.02f;
+        using var stage = Lighting.Lit(graphics, files, path, out var environment);
+        environment.Get<Environment3D>().Value.AmbientIntensity = 0;
+        stage.World.Spawn(new GlobalIllumination3D());
+        foreach (var slab in Hall()) stage.Place(stage.Mesh(slab.Name, Mesh3D.Box(slab.High - slab.Low, Lighting.Matte(stage, slab.Name, new Vector4(slab.Colour, 1)))), (slab.Low + slab.High) / 2);
+        var glowing = Glowing(stage, "strip", new Vector3(4000));
+        stage.Place(stage.Mesh("strip", Mesh3D.Box(new Vector3(2, 0.03f, 0.03f), glowing)), new Vector3(0, 2.6f, 4.8f));
+        stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(Ev100);
+        stage.Renderer.Output = Output3D.ScRgb;
+        // The strip itself is behind the camera: what is seen is what it lights.
+        Look(stage, new Vector3(0, 1.6f, 4), new Vector3(0, 1, -4));
+        using var target = new Target(stage);
+        GlobalIllumination.AwaitFields(stage);
+        target.Draw(Settling * SteadyLonger);
+        var lit = target.Draw(1);
+        var what = $"{graphics.Device.Backend} {path}, a thin glowing strip";
+        void Switch(Vector3 nits)
+        {
+            var material = stage.Resources.Get(glowing)!;
+            material.Emission = nits;
+            material.Changed();
+        }
+        Switch(Vector3.Zero);
+        var dark = target.Draw(MostSettleFrames);
+        var left = dark.Zip(lit).Where((_, at) => at % 4 != 3).Sum(pair => pair.First) / lit.Where((_, at) => at % 4 != 3).Sum();
+        check(Limit.AtMost(left, MostLeft), $"{what} switched off: its hall is dark within {MostSettleFrames} frames ({left:P1} of its light left)");
+        Switch(new Vector3(4000));
+        var again = Change(target.Draw(MostSettleFrames), lit);
+        check(Limit.AtMost(again, Settled), $"{what} switched on again: its hall is lit within {MostSettleFrames} frames as it was ({again:P1} off)");
+    }
+
+    /// <summary>A hall lit only by a low ring that glows round the foot of a block, as those of the tanks do.</summary>
+    private static Room GlowingRing()
+    {
+        const float Thick = 0.03f, Tall = 0.1f, Half = 0.7f;
+        var glow = new Vector3(4000);
+        return new Room("a closed hall lit only by a low glowing ring", [
+            .. Hall(),
+            new("tank", new(-Half, 0, -1.5f - Half), new(Half, 2, -1.5f + Half), new(0.3f)),
+            new("ring left", new(-Half - Thick, 0, -1.5f - Half), new(-Half, Tall, -1.5f + Half), Vector3.Zero, glow),
+            new("ring right", new(Half, 0, -1.5f - Half), new(Half + Thick, Tall, -1.5f + Half), Vector3.Zero, glow),
+            new("ring back", new(-Half, 0, -1.5f - Half - Thick), new(Half, Tall, -1.5f - Half), Vector3.Zero, glow),
+            new("ring front", new(-Half, 0, -1.5f + Half), new(Half, Tall, -1.5f + Half + Thick), Vector3.Zero, glow),
+        ], [], 0, new(1.5f, 1.6f, 4.2f), new(-0.5f, 0.8f, -4), MathF.PI / 3);
+    }
+
+    /// <summary>A closed hall eight metres by ten, its walls alike but for a red one.</summary>
+    private static Slab[] Hall()
+    {
+        var grey = new Vector3(0.6f);
+        return [
+            new("floor", new(-4.2f, -0.2f, -5.2f), new(4.2f, 0, 5.2f), grey),
+            new("ceiling", new(-4.2f, 3.5f, -5.2f), new(4.2f, 3.7f, 5.2f), grey),
+            new("back", new(-4.2f, 0, -5.2f), new(4.2f, 3.5f, -5), grey),
+            new("front", new(-4.2f, 0, 5), new(4.2f, 3.5f, 5.2f), grey),
+            new("left", new(-4.2f, 0, -5), new(-4, 3.5f, 5), new(0.6f, 0.1f, 0.08f)),
+            new("right", new(4, 0, -5), new(4.2f, 3.5f, 5), grey),
+        ];
     }
 
     /// <summary>The room drawn by both and compared: all their light, or the light from everywhere alone (what is left

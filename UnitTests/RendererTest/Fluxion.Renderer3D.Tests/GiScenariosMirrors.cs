@@ -47,6 +47,7 @@ static partial class GiScenarios
             new Vector3(0, 1.8f, -4), new Vector3(0, -2.5f, -4), up, floor: false);
         Leaving(graphics, files, path, folder, check, $"{what}, the box going behind the camera, a mirror wall ahead", new Vector3(0, 1.5f, -6), ahead,
             new Vector3(0.9f, 1.2f, -3), new Vector3(0.9f, 1.2f, 3), level);
+        if (!Skipped("looked away from")) LookedAwayFrom(graphics, files, path, folder, check, what);
         if (Skipped("the others")) return;
         SkyInMirror(graphics, files, path, folder, check, what);
         ClearSky(graphics, files, path, folder, check, what);
@@ -162,6 +163,57 @@ static partial class GiScenarios
         check(finite, $"{what}: no NaN and nothing infinite");
         check(Limit.Above(read, Steps / 3) && Limit.AtLeast(offScreen, LeastOffScreen) && Limit.AtLeast(least, LeastReflected) && Limit.AtMost(step, MostReflectionStep),
             $"{what}: the mirror shows it all the way, at least {least:P0} of its light, at most {step:P0} of it changing in a frame ({read} frames read, {offScreen} of them with the box off the picture)");
+    }
+
+    /// <summary>A small thing that glows over a rough floor, looked at and then away from: its glow in the floor, which hangs on where
+    /// the eye is and not on where it looks, is the same with the thing out of the picture.</summary>
+    private static void LookedAwayFrom(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, string what)
+    {
+        const float Nits = 3000, MostLost = 0.12f, MostLostAtOnePlace = 0.3f, MostNoise = 0.06f;
+        const int Frames = 24, Paths = 1024;
+        var (eye, bulb) = (new Vector3(0, 1.5f, 1), new Vector3(0, 0.4f, -3));
+        Vector3[] places = [.. from x in (float[])[-0.3f, 0, 0.3f] from z in (float[])[-1.8f, -1.4f, -1, -0.6f] select new Vector3(x, 0, z)];
+        foreach (var roughness in (ReadOnlySpan<float>)[0.25f, 0.4f])
+        {
+            using var stage = MirrorStage(graphics, files, path);
+            stage.Place(stage.Mesh("floor", Mesh3D.Plane(12, Metal(stage, roughness))), Vector3.Zero);
+            stage.Place(stage.Mesh("bulb", Mesh3D.Box(new Vector3(0.08f), Glowing(stage, "bulb", new Vector3(Nits)))), bulb);
+            using var target = new Target(stage);
+            GlobalIllumination.AwaitFields(stage);
+            (float[] Light, float Noise) Seen(float lookedAt, string file)
+            {
+                Look(stage, eye, new Vector3(0, 0, lookedAt));
+                target.Draw(Settling);
+                var (light, noise) = (new float[places.Length], 0f);
+                float[]? before = null;
+                for (var frame = 0; frame < Frames; frame++)
+                {
+                    var picture = target.Draw(1);
+                    var now = Array.ConvertAll(places, place => Around(stage, picture, stage.PixelOf(place)));
+                    for (var at = 0; at < places.Length; at++) light[at] += now[at] / Frames;
+                    if (before is not null) noise += now.Zip(before, (one, other) => MathF.Abs(one - other)).Sum() / (now.Sum() * (Frames - 1));
+                    before = now;
+                    if (frame == 0) GlobalIllumination.Save(picture, graphics.Width, graphics.Height, Path.Combine(folder, "gi", $"{file}-{roughness}.png"));
+                }
+                return (light, noise);
+            }
+            var (at, _) = Seen(-2.7f, "bulb-looked-at");
+            check(OnPicture(stage, stage.PixelOf(bulb)), $"{what}, a bulb looked at is on the picture");
+            var (away, unsteady) = Seen(-0.15f, "bulb-looked-away-from");
+            check(!OnPicture(stage, stage.PixelOf(bulb), -8), $"{what}, a bulb looked away from is not");
+            stage.Camera.Add(new PathTracing3D { Samples = Paths, Bounces = 4, PathsAFrame = int.MaxValue });
+            var traced = target.Draw(1);
+            while (stage.Scene.PathsTraced < Paths) traced = target.Draw(1);
+            var truth = Array.ConvertAll(places, place => Around(stage, traced, stage.PixelOf(place)));
+            stage.Camera.Remove<PathTracing3D>();
+            if (Environment.GetEnvironmentVariable("FLUXION_GI_DEBUG") == "ratio")
+                for (var place = 0; place < places.Length; place++) Console.WriteLine($"    {places[place]}: {at[place]:0.00} nits looked at, {away[place]:0.00} away, {truth[place]:0.00} by paths");
+            var lost = MathF.Abs(1 - away.Sum() / at.Sum());
+            var most = at.Zip(away, (one, other) => MathF.Abs(one - other)).Max() / at.Max();
+            check(Limit.AtMost(lost, MostLost) && Limit.AtMost(most, MostLostAtOnePlace),
+                $"{what}, a bulb's glow in a floor of roughness {roughness}: looked away from, it is within {lost:P0} of what it was, {most:P0} at worst ({away.Sum() / places.Length:0.00} nits to {at.Sum() / places.Length:0.00})");
+            check(Limit.AtMost(unsteady, MostNoise), $"{what}, a bulb's glow in a floor of roughness {roughness}, looked away from: it holds still ({unsteady:P1} of it changes in a frame)");
+        }
     }
 
     private static bool InFront(Stage stage, Vector3 point)

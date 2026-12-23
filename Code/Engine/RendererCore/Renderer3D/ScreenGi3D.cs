@@ -33,12 +33,12 @@ internal sealed class ScreenGi3D : IDisposable
     private const int RayBytes = 32;
 
     private readonly Device _device;
-    private readonly Pipeline _depth, _reduce, _light, _reflect, _trace, _shade, _resolve;
+    private readonly Pipeline _depth, _reduce, _light, _reflect, _trace, _shade, _glow, _resolve;
     private readonly Sampler _point, _linear, _repeat;
     private Texture _nearest, _moved, _rawLight, _rawReflections;
     private GpuBuffer _rays;
     private GraphResource _gNearest, _gMoved, _gRawLight, _gRawReflections, _gRays;
-    private int _depthPass, _lightPass, _reflectPass, _tracePass, _shadePass, _resolvePass;
+    private int _depthPass, _lightPass, _reflectPass, _tracePass, _shadePass, _glowPass, _resolvePass;
 
     public ScreenGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
@@ -49,6 +49,7 @@ internal sealed class ScreenGi3D : IDisposable
         _reflect = shaders.CreateCompute("gi-screen-reflect");
         _trace = shaders.CreateCompute("gi-reflect-trace");
         _shade = shaders.CreateCompute(bindless ? "gi-reflect-shade" : "gi-reflect-shade-array");
+        _glow = shaders.CreateCompute("gi-reflect-glow");
         _resolve = shaders.CreateCompute("gi-screen-resolve");
         _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, MipFilter = MipFilter.Nearest });
         _linear = device.CreateSampler(new SamplerDesc
@@ -117,7 +118,7 @@ internal sealed class ScreenGi3D : IDisposable
         block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
     }
 
-    public void Build(RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas, GraphResource probesRead)
+    public void Build(RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, GraphResource skyAtlas, ProbeGi3D probes)
     {
         _gNearest = graph.Import(_nearest, "GI nearest depths", storage: true);
         _gMoved = graph.Import(_moved, "GI what moved of itself", storage: true);
@@ -135,9 +136,13 @@ internal sealed class ScreenGi3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("GI shade reflections", list => Shade(list, graph, atlas, fields)).Reads(atlas).Binds(_gRays).Writes(_gRawReflections)
-            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probesRead);
+            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probes.ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
+        var glow = graph.AddPass("GI glows in reflections", list => Glow(list, graph, inputs, atlas, fields, probes)).Reads(atlas).Reads(frame.Exposure)
+            .Binds(probes.GlowsResource).Binds(probes.GlowLightResource).Writes(_gRawReflections);
+        for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) glow.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
+        _glowPass = glow.Index;
         _resolvePass = graph.AddPass("GI screen resolve", list => Resolve(list, graph, inputs, atlas))
             .Reads(_gRawLight).Reads(_gRawReflections).Reads(_gMoved).Reads(frame.Exposure).Writes(atlas).Index;
     }
@@ -152,7 +157,7 @@ internal sealed class ScreenGi3D : IDisposable
         graph.Replace(_gRays, _rays);
     }
 
-    public void Enable(RenderGraph graph, bool light, bool reflections, bool field)
+    public void Enable(RenderGraph graph, bool light, bool reflections, bool field, bool glows)
     {
         var any = light || reflections;
         graph.SetEnabled(_depthPass, any);
@@ -160,6 +165,7 @@ internal sealed class ScreenGi3D : IDisposable
         graph.SetEnabled(_reflectPass, reflections);
         graph.SetEnabled(_tracePass, reflections && field);
         graph.SetEnabled(_shadePass, reflections && field);
+        graph.SetEnabled(_glowPass, reflections && field && glows);
         graph.SetEnabled(_resolvePass, any);
     }
 
@@ -223,13 +229,32 @@ internal sealed class ScreenGi3D : IDisposable
         list.SetPipeline(_trace);
         frame.BindFrame(list);
         BindBlock?.Invoke(list);
+        BindFields(list, fields);
+        list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
+        list.SetStorageBuffer(0, _rays);
+        var (across, down) = Groups;
+        list.Dispatch(across, down);
+    }
+
+    private void BindFields(CommandList list, DistanceFields3D fields)
+    {
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++)
         {
             list.SetTexture((uint)cascade, fields.Distances[cascade], _repeat);
             list.SetTexture((uint)(DistanceFields3D.Cascades + cascade), fields.Owners[cascade], _point);
         }
+    }
+
+    private void Glow(CommandList list, RenderGraph graph, in ScreenInputs3D frame, GraphResource atlas, DistanceFields3D fields, ProbeGi3D probes)
+    {
+        list.SetPipeline(_glow);
+        frame.BindFrame(list);
+        BindBlock?.Invoke(list);
+        BindFields(list, fields);
         list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _point);
-        list.SetStorageBuffer(0, _rays);
+        list.SetStorageBuffer(0, fields.Glows.Parts.Buffer);
+        list.SetStorageBuffer(1, probes.GlowLight);
+        list.SetStorageTexture(0, _rawReflections);
         var (across, down) = Groups;
         list.Dispatch(across, down);
     }
@@ -266,7 +291,7 @@ internal sealed class ScreenGi3D : IDisposable
 
     public void Dispose()
     {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_depth, _reduce, _light, _reflect, _trace, _shade, _resolve]) _device.Destroy(pipeline);
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_depth, _reduce, _light, _reflect, _trace, _shade, _glow, _resolve]) _device.Destroy(pipeline);
         _device.Destroy(_point);
         _device.Destroy(_linear);
         _device.Destroy(_repeat);

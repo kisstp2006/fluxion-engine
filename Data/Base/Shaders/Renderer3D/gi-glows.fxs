@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The parts of what glows that every probe asks for their light (Glows3D). A probe's rays seldom meet a thin thing, so
+// its light would be lost, or come and go; and what takes much of a probe's view its rays find better than one place in the
+// middle of a part tells. Both look for the same light, each counted by its share: a part's grows as it takes less of the
+// view than a ray stands for, and a ray's is the rest. Included after gi-block.fxs.
+#include "numbers.fxs"
+
+// A part (GpuGlow): its middle (xyz) and how round it is (w: nought for a box, one for a ball); each axis of its mesh in the
+// world (xyz) and how much of its area shows from that way (w), and how much shows from the other way (xyz), in square
+// metres; the area a part of its instance has on average (against.w), which the shares go by; four places on its material's
+// pictures; its material and its instance.
+struct GlowPart {
+    vec4 place;
+    vec4 along_x;
+    vec4 along_y;
+    vec4 along_z;
+    vec4 against;
+    vec4 first_uvs;
+    vec4 second_uvs;
+    uint material;
+    uint instance;
+    uint unused_x;
+    uint unused_y;
+}
+
+// The parts a probe asks a turn, one ray each: every one where there are no more.
+const uint glow_rays = 16u;
+// What a probe keeps of a turn's asking: what each part asked gave it (rgb) and the part (a), and after those how much light all
+// the parts would give it were nothing in the way (r).
+const uint glow_answers = 17u;
+// A sphere's part a ray of a probe stands for, inverted.
+const float rays_a_steradian = float(gi_probe_rays) / 12.566371;
+// How many rays must be to meet a part for them to tell of it as well as asking it does: of fewer, now more and now
+// less meet it than should, and the light by it would flicker.
+const float rays_as_good = 4.0;
+
+// How many of a probe's rays would meet a part of an area from so far, on average, against as many as tell of it as well.
+float glow_rays_met(float area, float distance_squared) {
+    return 0.5 * area * rays_a_steradian / (rays_as_good * max(distance_squared, least_squared));
+}
+
+// How much of a part shows along one axis of its mesh.
+float glow_shown(vec4 along, float against, float round_share, vec3 toward) {
+    float facing = dot(along.xyz, toward);
+    return (facing > 0.0 ? along.w : against) * mix(abs(facing), facing * facing, round_share);
+}
+
+// The share of the light a ray brings of what it met glowing: all of it where the probes ask nothing of that.
+float glow_share_of_rays(float area, float distance_squared) {
+    float met = glow_rays_met(area, distance_squared);
+    return area > 0.0 ? met / (1.0 + met) : 1.0;
+}

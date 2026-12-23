@@ -22,3 +22,13 @@ float field_owner(int cascade, vec3 p) {
     }
     return owner;
 }
+
+// How near its end, in voxels, a ray may be stopped and still have come to it: the field holds a thin thing no better.
+const float near_enough = 1.0;
+
+// Whether a ray comes to what glows `far` along it, of an instance. Included after gi-trace.fxs.
+bool glow_reached(vec3 origin, vec3 dir, float far, uint instance) {
+    vec2 ended = field_march(origin, dir, far);
+    return ended.y < 0.5 || ended.y > 2.5 || far - ended.x < near_enough * gi_field_cascades[field_last_cascade].w
+        || field_owner(field_last_cascade, origin + dir * ended.x) == float(instance);
+}

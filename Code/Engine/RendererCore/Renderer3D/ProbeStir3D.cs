@@ -8,8 +8,8 @@ using Fluxion.Ecs;
 namespace Fluxion.Renderer3D;
 
 /// <summary>Where the light changed of late, for the probes there to follow it faster than their hysteresis lets them:
-/// round what moved, came or went in the distance field, round a light that changed (everywhere for a sun), and
-/// everywhere when the sky did. Each light has a box of its own, and so have the field and the sky. What changed just now
+/// round what moved, came or went in the distance field, round a light that changed (everywhere for a sun) or what glows, and
+/// everywhere when the sky did. Each light has a box of its own, and so have the field, what glows and the sky. What changed just now
 /// every probe in its box follows; what goes on changing, a flashlight in a shaking hand or a fan, only those whose own
 /// rays, sent the same way twice, tell that it reaches them (gi-probe-blend.fxs), so that the others keep their light
 /// still.</summary>
@@ -19,10 +19,17 @@ internal sealed class ProbeStir3D
     /// elsewhere over so many frames after it stops; and what a probe lit again after it missed a turn keeps.</summary>
     public const float Hysteresis = 0.85f;
     public const int Frames = 30;
+    /// <summary>What they keep of it as what glows is switched: most of a room's light is what its walls hand round, which would
+    /// linger long after the glow that it was of.</summary>
+    private const float SwitchedHysteresis = 0.7f;
+    /// <summary>The frames after a change before they are eased back: a room's walls hand the light round for so long.</summary>
+    private const int Settling = 60;
     /// <summary>The frames without a change after which one that went on is taken to have ended.</summary>
     private const int StillFrames = 3;
     /// <summary>How far past what moved its probes are stirred, as much as it is large, and at least, in metres.</summary>
     private const float Reach = 1, LeastReach = 2;
+    /// <summary>How far round what glows otherwise its probes are stirred, in metres: about as far as it lights a room.</summary>
+    private const float GlowReach = 10;
     private const float Everywhere = 1e18f;
     /// <summary>The boxes the shaders are given: more changes than that at once share them.</summary>
     private const int MostBoxes = 4;
@@ -47,13 +54,13 @@ internal sealed class ProbeStir3D
 
     /// <summary>One thing that changes the light: where it did over the last frames, for how long it has gone on, and how
     /// long ago it last did.</summary>
-    private sealed class Change
+    private sealed class Change(float beginning = Hysteresis)
     {
         private Box _lately = new(), _before = new();
         private int _gathered, _lasted;
-        private int _ago = Frames + 1;
+        private int _ago = Settling + Frames + 1;
 
-        public bool IsOver => _ago > Frames;
+        public bool IsOver => _ago > Settling + Frames;
         public Box Where => _lately.With(_before);
 
         public void Happens(in Box box)
@@ -76,7 +83,7 @@ internal sealed class ProbeStir3D
         }
 
         /// <summary>What the probes there keep of their last light, against <paramref name="hysteresis"/> elsewhere.</summary>
-        public float Keep(float hysteresis) => MathF.Min(float.Lerp(Hysteresis, hysteresis, MathF.Max(_ago, 0) / (float)Frames), hysteresis);
+        public float Keep(float hysteresis) => MathF.Min(_lasted < Frames ? beginning : float.Lerp(Hysteresis, hysteresis, MathF.Max(_ago - Settling, 0) / (float)Frames), hysteresis);
 
         /// <summary>How surely every probe there is to follow it, whatever its rays tell: wholly as it begins and once it has
         /// ended, less and less while it goes on.</summary>
@@ -93,7 +100,7 @@ internal sealed class ProbeStir3D
 
     private readonly Dictionary<EntityId, Light> _lights = [];
     private readonly List<EntityId> _gone = [];
-    private readonly Change _field = new(), _sky = new();
+    private readonly Change _field = new(), _glow = new(SwitchedHysteresis), _sky = new();
     private readonly (Box Where, float Keep, float Sure)[] _boxes = new (Box, float, float)[MostBoxes];
     private int _boxCount;
     private uint _frame;
@@ -103,6 +110,7 @@ internal sealed class ProbeStir3D
     {
         _frame++;
         _field.Pass();
+        _glow.Pass();
         _sky.Pass();
         foreach (var light in _lights.Values) light.Change.Pass();
         var moved = new Box(fields.MovedLow, fields.MovedHigh);
@@ -112,6 +120,8 @@ internal sealed class ProbeStir3D
             var margin = new Vector3(MathF.Max(MathF.Max(size.X, MathF.Max(size.Y, size.Z)) * Reach, LeastReach));
             _field.Happens(new Box(moved.Low - margin, moved.High + margin));
         }
+        var relit = new Box(fields.Glows.RelitLow, fields.Glows.RelitHigh);
+        if (!relit.IsNone) _glow.Happens(new Box(relit.Low - new Vector3(GlowReach), relit.High + new Vector3(GlowReach)));
         LookAtLights(world);
         var sky = new HashCode();
         foreach (var chunk in world.Entities.Query<Environment3D>())
@@ -183,6 +193,7 @@ internal sealed class ProbeStir3D
     {
         _boxCount = 0;
         Take(_field, hysteresis);
+        Take(_glow, hysteresis);
         Take(_sky, hysteresis);
         foreach (var light in _lights.Values) Take(light.Change, hysteresis);
         for (var at = 0; at < MostBoxes; at++)

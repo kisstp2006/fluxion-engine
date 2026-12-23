@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What glows (gi-glow-light-body.fxs), its pictures from the layers of one array, where there is no table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "features.fxs"
+#include "gi-block.fxs"
+
+#include "pictures-array.fxs"
+
+#include "gi-glow-light-body.fxs"
