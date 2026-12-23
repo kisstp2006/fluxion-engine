@@ -21,7 +21,7 @@ static class Views
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, WorldOnMesh];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [CameraOnSprite, CameraThatSmears, WorldOnMesh];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -55,6 +55,53 @@ static class Views
         camera.Remove<RenderView3D>();
         Draw(stage, 1);
         check(!graphics.Views.TryGet(camera.Id, out _), $"{path}: and lets it go with its component");
+    }
+
+    /// <summary>A camera's view of a box that turns from red to green in one frame: at once where none of the last picture
+    /// stays, and where half stays, half red in the next picture, a quarter in the one after, and none in the end. The first
+    /// picture it draws has nothing under it to stay.</summary>
+    private static void CameraThatSmears(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float half = 0.5f;
+        const int settling = 12, rounding = 3;
+        using var stage = Dark(graphics, files, path, out _);
+        var paint = Unlit(stage, "changing", Vector3.UnitX);
+        stage.Place(stage.Mesh("box", Mesh3D.Box(new Vector3(40, 40, 1), paint)), new Vector3(0, 0, 80));
+        var camera = stage.World.Spawn(new Transform3D { Position = new Vector3(0, 0, 60), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) },
+            new Camera3D(), RenderView3D.Of(Side, Side) with { Persistence = half }, Exposure3D.At(MathF.Log2(1 / 1.2f)));
+
+        (int Red, int Green) See(int frames)
+        {
+            Draw(stage, frames);
+            if (!graphics.Views.TryGet(camera.Id, out var view)) return default;
+            var seen = new byte[Side * Side * 4];
+            graphics.Device.ReadTexture(view.Texture, seen);
+            var middle = (int)(Side / 2 * Side + Side / 2) * 4;
+            return (seen[middle], seen[middle + 1]);
+        }
+
+        void Turn(Vector3 color)
+        {
+            var material = stage.Resources.Get(paint)!;
+            material.Color = new Vector4(color, 1);
+            material.Changed();
+        }
+
+        var first = See(1);
+        var red = See(settling);
+        check(Math.Abs(first.Red - red.Red) <= rounding && Limit.Above(red.Red, 100) && red.Green == 0,
+              $"{path}: a camera that keeps half of its last picture has nothing to keep in its first ({first}, then {red})");
+        Turn(Vector3.UnitY);
+        var (next, after, settled) = (See(1), See(1), See(settling));
+        check(Limit.AtMost(Math.Abs(next.Red - red.Red * half), rounding) && Limit.Above(next.Green, rounding),
+              $"{path}: what it saw stays by half in its next picture {next}");
+        check(Limit.AtMost(Math.Abs(after.Red - red.Red * half * half), rounding), $"{path}: by a quarter in the one after {after}");
+        check(settled.Red <= rounding && Limit.AtMost(Math.Abs(settled.Green - red.Red), rounding), $"{path}: and not at all in the end {settled}");
+        camera.Get<RenderView3D>().Value.Persistence = 0;
+        See(1);
+        Turn(Vector3.UnitX);
+        next = See(1);
+        check(next.Green == 0 && Limit.AtMost(Math.Abs(next.Red - red.Red), rounding), $"{path}: one that keeps nothing shows only what it sees {next}");
     }
 
     /// <summary>A 2D world's picture, green on its left and blue on its right, on a quad beside it: green on the quad's

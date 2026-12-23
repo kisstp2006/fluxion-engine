@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The picture a camera drew last, laid over its new one pixel for pixel, at the share of it that stays.
+
+texture2d picture : 0;
+
+uniform Keep : 0 {
+    // The share that stays, in x.
+    vec4 share;
+}
+
+vertex {
+    vec2 corner = vec2(float((vertex_index << 1) & 2), float(vertex_index & 2));
+    position = vec4(corner * 2.0 - vec2(1.0), 0.0, 1.0);
+}
+
+fragment {
+    target = vec4(texel_fetch(picture, ivec2(frag_coord.xy), 0).rgb, share.x);
+}

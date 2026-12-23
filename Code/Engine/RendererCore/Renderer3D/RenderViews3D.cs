@@ -19,15 +19,20 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         /// <summary>The picture shown, and the one drawn next.</summary>
         public Texture Shown, Drawn;
         public uint Width, Height;
+        /// <summary>Whether the picture shown was drawn at this size.</summary>
+        public bool HasPicture;
+        /// <summary>The share of the picture shown that stays in the next, for the shader.</summary>
+        public GpuBuffer Share;
         /// <summary>The last frames its camera had a view in, and was drawn in.</summary>
         public long AskedFrame, DrawnFrame;
     }
 
     private readonly Dictionary<EntityId, View> _views = [];
-    private readonly List<(EntityId Id, uint Width, uint Height)> _asked = [];
+    private readonly List<(EntityId Id, uint Width, uint Height, float Persistence)> _asked = [];
     private readonly List<EntityId> _resting = [];
     private readonly List<EntityId> _gone = [];
     private GraphicsDevice? _graphics;
+    private KeptPictures3D? _kept;
     private long _frame;
 
     public IEnumerable<SceneRenderer3D> Renderers => _views.Values.Select(view => view.Renderer);
@@ -43,11 +48,13 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             var asked = chunk.Column<RenderView3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < asked.Length; row++)
-                if (asked[row].Active) _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1)));
+                if (asked[row].Active)
+                    _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1),
+                                Math.Clamp(asked[row].Persistence, 0, RenderView3D.MostPersistence)));
                 else _resting.Add(entities[row]);
         }
         var madeOne = false;
-        foreach (var (id, width, height) in _asked)
+        foreach (var (id, width, height, persistence) in _asked)
         {
             if (!_views.TryGetValue(id, out var view))
             {
@@ -61,12 +68,13 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
                 graphics.Views.Forget(id);
                 DestroyPictures(graphics.Device, view);
                 (view.Shown, view.Drawn) = (MakePicture(graphics.Device, width, height), MakePicture(graphics.Device, width, height));
-                (view.Width, view.Height) = (width, height);
+                (view.Width, view.Height, view.HasPicture) = (width, height, false);
             }
             view.AskedFrame = view.DrawnFrame = _frame;
             view.Renderer.World = world;
             owner.CopySettingsTo(view.Renderer);
             view.Renderer.Render(graphics, new RenderTarget(default, view.Drawn, width, height, Color4.Black));
+            if (persistence > 0 && view.HasPicture) Keep(graphics, view, persistence);
         }
         // One not active keeps its last picture, and its renderer for when it is active again.
         foreach (var id in _resting)
@@ -84,8 +92,17 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         {
             if (view.DrawnFrame != _frame) continue;
             (view.Shown, view.Drawn) = (view.Drawn, view.Shown);
+            view.HasPicture = true;
             graphics.Views.Publish(id, view.Shown, view.Width, view.Height);
         }
+    }
+
+    /// <summary>Leaves a share of the picture shown in the one just drawn.</summary>
+    private void Keep(GraphicsDevice graphics, View view, float persistence)
+    {
+        _kept ??= new KeptPictures3D(graphics);
+        if (view.Share.IsNone) view.Share = _kept.MakeShare();
+        _kept.Keep(view.Shown, view.Drawn, view.Width, view.Height, persistence, view.Share);
     }
 
     private static Texture MakePicture(Device device, uint width, uint height) => device.CreateTexture(new TextureDesc
@@ -103,7 +120,11 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
     {
         var view = _views[id];
         _graphics?.Views.Forget(id);
-        if (_graphics is { } graphics) DestroyPictures(graphics.Device, view);
+        if (_graphics is { } graphics)
+        {
+            DestroyPictures(graphics.Device, view);
+            if (!view.Share.IsNone) graphics.Device.Destroy(view.Share);
+        }
         view.Renderer.Dispose();
         _views.Remove(id);
     }
@@ -113,5 +134,6 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
         _gone.Clear();
         _gone.AddRange(_views.Keys);
         foreach (var id in _gone) Remove(id);
+        _kept?.Dispose();
     }
 }
