@@ -14,6 +14,7 @@ namespace Fluxion.Renderer3D;
 ///   "normal_texture": "uid://…", "metallic_roughness_texture": "uid://…", "occlusion_texture": "uid://…",
 ///   "emission": [1, 0.6, 0.2], "emission_texture": "uid://…", "emission_luminance": 300,
 ///   "transparency": "scissor", "alpha_scissor_threshold": 0.5, "cull": "disabled", "uv_scale": [2, 2],
+///   "clearcoat": 1, "clearcoat_roughness": 0.1, "transmission": 0.5, "thickness": 0.01, "anisotropy": 0.8, "anisotropy_rotation": 0.5,
 ///   "openpbr": { "coat_weight": 1, "coat_roughness": 0.1 },
 ///   "shader": "uid://…", "shader_values": { "glow": 40, "tint": [1, 0.9, 0.8, 1] } }
 /// </code>
@@ -82,6 +83,12 @@ public sealed class MaterialFile
                 case "emission_luminance": luminance = value.GetSingle(); break;
                 case "emission_texture": Give(value, PictureUse.Colour, (made, picture) => made.EmissionPicture = picture); break;
                 case "ior": material.Ior = value.GetSingle(); break;
+                case "clearcoat": material.Clearcoat = value.GetSingle(); break;
+                case "clearcoat_roughness": material.ClearcoatRoughness = value.GetSingle(); break;
+                case "transmission": material.Transmission = value.GetSingle(); break;
+                case "thickness": material.Thickness = value.GetSingle(); break;
+                case "anisotropy": material.Anisotropy = value.GetSingle(); break;
+                case "anisotropy_rotation": material.AnisotropyRotation = value.GetSingle(); break;
                 case "transparency":
                     material.AlphaMode = value.GetString() switch { "alpha" => AlphaMode3D.Blend, "scissor" => AlphaMode3D.Mask, _ => AlphaMode3D.Opaque };
                     break;
