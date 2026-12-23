@@ -24,6 +24,13 @@ static class Readying
             fresh.Draw();
             expected = Show(fresh, Given(fresh));
         }
+        // One after the other: a small card has no room for two renderers' tables of pictures.
+        Scene(graphics, files, path, expected, check);
+        Model(graphics, files, path, expected, check);
+    }
+
+    private static void Scene(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, byte[] expected, Action<bool, string> check)
+    {
         using var stage = Lighting.Lit(graphics, files, path, out _);
         stage.Draw();
         var boxes = Given(stage);
@@ -49,6 +56,26 @@ static class Readying
         var readied = Show(stage, boxes);
         check(stage.Renderer.Materials.WrittenRevision == written && pool.Revision == revision, $"{path}: its first frame puts no material or mesh there");
         check(Limit.AtMost(Pictures.Differing(readied, expected), 0), $"{path}: and draws what one given it all at once does");
+    }
+
+    /// <summary>A model taken in step by step beside the frames: none of them is left to put its meshes or materials there.</summary>
+    private static void Model(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, byte[] expected, Action<bool, string> check)
+    {
+        using var stage = Lighting.Lit(graphics, files, path, out _);
+        stage.Draw();
+        var boxes = Given(stage);
+        var (renderer, pool) = (stage.Renderer, stage.Renderer.Pool);
+        var (calls, last, held) = (0, 0f, false);
+        while (last < 1 && calls++ < MostCalls)
+        {
+            last = renderer.Ready(boxes, TimeSpan.Zero);
+            var (written, revision) = (renderer.Materials.WrittenRevision, pool.Revision);
+            stage.Draw();
+            held |= renderer.Materials.WrittenRevision != written || pool.Revision != revision;
+        }
+        check(last >= 1 && calls > Boxes, $"{path}: a model is taken in one thing a call, all in the end: {calls} calls, {last}");
+        check(!held, $"{path}: and the frames between find nothing of it left to put on the GPU");
+        check(Limit.AtMost(Pictures.Differing(Show(stage, boxes), expected), 0), $"{path}: and it is drawn as one given all at once");
     }
 
     /// <summary>A model's boxes as an importer leaves them: parts of one file, each with a material and a picture.</summary>
