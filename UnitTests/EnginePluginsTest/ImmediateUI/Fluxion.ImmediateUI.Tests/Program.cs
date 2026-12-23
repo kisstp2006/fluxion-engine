@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The tool interface with no window: drawn over the frame on the CPU, its
 // windows opened, a command run from its console, the developer console with
-// the log in it, a frame with every window shut taking no memory, and a
-// script's windows drawn through the scripting API's Gui.
+// the log in it, a frame with every window shut taking no memory, a script's
+// windows drawn through the scripting API's Gui, and the menu's way to the
+// About window, whose credits and links it goes through with the mouse.
 using Fluxion.Animation.Animators;
 using Fluxion.Animation.Clips;
 using Fluxion.Core.Application;
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
+using Fluxion.Core.Credits;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.Scripting;
 using Fluxion.Plugins.ImmediateUI;
+using Gui = Fluxion.Gui.Gui;
 
 const int Width = 960;
 const int Height = 640;
@@ -64,6 +68,8 @@ try
     for (var settle = 0; settle < 3; settle++) application.RunFrame();
     Check(!tools.Showing, "and no frame is made once it stops");
 
+    About(application, tools);
+
     tools.Console.Open = tools.Metrics.Open = tools.Profile.Open = true;
     CommandWindow.Run(application.Console, "test_said 7");
     Check(said.Value == 7, "a command run from the console");
@@ -96,6 +102,79 @@ finally
 {
     CVars.Unregister(said);
 }
+
+// The menu bar's last menu opens the About window, which has the credits, and a click on a link opens it.
+void About(GameApplication application, ToolInterface tools)
+{
+    const float barMiddle = 10, step = 6;
+    void Frames(int count)
+    {
+        for (var frame = 0; frame < count; frame++) application.RunFrame();
+    }
+    void Click(float x, float y)
+    {
+        var io = Gui.GetIO();
+        io.AddMousePosEvent(x, y);
+        Frames(2);
+        io.AddMouseButtonEvent(0, true);
+        Frames(2);
+        io.AddMouseButtonEvent(0, false);
+        Frames(2);
+    }
+
+    Check(!tools.About.Open && !tools.About.ShownWithConsole, "the About window comes only when it is asked for");
+    tools.MenuOpen = true;
+    Frames(3);
+    for (float x = Width / 2; x > 0 && !tools.About.Open; x -= step)
+    {
+        Click(x, barMiddle);
+        Click(x + step, 3 * barMiddle + step);
+        Gui.GetIO().AddMousePosEvent(Width - 1, Height - 1);
+    }
+    Check(tools.About.Open, "the last menu's entry opens it");
+    Check(Gui.GetFont().HasGlyph(Icons.InfoCircle[0]), "with its icon, from the engine's own font");
+    var drewRocket = 0;
+    void Rocket()
+    {
+        Gui.Text(Icons.Rocket);
+        drewRocket++;
+    }
+    tools.Draw += Rocket;
+    Frames(3);
+    tools.Draw -= Rocket;
+    Check(drewRocket == 3 && Gui.GetFont().HasGlyph(Icons.Rocket[0]), "a game's windows have every other icon too");
+
+    Frames(30);
+    var open = GC.GetAllocatedBytesForCurrentThread();
+    application.RunFrame();
+    var openBytes = GC.GetAllocatedBytesForCurrentThread() - open;
+    Check(openBytes == 0, $"a frame with the About window open takes no memory, and this took {openBytes} bytes");
+    application.Graphics!.SaveCapture(Path.Combine(folder, "about.png"));
+    var (place, size) = (tools.About.Place, tools.About.Size);
+    var pixels = application.Graphics.ReadPixels();
+    var bright = 0;
+    for (var y = (int)place.Y + 24; y < place.Y + size.Y / 3; y++)
+        for (var x = (int)place.X; x < place.X + size.X; x++)
+            if (pixels.AsSpan((y * Width + x) * 4, 3).IndexOfAnyExceptInRange((byte)200, byte.MaxValue) < 0) bright++;
+    Check(bright > 2000, $"it has the logo: {bright} bright pixels");
+
+    string? followed = null;
+    Gui.GetIO().PlatformOpenInShellFn = link =>
+    {
+        followed = link;
+        return true;
+    };
+    var at = place.Y + 24;
+    for (; followed is null && at < place.Y + size.Y; at += step) Click(place.X + 20, at);
+    Check(followed == EngineCredits.Engine.Link, $"its first link is the engine's own: {followed}");
+    var before = Gui.GetDrawData().TotalVtxCount;
+    for (; Gui.GetDrawData().TotalVtxCount < before + 1000 && at < place.Y + size.Y; at += step) Click(place.X + 20, at);
+    Check(Gui.GetDrawData().TotalVtxCount >= before + 1000, "and a click on a licence opens its text");
+    application.Graphics.SaveCapture(Path.Combine(folder, "licence.png"));
+    tools.About.Open = tools.MenuOpen = false;
+    Frames(3);
+}
+
 var picture = Fluxion.Image.Image.DecodeFile(capture);
 var lit = 0;
 for (var at = 0; at < picture.Pixels.Length; at += 4)

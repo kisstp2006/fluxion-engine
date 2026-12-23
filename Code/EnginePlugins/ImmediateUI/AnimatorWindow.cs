@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Animators;
 using Fluxion.Core.Application;
+using Fluxion.Core.Graphics;
 using Fluxion.Gui;
 
 namespace Fluxion.Plugins.ImmediateUI;
@@ -18,6 +19,7 @@ public sealed class AnimatorWindow : ToolWindow
     private int _picked = -1;
 
     public override string Title => "Animators";
+    public override string Icon => Icons.Film;
     protected internal override Vector2 FirstPlace => new(520, 460);
     protected internal override Vector2 FirstSize => new(460, 420);
 

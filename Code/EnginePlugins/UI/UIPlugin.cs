@@ -143,6 +143,7 @@ public sealed class UserInterface : GameService
         {
             _assets = new InterfaceAssets(_application.Files, _application.Resources, primary);
             if (OperatingSystem.IsWindows() && File.Exists(WindowsEmojiFont)) _assets.AddFallback(WindowsEmojiFont);
+            _assets.AddFallback(new FontFace(Icons.Font));
             Ui.SetMeasurer(&Measure, &LineHeight, (void*)_assets.Context);
             if (_application.Graphics is { } graphics)
             {

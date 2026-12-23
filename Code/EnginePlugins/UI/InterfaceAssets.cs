@@ -96,6 +96,13 @@ internal sealed class InterfaceAssets(GameFiles files, ResourceManager resources
         if (slot != 0 && !_fallbacks.Contains(slot)) _fallbacks.Add(slot);
     }
 
+    /// <summary>A font whose characters are drawn wherever the text's own has none.</summary>
+    public void AddFallback(Font font)
+    {
+        _fallbacks.Add((ushort)_faces.Count);
+        _faces.Add(font);
+    }
+
     public float Measure(ushort font, float size, ReadOnlySpan<byte> text)
     {
         var primary = Face(font);

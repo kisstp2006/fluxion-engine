@@ -19,6 +19,10 @@ public enum ConsoleSlot : byte { None, Stats, Console, Log, Settings }
 public abstract class ToolWindow
 {
     public abstract string Title { get; }
+    /// <summary>Its icon in the menu: one of <see cref="Icons"/>, or empty for none.</summary>
+    public virtual string Icon => "";
+    /// <summary>What the menu calls it.</summary>
+    internal string MenuLabel => field ??= Icon + ToolInterface.AfterIcon + Title;
     /// <summary>Open by itself, with or without the developer console: what its own key turns over.</summary>
     public bool Open { get; set; }
     /// <summary>Shown while the developer console is open: what the menu's <c>Windows</c> turns over.</summary>
@@ -49,6 +53,16 @@ public sealed class ToolInterface : GameService
     private const float StatsShare = 0.25f, ConsoleShare = 0.45f;
     /// <summary>How many frames are made after a script last drew, so one that draws each frame always has one.</summary>
     private const int ScriptFrames = 2;
+    /// <summary>How far an icon goes down to have its middle at that of the words' capitals, in the font's pixels.</summary>
+    private const float IconDrop = 1;
+    /// <summary>What is between an icon and the words after it.</summary>
+    internal const string AfterIcon = "  ";
+    private const string ConsoleLabel = Icons.Terminal + AfterIcon + "Developer console", ConsoleWindowLabel = Icons.Window + AfterIcon + "Console window",
+        ClearConsoleLabel = Icons.Trash + AfterIcon + "Clear console", ClearLogLabel = Icons.DocumentList + AfterIcon + "Clear log",
+        ClearErrorsLabel = Icons.WarningTriangle + AfterIcon + "Clear errors on screen", QuitLabel = Icons.ExitRight + AfterIcon + "Quit",
+        ResetLayoutLabel = Icons.WindowContent + AfterIcon + "Reset layout";
+    /// <summary>The menu's own icons, which are there the first time it opens; any other is made when text first has it.</summary>
+    private const string MenuIcons = Icons.Terminal + Icons.Window + Icons.Trash + Icons.DocumentList + Icons.WarningTriangle + Icons.ExitRight + Icons.WindowContent;
 
     private readonly GameApplication _application;
     private readonly ImmediateUISettings _settings;
@@ -80,6 +94,7 @@ public sealed class ToolInterface : GameService
         Settings = Add(new SettingsWindow());
         Profile = Add(new ProfileWindow { ShownWithConsole = false });
         Animators = Add(new AnimatorWindow { ShownWithConsole = false });
+        About = Add(new AboutWindow { ShownWithConsole = false });
     }
 
     public CommandWindow Console { get; }
@@ -88,6 +103,7 @@ public sealed class ToolInterface : GameService
     public MetricsWindow Metrics { get; }
     public ProfileWindow Profile { get; }
     public AnimatorWindow Animators { get; }
+    public AboutWindow About { get; }
     public IReadOnlyList<ToolWindow> Windows => _windows;
 
     /// <summary>Whether the developer console is open: the menu bar and the windows shown with it.</summary>
@@ -169,6 +185,7 @@ public sealed class ToolInterface : GameService
         var gui = _gui = Gui.CreateContext();
         gui.IO.FontGlobalScale = _settings.Scale;
         gui.IO.IniFilename = null;
+        AddIcons(gui.FontAtlas);
         if (_application.Graphics is { } graphics)
         {
             _renderer = new GuiRhiRenderer(graphics.Device, new GuiRhiRendererOptions(GraphicsDevice.ColorFormat));
@@ -176,6 +193,15 @@ public sealed class ToolInterface : GameService
         }
         if (_application.Window is { } window) _backend = new GuiPlatformBackend(_application.Context, window, gui);
         return gui;
+    }
+
+    /// <summary>The engine's icons as characters of the tools' font.</summary>
+    private void AddIcons(GuiFontAtlas atlas)
+    {
+        atlas.AddFontDefault();
+        if (!TrueTypeFont.TryLoad(Icons.Font, out var icons)) return;
+        var atOnce = MenuIcons.Concat(_windows.SelectMany(window => window.Icon)).Distinct();
+        atlas.AddFont(new GuiTrueTypeFontSource(icons, nameof(Icons)) { CharacterRanges = [.. atOnce.Select(icon => (icon, icon))] }, config: new() { MergeMode = true, GlyphOffset = new(0, IconDrop) });
     }
 
     private bool OnEvent(in Event happened)
@@ -329,31 +355,36 @@ public sealed class ToolInterface : GameService
         {
             foreach (var window in _windows)
             {
-                if (window == Console) continue;
+                if (window == Console || window == About) continue;
                 var shown = window.ShownWithConsole;
-                if (Gui.MenuItem(window.Title, null, ref shown)) window.ShownWithConsole = shown;
+                if (Gui.MenuItem(window.MenuLabel, null, ref shown)) window.ShownWithConsole = shown;
             }
             Gui.Separator();
-            if (Gui.MenuItem("Reset layout")) ResetLayout();
+            if (Gui.MenuItem(ResetLayoutLabel)) ResetLayout();
             Gui.EndMenu();
         }
         if (Gui.BeginMenu("Actions"))
         {
-            if (Gui.MenuItem("Developer console", "F1", ConsoleOpen)) ConsoleOpen = !ConsoleOpen;
+            if (Gui.MenuItem(ConsoleLabel, "F1", ConsoleOpen)) ConsoleOpen = !ConsoleOpen;
             // Ticked by what is there, which the command line may have decided; changing it is kept for the next start.
             var system = ConsoleWindow.HasWindow;
-            if (Gui.MenuItem("Console window", null, ref system, ConsoleWindow.IsSupported))
+            if (Gui.MenuItem(ConsoleWindowLabel, null, ref system, ConsoleWindow.IsSupported))
             {
                 if (system) ConsoleWindow.Open();
                 else ConsoleWindow.Close();
                 ConsoleWindow.ShowConsole.Value = system;
             }
             Gui.Separator();
-            if (Gui.MenuItem("Clear console")) _application.Console.Execute("clear");
-            if (Gui.MenuItem("Clear log")) Log.Clear();
-            if (Gui.MenuItem("Clear errors on screen")) _application.Errors.Clear();
+            if (Gui.MenuItem(ClearConsoleLabel)) _application.Console.Execute("clear");
+            if (Gui.MenuItem(ClearLogLabel)) Log.Clear();
+            if (Gui.MenuItem(ClearErrorsLabel)) _application.Errors.Clear();
             Gui.Separator();
-            if (Gui.MenuItem("Quit")) _application.RequestQuit();
+            if (Gui.MenuItem(QuitLabel)) _application.RequestQuit();
+            Gui.EndMenu();
+        }
+        if (Gui.BeginMenu("Help"))
+        {
+            if (Gui.MenuItem(About.MenuLabel, null, About.Open)) About.Open = !About.Open;
             Gui.EndMenu();
         }
         var height = Gui.GetFrameHeight();
@@ -402,6 +433,7 @@ public sealed class ToolInterface : GameService
         if (!disposing) return;
         Log.Detach();
         ConsoleOpen = false;
+        About.Release();
         _backend?.Dispose();
         _renderer?.Dispose();
         _gui?.Dispose();

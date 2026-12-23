@@ -197,6 +197,16 @@ if (args.Length > 1)
     game.HudScript.Health = 42;
     game.HudScript.Reloading = game.HudScript.Hit = false;
 }
+// Two characters no font has are drawn alike.
+byte[] Drawn(string text)
+{
+    game.Button.SetUiText(text);
+    application.RunFrame();
+    return application.Graphics!.ReadPixels();
+}
+var worded = game.Button.UiText();
+Check.That(Drawn("\uF7FE").AsSpan().SequenceEqual(Drawn("\uF7FF")) && !Drawn(Icons.Home).AsSpan().SequenceEqual(Drawn(Icons.Rocket)), "a control's text can have the engine's icons");
+Drawn(worded);
 Check.That(application.Plugins.Service<UserInterface>().DrawCalls > 0, "RHI submitted UI batches");
 // Not with the HUD: its fixture script formats new strings every frame, as the game's own script does.
 if (args.Length <= 1)

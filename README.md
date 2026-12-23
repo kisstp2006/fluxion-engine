@@ -115,6 +115,16 @@ first GPU of each backend on its compute path alone, `FLUXION_TEST_GPU=0` takes 
 `FLUXION_TEST_GROUPS` names groups. The CI builds everything on Windows for each push and pull request,
 and runs the tests that need no GPU or headset, the 3D renderer's quick tier on WARP among them.
 
+### 🖼️ Icons
+
+`Icons` has 424 icons as characters of one font, which the tool interface and a game's own interface both draw text
+with: `$"{Icons.Rocket} Play"` is a button's text. They are the public domain [System UIcons](https://systemuicons.com/)
+by Corey Ginnivan. To add one, put its SVG under `Data/Base/Icons` and run the tool that makes the font and the names:
+
+```bash
+dotnet run --project Code/Tools/IconFontMaker -c Release -- Data/Base/Icons --code Code/Engine/Core/Graphics/Icons.Names.cs
+```
+
 ### 🎮 A game of your own
 
 ```bash
@@ -140,4 +150,7 @@ the models' licences.
 
 The engine is licensed MIT OR Apache-2.0, at your choice: see
 [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
-Third-party parts keep their own notices.
+Parts others made keep their own licences. [`Data/Base/Credits`](Data/Base/Credits) lists each with its author,
+its licence and what the engine has it for; a running game shows the list under **Help > About Fluxion** in the tool
+menu (F9), and `EngineCredits` gives it to a game's own credits. The Core tests fail on a font, a library or a
+`ThirdParty` folder that has no credit.

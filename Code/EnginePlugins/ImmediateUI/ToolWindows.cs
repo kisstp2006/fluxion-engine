@@ -3,6 +3,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Commands;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
 using Fluxion.Gui;
 
@@ -24,6 +25,7 @@ public sealed class CommandWindow : ToolWindow
     private bool _focus = true;
 
     public override string Title => "Console";
+    public override string Icon => Icons.Terminal;
     protected internal override ConsoleSlot Slot => ConsoleSlot.Console;
     protected internal override Vector2 FirstSize => new(640, 360);
 
@@ -82,6 +84,7 @@ public sealed class MetricsWindow : ToolWindow
     private long _allocatedBefore;
 
     public override string Title => "Metrics";
+    public override string Icon => Icons.Gauge;
     protected internal override ConsoleSlot Slot => ConsoleSlot.Stats;
     protected internal override Vector2 FirstPlace => new(20, 400);
     protected internal override Vector2 FirstSize => new(420, 300);
@@ -119,6 +122,7 @@ public sealed class ProfileWindow : ToolWindow
     private GameWorld? _measured;
 
     public override string Title => "Profile";
+    public override string Icon => Icons.GraphBar;
     protected internal override Vector2 FirstPlace => new(520, 20);
     protected internal override Vector2 FirstSize => new(420, 420);
 
@@ -168,6 +172,7 @@ public sealed class SettingsWindow : ToolWindow
     private string _filter = "";
 
     public override string Title => "Settings";
+    public override string Icon => Icons.Settings;
     protected internal override ConsoleSlot Slot => ConsoleSlot.Settings;
 
     protected internal override void DrawContents(GameApplication application)
@@ -221,6 +226,7 @@ public sealed class LogWindow : ToolWindow
     public LogWindow() => Log.AddWriter(_recorder);
 
     public override string Title => "Log";
+    public override string Icon => Icons.DocumentList;
     protected internal override ConsoleSlot Slot => ConsoleSlot.Log;
 
     /// <summary>Stops recording: the log no longer writes here.</summary>
