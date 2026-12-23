@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
@@ -11,9 +11,7 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>The world's mesh instances as the GPU keeps them, one after another: gathered from the entities with a
 /// <see cref="Transform3D"/> and a <see cref="MeshInstance3D"/>, and written again only where something changed.
-/// The entity store keeps no change ticks, so each chunk's transforms, instances and materials are compared, bytes at
-/// a time, with what they were last frame; a still chunk costs that one comparison. What hangs from a parent, or is
-/// drawn between fixed steps, is worked out every frame. Bent instances get two copies of their vertices in the pool,
+/// An instance keeps its slot for as long as it is drawn, and the slot of one that went is given to another. Bent instances get two copies of their vertices in the pool,
 /// the frame's and the last, their bones, their morph weights and their meshlets' bounds.</summary>
 internal sealed class GpuScene : IDisposable
 {
@@ -21,8 +19,6 @@ internal sealed class GpuScene : IDisposable
     private const float EvenScaleTolerance = 1e-3f;
     /// <summary>A work item's meshlets: a wave's lanes.</summary>
     internal const uint RunLength = 32;
-    /// <summary>Rows compared at once against what they were; a block that differs is compared row by row.</summary>
-    private const int CompareBlock = 32;
     /// <summary>Where an instance's flags keep its toon character, plus one (types.fxs's instance_character).</summary>
     internal const int CharacterShift = 24;
     internal const uint CharacterMask = 127u << CharacterShift;
@@ -34,9 +30,9 @@ internal sealed class GpuScene : IDisposable
         public int Mesh;
         /// <summary>The runs of meshlets its mesh hands culling, counted in <see cref="MeshletRuns"/>.</summary>
         public uint Runs;
-        public long MovedFrame;
-        public bool EveryFrame;
-        public bool Listed;
+        public long MovedFrame, RestyledFrame;
+        /// <summary>The frame it was last to be placed in.</summary>
+        public long DueFrame;
         public bool Waiting;
         /// <summary>A bent instance's sphere in its mesh's space, from its bones as they last were.</summary>
         public Vector4 LocalSphere;
@@ -60,9 +56,9 @@ internal sealed class GpuScene : IDisposable
     private int _lightmapRevision;
     private bool _lightmapsChanged;
     /// <summary>The material each entity's mesh is drawn with in place of its own and its Material3D's, the
-    /// engine's while it runs: a 2D world's screen; and whether it changed since the last gather.</summary>
+    /// engine's while it runs: a 2D world's screen; and those whose changed since the last gather.</summary>
     private readonly Dictionary<EntityId, Handle<Material>> _looks = [];
-    private bool _looksChanged;
+    private readonly List<EntityId> _looksChanged = [];
 
     /// <summary>Where each lightmapped instance's lightmap UVs go on the world's lightmap (times xy, plus zw), by its
     /// entity's id: a still instance whose mesh has lightmap UVs and is named here is lit by the lightmap. Every instance
@@ -80,17 +76,21 @@ internal sealed class GpuScene : IDisposable
 
     private Slot[] _slots = new Slot[FirstInstances];
     private int[] _slotOf = new int[FirstInstances];
-    private byte[] _mirror = [];
-    private readonly List<int> _chunkStarts = [];
-    private readonly List<int> _everyFrame = [];
-    private readonly List<int> _waiting = [];
+    private TransformChanges3D? _moves;
+    private readonly ComponentChanges<MeshInstance3D> _meshes = new();
+    private readonly ComponentChanges<Material3D> _materialsOf = new();
+    /// <summary>The slots to place this frame, and those waiting for a mesh or a material that is still loading.</summary>
+    private readonly List<int> _due = [], _waiting = [];
+    /// <summary>The slots nothing is in, and those given up this frame: free from the next, so that what follows the slots
+    /// sees each stand empty once.</summary>
+    private readonly Stack<int> _free = new();
+    private readonly List<int> _givenUp = [];
     private readonly List<int> _movedLast = [], _movedNow = [];
     private readonly List<int> _bent = [];
     // One bit per slot. Visit transparent instances in slot order without reading every transform.
     private ulong[] _after = [];
     // One bit per slot whose mesh has toon surfaces.
     private ulong[] _toon = [];
-    private ulong _structure = ulong.MaxValue;
     private GameWorld? _world;
     private long _frame;
     /// <summary>The vertices or meshlets a group of the skinning and bounding passes takes.</summary>
@@ -115,6 +115,8 @@ internal sealed class GpuScene : IDisposable
     public GpuList<GpuBoundsJob> BoundsJobs { get; }
     public GpuList<Vector4> Bounds { get; }
     public int Count => Instances.Count;
+    /// <summary>The slots an instance is in.</summary>
+    public int Taken => Instances.Count - _free.Count - _givenUp.Count;
     /// <summary>The groups across the skinning and bounding dispatches: the most any job has.</summary>
     public int SkinChunks => _maxSkinChunks;
     public int BoundsChunks => _maxBoundsChunks;
@@ -143,6 +145,27 @@ internal sealed class GpuScene : IDisposable
     /// <summary>The slots whose instance was shown, hidden, given another material or shadow this frame without moving.</summary>
     internal List<int> RestyledThisFrame { get; } = [];
     internal List<int> BentSlots => _bent;
+    /// <summary>Lists the slots whose instance moved, came or was bent after the frame <paramref name="since"/>, and those
+    /// restyled where they stand: for what follows the scene without drawing every frame of it.</summary>
+    internal void ChangedSince(long since, List<int> moved, List<int> restyled)
+    {
+        moved.Clear();
+        restyled.Clear();
+        if (since == _frame - 1)
+        {
+            moved.AddRange(MovedThisFrame);
+            foreach (var slot in _bent)
+                if (_slots[slot].BentFrame == _frame) moved.Add(slot);
+            restyled.AddRange(RestyledThisFrame);
+            return;
+        }
+        for (var slot = 0; slot < Count; slot++)
+        {
+            if (ChangedFrame(slot) > since) moved.Add(slot);
+            if (_slots[slot].RestyledFrame > since) restyled.Add(slot);
+        }
+    }
+
     /// <summary>The last frame a slot's instance moved, came or was bent.</summary>
     internal long ChangedFrame(int slot) => Math.Max(_slots[slot].MovedFrame, _slots[slot].BentFrame);
     internal EntityId EntityAt(int slot) => _slots[slot].Entity;
@@ -166,64 +189,14 @@ internal sealed class GpuScene : IDisposable
         (_maxSkinChunks, _maxBoundsChunks) = (0, 0);
         var transforms = world.ModuleOrAdd<Transforms3D>();
         world.TryGetModule<Deformations3D>(out var deformations);
-        var remapped = !ReferenceEquals(world, _world) || world.Entities.Structure != _structure;
-        if (remapped) Remap(world);
-        var everything = remapped || _lightmapsChanged || _looksChanged;
-        (_lightmapsChanged, _looksChanged) = (false, false);
-        var mirrorAt = 0;
-        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
-        {
-            var places = chunk.Column<Transform3D>(0);
-            var meshes = chunk.Column<MeshInstance3D>(1);
-            var looks = chunk.Optional<Material3D>();
-            var bytes = MemoryMarshal.AsBytes(places);
-            var meshBytes = MemoryMarshal.AsBytes(meshes);
-            var lookBytes = MemoryMarshal.AsBytes(looks);
-            var length = bytes.Length + meshBytes.Length + lookBytes.Length;
-            var kept = _mirror.AsSpan(mirrorAt, length);
-            var keptPlaces = MemoryMarshal.Cast<byte, Transform3D>(kept[..bytes.Length]);
-            var keptMeshes = MemoryMarshal.Cast<byte, MeshInstance3D>(kept.Slice(bytes.Length, meshBytes.Length));
-            var keptLooks = MemoryMarshal.Cast<byte, Material3D>(kept[(bytes.Length + meshBytes.Length)..]);
-            var entities = chunk.Entities;
-            // A block against what it was, and only the rows of one that differs, each against what it was.
-            for (var block = 0; block < entities.Length; block += CompareBlock)
-            {
-                var rows = Math.Min(CompareBlock, entities.Length - block);
-                if (!everything && Same<Transform3D>(places, keptPlaces, block, rows) && Same<MeshInstance3D>(meshes, keptMeshes, block, rows)
-                    && (looks.IsEmpty || Same<Material3D>(looks, keptLooks, block, rows)))
-                    continue;
-                for (var row = block; row < block + rows; row++)
-                {
-                    if (!everything && Same<Transform3D>(places, keptPlaces, row, 1) && Same<MeshInstance3D>(meshes, keptMeshes, row, 1)
-                        && (looks.IsEmpty || Same<Material3D>(looks, keptLooks, row, 1)))
-                        continue;
-                    Place(_slotOf[entities[row].Index], places[row], meshes[row], looks.IsEmpty ? default : looks[row].Material, transforms, alpha, deformations);
-                }
-                places.Slice(block, rows).CopyTo(keptPlaces.Slice(block, rows));
-                meshes.Slice(block, rows).CopyTo(keptMeshes.Slice(block, rows));
-                if (!looks.IsEmpty) looks.Slice(block, rows).CopyTo(keptLooks.Slice(block, rows));
-            }
-            mirrorAt += length;
-        }
-        foreach (var slot in _everyFrame)
-        {
-            if (!world.Entities.IsAlive(_slots[slot].Entity)) continue;
-            ref var local = ref world.Entities.Find<Transform3D>(_slots[slot].Entity);
-            ref var instance = ref world.Entities.Find<MeshInstance3D>(_slots[slot].Entity);
-            ref var look = ref world.Entities.Find<Material3D>(_slots[slot].Entity);
-            var material = System.Runtime.CompilerServices.Unsafe.IsNullRef(ref look) ? default : look.Material;
-            Place(slot, local, instance, material, transforms, alpha, deformations);
-        }
+        if (!ReferenceEquals(world, _world)) Enter(world);
+        foreach (var slot in _givenUp) _free.Push(slot);
+        _givenUp.Clear();
+        FindDue(world.Entities, alpha);
         _pool.Leave(this);
-        for (var at = _waiting.Count - 1; at >= 0; at--)
-        {
-            var slot = _waiting[at];
-            if (!world.Entities.IsAlive(_slots[slot].Entity)) continue;
-            ref var local = ref world.Entities.Find<Transform3D>(_slots[slot].Entity);
-            ref var instance = ref world.Entities.Find<MeshInstance3D>(_slots[slot].Entity);
-            ref var look = ref world.Entities.Find<Material3D>(_slots[slot].Entity);
-            Place(slot, local, instance, System.Runtime.CompilerServices.Unsafe.IsNullRef(ref look) ? default : look.Material, transforms, alpha, deformations);
-        }
+        foreach (var slot in _waiting) Due(slot);
+        for (var at = 0; at < _due.Count; at++) PlaceDue(_due[at], world.Entities, transforms, alpha, deformations);
+        _due.Clear();
         for (var at = _waiting.Count - 1; at >= 0; at--)
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
         Bend(deformations);
@@ -241,7 +214,7 @@ internal sealed class GpuScene : IDisposable
             var moves = false;
             if (gpu.Material != GpuConstants.NoMaterial) moves = _materials.MovesCutOut((int)gpu.Material);
             else foreach (var surface in _pool.Entries[_slots[slot].Mesh]!.Mesh.Surfaces) moves |= _materials.MovesCutOut(_materials.Resolve(surface.Material).Index);
-            if (moves) RestyledThisFrame.Add(slot);
+            if (moves) Restyle(slot);
         }
     }
 
@@ -279,7 +252,7 @@ internal sealed class GpuScene : IDisposable
     {
         if (look.IsNone ? !_looks.Remove(entity) : _looks.TryGetValue(entity, out var kept) && kept == look) return;
         if (!look.IsNone) _looks[entity] = look;
-        _looksChanged = true;
+        _looksChanged.Add(entity);
     }
 
     /// <summary>Hands <paramref name="draws"/> each instance whose mesh has toon surfaces.</summary>
@@ -295,72 +268,132 @@ internal sealed class GpuScene : IDisposable
         }
     }
 
-    /// <summary>Whether rows' bytes are as they were kept.</summary>
-    private static bool Same<T>(ReadOnlySpan<T> now, ReadOnlySpan<T> kept, int from, int rows) where T : unmanaged =>
-        MemoryMarshal.AsBytes(now.Slice(from, rows)).SequenceEqual(MemoryMarshal.AsBytes(kept.Slice(from, rows)));
-
     private void CountRuns(ref Slot kept, uint runs)
     {
         MeshletRuns += (long)runs - kept.Runs;
         kept.Runs = runs;
     }
 
-    /// <summary>Gives every entity drawn a slot, the slots kept one after another, and the comparison's room.</summary>
-    private void Remap(GameWorld world)
+    /// <summary>Another world's instances from here on: every slot is laid out again.</summary>
+    private void Enter(GameWorld world)
     {
-        _world = world;
-        _structure = world.Entities.Structure;
-        Layout++;
-        var mirrorBytes = 0;
-        var count = 0;
-        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
-        {
-            mirrorBytes += chunk.Length * (Marshal.SizeOf<Transform3D>() + Marshal.SizeOf<MeshInstance3D>()) + chunk.Optional<Material3D>().Length * Marshal.SizeOf<Material3D>();
-            count += chunk.Length;
-        }
-        if (_mirror.Length < mirrorBytes) _mirror = new byte[mirrorBytes * 2];
-        var previous = _slots;
-        var previousCount = Instances.Count;
-        var previousInstances = Instances.Items.ToArray();
-        var lookup = new Dictionary<EntityId, int>(previousCount);
-        for (var slot = 0; slot < previousCount; slot++) lookup[previous[slot].Entity] = slot;
-        var slots = new Slot[Math.Max(count, FirstInstances)];
+        for (var slot = 0; slot < Count; slot++) _slots[slot].Rooms?.GiveBack();
+        Array.Clear(_slots, 0, Count);
+        Array.Clear(_after);
+        Array.Clear(_toon);
         Instances.Clear();
-        Instances.Reserve(count);
-        var next = 0;
-        foreach (var chunk in world.Entities.Query<Transform3D, MeshInstance3D>())
-        {
-            foreach (var entity in chunk.Entities)
-            {
-                if (entity.Index >= _slotOf.Length) Array.Resize(ref _slotOf, (int)Math.Max(entity.Index + 1, _slotOf.Length * 2));
-                if (lookup.Remove(entity, out var was))
-                {
-                    slots[next] = previous[was];
-                    Instances[next] = previousInstances[was];
-                }
-                else slots[next] = new Slot { Entity = entity, Mesh = NoMesh };
-                _slotOf[entity.Index] = next++;
-            }
-        }
-        foreach (var gone in lookup.Values) previous[gone].Rooms?.GiveBack();
-        _slots = slots;
-        _after = new ulong[SlotBits.LongsFor(count)];
-        _toon = new ulong[SlotBits.LongsFor(count)];
-        _everyFrame.Clear();
+        _free.Clear();
+        _givenUp.Clear();
         _waiting.Clear();
         _movedLast.Clear();
-        _movedNow.Clear();
         _bent.Clear();
         MeshletRuns = 0;
-        for (var slot = 0; slot < count; slot++)
+        Layout++;
+        _world = world;
+        _moves?.Dispose();
+        _moves = new TransformChanges3D(world);
+    }
+
+    /// <summary>Lists the slots whose instance may look or stand otherwise than last frame, gives one to each instance
+    /// that came, and takes back those of the instances that went.</summary>
+    private void FindDue(Ecs.World entities, float alpha)
+    {
+        _moves!.Follow(alpha);
+        _meshes.Follow(entities);
+        _materialsOf.Follow(entities);
+        foreach (var gone in _meshes.Gone) GiveUp(gone);
+        foreach (var gone in _moves.Gone) GiveUp(gone);
+        foreach (var entity in _meshes.Changed)
         {
-            _slots[slot].Listed = _slots[slot].Waiting = false;
-            if (_slots[slot].Bent) _bent.Add(slot);
-            // One that moved last frame is still to be settled where it now is, under its new number.
-            if (_slots[slot].Mesh >= 0 && _slots[slot].MovedFrame == _frame - 1) _movedLast.Add(slot);
-            MeshletRuns += _slots[slot].Runs;
+            if (Unsafe.IsNullRef(ref entities.Find<Transform3D>(entity))) continue;
+            if (SlotOf(entity) < 0) Take(entity);
+            Due(SlotOf(entity));
         }
-        Instances.Changed(0, count);
+        foreach (var entity in _moves.Moved)
+        {
+            if (SlotOf(entity) < 0 && _meshes.Has(entity)) Take(entity);
+            Due(SlotOf(entity));
+        }
+        foreach (var entity in _materialsOf.Changed) Due(SlotOf(entity));
+        foreach (var entity in _materialsOf.Gone) Due(SlotOf(entity));
+        foreach (var entity in _looksChanged) Due(SlotOf(entity));
+        _looksChanged.Clear();
+        if (_lightmapsChanged)
+            for (var slot = 0; slot < Count; slot++) Due(slot);
+        _lightmapsChanged = false;
+        FindDueCharacters();
+    }
+
+    /// <summary>A toon mesh that now belongs to another character: one was put on an entity above it, or taken off.</summary>
+    private void FindDueCharacters()
+    {
+        if (CharacterOf is null) return;
+        for (var word = 0; word < _toon.Length; word++)
+        {
+            for (var bits = _toon[word]; bits != 0; bits &= bits - 1)
+            {
+                var slot = word * 64 + BitOperations.TrailingZeroCount(bits);
+                if ((Instances[slot].Flags & CharacterMask) != CharacterOf(_world!, _slots[slot].Entity) << CharacterShift) Due(slot);
+            }
+        }
+    }
+
+    private void Restyle(int slot)
+    {
+        _slots[slot].RestyledFrame = _frame;
+        RestyledThisFrame.Add(slot);
+    }
+
+    private void Due(int slot)
+    {
+        if (slot < 0 || _slots[slot].DueFrame == _frame) return;
+        _slots[slot].DueFrame = _frame;
+        _due.Add(slot);
+    }
+
+    /// <summary>The slot of an entity's instance; below nought while it has none.</summary>
+    private int SlotOf(EntityId entity)
+    {
+        if (entity.Index >= (uint)_slotOf.Length) return -1;
+        var slot = _slotOf[entity.Index];
+        return slot < Count && _slots[slot].Entity == entity ? slot : -1;
+    }
+
+    private void Take(EntityId entity)
+    {
+        if (!_free.TryPop(out var slot))
+        {
+            slot = Instances.Add(new GpuInstance());
+            if (slot >= _slots.Length) Array.Resize(ref _slots, _slots.Length * 2);
+            if (SlotBits.LongsFor(Count) > _after.Length)
+            {
+                Array.Resize(ref _after, SlotBits.LongsFor(_slots.Length));
+                Array.Resize(ref _toon, SlotBits.LongsFor(_slots.Length));
+            }
+        }
+        _slots[slot] = new Slot { Entity = entity, Mesh = NoMesh, RestyledFrame = _slots[slot].RestyledFrame };
+        if (entity.Index >= (uint)_slotOf.Length) Array.Resize(ref _slotOf, (int)Math.Max(entity.Index + 1, _slotOf.Length * 2));
+        _slotOf[entity.Index] = slot;
+    }
+
+    private void GiveUp(EntityId entity)
+    {
+        var slot = SlotOf(entity);
+        if (slot < 0) return;
+        if (_slots[slot].Bent) StopBending(slot);
+        Hide(slot, waiting: false);
+        _slots[slot] = new Slot { Mesh = NoMesh, MovedFrame = _slots[slot].MovedFrame, RestyledFrame = _slots[slot].RestyledFrame };
+        _givenUp.Add(slot);
+    }
+
+    private void PlaceDue(int slot, Ecs.World entities, Transforms3D transforms, float alpha, Deformations3D? deformations)
+    {
+        var entity = _slots[slot].Entity;
+        ref var local = ref entities.Find<Transform3D>(entity);
+        ref var instance = ref entities.Find<MeshInstance3D>(entity);
+        if (Unsafe.IsNullRef(ref local) || Unsafe.IsNullRef(ref instance)) return;
+        ref var look = ref entities.Find<Material3D>(entity);
+        Place(slot, local, instance, Unsafe.IsNullRef(ref look) ? default : look.Material, transforms, alpha, deformations);
     }
 
     /// <summary>Writes a slot's instance where it is, or leaves it unseen while its mesh is not ready.</summary>
@@ -370,12 +403,6 @@ internal sealed class GpuScene : IDisposable
         ref var kept = ref _slots[slot];
         var entity = kept.Entity;
         if (_looks.Count > 0 && _looks.TryGetValue(entity, out var given)) look = given;
-        kept.EveryFrame = local.Interpolate || !_world!.Tree.ParentOf(entity).IsNone;
-        if (kept.EveryFrame && !kept.Listed)
-        {
-            kept.Listed = true;
-            _everyFrame.Add(slot);
-        }
         ref var gpu = ref Instances[slot];
         var mesh = instance.Mesh.IsNone ? null : _resources.Get(instance.Mesh);
         if (mesh is null || !transforms.TryResolve(entity, local, alpha, out var placed))
@@ -392,7 +419,8 @@ internal sealed class GpuScene : IDisposable
             }
             _newVertices += mesh.VertexCount;
         }
-        kept.Waiting = false;
+        // Until its material is loaded it shows the default one, and is looked at again.
+        Wait(slot, !look.IsNone && _resources.Get(look) is null);
         var entry = _pool.Add(mesh, _materials);
         _after.Set(slot, entry.After.Length != 0);
         _toon.Set(slot, entry.Toon.Length != 0);
@@ -409,7 +437,7 @@ internal sealed class GpuScene : IDisposable
             kept.MovedFrame = _frame;
             _movedNow.Add(slot);
         }
-        else RestyledThisFrame.Add(slot);
+        else Restyle(slot);
         kept.World = matrix;
         kept.Mesh = entry.Index;
         Rows(matrix, out gpu.WorldX, out gpu.WorldY, out gpu.WorldZ);
@@ -456,15 +484,23 @@ internal sealed class GpuScene : IDisposable
 
     private uint MaterialOf(Handle<Material> look) => look.IsNone ? GpuConstants.NoMaterial : (uint)_materials.Resolve(look).Index;
 
+    /// <summary>Has a slot looked at again every frame, or no longer.</summary>
+    private void Wait(int slot, bool waiting)
+    {
+        ref var kept = ref _slots[slot];
+        if (waiting && !kept.Waiting) _waiting.Add(slot);
+        kept.Waiting = waiting;
+    }
+
     /// <summary>Leaves a slot unseen, looked at again every frame where it is <paramref name="waiting"/> for its
     /// mesh.</summary>
     private void Hide(int slot, bool waiting)
     {
         ref var kept = ref _slots[slot];
-        if (waiting && !kept.Waiting) _waiting.Add(slot);
-        (kept.Waiting, kept.Mesh) = (waiting, NoMesh);
+        Wait(slot, waiting);
+        kept.Mesh = NoMesh;
         ref var gpu = ref Instances[slot];
-        if (gpu.Layers != 0) RestyledThisFrame.Add(slot);
+        if (gpu.Layers != 0) Restyle(slot);
         _after.Set(slot, false);
         _toon.Set(slot, false);
         (gpu.Layers, gpu.Mesh) = (0, 0);
@@ -658,6 +694,7 @@ internal sealed class GpuScene : IDisposable
 
     public void Dispose()
     {
+        _moves?.Dispose();
         Instances.Dispose();
         Bones.Dispose();
         MorphWeights.Dispose();

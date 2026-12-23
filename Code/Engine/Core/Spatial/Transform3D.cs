@@ -212,6 +212,8 @@ public sealed class Transforms3D : WorldModule
         if (index >= (uint)_kept.Length) return local;
         ref readonly var was = ref _kept[index];
         if (was.Id != entity || was.Step != _step) return local;
+        // One at rest is exactly where it is: a blend of equal turns may differ in its last bit.
+        if (was.Position == local.Position && was.Rotation == local.Rotation && was.Scale == local.Scale) return local;
         var blended = local;
         blended.Position = Vector3.Lerp(was.Position, local.Position, alpha);
         blended.Rotation = Quaternion.Slerp(was.Rotation, local.Rotation, alpha);
@@ -221,6 +223,7 @@ public sealed class Transforms3D : WorldModule
 
     /// <summary>Where <paramref name="entity"/>, whose own transform is <paramref name="local"/>, is in the world;
     /// false when its chain has a dead link or is a cycle.</summary>
+    [SkipLocalsInit] // Only the links written are read, and clearing the room for the rest took longer than the walk.
     public bool TryResolve(EntityId entity, in Transform3D local, float alpha, out Transform3D placed)
     {
         var above = _tree.ParentOf(entity);
