@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
 namespace Fluxion.Renderer2D;
 
-/// <summary>A set of animations in the library: none is none.</summary>
-public struct SpriteFramesId : IEquatable<SpriteFramesId>
+/// <summary>A set of animations in the library: none is none. A scene names it by its <c>.frames</c> file's
+/// <c>uid://</c>.</summary>
+public struct SpriteFramesId : IEquatable<SpriteFramesId>, ISceneNamed<SpriteFramesId>
 {
     public uint Index;
 
@@ -16,6 +22,17 @@ public struct SpriteFramesId : IEquatable<SpriteFramesId>
     public readonly bool Equals(SpriteFramesId other) => Index == other.Index;
     public override readonly bool Equals(object? other) => other is SpriteFramesId id && Equals(id);
     public override readonly int GetHashCode() => (int)Index;
+    public static bool operator ==(SpriteFramesId left, SpriteFramesId right) => left.Index == right.Index;
+    public static bool operator !=(SpriteFramesId left, SpriteFramesId right) => left.Index != right.Index;
+
+    static SpriteFramesId ISceneNamed<SpriteFramesId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
+    {
+        var asset = Graphics2D.AssetIn(reader, ref json, key);
+        return asset.IsNone ? None : Graphics2D.Of(reader, key).SpriteFrames.LoadNamed(asset);
+    }
+
+    static void ISceneNamed<SpriteFramesId>.Write(SceneWriter writer, SpriteFramesId frames) =>
+        writer.AssetValue(Graphics2D.Of(writer.World)?.SpriteFrames.AssetOf(frames) ?? AssetId.None);
 }
 
 /// <summary>What an animation does after its last frame.</summary>
@@ -66,9 +83,50 @@ public sealed class SpriteFrames(string source)
 public sealed class SpriteFramesLibrary
 {
     private readonly Textures2D _textures;
+    private readonly GameFiles _files;
     private readonly List<SpriteFrames?> _held = [null];
+    private readonly Dictionary<AssetId, SpriteFramesId> _byAsset = [];
+    private readonly Dictionary<SpriteFramesId, AssetId> _assets = [];
 
-    internal SpriteFramesLibrary(Textures2D textures) => _textures = textures;
+    internal SpriteFramesLibrary(Textures2D textures, GameFiles files) => (_textures, _files) = (textures, files);
+
+    /// <summary>The animations of a <c>.frames</c> file: read once, shared after that by every sprite that plays them.</summary>
+    public SpriteFramesId Load(AssetId asset)
+    {
+        if (_byAsset.TryGetValue(asset, out var held)) return held;
+        var path = _files.Assets.PathOf(asset) ?? throw new FileNotFoundException($"no sprite frames have the id {asset}");
+        return Share(SpriteFramesFile.Read(_files.ReadBytes(path), path, _textures), asset);
+    }
+
+    /// <summary>Writes the animations as a <c>.frames</c> file at <paramref name="path"/>, which takes one where the game
+    /// may write: <c>user://</c>, or a project being edited.</summary>
+    public void Save(SpriteFramesId frames, string path) =>
+        _files.WriteBytes(path, SpriteFramesFile.Write(Get(frames) ?? throw new ArgumentException("no such sprite frames", nameof(frames)), _textures));
+
+    /// <summary>The animations a scene names. A file that cannot be had is said once, plays nothing, and keeps its name
+    /// for the scene to be saved with.</summary>
+    internal SpriteFramesId LoadNamed(AssetId asset)
+    {
+        try
+        {
+            return Load(asset);
+        }
+        catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or FormatException)
+        {
+            Log.Warning($"a scene's sprite frames cannot be had ({failed.Message}): they play nothing");
+            return Share(new SpriteFrames(asset.ToString()), asset);
+        }
+    }
+
+    private SpriteFramesId Share(SpriteFrames frames, AssetId asset)
+    {
+        var made = Add(frames);
+        _assets[made] = asset;
+        return _byAsset[asset] = made;
+    }
+
+    /// <summary>The asset the animations were read from: none for those made in code.</summary>
+    public AssetId AssetOf(SpriteFramesId frames) => _assets.GetValueOrDefault(frames);
 
     public SpriteFramesId Add(SpriteFrames frames)
     {
@@ -125,7 +183,7 @@ public struct AnimatedSprite2D
     public bool Playing;
     /// <summary><see cref="Play"/>'s own speed, turned round by a ping-pong.</summary>
     public float CustomSpeed = 1;
-    /// <summary>Whether its autoplay has been started.</summary>
+    /// <summary>Whether its autoplay is behind it: started, or passed over for what the game played first.</summary>
     public bool Started;
 
     public AnimatedSprite2D() { }
@@ -141,6 +199,7 @@ public struct AnimatedSprite2D
         if (SpriteFrames.IsNone) return;
         var wanted = animation == NoAnimation ? Animation : animation;
         Playing = true;
+        Started = true;
         CustomSpeed = customSpeed;
         if (wanted != Animation)
         {
@@ -165,6 +224,44 @@ public struct AnimatedSprite2D
 
     /// <summary><see cref="SpeedScale"/> times <see cref="Play"/>'s speed while it plays, nought while it does not.</summary>
     public readonly float PlayingSpeed => Playing ? SpeedScale * CustomSpeed : 0;
+}
+
+/// <summary>An animated sprite's operations by the names of its animations, on the component's handle.
+/// <code>
+/// var hero = entity.Get&lt;AnimatedSprite2D&gt;();
+/// hero.Play("run");
+/// </code></summary>
+public static class AnimatedSprite2DComponents
+{
+    private static SpriteFrames? FramesOf(Component<AnimatedSprite2D> sprite) =>
+        Graphics2D.Of(sprite.Entity.World)?.SpriteFrames.Get(sprite.Value.SpriteFrames);
+
+    extension(Component<AnimatedSprite2D> sprite)
+    {
+        /// <summary>Plays the animation called <paramref name="name"/> at <paramref name="speed"/> times its speed,
+        /// backwards below nought, from its last frame with <paramref name="fromEnd"/>; one it plays already goes on.
+        /// A name its frames have not throws.</summary>
+        public void Play(string name, float speed = 1, bool fromEnd = false)
+        {
+            var frames = FramesOf(sprite);
+            var place = frames?.IndexOf(name) ?? -1;
+            if (place < 0) throw new KeyNotFoundException($"the sprite has no animation called {name}");
+            sprite.Value.Play((short)place, speed, fromEnd, frames!.Animations[place].Frames.Count);
+        }
+
+        /// <summary>Goes on with the animation it has, from the frame it is on.</summary>
+        public void Resume() => sprite.Value.Playing = !sprite.Value.SpriteFrames.IsNone;
+
+        public void Pause() => sprite.Value.Pause();
+
+        /// <summary>Stops, on the first frame.</summary>
+        public void Stop() => sprite.Value.Stop();
+
+        public bool IsPlaying => sprite.Value.Playing;
+
+        /// <summary>The animation it has, by its name: empty for none.</summary>
+        public string CurrentName => FramesOf(sprite)?.At(sprite.Value.Animation)?.Name ?? "";
+    }
 }
 
 /// <summary>An animation of an <see cref="AnimatedSprite2D"/> reached its end with no loop.</summary>

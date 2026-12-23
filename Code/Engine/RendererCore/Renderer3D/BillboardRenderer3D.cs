@@ -169,7 +169,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     {
         if (!world.TryGetModule<Texts2D>(out var texts)) return;
         // A world with no 2D renderer has its labels laid out in fonts of the renderer's own.
-        var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts : _ownFonts ??= new Fonts2D(_device);
+        var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts : _ownFonts ??= new Fonts2D(_device, _resources.Files);
         foreach (var chunk in world.Entities.Query<Transform3D, Label3D>())
         {
             var places = chunk.Column<Transform3D>(0);

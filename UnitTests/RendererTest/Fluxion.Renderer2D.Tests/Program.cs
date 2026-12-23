@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Tile maps through a whole application with no window: chunks made, emptied, culled and drawn; solid tiles as one
+// Pictures, fonts, frames and words named by scenes and frames files. Tile maps through a whole application with no window: chunks made, emptied, culled and drawn; solid tiles as one
 // body a ray stops at; used cells and tile data; a tile's own shape turned with its cell; a crate standing on a tile
 // floor; tile sets read and written back; a map's tiles in a scene; and a frame of tiles taking no memory.
 using System.Numerics;
@@ -313,6 +313,120 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     }
     for (var frame = 0; frame < 30; frame++) application.RunFrame();
     Check(crate.Get<Transform2D>().Value.Y > 20, "off the end, it falls");
+}
+
+// ---- What a 2D scene names ---------------------------------------------------------------------
+
+{
+    const uint SheetWidth = 8, SheetHeight = 4;
+    const string Gone = "uid://5b0f1e52-8d4c-4c1d-9a55-1c1f6a2f0b11";
+    Directory.CreateDirectory(Path.Combine(folder, "art"));
+    File.WriteAllBytes(Path.Combine(folder, "art", "sheet.png"), Fluxion.Image.Image.EncodePng(new byte[SheetWidth * SheetHeight * 4], (int)SheetWidth, (int)SheetHeight));
+    File.Copy(Fonts2D.WindowsSystemFont, Path.Combine(folder, "art", "letters.ttf"));
+
+    using var application = Make();
+    var graphics = application.Plugins.Service<Graphics2D>();
+    var assets = application.Files.Assets;
+    var sheet = assets.EnsureId("res://art/sheet.png");
+    var letters = assets.EnsureId("res://art/letters.ttf");
+
+    // A set of frames goes to a file and comes back, and what no file can say is left out of it.
+    var pixelated = graphics.Textures.Load(sheet, TextureFilter.Nearest);
+    var made = graphics.SpriteFrames.AddGrid("made", pixelated, 2, 1, new GridAnimation("walk", [0, 1], 8), new GridAnimation("hit", [1], 12, AnimationLoop.None));
+    graphics.SpriteFrames.Get(made)!.Animations[0].Frames[1] = graphics.SpriteFrames.Get(made)!.Animations[0].Frames[1] with { Duration = 2 };
+    var file = Encoding.UTF8.GetString(SpriteFramesFile.Write(graphics.SpriteFrames.Get(made)!, graphics.Textures));
+    Check(file.Contains(sheet.ToString()) && file.Contains("\"filter\": \"nearest\"") && file.Contains("\"loop\": \"none\""), "frames are written with their picture's id, how it is read and how they loop: " + file);
+    File.WriteAllText(Path.Combine(folder, "art", "hero.frames"), file);
+    var hero = assets.EnsureId("res://art/hero.frames");
+    var read = graphics.SpriteFrames.Get(graphics.SpriteFrames.Load(hero))!;
+    Check(read.Animations.Count == 2 && read.Animations[0] is { Name: "walk", Speed: 8 } && read.Animations[1].Loop == AnimationLoop.None, "and read back as they were");
+    Check(read.Animations[0].Frames[1] == new SpriteFrame(pixelated, 4, 0, 4, 4, 2), "each frame with the texture already held, its region and its time");
+    Check(graphics.SpriteFrames.Load(hero) == graphics.SpriteFrames.Load(hero), "a file read twice is one set");
+    var older = SpriteFramesFile.Read("""
+        { "fluxion_frames": 2, "animations": [
+          { "name": "blink", "frames": [{ "texture": "res://art/sheet.png" }, { "texture": "res://art/none.png" }] },
+          { "name": "blink", "frames": [] }, { "frames": [] } ] }
+        """u8, "older.frames", graphics.Textures);
+    Check(older.Animations is [{ Speed: SpriteAnimation.DefaultSpeed, Frames: [{ Texture.IsNone: false, Width: 0 }, { Texture.IsNone: true }] }],
+          "an older file's paths are read, and what makes no sense is left out");
+    var refused = 0;
+    foreach (var text in (string[])["[]", "{}", "{ \"fluxion_frames\": 3 }", "{ not"])
+        try
+        {
+            SpriteFramesFile.Read(Encoding.UTF8.GetBytes(text), "wrong.frames", graphics.Textures);
+        }
+        catch (FormatException)
+        {
+            refused++;
+        }
+    Check(refused == 4, "what is no frames file is refused");
+
+    // A scene keeps the names of what it draws, and its words.
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var smooth = graphics.Textures.Load(sheet);
+    world.Spawn(Transform2D.At(0, 0), Sprite.Of(smooth)).Name = "smooth";
+    world.Spawn(Transform2D.At(0, 0), Sprite.Of(graphics.Textures.Load(sheet, TextureFilter.Nearest, TextureWrap.Repeat))).Name = "sharp";
+    world.Spawn(Transform2D.At(0, 0), Sprite.Of(graphics.Textures.FromPixels(1, 1, [1, 2, 3, 4]))).Name = "painted";
+    world.Spawn(Transform2D.At(0, 0), new Sprite(), AnimatedSprite2D.Autoplaying(graphics.SpriteFrames.Load(hero), 0)).Name = "hero";
+    var score = world.Spawn(Transform2D.At(0, 0), new Text2D { Font = graphics.Fonts.Load(letters) });
+    score.Name = "score";
+    score.SetText("Ötven \"pont\"\nmegvan");
+    world.Spawn(Transform2D.At(0, 0), new Text2D()).Name = "silent";
+    var options = new SceneSaveOptions { Resources = application.Resources };
+    var saved = Encoding.UTF8.GetString(Scene.Save(world, options));
+    Check(saved.Contains(sheet.ToString()) && saved.Contains(hero.ToString()) && saved.Contains(letters.ToString()) && !saved.Contains("\"index\""),
+          "a scene names its pictures, frames and fonts by their ids: " + saved);
+
+    application.SetState(new Empty());
+    world = application.State!.World;
+    SceneLoadOptions reading = new() { Files = application.Files, Resources = application.Resources };
+    Scene.Load(world, Encoding.UTF8.GetBytes(saved), reading);
+    TextureId TextureOf(string name) => world.Find(name).Get<Sprite>().Value.Texture;
+    Check(TextureOf("smooth") == smooth && TextureOf("sharp") != smooth && graphics.Textures.SizeOf(TextureOf("sharp")) == (SheetWidth, SheetHeight), "read again, they are the textures already held");
+    Check(TextureOf("painted").IsNone, "one painted by code has no name to be saved by");
+    Check(world.Find("score").Text() is "Ötven \"pont\"\nmegvan" && world.Find("silent").Text().IsEmpty, "a text says what it said");
+    Check(world.Find("score").Get<Text2D>().Value.Font == graphics.Fonts.Load(letters), "in the font it had");
+    var again = Encoding.UTF8.GetString(Scene.Save(world, options));
+    Check(again == System.Text.RegularExpressions.Regex.Replace(saved, "\\s*\"texture\": null\\s*", ""), "and the scene is written the same again: " + again);
+
+    // Played by name.
+    var sprite = world.Find("hero").Get<AnimatedSprite2D>();
+    sprite.Play("hit");
+    Check(sprite.IsPlaying && sprite.CurrentName == "hit", "an animation is played by its name");
+    for (var frame = 0; frame < 30; frame++) application.RunFrame();
+    Check(!sprite.IsPlaying, "one with no loop comes to its end");
+    var unknown = false;
+    try
+    {
+        sprite.Play("fly");
+    }
+    catch (KeyNotFoundException)
+    {
+        unknown = true;
+    }
+    Check(unknown && sprite.CurrentName == "hit", "and one it has not is refused");
+
+    // What cannot be had keeps its name, and an older scene's run-time number is no picture.
+    Scene.Load(world, Encoding.UTF8.GetBytes($$"""
+        { "fluxion_scene": 3, "entities": [
+          { "name": "lost", "Transform2D": {}, "Sprite": { "texture": "{{Gone}}" }, "Text2D": { "font": "{{Gone}}" } },
+          { "name": "still", "Transform2D": {}, "Sprite": {}, "AnimatedSprite2D": { "sprite_frames": "{{Gone}}" } },
+          { "name": "numbered", "Transform2D": {}, "Sprite": { "texture": { "index": 3 } } } ] }
+        """), reading);
+    application.RunFrame();
+    Check(TextureOf("numbered").IsNone, "a number from another run names nothing");
+    var kept = Encoding.UTF8.GetString(Scene.Save(world, options));
+    Check(kept.Split(Gone).Length == 4, "a picture, a font and frames that are not there are drawn without, and saved by their names");
+
+    // Shared by who loads it, and gone with the last of them.
+    var shared = graphics.Textures.Count;
+    var mine = graphics.Textures.Load(sheet, wrap: TextureWrap.Mirror);
+    var yours = graphics.Textures.Load(sheet, wrap: TextureWrap.Mirror);
+    graphics.Textures.Release(mine);
+    Check(mine == yours && graphics.Textures.SizeOf(yours).Width == SheetWidth && graphics.Textures.Count == shared + 1, "a picture two hold stays for the other");
+    graphics.Textures.Release(yours);
+    Check(graphics.Textures.Count == shared, "and goes with the last");
 }
 
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
