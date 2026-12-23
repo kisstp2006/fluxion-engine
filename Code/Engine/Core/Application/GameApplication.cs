@@ -37,7 +37,8 @@ public sealed class GameApplicationOptions
     /// <summary>Ends <see cref="GameApplication.Run"/> after this many frames; null runs until the game quits.</summary>
     public int? FrameLimit { get; set; }
     /// <summary>The GPU interface to draw with: Direct3D 11 or 12, Vulkan, OpenGL 3.3 core or OpenGL ES 3.0 (the window is made with that context; the 3D renderer needs compute and does not run on them); Auto picks. None, with no window, draws
-    /// nothing and still runs every layer: for benches.</summary>
+    /// nothing and still runs every layer: for benches. Where a window cannot be drawn into with it, the others are tried, and the
+    /// log says so; a capture is made with it or not at all.</summary>
     public Fluxion.Rhi.Backend GraphicsBackend { get; set; } = Fluxion.Rhi.Backend.Auto;
     /// <summary>Where the last frame is saved as a PNG when the game ends. The frames are drawn into a texture rather
     /// than the window, and with no window on the CPU, so a capture is the same picture on any machine.</summary>
@@ -52,6 +53,9 @@ public sealed class GameApplicationOptions
     /// <summary>Where a report of what each frame cost is written when the game ends; null keeps none. See
     /// <see cref="FrameStats"/>.</summary>
     public string? StatsPath { get; set; }
+    /// <summary>Whether the log is written to a file in <c>user://logs</c>, one a run (<see cref="Diagnostics.FileLogWriter"/>);
+    /// null writes it for a game in a window that runs until the player quits.</summary>
+    public bool? LogToFile { get; set; }
     /// <summary>Whether frames wait for the screen this run, over the saved <c>renderer.vsync</c>; null leaves it.</summary>
     public bool? VerticalSync { get; set; }
 
@@ -59,7 +63,7 @@ public sealed class GameApplicationOptions
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
     /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl|gles</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
-    /// window, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
+    /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
     /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
@@ -103,6 +107,10 @@ public sealed class GameApplicationOptions
                     break;
                 case "--console" when next is "on" or "off":
                     options.ShowConsole = next == "on";
+                    at++;
+                    break;
+                case "--log" when next is "on" or "off":
+                    options.LogToFile = next == "on";
                     at++;
                     break;
                 case "--vsync" when next is "on" or "off":
@@ -182,6 +190,7 @@ public class GameApplication : IDisposable
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
             _settingsAsLoaded = CVars.Save();
             ConsoleWindow.Start(options.ShowConsole);
+            if (options.LogToFile ?? (options.Backend != Backend.None && _frameLimit is null && _capturePath is null)) StartLogFile();
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
             Log.AddWriter(Errors);
             Log.Info($"Fluxion {EngineVersion} on {RuntimeInformation.OSDescription}, {RuntimeInformation.FrameworkDescription}");
@@ -191,20 +200,9 @@ public class GameApplication : IDisposable
             Context = Context.Create(options.Backend);
             if (Context.Backend != Backend.None)
             {
-                var drawsThroughGl = GlContext.IsGlBackend(options.GraphicsBackend);
-                Window = Context.CreateWindow(new WindowOptions
-                {
-                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable, Visible = false,
-                    Gl = drawsThroughGl ? GlContext.ConfigFor(options.GraphicsBackend) : null,
-                });
-                var window = Window.Value;
-                var (width, height) = window.FramebufferSize;
-                using (Log.Group("Graphics device"))
-                    Graphics = drawsThroughGl
-                        ? GraphicsDevice.ForGlWindow(window, width, height, options.GraphicsBackend, capture: options.CapturePath is not null)
-                        : GraphicsDevice.ForWindow((nint)window.NativeHandle, width, height, options.GraphicsBackend, capture: options.CapturePath is not null);
+                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(options);
                 Graphics.DrawBlack();
-                window.Show();
+                Window.Value.Show();
             }
             // With no window, the null interface runs every layer and draws nothing.
             else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
@@ -236,12 +234,79 @@ public class GameApplication : IDisposable
             Context?.Dispose();
             Files.Dispose();
             _pacer.Dispose();
-            Log.RemoveWriter(Errors);
-            if (_forwarder is not null) Log.RemoveWriter(_forwarder);
+            StopLogging();
             throw;
         }
         Opened?.Invoke(this);
     }
+
+    /// <summary>What a window is drawn into with where the one asked for cannot be had, in turn.</summary>
+    private static readonly Fluxion.Rhi.Backend[] OtherBackends =
+        [Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan, Fluxion.Rhi.Backend.D3D11, Fluxion.Rhi.Backend.Gl];
+
+    /// <summary>The window, still hidden, and what draws into it: with the backend asked for, or the first of the others that
+    /// opens. Each has a window of its own, as an OpenGL one is made with its context.</summary>
+    private (Window, GraphicsDevice) OpenWindow(GameApplicationOptions options)
+    {
+        var asked = options.GraphicsBackend;
+        var onlyAsked = options.CapturePath is not null || asked == Fluxion.Rhi.Backend.None;
+        Exception? first = null;
+        foreach (var backend in onlyAsked ? [asked] : OtherBackends.Prepend(asked).Distinct())
+        {
+            Window? window = null;
+            try
+            {
+                var drawsThroughGl = GlContext.IsGlBackend(backend);
+                window = Context.CreateWindow(new WindowOptions
+                {
+                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable, Visible = false,
+                    Gl = drawsThroughGl ? GlContext.ConfigFor(backend) : null,
+                });
+                var made = window.Value;
+                var (width, height) = made.FramebufferSize;
+                var capture = options.CapturePath is not null;
+                return (made, drawsThroughGl
+                    ? GraphicsDevice.ForGlWindow(made, width, height, backend, capture)
+                    : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture));
+            }
+            catch (Exception failure)
+            {
+                window?.Destroy();
+                if (onlyAsked) throw;
+                first ??= failure;
+                Log.SeriousWarning($"The window cannot be drawn into with {backend}: {failure.Message}");
+            }
+        }
+        throw new InvalidOperationException("Nothing this computer has can draw into the game's window: the log says why of each.", first);
+    }
+
+    private void StartLogFile()
+    {
+        try
+        {
+            Log.AddWriter(_logFile = new FileLogWriter(Path.Combine(Files.UserRoot, LogFolder)));
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"The log is not written to a file: {failure.Message}");
+        }
+    }
+
+    private void StopLogging()
+    {
+        Log.RemoveWriter(Errors);
+        if (_forwarder is not null) Log.RemoveWriter(_forwarder);
+        if (_logFile is null) return;
+        Log.RemoveWriter(_logFile);
+        _logFile.Dispose();
+    }
+
+    /// <summary>Where in the player's folder the runs' logs are.</summary>
+    private const string LogFolder = "logs";
+    private FileLogWriter? _logFile;
+
+    /// <summary>The file this run's log goes to; null where it goes to none.</summary>
+    public string? LogPath => _logFile?.FilePath;
 
     /// <summary>Every application as it is opened: where a development tool joins the game it runs, as
     /// <c>fluxion run</c> does for hot reload.</summary>
@@ -553,8 +618,7 @@ public class GameApplication : IDisposable
             }
             finally
             {
-                Log.RemoveWriter(Errors);
-                if (_forwarder is not null) Log.RemoveWriter(_forwarder);
+                StopLogging();
                 _pacer.Dispose();
                 Window?.Destroy();
                 Context.Dispose();

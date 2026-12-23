@@ -4,6 +4,8 @@
 // Direct3D 11's compiled shaders and a driver's pipelines kept on disk and
 // read from there.
 using System.Numerics;
+using Fluxion.Core.Application;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
 using Fluxion.Rhi;
@@ -48,7 +50,44 @@ internal static partial class Program
         Check(picture.Width == 64 && picture.Height == 32 && picture.Pixels[0] == 255 && picture.Pixels[1] == 0 && picture.Pixels[3] == 255, "the last frame saved as a PNG");
     }
 
-    /// <summary>The compute shader embedded as file, written as HLSL 5.0 for Direct3D 11.</summary>
+    /// <summary>A window asked to be drawn into with what this computer has not is drawn into with what it has, and a game
+    /// in a window leaves its log in the player's folder.</summary>
+    private static void OtherBackendsTried()
+    {
+        var user = NewFolder("fallback-user");
+        GameApplicationOptions Asked(Fluxion.Rhi.Backend backend) => new()
+        {
+            GraphicsBackend = backend, Width = 64, Height = 64, UserRoot = user, ProjectRoot = NewFolder("fallback-project"), LogToFile = true, ShowConsole = false,
+        };
+        string log;
+        using (var application = new GameApplication(Asked(Fluxion.Rhi.Backend.WebGl)))
+        {
+            log = application.LogPath!;
+            Check(application.Window is not null && application.Graphics!.Device.Backend is not (Fluxion.Rhi.Backend.WebGl or Fluxion.Rhi.Backend.None), "another backend draws into the window");
+            application.RunFrame();
+        }
+        var said = File.ReadAllText(log);
+        Check(log.StartsWith(Path.Combine(user, "logs"), StringComparison.Ordinal) && said.Contains("Serious warning: The window cannot be drawn into with WebGl") && said.Contains("Rendering with "),
+              "and the run's log file says so: " + said);
+        for (var day = 1; day <= FileLogWriter.RunsKept; day++) File.WriteAllText(Path.Combine(user, "logs", $"2020-01-0{day} 12-00-00.log"), "");
+        using (var next = new FileLogWriter(Path.Combine(user, "logs")))
+            Check(next.FilePath != log && File.Exists(log) && Directory.GetFiles(Path.Combine(user, "logs")).Length == FileLogWriter.RunsKept
+                  && !File.Exists(Path.Combine(user, "logs", "2020-01-02 12-00-00.log")), "the last few runs' are kept, the oldest gone");
+        var refused = false;
+        try
+        {
+            new GameApplication(new GameApplicationOptions
+            {
+                GraphicsBackend = Fluxion.Rhi.Backend.WebGl, CapturePath = Path.Combine(user, "none.png"), FrameLimit = 1, UserRoot = user, ProjectRoot = NewFolder("fallback-project"),
+            }).Dispose();
+        }
+        catch (Exception failure) when (failure is not InvalidOperationException { InnerException: not null })
+        {
+            refused = true;
+        }
+        Check(refused, "a capture is made with the one asked for or not at all");
+    }
+
     /// <summary>The flat layers drawn into a picture of their own, as for a headset, and shown in the window in its shape.</summary>
     private static void FlatLayersApart()
     {
