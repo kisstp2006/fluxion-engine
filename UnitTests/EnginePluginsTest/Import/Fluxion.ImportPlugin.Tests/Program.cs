@@ -15,6 +15,7 @@ using Fluxion.Core.World;
 using Fluxion.Id;
 using Fluxion.Import;
 using Fluxion.Plugins.Import;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 
 const int LoadingWaitMilliseconds = 5;
@@ -299,6 +300,15 @@ AssetId animationsId;
     Check(find(armId.Part("mesh/0")) is { Vertices.Length: > 0, Indices.Length: > 0 } && find(armId) is null, "a collider finds the mesh's triangles by the same id");
     var none = application.Resources.Load<Mesh3D>(armId + "#mesh/99");
     Check(application.Resources.StateOf(none) == ResourceState.Failed, "a mesh the model has not is a load that failed");
+
+    // A label over a door says in the next game what it said in this one.
+    var label = world.Spawn(Transform3D.At(0, 2, 0), new Label3D());
+    label.Name = "Door";
+    label.SetText("Exit");
+    var labelled = Scene.Save(world, new SceneSaveOptions { Resources = application.Resources });
+    application.SetState(new Empty());
+    Scene.Load(application.State!.World, labelled, new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
+    Check(application.State.World.Find("Door").Text() is "Exit", "a label is saved with its words");
 }
 
 Directory.Delete(folder, recursive: true);

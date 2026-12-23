@@ -51,6 +51,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     private bool _disposed;
 
     /// <summary>Reads through <paramref name="files"/>; text and bytes have their loaders already.</summary>
+    /// <summary>The files the resources are read from.</summary>
+    public GameFiles Files => _files;
+
     public ResourceManager(GameFiles files)
     {
         _files = files;

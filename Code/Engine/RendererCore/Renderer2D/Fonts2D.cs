@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
+using Fluxion.Core.Assets;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Scenes;
 using Fluxion.Rhi;
 using FontFile = Fluxion.RendererCore.Fonts.Font;
 
 namespace Fluxion.Renderer2D;
 
-/// <summary>A font of the 2D world's: none is the default, the system's own unless another was made the default.</summary>
-public struct FontId : IEquatable<FontId>
+/// <summary>A font of the 2D world's: none is the default, the system's own unless another was made the default. A scene
+/// names it by its file's <c>uid://</c>.</summary>
+public struct FontId : IEquatable<FontId>, ISceneNamed<FontId>
 {
     public uint Index;
 
@@ -19,6 +24,15 @@ public struct FontId : IEquatable<FontId>
     public override readonly int GetHashCode() => (int)Index;
     public static bool operator ==(FontId left, FontId right) => left.Index == right.Index;
     public static bool operator !=(FontId left, FontId right) => left.Index != right.Index;
+
+    static FontId ISceneNamed<FontId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
+    {
+        var asset = Graphics2D.AssetIn(reader, ref json, key);
+        return asset.IsNone ? None : Graphics2D.Of(reader, key).Fonts.LoadNamed(asset);
+    }
+
+    static void ISceneNamed<FontId>.Write(SceneWriter writer, FontId font) =>
+        writer.AssetValue(Graphics2D.Of(writer.World)?.Fonts.AssetOf(font) ?? AssetId.None);
 }
 
 /// <summary>A glyph's place in its font's atlas and where it sits from the pen, in pixels of the size it was drawn at.</summary>
@@ -183,10 +197,13 @@ public sealed class Fonts2D : IDisposable
     private readonly Device? _device;
     // Index nought is the default's place; the default is one of the others.
     private readonly List<FontFace?> _faces = [null];
+    private readonly List<AssetId> _assets = [AssetId.None];
+    private readonly Dictionary<AssetId, FontId> _byAsset = [];
+    private readonly GameFiles _files;
     private uint _default;
     private bool _triedSystem;
 
-    internal Fonts2D(Device? device) => _device = device;
+    internal Fonts2D(Device? device, GameFiles files) => (_device, _files) = (device, files);
 
     /// <summary>What a label with no font of its own is set in: the first font loaded, or the system's.</summary>
     public FontId Default
@@ -198,13 +215,49 @@ public sealed class Fonts2D : IDisposable
     /// <summary>A font file's bytes: TrueType or OpenType.</summary>
     public FontId FromBytes(byte[] bytes)
     {
-        _faces.Add(new FontFace(new FontFile(bytes), _device));
-        var made = (uint)(_faces.Count - 1);
-        if (_default == 0) _default = made;
-        return new(made);
+        var made = Add(new FontFace(new FontFile(bytes), _device), AssetId.None);
+        if (_default == 0) _default = made.Index;
+        return made;
     }
 
-    public FontId Load(GameFiles files, string path) => FromBytes(files.ReadBytes(path));
+    /// <summary>The font of an asset: read once, held after that.</summary>
+    public FontId Load(AssetId asset)
+    {
+        if (_byAsset.TryGetValue(asset, out var held)) return held;
+        return _byAsset[asset] = Load(_files, _files.Assets.PathOf(asset) ?? throw new FileNotFoundException($"no font has the id {asset}"));
+    }
+
+    public FontId Load(GameFiles files, string path)
+    {
+        var made = FromBytes(files.ReadBytes(path));
+        if (files.Assets.TryFindId(path, out var asset)) _assets[(int)made.Index] = asset;
+        return made;
+    }
+
+    /// <summary>The font a scene names. One that cannot be had is said once, is the default's letters, and keeps its name
+    /// for the scene to be saved with.</summary>
+    internal FontId LoadNamed(AssetId asset)
+    {
+        try
+        {
+            return Load(asset);
+        }
+        catch (Exception failed) when (failed is IOException or UnauthorizedAccessException or Fluxion.RendererCore.Fonts.FontException)
+        {
+            Log.Warning($"a scene's font cannot be had ({failed.Message}): its words are in the default one");
+            return _byAsset[asset] = Add(null, asset);
+        }
+    }
+
+    /// <summary>The asset a font was read from: none for the system's, or one given as bytes.</summary>
+    public AssetId AssetOf(FontId font) => font.Index < (uint)_assets.Count ? _assets[(int)font.Index] : AssetId.None;
+
+    private FontId Add(FontFace? face, AssetId asset)
+    {
+        _faces.Add(face);
+        _assets.Add(asset);
+        return new((uint)(_faces.Count - 1));
+    }
 
     /// <summary>The system's own font, the first time loaded and after that the one already held.</summary>
     public FontId LoadSystemFont()
@@ -237,7 +290,8 @@ public sealed class Fonts2D : IDisposable
 
     internal FontFace? FaceOf(FontId font)
     {
-        var index = font.IsNone ? DefaultIndex() : font.Index;
+        if (font.Index < (uint)_faces.Count && _faces[(int)font.Index] is { } face) return face;
+        var index = DefaultIndex();
         return index < (uint)_faces.Count ? _faces[(int)index] : null;
     }
 

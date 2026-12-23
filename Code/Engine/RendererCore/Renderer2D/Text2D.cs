@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -75,6 +78,35 @@ public sealed class Texts2D : WorldModule
         return index < (uint)_held.Length && _held[index].Id == entity ? _held[index].Version : 0;
     }
 }
+
+/// <summary>What a <see cref="Text2D"/> or a 3D label says, in a scene: <c>text</c>, among its component's fields.</summary>
+internal static class TextInScenes<T> where T : unmanaged
+{
+    private const string Key = "text";
+
+    public static void Register() => SceneComponentMembers<T>.Register(Read, Write);
+
+    private static bool Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json)
+    {
+        if (!json.ValueTextEquals(Key)) return false;
+        json.Read();
+        reader.World.ModuleOrAdd<Texts2D>().Set(entity, reader.Text(ref json, Key));
+        return true;
+    }
+
+    private static void Write(SceneWriter writer, EntityId entity)
+    {
+        if (writer.World.TryGetModule<Texts2D>(out var texts) && texts.Of(entity) is { IsEmpty: false } text) writer.Json.WriteString(Key, text);
+    }
+}
+
+#pragma warning disable CA2255 // A scene reads a text's words once this assembly is loaded, however it was reached.
+file static class TextRegistration
+{
+    [ModuleInitializer]
+    internal static void Register() => TextInScenes<Text2D>.Register();
+}
+#pragma warning restore CA2255
 
 /// <summary>Words on entities.</summary>
 public static class TextExtensions

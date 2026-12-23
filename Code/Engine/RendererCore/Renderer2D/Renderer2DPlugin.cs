@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text.Json;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
+using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 
 namespace Fluxion.Renderer2D;
@@ -25,9 +27,9 @@ public sealed class Graphics2D : GameService
     {
         _application = application;
         var device = application.Graphics?.Device;
-        Textures = new Textures2D(device);
-        Fonts = new Fonts2D(device);
-        SpriteFrames = new SpriteFramesLibrary(Textures);
+        Textures = new Textures2D(device, application.Files);
+        Fonts = new Fonts2D(device, application.Files);
+        SpriteFrames = new SpriteFramesLibrary(Textures, application.Files);
         application.Resources.AddLoader(new TileSetLoader(Textures, application.Files));
         if (application.Graphics is { } graphics) Renderer = new SpriteRenderer(this, graphics);
     }
@@ -53,6 +55,34 @@ public sealed class Graphics2D : GameService
         Resources.Add(name, TileSet.Parse(name, System.Text.Encoding.UTF8.GetBytes(json), static problem => Log.Warning(problem)));
 
     public TileSet? TileSetOf(Handle<TileSet> tiles) => Resources.Get(tiles);
+
+    /// <summary>What <paramref name="world"/>'s 2D things are drawn from; null in one no application with the plugin made.</summary>
+    internal static Graphics2D? Of(GameWorld world) => world.TryGetModule<Scene2D>(out var scene) ? scene.Library : null;
+
+    /// <summary>The same for a scene being read, which names a picture, a font or frames under <paramref name="key"/>.</summary>
+    internal static Graphics2D Of(SceneReader reader, string key)
+    {
+        if (Of(reader.World) is { } graphics) return graphics;
+        reader.Fail(key, "nothing here, as the world has no 2D renderer: turn on the Renderer2D plugin");
+        throw new System.Diagnostics.UnreachableException();
+    }
+
+    /// <summary>The asset a scene names for a picture, a font or frames. An older scene held the number it had while the
+    /// game ran, <c>{ "index": 3 }</c>, which means nothing in another run: none.</summary>
+    internal static AssetId AssetIn(SceneReader reader, ref Utf8JsonReader json, string key)
+    {
+        if (json.TokenType == JsonTokenType.StartObject)
+        {
+            var fields = json;
+            fields.Read();
+            if (fields.TokenType == JsonTokenType.EndObject || fields.ValueTextEquals("index"u8))
+            {
+                json.Skip();
+                return AssetId.None;
+            }
+        }
+        return reader.Asset(ref json, key);
+    }
 
     /// <summary>The world being drawn: the running state's.</summary>
     internal GameWorld? World => _application.State?.World;

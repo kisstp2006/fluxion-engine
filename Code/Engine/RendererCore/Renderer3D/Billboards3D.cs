@@ -80,6 +80,14 @@ public struct Label3D
     public Label3D() { }
 }
 
+#pragma warning disable CA2255 // A scene reads a label's words once this assembly is loaded, however it was reached.
+file static class LabelTextRegistration
+{
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Register() => TextInScenes<Label3D>.Register();
+}
+#pragma warning restore CA2255
+
 /// <summary>Particles in 3D: rain, sparks, smoke, dust, embers, many small pictures the entity lets go of, each moving on
 /// its own for a while, facing the camera, scaling and fading as it goes; moved and drawn on the GPU.
 ///
