@@ -72,13 +72,8 @@ static class KeptOnDisk
             foreach (var file in Directory.GetFiles(folder)) File.WriteAllBytes(file, File.ReadAllBytes(file)[..^1]);
             var again = MeshFieldCache.FieldOf(Ball(true), oneSided)!;
             check(Alike(expected, again), "one cut short on disk is made again");
-
-            const int FirstMaterial = 300, SecondMaterial = 7;
-            var numbers = again.Surfaces.Where((_, at) => at % 2 == 0).ToArray();
-            again.ShowSurfacesWith([FirstMaterial, SecondMaterial]);
-            var materials = again.Surfaces.Where((_, at) => at % 2 == 0).ToArray();
-            check(numbers.Contains(0) && numbers.Contains(1) && numbers.Zip(materials).All(pair => pair.Second == (pair.First == 0 ? FirstMaterial : SecondMaterial)),
-                  "and its voxels take the materials their surfaces have now");
+            var numbers = again.Surfaces.Select(word => word / (MeshDistanceField3D.PictureShift * MeshDistanceField3D.PictureShift)).Distinct().Order();
+            check(numbers.SequenceEqual([0u, 1u]), "and its voxels name the two surfaces of the mesh");
         }
         finally
         {

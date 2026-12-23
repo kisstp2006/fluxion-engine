@@ -26,10 +26,13 @@ internal sealed class MeshDistanceField3D
     /// <summary>How far from a surface a voxel still holds it, in voxels: the flood does not pass through such a voxel.</summary>
     private const float SurfaceBand = 0.75f;
     private const int TrianglesPerLeaf = 4;
-    /// <summary>Steps of a picture place's fraction: twelve bits a coordinate, so the two make a whole number a float holds exactly.</summary>
+    /// <summary>Steps of a picture place's fraction, twelve bits a coordinate, in a voxel's word under its surface's
+    /// number; the surfaces past the most a word tells apart share the last number.</summary>
     public const int PictureSteps = 4095, PictureShift = 4096;
+    private const int PlaceBits = 24;
+    public const int MostSurfaces = 1 << 32 - PlaceBits;
 
-    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float deepest, Half[] distances, float[] surfaces)
+    internal MeshDistanceField3D(int width, int height, int depth, Vector3 corner, Vector3 voxel, float deepest, Half[] distances, uint[] surfaces)
     {
         (Width, Height, Depth, Corner, Voxel, Deepest, Distances, Surfaces) = (width, height, depth, corner, voxel, deepest, distances, surfaces);
     }
@@ -45,24 +48,18 @@ internal sealed class MeshDistanceField3D
     public float Deepest { get; }
     /// <summary>x fastest, then y, then z; empty once the atlas holds them.</summary>
     public Half[] Distances { get; private set; }
-    /// <summary>Two floats a voxel, each a whole number: the nearest triangle's material's place in the material table, and
-    /// its picture place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>);
-    /// empty once the atlas holds them.</summary>
-    public float[] Surfaces { get; private set; }
+    /// <summary>A word a voxel: the number of the nearest triangle's surface in its mesh above, and below its picture
+    /// place's fraction (u plus v times <see cref="PictureShift"/>, each in <see cref="PictureSteps"/>); empty once the
+    /// atlas holds them.</summary>
+    public uint[] Surfaces { get; private set; }
+    /// <summary>Each surface's material's place in the material table.</summary>
+    public int[] SurfaceMaterials { get; set; } = [];
 
     /// <summary>Its voxels let go once the atlas holds them; its size and place stay, for its instances' boxes.</summary>
     public void LetGo() => (Distances, Surfaces) = ([], []);
 
-    /// <summary>Puts the place of each surface's material in the voxels that name the surface by its number, as a field
-    /// is made.</summary>
-    public void ShowSurfacesWith(int[] surfaceMaterials)
-    {
-        for (var at = 0; at < Surfaces.Length; at += 2) Surfaces[at] = surfaceMaterials[(int)Surfaces[at]];
-    }
-
-    /// <summary>The field of <paramref name="mesh"/>, each voxel with its surface's number for now
-    /// (<see cref="ShowSurfacesWith"/>), those that show both faces where <paramref name="surfaceTwoSided"/> says; null
-    /// for a mesh with no triangles.</summary>
+    /// <summary>The field of <paramref name="mesh"/>; which of its surfaces show both faces is in
+    /// <paramref name="surfaceTwoSided"/>. Null for a mesh with no triangles.</summary>
     public static MeshDistanceField3D? Make(Mesh3D mesh, bool[] surfaceTwoSided)
     {
         var indices = mesh.Indices;
@@ -98,7 +95,7 @@ internal sealed class MeshDistanceField3D
         var count = width * height * depth;
         var unsigned = new float[count];
         var behind = new bool[count];
-        var surfaces = new float[count * 2];
+        var surfaces = new uint[count];
         var uvs = mesh.Uvs;
         Parallel.For(0, depth, BackgroundWork.SharedAlike, z =>
         {
@@ -119,8 +116,7 @@ internal sealed class MeshDistanceField3D
                     var facing = Vector3.Cross(secondCorner - firstCorner, thirdCorner - firstCorner);
                     behind[at] = !twoSided[triangle] && Vector3.Dot(point - nearest, facing) < 0;
                     var place = uvs.Length > 0 ? uvs[first] * weights.X + uvs[second] * weights.Y + uvs[third] * weights.Z : Vector2.Zero;
-                    surfaces[at * 2] = surfaceOf[triangle];
-                    surfaces[at * 2 + 1] = Packed(place);
+                    surfaces[at] = (uint)Math.Min(surfaceOf[triangle], MostSurfaces - 1) << PlaceBits | Packed(place);
                 }
         });
         var distances = new Half[count];
@@ -150,27 +146,27 @@ internal sealed class MeshDistanceField3D
         var voxel = Voxel * new Vector3(steps.X, steps.Y, steps.Z);
         var thickened = (MathF.Min(voxel.X, MathF.Min(voxel.Y, voxel.Z)) - MathF.Min(Voxel.X, MathF.Min(Voxel.Y, Voxel.Z))) * 0.5f;
         var distances = new Half[width * height * depth];
-        var surfaces = new float[distances.Length * 2];
+        var surfaces = new uint[distances.Length];
         for (var z = 0; z < depth; z++)
             for (var y = 0; y < height; y++)
                 for (var x = 0; x < width; x++)
                 {
                     var (at, from) = ((z * height + y) * width + x, (z * steps.Z * Height + y * steps.Y) * Width + x * steps.X);
                     distances[at] = (Half)((float)Distances[from] - thickened);
-                    (surfaces[at * 2], surfaces[at * 2 + 1]) = (Surfaces[from * 2], Surfaces[from * 2 + 1]);
+                    surfaces[at] = Surfaces[from];
                 }
-        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Deepest, distances, surfaces);
+        return new MeshDistanceField3D(width, height, depth, Corner, voxel, Deepest, distances, surfaces) { SurfaceMaterials = SurfaceMaterials };
     }
 
     /// <summary>A voxel's side along a side of the mesh: the cube's, or finer across a thin side.</summary>
     private static float Side(float side, float cube) => side < cube * ThinVoxels ? MathF.Max(side / ThinVoxels, LeastVoxel) : cube;
 
     /// <summary>A picture place's fraction in steps, as one whole number: pictures repeat, so the fraction is the place.</summary>
-    private static float Packed(Vector2 place)
+    private static uint Packed(Vector2 place)
     {
         var u = place.X - MathF.Floor(place.X);
         var v = place.Y - MathF.Floor(place.Y);
-        return (int)(u * PictureSteps + 0.5f) + (int)(v * PictureSteps + 0.5f) * PictureShift;
+        return (uint)(u * PictureSteps + 0.5f) + (uint)(v * PictureSteps + 0.5f) * PictureShift;
     }
 
     /// <summary>Which voxels are outside: reached from the grid's edge without passing a voxel within the band of a

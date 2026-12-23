@@ -12,6 +12,8 @@
 // A coarse level of a picture: a ray's footprint is wide, and a coarse read is cheap.
 const float hit_picture_level = 4.0;
 
+readonly buffer uint field_materials : 6;
+
 // The surface a ray met: its diffuse colour (rgb), and in hit_emitted what it gives off, in nits.
 private vec3 hit_emitted;
 
@@ -24,11 +26,12 @@ vec3 hit_albedo(float owner, vec3 p) {
         if (mesh != no_field_mesh) {
             vec3 place = mesh_voxel_place(mesh, to_mesh_space(instance, p));
             vec3 nearest = clamp(floor(place + vec3(0.5)), vec3(0.0), mesh_field_size(mesh_fields[mesh].size) - vec3(1.0));
-            vec4 surface = texel_fetch(mesh_surfaces, ivec3(mesh_field_atlas(mesh) + nearest), 0);
+            // The voxel's word, a byte a channel: the picture place's u and v, twelve bits each, and the surface's number.
+            uvec4 surface = uvec4(texel_fetch(mesh_surfaces, ivec3(mesh_field_atlas(mesh) + nearest), 0) * 255.0 + vec4(0.5));
             uint own = field_instances[instance].material;
-            uint material = own != no_material ? own : uint(surface.r + 0.5);
-            float v_steps = floor(surface.g / field_picture_shift);
-            vec2 uv = material_uv(material, vec2(surface.g - v_steps * field_picture_shift, v_steps) / field_picture_steps);
+            uint material = own != no_material ? own : field_materials[mesh_fields[mesh].first_material + surface.a];
+            vec2 place_steps = vec2(float(surface.r | (surface.g & 15u) << 8u), float(surface.g >> 4u | surface.b << 4u));
+            vec2 uv = material_uv(material, place_steps / field_picture_steps);
             vec4 first = material_at(material, material_texel_colour);
             vec4 details = material_at(material, material_texel_details);
             vec4 base = first * picture_level(picture_code(details.x, details.y), uv, hit_picture_level);
