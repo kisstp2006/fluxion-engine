@@ -506,8 +506,14 @@ public sealed partial class SceneRenderer3D
         BindLighting(list);
         list.SetStorageBuffer(0, _lights.Spheres);
         list.SetTexture(0, _pyramid, _point);
+        list.SetTexture(1, _graph.TextureOf(_gDepth), _point);
+        list.SetTexture(2, _shadows.Coarse, _point);
+        list.SetTexture(SlotLights, _lights.Texture, _point);
+        list.SetTexture(SlotTables, _tables.Tables, _linear);
+        _shadows.BindViews(list);
         list.SetStorageTexture(0, _graph.TextureOf(_gTiles));
-        list.Dispatch(ThreadGroups.For(TilesAcross * _texelsPerTile, ImageGroup), ThreadGroups.For(TilesDown, ImageGroup));
+        // A group of threads for each tile.
+        list.Dispatch(TilesAcross, TilesDown);
     }
 
     private void BinDecalsIntoTiles(CommandList list)

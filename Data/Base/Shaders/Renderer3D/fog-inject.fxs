@@ -5,7 +5,8 @@
 // and how much light a metre of it throws toward the eye, in exposed nits - the light from everywhere, the volumes' own
 // glow, and every sun and lamp that reaches it through its moment shadow (shadow-moments.fxs), the clouds for a body of
 // the sky, scattered by the phase toward the eye; a light's own dust (its volumetric strength) adds to what it alone
-// lights, and hides as much of what is behind it as it throws aside. The group first finds the lamps whose spheres reach its piece of the view.
+// lights, and hides as much of what is behind it as it throws aside. The group first finds the lamps that reach its
+// piece of the view and light the air there, scattered by the fog or by their own dust.
 //
 // The cell is then gathered with the history, read where the cell's middle was in the frame before (through last
 // frame's view and slices): the history is moved into the box the cell's neighbours span this frame (their mean and
@@ -30,10 +31,12 @@ texture2d fog_reach : 2;
 texture3d fog_before : 4;
 image3d rgba16f fog_now : 0;
 
-// The cells of the group as made this frame, for each to find its neighbours' box; the sides of its piece of the view;
-// the lamps reaching the group, a bit each; and the light from everywhere, the same for every cell.
+// The cells of the group as made this frame, for each to find its neighbours' box; the sides of its piece of the view
+// and the sphere round it; the lamps reaching the group, a bit each; and the light from everywhere, the same for every
+// cell.
 shared vec4 fog_made[64];
 shared vec4 fog_sides[4];
+shared vec4 fog_sphere;
 shared uint fog_reaching[128];
 shared vec4 fog_around;
 
@@ -61,6 +64,16 @@ vec4 fog_side(vec3 near_a, vec3 near_b, vec3 deep_a, vec3 inside) {
     vec3 facing = normalize(cross(near_b - near_a, deep_a - near_a));
     vec4 plane = vec4(facing, -dot(facing, near_a));
     return dot(plane.xyz, inside) + plane.w < 0.0 ? -plane : plane;
+}
+
+// The place along the view's way through deep, and the farther of two places from a middle, as its distance.
+vec3 fog_corner_at(vec3 deep, float along) {
+    vec3 way = deep - fog_eye.xyz;
+    return fog_eye.xyz + way * (along / dot(way, fog_forward.xyz));
+}
+
+float fog_farther(vec3 middle, vec3 one, vec3 other) {
+    return max(distance(middle, one), distance(middle, other));
 }
 
 float fog_corner(vec3 corner) {
@@ -141,6 +154,8 @@ compute(8, 8) {
 
     // The group's piece of the view: between the sides through its cells' outer corners, worked out once for the
     // group, and its slice's depths.
+    float slice_near = fog_slice_depth(fog_slices, float(slice) / slices);
+    float slice_far = fog_slice_depth(fog_slices, float(slice + 1) / slices);
     if (lane == 0u) {
         vec2 low = vec2(group_id.xy) * (8.0 * fog_grid.w);
         vec2 high = low + vec2(8.0 * fog_grid.w);
@@ -159,6 +174,12 @@ compute(8, 8) {
         fog_sides[1] = fog_side(near_b, near_c, deep_b, middle);
         fog_sides[2] = fog_side(near_c, near_d, deep_c, middle);
         fog_sides[3] = fog_side(near_d, near_a, deep_d, middle);
+        vec3 centre_of = (fog_corner_at(deep_a, slice_near) + fog_corner_at(deep_c, slice_near) + fog_corner_at(deep_a, slice_far) + fog_corner_at(deep_c, slice_far)) * 0.25;
+        float reach_near = max(fog_farther(centre_of, fog_corner_at(deep_a, slice_near), fog_corner_at(deep_b, slice_near)),
+                               fog_farther(centre_of, fog_corner_at(deep_c, slice_near), fog_corner_at(deep_d, slice_near)));
+        float reach_far = max(fog_farther(centre_of, fog_corner_at(deep_a, slice_far), fog_corner_at(deep_b, slice_far)),
+                              fog_farther(centre_of, fog_corner_at(deep_c, slice_far), fog_corner_at(deep_d, slice_far)));
+        fog_sphere = vec4(centre_of, max(reach_near, reach_far));
     }
     uint words = (binned_count + fog_word_lanes - 1u) / fog_word_lanes;
     for (uint word = lane; word < words; word = word + fog_group_cells) {
@@ -169,8 +190,8 @@ compute(8, 8) {
     vec4 right = fog_sides[1];
     vec4 bottom = fog_sides[2];
     vec4 left = fog_sides[3];
-    float slice_near = fog_slice_depth(fog_slices, float(slice) / slices);
-    float slice_far = fog_slice_depth(fog_slices, float(slice + 1) / slices);
+    // Without fog a lamp shows its own dust alone.
+    bool foggy = (fog_flags & (fog_has_height | fog_has_volumes)) != 0u;
 
     // Each cell's thread tests every sixty-fourth lamp.
     for (uint at = lane; at < binned_count; at = at + fog_group_cells) {
@@ -179,7 +200,10 @@ compute(8, 8) {
         if (dot(top.xyz, sphere.xyz) + top.w >= -sphere.w && dot(right.xyz, sphere.xyz) + right.w >= -sphere.w
             && dot(bottom.xyz, sphere.xyz) + bottom.w >= -sphere.w && dot(left.xyz, sphere.xyz) + left.w >= -sphere.w
             && along_sphere + sphere.w >= slice_near && along_sphere - sphere.w <= slice_far) {
-            atomic_or(fog_reaching[at / fog_word_lanes], 1u << (at % fog_word_lanes));
+            uint lamp = directional_count + at;
+            if (light_meets(lamp, fog_sphere) && (foggy || light_at(lamp, light_texel_up).w != 0.0)) {
+                atomic_or(fog_reaching[at / fog_word_lanes], 1u << (at % fog_word_lanes));
+            }
         }
     }
     // The light from everywhere: the sky's, its mean over the whole sphere from its irradiance up and down, or the

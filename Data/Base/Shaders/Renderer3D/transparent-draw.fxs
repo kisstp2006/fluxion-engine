@@ -75,6 +75,11 @@ vec2 screen_spot(vec3 place) {
     return clamp((on_screen.xy / max(on_screen.w, least_squared)) * vec2(0.5, -0.5) + vec2(0.5), vec2(0.0), vec2(1.0));
 }
 
+// The tiles' lighting block knows the opaque surfaces alone: what is drawn over them walks every light that reaches it.
+uint walked_tiles() {
+    return tiles_reaching;
+}
+
 // The transparent passes keep slot 14 for the colour pyramid: a toon surface drawn here has no own shadow.
 float toon_atlas_depth(ivec2 texel) {
     return 1.0;

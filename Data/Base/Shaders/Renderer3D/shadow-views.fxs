@@ -18,7 +18,14 @@ uniform Shadows : 3 {
     vec4 shadow_frame;
     // The camera's depth from its projection's (row-vector) M33 and M43, and one for an orthographic camera.
     vec4 contact_depth;
+    // Each view, four to a vector: one where something that moves is drawn over what stands still in it this frame.
+    vec4 shadow_movers[100];
 }
+
+// The blocker search reaches this far at least and at most, in texels, and the readings spread this far at most.
+const float least_search = 2.0;
+const float most_search = 24.0;
+const float most_spread = 32.0;
 
 const int shadow_noise_side = 64;
 const int shadow_noise_top = 32;

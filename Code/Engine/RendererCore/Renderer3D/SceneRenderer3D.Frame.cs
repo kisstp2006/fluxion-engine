@@ -282,7 +282,8 @@ public sealed partial class SceneRenderer3D
     private readonly record struct Seen(Matrix4x4 View, Vector3 Ambient, long Frame);
 
     /// <summary>The tiles' texture as wide as the frame's binned lights and box decals need: four words of sixteen a
-    /// texel; twice as tall, the decals' rows under the lights', once a frame has had decals, each tile's decal words
+    /// texel. A block of rows for the lights that reach into each tile, one for those that light an opaque surface there
+    /// (bin-tiles.fxs) and, once a frame has had decals, one for theirs, each tile's decal words
     /// after a texel saying which of them it has (bin-decal-tiles.fxs).</summary>
     private void SizeTiles(uint binned, uint decals)
     {
@@ -301,7 +302,7 @@ public sealed partial class SceneRenderer3D
     private TextureDesc TilesDesc() => new()
     {
         Width = TilesAcross * Math.Max(_texelsPerTile, _tilesHoldDecals ? DecalTexelsPerTile : 1),
-        Height = TilesDown * (_tilesHoldDecals ? 2u : 1u), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
+        Height = TilesDown * (_tilesHoldDecals ? 3u : 2u), Format = Format.Rgba32Float, Usage = Usage.Storage | Usage.Sampled,
     };
 
     private uint TilesAcross => ThreadGroups.For(_width, TilePixels);
@@ -332,7 +333,8 @@ public sealed partial class SceneRenderer3D
         var far = Math.Clamp(MathF.Max(_lights.Farthest, _decals.Farthest), near * 2, MathF.Max(lens.Far, near * 2));
         // The eyes leave local exposure out: the second meters none, and each eye's would differ from the other's.
         var flags = _lights.Flags | (exposure.Local && !_stereo ? LocalExposureFlag : 0) | (_sky.Active ? SkyFlag : 0) | (_meshDecalsOn ? MeshDecalsFlag : 0)
-            | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0);
+            | (_characterDecals.Used ? StampsFlag : 0) | (_temporalOn ? TemporalFlag : 0) | (_lens.On ? LensFlag : 0)
+            | (_shadows.CoarseTells ? CoarseShadowsFlag : 0) | (LightsHiddenToo ? HiddenTooFlag : 0);
         _frameHasExtras = (flags & (LightList.Extras | MeshDecalsFlag | StampsFlag)) != 0 || _decals.VisibleCount > 0;
         var block = new LightingBlock
         {

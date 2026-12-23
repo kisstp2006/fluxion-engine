@@ -1,16 +1,68 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The light tiles: for each tile of the screen, a bit for each binned light whose sphere reaches into it, sixteen to a
-// word and four words to a texel, a thread for each texel; bin-decal-tiles.fxs writes the box decals' under them. A
-// tile is the part of the view between its four sides and no farther than the farthest depth the pyramid holds under
-// it.
+// The light tiles: for each tile of the screen, a bit for each binned light, sixteen to a word and four words to a
+// texel, a group of threads for each tile, whose threads share the lights out. Two blocks of rows are written, and
+// bin-decal-tiles.fxs writes the box decals' under them (lighting.fxs's tile_rows):
+//   the lights whose spheres reach into the tile, no farther than the farthest depth the pyramid holds under it: for
+//   what is drawn over the opaque surfaces, anywhere before them;
+//   of those, the lights that may light an opaque surface the tile shows. A tile is taken as four blocks of eight by
+//   eight pixels, each a sphere round the places its pixels show, and a light is left out where it reaches none of the
+//   four, for its range, its cone or the way it faces, or where what stands still hides it from all of each. That is
+//   told from the still casters' coarse depth (shadow-hiz.fxs), as wide round the block as the shadow filters read, so
+//   a surface loses no light that it shows; a toon one, which shows its shade under a hidden lamp, takes the first block.
+#include "numbers.fxs"
 #include "view.fxs"
 #include "lighting.fxs"
+#include "brdf.fxs"
+#include "lights.fxs"
+#include "shadow-views.fxs"
 
 readonly buffer vec4 light_spheres : 0;
 texture2d pyramid_levels : 0;
+texture2d drawn_depth : 1;
+texture2d coarse_shadows : 2;
 image2d rgba32f tiles : 0;
 
 #include "tile-depth.fxs"
+
+const uint threads = 64u;
+const uint lights_a_word = 16u;
+// The words of the most lights there are (LightList.MostBinned), and those a thread clears.
+const uint most_words = 256u;
+const uint blocks = 4u;
+const uint threads_a_block = 16u;
+const uint block_pixels = 8u;
+const uint pixels_a_thread = 4u;
+// How many of the atlas's texels are under one of the coarse depth's, along a side.
+const float texels_under = 8.0;
+// The most texels of the coarse depth read each way over a rectangle.
+const float coarse_taps = 4.0;
+// How far round a point the shadow filters read past the light's own blur, in the atlas's texels, and a texel for the
+// rounding.
+const float sharp_reach = 3.0;
+// A sphere this many times its radius from a light is before or beside each side of its cube, never across one's eye.
+const float least_radii = 4.0;
+// The most the shadow filters follow a surface that leans from the light by, in its depth's change a texel (shadows.fxs),
+// and how far, in radians, a smoothed surface's normals may be from the way its faces face.
+const float steepest = 8.0;
+const float half_pi = 1.5707964;
+const float smoothed = 0.15;
+
+// The planes of the tile's sides, facing inside, and how far along the view the farthest depth under it is.
+shared vec4 tile_sides[4];
+shared float tile_farthest;
+// How many lights reach into the tile: none, and no depth is read.
+shared uint tile_lights;
+// The box round the places a thread's pixels show, and each block's sphere: less than nought across where it shows none.
+shared vec3 thread_low[64];
+shared vec3 thread_high[64];
+shared vec4 block_spheres[4];
+// The way a thread's four pixels face, nought where they show no one surface; and each block's: the middle of the ways its
+// pixels face and the cosine of how far from it the farthest one is.
+shared vec3 thread_facing[64];
+shared vec4 block_facings[4];
+// A bit for each light that reaches into the tile, and for each that lights a surface it shows.
+shared uint reaching_words[256];
+shared uint lighting_words[256];
 
 // The plane through the near corners a and b and the deeper a, facing inside.
 vec4 side_plane(vec3 near_a, vec3 near_b, vec3 deep_a, vec3 inside) {
@@ -19,53 +71,230 @@ vec4 side_plane(vec3 near_a, vec3 near_b, vec3 deep_a, vec3 inside) {
     return dot(plane.xyz, inside) + plane.w < 0.0 ? -plane : plane;
 }
 
-bool sphere_in(vec4 sphere, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
-    float along = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w;
-    return dot(top.xyz, sphere.xyz) + top.w >= -sphere.w && dot(right.xyz, sphere.xyz) + right.w >= -sphere.w
-        && dot(bottom.xyz, sphere.xyz) + bottom.w >= -sphere.w && dot(left.xyz, sphere.xyz) + left.w >= -sphere.w
-        && along - sphere.w <= farthest;
+// The tile's corner of a number, round it from the top left.
+vec2 corner_of(uint corner, vec4 corners) {
+    return vec2(corner == 1u || corner == 2u ? corners.z : corners.x, corner >= 2u ? corners.w : corners.y);
 }
 
-// The sixteen lights from first on that reach the tile, a bit each, as a whole number.
-float word_of(uint first, vec4 top, vec4 right, vec4 bottom, vec4 left, float farthest) {
-    uint bits = 0u;
-    for (uint bit = 0u; bit < 16u; bit = bit + 1u) {
-        uint light = first + bit;
-        if (light < binned_count) {
-            if (sphere_in(light_spheres[light], top, right, bottom, left, farthest)) {
-                bits = bits | (1u << bit);
+bool reaches_tile(vec4 sphere) {
+    bool inside = dot(view_depth_row.xyz, sphere.xyz) + view_depth_row.w - sphere.w <= tile_farthest;
+    for (uint side = 0u; side < 4u; side = side + 1u) {
+        vec4 plane = tile_sides[side];
+        inside = inside && dot(plane.xyz, sphere.xyz) + plane.w >= -sphere.w;
+    }
+    return inside;
+}
+
+// Of what stands still over a rectangle of a view's window, in texels: the depth drawn of the farthest from the light, or,
+// of the coarse depth's right half, of the nearest, turned negative.
+const float farthest_half = 0.0;
+const float nearest_half = 1.0;
+float still_over(uint view, vec2 low, vec2 high, float chosen_half) {
+    vec2 last_texel = vec2(shadow_views[view].x - 1.0);
+    vec2 first = floor((clamp(low, vec2(0.0), last_texel) + shadow_tiles[view].xy) / texels_under);
+    vec2 last = floor((clamp(high, vec2(0.0), last_texel) + shadow_tiles[view].xy) / texels_under);
+    // The level whose texels are a third of the rectangle or more, which then covers no more than coarse_taps each way.
+    float size = exp2(max(ceil(log2(max(max(last.x - first.x, last.y - first.y), 1.0) / (coarse_taps - 1.0))), 0.0));
+    first = floor(first / size);
+    last = floor(last / size);
+    int level = int(log2(size) + 0.5);
+    float half_at = chosen_half * shadow_atlas.y / (texels_under * size);
+    float least = 1.0;
+    [[dont_unroll]] for (float row = first.y; row <= last.y; row = row + 1.0) {
+        [[dont_unroll]] for (float column = first.x; column <= last.x; column = column + 1.0) {
+            least = min(least, texel_fetch(coarse_shadows, ivec2(int(half_at + column), int(row)), level).x);
+        }
+    }
+    return least;
+}
+
+// How much nearer to a light a surface of a block may come for each step across the light's view: what the shadow filters
+// follow a leaning surface by (shadows.fxs), so that its own lit part is not taken for what hides the block. A surface that
+// faces away has no lit part.
+float leaning(vec4 facing, vec3 toward, float turned) {
+    float result = steepest;
+    if (facing.w > 0.0) {
+        float angle = acos(clamp(dot(facing.xyz, toward), -1.0, 1.0));
+        float around = acos(clamp(facing.w, -1.0, 1.0)) + turned + smoothed;
+        float most = angle + around;
+        result = angle - around > half_pi ? 0.0 : (most < half_pi ? min(tan(most), steepest) : steepest);
+    }
+    return result;
+}
+
+// Whether something that moves is drawn over what stands still in a view this frame: it may be nearer to the light.
+bool drawn_over(uint view) {
+    vec4 four = shadow_movers[view / 4u];
+    uint lane = view % 4u;
+    return (lane == 0u ? four.x : (lane == 1u ? four.y : (lane == 2u ? four.z : four.w))) > 0.5;
+}
+
+// Whether what stands still hides all of a sphere, away from a light's middle, from the light: a block's, which faces so.
+bool wholly_dark(uint light, vec4 sphere, vec4 facing, float away) {
+    vec4 shadow = light_at(light, light_texel_shadow);
+    uint views = uint(shadow.y + 0.5);
+    bool dark = views > 0u && away > least_radii * sphere.w;
+    if (dark) {
+        vec4 soft = light_at(light, light_texel_soft);
+        float bias = max(max(shadow.z, shadow.w), 0.0);
+        vec3 toward = (light_at(light, light_texel_place).xyz - sphere.xyz) / away;
+        float leans = leaning(facing, toward, sphere.w / away);
+        bool sized = soft.z > 0.0 && shadow_atlas.w > 0.0;
+        [[dont_unroll]] for (uint side = 0u; side < views && dark; side = side + 1u) {
+            uint view = uint(shadow.x + 0.5) + side;
+            vec4 info = shadow_views[view];
+            vec4 at = shadow_lookups[view] * vec4(sphere.xyz, 1.0);
+            float before = at.w - sphere.w;
+            if (before > 0.0) {
+                vec2 middle = at.xy / at.w;
+                // How far from its middle's place the sphere shows: a point aside of the middle moves by its way over
+                // its depth, and one nearer by as much as the way there leans.
+                vec2 lean = (middle - vec2(info.x * 0.5)) * info.y;
+                vec2 around = sphere.w * sqrt(vec2(1.0) + lean * lean) / (before * info.y);
+                vec2 low = middle - around;
+                vec2 high = middle + around;
+                // Of a cube's sides, those that see none of the sphere say nothing of it.
+                bool sees = views == 1u || (high.x >= 0.0 && high.y >= 0.0 && low.x <= info.x && low.y <= info.x);
+                if (sees) {
+                    float nearest = before - bias * info.y * (at.w + sphere.w);
+                    dark = nearest > info.z;
+                    // First as far round as the filter always reads; then, of a light with a size, as far as the shadow of
+                    // the nearest caster it finds there spreads.
+                    float reach = soft.y + sharp_reach + bias;
+                    if (sized) {
+                        reach = max(reach, clamp(soft.y + soft.z / (info.y * before), least_search, most_search) + 1.0 + bias);
+                    }
+                    float nearest_depth = info.z * (info.w / max(nearest, info.z) - 1.0) / (info.w - info.z);
+                    float rise = leans * info.y * (at.w + sphere.w) * info.z * info.w / ((info.w - info.z) * max(nearest * nearest, least_squared));
+                    [[dont_unroll]] for (uint pass_at = 0u; pass_at < (sized ? 2u : 1u) && dark; pass_at = pass_at + 1u) {
+                        if (pass_at == 1u) {
+                            float caster = shadow_distance(info, true, -still_over(view, low - vec2(reach), high + vec2(reach), nearest_half));
+                            float spread = soft.y + soft.z * max(at.w + sphere.w - caster, 0.0) / (caster * info.y * before);
+                            reach = max(reach, (drawn_over(view) ? most_spread : min(spread, most_spread)) + 1.0 + bias);
+                        }
+                        dark = still_over(view, low - vec2(reach), high + vec2(reach), farthest_half) > nearest_depth + rise * reach;
+                    }
+                }
+            } else if (views == 1u) {
+                dark = false;
             }
         }
     }
-    return float(bits);
+    return dark;
+}
+
+// Whether a light may light a surface somewhere in a sphere.
+bool lights_some(uint light, vec4 sphere, vec4 facing) {
+    bool result = light_meets(light, sphere);
+    if (result && (light_flags & lights_have_coarse_shadows) != 0u && uint(light_at(light, light_texel_way).w + 0.5) != light_probe) {
+        result = !wholly_dark(light, sphere, facing, length(sphere.xyz - light_at(light, light_texel_place).xyz));
+    }
+    return result;
 }
 
 compute(8, 8) {
+    uint tile_x = group_id.x;
+    uint tile_y = group_id.y;
+    vec4 corners = tile_corners(tile_x, tile_y);
+    for (uint cleared = local_index; cleared < most_words; cleared = cleared + threads) {
+        reaching_words[cleared] = 0u;
+        lighting_words[cleared] = 0u;
+    }
+    if (local_index < 4u) {
+        vec2 here = corner_of(local_index, corners);
+        vec2 next = corner_of((local_index + 1u) % 4u, corners);
+        vec3 inside = unprojected((corners.xy + corners.zw) * 0.5, 0.5);
+        tile_sides[local_index] = side_plane(unprojected(here, 1.0), unprojected(next, 1.0), unprojected(here, 0.5), inside);
+    }
+    if (local_index == 0u) {
+        tile_lights = 0u;
+        tile_farthest = farthest_under(tile_x, tile_y, corners);
+    }
+    group_barrier();
+    [[dont_unroll]] for (uint light = local_index; light < binned_count; light = light + threads) {
+        if (reaches_tile(light_spheres[light])) {
+            atomic_or(reaching_words[light / lights_a_word], 1u << (light % lights_a_word));
+            atomic_add(tile_lights, 1u);
+        }
+    }
+    group_barrier();
+    bool reached = tile_lights > 0u;
+    // A block's threads take two by two of its pixels each.
+    uint block = local_index / threads_a_block;
+    uint within = local_index % threads_a_block;
+    uint first_x = tile_x * uint(tile_pixels) + (block % 2u) * block_pixels + (within % 4u) * 2u;
+    uint first_y = tile_y * uint(tile_pixels) + (block / 2u) * block_pixels + (within / 4u) * 2u;
+    vec3 low = vec3(beyond_all);
+    vec3 high = vec3(-beyond_all);
+    // The first pixel's place, the way to the one beside it and the way to the one under it.
+    vec3 corner = vec3(0.0);
+    vec3 across = vec3(0.0);
+    vec3 down = vec3(0.0);
+    float shown = 0.0;
+    [[unroll]] for (uint taken = 0u; taken < pixels_a_thread; taken = taken + 1u) {
+        vec2 pixel = vec2(float(first_x + taken % 2u), float(first_y + taken / 2u));
+        if (reached && pixel.x < screen.x && pixel.y < screen.y) {
+            float depth_value = texel_fetch(drawn_depth, ivec2(pixel), 0).x;
+            if (depth_value > 0.0) {
+                // The whole of the pixel and as much round it, for the jitter it was drawn with.
+                vec2 middle = (pixel + vec2(0.5)) * screen.zw * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+                vec3 place = unprojected(middle, depth_value);
+                vec3 beside = abs(unprojected(middle + screen.zw * vec2(2.0, 0.0), depth_value) - place)
+                    + abs(unprojected(middle + screen.zw * vec2(0.0, 2.0), depth_value) - place);
+                corner = taken == 0u ? place : corner;
+                across = taken == 1u ? place - corner : across;
+                down = taken == 2u ? place - corner : down;
+                shown = shown + 1.0;
+                low = min(low, place - beside);
+                high = max(high, place + beside);
+            }
+        }
+    }
+    thread_low[local_index] = low;
+    thread_high[local_index] = high;
+    vec3 faced = cross(down, across);
+    thread_facing[local_index] = shown > 3.5 && dot(faced, faced) > 0.0 ? normalize(faced) : vec3(0.0);
+    group_barrier();
+    if (within == 0u) {
+        vec3 faced_all = thread_facing[local_index];
+        for (uint other = 1u; other < threads_a_block; other = other + 1u) {
+            low = min(low, thread_low[local_index + other]);
+            high = max(high, thread_high[local_index + other]);
+            faced_all = faced_all + thread_facing[local_index + other];
+        }
+        // Where a thread's pixels show no one surface, or the ways are all round, the farthest is right away from the middle.
+        faced_all = faced_all / max(length(faced_all), least_length);
+        float farthest_turned = 1.0;
+        for (uint faced_at = 0u; faced_at < threads_a_block; faced_at = faced_at + 1u) {
+            farthest_turned = min(farthest_turned, dot(faced_all, thread_facing[local_index + faced_at]));
+        }
+        block_facings[block] = vec4(faced_all, farthest_turned);
+        block_spheres[block] = low.x <= high.x ? vec4((low + high) * 0.5, length(high - low) * 0.5) : vec4(0.0, 0.0, 0.0, -1.0);
+    }
+    group_barrier();
+    [[dont_unroll]] for (uint light = local_index; light < binned_count; light = light + threads) {
+        uint word = light / lights_a_word;
+        uint bit = 1u << (light % lights_a_word);
+        if ((reaching_words[word] & bit) != 0u) {
+            bool lit = false;
+            [[dont_unroll]] for (uint at = 0u; at < blocks && !lit; at = at + 1u) {
+                vec4 sphere = block_spheres[at];
+                if (sphere.w >= 0.0) {
+                    lit = lights_some(directional_count + light, sphere, block_facings[at]);
+                }
+            }
+            if (lit) {
+                atomic_or(lighting_words[word], bit);
+            }
+        }
+    }
+    group_barrier();
     uint texels = uint(tile_grid.z);
-    uint tile_x = global_id.x / texels;
-    uint texel = global_id.x % texels;
-    uint tile_y = global_id.y;
-    if (tile_x < uint(tile_grid.x) && tile_y < uint(tile_grid.y)) {
-        vec4 corners = tile_corners(tile_x, tile_y);
-        vec2 ndc_low = corners.xy;
-        vec2 ndc_high = corners.zw;
-        vec3 near_a = unprojected(ndc_low, 1.0);
-        vec3 near_b = unprojected(vec2(ndc_high.x, ndc_low.y), 1.0);
-        vec3 near_c = unprojected(ndc_high, 1.0);
-        vec3 near_d = unprojected(vec2(ndc_low.x, ndc_high.y), 1.0);
-        vec3 deep_a = unprojected(ndc_low, 0.5);
-        vec3 deep_b = unprojected(vec2(ndc_high.x, ndc_low.y), 0.5);
-        vec3 deep_c = unprojected(ndc_high, 0.5);
-        vec3 deep_d = unprojected(vec2(ndc_low.x, ndc_high.y), 0.5);
-        vec3 inside = (deep_a + deep_c) * 0.5;
-        vec4 top = side_plane(near_a, near_b, deep_a, inside);
-        vec4 right = side_plane(near_b, near_c, deep_b, inside);
-        vec4 bottom = side_plane(near_c, near_d, deep_c, inside);
-        vec4 left = side_plane(near_d, near_a, deep_d, inside);
-        float farthest = farthest_under(tile_x, tile_y, corners);
-        uint first = texel * 64u;
-        vec4 words = vec4(word_of(first, top, right, bottom, left, farthest), word_of(first + 16u, top, right, bottom, left, farthest),
-                          word_of(first + 32u, top, right, bottom, left, farthest), word_of(first + 48u, top, right, bottom, left, farthest));
-        tiles[ivec2(int(global_id.x), int(tile_y))] = words;
+    uint first = local_index * 4u;
+    if (local_index < texels) {
+        ivec2 at = ivec2(int(tile_x * texels + local_index), int(tile_y));
+        tiles[at] = vec4(float(reaching_words[first]), float(reaching_words[first + 1u]), float(reaching_words[first + 2u]), float(reaching_words[first + 3u]));
+        tiles[at + ivec2(0, tile_rows(tiles_lighting))] =
+            vec4(float(lighting_words[first]), float(lighting_words[first + 1u]), float(lighting_words[first + 2u]), float(lighting_words[first + 3u]));
     }
 }

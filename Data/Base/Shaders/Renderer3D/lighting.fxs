@@ -41,7 +41,7 @@ uniform Lighting : 2 {
     // The seconds the world has run, begun again each hour so that a float keeps them to the millisecond (x); unused.
     vec4 clock;
     // The box decals binned with the lights: how many, the lights texture's row their records begin at, texels a tile
-    // in the second half of the tiles, and the row their order begins at (decals.fxs).
+    // in their block of the tiles, and the row their order begins at (decals.fxs).
     vec4 decal_grid;
     uint directional_count;
     uint binned_count;
@@ -57,8 +57,17 @@ const uint lighting_local_exposure = 8u;
 const uint lighting_has_sky = 32u;
 const uint lighting_temporal = 512u;
 const uint lighting_lens = 1024u;
+// Whether the still casters' coarse depth says which lights are hidden from a tile (bin-tiles.fxs), and whether the opaque
+// surfaces are shaded by every light that reaches them all the same, for the tests.
+const uint lights_have_coarse_shadows = 2048u;
+const uint lighting_hidden_too = 4096u;
 // Pixels along a tile's side, and the pixels along a local exposure cell's side.
 const float tile_pixels = 16.0;
+// The light tiles' texture holds a block of rows, one for each row of tiles, for each of these: the lights that reach
+// into a tile, those of them that may light an opaque surface it shows, and the box decals.
+const uint tiles_reaching = 0u;
+const uint tiles_lighting = 1u;
+const uint tiles_decals = 2u;
 const uint local_cell_pixels = 32u;
 // The pre-exposed light local exposure's grid starts at, in stops.
 const float local_least_stops = -12.0;
@@ -66,6 +75,11 @@ const float local_least_stops = -12.0;
 // The exposure, written by the adapt pass after the frame is shaded: what the shading reads, the next frame's (x);
 // what the frame just shaded was drawn with (y), and the frame before it (z); and the EV100 metered (w).
 texture2d exposure_state : 9;
+
+// The first row of a block of the light tiles.
+int tile_rows(uint block) {
+    return int(block) * int(tile_grid.y);
+}
 
 // How much a nit is worth in the light the shading draws: as set by hand, or as the adapt pass left it in a state, which
 // runs after the shading.

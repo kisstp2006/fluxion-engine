@@ -78,9 +78,9 @@ uint decal_in_order(uint at) {
     return uint(chosen + 0.5);
 }
 
-// One of a tile's sixteen-decal words, from the tiles' second half, past the tile's first texel.
+// One of a tile's sixteen-decal words, from the tiles' last block, past the tile's first texel.
 uint decal_tile_word(ivec2 tile, uint word) {
-    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z) + 1 + int(word / 4u), tile.y + int(tile_grid.y)), 0);
+    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z) + 1 + int(word / 4u), tile.y + tile_rows(tiles_decals)), 0);
     uint lane = word % 4u;
     float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
     return uint(chosen + 0.5);
@@ -254,7 +254,7 @@ void lay_decals(vec3 here, vec3 n, vec3 place_x, vec3 place_y, vec2 pixel, uint 
         vec4 range = texel_fetch(depth_bins, ivec2(depth_bin_of(along), 0), 0);
         ivec2 tile = ivec2(clamp(pixel / tile_grid.w, vec2(0.0), tile_grid.xy - vec2(1.0)));
         // The bin's decals that the tile has bits for.
-        vec4 held = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z), tile.y + int(tile_grid.y)), 0);
+        vec4 held = texel_fetch(light_tiles, ivec2(tile.x * int(decal_grid.z), tile.y + tile_rows(tiles_decals)), 0);
         range.zw = vec2(max(range.z, held.x), min(range.w, held.y));
         if (range.z <= range.w) {
             uint first = uint(range.z + 0.5);

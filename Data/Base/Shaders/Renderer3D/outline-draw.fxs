@@ -23,6 +23,11 @@ float toon_atlas_depth(ivec2 texel) {
     return texel_fetch(toon_atlas, texel, 0).r;
 }
 
+// A toon surface shows its shade under a lamp that is hidden from it too: every light that reaches the tile.
+uint walked_tiles() {
+    return tiles_reaching;
+}
+
 // An outline lays no decals.
 vec4 mesh_decal_layer(vec2 at, float layer) {
     return vec4(0.0, 0.0, 0.0, 1.0);
