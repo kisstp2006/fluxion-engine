@@ -54,7 +54,7 @@ public sealed partial class SceneRenderer3D : ISceneReadier
         return 1 - (float)left / (meshes.Count + Materials.MaterialCount + 1);
     }
 
-    private static long After(TimeSpan time) => Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+    private static long After(TimeSpan time) => time == TimeSpan.MaxValue ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
 
     private IEnumerable<Material> MaterialsOf(Mesh3D mesh)
     {
