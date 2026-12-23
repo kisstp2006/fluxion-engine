@@ -237,6 +237,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private float _worldPerMetre = 1;
     /// <summary>The other eye, while the first is drawn: what the fog's grid both eyes read is seen around.</summary>
     private StereoEye3D? _pairedEye;
+    /// <summary>Whether the frame's lights and shadows are both eyes'.</summary>
+    private bool _sharesShadows;
     /// <summary>Whether the frame is the first eye <see cref="RenderEyes"/> draws: this renderer's, not its second eye's.</summary>
     private bool FirstEye => _stereo && _owner is null;
     private Texture _localBlurred;
@@ -444,7 +446,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             LightOf = () => _graph!.TextureOf(_gLight), DepthOf = () => _graph!.TextureOf(_gDepth), MotionsOf = () => _graph!.TextureOf(_gPrepass),
             GatheredOf = () => GatheredLight, SmaaBlendFor = format => Raster("smaa-blend", format, Everything, default, [], depthTarget: false),
         };
-        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas);
+        _shadows = new ShadowRenderer3D(_device, _shaders, Path, Materials, BindView, BindLighting, DefaultShadowAtlas, secondEye ? owner!._shadows : null);
         _lens = new LensMask3D(_device, _shaders);
         _lensEffects = new LensRenderer3D(_device);
         // The scene's buffers are drawn by this renderer's captures and views too, each finding them read as it starts.
@@ -927,6 +929,10 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Whether the second eye, when it is made, integrates this renderer's fog cells, seen around both eyes,
     /// rather than working out cells of its own: for the tests to weigh the one against the other.</summary>
     internal bool ShareFogGrid { get; set; } = true;
+
+    /// <summary>Whether both eyes read shadows this renderer draws once, and light with the lights it gathered, while their
+    /// view is not too wide to share: for the tests to weigh against each eye drawing its own.</summary>
+    internal bool ShareShadows { get; set; } = true;
 
     /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
     /// it at, or the eye's before any window was: none until the eyes are prepared, or drawn while

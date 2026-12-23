@@ -333,6 +333,8 @@ internal sealed class ShadowPlanner
 
     public int AtlasSide => _tiles.Side;
     public int ViewCount { get; private set; }
+    /// <summary>The lamps the camera sees that ask for a shadow and got none: past the most, or past what the views hold.</summary>
+    public int LampsWithout { get; private set; }
     public ReadOnlySpan<ShadowView> Views => _views.AsSpan(0, ViewCount);
     /// <summary>What to clear and draw again in the still atlas, and what to copy from it into the one the lit passes read.</summary>
     public List<ShadowPiece> StillPieces { get; } = new(64);
@@ -348,9 +350,8 @@ internal sealed class ShadowPlanner
 
     /// <summary>The frame's views for the requests the lights made, the first <paramref name="mostLamps"/> lamps by
     /// how much of the screen they light, each light's views written into its record's texels 6 and 7; then the pieces
-    /// to draw. The lamps and their faces are those <paramref name="seen"/> sees: the camera itself, or one whose frustum
-    /// holds it.</summary>
-    public void Plan(LightList lights, in CameraView3D camera, in CameraView3D seen, float cameraNear, float seenNear, float seenFar, int mostLamps,
+    /// to draw.</summary>
+    public void Plan(LightList lights, in CameraView3D camera, float cameraNear, float seenNear, float seenFar, int mostLamps,
                      int mostSunCascades, bool contact, ShadowCasters casters, GpuScene scene)
     {
         (_mostSunCascades, _contact) = (Math.Clamp(mostSunCascades, 1, MostSunCascades), contact);
@@ -361,7 +362,7 @@ internal sealed class ShadowPlanner
         MoverPieces.Clear();
         var requests = lights.ShadowRequests;
         Span<Vector4> planes = stackalloc Vector4[CameraView3D.FrustumPlanes];
-        CameraView3D.Planes(seen.PlainViewProjection, planes);
+        CameraView3D.Planes(camera.PlainViewProjection, planes);
         var lamps = 0;
         for (var at = 0; at < requests.Length; at++)
         {
@@ -378,10 +379,16 @@ internal sealed class ShadowPlanner
             _order[lamps++] = at;
         }
         Array.Sort(_scores, _order, 0, lamps);
+        LampsWithout = Math.Max(lamps - mostLamps, 0);
         lamps = Math.Min(lamps, mostLamps);
         var doublings = Doublings(requests, _order.AsSpan(0, lamps), camera);
         (_wasShort, _short) = (_short, false);
-        for (var at = 0; at < lamps; at++) PlanLamp(requests[_order[at]], lights, camera, planes, doublings);
+        for (var at = 0; at < lamps; at++)
+        {
+            var views = ViewCount;
+            PlanLamp(requests[_order[at]], lights, camera, planes, doublings);
+            if (ViewCount == views) LampsWithout++;
+        }
         GiveBackUnused();
         MarkChanges(casters, scene);
     }
@@ -410,14 +417,13 @@ internal sealed class ShadowPlanner
         return Math.Clamp((int)MathF.Floor(MathF.Log2(room) / 2), 0, MostDoublings);
     }
 
-    /// <summary>How much of the screen a lamp lights, about: its sphere's size seen from the camera, if the camera sees it.</summary>
+    /// <summary>How much of the screen a lamp lights, about: its sphere's size seen from the camera, if the camera sees it,
+    /// and among those the camera is in the sphere of, the more the deeper it is in it.</summary>
     private static float Coverage(in ShadowRequest request, in CameraView3D camera, ReadOnlySpan<Vector4> planes)
     {
         foreach (var plane in planes)
             if (Vector3.Dot(new Vector3(plane.X, plane.Y, plane.Z), request.Place) + plane.W < -request.Range) return 0;
-        var distance = Vector3.Distance(camera.Eye, request.Place);
-        if (distance <= request.Range) return 1 + request.Range;
-        var share = request.Range / distance;
+        var share = request.Range / MathF.Max(Vector3.Distance(camera.Eye, request.Place), LeastDistance);
         return share * share;
     }
 

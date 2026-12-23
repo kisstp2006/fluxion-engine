@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Diagnostics;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -34,15 +35,17 @@ internal struct ShadowRoundBlock
 }
 
 /// <summary>What the last frame's shadows drew that the GPU has told: views and pieces, meshlets tested and kept, and
-/// triangles, of the still casters and of those that move.</summary>
-public readonly record struct ShadowStatistics3D(int Views, int StillPieces, int MoverPieces, uint StillMeshlets, uint StillKept, uint StillTriangles,
+/// triangles, of the still casters and of those that move; and the lamps the camera sees that ask for a shadow and went
+/// without one (<see cref="SceneRenderer3D.MostShadowedLights"/>), whose light goes through walls.</summary>
+public readonly record struct ShadowStatistics3D(int Views, int LampsWithout, int StillPieces, int MoverPieces, uint StillMeshlets, uint StillKept, uint StillTriangles,
                                                  uint MoverMeshlets, uint MoverKept, uint MoverTriangles);
 
 /// <summary>The 3D renderer's shadows: an atlas of every shadowed light's views (ShadowPlanner), its casters culled on
 /// the GPU against each piece's frustum and through slice 4's meshlets, on the mesh shader path or the compute path,
 /// drawn in two rounds: the still casters into the still atlas where it changed, then, over a copy of it, those that
 /// move into the atlas the lit passes read, culled also against the still casters' coarse depth. Then the moment atlas
-/// where it changed, and the frame's depth for contact shadows.</summary>
+/// where it changed, and the frame's depth for contact shadows. A second eye's, made with the first eye's as its lender,
+/// draws nothing but its own frame's depth while the lender's views are planned for both eyes, and reads its atlas.</summary>
 internal sealed class ShadowRenderer3D : IDisposable
 {
     private const int FirstMovingWords = 1024;
@@ -73,6 +76,10 @@ internal sealed class ShadowRenderer3D : IDisposable
         [new(0, VertexFormat.Float3, 0), new(1, VertexFormat.Float2, 12), new(2, VertexFormat.Float, 20)];
 
     private readonly Device _device;
+    /// <summary>The first eye's shadows, for a second eye's; whether they are read in place of its own; and whether it has an
+    /// atlas and lists of its own, made only once it needs them.</summary>
+    private readonly ShadowRenderer3D? _lender;
+    private bool _borrowing, _owns;
     private readonly GeometryPath3D _path;
     private readonly MaterialTable _materials;
     private readonly Action<CommandList> _bindView, _bindLighting;
@@ -101,7 +108,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     private float _seenNearest, _seenFarthest;
 
     /// <summary>The views planned for the last frame, for the tests.</summary>
-    internal int PlannedViews => _planner.ViewCount;
+    internal int PlannedViews => _borrowing ? 0 : _planner.ViewCount;
     internal ShadowPlanner Planner => _planner;
     private RenderGraph? _graph;
     private GraphResource _gStill, _gLive, _gHiz, _gMoments, _gFrameDepth, _gCounters, _gArguments, _gItems, _gSorted, _gClusters;
@@ -110,9 +117,10 @@ internal sealed class ShadowRenderer3D : IDisposable
     private readonly List<int>[] _roundPasses = [new(), new()];
 
     public ShadowRenderer3D(Device device, ShaderLibrary3D shaders, GeometryPath3D path, MaterialTable materials,
-                            Action<CommandList> bindView, Action<CommandList> bindLighting, int atlasSide)
+                            Action<CommandList> bindView, Action<CommandList> bindLighting, int atlasSide, ShadowRenderer3D? lender = null)
     {
         _device = device;
+        _lender = lender;
         _path = path;
         _materials = materials;
         (_bindView, _bindLighting) = (bindView, bindLighting);
@@ -125,6 +133,25 @@ internal sealed class ShadowRenderer3D : IDisposable
             MinFilter = Filter.Linear, MagFilter = Filter.Linear, MipFilter = MipFilter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp,
             Compare = Compare.GreaterEqual,
         });
+        _uniforms = device.CreateBuffer(BufferKind.Uniform, UniformBytes, true, "3D shadows");
+        _counters = device.CreateBuffer(BufferKind.Storage, CounterWords * sizeof(uint), false, "3D shadow counters");
+        _argumentBuffer = device.CreateBuffer(BufferKind.Storage, ArgumentSlots * ArgumentStride, false, "3D shadow arguments", BufferUsage.Indirect);
+        _jobs = device.CreateBuffer(BufferKind.Storage, (nuint)(MostJobs * Marshal.SizeOf<GpuShadowJob>()), false, "3D shadow jobs");
+        _hizPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 16), false, "3D shadow coarse pieces");
+        _momentPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 32), false, "3D shadow moment pieces");
+        _moving = device.CreateBuffer(BufferKind.Storage, FirstMovingWords * sizeof(uint), false, "3D moving casters");
+        _movingWords = FirstMovingWords;
+        _planner = new ShadowPlanner(atlasSide);
+        _frameDepth = MakeFrameDepth(1, 1);
+        if (lender is not null)
+        {
+            (_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments) =
+                (lender._reset, lender._cullInstances, lender._arguments, lender._layout, lender._hiz, lender._reduce, lender._frameDepthPipeline, lender._moments);
+            (_cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy) =
+                (lender._cullMeshlets, lender._emit, lender._sort, lender._drawSolid, lender._drawMasked, lender._clear, lender._copy);
+            TakeLent();
+            return;
+        }
         _reset = shaders.CreateCompute("shadow-reset");
         _cullInstances = shaders.CreateCompute("shadow-cull-instances");
         _arguments = shaders.CreateCompute("shadow-arguments");
@@ -150,31 +177,63 @@ internal sealed class ShadowRenderer3D : IDisposable
         }
         _clear = Raster(shaders, "shadow-clear", always, []);
         _copy = Raster(shaders, "shadow-copy", always, []);
-        _uniforms = device.CreateBuffer(BufferKind.Uniform, UniformBytes, true, "3D shadows");
-        _counters = device.CreateBuffer(BufferKind.Storage, CounterWords * sizeof(uint), false, "3D shadow counters");
-        _argumentBuffer = device.CreateBuffer(BufferKind.Storage, ArgumentSlots * ArgumentStride, false, "3D shadow arguments", BufferUsage.Indirect);
-        _jobs = device.CreateBuffer(BufferKind.Storage, (nuint)(MostJobs * Marshal.SizeOf<GpuShadowJob>()), false, "3D shadow jobs");
-        _hizPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 16), false, "3D shadow coarse pieces");
-        _momentPieces = device.CreateBuffer(BufferKind.Storage, (nuint)(MostPieces * 32), false, "3D shadow moment pieces");
-        _moving = device.CreateBuffer(BufferKind.Storage, FirstMovingWords * sizeof(uint), false, "3D moving casters");
-        _movingWords = FirstMovingWords;
-        _planner = new ShadowPlanner(atlasSide);
-        MakeAtlas(atlasSide);
+        MakeOwn();
+    }
+
+    /// <summary>An atlas and lists of its own.</summary>
+    private void MakeOwn()
+    {
+        _owns = true;
+        MakeAtlas(_planner.AtlasSide);
         MakeLists(ItemsAtFirst, ClustersAtFirst, VerticesAtFirst, IndicesAtFirst);
-        _frameDepth = MakeFrameDepth(1, 1);
+    }
+
+    /// <summary>The lender's atlas and lists in place of its own, which are let go of.</summary>
+    private void TakeLent()
+    {
+        var lender = _lender!;
+        DestroyOwn();
+        (_still, _live, _hizTexture, _momentTexture, _hizLevels) = (lender._still, lender._live, lender._hizTexture, lender._momentTexture, lender._hizLevels);
+        (_items, _sorted, _clusters, _vertices, _indices) = (lender._items, lender._sorted, lender._clusters, lender._vertices, lender._indices);
+    }
+
+    private void DestroyOwn()
+    {
+        if (!_owns) return;
+        _owns = false;
+        DestroyAtlas();
+        DestroyLists();
+    }
+
+    private void DestroyAtlas()
+    {
+        Destroy(ref _still);
+        Destroy(ref _live);
+        Destroy(ref _hizTexture);
+        Destroy(ref _momentTexture);
+    }
+
+    private void DestroyLists()
+    {
+        Destroy(ref _items);
+        Destroy(ref _sorted);
+        Destroy(ref _clusters);
+        Destroy(ref _vertices);
+        Destroy(ref _indices);
     }
 
     /// <summary>The atlas's side in texels.</summary>
     public int AtlasSide => _planner.AtlasSide;
     public ShadowFilter3D ShadowFilter { get; set; } = ShadowFilter3D.Soft;
     public int MostShadowedLights { get; set; } = 64;
+    private bool _warnedWithout;
     /// <summary>The most views a sun's shadow is split into, whatever its <see cref="Shadow3D.Cascades"/> ask.</summary>
     public int MostSunCascades { get; set; } = ShadowPlanner.MostSunCascades;
     /// <summary>Whether short rays through the frame's depth add the shadows too fine for the atlas, where a light's
     /// <see cref="Shadow3D.ContactLength"/> asks.</summary>
     public bool ContactShadows { get; set; } = true;
     /// <summary>Whether a light of the frame casts a shadow.</summary>
-    public bool Active => _planner.ViewCount > 0;
+    public bool Active => (_borrowing ? _lender!._planner : _planner).ViewCount > 0;
     /// <summary>Whether a pass besides the shadows' reads the frame's depth (texture 13), such as one refracting through
     /// it: it is then written every frame, a shadow cast or not.</summary>
     public bool FrameDepthWanted { get; set; }
@@ -266,38 +325,46 @@ internal sealed class ShadowRenderer3D : IDisposable
     public void ResizeAtlas(int side)
     {
         if (side == _planner.AtlasSide) return;
-        Destroy(ref _still);
-        Destroy(ref _live);
-        Destroy(ref _hizTexture);
-        Destroy(ref _momentTexture);
         _planner = new ShadowPlanner(side);
+        if (!_owns) return;
+        DestroyAtlas();
         MakeAtlas(side);
-        if (_graph is null) return;
-        _graph.Replace(_gStill, _still);
-        _graph.Replace(_gLive, _live);
-        _graph.Replace(_gHiz, _hizTexture);
-        _graph.Replace(_gMoments, _momentTexture);
+        if (_graph is not null) ReplaceAtlas(_graph);
+    }
+
+    private void ReplaceAtlas(RenderGraph graph)
+    {
+        graph.Replace(_gStill, _still);
+        graph.Replace(_gLive, _live);
+        graph.Replace(_gHiz, _hizTexture);
+        graph.Replace(_gMoments, _momentTexture);
     }
 
     // --- The frame's plan ------------------------------------------------------
 
     /// <summary>The frame's views, jobs and pieces for the lights' requests, written into their records, the uniforms
-    /// and the job list; then which passes run. The lamps are those <paramref name="seen"/> sees, where it is given, and
-    /// the sun's cascades reach as far as <paramref name="alsoSeen"/>'s camera saw too.</summary>
-    public void Plan(LightList lights, GpuScene scene, in CameraView3D camera, float cameraNear, bool temporal, long frame,
-                     in CameraView3D? seen = null, ShadowRenderer3D? alsoSeen = null)
+    /// and the job list; then which passes run. <paramref name="camera"/> is what sees them, or one that sees all that both
+    /// eyes do; the sun's cascades then reach as far as <paramref name="alsoSeen"/>'s eye saw too.</summary>
+    public void Plan(LightList lights, GpuScene scene, in CameraView3D camera, float cameraNear, bool temporal, long frame, ShadowRenderer3D? alsoSeen = null)
     {
         _planned++;
         TakeReadBack();
+        _borrowing = false;
+        if (!_owns)
+        {
+            MakeOwn();
+            _planner.Forget();
+            if (_graph is not null)
+            {
+                ReplaceAtlas(_graph);
+                ReplaceLists(_graph);
+            }
+        }
         _forgetOverflow = false;
         if (_grow)
         {
             (_grow, _forgetOverflow, _grownAt) = (false, true, _planned);
-            Destroy(ref _items);
-            Destroy(ref _sorted);
-            Destroy(ref _clusters);
-            Destroy(ref _vertices);
-            Destroy(ref _indices);
+            DestroyLists();
             MakeLists(Math.Min(_itemCapacity * 2, ItemLimit), Math.Min(_clusterCapacity * 2, ClusterLimit), Math.Min(_vertexCapacity * 2, VertexLimit),
                 Math.Min(_indexCapacity * 2, IndexLimit));
             _planner.Forget();
@@ -314,10 +381,15 @@ internal sealed class ShadowRenderer3D : IDisposable
         if (_casters.BitsChanged || _casters.AllChanged) _device.UpdateBuffer<uint>(_moving, 0, _casters.Pack());
         var (seenNearest, seenFarthest) = alsoSeen is { _seenFarthest: > 0 } other
             ? (MathF.Min(_seenNearest, other._seenNearest), MathF.Max(_seenFarthest, other._seenFarthest)) : (_seenNearest, _seenFarthest);
-        _planner.Plan(lights, camera, seen ?? camera, cameraNear, seenNearest, seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
+        _planner.Plan(lights, camera, cameraNear, seenNearest, seenFarthest, MostShadowedLights, MostSunCascades, ContactShadows, _casters, scene);
+        if (_planner.LampsWithout > 0 && !_warnedWithout)
+        {
+            _warnedWithout = true;
+            Log.Warning($"{_planner.LampsWithout} lamps in view got no shadow and light what is behind walls: MostShadowedLights is {MostShadowedLights}");
+        }
         if (!Active)
         {
-            _stillJobs = _moverJobs = _copyCount = _clearCount = _hizCount = _momentCount = 0;
+            DrawNone();
             return;
         }
         lights.MarkShadows();
@@ -375,6 +447,33 @@ internal sealed class ShadowRenderer3D : IDisposable
         WriteRounds(scene, jobs);
         _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes.AsSpan(0, JobsAt + jobs * 2 * UniformSlot));
     }
+
+    /// <summary>The frame's shadows read from the lender's atlas, planned for both eyes this frame, seen by
+    /// <paramref name="camera"/>.</summary>
+    public void Borrow(GpuScene scene, in CameraView3D camera, bool temporal, long frame)
+    {
+        _planned++;
+        TakeReadBack();
+        var lender = _lender!;
+        if (_owns || _live != lender._live || _items != lender._items)
+        {
+            TakeLent();
+            if (_graph is not null)
+            {
+                ReplaceAtlas(_graph);
+                ReplaceLists(_graph);
+            }
+        }
+        _borrowing = true;
+        DrawNone();
+        if (!Active) return;
+        WriteShadowsBlock(lender._planner.Views, camera, temporal, frame);
+        WriteRounds(scene, 0);
+        _device.UpdateBuffer<byte>(_uniforms, 0, _uniformBytes.AsSpan(0, JobsAt));
+    }
+
+    /// <summary>No view is drawn this frame.</summary>
+    private void DrawNone() => _stillJobs = _moverJobs = _copyCount = _clearCount = _hizCount = _momentCount = 0;
 
     /// <summary>Whether something besides the lit passes reads the moment atlas: what lets light through, the fog.</summary>
     public bool MomentsWanted { get; set; }
@@ -502,7 +601,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>After the frame is submitted: its counters asked back, every few frames.</summary>
     public void AfterFrame()
     {
-        Statistics = Statistics with { Views = _planner.ViewCount, StillPieces = _stillJobs, MoverPieces = _moverJobs };
+        Statistics = Statistics with { Views = PlannedViews, LampsWithout = _planner.LampsWithout, StillPieces = _stillJobs, MoverPieces = _moverJobs };
         if (!Active) return;
         if (ReadBackDue)
         {
@@ -857,15 +956,15 @@ internal sealed class ShadowRenderer3D : IDisposable
     public void Dispose()
     {
         if (_reading) _device.Drop(_readBack);
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments,
-                     _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy])
-            if (!pipeline.IsNone) _device.Destroy(pipeline);
+        DestroyOwn();
+        if (_lender is null)
+            foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_reset, _cullInstances, _arguments, _layout, _hiz, _reduce, _frameDepthPipeline, _moments,
+                         _cullMeshlets, _emit, _sort, _drawSolid, _drawMasked, _clear, _copy])
+                if (!pipeline.IsNone) _device.Destroy(pipeline);
         _device.Destroy(_point);
         _device.Destroy(_compare);
-        foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _items, _sorted, _clusters,
-                     _vertices, _indices, _moving])
-            if (!buffer.IsNone) _device.Destroy(buffer);
-        foreach (var texture in (ReadOnlySpan<Texture>)[_still, _live, _hizTexture, _momentTexture, _frameDepth])
-            if (!texture.IsNone) _device.Destroy(texture);
+        foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_uniforms, _counters, _argumentBuffer, _jobs, _hizPieces, _momentPieces, _moving])
+            _device.Destroy(buffer);
+        _device.Destroy(_frameDepth);
     }
 }

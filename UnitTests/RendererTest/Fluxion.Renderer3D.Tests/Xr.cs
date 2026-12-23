@@ -67,6 +67,11 @@ static class Xr
     /// of its own, at the most and on the mean over the picture: 4 and 0.33 measured on every backend, at the puff's rim.</summary>
     private const int SharedFogMost = 5;
     private const double SharedFogMean = 0.38;
+    /// <summary>A lamp before the wall, up and beside the grey box; and how far apart an eye may show the shadows both read and
+    /// its own, at a shadow's edge and on the mean: two pictures of its own are 12 and 0.45 apart, by the noise that softens them.</summary>
+    private static readonly Vector3 ShadowLampPlace = new(-0.6f, 0.6f, -0.6f);
+    private const int SharedShadowsMost = 24;
+    private const double SharedShadowsMean = 0.5;
     /// <summary>The passes that make the sky a second eye reads from its owner.</summary>
     private static readonly string[] OwnersSkyPasses =
         ["sky transmittance", "sky multiple scattering", "sky view", "cloud noise", "sky environment", "sky environment mips", "sky environment filter"];
@@ -184,7 +189,7 @@ static class Xr
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
+            [ViewInBothEyes, EachEyeSeesFromItsOwnPlace, TheEyesAgree, TheEyesShareTheSky, TheEyesShareTheFog, TheEyesShareTheShadows, StereoLeavesOutFocusAndBlur, TheEyesAreUpscaled, TheMirrorShowsTheLeftEye, Headset];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -301,27 +306,74 @@ static class Xr
               $"{path}: through the fog the eyes show the lit box alike: {inLeft} and {inRight}");
         foreach (var (eye, shared, own) in (ReadOnlySpan<(string, byte[], byte[])>)[("left", left, ownLeft), ("right", right, ownRight)])
         {
-            var (most, sum) = (0, 0L);
-            for (var at = 0; at < shared.Length; at++)
-            {
-                if (at % 4 == 3) continue;
-                var difference = Math.Abs(shared[at] - own[at]);
-                (most, sum) = (Math.Max(most, difference), sum + difference);
-            }
-            var mean = sum / (shared.Length * 0.75);
+            var (most, mean) = Apart(shared, own);
             check(Limit.AtMost(most, SharedFogMost) && Limit.AtMost(mean, SharedFogMean),
                   $"{path}: the {eye} eye shows the fog through the grid both read as through its own: {most} apart at the most, {mean:F3} on the mean");
         }
     }
 
+    /// <summary>How far apart two pictures' colours are, at the most and on the mean.</summary>
+    private static (int Most, double Mean) Apart(byte[] picture, byte[] other)
+    {
+        var (most, sum) = (0, 0L);
+        for (var at = 0; at < picture.Length; at++)
+        {
+            if (at % 4 == 3) continue;
+            var difference = Math.Abs(picture[at] - other[at]);
+            (most, sum) = (Math.Max(most, difference), sum + difference);
+        }
+        return (most, sum / (picture.Length * 0.75));
+    }
+
+    /// <summary>TheEyesShareTheShadows: a grey box, just moved, casting a sun's and a lamp's shadows on a wall, beside a lamp
+    /// only the right eye sees: the second eye draws no shadow and lights with its owner's; each eye shows the picture it
+    /// does from shadows of its own, within <see cref="SharedShadowsMost"/> and <see cref="SharedShadowsMean"/>, and shows
+    /// it again when it has gone back to its owner's.</summary>
+    private static void TheEyesShareTheShadows(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
+        stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
+        var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
+        var box = stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
+        stage.Place(stage.Mesh("near wall", Mesh3D.Box(new Vector3(WallSide, WallSide, BoxThickness), grey)), WallPlace);
+        stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
+        stage.World.Spawn(Transform3D.At(ShadowLampPlace), new PointLight3D { Intensity = SunLux, Range = WallSide }, new Shadow3D());
+        stage.World.Spawn(Transform3D.At(StripLampPlace), new PointLight3D { Intensity = SunLux, Range = StripLampRange }, new Shadow3D());
+        using var eyes = new Eyes(graphics.Device);
+        (byte[] Left, byte[] Right) Seen(bool shared)
+        {
+            stage.Renderer.ShareShadows = shared;
+            Draw(stage, eyes, FogFrames, out _, out _);
+            return (eyes.Read(eyes.Left), eyes.Read(eyes.Right));
+        }
+        Draw(stage, eyes, FogFrames, out _, out _);
+        box.Get<Transform3D>().Value.Position = GreyPlace + new Vector3(MovingStep, 0, 0);
+        var first = Seen(true);
+        var drawn = stage.Renderer.SecondEye?.PassesOn.Where(pass => pass.Contains("shadow")).ToList() ?? [];
+        var (views, secondViews) = (stage.Renderer.ShadowViews, stage.Renderer.SecondEye?.ShadowViews);
+        check(views > 0 && !drawn.Contains("shadows") && !drawn.Contains("still shadows") && secondViews == 0,
+              $"{path}: the second eye draws no shadow of its own: {string.Join(", ", drawn)}; {views} views and {secondViews}");
+        var own = Seen(false);
+        check(stage.Renderer.ShadowViews < views && stage.Renderer.SecondEye?.ShadowViews > 0,
+              $"{path}: each eye plans what it sees when it draws its own: {stage.Renderer.ShadowViews} and {stage.Renderer.SecondEye?.ShadowViews} views, {views} for both");
+        var again = Seen(true);
+        foreach (var (eye, what, shared, alone) in (ReadOnlySpan<(string, string, byte[], byte[])>)[
+                     ("left", "", first.Left, own.Left), ("right", "", first.Right, own.Right), ("left", " again", again.Left, own.Left), ("right", " again", again.Right, own.Right)])
+        {
+            var (most, mean) = Apart(shared, alone);
+            check(Limit.AtMost(most, SharedShadowsMost) && Limit.AtMost(mean, SharedShadowsMean),
+                  $"{path}: the {eye} eye shows the shadows both read{what} as it does its own: {most} apart at the most, {mean:F3} on the mean");
+        }
+    }
+
     /// <summary>Both eyes' pictures of the grey box in a box of fog after <see cref="FogFrames"/> frames, their fog
-    /// integrated from the owner's cells where <paramref name="shared"/> and each from cells of its own where not; the
+    /// integrated from the owner's cells and lit as its shadows say where <paramref name="shared"/>, each its own where not; the
     /// owner's cells, the passes the owner and the second eye ran last, and the owner's shadow views.</summary>
     private static (byte[] Left, byte[] Right, (uint Across, uint Down) Cells) FoggyEyes(GraphicsDevice graphics, GameFiles files, GeometryPath3D path,
         bool shared, out (List<string> Owner, List<string> Second) passes, out int shadowViews)
     {
         using var stage = Lighting.Lit(graphics, files, path, out _, FrameSeconds);
-        stage.Renderer.ShareFogGrid = shared;
+        stage.Renderer.ShareFogGrid = stage.Renderer.ShareShadows = shared;
         stage.Camera.Get<Transform3D>().Value.Position = Vector3.Zero;
         var grey = Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1));
         stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);

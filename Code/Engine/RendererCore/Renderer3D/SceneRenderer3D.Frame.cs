@@ -112,20 +112,23 @@ public sealed partial class SceneRenderer3D
         _sky.Update(world, scene.Transforms, _camera, world.Time.Alpha, _frame, world.Time.Elapsed, _width, _height);
         _probes?.Update(world, scene.Transforms, world.Time.Alpha);
         // In stereo the reflection probes are left out: the second eye has none.
-        _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true);
+        var borrows = _stereo && _owner is { _sharesShadows: true };
+        if (borrows) _lights.CopyFrom(_owner!._lights);
+        else _lights.Gather(world, scene.Transforms, _camera, world.Time.Alpha, _sky, _stereo ? null : _probes, capturing?.Shadows ?? true);
         if (capturing is null) _toon.Gather(world, scene.Transforms, world.Time.Alpha, _camera, _height);
         if (_toon.AtlasMade) _graph.Replace(_gToonAtlas, _toon.Atlas);
-        // Two eyes read the fog's cells seen from behind them both, where their view is not too wide for that.
-        FogView? sharedFog = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
+        // Two eyes read shadows and the fog's cells seen from behind them both, where their view is not too wide for that.
+        FogView? both = _pairedEye is { } paired ? FogView.Between(lens, head, _eye, paired, DrawnShare, _frame, _fog.WorkedCells, _fog.CellPixels) : null;
         _fog.Update(world, scene.Transforms, _camera, world.Time.Alpha, _lights, _sky.Active, scene.DebugView == DebugView3D.None, capturing is not null,
-            _frame, _width, _height, sharedFog);
+            _frame, _width, _height, SecondEye?._fog.HasPartner == true ? both : null);
         GatherFlat(world, scene, lens, capturing is null && scene.DebugView == DebugView3D.None);
         _shadows.MomentsWanted = ShadowMomentsWanted || _fog.CellsOn || _particles.Lighting;
-        // Cells seen around both eyes are lit by lamps either eye sees and by the sun as far as either sees; the sun's
-        // cascades still fit this eye.
-        CameraView3D? seen = _fog.SharesCells && sharedFog is { } union ? union.Camera : null;
-        _shadows.Plan(_lights, Scene, _camera, lens.Near, lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None, _frame,
-            seen, seen is null ? null : SecondEye?._shadows);
+        var noisy = lens.Jitter && TemporalAntialiasing && scene.DebugView == DebugView3D.None;
+        // What both eyes read is lit by lamps either sees and by the sun as far as either sees.
+        _sharesShadows = both is not null && ShareShadows;
+        if (borrows) _shadows.Borrow(Scene, _camera, noisy, _frame);
+        else if (both is { } union && (ShareShadows || _fog.SharesCells)) _shadows.Plan(_lights, Scene, union.Camera, lens.Near, noisy, _frame, SecondEye?._shadows);
+        else _shadows.Plan(_lights, Scene, _camera, lens.Near, noisy, _frame);
         _decals.Gather(world, scene.Transforms, _camera, world.Time.Alpha, DecalList3D.MostFor(TilesAcross));
         _lights.ReserveDecalRows(_decals.Used || _characterDecals.Used ? _decals.Rows + _characterDecals.Rows : 0);
         _lights.Upload();

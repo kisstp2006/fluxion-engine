@@ -76,10 +76,16 @@ static class Shadows
             lamp.Add(new Shadow3D());
         }
         stage.Draw(FirstFrames);
-        check(stage.Renderer.ShadowStatistics.Views == 64, $"{path}, 65 spotlights share 64 shadow views");
+        check(stage.Renderer.ShadowStatistics is { Views: 64, LampsWithout: 1 }, $"{path}, 65 spotlights share 64 shadow views, and one is said to go without");
         stage.Renderer.MostShadowedLights = 8;
         stage.Draw(FirstFrames);
-        check(stage.Renderer.ShadowStatistics.Views == 8, $"{path}, reducing the shadow budget releases the other views");
+        check(stage.Renderer.ShadowStatistics is { Views: 8, LampsWithout: 57 }, $"{path}, reducing the shadow budget releases the other views");
+        // With room for one, a small lamp at the camera goes before a far one the camera is only just in the reach of.
+        stage.World.Spawn(Transform3D.At(0, 5, 40), new PointLight3D { Intensity = 10, Range = 36 }).Add(new Shadow3D());
+        stage.World.Spawn(Transform3D.At(0, 4.5f, 4.5f) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) }, new SpotLight3D { Intensity = 10, Range = 2, Angle = 0.5f }).Add(new Shadow3D());
+        stage.Renderer.MostShadowedLights = 1;
+        stage.Draw(FirstFrames);
+        check(stage.Renderer.ShadowStatistics.Views == 1, $"{path}, the lamp beside the camera keeps its shadow before a far, larger one");
     }
 
     /// <summary>Lamps share the atlas: one alone is given a sharper view than each of many, a view is made larger again
