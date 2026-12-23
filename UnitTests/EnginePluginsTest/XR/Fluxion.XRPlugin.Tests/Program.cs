@@ -251,6 +251,10 @@ using (var run = WithHeadset())
     Check(run.Simulated.EndFrameCalls >= FocusedFrames && run.Application.Graphics!.PacedElsewhere,
           $"it takes every frame and sets the pace: {run.Simulated.EndFrameCalls} frames ended");
     Check(headset!.RefreshRate == new XrSettings().RefreshRate, $"at the rate asked for: {headset.RefreshRate}");
+    var fastest = headset.RefreshRates[^1];
+    Check(fastest > headset.RefreshRate && headset.AskForRefreshRate(fastest) && headset.RefreshRate == fastest && !headset.AskForRefreshRate(fastest + 1) && headset.RefreshRate == fastest,
+          $"the game has it go to another rate it offers, {fastest}, and not to one it does not");
+    headset.AskForRefreshRate(new XrSettings().RefreshRate);
     var frame = run.Simulated.LastFrame;
     Check(frame.LayerCount == 2 && frame.Layers[0].Kind == SimulatedLayerKind.Quad && frame.Layers[1].Kind == SimulatedLayerKind.Projection && frame.Layers[1].ViewCount == XrHeadset.EyeCount,
           $"each frame shows one projection of both eyes over the screen: {frame.LayerCount} layers");
