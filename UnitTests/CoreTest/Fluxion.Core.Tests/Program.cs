@@ -378,6 +378,7 @@ internal static partial class Program
         NewProjects();
         GraphicsCaptured();
         FlatLayersApart();
+        OtherBackendsTried();
         ShadersKeptOnDisk();
         PipelinesKeptOnDisk();
         UnusedShadersTrimmed();

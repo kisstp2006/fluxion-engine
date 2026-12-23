@@ -18,7 +18,17 @@ public enum LogLevel : byte
 }
 
 /// <summary>A message, and how many groups deep it was said.</summary>
-public readonly record struct LogEntry(LogLevel Level, string Text, int Depth);
+public readonly record struct LogEntry(LogLevel Level, string Text, int Depth)
+{
+    /// <summary>The text, an error or a warning called one.</summary>
+    public string Said => Level switch
+    {
+        LogLevel.Error => "Error: " + Text,
+        LogLevel.SeriousWarning => "Serious warning: " + Text,
+        LogLevel.Warning => "Warning: " + Text,
+        _ => Text,
+    };
+}
 
 /// <summary>Where the log goes: the console, a file, the developer console's lines, the error display.</summary>
 public abstract class LogWriter
@@ -135,13 +145,7 @@ public sealed class ConsoleLogWriter : LogWriter
         try
         {
             stream.Write(new string(' ', entry.Depth * Indent));
-            stream.WriteLine(entry.Level switch
-            {
-                LogLevel.Error => "Error: " + entry.Text,
-                LogLevel.SeriousWarning => "Serious warning: " + entry.Text,
-                LogLevel.Warning => "Warning: " + entry.Text,
-                _ => entry.Text,
-            });
+            stream.WriteLine(entry.Said);
         }
         catch (IOException)
         {
