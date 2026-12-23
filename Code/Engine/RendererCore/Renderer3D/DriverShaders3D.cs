@@ -5,16 +5,19 @@ using Fluxion.ShaderCompiler;
 namespace Fluxion.Renderer3D;
 
 /// <summary>
-/// Has the graphics driver compile large shaders beside the frames. A Direct3D 11 driver turns a shader into the card's
-/// own code at the first draw with it, and the frame waits: more than ten seconds for the lit passes. So each is
-/// drawn with once on a second device, on the thread that asks. The driver keeps what it compiled for every device on
-/// the card, and the game's own first draw finds it there.
+/// Has the graphics driver compile large shaders beside the frames. A driver turns a shader into the card's own code as its
+/// pipeline is made, or on Direct3D 11 at the first draw with it, and the frame waits: seconds for each of the lit
+/// passes. So each is made on another device first, on threads of its own, and drawn with once where that is what it
+/// takes. The driver keeps what it compiled for every device on the card, whatever else the pipeline says, and the
+/// game's own finds it there.
 /// </summary>
 internal sealed class DriverShaders3D
 {
     /// <summary>The side of the picture drawn into: the least there is to draw.</summary>
     private const uint Side = 4;
     private const int Corners = 3;
+    /// <summary>The most devices that compile at once: each takes memory of the card for as long.</summary>
+    private const int MostDevices = 4;
     /// <summary>What the lit passes write: the light, and the surface for the screen's GI.</summary>
     private const Format Light = Format.Rgba16Float, Surface = ScreenGi3D.SurfaceFormat;
 
@@ -24,46 +27,79 @@ internal sealed class DriverShaders3D
 
     private readonly DeviceDesc _desc;
 
+    /// <summary>The card, by the number Windows gives it.</summary>
+    public ulong Card => _desc.AdapterLuid;
+
     private DriverShaders3D(DeviceDesc desc) => _desc = desc;
 
-    /// <summary>For the card <paramref name="device"/> is on; null where the driver compiles a shader as its pipeline is
-    /// made, not as it is drawn with, or shares nothing between devices.</summary>
+    /// <summary>For the card <paramref name="device"/> is on; null where the driver shares nothing between devices.</summary>
     public static DriverShaders3D? For(Device device) =>
-        device.Backend == Backend.D3D11 && device.Native is { AdapterLuid: not 0 } native && !device.Info.Renderer.StartsWith(SoftwareDevice, StringComparison.Ordinal)
-            ? new DriverShaders3D(new DeviceDesc { Backend = device.Backend, ShaderCache = device.ShaderCache, AdapterLuid = native.AdapterLuid })
+        device.Native is { AdapterLuid: not 0 } native && !device.Info.Renderer.StartsWith(SoftwareDevice, StringComparison.Ordinal)
+            ? new DriverShaders3D(new DeviceDesc
+            {
+                Backend = device.Backend, AdapterLuid = native.AdapterLuid,
+                // For the bytecode of Direct3D 11's shaders. The others keep their pipelines there, which these would write over.
+                ShaderCache = device.Backend == Backend.D3D11 ? device.ShaderCache : 0,
+            })
             : null;
 
-    /// <summary>Returns once the driver has compiled <paramref name="shaders"/>, each given with the attributes it reads.
-    /// What fails here is left for the game's own device to say.</summary>
-    public void Compile(IReadOnlyList<(ShaderSources Sources, ShaderAttribute[] Attributes)> shaders)
+    /// <summary>Returns once the driver has compiled <paramref name="shaders"/>, each given with the attributes it reads,
+    /// and how many it did. What fails here is left for the game's own device to say.</summary>
+    public int Compile(IReadOnlyList<(ShaderSources Sources, ShaderAttribute[] Attributes)> shaders)
+    {
+        var made = 0;
+        if (_desc.Backend == Backend.D3D11)
+        {
+            OnDevice(device => made = DrawWith(device, shaders));
+            return made;
+        }
+        var next = -1;
+        ShaderLibrary3D.OnOwnThreads(Math.Min(MostDevices, shaders.Count), _ => OnDevice(device =>
+        {
+            for (var at = Interlocked.Increment(ref next); at < shaders.Count; at = Interlocked.Increment(ref next))
+            {
+                PipelineOf(device, shaders[at].Sources, shaders[at].Attributes);
+                Interlocked.Increment(ref made);
+            }
+        }));
+        return made;
+    }
+
+    private void OnDevice(Action<Device> work)
     {
         try
         {
             using var device = Device.Open(_desc);
-            var light = Target(device, Light);
-            var surface = Target(device, Surface);
-            var corners = device.CreateBuffer(BufferKind.Vertex, (nuint)(Corners * Attribute(ShaderType.Vec4).Bytes));
-            // All made before the first is drawn with: the driver begins on each as it is made, on threads of its own.
-            var pipelines = shaders.Select(shader => PipelineOf(device, shader.Sources, shader.Attributes)).ToArray();
-            var commands = new CommandList();
-            var pass = PassDesc.To(light);
-            pass.ColorCount = 2;
-            pass.Colors[1] = ColorAttachment.To(surface);
-            foreach (var pipeline in pipelines)
-            {
-                commands.Clear();
-                commands.BeginPass(pass);
-                commands.SetPipeline(pipeline);
-                commands.SetVertexBuffer(0, corners);
-                commands.Draw(Corners);
-                commands.EndPass();
-                device.Submit(commands);
-                device.Flush();
-            }
+            work(device);
         }
         catch (RhiException)
         {
         }
+    }
+
+    private static int DrawWith(Device device, IReadOnlyList<(ShaderSources Sources, ShaderAttribute[] Attributes)> shaders)
+    {
+        var light = Target(device, Light);
+        var surface = Target(device, Surface);
+        var corners = device.CreateBuffer(BufferKind.Vertex, (nuint)(Corners * Attribute(ShaderType.Vec4).Bytes));
+        // All made before the first is drawn with: the driver begins on each as it is made, on threads of its own.
+        var pipelines = shaders.Select(shader => PipelineOf(device, shader.Sources, shader.Attributes)).ToArray();
+        var commands = new CommandList();
+        var pass = PassDesc.To(light);
+        pass.ColorCount = 2;
+        pass.Colors[1] = ColorAttachment.To(surface);
+        foreach (var pipeline in pipelines)
+        {
+            commands.Clear();
+            commands.BeginPass(pass);
+            commands.SetPipeline(pipeline);
+            commands.SetVertexBuffer(0, corners);
+            commands.Draw(Corners);
+            commands.EndPass();
+            device.Submit(commands);
+            device.Flush();
+        }
+        return pipelines.Length;
     }
 
     private static Texture Target(Device device, Format format) =>

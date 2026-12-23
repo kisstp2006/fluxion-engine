@@ -64,7 +64,7 @@ internal sealed class ShaderLibrary3D(Device device)
 
     /// <summary><paramref name="work"/> done for every index up to <paramref name="count"/>, in order, on threads of their own,
     /// one a core, that leave the cores to the game's where it runs beside.</summary>
-    private static void OnOwnThreads(int count, Action<int> work)
+    internal static void OnOwnThreads(int count, Action<int> work)
     {
         var next = -1;
         var threads = new Thread[Math.Min(Environment.ProcessorCount, count)];
@@ -102,26 +102,60 @@ internal sealed class ShaderLibrary3D(Device device)
         CompileAll(wanted, device.ShaderCache, (target, text) => device.PrecompileHlsl(target, text, Allowed(optimization)));
     }
 
-    /// <summary>Compiled, and then drawn with once where the driver would hold up a frame for it.</summary>
-    private void PrepareDriver(HlslOptimization optimization, Variant[] variants)
+    /// <summary>Compiled, and then compiled by the driver, which would hold up a frame for it; how many the driver took, less
+    /// those it has had in this process. Returns once it has them all, whoever asked it for them.</summary>
+    internal int PrepareDriver(HlslOptimization optimization, Variant[] variants)
     {
         Prepare(optimization, variants);
-        if (_driver is null) return;
+        if (_driver is null) return 0;
         var wanted = new List<(ShaderSources, ShaderAttribute[])>();
-        foreach (var variant in variants)
+        var mine = new Dictionary<DriverKey, TaskCompletionSource>();
+        var others = new List<Task>();
+        var made = 0;
+        try
         {
-            try
+            foreach (var variant in variants)
             {
-                var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
-                if (module.Has(ShaderStage.Fragment)) wanted.Add((SourcesOf(module, variant.Name, optimization), module.Attributes));
+                var key = new DriverKey(_driver.Card, device.Backend, variant, optimization);
+                var asking = new TaskCompletionSource();
+                var asked = DriverHas.GetOrAdd(key, asking);
+                if (asked != asking)
+                {
+                    if (!mine.ContainsKey(key)) others.Add(asked.Task);
+                    continue;
+                }
+                mine.Add(key, asking);
+                try
+                {
+                    var module = Compile(device.Backend, device.ShaderCache, variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+                    if (module.Has(ShaderStage.Fragment)) wanted.Add((SourcesOf(module, variant.Name, optimization), module.Attributes));
+                }
+                catch (ShaderException)
+                {
+                    // Said when the shader is made.
+                }
             }
-            catch (ShaderException)
+            if (wanted.Count > 0) made = _driver.Compile(wanted);
+        }
+        finally
+        {
+            foreach (var (key, asking) in mine)
             {
-                // Said when the shader is made.
+                // What the driver did not take may be asked of it again.
+                if (made < wanted.Count) DriverHas.TryRemove(key, out _);
+                asking.SetResult();
             }
         }
-        _driver.Compile(wanted);
+        // Only now, with this one's own done: two that wait for each other's would wait for ever.
+        Task.WaitAll(others);
+        return made;
     }
+
+    /// <summary>A shader as a card's driver is given it.</summary>
+    internal readonly record struct DriverKey(ulong Card, Backend Backend, Variant Variant, HlslOptimization Optimization);
+
+    /// <summary>What each card's driver was given in this process, by any device: done once it has compiled it.</summary>
+    internal static readonly ConcurrentDictionary<DriverKey, TaskCompletionSource> DriverHas = new();
 
     private readonly DriverShaders3D? _driver = DriverShaders3D.For(device);
 

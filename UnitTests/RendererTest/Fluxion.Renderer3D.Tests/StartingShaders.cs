@@ -4,6 +4,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.Resources;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
 
 /// <summary>The shaders a first start compiles together: all a renderer makes are among them, and the largest may draw
 /// quickly compiled until they are there optimised.</summary>
@@ -53,5 +54,20 @@ static class StartingShaders
         }
         compiled.Done.Wait();
         check(ReferenceEquals(compiled, library.Optimise(key, wanted)), "starting: what is compiled for one renderer serves the others");
+
+        // Beside the frames a driver refuses nothing the game's own device takes, or the frames would wait for it after all.
+        if (DriverShaders3D.For(device) is null) return;
+        var lit = path == GeometryPath3D.MeshShaders ? "mesh-shade" : table ? "shade" : "shade-array";
+        ShaderLibrary3D.Variant[] large = [new(lit), new(table ? "transparent" : "transparent-array"), .. ToonRenderer3D.Shaders(ShaderLibrary3D.AllFeatures, null, table)];
+        var drawn = large.Count(variant =>
+        {
+            var (shader, module) = library.Create(variant.Name, variant.Features, variant.Surfaces, variant.DepthOnly);
+            device.Destroy(shader);
+            return module.Has(ShaderStage.Fragment);
+        });
+        ShaderLibrary3D.DriverHas.Clear();
+        var taken = library.PrepareDriver(HlslOptimization.Full, large);
+        check(taken == drawn, $"starting: the driver compiles all of the largest shaders beside the frames ({taken} of {drawn})");
+        check(library.PrepareDriver(HlslOptimization.Full, large) == 0, "starting: and each once in a process");
     }
 }
