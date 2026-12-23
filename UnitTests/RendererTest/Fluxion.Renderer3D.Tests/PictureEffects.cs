@@ -28,7 +28,7 @@ static class PictureEffects
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, Smaa, Upscaling, Fsr, Presets];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Glow, Grading, Focus, Blur, Smaa, Upscaling, ThinLines, Fsr, Presets];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -364,6 +364,82 @@ static class PictureEffects
 
     private static void Upscaling(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check) =>
         Upscaled(graphics, files, path, check, Antialiasing3D.Temporal, "upscaled");
+
+    /// <summary>Bright wires half a pixel thick, drawn whole and drawn at half the picture's size and upscaled: they keep
+    /// their light, whole along their length, still and while the camera moves; those taken away are gone after a round of the jitter, and one the
+    /// camera passes before a far wall trails nothing behind it.</summary>
+    private static void ThinLines(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Nits = 500, Behind = 50;
+        const int Wires = 5, Settled = 96, Round = 32;
+        using var stage = Linear(graphics, files, path, out _, out var target);
+        try
+        {
+            stage.Camera.Get<Camera3D>().Value.Jitter = true;
+            Expose(stage, Nits, 1);
+            var behind = stage.Place(stage.Mesh("wall", Mesh3D.Plane(80, Glowing(stage, "wall", Behind))), new Vector3(0, 0, -1), FacingCamera);
+            var pixel = 2 * 5 * MathF.Tan(MathF.PI / 6) / graphics.Height;
+            var wire = stage.Mesh("wire", Mesh3D.Box(new Vector3(3, pixel / 2, pixel / 2), Glowing(stage, "wire", Nits)));
+            var wires = new Entity[Wires];
+            for (var at = 0; at < Wires; at++)
+                wires[at] = stage.Place(wire, new Vector3(0, (at - Wires / 2) * 0.4f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.02f + at * 0.03f));
+            var wall = Behind / Nits * Shown;
+            // The light the wires add to the wall, and the share of the picture's columns some wire is missing from.
+            (float Light, float Missing) Drawn(float scale, bool moving)
+            {
+                stage.Renderer.RenderScale = scale;
+                stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 0, 5);
+                var picture = stage.DrawInto(target, Settled);
+                for (var frame = 1; moving && frame <= Settled; frame++)
+                {
+                    stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, frame * pixel * 0.13f, 5);
+                    picture = stage.DrawInto(target);
+                }
+                var light = 0f;
+                var (missing, columns) = (0, 0);
+                for (var x = graphics.Width * 2 / 5; x < graphics.Width * 3 / 5; x++)
+                {
+                    var column = 0f;
+                    for (var y = 0u; y < graphics.Height; y++) column += MathF.Max(picture[(y * graphics.Width + x) * 4 + 1] - wall * 1.05f, 0);
+                    light += column;
+                    columns++;
+                    if (column < Wires * 0.25f * (Shown - wall)) missing++;
+                }
+                return (light, (float)missing / columns);
+            }
+            foreach (var moving in (bool[])[false, true])
+            {
+                var how = moving ? "while the camera moves" : "still";
+                var whole = Drawn(1, moving);
+                var half = Drawn(0.5f, moving);
+                check(Limit.Above(half.Light, whole.Light * 0.6f) && Limit.AtMost(half.Missing, 0.02f),
+                    $"{path}: wires half a pixel thick, upscaled from half the size {how}, keep {half.Light / whole.Light:P0} of their light, broken in {half.Missing:P0} of the columns");
+            }
+            foreach (var entity in wires) entity.Destroy();
+            stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 0, 5);
+            var gone = stage.DrawInto(target, Round);
+            check(Limit.AtMost(gone.Where((_, at) => at % 4 == 1).Max(), wall * 1.02f), $"{path}: taken away, the wires leave nothing behind after {Round} frames");
+            // A post upright at the middle, the wall far behind it, the camera going right a quarter of a pixel of the post a frame.
+            stage.Place(wire, Vector3.Zero, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2));
+            behind.Get<Transform3D>().Value.Position = new Vector3(0, 0, -20);
+            stage.DrawInto(target, Settled);
+            var passed = gone;
+            for (var frame = 1; frame <= Round * 4; frame++)
+            {
+                stage.Camera.Get<Transform3D>().Value.Position = new Vector3(frame * pixel / 4, 0, 5);
+                passed = stage.DrawInto(target);
+            }
+            var row = Row(passed, graphics.Width, (int)graphics.Height / 2, 0);
+            var post = (int)graphics.Width / 2 - Round;
+            var brightest = Enumerable.Range(post - 2, 5).Max(x => row[x]);
+            var beside = Enumerable.Range(0, row.Length).Where(x => Math.Abs(x - post) > 3).Max(x => row[x]);
+            check(Limit.Above(brightest, wall * 1.5f) && Limit.AtMost(beside, wall * 1.1f), $"{path}: a thin post the camera passes is seen ({brightest / wall:0.0} of the wall's light) and trails nothing ({beside / wall:0.00})");
+        }
+        finally
+        {
+            graphics.Device.Destroy(target);
+        }
+    }
 
     /// <summary>The same with AMD's FSR 3.1 where the device has it, and with temporal antialiasing where it does not.</summary>
     private static void Fsr(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)

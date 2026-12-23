@@ -15,6 +15,16 @@ const float most_squeezed = 0.99999;
 // nothing against it.
 const float sky_distance = 10000.0;
 
+// The least share of the new samples where the picture moves, whole from a quarter of a pixel a frame on.
+const float moving_share = 0.2;
+const float blurs_from = 4.0;
+
+// How much the new samples count beside the history: a settled one's least share, a young one's more, and more where the
+// picture moves by speed pixels a frame, as the history is read between its pixels then and blurs a little each time.
+float share_of_now(float speed) {
+    return max(1.0 / (temporal.w + 1.0), mix(temporal.z, moving_share, clamp(speed * blurs_from, 0.0, 1.0)));
+}
+
 // Where the sky's way through a pixel (uv is its place on the picture) was on last frame's picture, as a move: the sky has no
 // surface to carry a motion, so it is the camera's turn alone that moves it.
 vec2 sky_motion(vec2 uv) {
