@@ -43,6 +43,7 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         if (pictures is not null && settings.Materials.Count > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
         model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, given => given.Read));
         renderer?.Ready(model.Drawing);
+        model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.
         for (var image = 0; image < model.Model.Images.Count; image++) model.Model.ReleaseImage(image);
         return model;

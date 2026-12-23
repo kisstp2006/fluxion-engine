@@ -85,7 +85,8 @@ internal sealed class ToonRenderer3D : IDisposable
     private byte[] _blocks = new byte[FirstDraws * SlotBytes];
     private GpuBuffer _drawBuffer;
     private int _count, _capacity, _tiles;
-    private Pipeline _outlinePrepass, _outline, _ownShadow, _lineArt;
+    private LitPipelines3D? _lit;
+    private Pipeline _lineArt;
     private GameWorld? _world;
     private GpuBuffer _vertices;
     private uint _layers;
@@ -104,7 +105,7 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The atlas the own shadows are drawn into: a texel's placeholder until a character casts one.</summary>
     public Texture Atlas => _atlas;
     /// <summary>Whether the passes of the toon draws have been made: a material is a toon one.</summary>
-    public bool Made => !_outline.IsNone;
+    public bool Made => _lit is { Outline.IsNone: false };
     /// <summary>This frame's draws with outlines, its instances with toon surfaces in view, and whether a character
     /// casts its own shadow.</summary>
     public int OutlineCount { get; private set; }
@@ -117,22 +118,33 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>Whether the atlas was made this frame, in the placeholder's place.</summary>
     public bool AtlasMade { get; private set; }
 
-    /// <summary>The passes of the toon draws made, or made again, with the lit passes' material extensions and custom
-    /// surface shaders; their pictures from the table or from an array.</summary>
-    public void MakePipelines(uint features, string? surfaces, bool bindless, HlslOptimization optimization, Format prepassFormat, Format lightFormat, Format depthFormat)
+    /// <summary>The passes of the toon draws begun with the lit passes, with their material extensions and custom surface
+    /// shaders; their pictures from the table or from an array.</summary>
+    public void BeginPipelines(LitPipelines3D lit, uint features, bool bindless, Format prepassFormat, Format lightFormat, Format depthFormat)
     {
         var suffix = Suffix(bindless);
-        Replace(ref _outlinePrepass, Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, null, false, optimization, prepassFormat, depthFormat,
-            new DepthState(true, true, Compare.Greater)));
-        Replace(ref _outline, Raster(OutlineShader + suffix, features, surfaces, false, optimization, lightFormat, depthFormat, new DepthState(true, false, Compare.GreaterEqual)));
-        Replace(ref _ownShadow, Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, null, true, optimization, Format.None, Format.Depth32Float,
-            new DepthState(true, true, Compare.Less)));
-        if (_lineArt.IsNone) _lineArt = _shaders.CreateCompute(LineArtShader);
+        if (lit.Kept is not { OutlinePrepass.IsNone: false })
+        {
+            lit.Begin(Raster(OutlinePrepassShader + suffix, ShaderLibrary3D.AllFeatures, null, false, lit.Optimization, prepassFormat, depthFormat,
+                new DepthState(true, true, Compare.Greater)), made => lit.OutlinePrepass = made);
+            lit.Begin(Raster(OwnShadowShader + suffix, ShaderLibrary3D.AllFeatures, null, true, lit.Optimization, Format.None, Format.Depth32Float,
+                new DepthState(true, true, Compare.Less)), made => lit.OwnShadow = made);
+        }
+        if (lit.KeptWhole is null)
+            lit.Begin(Raster(OutlineShader + suffix, features, lit.Surfaces, false, lit.Optimization, lightFormat, depthFormat,
+                new DepthState(true, false, Compare.GreaterEqual)), made => lit.Outline = made);
+    }
+
+    /// <summary>Draws with <paramref name="lit"/>'s passes from now on.</summary>
+    public void UsePipelines(LitPipelines3D lit)
+    {
+        _lit = lit;
+        if (Made && _lineArt.IsNone) _lineArt = _shaders.CreateCompute(LineArtShader);
     }
 
     private const string OutlinePrepassShader = "outline-prepass", OutlineShader = "outline", OwnShadowShader = "toon-shadow", LineArtShader = "line-art";
 
-    /// <summary>The shaders <see cref="MakePipelines"/> makes, for the lit passes to compile ahead beside theirs.</summary>
+    /// <summary>The shaders <see cref="BeginPipelines"/> asks for, for the lit passes to compile ahead beside theirs.</summary>
     public static ShaderLibrary3D.Variant[] Shaders(uint features, string? surfaces, bool bindless)
     {
         var suffix = Suffix(bindless);
@@ -143,10 +155,10 @@ internal sealed class ToonRenderer3D : IDisposable
     /// <summary>The toon passes read their pictures from the table, or from an array where there is none.</summary>
     private static string Suffix(bool bindless) => bindless ? "" : "-array";
 
-    private Pipeline Raster(string name, uint features, string? surfaces, bool depthOnly, HlslOptimization optimization, Format colour, Format depth, DepthState test)
+    private PipelineSetup Raster(string name, uint features, string? surfaces, bool depthOnly, HlslOptimization optimization, Format colour, Format depth, DepthState test)
     {
         var (shader, _) = _shaders.Create(name, features, surfaces, depthOnly, optimization);
-        var pipeline = _device.CreatePipeline(new PipelineSetup
+        return new PipelineSetup
         {
             Shader = shader,
             Attributes = DrawAttributes,
@@ -156,15 +168,7 @@ internal sealed class ToonRenderer3D : IDisposable
             ColorFormats = colour == Format.None ? [] : [colour],
             DepthFormat = depth,
             Label = name,
-        });
-        _device.Destroy(shader);
-        return pipeline;
-    }
-
-    private void Replace(ref Pipeline kept, Pipeline made)
-    {
-        if (!kept.IsNone) _device.Destroy(kept);
-        kept = made;
+        };
     }
 
     /// <summary>The character the instance of <paramref name="entity"/> belongs to, plus one: the nearest entity up its
@@ -436,7 +440,7 @@ internal sealed class ToonRenderer3D : IDisposable
     public void BindBlock(CommandList list) => list.SetUniformBuffer(UniformSlot, _blockBuffer, 0, (uint)_block.Length);
 
     /// <summary>The outlines' prepass or their shading set, for the frame's numbers to be bound after.</summary>
-    public void UseOutlines(CommandList list, bool prepass) => list.SetPipeline(prepass ? _outlinePrepass : _outline);
+    public void UseOutlines(CommandList list, bool prepass) => list.SetPipeline(prepass ? _lit!.OutlinePrepass : _lit!.Outline);
 
     /// <summary>The outlines, their pass begun, their pipeline set and the frame's numbers and corners bound.</summary>
     public void DrawOutlines(CommandList list)
@@ -449,7 +453,7 @@ internal sealed class ToonRenderer3D : IDisposable
     public void BeginShadows(CommandList list)
     {
         list.BeginPass(new PassDesc { ColorCount = 0, Depth = new DepthAttachment { Texture = _atlas, Load = LoadOp.Clear, ClearDepth = 1 } });
-        list.SetPipeline(_ownShadow);
+        list.SetPipeline(_lit!.OwnShadow);
     }
 
     /// <summary>The own shadows, each into its tile, the view, pictures and corners bound; the pass ended.</summary>
@@ -502,8 +506,7 @@ internal sealed class ToonRenderer3D : IDisposable
 
     public void Dispose()
     {
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_outlinePrepass, _outline, _ownShadow, _lineArt])
-            if (!pipeline.IsNone) _device.Destroy(pipeline);
+        if (!_lineArt.IsNone) _device.Destroy(_lineArt);
         if (!_drawBuffer.IsNone) _device.Destroy(_drawBuffer);
         _device.Destroy(_blockBuffer);
         if (_atlas != _placeholder) _device.Destroy(_atlas);

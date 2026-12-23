@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Runtime.InteropServices;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Threading;
 using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
@@ -40,6 +41,9 @@ internal sealed class Glows3D(Device device) : IDisposable
     private readonly record struct Glowing(int Slot, int Parts, float Brightness);
 
     private readonly Dictionary<(Mesh3D Mesh, int Surface, Vector3 Scale), GlowShape3D> _shapes = [];
+    /// <summary>The shapes being made on other threads, as a level opened brings dozens at once: until one is there, only the
+    /// probes' rays find what glows.</summary>
+    private readonly Dictionary<(Mesh3D Mesh, int Surface, Vector3 Scale), Task<GlowShape3D>> _making = [];
     private readonly List<Glowing> _glowing = [];
     private readonly List<int> _marked = [];
     private Vector3[] _emissions = [];
@@ -60,6 +64,7 @@ internal sealed class Glows3D(Device device) : IDisposable
     {
         (RelitLow, RelitHigh) = (new Vector3(float.MaxValue), new Vector3(float.MinValue));
         changed |= Relit(materials);
+        changed |= TakeMade();
         if (!changed && !(_tooMany && Vector3.Distance(eye, _chosenFrom) > ChosenAgainAfter)) return;
         _chosenFrom = eye;
         foreach (var slot in _marked) Mark(fields, slot, 0);
@@ -106,12 +111,37 @@ internal sealed class Glows3D(Device device) : IDisposable
         return Vector3.Max(Vector3.Round(scale * ScaleSteps), Vector3.One) / ScaleSteps;
     }
 
+    /// <summary>Puts the shapes made since the last frame with the rest; whether there were any.</summary>
+    private bool TakeMade()
+    {
+        var any = false;
+        foreach (var (of, shape) in _making)
+        {
+            if (!shape.IsCompleted) continue;
+            Keep(of, shape.GetAwaiter().GetResult());
+            _making.Remove(of);
+            any = true;
+        }
+        return any;
+    }
+
+    private GlowShape3D Keep((Mesh3D, int, Vector3) of, GlowShape3D shape)
+    {
+        if (_shapes.Count >= MostShapes) _shapes.Clear();
+        return _shapes[of] = shape;
+    }
+
+    /// <summary>The shape of a mesh's surface at a scale; one without parts until it is made.</summary>
     private GlowShape3D ShapeOf(Mesh3D mesh, int surface, Vector3 scale)
     {
-        if (_shapes.TryGetValue((mesh, surface, scale), out var shape)) return shape;
-        if (_shapes.Count >= MostShapes) _shapes.Clear();
-        return _shapes[(mesh, surface, scale)] = GlowShape3D.Of(mesh, surface, scale);
+        var of = (mesh, surface, scale);
+        if (_shapes.TryGetValue(of, out var shape)) return shape;
+        if (SceneRenderer3D.Repeatable) return Keep(of, GlowShape3D.Of(mesh, surface, scale));
+        if (!_making.ContainsKey(of)) _making.Add(of, BackgroundWork.Run(() => GlowShape3D.Of(mesh, surface, scale)));
+        return NotMade;
     }
+
+    private static readonly GlowShape3D NotMade = new();
 
     private static int MaterialOf(DistanceFields3D fields, in GpuInstance instance, int surface) =>
         instance.Material != GpuConstants.NoMaterial ? (int)instance.Material : fields.MaterialOf((int)instance.Mesh, surface);

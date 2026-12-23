@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Diagnostics;
+using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 
 namespace Fluxion.Renderer3D;
 
-// A scene on its way taken in before it opens: its meshes, materials and pictures onto the GPU, the shaders its materials
-// ask for, and its meshes' distance fields where it has light from everywhere.
+// A scene or a model on its way taken in before it is drawn: its meshes, materials and pictures onto the GPU, the shaders its
+// materials ask for, and its meshes' distance fields where it has light from everywhere.
 public sealed partial class SceneRenderer3D : ISceneReadier
 {
     /// <summary>What a scene with light from everywhere calls the component that says so.</summary>
@@ -18,30 +19,79 @@ public sealed partial class SceneRenderer3D : ISceneReadier
     public float Ready(SceneContents scene, TimeSpan time)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        var until = Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+        var until = After(time);
         var meshes = scene.Loaded<Mesh3D>().ToList();
-        var missing = meshes.FindAll(mesh => !Pool.Holds(mesh));
-        var left = missing.Count;
-        if (left > 0) Pool.MakeRoom(missing);
-        foreach (var mesh in missing)
-        {
-            Pool.Add(mesh, Materials);
-            left--;
-            if (Stopwatch.GetTimestamp() >= until) break;
-        }
-        _remadeBetween |= Pool.Upload();
-        foreach (var material in scene.Loaded<Material>()) Materials.Add(material);
-        var unwritten = Materials.WriteUntil(until);
-        Materials.WritePictures();
+        var left = TakeIn(meshes, scene.Loaded<Material>().ToList(), until);
         // What the shaders are made of hangs on all the materials and meshes, and each making of them takes a while.
-        var shaded = scene.AllRead && left + unwritten == 0 && CompileShading(_shadeFeatures | (Materials.Features & MaterialFeatures.Compiled)).Usable.IsCompleted;
-        if (shaded) RemakeShading();
-        var (wanted, waiting) = (meshes.Count + Materials.MaterialCount + 1, left + unwritten + (shaded ? 0 : 1));
+        var shaded = scene.AllRead && left == 0 && ShadingIsReady();
+        var (wanted, waiting) = (meshes.Count + Materials.MaterialCount + 1, left + (shaded ? 0 : 1));
         if (_gi is not null && scene.Has(GlobalIlluminationName))
         {
             wanted += Pool.Entries.Count;
             waiting += _gi.Fields.Ready(Pool, Materials, until);
         }
         return 1 - (float)waiting / wanted;
+    }
+
+    /// <summary>Takes in more of the meshes of <paramref name="handles"/> and their materials, for about <paramref name="time"/> and never less
+    /// than one of them, so that no frame halts for them once they are drawn; how much of them is in, nought to one. Called on
+    /// the game's thread, each frame until it says one. A shader still being compiled is not waited for: a material is drawn
+    /// plain until its own is there.</summary>
+    public float Ready(ReadOnlySpan<Handle<Mesh3D>> handles, TimeSpan time)
+    {
+        var meshes = new List<Mesh3D>();
+        foreach (var handle in handles)
+            if (_resources.Get(handle) is { } mesh) meshes.Add(mesh);
+        var until = After(time);
+        var left = TakeIn(meshes, meshes.SelectMany(MaterialsOf).Distinct().ToList(), until);
+        if (left == 0)
+        {
+            RemakeShading();
+            if (_litNext is not null) left = 1;
+        }
+        // Their distance fields are begun too: the light from everywhere finds them as they come, and goes on without them.
+        if (_gi is { Active: true }) _gi.Fields.Ready(Pool, Materials, until);
+        return 1 - (float)left / (meshes.Count + Materials.MaterialCount + 1);
+    }
+
+    private static long After(TimeSpan time) => Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
+
+    private IEnumerable<Material> MaterialsOf(Mesh3D mesh)
+    {
+        foreach (var surface in mesh.Surfaces)
+            if (_resources.Get(surface.Material) is { } material) yield return material;
+    }
+
+    /// <summary>Puts materials and meshes the table and the pool have not got onto the GPU until the time <paramref name="until"/>;
+    /// how many are left.</summary>
+    private int TakeIn(List<Mesh3D> meshes, List<Material> materials, long until)
+    {
+        // The materials first, as a mesh in the pool brings its own along, which the next frame would write all at once.
+        materials.RemoveAll(Materials.Holds);
+        meshes = meshes.FindAll(mesh => !Pool.Holds(mesh));
+        var left = materials.Count + meshes.Count;
+        if (meshes.Count > 0) Pool.MakeRoom(meshes);
+        foreach (var material in materials)
+        {
+            if (Materials.Take(material, until)) left--;
+            if (Stopwatch.GetTimestamp() >= until) break;
+        }
+        Materials.WritePictures();
+        if (left > meshes.Count) return left;
+        foreach (var mesh in meshes)
+        {
+            if (Stopwatch.GetTimestamp() >= until && left < materials.Count + meshes.Count) break;
+            Pool.Add(mesh, Materials);
+            left--;
+        }
+        _remadeBetween |= Pool.Upload();
+        return left;
+    }
+
+    /// <summary>Whether the lit passes draw all the materials ask for; what is missing goes on being made.</summary>
+    private bool ShadingIsReady()
+    {
+        RemakeShading();
+        return _litNext is null && ShadesAsAsked && (Materials.Features & MaterialFeatures.Compiled & ~_lit.Features) == 0;
     }
 }

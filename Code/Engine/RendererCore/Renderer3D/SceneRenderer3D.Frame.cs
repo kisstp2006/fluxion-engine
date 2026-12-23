@@ -192,7 +192,8 @@ public sealed partial class SceneRenderer3D
         _graph.SetEnabled(_binDecalTilesPass, _decals.VisibleCount > 0);
         _graph.SetEnabled(_shadePass, scene.DebugView != DebugView3D.Overdraw);
         _graph.SetEnabled(_overdrawPass, scene.DebugView == DebugView3D.Overdraw);
-        var scatters = scene.DebugView != DebugView3D.Overdraw && (_shadeFeatures & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
+        if (scene.DebugView == DebugView3D.Overdraw) MakeOverdraw();
+        var scatters = scene.DebugView != DebugView3D.Overdraw && (_lit.Features & MaterialFeatures.Subsurface) != 0 && Materials.Profiles.Count > 0;
         if (scatters) WriteProfiles();
         _graph.SetEnabled(_subsurfacePass, scatters);
         _graph.SetEnabled(_subsurfaceBackPass, scatters);
@@ -200,7 +201,7 @@ public sealed partial class SceneRenderer3D
         if (lit) Scene.OfferDrawnAfter(_after);
         _after.Finish();
         // None are drawn before the passes that draw them are made (RemakeShading).
-        var weighted = _after.WeightedCount > 0 && !_accumulate.IsNone;
+        var weighted = _after.WeightedCount > 0 && !_lit.Accumulate.IsNone;
         _graph.SetEnabled(_colourPyramidPass, _after.Refracts);
         _graph.SetEnabled(_colourLevelsPass, _after.Refracts);
         var screenGi = capturing is null && _gi is not null && (_gi.ScreenLight || _gi.ScreenReflections);

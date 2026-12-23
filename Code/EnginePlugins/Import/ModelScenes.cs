@@ -23,20 +23,27 @@ public static class ModelScenes
     /// resources, as a model loaded through them is, or as <see cref="ModelRig.AddTo"/> keeps them.</summary>
     public static Entity Spawn(GameWorld world, ModelResource model, string name)
     {
-        var spawning = SpawnInSteps(world, model, name);
-        spawning.Continue(TimeSpan.MaxValue);
-        return spawning.Root;
+        var root = RootOf(world, model, name);
+        foreach (var _ in Steps(world, model, root)) { }
+        return root;
     }
 
     /// <summary><see cref="Spawn"/> over as many frames as the game likes: the root is there at once, and each
-    /// <see cref="ModelSpawning.Continue"/> makes more of what hangs from it.</summary>
+    /// <see cref="ModelSpawning.Continue"/> takes more of the model's meshes and pictures onto the graphics card, and then
+    /// makes more of what hangs from the root.</summary>
     public static ModelSpawning SpawnInSteps(GameWorld world, ModelResource model, string name)
+    {
+        var root = RootOf(world, model, name);
+        return new ModelSpawning(root, model, Steps(world, model, root));
+    }
+
+    private static Entity RootOf(GameWorld world, ModelResource model, string name)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(model);
         var root = world.Spawn(new Transform3D());
         root.Name = name;
-        return new ModelSpawning(root, Steps(world, model, root));
+        return root;
     }
 
     /// <summary>Makes a model under its root, a node or a drawn mesh a step, each step giving how much of it is made.</summary>

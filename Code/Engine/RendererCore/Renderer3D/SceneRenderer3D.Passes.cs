@@ -386,18 +386,24 @@ public sealed partial class SceneRenderer3D
         if (overdraw) DrawSurfaces(list, _overdraw, GpuConstants.ShadesAll);
         else
         {
-            var onlyPlain = _shadeFeatures == MaterialFeatures.None;
-            DrawSurfaces(list, _shadePlain.For(_frameHasExtras), onlyPlain ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
-            DrawSurfaces(list, _shadeOpenBase.For(_frameHasExtras), GpuConstants.ShadesOpenBase);
-            DrawSurfaces(list, _shadeExtended.For(_frameHasExtras), GpuConstants.ShadesExtended);
+            var plain = _lit.Plain.For(_frameHasExtras);
+            var onlyPlain = _lit.Features == MaterialFeatures.None;
+            DrawSurfaces(list, plain, onlyPlain ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
+            if (!onlyPlain)
+            {
+                // A kind new to the materials is drawn plain until its shading is made.
+                var asked = Materials.Features & MaterialFeatures.Compiled;
+                if ((asked & MaterialFeatures.OpenPbr) != 0)
+                    DrawSurfaces(list, _lit.OpenBase.IsNone ? plain : _lit.OpenBase.For(_frameHasExtras), GpuConstants.ShadesOpenBase);
+                if ((asked & ~MaterialFeatures.OpenPbr) != 0)
+                    DrawSurfaces(list, _lit.Extended.IsNone ? plain : _lit.Extended.For(_frameHasExtras), GpuConstants.ShadesExtended);
+            }
         }
         list.EndPass();
     }
 
-    /// <summary>The surfaces of a kind drawn, unless the kind has no pipeline as no material is of it.</summary>
     private void DrawSurfaces(CommandList list, Pipeline pipeline, uint kind)
     {
-        if (pipeline.IsNone) return;
         list.SetPipeline(pipeline);
         BindView(list);
         BindPass(list, ShadeSlot + (int)kind);
@@ -667,9 +673,9 @@ public sealed partial class SceneRenderer3D
     {
         var (target, pipeline) = mode switch
         {
-            TransparentDraws3D.Mode.Sorted => (_gLight, _transparent),
-            TransparentDraws3D.Mode.Accumulate => (_gAccumulated, _accumulate),
-            _ => (_gRevealed, _reveal),
+            TransparentDraws3D.Mode.Sorted => (_gLight, _lit.Transparent),
+            TransparentDraws3D.Mode.Accumulate => (_gAccumulated, _lit.Accumulate),
+            _ => (_gRevealed, _lit.Reveal),
         };
         var pass = new PassDesc { ColorCount = 1 };
         pass.Colors[0] = new ColorAttachment
