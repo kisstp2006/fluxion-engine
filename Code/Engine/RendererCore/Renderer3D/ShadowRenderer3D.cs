@@ -514,7 +514,7 @@ internal sealed class ShadowRenderer3D : IDisposable
         var side = _planner.AtlasSide;
         Write(block, AtlasAt, new Vector4(1f / side, side, 0, (float)ShadowFilter));
         Write(block, FrameAt, new Vector4(temporal ? 1 : 0, temporal ? (float)(frame * GoldenTurn % 1.0) : 0, 0, 0));
-        Write(block, ContactAt, new Vector4(camera.Projection.M33, camera.Projection.M43, camera.Orthographic ? 1 : 0, 0));
+        Write(block, ContactAt, new Vector4(camera.Projection.M33, camera.Projection.M43, camera.Orthographic ? 1 : 0, MathF.Sqrt(2) / camera.Projection.M22));
         MemoryMarshal.AsBytes(block).CopyTo(_uniformBytes);
     }
 

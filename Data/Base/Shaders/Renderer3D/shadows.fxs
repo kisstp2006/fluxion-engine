@@ -263,8 +263,13 @@ float map_shadow(uint light, bool sun, vec3 p, vec3 normal, vec3 l) {
 // The light let through by what the frame drew between p and reach toward l: a short ray over the frame's depth,
 // stopped by a surface it passes behind by less than its own length. Its ends are projected once and the steps
 // taken between them in screen space, about one a pixel up to contact_steps; a ray shorter than a pixel is not traced.
-float contact_shadow(vec3 p, vec3 l, float reach) {
+// The ray starts as far above the surface as a neighbouring pixel, read in place of the ray's own spot, may lie nearer
+// the camera: seen at a shallow angle the surface would else be taken for something in its own light's way.
+float contact_shadow(vec3 surface, vec3 normal, vec3 l, float reach) {
     float result = 1.0;
+    float facing = (view_projection * vec4(normal, 0.0)).w;
+    float corner = (view_projection * vec4(surface, 1.0)).w * contact_depth.w / screen.y;
+    vec3 p = surface + normal * max(reach * 0.02, corner * sqrt(max(1.0 - facing * facing, 0.0)));
     vec4 start = view_projection * vec4(p, 1.0);
     vec4 end = view_projection * vec4(p + l * reach, 1.0);
     if (start.w > 0.0 && end.w > 0.0) {
@@ -331,7 +336,7 @@ float shadow_toward(uint light, bool sun, vec3 flat_place, vec3 face, vec3 smoot
         }
         float reach = min(light_at(light, light_texel_soft).w, distance_to_light);
         if (result > 0.0 && reach > 0.0) {
-            result = result * contact_shadow(p + normal * (reach * 0.02), l, reach);
+            result = result * contact_shadow(p, normal, l, reach);
         }
     }
     return result;
