@@ -71,9 +71,13 @@ internal sealed class MaterialTable : IDisposable
     private readonly bool _bindless;
     private readonly List<Material> _materials = [];
     private readonly List<int> _revisions = [];
+    /// <summary>How each material was last written to meet a ray.</summary>
+    private readonly List<(AlphaMode3D Alpha, bool DoubleSided)> _meetings = [];
     private readonly List<Picture> _pictures = [];
     private readonly Sampler[] _samplers = new Sampler[SamplerKinds];
-    private readonly List<Texture> _pictureTextures = [];
+    /// <summary>The textures of the pictures kept whole.</summary>
+    private readonly Dictionary<Picture, Texture> _pictureTextures = new(ReferenceEqualityComparer.Instance);
+    private readonly List<Picture> _gone = [];
     private readonly List<byte[][]> _layers = [];
     private float[] _texels = new float[MaterialsPerRow * TexelsPerMaterial * FloatsPerTexel * FirstRows];
     private int _rows = FirstRows;
@@ -95,7 +99,8 @@ internal sealed class MaterialTable : IDisposable
 
     private readonly List<LivePicture> _live = [];
     private readonly Dictionary<EntityId, Handle<Picture>> _viewPictures = [];
-    /// <summary>Places a live picture moved out of, and copies let go, given up once no frame in flight reads them.</summary>
+    /// <summary>Places a live picture moved out of or one let go had, and textures let go, given up once no frame in flight
+    /// reads them.</summary>
     private readonly List<(int Place, long Frame)> _leaving = [];
     private readonly List<(Texture Texture, long Frame)> _dropping = [];
     private const long LeavingFrames = 4;
@@ -166,6 +171,9 @@ internal sealed class MaterialTable : IDisposable
     public Sampler ArraySampler => _samplers[0];
     public bool Bindless => _bindless;
     public int MaterialCount => _materials.Count;
+    /// <summary>The places the table has given, and the pictures with a texture of theirs on the GPU, for the tests.</summary>
+    internal int PictureCount => _pictures.Count;
+    internal int PicturesKept => _pictureTextures.Count + Streaming.Count;
     /// <summary>The levels of materials' pictures kept on the GPU.</summary>
     public PictureStreaming Streaming { get; }
     /// <summary>Every extension a material of the table has: what the lit passes are compiled with.</summary>
@@ -197,6 +205,7 @@ internal sealed class MaterialTable : IDisposable
         material.GpuIndex = _materials.Count;
         _materials.Add(material);
         _revisions.Add(material.Revision - 1);
+        _meetings.Add((material.AlphaMode, material.DoubleSided));
         if (_materials.Count > _rows * MaterialsPerRow)
         {
             _rows *= 2;
@@ -277,8 +286,9 @@ internal sealed class MaterialTable : IDisposable
             moved = true;
         }
         // A moved picture's code is in the materials that show it.
-        if (moved)
-            for (var index = 0; index < _materials.Count; index++) Rewrite(index);
+        if (!moved) return;
+        PictureMoved();
+        for (var index = 0; index < _materials.Count; index++) Rewrite(index);
     }
 
     /// <summary>Each picture a view drew put where it is read (picture-layer.fxs): into its copy, or without a table
@@ -335,27 +345,36 @@ internal sealed class MaterialTable : IDisposable
         return place;
     }
 
-    /// <summary>A place no frame in flight reads any more.</summary>
-    internal void GivePlace(int place) => _freePlaces.Push(place);
+    /// <summary>A place no frame in flight reads any more. A picture the full table had no room for has the one past its end,
+    /// which is nobody's to be given.</summary>
+    internal void GivePlace(int place)
+    {
+        if (place < _tableSize) _freePlaces.Push(place);
+    }
 
     /// <summary>A material written again in the next upload: one of its pictures has moved.</summary>
     internal void Rewrite(int material) => _revisions[material] = _materials[material].Revision - 1;
 
     private void AddPicture(Picture picture)
     {
-        picture.GpuIndex = _pictures.Count;
-        _pictures.Add(picture);
         if (!picture.View.IsNone) _live.Add(new LivePicture(picture));
         if (_bindless)
         {
             var streamed = Streaming.Takes(picture, _writing != NotWriting);
             var texture = streamed ? Streaming.Add(picture) : PictureStreaming.Texture(_device, picture, 0);
-            if (!streamed) _pictureTextures.Add(texture);
-            if (_pictures.Count > _tableSize) Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
-            else _device.Put(Table, (uint)picture.GpuIndex, texture);
+            if (!streamed) _pictureTextures.Add(picture, texture);
+            picture.GpuIndex = TakePlace(picture, texture);
+            if (picture.GpuIndex < 0)
+            {
+                Log.Warning($"the 3D renderer's picture table holds {_tableSize} pictures; {picture.Name} is drawn white");
+                picture.GpuIndex = _tableSize;
+            }
+            if (picture.View.IsNone) picture.LetGo += _gone.Add;
         }
         else
         {
+            picture.GpuIndex = _pictures.Count;
+            _pictures.Add(picture);
             _layers.Add(picture.Layer ?? LayerOf(picture));
             picture.Layer = null;
             _layersChanged = true;
@@ -412,6 +431,15 @@ internal sealed class MaterialTable : IDisposable
         return [.. levels];
     }
 
+    /// <summary>Counts up when pictures moved in the table or left it: a code of a picture kept from before may be another's now.</summary>
+    internal int PicturesMoved { get; private set; }
+
+    internal void PictureMoved() => PicturesMoved++;
+
+    /// <summary>A rise each time a material is seen from other sides, or lets rays by, than before: what was gathered for rays
+    /// to meet is stale.</summary>
+    internal int MeetingRevision { get; private set; }
+
     /// <summary>A rise each time a material is written: what was drawn with them before is stale.</summary>
     internal int WrittenRevision { get; private set; }
 
@@ -443,9 +471,38 @@ internal sealed class MaterialTable : IDisposable
         if (_revisions[index] == material.Revision) return;
         _revisions[index] = material.Revision;
         WrittenRevision++;
+        if (_meetings[index] != (material.AlphaMode, material.DoubleSided))
+        {
+            _meetings[index] = (material.AlphaMode, material.DoubleSided);
+            MeetingRevision++;
+        }
         _writing = index;
         Write(index, material);
         _writing = NotWriting;
+    }
+
+    /// <summary>The pictures let go of since the last frame leave the GPU, once no frame in flight reads them; what drew
+    /// with them is written again without.</summary>
+    private void DropGone()
+    {
+        if (_gone.Count == 0) return;
+        foreach (var picture in _gone)
+        {
+            picture.LetGo -= _gone.Add;
+            // Let go of twice since the last frame: it has left already.
+            if (picture.GpuIndex < 0) continue;
+            var texture = _pictureTextures.Remove(picture, out var whole) ? whole : Streaming.Remove(picture);
+            _dropping.Add((texture, _frame));
+            if (picture.GpuIndex < _tableSize)
+            {
+                _leaving.Add((picture.GpuIndex, _frame));
+                _pictures[picture.GpuIndex] = _pictures[0];
+            }
+            picture.GpuIndex = -1;
+        }
+        _gone.Clear();
+        PictureMoved();
+        for (var index = 0; index < _materials.Count; index++) Rewrite(index);
     }
 
     /// <summary>Writes the materials added or changed since the last frame, those whose pictures move as they are at
@@ -453,6 +510,7 @@ internal sealed class MaterialTable : IDisposable
     public void Upload(float seconds)
     {
         Streaming.Update();
+        DropGone();
         Animate(seconds);
         for (var index = 0; index < _materials.Count; index++) WriteChanged(index);
         if (_changedFrom < _changedTo)
@@ -751,7 +809,8 @@ internal sealed class MaterialTable : IDisposable
     public void Dispose()
     {
         Streaming.Dispose();
-        foreach (var texture in _pictureTextures) _device.Destroy(texture);
+        foreach (var picture in _pictures) picture.LetGo -= _gone.Add;
+        foreach (var texture in _pictureTextures.Values) _device.Destroy(texture);
         if (!PictureArray.IsNone) _device.Destroy(PictureArray);
         if (!_white.IsNone) _device.Destroy(_white);
         foreach (var live in _live)

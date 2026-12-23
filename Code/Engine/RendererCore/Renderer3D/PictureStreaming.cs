@@ -63,6 +63,7 @@ internal sealed class PictureStreaming : IDisposable
     public long Budget { get; set; }
     public long FrameBytes { get; set; } = DefaultFrameBytes;
     public PictureStreaming3D Stats { get; private set; }
+    internal int Count => _streamed.Count;
 
     /// <summary>Whether a picture a material draws with is streamed: with a budget, and with levels above 64 texels a
     /// side that a compressed picture can start from in whole blocks.</summary>
@@ -78,6 +79,17 @@ internal sealed class PictureStreaming : IDisposable
         _wholeBytes += BytesFrom(picture, 0);
         _streamed.Add(streamed);
         _byPicture.Add(picture, streamed);
+        return streamed.Texture;
+    }
+
+    /// <summary>A picture let go of: its texture, for the table to destroy, or none where it is not streamed.</summary>
+    public Texture Remove(Picture picture)
+    {
+        if (!_byPicture.Remove(picture, out var streamed)) return default;
+        _streamed.Remove(streamed);
+        foreach (var material in streamed.Materials) _ofMaterial[material]!.Remove(streamed);
+        _keptBytes -= streamed.Bytes;
+        _wholeBytes -= BytesFrom(picture, 0);
         return streamed.Texture;
     }
 
@@ -155,7 +167,11 @@ internal sealed class PictureStreaming : IDisposable
             _retiring[at] = _retiring[^1];
             _retiring.RemoveAt(_retiring.Count - 1);
         }
-        if (_streamed.Count == 0) return;
+        if (_streamed.Count == 0)
+        {
+            Stats = new PictureStreaming3D(0, Budget, 0, 0, 0, 0, 0);
+            return;
+        }
         if (_finer.Length < _streamed.Count)
             (_finer, _coarser, _finerKeys, _coarserKeys) = (new Streamed[_streamed.Count], new Streamed[_streamed.Count], new long[_streamed.Count], new long[_streamed.Count]);
         int finerCount = 0, coarserCount = 0;
@@ -202,6 +218,7 @@ internal sealed class PictureStreaming : IDisposable
         }
         _retiring.Add((streamed.Texture, picture.GpuIndex, _frame));
         (streamed.Texture, picture.GpuIndex, streamed.First) = (texture, place, first);
+        _table.PictureMoved();
         var bytes = BytesFrom(picture, first);
         _keptBytes += bytes - streamed.Bytes;
         streamed.Bytes = bytes;
