@@ -15,7 +15,9 @@ const string Usage = """
       --no-build          runs what is built
       --list              says what it would run
     """;
-const string LastFailures = "failed.txt";
+const string LastFailures = "failed.txt", LastTimes = "times.txt";
+// More runs than this drawing on one card at once hold each other up for longer than they would take in turn.
+const int MostOnACard = 2;
 const int MostMinutes = 25, TailLines = 12;
 
 var options = new Dictionary<string, string>();
@@ -84,10 +86,11 @@ bool Build()
     return false;
 }
 
-// As many side by side as the processor has threads for, the longest first.
+// As many side by side as the processor has threads for and a card bears, the longest first, as they were the last time.
 async Task<int> RunAll()
 {
-    var waiting = chosen.OrderByDescending(run => run.Seconds).ToList();
+    var times = File.Exists(output + LastTimes) ? File.ReadAllLines(output + LastTimes).Select(line => line.Split('\t')).ToDictionary(line => line[0], line => int.Parse(line[1])) : [];
+    var waiting = chosen.OrderByDescending(run => times.GetValueOrDefault(run.Name, run.Seconds)).ToList();
     var running = new Dictionary<Task<bool>, Run>();
     var (free, failed) = (Environment.ProcessorCount, new List<string>());
     while (waiting.Count > 0 || running.Count > 0)
@@ -96,14 +99,14 @@ async Task<int> RunAll()
         {
             var run = waiting[next];
             // One that wants more than there are runs alone.
-            if (run.Threads > free && running.Count > 0)
+            if (run.Threads > free && running.Count > 0 || run.On != Card.None && running.Values.Count(other => other.On == run.On) >= MostOnACard)
             {
                 next++;
                 continue;
             }
             waiting.RemoveAt(next);
             free -= run.Threads;
-            running.Add(RunOne(run), run);
+            running.Add(RunOne(run, times), run);
         }
         var done = await Task.WhenAny(running.Keys);
         free += running[done].Threads;
@@ -111,11 +114,12 @@ async Task<int> RunAll()
         running.Remove(done);
     }
     File.WriteAllLines(output + LastFailures, failed);
+    File.WriteAllLines(output + LastTimes, times.Select(time => $"{time.Key}\t{time.Value}"));
     Console.WriteLine($"{chosen.Count - failed.Count} of {chosen.Count} passed in {whole.Elapsed.TotalMinutes:0.0} minutes{(failed.Count > 0 ? "; failed: " + string.Join(", ", failed) : "")}; the logs are in {output}");
     return failed.Count == 0 ? 0 : 1;
 }
 
-async Task<bool> RunOne(Run run)
+async Task<bool> RunOne(Run run, Dictionary<string, int> times)
 {
     var name = run.Name.Replace(' ', '-');
     var folder = $"{Path.GetDirectoryName(runs.ProjectOf(run))}/bin/Release/net10.0/";
@@ -139,6 +143,7 @@ async Task<bool> RunOne(Run run)
     }
     await writing;
     var passed = process.HasExited && process.ExitCode == 0;
+    if (passed) lock (times) times[run.Name] = (int)watch.Elapsed.TotalSeconds;
     var lines = File.ReadAllLines(log);
     Console.WriteLine($"{(passed ? "ok  " : "FAIL")} {run.Name}, {watch.Elapsed.TotalSeconds:0} s: {(lines.Length > 0 ? lines[^1] : "")}");
     if (!passed)

@@ -503,17 +503,21 @@ run.Run("graph", "Direct3D 11 WARP", "the render graph orders its passes and sha
 var hardware = Environment.GetEnvironmentVariable("FLUXION_TEST_GPU") != "0";
 var onlySetup = Environment.GetEnvironmentVariable("FLUXION_TEST_ONLY");
 var setups = new List<(string Name, Fluxion.Rhi.Backend Backend, Func<GraphicsDevice> Open)>();
-// The quick tier leaves out WARP, the low-power GPUs and the mesh-shader paths, which the full one takes.
+// The quick tier leaves out WARP, the low-power GPUs unless one is asked for, and the mesh-shader paths, which the full one takes.
+var lowPowerToo = !run.Quick || onlySetup?.Contains(nameof(Adapter.LowPower), StringComparison.OrdinalIgnoreCase) == true;
 if (!run.Quick || !hardware) setups.Add(("Direct3D 11 WARP", Fluxion.Rhi.Backend.D3D11, () => GraphicsDevice.Offscreen(Width, Height)));
 if (hardware)
 {
     foreach (var backend in (Fluxion.Rhi.Backend[])[Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan, Fluxion.Rhi.Backend.D3D11])
-        foreach (var adapter in run.Quick ? [Adapter.HighPerformance] : (Adapter[])[Adapter.HighPerformance, Adapter.LowPower])
+        foreach (var adapter in lowPowerToo ? (Adapter[])[Adapter.HighPerformance, Adapter.LowPower] : [Adapter.HighPerformance])
         {
             var (which, kind) = (backend, adapter);
             setups.Add(($"{which} {kind}", which, () => GraphicsDevice.Offscreen(Width, Height, software: false, backend: which, adapter: kind)));
         }
 }
+// Rays the graphics card follows itself, where no card here can: Direct3D 12's software device does.
+const string RaysInSoftware = "Direct3D 12 WARP";
+setups.Add((RaysInSoftware, Fluxion.Rhi.Backend.D3D12, () => GraphicsDevice.Offscreen(Width, Height, backend: Fluxion.Rhi.Backend.D3D12)));
 setups.RemoveAll(setup => onlySetup is { Length: > 0 } && !setup.Name.Contains(onlySetup, StringComparison.OrdinalIgnoreCase));
 string[] deviceGroups =
 [
@@ -522,6 +526,7 @@ string[] deviceGroups =
     "cluster-levels", "placing", "letting-go", "readying", "streamed-levels", "streamed-pictures", "pictures", "models", "avatar", "skin",
 ];
 if (!run.WantsAny(deviceGroups)) setups.Clear();
+else if (setups.Count == 0) throw new InvalidOperationException($"no device is named {onlySetup}: nothing would be drawn");
 if (setups.Count > 0) remembered.CompileAhead(setups.Select(setup => setup.Backend).ToHashSet());
 var testModel = Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } model && File.Exists(model) ? model : null;
 var seenRenderers = new HashSet<string>();
@@ -554,6 +559,12 @@ foreach (var (name, _, open) in setups)
         foreach (var path in paths)
         {
             var place = $"{name}, {path}";
+            if (name == RaysInSoftware)
+            {
+                if (path == GeometryPath3D.Compute)
+                    run.Run("path-tracing", place, "rays followed by the graphics card itself meet what the shader's do", () => PathTracing.ByCard(graphics, files, path, Check));
+                continue;
+            }
             run.Run("starting", place, "a renderer's shaders compiled together as it starts", () => StartingShaders.Run(graphics, files, path, Check));
             run.Run("lighting", place, "light in physical units, binned, toned, exposed and gathered as it should be", () => Lighting.Run(graphics, files, path, Check));
             run.Run("transparency", place, "blended surfaces sorted and weighted, glass, light under surfaces and through a leaf as they should be",
@@ -604,7 +615,7 @@ foreach (var (name, _, open) in setups)
             });
             run.Run("cluster-levels", place, "a mesh's levels of detail far and near, no change of level showing", () => ClusterLevels.Run(graphics, files, path, Check));
             run.Run("placing", place, "instances placed only where something changed, as if all of them were", () => Placing.Run(graphics, files, path, Check));
-            run.Run("letting-go", place, "meshes let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
+            run.Run("letting-go", place, "meshes and pictures let go leave the GPU, their room for others", () => LettingGo.Run(graphics, files, path, Check));
             run.Run("readying", place, "a scene's meshes, materials and shaders taken in before it opens", () => Readying.Run(graphics, files, path, Check));
             run.Run("streamed-levels", place, "a mesh's levels streamed a page at a time, within a budget", () => StreamedLevels.Run(graphics, files, path, Check));
             run.Run("streamed-pictures", place, "a picture's levels streamed as finely as the culling saw it, within a budget",
