@@ -15,7 +15,10 @@ namespace Fluxion.Renderer3D;
 /// then they are put in the GI atlas (gi-probe-publish).</summary>
 internal sealed class ProbeGi3D : IDisposable
 {
-    public const int Cascades = 4, Across = 16, Up = 8, Deep = 16, PerCascade = Across * Up * Deep, Count = PerCascade * Cascades, Rays = 64;
+    public const int Cascades = 4, Across = 16, Up = 8, Deep = 16, PerCascade = Across * Up * Deep, Count = PerCascade * Cascades;
+    /// <summary>A probe's rays a turn, those of its last turn it sends again besides where the light may have changed (one in
+    /// <see cref="RepeatedApart"/> of them), and all of them.</summary>
+    public const int Rays = 64, Repeated = 8, RepeatedApart = Rays / Repeated, AllRays = Rays + Repeated;
     public const int IrradianceTexels = 36, MomentTexels = 196, IrradianceSide = 8, VisibilitySide = 16;
     public const int ProbesPerRow = 256, PairsPerRow = 128, DataPerRow = 2048;
     public const int IrradianceHeight = Count / ProbesPerRow * IrradianceSide, VisibilityHeight = Count / 2 / PairsPerRow * VisibilitySide;
@@ -24,19 +27,21 @@ internal sealed class ProbeGi3D : IDisposable
     public const int Width = ProbesPerRow * IrradianceSide, Height = IrradianceHeight + VisibilityHeight + DataHeight;
     /// <summary>Probes lit a frame: the nearest cascade's and one other's.</summary>
     public const int Updated = 2 * PerCascade;
-    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, AtlasTexelBytes = 8;
+    private const int StateBytes = 32, RayBytes = 16, IrradianceBytes = 16, MomentBytes = 8, EchoBytes = (Repeated + 1) * sizeof(float), AtlasTexelBytes = 8;
     /// <summary>The probes woken a group, and the words of a bit for each probe.</summary>
     private const int WakeGroup = 64, HeldWords = Count / 32;
     /// <summary>Where the passes that read the probes where a ray ended in the open find <see cref="ReadMarks"/>.</summary>
     public const uint ReadSlot = 5;
     /// <summary>Where the passes of the rays find their ways (gi-probe-rays.fxs), and how large the block is.</summary>
     private const uint RayWaysSlot = 1;
-    private const int RayWaysBytes = Rays * 16;
+    private const int RayWaysBytes = 2 * AllRays * 16;
+    /// <summary>The turns after which the rays' ways are turned as a whole, some way of its own each time.</summary>
+    private const uint TurnsACycle = 32;
 
     private readonly Device _device;
     private readonly Pipeline _reset, _wake, _trace, _shade, _blend, _publish;
     private readonly Sampler _repeat, _point;
-    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _list, _arguments, _held, _read, _rayWays;
+    private readonly GpuBuffer _states, _rays, _irradiance, _moments, _echoes, _list, _arguments, _held, _read, _rayWays;
     /// <summary>The probes' states, rays and irradiance, the frame's probes to light and the indirect dispatch they are
     /// lit by, whose first word is how many were lit, for the tests to look into.</summary>
     internal GpuBuffer States => _states;
@@ -53,14 +58,14 @@ internal sealed class ProbeGi3D : IDisposable
     public GpuBuffer ReadMarks => _read;
     public GraphResource ReadResource { get; private set; }
     private readonly Vector4[] _cascades = new Vector4[Cascades];
-    /// <summary>The ways of the rays before they are turned, and as the frame turns them.</summary>
-    private readonly Vector3[] _evenly = SpreadOverSphere(Rays);
-    private readonly Vector4[] _turned = new Vector4[Rays];
+    /// <summary>The ways of the rays of the frame's two cascades.</summary>
+    private readonly Vector4[] _turned = new Vector4[2 * AllRays];
     /// <summary>A bit for each probe held awake by what the field leaves out, and the bits last uploaded.</summary>
     private readonly uint[] _heldWords = new uint[HeldWords], _heldUploaded = new uint[HeldWords];
+    private Vector3 _anchor;
     private int _first, _second;
     private uint _frames;
-    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gList, _gArguments, _gHeld;
+    private GraphResource _gStates, _gRays, _gIrradiance, _gMoments, _gEchoes, _gList, _gArguments, _gHeld;
     private int _resetPass, _wakePass, _tracePass, _shadePass, _blendPass, _publishPass;
 
     public ProbeGi3D(Device device, ShaderLibrary3D shaders, bool bindless)
@@ -76,9 +81,10 @@ internal sealed class ProbeGi3D : IDisposable
         _point = device.CreateSampler(new SamplerDesc { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest, WrapU = Wrap.Clamp, WrapV = Wrap.Clamp, WrapW = Wrap.Clamp });
         // Nought everywhere: no probe has been anywhere yet.
         _states = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * StateBytes], label: "3D probe states");
-        _rays = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * Rays * RayBytes), label: "3D probe rays");
+        _rays = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * AllRays * RayBytes), label: "3D probe rays");
         _irradiance = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * IrradianceTexels * IrradianceBytes], label: "3D probe irradiance");
         _moments = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * MomentTexels * MomentBytes], label: "3D probe distances");
+        _echoes = device.CreateBuffer<byte>(BufferKind.Storage, new byte[Count * EchoBytes], label: "3D probe echoes");
         _list = device.CreateBuffer(BufferKind.Storage, (nuint)(Updated * sizeof(uint)), label: "3D probes to light");
         _arguments = device.CreateBuffer<uint>(BufferKind.Storage, [0, 1, 1, 0], label: "3D probes to light, counted", usage: BufferUsage.Indirect);
         _held = device.CreateBuffer<uint>(BufferKind.Storage, _heldWords, label: "3D probes held awake");
@@ -86,26 +92,42 @@ internal sealed class ProbeGi3D : IDisposable
         _rayWays = device.CreateBuffer(BufferKind.Uniform, RayWaysBytes, true, "3D probe rays' ways");
     }
 
-    /// <summary>So many ways spread evenly over the sphere: a spherical Fibonacci set.</summary>
-    private static Vector3[] SpreadOverSphere(int count)
+    /// <summary>The ways of a cascade's rays for its turn this frame, and after them those of its last turn it repeats.</summary>
+    private void TurnRays(int cascade, Span<Vector4> ways)
     {
-        const float goldenTurn = 0.618034f;
-        var ways = new Vector3[count];
-        for (var index = 0; index < count; index++)
-        {
-            var (sine, cosine) = MathF.SinCos(MathF.Tau * (index * goldenTurn % 1));
-            var rise = 1 - (2 * index + 1f) / count;
-            var across = MathF.Sqrt(MathF.Max(1 - rise * rise, 0));
-            ways[index] = new Vector3(cosine * across, sine * across, rise);
-        }
-        return ways;
+        var turn = _frames / (uint)(_spread * (cascade == 0 ? 1 : Cascades - 1));
+        TurnRays(cascade, turn - 1, ways);
+        for (var ray = 0; ray < Repeated; ray++) ways[Rays + ray] = ways[ray * RepeatedApart];
+        TurnRays(cascade, turn, ways);
     }
 
-    /// <summary>Turns every probe's rays together for the frame: what keeps the probes from seeing the same few ways.</summary>
-    public void TurnRays(Matrix4x4 turn)
+    /// <summary>The ways of a cascade's rays in a turn, spread evenly over the sphere (a spherical Fibonacci set). Each
+    /// turn slides them along and round the sphere between those of the turns before, by a sequence that fills the gaps
+    /// evenly (Roberts' R2), so that what a probe keeps of many turns is spread better than chance would have it too.</summary>
+    private static void TurnRays(int cascade, uint turn, Span<Vector4> ways)
     {
-        for (var ray = 0; ray < Rays; ray++) _turned[ray] = new Vector4(Vector3.TransformNormal(_evenly[ray], turn), 0);
-        _device.UpdateBuffer<Vector4>(_rayWays, 0, _turned);
+        const float goldenTurn = 0.618034f, slideAlong = 0.7548777f, slideRound = 0.5698403f;
+        var within = turn % TurnsACycle;
+        var (along, round) = (within * slideAlong % 1, within * slideRound % 1);
+        var turned = AnyRotation(turn / TurnsACycle * Cascades + (uint)cascade);
+        for (var ray = 0; ray < Rays; ray++)
+        {
+            var (sine, cosine) = MathF.SinCos(MathF.Tau * (ray * goldenTurn + round));
+            var rise = 1 - 2 * (ray + along) / Rays;
+            var across = MathF.Sqrt(MathF.Max(1 - rise * rise, 0));
+            ways[ray] = new Vector4(Vector3.Transform(new Vector3(cosine * across, sine * across, rise), turned), 0);
+        }
+    }
+
+    /// <summary>A rotation, every one as likely (Shoemake 1992), the same for the same seed.</summary>
+    private static Quaternion AnyRotation(uint seed)
+    {
+        var random = new XorShift(seed + 1);
+        var share = random.Next();
+        var (sine, cosine) = MathF.SinCos(MathF.Tau * random.Next());
+        var (otherSine, otherCosine) = MathF.SinCos(MathF.Tau * random.Next());
+        var (most, rest) = (MathF.Sqrt(1 - share), MathF.Sqrt(share));
+        return new Quaternion(most * sine, most * cosine, rest * otherSine, rest * otherCosine);
     }
 
     /// <summary>Forgets every probe's light, distances and place, and their texels in <paramref name="atlas"/> (its
@@ -142,18 +164,24 @@ internal sealed class ProbeGi3D : IDisposable
     /// <summary>Each cascade's first probe in the world and its spacing, and the frame's lit cascades, round
     /// <paramref name="eye"/> with the nearest probes <paramref name="spacing"/> apart; and the probes held awake by
     /// <paramref name="leftOut"/>, the spheres of what the field leaves out, whose surfaces read the probes too, lifted
-    /// off them by <paramref name="normalBias"/> spacings.</summary>
-    public void Update(Vector3 eye, float spacing, ReadOnlySpan<Vector4> leftOut, float normalBias)
+    /// off them by <paramref name="normalBias"/> spacings. The probes' places are counted from <paramref name="anchor"/>,
+    /// and go with it as it goes.</summary>
+    public void Update(Vector3 eye, Vector3 anchor, float spacing, ReadOnlySpan<Vector4> leftOut, float normalBias)
     {
+        _anchor = anchor;
+        eye -= anchor;
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
             var apart = spacing * (1 << cascade);
             // One more layer above the eye than below: a floor is nearer the eye than a ceiling.
             var first = new Vector3(MathF.Floor(eye.X / apart) - Across / 2, MathF.Floor(eye.Y / apart) - (Up / 2 - 1), MathF.Floor(eye.Z / apart) - Deep / 2);
-            _cascades[cascade] = new Vector4(first * apart, apart);
+            _cascades[cascade] = new Vector4(anchor + first * apart, apart);
         }
         (_first, _second) = (0, 1 + (int)(_frames % (Cascades - 1)));
         _frames++;
+        TurnRays(_first, _turned.AsSpan(0, AllRays));
+        TurnRays(_second, _turned.AsSpan(AllRays));
+        _device.UpdateBuffer<Vector4>(_rayWays, 0, _turned);
         Hold(leftOut, normalBias);
     }
 
@@ -165,11 +193,11 @@ internal sealed class ProbeGi3D : IDisposable
         foreach (var sphere in spheres)
         {
             if (!float.IsFinite(sphere.X + sphere.Y + sphere.Z + sphere.W)) continue;
-            var centre = new Vector3(sphere.X, sphere.Y, sphere.Z);
+            var centre = new Vector3(sphere.X, sphere.Y, sphere.Z) - _anchor;
             for (var cascade = 0; cascade < Cascades; cascade++)
             {
                 var apart = _cascades[cascade].W;
-                var first = Vector3.Round(new Vector3(_cascades[cascade].X, _cascades[cascade].Y, _cascades[cascade].Z) / apart);
+                var first = Vector3.Round((_cascades[cascade].AsVector3() - _anchor) / apart);
                 var reach = new Vector3(sphere.W + (1 + normalBias) * apart);
                 var low = Vector3.Max((centre - reach) / apart, first);
                 var high = Vector3.Min((centre + reach) / apart, first + new Vector3(Across - 1, Up - 1, Deep - 1));
@@ -192,6 +220,7 @@ internal sealed class ProbeGi3D : IDisposable
     public void Fill(ref GiBlock block, int top, float normalBias, float viewBias, float reach, float edge)
     {
         for (var cascade = 0; cascade < Cascades; cascade++) block.ProbeCascades[cascade] = _cascades[cascade];
+        block.ProbeAnchor = new Vector4(_anchor, 0);
         block.ProbeGrid = new Vector4(Across, Up, Deep, Cascades);
         block.ProbePlaces = new Vector4(0, top, 0, top + IrradianceHeight);
         block.ProbeRows = new Vector4(0, top + IrradianceHeight + VisibilityHeight, ProbesPerRow, PairsPerRow);
@@ -205,6 +234,7 @@ internal sealed class ProbeGi3D : IDisposable
         _gRays = graph.Import(_rays, "probe rays");
         _gIrradiance = graph.Import(_irradiance, "probe irradiance");
         _gMoments = graph.Import(_moments, "probe distances");
+        _gEchoes = graph.Import(_echoes, "probe echoes");
         _gList = graph.Import(_list, "probes to light");
         _gArguments = graph.Import(_arguments, "probes to light, counted");
         _gHeld = graph.Import(_held, "probes held awake");
@@ -220,7 +250,7 @@ internal sealed class ProbeGi3D : IDisposable
             .Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Binds(_gList).Reads(_gArguments).Writes(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
-        _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Binds(_gList).Reads(_gArguments).Index;
+        _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Writes(_gEchoes).Binds(_gList).Reads(_gArguments).Index;
         _publishPass = graph.AddPass("publish probes", list => Publish(list, graph.TextureOf(atlas)))
             .Binds(_gStates).Binds(_gIrradiance).Binds(_gMoments).Writes(atlas).Index;
         Fields = fields;
@@ -302,6 +332,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(2, _irradiance);
         list.SetStorageBuffer(3, _moments);
         list.SetStorageBuffer(4, _list);
+        list.SetStorageBuffer(5, _echoes);
         list.SetUniformBuffer(RayWaysSlot, _rayWays, 0, RayWaysBytes);
         list.DispatchIndirect(_arguments);
     }
@@ -331,6 +362,7 @@ internal sealed class ProbeGi3D : IDisposable
         _device.Destroy(_rays);
         _device.Destroy(_irradiance);
         _device.Destroy(_moments);
+        _device.Destroy(_echoes);
         _device.Destroy(_list);
         _device.Destroy(_arguments);
         _device.Destroy(_held);

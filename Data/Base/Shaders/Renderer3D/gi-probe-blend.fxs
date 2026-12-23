@@ -3,8 +3,9 @@
 // group. A thread for each of its 6x6 texels of irradiance (the rays' light weighed by how near each comes to the
 // texel's way, and the share of them that saw the sky) and of its 14x14 of distance (the rays' distance and its square,
 // weighed sharply toward the texel's way), each blended into what it kept by the block's hysteresis, or by less where
-// the light changed of late (the block's stirred box: a probe's own rays cannot tell a change from a small bright patch
-// a few of them meet, and followed faster it would keep too little of that patch's light); and one thread that pushes a
+// the light changed of late: in the block's stirred boxes, where the change is new or over, and where it goes on, by as
+// much as the rays sent again the ways they went last turn say (rays gone other ways cannot tell a change from a small bright patch a few of them meet, and followed faster the
+// probe would keep too little of that patch's light, and flicker); and one thread that pushes a
 // probe standing in something out through the back faces its rays met, or away from a front face too near. A probe new
 // to its slot keeps nothing of what was there. A probe whose rays came from inside something saw nothing a surface
 // outside would: it keeps its last light, and is unlit (its state's w below nought) until rays from where it was pushed
@@ -12,7 +13,8 @@
 // light is near what it was, and a probe that its rays push about among small things, a different few of them each
 // frame, would otherwise keep one frame's rays alone. The probes are those gi-probe-wake listed. One that missed turns
 // keeps as much as it would have kept had it seen the same at each of them, and no more than a stirred one: its light
-// may have changed meanwhile.
+// may have changed meanwhile. And one lit but a few times keeps no more than those few turns' share, so that its light is
+// their mean, and not its first turn's few rays with a little of the rest.
 #include "numbers.fxs"
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
@@ -24,10 +26,14 @@ readonly buffer vec4 probe_rays : 1;
 buffer vec4 probe_irradiance : 2;
 buffer vec2 probe_moments : 3;
 readonly buffer uint probe_list : 4;
+buffer float probe_echoes : 5;
 
 shared vec4 ray_light[64];
 // How far each went, no further than counts; below nought where it met a back.
 shared float ray_reach[64];
+// How bright the rays sent again came back, and how bright last turn.
+shared float light_again[8];
+shared float light_before[8];
 // How many of the rays met a back.
 shared uint rays_met_back;
 
@@ -40,6 +46,11 @@ const float most_push = 0.45;
 const float tie = 0.02;
 // How far past a surface a probe pushed out of it is put, in spacings.
 const float clear_of = 0.125;
+// How much the rays sent again must have changed, against their light, to count as a change and as a whole one; and what
+// is left of a change each turn after.
+const float change_least = 0.03;
+const float change_whole = 0.12;
+const float change_kept = 0.95;
 // Turns since the last past this many count as no more: what is kept over them is nought already.
 const uint most_turns_since = 64u;
 
@@ -52,6 +63,11 @@ float distance_weight(float cosine) {
     return sixteenth * sixteenth * sixteenth * second;
 }
 
+// How bright a ray came back; nothing from a back face.
+float brightness_of(vec4 light) {
+    return light.w < 0.0 ? 0.0 : dot(light.rgb, vec3(1.0));
+}
+
 compute(256) {
     if (local_index == 0u) { rays_met_back = 0u; }
     group_barrier();
@@ -62,7 +78,7 @@ compute(256) {
     float spacing = gi_probe_cascades[cascade].w;
     float reach = gi_probe_settings.z * spacing;
     if (local_index < gi_probe_rays) {
-        vec4 light = probe_rays[update * gi_probe_rays + local_index];
+        vec4 light = probe_rays[update * gi_all_probe_rays + local_index];
         ray_light[local_index] = light;
         ray_reach[local_index] = clamp(light.w, -reach, reach);
         if (light.w < 0.0) { atomic_add(rays_met_back, 1u); }
@@ -73,15 +89,33 @@ compute(256) {
     uint turn = probe_turn(cascade);
     uint turns_since = turn - (uint(probe_states[probe].place.w) - 1u);
     vec4 was_offset = probe_states[probe].offset;
+    uint echo = probe * probe_echo_floats;
+    float changed_before = probe_echoes[echo + gi_repeated_rays];
+    if (local_index < gi_repeated_rays) {
+        light_again[local_index] = brightness_of(probe_rays[update * gi_all_probe_rays + gi_probe_rays + local_index]);
+        light_before[local_index] = probe_echoes[echo + local_index];
+    }
+    group_barrier();
+    vec2 stirred_keep = probe_stirred_keep(probe_stands_at(cascade, place) + was_offset.xyz);
+    float changed = 0.0;
+    if (stirred_keep.y < stirred_keep.x) {
+        float apart = 0.0;
+        float brightest = 0.0;
+        for (uint repeated = 0u; repeated < gi_repeated_rays; repeated = repeated + 1u) {
+            float now = light_again[repeated];
+            float before = light_before[repeated];
+            apart = apart + abs(now - before);
+            brightest = brightest + max(now, before);
+        }
+        changed = clamp((apart / max(brightest, least_light) - change_least) / (change_whole - change_least), 0.0, 1.0);
+        changed = max(changed, changed_before * change_kept);
+    }
     group_barrier();
     bool inside = float(rays_met_back) > back_share * float(gi_probe_rays);
-    vec3 probe_middle = vec3(place) * spacing + was_offset.xyz;
-    vec3 past_low = probe_middle - gi_stir_low.xyz;
-    vec3 short_of_high = gi_stir_high.xyz - probe_middle;
-    bool stirred = min(min(past_low.x, past_low.y), min(past_low.z, min(short_of_high.x, min(short_of_high.y, short_of_high.z)))) >= 0.0;
-    float keep = kept && was_offset.w > -0.5 ? (stirred ? gi_stir_low.w : gi_settings.w) : 0.0;
+    float turns_kept = kept ? max(was_offset.w, 0.0) : 0.0;
+    float keep = min(mix(stirred_keep.x, stirred_keep.y, changed), turns_kept / (turns_kept + 1.0));
     uint missed = turns_since < most_turns_since ? turns_since : most_turns_since;
-    keep = kept && missed > 1u ? min(pow(keep, float(missed)), gi_stir_high.w) : keep;
+    keep = kept && missed > 1u ? min(pow(keep, float(missed)), gi_stir.y) : keep;
     if (local_index < probe_irradiance_texels) {
         vec2 texel_place = (vec2(float(local_index % 6u), float(local_index / 6u)) + vec2(0.5)) / gi_irradiance_inside;
         vec3 way = direction_of_octahedral(texel_place);
@@ -90,7 +124,7 @@ compute(256) {
         for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
             vec4 light = ray_light[ray];
             // A back face's ray brings nothing a surface outside would see.
-            float weight = light.w < 0.0 ? 0.0 : max(dot(way, probe_ray(ray)), 0.0);
+            float weight = light.w < 0.0 ? 0.0 : max(dot(way, probe_ray(update, ray)), 0.0);
             float sky = light.w >= ray_missed ? 1.0 : 0.0;
             sum = sum + vec4(light.rgb, sky) * weight;
             weights = weights + weight;
@@ -105,7 +139,7 @@ compute(256) {
         vec2 sum = vec2(0.0);
         float weights = 0.0;
         for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
-            float weight = distance_weight(max(dot(way, probe_ray(ray)), 0.0));
+            float weight = distance_weight(max(dot(way, probe_ray(update, ray)), 0.0));
             float far = abs(ray_reach[ray]);
             sum = sum + vec2(far, far * far) * weight;
             weights = weights + weight;
@@ -130,7 +164,7 @@ compute(256) {
         // Of the rays that met a back, or a front, about as near as the nearest: the one most toward the camera, and
         // the one most away from it. A probe standing in a two-sided wall meets it as near every way, and is pushed
         // out on the camera's side.
-        vec3 probe_place = vec3(place) * spacing + offset;
+        vec3 probe_place = probe_stands_at(cascade, place) + offset;
         vec3 to_eye = gi_eye.xyz - probe_place;
         to_eye = to_eye / max(length(to_eye), least_length);
         float exit_reach = nearest_back + tie * spacing;
@@ -141,15 +175,15 @@ compute(256) {
         float most_away = 2.0;
         for (uint ray = 0u; ray < gi_probe_rays; ray = ray + 1u) {
             float far = ray_light[ray].w;
-            float toward = dot(probe_ray(ray), to_eye);
+            float toward = dot(probe_ray(update, ray), to_eye);
             if (far < 0.0 && -far * 5.0 <= exit_reach && toward > most_toward) {
                 most_toward = toward;
-                back_way = probe_ray(ray);
+                back_way = probe_ray(update, ray);
                 back_exit = -far * 5.0;
             }
             if (far >= 0.0 && far <= nearest_face + tie * spacing && toward < most_away) {
                 most_away = toward;
-                face_way = probe_ray(ray);
+                face_way = probe_ray(update, ray);
             }
         }
         if (inside) {
@@ -161,7 +195,11 @@ compute(256) {
             offset = vec3(0.0);
         }
         offset = clamp(offset, vec3(-most_push * spacing), vec3(most_push * spacing));
-        probe_states[probe].offset = vec4(offset, inside ? -1.0 : 1.0);
+        probe_states[probe].offset = vec4(offset, inside ? -1.0 : keep / (1.0 - keep) + 1.0);
         probe_states[probe].place = ivec4(place, int(turn + 1u));
+        for (uint repeated = 0u; repeated < gi_repeated_rays; repeated = repeated + 1u) {
+            probe_echoes[echo + repeated] = brightness_of(ray_light[repeated * gi_repeated_apart]);
+        }
+        probe_echoes[echo + gi_repeated_rays] = changed;
     }
 }

@@ -2,7 +2,8 @@
 // What the screen's GI passes share. Their half-sized pictures sit in the GI atlas under the probes, this frame's beside
 // the frame before's, the two swapping sides each frame: the light from nearby and how open each point is, the
 // reflections, and the depths - each texel's normal folded flat (rg), its roughness as the frame before shaded it (b)
-// and how far along the view it is (a). A half-sized texel stands for the two by two pixels under it. The includer
+// and how far along the view it is (a). Beside them is how far each texel's surface moved on the screen of itself, what
+// the camera did left out: a thing's place the frame before is where it would have been at rest, and that. A half-sized texel stands for the two by two pixels under it. The includer
 // includes view.fxs, lighting.fxs and gi-block.fxs first.
 #include "noise.fxs"
 #include "numbers.fxs"
@@ -53,6 +54,12 @@ vec2 screen_before_of(vec3 p) {
         result = then.xy / then.w * vec2(0.5, -0.5) + vec2(0.5);
     }
     return result;
+}
+
+// How far across the view, in metres, a surface `along` it moved that moved so much of the picture: how much nearer or
+// farther it may have come meanwhile, which its motion on the screen does not tell.
+float screen_moved_metres(vec2 moved, float along) {
+    return length(vec2(moved.x * length(screen_across_ray), moved.y * length(screen_down_ray))) * along;
 }
 
 bool screen_inside(vec2 uv) {

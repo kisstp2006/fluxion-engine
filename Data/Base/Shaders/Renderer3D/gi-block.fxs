@@ -59,11 +59,15 @@ uniform GlobalIllumination : 7 {
     // The screen's reflections' pyramid of nearest depths: its levels; how thick a surface the screen shows is taken
     // to be, for the light from nearby and for the reflections, in metres; and the most steps a reflection takes.
     vec4 gi_screen_trace;
-    // Where the light changed of late (a box of the world, xyz of each; low above high for nowhere), and what the probes
-    // in it keep of their last light (low's w) against the hysteresis elsewhere (gi_settings.w); what a probe lit again
-    // after it missed a turn keeps (high's w).
-    vec4 gi_stir_low;
-    vec4 gi_stir_high;
+    // Where the light changed of late (boxes of the world, xyz of each), what the probes in each keep of their last light
+    // (low's w) against the hysteresis elsewhere (gi_settings.w), and how surely they are to, whatever their own rays
+    // tell (high's w).
+    vec4 gi_stir_low[4];
+    vec4 gi_stir_high[4];
+    // How many boxes there are, and what a probe lit again after it missed a turn keeps.
+    vec4 gi_stir;
+    // Where the probes' places are counted from (xyz): it goes with the moving room the camera is in, and they with it.
+    vec4 gi_probe_anchor;
     uint gi_flags;
     uint gi_frame;
     uint gi_volume_count;
@@ -85,5 +89,9 @@ const float gi_irradiance_side = 8.0;
 const float gi_irradiance_inside = 6.0;
 const float gi_visibility_side = 16.0;
 const float gi_visibility_inside = 14.0;
-// How many rays a probe sends a frame it is lit.
+// How many rays a probe sends a frame it is lit; how many of its last turn's it sends again besides where the light may
+// have changed, one in so many of them; and all of them together.
 const uint gi_probe_rays = 64u;
+const uint gi_repeated_rays = 8u;
+const uint gi_repeated_apart = 8u;
+const uint gi_all_probe_rays = 72u;

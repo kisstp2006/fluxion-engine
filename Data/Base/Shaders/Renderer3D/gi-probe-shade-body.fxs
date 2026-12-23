@@ -26,16 +26,16 @@ readonly buffer uint probe_list : 4;
 
 #include "gi-hit.fxs"
 
-compute(64) {
+compute(72) {
     uint update = probe_list[group_id.x];
-    uint index = update * gi_probe_rays + local_index;
+    uint index = update * gi_all_probe_rays + local_index;
     int cascade = update_cascade(update);
     uint slot = update_slot(update);
     uint probe = uint(cascade) * probes_per_cascade() + slot;
     ivec3 place = probe_world_place(cascade, slot);
     vec3 offset = probe_state_is(probe_states[probe].place, place) ? probe_states[probe].offset.xyz : vec3(0.0);
-    vec3 origin = vec3(place) * gi_probe_cascades[cascade].w + offset;
-    vec3 dir = probe_ray(local_index);
+    vec3 origin = probe_stands_at(cascade, place) + offset;
+    vec3 dir = probe_ray(update, local_index);
     vec4 ray = probe_rays[index];
     vec3 radiance = vec3(0.0);
     float distance_to = ray.x;
@@ -44,7 +44,9 @@ compute(64) {
     vec3 facing = -dir;
     vec3 probes_share = vec3(0.0);
     float voxel = gi_read_in_the_open;
-    if (ray.w < 0.5) {
+    if (local_index >= gi_probe_rays && !probe_listens(origin)) {
+        voxel = 0.0;
+    } else if (ray.w < 0.5) {
         radiance = ambient.rgb;
         distance_to = ray_missed;
         if ((light_flags & lighting_has_sky) != 0u) {

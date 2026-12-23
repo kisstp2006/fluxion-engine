@@ -33,7 +33,7 @@ vec4 gi_atlas_read(vec2 texel) {
 // place in the world wrapped round the grid.
 uint gi_probe_index(int cascade, ivec3 grid) {
     ivec3 dims = ivec3(gi_probe_grid.xyz);
-    ivec3 world = ivec3(floor(gi_probe_cascades[cascade].xyz / gi_probe_cascades[cascade].w + vec3(0.5))) + grid;
+    ivec3 world = ivec3(floor((gi_probe_cascades[cascade].xyz - gi_probe_anchor.xyz) / gi_probe_cascades[cascade].w + vec3(0.5))) + grid;
     ivec3 slot = ivec3(uvec3(world) & uvec3(dims - ivec3(1)));
     return uint(cascade) * uint(dims.x * dims.y * dims.z) + uint((slot.z * dims.y + slot.y) * dims.x + slot.x);
 }

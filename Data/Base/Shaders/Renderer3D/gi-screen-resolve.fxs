@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // The screen's light from nearby and its reflections, gathered over space and frames into the atlas the lit passes
 // read: each texel's unfiltered finds evened over the three by three round it that lie on its surface (as near along
-// the view and facing as it does), a reflection as much as its lobe is wide, then laid over the frame before's, read where the texel's point was then from the
-// texels there that held the same surface. A reflection's history is kept within what its neighbours found now, so
+// the view and facing as it does), a reflection as much as its lobe is wide, then laid over the frame before's, read where the texel's surface was
+// then, moved with it, from the texels there that held the same surface. A reflection's history is kept within what its neighbours found now, so
 // that what moved does not trail. Where no texel held it the frame before, the frame's own is all there is.
 #include "view.fxs"
 #include "lighting.fxs"
@@ -11,6 +11,7 @@
 
 texture2d raw_light : 0;
 texture2d raw_reflections : 1;
+texture2d moved_before : 2;
 image2d rgba16f gi_atlas_out : 0;
 
 // How much of the frame before a texel with a whole history keeps: of the light from nearby, of the reflections.
@@ -21,9 +22,10 @@ const float reflections_kept = 0.85;
 const float lobe_sampled = 0.002;
 const float lobe_evened = 0.02;
 
-// How much a neighbour on a surface `along` and `normal` away counts toward a texel's own.
-float alike(float along, vec3 normal, float other_along, vec3 other_normal) {
-    float nearness = 1.0 - clamp(abs(other_along - along) / (0.03 * along + 0.02), 0.0, 1.0);
+// How much a neighbour on a surface `along` and `normal` away counts toward a texel's own, `slack` metres more let
+// between them.
+float alike(float along, vec3 normal, float other_along, vec3 other_normal, float slack) {
+    float nearness = 1.0 - clamp(abs(other_along - along) / (0.03 * along + 0.02 + slack), 0.0, 1.0);
     float facing = clamp(dot(normal, other_normal), 0.0, 1.0);
     return nearness * facing * facing * facing * facing;
 }
@@ -52,7 +54,7 @@ compute(8, 8) {
                 ivec2 there = at + ivec2(neighbour % 3 - 1, neighbour / 3 - 1);
                 if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
                     vec4 there_texel = gi_atlas_out[depths + there];
-                    float weight = neighbour == 4 ? 1.0 : alike(here_texel.a, n, there_texel.a, screen_normal(there_texel.xy)) * 0.5;
+                    float weight = neighbour == 4 ? 1.0 : alike(here_texel.a, n, there_texel.a, screen_normal(there_texel.xy), 0.0) * 0.5;
                     vec4 there_reflection = texel_fetch(raw_reflections, there, 0);
                     float reflection_weight = neighbour == 4 ? 1.0 : weight * spread;
                     light_sum = light_sum + texel_fetch(raw_light, there, 0) * weight;
@@ -69,7 +71,9 @@ compute(8, 8) {
             reflection = reflection_sum / reflection_weights;
             // The frame before, where this texel's point was then, from the texels that held the same surface.
             vec3 p = screen_place(screen_uv(vec2(at)), here_texel.a);
-            vec2 then = screen_before_of(p);
+            vec2 moved = texel_fetch(moved_before, at, 0).xy;
+            float slack = screen_moved_metres(moved, here_texel.a);
+            vec2 then = screen_before_of(p) + moved;
             if (screen_inside(then)) {
                 float then_along = dot(previous_view_depth_row.xyz, p) + previous_view_depth_row.w;
                 vec2 place = then * gi_screen_size.zw - vec2(0.5);
@@ -87,7 +91,7 @@ compute(8, 8) {
                     if (there.x >= 0 && there.y >= 0 && there.x < size.x && there.y < size.y) {
                         vec2 share = mix(vec2(1.0) - fraction, fraction, offset);
                         vec4 there_texel = gi_atlas_out[depths_before + there];
-                        float weight = share.x * share.y * alike(then_along, n, there_texel.a, screen_normal(there_texel.xy));
+                        float weight = share.x * share.y * alike(then_along, n, there_texel.a, screen_normal(there_texel.xy), slack);
                         light_then = light_then + gi_atlas_out[lights_before + there] * weight;
                         reflection_then = reflection_then + gi_atlas_out[reflections_before + there] * weight;
                         held = held + weight;
