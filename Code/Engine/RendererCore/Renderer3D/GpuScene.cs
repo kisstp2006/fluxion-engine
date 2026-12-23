@@ -55,6 +55,8 @@ internal sealed class GpuScene : IDisposable
     private IReadOnlyDictionary<Uuid, Vector4>? _lightmapPlaces;
     private int _lightmapRevision;
     private bool _lightmapsChanged;
+    /// <summary><see cref="Deformations3D.Structure"/> as it was last frame.</summary>
+    private int _deformed;
     /// <summary>The material each entity's mesh is drawn with in place of its own and its Material3D's, the
     /// engine's while it runs: a 2D world's screen; and those whose changed since the last gather.</summary>
     private readonly Dictionary<EntityId, Handle<Material>> _looks = [];
@@ -193,6 +195,7 @@ internal sealed class GpuScene : IDisposable
         foreach (var slot in _givenUp) _free.Push(slot);
         _givenUp.Clear();
         FindDue(world.Entities, alpha);
+        FindDueBent(deformations);
         _pool.Leave(this);
         foreach (var slot in _waiting) Due(slot);
         for (var at = 0; at < _due.Count; at++) PlaceDue(_due[at], world.Entities, transforms, alpha, deformations);
@@ -290,6 +293,7 @@ internal sealed class GpuScene : IDisposable
         MeshletRuns = 0;
         Layout++;
         _world = world;
+        _deformed = 0;
         _moves?.Dispose();
         _moves = new TransformChanges3D(world);
     }
@@ -322,6 +326,16 @@ internal sealed class GpuScene : IDisposable
             for (var slot = 0; slot < Count; slot++) Due(slot);
         _lightmapsChanged = false;
         FindDueCharacters();
+    }
+
+    /// <summary>What was first bent since last frame, or no longer is: it may have stood still all along.</summary>
+    private void FindDueBent(Deformations3D? deformations)
+    {
+        if (deformations is null || deformations.Structure == _deformed) return;
+        _deformed = deformations.Structure;
+        foreach (var slot in _bent) Due(slot);
+        foreach (var owner in deformations.Owners)
+            if (!owner.IsNone) Due(SlotOf(owner));
     }
 
     /// <summary>A toon mesh that now belongs to another character: one was put on an entity above it, or taken off.</summary>
@@ -426,7 +440,8 @@ internal sealed class GpuScene : IDisposable
         _toon.Set(slot, entry.Toon.Length != 0);
         var character = entry.Toon.Length != 0 && CharacterOf is { } characterOf ? characterOf(_world!, entity) << CharacterShift : 0;
         var matrix = placed.Matrix;
-        var moved = kept.Mesh != entry.Index || matrix != kept.World;
+        var bent = entry.Bendable && deformations?.Find(entity) is not null;
+        var moved = kept.Mesh != entry.Index || matrix != kept.World || bent != kept.Bent;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
         if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)
@@ -456,8 +471,7 @@ internal sealed class GpuScene : IDisposable
         if (instance.GiMode == GiMode3D.Off) flags |= InstanceFlags.NoGi;
         gpu.Scale = scale;
         gpu.Layers = instance.Visible ? instance.Layers : 0;
-        var bent = entry.Bendable && deformations?.Find(entity) is not null;
-        if (kept.Bent && kept.BentMesh != entry) StopBending(slot);
+        if (kept.Bent && (!bent || kept.BentMesh != entry)) StopBending(slot);
         if (bent)
         {
             if (!kept.Bent) StartBending(slot, entry);
