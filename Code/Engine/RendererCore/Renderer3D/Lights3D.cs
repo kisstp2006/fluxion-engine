@@ -27,8 +27,8 @@ public struct DirectionalLight3D
     public float AngularSize = 0.00935f;
     /// <summary>How much of its light a surface gives back as a gloss: one as the surface's roughness and metal say.</summary>
     public float Specular = 1;
-    /// <summary>How much dust in the air it shows in the fog, its own beyond the fog's: a metre of air scatters 0.02 of
-    /// its light a unit of this. Nought for none.</summary>
+    /// <summary>How much dust in the air it shows in the fog, its own beyond the fog's: as many times
+    /// <see cref="Environment3D.DustDensity"/> as this. Nought for none.</summary>
     public float Volumetric;
     /// <summary>Whether it moves fast, as a flashlight in a hand does: the fog it lights leans on fewer of the frames
     /// before, so its beam leaves no trail.</summary>
@@ -176,6 +176,10 @@ public struct Environment3D
     /// <summary>How much more of the light the fog throws on than back, from -1 to 1: brighter looking toward a light the
     /// higher it is (Henyey and Greenstein's g).</summary>
     public float FogAnisotropy = 0.35f;
+    /// <summary>How much of the light passing through it a metre of dusty air throws aside, and so hides of what is behind
+    /// it, where a light of one <see cref="PointLight3D.Volumetric"/> shows its dust, with fog or without: 0.02 is
+    /// mist, a room's dust a fifth of it or less.</summary>
+    public float DustDensity = 0.02f;
     /// <summary>How far from the camera, in metres, the fog is worked out in cells, its shafts and lamps' glow and its
     /// volumes with it; past it the fog is reckoned as a whole, by its height alone.</summary>
     public float FogDistance = 96;

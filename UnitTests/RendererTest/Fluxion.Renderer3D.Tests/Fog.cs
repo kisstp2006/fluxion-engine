@@ -25,6 +25,10 @@ static class Fog
     /// <summary>Frames for the fog's cells to gather, and how many of the last are averaged where noise would blur a
     /// reading.</summary>
     private const int Settling = 24, Averaged = 8;
+    /// <summary>How much a metre of the tests' dust hides: mist, for what it gives and hides to stand out.</summary>
+    private const float ThickDust = 0.02f;
+    /// <summary>Dust thin enough for a shaft's shadow to stand out in it, sixty metres deep.</summary>
+    private const float ThinDust = 0.004f;
     private static readonly Quaternion FacingCamera = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
     private static readonly Quaternion LookingDown = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
     private static readonly Quaternion LookingUp = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
@@ -290,18 +294,31 @@ static class Fog
         check(Limit.Above(apart / count, 0.01), $"{path}: its clumps drift with its wind ({apart / count:0.###} apart half a second on)");
     }
 
-    /// <summary>A sun of pi lux overhead, its dust lit across the view: what a metre throws toward the eye is 0.02 of its
-    /// light times the phase at a right angle, over the 96 m of the grid.</summary>
+    /// <summary>A sun of pi lux overhead, its dust lit across the view: what a metre throws toward the eye is its
+    /// density of the light times the phase at a right angle, over the 96 m of the grid, less what the dust before it
+    /// hides.</summary>
     private static void Dust(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        using var stage = Foggy(graphics, files, path, out _, ambient: 0);
+        using var stage = Foggy(graphics, files, path, out var environment, ambient: 0);
+        environment.Get<Environment3D>().Value.DustDensity = ThickDust;
         stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = LookingDown }, new DirectionalLight3D { Illuminance = MathF.PI, Volumetric = 1 });
         var picture = Draw(stage);
         Finite(picture, $"{path}, a sun's dust", check);
         var seen = At(stage, picture, Middle(stage));
-        var expected = new Vector3(0.02f * MathF.PI * Phase(0, 0.35f) * 96);
+        var expected = new Vector3(DustGives(0));
         check(Close(seen, expected), $"{path}: a sun's dust across the view {Said(seen)}, {Said(expected)} wanted");
+        // A wall behind it is dimmed by as much as the dust throws aside, and only what that much dust gives is added.
+        const float Thicker = 10, Metres = 5;
+        environment.Get<Environment3D>().Value.DustDensity = ThickDust * Thicker;
+        Wall(stage);
+        seen = At(stage, Draw(stage), Middle(stage));
+        expected = new Vector3(WallLight * MathF.Exp(-ThickDust * Thicker * Metres) + DustGives(0, ThickDust * Thicker * Metres));
+        check(Close(seen, expected), $"{path}: a wall behind lit dust is hidden by it {Said(seen)}, {Said(expected)} wanted, the wall alone {WallLight}");
     }
+
+    /// <summary>What a light of pi lux gives the eye through dust that hides so much of the way in all, as
+    /// much as <see cref="ThickDust"/> does over the grid's length where it is not said.</summary>
+    private static float DustGives(float cosine, float depth = ThickDust * 96) => MathF.PI * Phase(cosine, 0.35f) * (1 - MathF.Exp(-depth));
 
     private static float Phase(float cosine, float g) => (1 - g * g) / (4 * MathF.PI * MathF.Pow(1 + g * g - 2 * g * cosine, 1.5f));
 
@@ -311,11 +328,12 @@ static class Fog
         foreach (var toward in (bool[])[true, false])
         {
             using var stage = Foggy(graphics, files, path, out var environment, ambient: 0);
+            environment.Get<Environment3D>().Value.DustDensity = ThickDust;
             // The sun shines along -z; the camera looks along -z, away from it, or turned round toward it.
             stage.World.Spawn(Transform3D.At(0, 0, 10), new DirectionalLight3D { Illuminance = MathF.PI, Volumetric = 1 });
             if (toward) stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 0, 5) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) };
             var seen = At(stage, Draw(stage), Middle(stage));
-            var expected = new Vector3(0.02f * MathF.PI * Phase(toward ? 1 : -1, 0.35f) * 96);
+            var expected = new Vector3(DustGives(toward ? 1 : -1));
             check(Close(seen, expected, 0.08f), $"{path}: the dust {(toward ? "toward" : "away from")} the sun {Said(seen)}, {Said(expected)} wanted");
         }
     }
@@ -324,7 +342,8 @@ static class Fog
     /// dust beside it lit.</summary>
     private static void Shaft(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        using var stage = Foggy(graphics, files, path, out _, ambient: 0);
+        using var stage = Foggy(graphics, files, path, out var environment, ambient: 0);
+        environment.Get<Environment3D>().Value.DustDensity = ThinDust;
         var sun = stage.World.Spawn(Transform3D.At(0, 10, 0) with { Rotation = LookingDown }, new DirectionalLight3D { Illuminance = MathF.PI, Volumetric = 1 });
         sun.Add(new Shadow3D());
         var roof = Matte(stage, "roof", 0.5f);
@@ -334,7 +353,7 @@ static class Fog
         var height = (int)stage.Graphics.Height;
         var under = At(stage, picture, ((int)stage.Graphics.Width / 4, height * 3 / 4)).Y;
         var beside = At(stage, picture, ((int)stage.Graphics.Width * 3 / 4, height * 3 / 4)).Y;
-        check(Limit.Above(beside, 0.05f) && Limit.Below(under, beside * 0.5f), $"{path}: the roof's shadow darkens the dust under it ({under:0.###} under, {beside:0.###} beside)");
+        check(Limit.Above(beside, 0.03f) && Limit.Below(under, beside * 0.5f), $"{path}: the roof's shadow darkens the dust under it ({under:0.###} under, {beside:0.###} beside)");
     }
 
     // --- What must not go wrong ----------------------------------------------------
