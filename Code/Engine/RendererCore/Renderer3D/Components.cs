@@ -51,6 +51,11 @@ public struct RenderView3D
     public uint Width = 512, Height = 512;
     /// <summary>Whether it is drawn: one that is not keeps its last picture, at no cost to the frame.</summary>
     public bool Active = true;
+    /// <summary>How much of its last picture stays in each one it draws, nought to <see cref="MostPersistence"/>: what moves smears,
+    /// as an old security camera's does.</summary>
+    public float Persistence;
+    /// <summary>More than this would hardly ever let go of what it saw.</summary>
+    public const float MostPersistence = 0.95f;
 
     public RenderView3D() { }
 
