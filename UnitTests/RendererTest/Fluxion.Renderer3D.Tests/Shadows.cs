@@ -47,6 +47,7 @@ static class Shadows
         Scrolling(graphics, files, path, check);
         CutOut(graphics, files, path, check);
         foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard]) RoundBall(graphics, files, path, check, filter);
+        RoundInShade(graphics, files, path, check);
     }
 
     /// <summary>A stage lit only by its lights, its camera at <paramref name="from"/> looking at <paramref name="at"/>,
@@ -271,6 +272,48 @@ static class Shadows
             }
         check(Limit.Above(brightest, 0.2) && Limit.AtMost(worst / MathF.Max(brightest, 1e-4f), most),
               $"{path}, {filter}: a ball of flat faces is lit as a round one ({worst / MathF.Max(brightest, 1e-4f):P1} of its brightest off at most)");
+    }
+
+    /// <summary>A ball of few flat faces under a board, by a wide lamp beside it: the edge of the shadow on it is as round
+    /// as on a ball of many, and does not follow the faces.</summary>
+    private static void RoundInShade(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float lumens = 20_000, lampSize = 1.5f, most = 0.02f;
+        const float nearest = 0.3f, farthest = 0.95f, step = 0.005f, lit = 0.15f;
+        const int fine = 256, coarse = 24, firstDegree = 24, lastDegree = 116, degreesApart = 4;
+        var lamp = new Vector3(1, 2.2f, 0.8f);
+        // Bright enough that the wide edge of the shadow is well seen.
+        var nits = lumens / (4 * MathF.PI) / lamp.LengthSquared() * Grey / MathF.PI / 4;
+        byte[] DrawBall(int segments)
+        {
+            using var stage = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, nits);
+            stage.Place(stage.Mesh("ball", Mesh3D.Sphere(1, segments, segments / 2, Lighting.Matte(stage, "grey", new Vector4(Grey, Grey, Grey, 1)))), Vector3.Zero);
+            Box(stage, new Vector3(0.8f, 0.05f, 0.5f), new Vector3(0.4f, 0.95f, 1), "board");
+            stage.World.Spawn(Transform3D.At(lamp) with { Rotation = DarkAndBright.Facing(-Vector3.Normalize(lamp)) },
+                AreaLight3D.Rectangle(lampSize, lampSize, lumens) with { Range = 8 }, new Shadow3D());
+            var picture = stage.Draw(FirstFrames);
+            Capture(stage, path, $"ball-in-shade-{segments}", picture);
+            return picture;
+        }
+        var (smooth, faced) = (DrawBall(fine), DrawBall(coarse));
+        using var seen = Lit(graphics, files, path, new Vector3(0, 0, 3), Vector3.Zero, nits);
+        seen.Draw(1);
+        // How far from the middle of the ball, as the camera sees it, the light begins that way.
+        float LightBegins(byte[] picture, int degrees)
+        {
+            var (sin, cos) = MathF.SinCos(float.DegreesToRadians(degrees));
+            for (var away = nearest; away < farthest; away += step)
+                if (At(seen, picture, new Vector3(away * cos, away * sin, MathF.Sqrt(1 - away * away))) > lit) return away;
+            return farthest;
+        }
+        var (worst, begun) = (0f, true);
+        for (var degrees = firstDegree; degrees <= lastDegree; degrees += degreesApart)
+        {
+            var wanted = LightBegins(smooth, degrees);
+            begun &= wanted > nearest && wanted < farthest;
+            worst = MathF.Max(worst, MathF.Abs(LightBegins(faced, degrees) - wanted));
+        }
+        check(begun && Limit.AtMost(worst, most), $"{path}: the edge of a wide lamp's shadow is round on a ball of flat faces ({worst:0.000} of its radius off at most)");
     }
 
     /// <summary>A box a metre across on the ground, the sun 45 degrees up toward +x: its shadow a metre long toward -x.</summary>
