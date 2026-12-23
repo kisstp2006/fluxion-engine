@@ -129,12 +129,12 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
 
     listener.Get<Transform3D>().Value = Transform3D.At(0, 0, 0);
     var full = Hear();
-    sounds.SetBusVolumeDb(AudioBusId.Master, -6.0206f);
+    sounds.Buses.Master.VolumeDb = -6.0206f;
     Near(0.5f, Hear().Left / full.Left, Heard, "the master turned down turns it down");
-    sounds.SetBusMuted(AudioBusId.Master, true);
+    sounds.Buses.Master.Muted = true;
     Check(Hear() == (0, 0), "and muted, silences it");
-    sounds.SetBusMuted(AudioBusId.Master, false);
-    sounds.SetBusVolumeDb(AudioBusId.Master, 0);
+    sounds.Buses.Master.Muted = false;
+    sounds.Buses.Master.VolumeDb = 0;
 
     // Two plays in one frame: the last asked for is what plays.
     var silence = sounds.FromSamples(new float[4096], 1, SampleRate);
@@ -227,7 +227,7 @@ sounds.Dispose();
 using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
 {
     sounds = application.Plugins.Service<Sounds>();
-    var music = sounds.AddBus("Music");
+    var music = sounds.Buses.Add("Music");
     var json = $$"""
         { "fluxion_scene": 3, "entities": [ { "uuid": "0b8e3c1a-1f0e-4f8b-8a57-3c1a0b8e4f01", "name": "walker",
           "Transform3D": {}, "AudioPlayer": { "clip": "{{StepUid}}", "volume_db": -3, "bus": "Music" },
@@ -258,6 +258,40 @@ using (application = NewApplication("Renderer2D", "Audio", "Renderer3D"))
     Check(saved.Contains("\"bus\":\"Music\"") && saved.Contains($"\"clip\":\"{StepUid}\"") && saved.Contains($"\"Landing\":\"{DoorUid}\"")
           && saved.Contains($"\"Steps\":[\"{StepUid}\",null,\"{DoorUid}\"]") && saved.Contains($"\"Others\":[\"{DoorUid}\",\"{GoneUid}\"]"),
           $"a scene is written with its bus's name and its clips' ids: {saved}");
+}
+
+// ---- The project's buses
+
+var project = Path.Combine(folder, "with-buses");
+Directory.CreateDirectory(project);
+File.WriteAllText(Path.Combine(project, "project.fluxion"), """
+    { "fluxion_project": 2, "audio": { "buses": [
+      { "name": "Menu", "output": "Music", "muted": true },
+      { "name": "Music", "volume_db": -6 },
+      { "name": "Round", "output": "Trip" }, { "name": "Trip", "output": "Round" },
+      { "name": "Master", "volume_db": -3 }
+    ] } }
+    """);
+using (application = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, Width = 64, Height = 64, ProjectRoot = project, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Audio", "Renderer3D"],
+}))
+{
+    var buses = application.Plugins.Service<Sounds>().Buses;
+    Check(buses["Music"].VolumeDb == -6 && buses["Menu"] is { Muted: true, VolumeDb: 0 } && buses.Master.VolumeDb == -3, "the project's buses are there at once, whatever order it has them in");
+    Check(buses.Count == 5 && buses.TryGet("Round", out _) && buses.TryGet("Trip", out _), "two that are mixed into each other still sound");
+    var steps = buses.Add("Steps", volumeDb: -12, output: buses["Music"]);
+    AudioBusId held = steps;
+    Check(buses[held] == steps && buses["Steps"] == steps && !buses.TryGet("Voices", out _), "a game adds its own, and a component holds one by its id");
+    try
+    {
+        _ = buses["Voices"];
+        Check(false, "a bus that is not there is said");
+    }
+    catch (KeyNotFoundException missing)
+    {
+        Check(missing.Message.Contains("Voices"), "by its name");
+    }
 }
 
 Console.WriteLine($"Fluxion.Sound: {checks} checks passed");

@@ -24,6 +24,7 @@ internal sealed class DiagnosticsLayer(GraphicsDevice graphics, ErrorDisplay err
     public Exception? Fatal { get; set; }
 
     public override int Order => RenderOrder.Diagnostics;
+    public override bool CoversWindow => true;
 
     public override void Render(GraphicsDevice device, in RenderTarget target)
     {

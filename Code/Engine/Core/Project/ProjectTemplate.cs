@@ -100,7 +100,6 @@ public static class ProjectTemplate
         {
             ["Namespace"] = name,
             ["OutputType"] = starter.Application ? "WinExe" : "Exe",
-            ["Title"] = JsonValue.Create(title)!.ToJsonString(Json),
             ["Engine"] = SecurityElement.Escape(engine)!,
             ["ModuleReferences"] = references.ToString().ReplaceLineEndings("\n  "),
             ["EngineProjects"] = string.Join("\n    ", projects),
@@ -125,7 +124,7 @@ public static class ProjectTemplate
             foreach (var source in Directory.EnumerateFiles(root, "*", options))
             {
                 var path = Path.GetRelativePath(root, source).Replace('\\', '/').Replace("{{Namespace}}", name);
-                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile) continue;
+                if (path is ProjectCatalog.DescriptionFile or ProjectCatalog.PreviewFile or ProjectCatalog.SettingsFile) continue;
                 if (starter.Application && path == MainScenePath + ".tpl") continue;
                 if (path.EndsWith(".tpl", StringComparison.Ordinal))
                 {
@@ -168,6 +167,9 @@ public static class ProjectTemplate
             ["application"] = application,
             ["plugins"] = new JsonObject { ["enabled"] = plugins },
         };
+        var settings = Path.Combine(starter.Folder, ProjectCatalog.SettingsFile);
+        if (File.Exists(settings))
+            foreach (var (section, values) in JsonNode.Parse(File.ReadAllText(settings))!.AsObject()) project[section] = values?.DeepClone();
         if (ids.Keys.FirstOrDefault(path => !files.ContainsKey(path + AssetDatabase.UidExtension)) is { } missing)
             throw new InvalidDataException($"Template '{starter.Id}' names an asset it does not have: {missing}.");
         WriteText(ProjectFile.FileName, project.ToJsonString(Json));

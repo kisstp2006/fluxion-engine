@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using Fluxion.Core.Project;
 using Fluxion.Core.Scripting;
 using Fluxion.Core.World;
 using Fluxion.Platform;
@@ -11,7 +13,25 @@ namespace Fluxion.Core.Input;
 
 /// <summary>An action as a project file holds it: a name, the inputs that set it off, and how far a stick or a
 /// trigger has to go before it counts.</summary>
-public sealed record InputActionDefinition(string Name, InputBinding[] Bindings, float Deadzone = InputAction.DefaultDeadzone);
+public sealed record InputActionDefinition(string Name, InputBinding[] Bindings, float Deadzone = InputAction.DefaultDeadzone)
+    : ISettingValue<InputActionDefinition>
+{
+    static bool ISettingValue<InputActionDefinition>.TryReadSetting(JsonElement value, [NotNullWhen(true)] out InputActionDefinition? read)
+    {
+        try
+        {
+            read = InputActions.ReadAction(value);
+        }
+        catch (Exception wrong) when (wrong is FormatException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            read = null;
+        }
+        return read is { Name.Length: > 0 };
+    }
+
+    static void ISettingValue<InputActionDefinition>.WriteSetting(Utf8JsonWriter writer, InputActionDefinition value) =>
+        InputActions.WriteAction(writer, value.Name, value.Bindings, value.Deadzone);
+}
 
 /// <summary>A binding as the frame's loop reads it: what it reads already turned into a bit or an index.</summary>
 internal readonly struct CompiledBinding
@@ -389,20 +409,22 @@ public sealed class InputActions : IScriptCurrent<InputActions>
             writer.WriteStartObject();
             writer.WriteNumber(VersionField, FileVersion);
             writer.WriteStartArray("actions");
-            foreach (var action in _actions)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("name", action.Name);
-                if (action.Deadzone != InputAction.DefaultDeadzone) writer.WriteNumber("deadzone", action.Deadzone);
-                writer.WriteStartArray("bindings");
-                foreach (var binding in action.BindingList) WriteBinding(writer, binding);
-                writer.WriteEndArray();
-                writer.WriteEndObject();
-            }
+            foreach (var action in _actions) WriteAction(writer, action.Name, action.BindingList, action.Deadzone);
             writer.WriteEndArray();
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    internal static void WriteAction(Utf8JsonWriter writer, string name, IReadOnlyList<InputBinding> bindings, float deadzone)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", name);
+        if (deadzone != InputAction.DefaultDeadzone) writer.WriteNumber("deadzone", deadzone);
+        writer.WriteStartArray("bindings");
+        foreach (var binding in bindings) WriteBinding(writer, binding);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
     }
 
     private static void WriteBinding(Utf8JsonWriter writer, in InputBinding binding)
@@ -447,16 +469,18 @@ public sealed class InputActions : IScriptCurrent<InputActions>
         var taken = 0;
         foreach (var element in actions.EnumerateArray())
         {
-            var name = element.GetProperty("name").GetString() ?? "";
-            if (!_byName.ContainsKey(name)) continue;
-            var deadzone = element.TryGetProperty("deadzone", out var deadzoneElement) ? deadzoneElement.GetSingle() : InputAction.DefaultDeadzone;
-            var bindings = new List<InputBinding>();
-            if (element.TryGetProperty("bindings", out var bindingElements))
-                foreach (var bindingElement in bindingElements.EnumerateArray()) bindings.Add(ReadBinding(bindingElement));
-            Set(new InputActionDefinition(name, [.. bindings], deadzone));
+            if (!_byName.ContainsKey(Text(element, "name"))) continue;
+            Set(ReadAction(element));
             taken++;
         }
         return taken;
+    }
+
+    internal static InputActionDefinition ReadAction(JsonElement element)
+    {
+        var deadzone = element.TryGetProperty("deadzone", out var deadzoneElement) ? deadzoneElement.GetSingle() : InputAction.DefaultDeadzone;
+        InputBinding[] bindings = element.TryGetProperty("bindings", out var bindingElements) ? [.. bindingElements.EnumerateArray().Select(ReadBinding)] : [];
+        return new InputActionDefinition(Text(element, "name"), bindings, deadzone);
     }
 
     private static InputBinding ReadBinding(JsonElement element)

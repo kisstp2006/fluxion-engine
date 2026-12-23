@@ -24,6 +24,8 @@ public sealed class ProjectCatalog
 {
     private const string EngineProps = "Fluxion.props";
     internal const string DescriptionFile = "template.xml", PreviewFile = "template.png";
+    /// <summary>Sections a template adds to its project's file, such as the size of its window. It need not be there.</summary>
+    internal const string SettingsFile = "template.settings.json";
     private static readonly string[] ModuleFolders = ["Code/Engine", "Code/EnginePlugins"];
 
     public string EngineFolder { get; }

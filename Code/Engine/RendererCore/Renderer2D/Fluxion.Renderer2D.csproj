@@ -26,5 +26,6 @@
     <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite.fxs" LogicalName="Fluxion.Renderer2D.sprite.fxs" />
     <EmbeddedResource Include="../../../../Data/Base/Shaders/Renderer2D/sprite-multiply.fxs" LogicalName="Fluxion.Renderer2D.sprite-multiply.fxs" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D" />
+    <InternalsVisibleTo Include="Fluxion.Renderer2D.Tests" />
   </ItemGroup>
 </Project>

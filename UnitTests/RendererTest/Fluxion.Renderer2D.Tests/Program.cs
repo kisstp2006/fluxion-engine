@@ -429,6 +429,31 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     Check(graphics.Textures.Count == shared, "and goes with the last");
 }
 
+// ---- What the project says of pictures and of falling
+
+var project = Path.Combine(folder, "with-settings");
+Directory.CreateDirectory(project);
+File.WriteAllText(Path.Combine(project, "project.fluxion"), """
+    { "fluxion_project": 2, "rendering_2d": { "default_texture_filter": "nearest" }, "physics_2d": { "gravity": [30, 0], "default_angular_damp": 4 } }
+    """);
+using (var application = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, ProjectRoot = project, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Physics2D"], FixedFrameSeconds = FixedStep,
+}))
+{
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    var textures = application.Plugins.Service<Graphics2D>().Textures;
+    byte[] pixel = [255, 255, 255, 255];
+    Check(textures.ReadingOf(textures.FromPixels(1, 1, pixel)).Filter == TextureFilter.Nearest
+          && textures.ReadingOf(textures.FromPixels(1, 1, pixel, TextureFilter.Linear)).Filter == TextureFilter.Linear, "a picture is read as the project says, unless it says itself");
+    var physics = world.ModuleOrAdd<PhysicsWorld2D>();
+    Check(physics.Gravity == new Vector2(30, 0) && physics.DefaultAngularDamp == 4 && physics.DefaultLinearDamp == PhysicsWorld2D.DefaultLinearDampValue, "a world's physics starts as the project says");
+    var crate = world.Spawn(Transform2D.At(0, 0), new RigidBody2D(), new Collider2D { Extents = new Vector2(4) });
+    for (var step = 0; step < 30; step++) world.Step();
+    Check(crate.Get<Transform2D>().Value.X > 1 && MathF.Abs(crate.Get<Transform2D>().Value.Y) < 1e-3f, "and things fall that way");
+}
+
 Console.WriteLine($"Fluxion.Renderer2D: {checks} checks passed");
 return 0;
 

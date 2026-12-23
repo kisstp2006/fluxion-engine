@@ -44,6 +44,10 @@ public abstract class RenderLayer
     /// the target's <see cref="RenderTarget.Texture"/> is what is read.</summary>
     public virtual bool ReadsTarget => false;
 
+    /// <summary>Whether it covers the whole window at the window's own pixels, however the game is fitted into it
+    /// (<see cref="GraphicsDevice.Stretch"/>), as tools do: drawn after every layer that does not.</summary>
+    public virtual bool CoversWindow => false;
+
     public abstract void Render(GraphicsDevice graphics, in RenderTarget target);
 }
 
@@ -86,8 +90,11 @@ public sealed class GraphicsDevice : IDisposable
     private readonly GlContext? _glContext;
     private Surface _surface;
     private Texture _offscreen;
-    /// <summary>What a frame that a layer reads is drawn into in the window's place; none while no layer does.</summary>
-    private Texture _readable;
+    /// <summary>What the game is drawn into in the window's place, while a layer reads it or it is stretched; none
+    /// otherwise.</summary>
+    private Texture _picture;
+    private uint _pictureWidth, _pictureHeight;
+    private PlacedPicture? _placed;
     private readonly CommandList _copying = new(capacity: 8);
     private Pipeline _copyPipeline;
     private Sampler _copySampler;
@@ -99,6 +106,7 @@ public sealed class GraphicsDevice : IDisposable
         _glContext = glContext;
         _windowWidth = Math.Max(width, 1);
         _windowHeight = Math.Max(height, 1);
+        Fit();
         _syncChanged = _ => ApplyPresentMode();
         VerticalSync.Changed += _syncChanged;
     }
@@ -121,19 +129,57 @@ public sealed class GraphicsDevice : IDisposable
 
     private bool _pacedElsewhere;
 
-    private PresentMode PresentModeNow => !PacedElsewhere && VerticalSync.Value ? PresentMode.Enabled : PresentMode.Disabled;
+    /// <summary>How frames wait for the screen while <see cref="VerticalSync"/> is on: at every refresh by default.</summary>
+    public PresentMode WaitingMode
+    {
+        get => _waitingMode;
+        set
+        {
+            if (_waitingMode == value) return;
+            _waitingMode = value;
+            ApplyPresentMode();
+        }
+    }
+
+    private PresentMode _waitingMode = PresentMode.Enabled;
+
+    private PresentMode PresentModeNow => !PacedElsewhere && VerticalSync.Value ? WaitingMode : PresentMode.Disabled;
+    /// <summary>OpenGL has only waiting and not waiting.</summary>
+    private bool WaitsForScreen => PresentModeNow is PresentMode.Enabled or PresentMode.Adaptive;
 
     private void ApplyPresentMode()
     {
         if (_surface.IsNone) return;
         Device.SetPresentMode(_surface, PresentModeNow);
-        _glContext?.SetVerticalSync(PresentModeNow == PresentMode.Enabled);
+        _glContext?.SetVerticalSync(WaitsForScreen);
     }
 
     public Device Device { get; }
-    /// <summary>The size the game draws its flat layers at: the window's, or the <see cref="Flat"/> picture's.</summary>
-    public uint Width => Flat?.Width ?? _windowWidth;
-    public uint Height => Flat?.Height ?? _windowHeight;
+    /// <summary>The size the game is laid out and drawn at: the <see cref="Area"/>'s.</summary>
+    public uint Width => Area.Width;
+    public uint Height => Area.Height;
+    /// <summary>All that is shown, any bars beside the game too: the window's size, or the <see cref="Flat"/> picture's.</summary>
+    public uint WholeWidth => Flat?.Width ?? _windowWidth;
+    public uint WholeHeight => Flat?.Height ?? _windowHeight;
+
+    /// <summary>How the game is fitted into the window; as large as the window until one is set.</summary>
+    public DisplayStretch Stretch
+    {
+        get => _stretch;
+        set
+        {
+            _stretch = value;
+            Fit();
+        }
+    }
+
+    private DisplayStretch _stretch = new();
+
+    /// <summary>Where the game is in the window, and the size it is drawn at.</summary>
+    public GameArea Area { get; private set; }
+
+    private void Fit() => Area = _stretch.AreaIn(WholeWidth, WholeHeight);
+
     private uint _windowWidth, _windowHeight;
     /// <summary>The flat layers' own picture while a headset shows them; null while they are drawn into the window.</summary>
     public FlatPicture? Flat { get; private set; }
@@ -162,7 +208,7 @@ public sealed class GraphicsDevice : IDisposable
             if (capture) graphics.MakeOffscreen();
             else graphics._surface = device.CreateSurface(new SurfaceDesc
             {
-                NativeWindow = nativeWindow, Width = graphics.Width, Height = graphics.Height, PresentMode = graphics.PresentModeNow,
+                NativeWindow = nativeWindow, Width = graphics._windowWidth, Height = graphics._windowHeight, PresentMode = graphics.PresentModeNow,
             });
         }
         catch
@@ -191,8 +237,8 @@ public sealed class GraphicsDevice : IDisposable
             else
             {
                 // The device's own surface is the context's default framebuffer, which the window swaps.
-                graphics._surface = device.CreateSurface(new SurfaceDesc { Width = graphics.Width, Height = graphics.Height, PresentMode = graphics.PresentModeNow });
-                context.SetVerticalSync(graphics.PresentModeNow == PresentMode.Enabled);
+                graphics._surface = device.CreateSurface(new SurfaceDesc { Width = graphics._windowWidth, Height = graphics._windowHeight, PresentMode = graphics.PresentModeNow });
+                context.SetVerticalSync(graphics.WaitsForScreen);
             }
             return graphics;
         }
@@ -219,19 +265,28 @@ public sealed class GraphicsDevice : IDisposable
     private void MakeOffscreen()
     {
         if (!_offscreen.IsNone) Device.Destroy(_offscreen);
-        _offscreen = MakeFrameTexture("frame");
+        _offscreen = MakeFrameTexture("frame", _windowWidth, _windowHeight);
     }
 
-    private Texture MakeFrameTexture(string label) => Device.CreateTexture(new TextureDesc
+    private Texture MakeFrameTexture(string label, uint width, uint height) => Device.CreateTexture(new TextureDesc
     {
-        Dimension = Dimension.D2, Width = _windowWidth, Height = _windowHeight, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
+        Dimension = Dimension.D2, Width = width, Height = height, Format = ColorFormat, Usage = Usage.RenderTarget | Usage.Sampled,
     }, label: label);
 
-    private void ForgetReadable()
+    /// <summary>The game's own picture, of the size it is drawn at.</summary>
+    private void NeedPicture()
     {
-        if (_readable.IsNone) return;
-        Device.Destroy(_readable);
-        _readable = default;
+        if (!_picture.IsNone && (_pictureWidth, _pictureHeight) == (Area.Width, Area.Height)) return;
+        ForgetPicture();
+        (_pictureWidth, _pictureHeight) = (Area.Width, Area.Height);
+        _picture = MakeFrameTexture("game", _pictureWidth, _pictureHeight);
+    }
+
+    private void ForgetPicture()
+    {
+        if (_picture.IsNone) return;
+        Device.Destroy(_picture);
+        _picture = default;
     }
 
     public void AddLayer(RenderLayer layer)
@@ -247,7 +302,7 @@ public sealed class GraphicsDevice : IDisposable
     {
         if (width == 0 || height == 0 || (width == _windowWidth && height == _windowHeight)) return;
         (_windowWidth, _windowHeight) = (width, height);
-        ForgetReadable();
+        Fit();
         if (_surface.IsNone) MakeOffscreen();
         else Device.Resize(_surface, width, height);
     }
@@ -258,7 +313,9 @@ public sealed class GraphicsDevice : IDisposable
     {
         if (Flat is { } made && made.Width == width && made.Height == height) return made;
         DrawFlatInWindow();
-        return Flat = new FlatPicture(this, width, height);
+        Flat = new FlatPicture(this, width, height);
+        Fit();
+        return Flat;
     }
 
     /// <summary>The flat layers go back into the window.</summary>
@@ -266,9 +323,11 @@ public sealed class GraphicsDevice : IDisposable
     {
         Flat?.Dispose();
         Flat = null;
+        Fit();
     }
 
-    /// <summary>A point of the window, in its pixels, where the game draws its flat layers.</summary>
+    /// <summary>A point of the window, in its pixels, on the whole of what is shown there: the <see cref="Flat"/> picture's
+    /// pixels while there is one. <see cref="Area"/> says where in that the game is.</summary>
     public Vector2 FromWindow(Vector2 point)
     {
         if (Flat is not { } flat || flat.PlaceIn(_windowWidth, _windowHeight) is not { Width: > 0 } place) return point;
@@ -285,24 +344,27 @@ public sealed class GraphicsDevice : IDisposable
         if (!_sorted)
         {
             // Stable, so layers of one order keep the order they were added in.
-            var ordered = _layers.Select((layer, index) => (layer, index)).OrderBy(entry => entry.layer.Order).ThenBy(entry => entry.index).Select(entry => entry.layer).ToList();
+            var ordered = _layers.Select((layer, index) => (layer, index)).OrderBy(entry => entry.layer.CoversWindow).ThenBy(entry => entry.layer.Order).ThenBy(entry => entry.index).Select(entry => entry.layer).ToList();
             _layers.Clear();
             _layers.AddRange(ordered);
             _sorted = true;
         }
         World3D = null;
-        // Flat layers with a picture of their own, and a capture, are drawn into a texture already.
-        if (Flat is null && !_surface.IsNone && _layers.Exists(static layer => layer.ReadsTarget))
-        {
-            if (_readable.IsNone) _readable = MakeFrameTexture("frame to read");
-        }
-        else ForgetReadable();
         var window = WindowTarget(ClearColor);
-        if (!_readable.IsNone) window = window with { Surface = default, Texture = _readable };
-        var flat = window;
-        if (Flat is { } apart) flat = new RenderTarget(default, apart.Texture, apart.Width, apart.Height, apart.ClearColor(ClearColor));
+        var whole = Flat is { } apart ? new RenderTarget(default, apart.Texture, apart.Width, apart.Height, apart.ClearColor(ClearColor)) : window;
+        // Flat layers with a picture of their own, and a capture, are drawn into a texture already.
+        var readFromWindow = Flat is null && !_surface.IsNone && _layers.Exists(static layer => layer.ReadsTarget);
+        if (readFromWindow || !Area.Fills(whole.Width, whole.Height)) NeedPicture();
+        else ForgetPicture();
+        var inPicture = !_picture.IsNone;
+        var flat = inPicture ? new RenderTarget(default, _picture, Area.Width, Area.Height, whole.Clear) : whole;
         foreach (var layer in _layers)
         {
+            if (inPicture && layer.CoversWindow)
+            {
+                ShowPicture(flat, whole);
+                (flat, inPicture) = (whole with { Clear = null }, false);
+            }
             // Without a picture of their own, the flat layers and the world share the window and its one clear.
             var surrounds = layer.Surrounds && Flat is not null;
             if (surrounds && !windowShown) continue;
@@ -310,15 +372,28 @@ public sealed class GraphicsDevice : IDisposable
             layer.Render(this, target);
             if (layer.WritesTarget) target = target with { Clear = null };
         }
-        ClearIfUntouched(flat);
+        if (inPicture) ShowPicture(flat, whole);
+        else ClearIfUntouched(flat);
         if (!windowShown) return;
         if (Flat is not null)
         {
             ClearIfUntouched(window);
             Flat.Show(window);
         }
-        if (!_readable.IsNone) CopyPicture(_readable, WindowTarget(null));
         if (!_surface.IsNone) Device.Present(_surface);
+    }
+
+    /// <summary>The game's picture put where it is shown, with bars round it: black, or nothing where the 3D world is behind.</summary>
+    private void ShowPicture(in RenderTarget game, in RenderTarget whole)
+    {
+        ClearIfUntouched(game);
+        if (Area.Fills(whole.Width, whole.Height))
+        {
+            CopyPicture(_picture, whole);
+            return;
+        }
+        _placed ??= new PlacedPicture(this);
+        _placed.Draw(_picture, Area.Width, Area.Height, whole, Area.Shown, Flat is { Opaque: false } ? default : Color4.Black);
     }
 
     /// <summary>Copies <paramref name="picture"/> over the whole of <paramref name="into"/>, which is of its size.</summary>
@@ -360,10 +435,25 @@ public sealed class GraphicsDevice : IDisposable
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
-    /// <summary>A black frame, for a window about to be shown: until its first frame the system would show it white.</summary>
-    internal void DrawBlack()
+    /// <summary>What a window about to be shown has until the game's first frame, as the system would show it white: a
+    /// colour, and a picture in the middle of it, made smaller where it does not fit.</summary>
+    internal void DrawSplash(Color4 color, Fluxion.Image.DecodedImage? picture)
     {
-        ClearIfUntouched(WindowTarget(Color4.Black));
+        if (picture is null) ClearIfUntouched(WindowTarget(color));
+        else
+        {
+            var (width, height) = ((uint)picture.Width, (uint)picture.Height);
+            var texture = Device.CreateTexture(new TextureDesc { Dimension = Dimension.D2, Width = width, Height = height, Format = ColorFormat, Usage = Usage.Sampled },
+                picture.Pixels, label: "splash");
+            using (var placed = new PlacedPicture(this, BlendState.Alpha))
+            {
+                var scale = Math.Min(1, Math.Min((float)_windowWidth / width, (float)_windowHeight / height));
+                var size = new Vector2(width, height) * scale;
+                var corner = Vector2.Round((new Vector2(_windowWidth, _windowHeight) - size) / 2);
+                placed.Draw(texture, width, height, WindowTarget(null), new Viewport(corner.X, corner.Y, size.X, size.Y), color);
+            }
+            Device.Destroy(texture);
+        }
         if (!_surface.IsNone) Device.Present(_surface);
     }
 
@@ -453,7 +543,8 @@ public sealed class GraphicsDevice : IDisposable
         foreach (var layer in _layers.OfType<IDisposable>().ToList()) layer.Dispose();
         _layers.Clear();
         Flat?.Dispose();
-        ForgetReadable();
+        ForgetPicture();
+        _placed?.Dispose();
         if (!_copyPipeline.IsNone)
         {
             Device.Destroy(_copyPipeline);

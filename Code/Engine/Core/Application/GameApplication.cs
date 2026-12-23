@@ -2,6 +2,7 @@
 using Fluxion.Core.Commands;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Fluxion.Core.Assets;
 using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
@@ -15,13 +16,15 @@ using Fluxion.Platform;
 
 namespace Fluxion.Core.Application;
 
+/// <summary>How a game is started. What is null is as the project file says, and what is set goes over it.</summary>
 public sealed class GameApplicationOptions
 {
-    public string Title { get; set; } = "fluxion";
-    /// <summary>In the system's units.</summary>
-    public uint Width { get; set; } = 1280;
-    public uint Height { get; set; } = 720;
-    public bool Resizable { get; set; } = true;
+    /// <summary>The window's title; null is the project's name.</summary>
+    public string? Title { get; set; }
+    /// <summary>The window's size in the system's units; null is the project's (<see cref="DisplaySettings"/>).</summary>
+    public uint? Width { get; set; }
+    public uint? Height { get; set; }
+    public bool? Resizable { get; set; }
     /// <summary><see cref="Backend.None"/> runs without a window system and without a window: for tests and
     /// servers.</summary>
     public Backend Backend { get; set; } = Backend.Auto;
@@ -29,8 +32,8 @@ public sealed class GameApplicationOptions
     public float? FixedFrameSeconds { get; set; }
     /// <summary>The project's folder, which <c>res://</c> paths are from; null is the working directory.</summary>
     public string? ProjectRoot { get; set; }
-    /// <summary>Where <c>user://</c> is; null is a folder named after <see cref="Title"/> in the system's folder for
-    /// programs' data. A test gives its own; so may a game kept on a stick, with its saves beside it.</summary>
+    /// <summary>Where <c>user://</c> is; null is the project's <see cref="ApplicationSettings.UserFolder"/>, or a folder named
+    /// after <see cref="Title"/>, in the system's folder for programs' data. A test gives its own; so may a game kept on a stick, with its saves beside it.</summary>
     public string? UserRoot { get; set; }
     /// <summary>Where <c>program://</c> is; null is the running program's own folder.</summary>
     public string? ProgramRoot { get; set; }
@@ -177,8 +180,18 @@ public class GameApplication : IDisposable
         FixedFrameSeconds = options.FixedFrameSeconds;
         Console.Add(new ConsoleCommand("quit", "Ends the game after this frame", (_, _) => RequestQuit()));
         _frameLimit = options.FrameLimit;
-        Files = new GameFiles(options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot(),
-            options.UserRoot ?? GameFiles.DefaultUserRoot(options.Title), options.ProgramRoot);
+        var root = options.ProjectRoot ?? GameApplicationOptions.FindProjectRoot();
+        using var project = ReadProject(root, out var unreadable);
+        var settings = project.Settings<ApplicationSettings>();
+        var display = project.Settings<DisplaySettings>();
+        var title = options.Title ?? (settings.Name.Length > 0 ? settings.Name : UntitledGame);
+        QuitOnClose = settings.QuitOnClose;
+        MainScene = project.MainScene;
+        InputActions = project.Settings<InputSettings>().Actions;
+        project.Settings<TouchSettings>().ApplyTo(Input);
+        FramePacer.MaxFramesPerSecond.SetDefault(settings.MaxFps);
+        GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
+        Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot);
         Resources = new ResourceManager(Files);
         _capturePath = options.CapturePath;
         if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
@@ -198,25 +211,37 @@ public class GameApplication : IDisposable
                 using (Log.Group("Settings"))
                     foreach (var problem in SettingsProblems) Log.Warning(problem);
             Context = Context.Create(options.Backend);
+            var rendering = project.Settings<RenderingSettings>();
+            var backend = options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? rendering.Backend : options.GraphicsBackend;
+            var (width, height) = (options.Width ?? display.WindowSize.Width, options.Height ?? display.WindowSize.Height);
             if (Context.Backend != Backend.None)
             {
-                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(options);
-                Graphics.DrawBlack();
-                Window.Value.Show();
+                var asked = new WindowOptions
+                {
+                    Title = title, Width = width, Height = height, Resizable = options.Resizable ?? display.Resizable,
+                    Decorated = !display.Borderless, Maximized = display.Mode == WindowMode.Maximized, Visible = false,
+                };
+                using (Log.Group("Graphics device")) (Window, Graphics) = OpenWindow(asked, backend, options.CapturePath is not null);
+                ShowWindow(Window.Value, Graphics, settings, display);
             }
             // With no window, the null interface runs every layer and draws nothing.
-            else if (options.GraphicsBackend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, backend: Fluxion.Rhi.Backend.None);
+            else if (backend == Fluxion.Rhi.Backend.None) Graphics = GraphicsDevice.Offscreen(width, height, backend: Fluxion.Rhi.Backend.None);
             else if (options.CapturePath is not null)
-                Graphics = GraphicsDevice.Offscreen(options.Width, options.Height, software: options.SoftwareCapture,
-                    backend: options.GraphicsBackend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : options.GraphicsBackend);
+                Graphics = GraphicsDevice.Offscreen(width, height, software: options.SoftwareCapture,
+                    backend: backend == Fluxion.Rhi.Backend.Auto ? Fluxion.Rhi.Backend.D3D11 : backend);
             if (Graphics is not null)
             {
+                Graphics.Stretch = display.Stretch;
+                Graphics.ClearColor = rendering.ClearColor;
+                Graphics.WaitingMode = display.VsyncMode switch
+                {
+                    VsyncMode.Adaptive => Fluxion.Rhi.PresentMode.Adaptive, VsyncMode.Mailbox => Fluxion.Rhi.PresentMode.Mailbox, _ => Fluxion.Rhi.PresentMode.Enabled,
+                };
                 Log.Info($"Rendering with {Graphics.Device.Backend} on {Graphics.Device.Info.Renderer}.");
                 _diagnostics = new DiagnosticsLayer(Graphics, Errors, () => Console.Shown);
                 Graphics.AddLayer(_diagnostics);
             }
-            using var project = ProjectFile.Read(Files);
-            MainScene = project.MainScene;
+            unreadable?.Throw();
             using (Log.Group("Plugins"))
             {
                 Plugins.Start(project, this, EngineVersion, options.Plugins);
@@ -240,16 +265,95 @@ public class GameApplication : IDisposable
         Opened?.Invoke(this);
     }
 
+    /// <summary>What a game is called when neither its program nor its project says.</summary>
+    private const string UntitledGame = "fluxion";
+
+    /// <summary>The project of a folder. One that cannot be read counts as none until there is a window to say so in.</summary>
+    private static ProjectFile ReadProject(string root, out System.Runtime.ExceptionServices.ExceptionDispatchInfo? unreadable)
+    {
+        unreadable = null;
+        try
+        {
+            return ProjectFile.ReadFolder(root);
+        }
+        catch (Exception failure) when (failure is FormatException or IOException or UnauthorizedAccessException)
+        {
+            unreadable = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure);
+            return ProjectFile.Empty;
+        }
+    }
+
+    /// <summary>A window made ready while it is hidden, and shown.</summary>
+    private void ShowWindow(Window window, GraphicsDevice graphics, ApplicationSettings settings, DisplaySettings display)
+    {
+        Try("The window is not placed as the project asks", () => GameWindow.Place(Context, window, display));
+        if (settings.Icon.Length > 0) Try("The window has no icon", () => window.SetIcon(GameWindow.IconOf(ReadPicture(settings.Icon))));
+        if (display.MouseCursor.Length > 0) Try("The mouse has no cursor of the game's", () => ShowCursor(ReadPicture(display.MouseCursor), display.MouseCursorHotspot));
+        if (display.KeepScreenOn) Try("The screen may go dark while the game runs", () => Context.KeepAwake = true);
+        Fluxion.Image.DecodedImage? splash = null;
+        if (settings.SplashImage.Length > 0) Try("The window opens with no picture", () => splash = ReadPicture(settings.SplashImage));
+        graphics.DrawSplash(settings.SplashColor, splash);
+        window.Show();
+        Try("The window does not open as the project asks", () => GameWindow.Enter(Context, window, display));
+        var (width, height) = window.FramebufferSize;
+        if ((width, height) == (graphics.WholeWidth, graphics.WholeHeight) || window.IsIconified) return;
+        graphics.Resize(width, height);
+        graphics.DrawSplash(settings.SplashColor, splash);
+    }
+
+    /// <summary>Does what a game can run without; the log says what went wrong.</summary>
+    private static void Try(string otherwise, Action ask)
+    {
+        try
+        {
+            ask();
+        }
+        catch (Exception failure) when (failure is PlatformException or IOException or UnauthorizedAccessException or Fluxion.Image.ImageException or ArgumentException)
+        {
+            Log.Warning($"{otherwise}: {failure.Message}");
+        }
+    }
+
+    private Fluxion.Image.DecodedImage ReadPicture(string path) => Fluxion.Image.Image.Decode(Files.ReadBytes(path));
+
+    /// <summary>Gives the window a picture, of any size and shape; none is the program's own again.</summary>
+    public void SetIcon(AssetId picture)
+    {
+        if (Window is not { } window) return;
+        if (picture.IsNone) window.SetIcon();
+        else window.SetIcon(GameWindow.IconOf(ReadPicture(picture.ToString())));
+    }
+
+    /// <summary>Gives the mouse pointer a picture, 256 pixels a side at most, that points with its pixel
+    /// <paramref name="hotspot"/>; none is the system's arrow again.</summary>
+    public void SetMouseCursor(AssetId picture, Vector2 hotspot = default) => ShowCursor(picture.IsNone ? null : ReadPicture(picture.ToString()), hotspot);
+
+    private PixelImage? _cursor;
+
+    private void ShowCursor(Fluxion.Image.DecodedImage? picture, Vector2 hotspot)
+    {
+        _cursor = picture is null ? null : new PixelImage(picture.Pixels, (uint)picture.Width, (uint)picture.Height, (uint)hotspot.X, (uint)hotspot.Y);
+        Window?.SetCursorImage(_cursor);
+    }
+
+    /// <summary>The shape an interface gives the pointer over what is under it. Its arrow is the game's own cursor, where it
+    /// has one.</summary>
+    public void SetMouseCursor(CursorShape shape)
+    {
+        if (Window is not { } window) return;
+        if (_cursor is not null) window.SetCursorImage(shape == CursorShape.Arrow ? _cursor : null);
+        window.CursorShape = shape;
+    }
+
     /// <summary>What a window is drawn into with where the one asked for cannot be had, in turn.</summary>
     private static readonly Fluxion.Rhi.Backend[] OtherBackends =
         [Fluxion.Rhi.Backend.D3D12, Fluxion.Rhi.Backend.Vulkan, Fluxion.Rhi.Backend.D3D11, Fluxion.Rhi.Backend.Gl];
 
     /// <summary>The window, still hidden, and what draws into it: with the backend asked for, or the first of the others that
     /// opens. Each has a window of its own, as an OpenGL one is made with its context.</summary>
-    private (Window, GraphicsDevice) OpenWindow(GameApplicationOptions options)
+    private (Window, GraphicsDevice) OpenWindow(WindowOptions options, Fluxion.Rhi.Backend asked, bool capture)
     {
-        var asked = options.GraphicsBackend;
-        var onlyAsked = options.CapturePath is not null || asked == Fluxion.Rhi.Backend.None;
+        var onlyAsked = capture || asked == Fluxion.Rhi.Backend.None;
         Exception? first = null;
         foreach (var backend in onlyAsked ? [asked] : OtherBackends.Prepend(asked).Distinct())
         {
@@ -257,14 +361,10 @@ public class GameApplication : IDisposable
             try
             {
                 var drawsThroughGl = GlContext.IsGlBackend(backend);
-                window = Context.CreateWindow(new WindowOptions
-                {
-                    Title = options.Title, Width = options.Width, Height = options.Height, Resizable = options.Resizable, Visible = false,
-                    Gl = drawsThroughGl ? GlContext.ConfigFor(backend) : null,
-                });
+                options.Gl = drawsThroughGl ? GlContext.ConfigFor(backend) : null;
+                window = Context.CreateWindow(options);
                 var made = window.Value;
                 var (width, height) = made.FramebufferSize;
-                var capture = options.CapturePath is not null;
                 return (made, drawsThroughGl
                     ? GraphicsDevice.ForGlWindow(made, width, height, backend, capture)
                     : GraphicsDevice.ForWindow((nint)made.NativeHandle, width, height, backend, capture));
@@ -373,6 +473,13 @@ public class GameApplication : IDisposable
     /// <summary>The plugins the project turns on, their services and the settings sections.</summary>
     public PluginManager Plugins { get; } = new();
 
+    /// <summary>A section of the project's settings, of the engine, the game or a plugin that is on:
+    /// <c>Settings&lt;ApplicationSettings&gt;().Version</c> is the game's version.</summary>
+    public T Settings<T>() where T : class => Plugins.Settings<T>();
+
+    /// <summary>The project's own actions, under those a state adds.</summary>
+    internal IReadOnlyList<InputActionDefinition> InputActions { get; }
+
     /// <summary>The engine's version, which a plugin's <c>MinimumEngine</c> is held against.</summary>
     public const string EngineVersion = "1.0.0-alpha";
     /// <summary>The values in the player's settings file that were not their settings', each said in words.</summary>
@@ -389,6 +496,13 @@ public class GameApplication : IDisposable
     public GameState? State { get; private set; }
     public bool QuitRequested { get; private set; }
 
+    /// <summary>Whether the window's close button ends the game: as the project says, until it is set.</summary>
+    public bool QuitOnClose { get; set; }
+
+    /// <summary>The player closed the window: where a game that does not <see cref="QuitOnClose"/> asks whether to save
+    /// before it calls <see cref="RequestQuit"/>.</summary>
+    public event Action? CloseRequested;
+
     /// <summary>Ends <see cref="Run"/> after this frame.</summary>
     public void RequestQuit() => QuitRequested = true;
 
@@ -399,6 +513,7 @@ public class GameApplication : IDisposable
         Plugins.SwapCode(reload);
         FrameStarting = reload.Remake(FrameStarting);
         FrameDrawn = reload.Remake(FrameDrawn);
+        CloseRequested = reload.Remake(CloseRequested);
         Console.SwapCode(reload);
         Resources.SwapCode(reload);
         if (State is not { } state) return;
@@ -435,12 +550,13 @@ public class GameApplication : IDisposable
     private GameState? _next;
     private bool _moves;
 
-    /// <summary>Runs frames until the game ends. An error that stops it is said in the log and shown in the window
+    /// <summary>Runs frames until the game ends, from the project's main scene when no state was set. An error that stops it is said in the log and shown in the window
     /// before it is thrown on.</summary>
     public void Run()
     {
         try
         {
+            if (State is null && MainScene is not null) SetState(new MainSceneState());
             for (var frame = 0; (_frameLimit is not { } limit || frame < limit) && RunFrame(); frame++) { }
         }
         catch (Exception failure)
@@ -480,7 +596,7 @@ public class GameApplication : IDisposable
     private const int MinimizedWaitMilliseconds = 100;
 
     /// <summary>The scene the game starts in, as the project file names it; null when it names none.</summary>
-    public string? MainScene { get; private set; }
+    public string? MainScene { get; }
 
     /// <summary>One frame: the window's events into the input, then the state's world. False once the application
     /// should end.</summary>
@@ -497,6 +613,7 @@ public class GameApplication : IDisposable
         // keeps that pace.
         if (Window?.IsIconified == true && Graphics?.PacedElsewhere != true) Context.PumpWait(MinimizedWaitMilliseconds);
         else Context.Pump();
+        FitPointer();
         while (Context.Poll(out var happened))
         {
             PlaceOnFlatLayers(ref happened);
@@ -540,8 +657,16 @@ public class GameApplication : IDisposable
 
     /// <summary>Hears an event as though the platform had told it, after the platform's own of this frame, or of the next
     /// where this one's were heard: how a headset's controllers move the pointer. Its window is 0, and its position is on
-    /// the flat layers as the game draws them.</summary>
+    /// the whole of what is shown (<see cref="GraphicsDevice.WholeWidth"/>).</summary>
     public void Send(in Event happened) => _sent.Enqueue(happened);
+
+    /// <summary>Tells the input where in the window the game is, which its pointer is placed in.</summary>
+    private void FitPointer()
+    {
+        if (Graphics is not { } graphics) return;
+        Input.AreaOrigin = new Vector2(graphics.Area.Shown.X, graphics.Area.Shown.Y);
+        Input.AreaRatio = graphics.Area.Ratio;
+    }
 
     /// <summary>Moves a pointer event from where the window shows the flat layers to where the game draws them, which differ
     /// only while a headset shows them on a screen of their own.</summary>
@@ -574,13 +699,17 @@ public class GameApplication : IDisposable
         }
     }
 
-    /// <summary>One platform event: a close ends the application, and the rest of this window's, and the process's
+    /// <summary>One platform event: a close ends the application where it is to (<see cref="QuitOnClose"/>), and the rest of this window's, and the process's
     /// own, go to the input.</summary>
     protected virtual void HandleEvent(in Event happened)
     {
         const uint ProcessWide = 0;
         if (happened.Window != ProcessWide && happened.Window != Window?.Id) return;
-        if (happened.Kind == EventKind.FramebufferResize) Graphics?.Resize(happened.Size.Width, happened.Size.Height);
+        if (happened.Kind == EventKind.FramebufferResize)
+        {
+            Graphics?.Resize(happened.Size.Width, happened.Size.Height);
+            FitPointer();
+        }
         var taken = false;
         foreach (var listener in _listeners) taken |= listener(happened);
         if (taken)
@@ -591,7 +720,8 @@ public class GameApplication : IDisposable
         }
         if (happened.Kind == EventKind.Close)
         {
-            RequestQuit();
+            CloseRequested?.Invoke();
+            if (QuitOnClose) RequestQuit();
             return;
         }
         Input.Apply(happened);

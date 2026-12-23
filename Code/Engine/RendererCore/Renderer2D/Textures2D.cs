@@ -32,7 +32,7 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
 
     static TextureId ISceneNamed<TextureId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
-        var filter = TextureFilter.Linear;
+        TextureFilter? filter = null;
         var wrap = TextureWrap.Clamp;
         if (json.TokenType == JsonTokenType.StartObject)
         {
@@ -56,14 +56,15 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
         var textures = Graphics2D.Of(writer.World)?.Textures;
         var asset = textures?.AssetOf(texture) ?? AssetId.None;
         var (filter, wrap) = textures?.ReadingOf(texture) ?? default;
-        if (asset.IsNone || (filter, wrap) == default)
+        var usual = textures?.DefaultFilter ?? TextureFilter.Linear;
+        if (asset.IsNone || (filter, wrap) == (usual, TextureWrap.Clamp))
         {
             writer.AssetValue(asset);
             return;
         }
         writer.Json.WriteStartObject();
         writer.Asset(FileKey, asset);
-        if (filter != TextureFilter.Linear) writer.Member(FilterKey, (long)filter, FilterNames);
+        if (filter != usual) writer.Member(FilterKey, (long)filter, FilterNames);
         if (wrap != TextureWrap.Clamp) writer.Member(WrapKey, (long)wrap, WrapNames);
         writer.Json.WriteEndObject();
     }
@@ -104,6 +105,9 @@ public sealed class Textures2D : IDisposable
         public int MoreHolders;
     }
 
+    /// <summary>How a picture that does not say is read: the project's choice (<see cref="RenderingSettings2D"/>).</summary>
+    public TextureFilter DefaultFilter { get; init; }
+
     private readonly Device? _device;
     private readonly GameFiles _files;
     private readonly Dictionary<(AssetId, TextureFilter, TextureWrap), TextureId> _byAsset = [];
@@ -130,19 +134,19 @@ public sealed class Textures2D : IDisposable
     public int Count => _count - _free.Count;
 
     /// <summary>A texture <paramref name="width"/> by <paramref name="height"/> of RGBA bytes, the top row first.</summary>
-    public TextureId FromPixels(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter filter = TextureFilter.Linear,
+    public TextureId FromPixels(uint width, uint height, ReadOnlySpan<byte> rgba, TextureFilter? filter = null,
                                 TextureWrap wrap = TextureWrap.Clamp, string? label = null)
     {
         if (width == 0 || height == 0) throw new ArgumentException("a texture has no size", nameof(width));
         if (rgba.Length != (int)(width * height * BytesPerPixel)) throw new ArgumentException($"{width}x{height} pixels are {width * height * BytesPerPixel} bytes, not {rgba.Length}", nameof(rgba));
-        return new(Add(width, height, rgba, filter, wrap, label));
+        return new(Add(width, height, rgba, filter ?? DefaultFilter, wrap, label));
     }
 
     /// <summary>The PNG, JPEG or other picture of an asset: read once, shared after that by all who read it the same
     /// way, each letting it go with <see cref="Release"/>.</summary>
-    public TextureId Load(AssetId asset, TextureFilter filter = TextureFilter.Linear, TextureWrap wrap = TextureWrap.Clamp)
+    public TextureId Load(AssetId asset, TextureFilter? filter = null, TextureWrap wrap = TextureWrap.Clamp)
     {
-        if (_byAsset.TryGetValue((asset, filter, wrap), out var held))
+        if (_byAsset.TryGetValue((asset, filter ?? DefaultFilter, wrap), out var held))
         {
             _entries[held.Index].MoreHolders++;
             return held;
@@ -152,7 +156,7 @@ public sealed class Textures2D : IDisposable
     }
 
     /// <summary>A PNG, JPEG or other picture from the game's files, a texture of its own each time.</summary>
-    public TextureId Load(GameFiles files, string path, TextureFilter filter = TextureFilter.Linear, TextureWrap wrap = TextureWrap.Clamp)
+    public TextureId Load(GameFiles files, string path, TextureFilter? filter = null, TextureWrap wrap = TextureWrap.Clamp)
     {
         var picture = Fluxion.Image.Image.Decode(files.ReadBytes(path));
         var made = FromPixels((uint)picture.Width, (uint)picture.Height, picture.Pixels, filter, wrap, path);
@@ -162,7 +166,7 @@ public sealed class Textures2D : IDisposable
 
     /// <summary>The texture a scene names. One that cannot be had is said once, is drawn as the white texel, and keeps
     /// its name for the scene to be saved with.</summary>
-    internal TextureId LoadNamed(AssetId asset, TextureFilter filter, TextureWrap wrap)
+    internal TextureId LoadNamed(AssetId asset, TextureFilter? filter, TextureWrap wrap)
     {
         try
         {

@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Text.Json;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Input;
+using Fluxion.Core.Time;
+
+namespace Fluxion.Core.Project;
+
+/// <summary>What the game is called, what it opens with, and how it starts and ends. Read while it runs with
+/// <c>application.Settings&lt;ApplicationSettings&gt;()</c>: a menu shows its <see cref="Version"/>.</summary>
+[ProjectSettings("application", Label = "Application")]
+public sealed class ApplicationSettings
+{
+    /// <summary>The window's title and the player's folder, where the program names no other.</summary>
+    public string Name = "";
+    /// <summary>A line or two about the game.</summary>
+    public string Description = "";
+    /// <summary>The game's own version, <c>1.2.0</c>.</summary>
+    public string Version = "";
+    /// <summary>The window's picture, a <c>res://</c> or <c>uid://</c> path: any size and shape, fitted into a square.</summary>
+    public string Icon = "";
+    /// <summary>The scene the game starts in, a <c>res://</c> or <c>uid://</c> path.</summary>
+    public string MainScene = "";
+    /// <summary>Words to find the project by in a list of them.</summary>
+    public string[] Tags = [];
+    /// <summary>The most frames a second until the player chooses; nought for no limit.</summary>
+    public int MaxFps;
+    /// <summary>The player's folder, <c>user://</c>, in the system's folder for programs' data: <c>Studio/Game</c> keeps a
+    /// studio's games together. Empty for the game's name.</summary>
+    public string UserFolder = "";
+    /// <summary>Whether the window's close button ends the game. Where not, <see cref="Application.GameApplication.CloseRequested"/> is
+    /// all that comes of it, and the game asks the player first.</summary>
+    public bool QuitOnClose = true;
+    /// <summary>What the window shows until the first frame: a colour, and a picture in the middle of it.</summary>
+    public Color SplashColor = Color.Black;
+    public string SplashImage = "";
+}
+
+public enum WindowMode : byte
+{
+    Windowed,
+    Minimized,
+    Maximized,
+    /// <summary>The whole screen, at the resolution it has.</summary>
+    Fullscreen,
+    /// <summary>The whole screen for the game alone, switched to the window's size.</summary>
+    ExclusiveFullscreen,
+}
+
+public enum WindowPlacement : byte
+{
+    CenterOfPrimaryScreen,
+    /// <summary>In the middle of <see cref="DisplaySettings.Screen"/>.</summary>
+    CenterOfScreen,
+    /// <summary>At <see cref="DisplaySettings.Position"/>.</summary>
+    Absolute,
+}
+
+/// <summary>How frames are shown against the screen's refresh.</summary>
+public enum VsyncMode : byte
+{
+    /// <summary>One a refresh, never torn.</summary>
+    Enabled,
+    /// <summary>As fast as they are drawn; they may tear.</summary>
+    Disabled,
+    /// <summary>One a refresh, but one that comes late is shown at once.</summary>
+    Adaptive,
+    /// <summary>As fast as they are drawn, the newest shown at each refresh, never torn.</summary>
+    Mailbox,
+}
+
+/// <summary>The game's window, and how the game is fitted into it.</summary>
+[ProjectSettings("display", Label = "Display")]
+public sealed class DisplaySettings
+{
+    /// <summary>The size the game is made at, in pixels: what <see cref="StretchMode"/> scales from, and the window's size
+    /// unless <see cref="WindowWidth"/> and <see cref="WindowHeight"/> say another.</summary>
+    public uint Width = 1280, Height = 720;
+    /// <summary>The window's size where it is not the game's, as for pixel art made small; nought for the game's.</summary>
+    public uint WindowWidth, WindowHeight;
+    public WindowMode Mode;
+    public WindowPlacement InitialPosition;
+    /// <summary>The screen it opens on, counted from nought.</summary>
+    public int Screen;
+    /// <summary>The top left of the window's content on the desktop.</summary>
+    public Vector2 Position;
+    public bool Resizable = true;
+    /// <summary>With no frame and no title bar.</summary>
+    public bool Borderless;
+    public bool AlwaysOnTop;
+    /// <summary>The least the player may drag the window to; nought for no least.</summary>
+    public uint MinWidth, MinHeight;
+    /// <summary>Until the player chooses whether frames wait for the screen.</summary>
+    public VsyncMode VsyncMode;
+    /// <summary>How the game, made at <see cref="Width"/> by <see cref="Height"/>, is shown in a window of another
+    /// size: see <see cref="DisplayStretch"/>.</summary>
+    public StretchMode StretchMode;
+    public StretchAspect StretchAspect;
+    public float StretchScale = 1;
+    public StretchScaling StretchScaleMode;
+    /// <summary>A picture for the pointer, 256 pixels a side at most, and the pixel of it that points.</summary>
+    public string MouseCursor = "";
+    public Vector2 MouseCursorHotspot;
+    /// <summary>Whether the screen stays lit while the game runs: one played with a controller hears no key or mouse for long.</summary>
+    public bool KeepScreenOn = true;
+
+    /// <summary>The size the window opens at.</summary>
+    internal (uint Width, uint Height) WindowSize => (WindowWidth > 0 ? WindowWidth : Width, WindowHeight > 0 ? WindowHeight : Height);
+
+    internal DisplayStretch Stretch => new()
+    {
+        Mode = StretchMode, Aspect = StretchAspect, Scale = StretchScale, Scaling = StretchScaleMode, Width = Width, Height = Height,
+    };
+}
+
+/// <summary>What the game is drawn with.</summary>
+[ProjectSettings("rendering", Label = "Rendering")]
+public sealed class RenderingSettings
+{
+    /// <summary>The GPU interface, where the program asks for none.</summary>
+    public Fluxion.Rhi.Backend Backend = Fluxion.Rhi.Backend.Auto;
+    /// <summary>What a frame starts from.</summary>
+    public Color ClearColor = Color.Black;
+}
+
+/// <summary>The fixed steps physics and the fixed systems run at.</summary>
+[ProjectSettings("time", Label = "Time")]
+public sealed class TimeSettings
+{
+    public float FixedStepsPerSecond = 1 / FrameTime.DefaultFixedDelta;
+    /// <summary>The most steps one frame runs, before a slow machine runs slow instead.</summary>
+    public int MaxFixedSteps = FrameTime.DefaultMaxFixedSteps;
+
+    internal void ApplyTo(FrameTime time)
+    {
+        if (FixedStepsPerSecond > 0) time.FixedDelta = 1 / FixedStepsPerSecond;
+        time.MaxFixedSteps = Math.Max(MaxFixedSteps, 1);
+    }
+}
+
+/// <summary>The actions the game's player has: <see cref="GameState.InputActions"/> goes over them.
+/// <code>
+/// "input": { "actions": [{ "name": "jump", "bindings": [{ "type": "key", "key": "space" }] }] }
+/// </code></summary>
+[ProjectSettings("input", Label = "Input")]
+public sealed class InputSettings
+{
+    public InputActionDefinition[] Actions = [];
+}
+
+/// <summary>What fingers and the mouse do for each other.</summary>
+[ProjectSettings("touch", Label = "Touch")]
+public sealed class TouchSettings
+{
+    /// <summary>Whether a finger moves and presses the mouse as well.</summary>
+    public bool MouseFromTouch = true;
+    /// <summary>Whether the left mouse button is a finger as well: to try a game made for a touch screen.</summary>
+    public bool TouchFromMouse;
+    /// <summary>Whether a wheel turned with Ctrl is a pinch as well.</summary>
+    public bool PinchFromCtrlWheel = true;
+
+    internal void ApplyTo(InputManager input)
+    {
+        input.Mouse.FromTouch = MouseFromTouch;
+        input.Touch.FromMouse = TouchFromMouse;
+        input.Touch.PinchFromCtrlWheel = PinchFromCtrlWheel;
+    }
+}
+
+/// <summary>What the project calls its layers, the first name the first layer's.
+/// <code>
+/// var layers = Application.Settings&lt;LayerNames&gt;();
+/// collider.CollisionMask = layers.Physics3D.Mask("walls", "player");
+/// </code></summary>
+[ProjectSettings("layer_names", Label = "Layer names")]
+public sealed class LayerNames
+{
+    public LayerList Physics2D = LayerList.Empty;
+    public LayerList Physics3D = LayerList.Empty;
+    public LayerList Render2D = LayerList.Empty;
+    public LayerList Render3D = LayerList.Empty;
+}
+
+/// <summary>The names of up to 32 layers of one kind, and the masks they make.</summary>
+public sealed class LayerList(IReadOnlyList<string> names) : ISettingValue<LayerList>
+{
+    /// <summary>As many as a mask has bits.</summary>
+    public const int MaxLayers = 32;
+
+    public static LayerList Empty { get; } = new([]);
+
+    public IReadOnlyList<string> Names { get; } = names.Count <= MaxLayers ? names
+        : throw new ArgumentException($"there are {MaxLayers} layers, and {names.Count} are named", nameof(names));
+
+    /// <summary>What a layer, counted from nought, is called; empty for one with no name.</summary>
+    public string this[int layer] => (uint)layer < (uint)Names.Count ? Names[layer] : "";
+
+    /// <summary>The layers of these names as a mask; throws for a name no layer has.</summary>
+    public uint Mask(params ReadOnlySpan<string> layers)
+    {
+        var mask = 0u;
+        foreach (var name in layers) mask |= TryFind(name, out var layer) ? 1u << layer : throw new KeyNotFoundException($"no layer is called \"{name}\"");
+        return mask;
+    }
+
+    public bool TryFind(string name, out int layer)
+    {
+        for (layer = 0; layer < Names.Count; layer++)
+            if (name.Length > 0 && Names[layer] == name) return true;
+        layer = 0;
+        return false;
+    }
+
+    static bool ISettingValue<LayerList>.TryReadSetting(JsonElement value, [NotNullWhen(true)] out LayerList? read)
+    {
+        read = SettingsValues.Strings(value) is { Length: <= MaxLayers } names ? new LayerList(names) : null;
+        return read is not null;
+    }
+
+    static void ISettingValue<LayerList>.WriteSetting(Utf8JsonWriter writer, LayerList value)
+    {
+        writer.WriteStartArray();
+        foreach (var name in value.Names) writer.WriteStringValue(name);
+        writer.WriteEndArray();
+    }
+}

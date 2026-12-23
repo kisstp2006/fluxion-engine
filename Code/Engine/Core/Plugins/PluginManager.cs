@@ -32,7 +32,7 @@ public sealed class PluginManager : IDisposable
         var order = Order([.. project.EnabledPlugins, .. alsoEnabled ?? []], engineVersion);
         foreach (var settings in SettingsCatalog.All)
             if (settings.Plugin is null || order.Exists(plugin => plugin.Id == settings.Plugin))
-                _settingsByType[settings.Type] = project.ReadSettings(settings);
+                _settingsByType[settings.Type] = project.SettingsOf(settings);
         _running = true;
         var context = new PluginContext(this, application);
         foreach (var descriptor in order)

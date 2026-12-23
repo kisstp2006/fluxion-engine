@@ -191,13 +191,12 @@ public sealed class UserInterface : GameService
         var surface = Surface.Of(width, height, scale);
         if (_application.Window is { } window)
         {
-            var display = window.ContentScale;
-            scale *= Math.Max(display.X, LeastDisplayScale);
-            var safe = window.SafeArea;
-            surface.SafeArea = new Padding { Left = (ushort)Math.Min(safe.Left, ushort.MaxValue),
-                Top = (ushort)Math.Min(safe.Top, ushort.MaxValue), Right = (ushort)Math.Min(safe.Right, ushort.MaxValue),
-                Bottom = (ushort)Math.Min(safe.Bottom, ushort.MaxValue) };
+            // A game made at a size of its own is as large as the window makes it, whatever the display's scale.
+            var stretched = _application.Graphics is { Stretch.Mode: not StretchMode.Disabled };
+            if (!stretched) scale *= Math.Max(window.ContentScale.X, LeastDisplayScale);
+            surface.SafeArea = SafeAreaOf(window);
         }
+        scale *= _application.Graphics?.Area.Scale ?? 1;
         surface.Scale = _scale = scale;
         _extent = new(width / scale, height / scale);
         var controls = _application.State?.World is { } world && world.TryGetModule<Interface>(out var layer) ? layer.Controls : null;
@@ -270,6 +269,22 @@ public sealed class UserInterface : GameService
             Active("ui_up") ? Way.Up : Active("ui_down") ? Way.Down : Way.NoWay;
         Ui.HoldNavigation((byte)way);
         Ui.SetActivate(Active("ui_accept"));
+    }
+
+    /// <summary>What of the game's own edges a notch or a round corner of the screen covers, in the game's pixels: bars
+    /// beside the game keep it clear of them.</summary>
+    private Padding SafeAreaOf(Window window)
+    {
+        var safe = window.SafeArea;
+        var (left, top, right, bottom, ratio) = (0f, 0f, 0f, 0f, 1f);
+        if (_application.Graphics is { } graphics)
+        {
+            var (shown, whole) = (graphics.Area.Shown, new Vector2(graphics.WholeWidth, graphics.WholeHeight));
+            (left, top, ratio) = (shown.X, shown.Y, graphics.Area.Ratio);
+            (right, bottom) = (whole.X - shown.X - shown.Width, whole.Y - shown.Y - shown.Height);
+        }
+        ushort Covered(float inset, float bar) => (ushort)Math.Clamp((inset - bar) * ratio, 0, ushort.MaxValue);
+        return new Padding { Left = Covered(safe.Left, left), Top = Covered(safe.Top, top), Right = Covered(safe.Right, right), Bottom = Covered(safe.Bottom, bottom) };
     }
 
     private (float Width, float Height) SurfaceSize()
@@ -360,13 +375,17 @@ public sealed class UserInterface : GameService
             var cursor = Ui.Cursor();
             if (_cursor != cursor)
             {
-                window.CursorShape = cursor == Cursor.None ? Fluxion.Platform.CursorShape.Arrow : (Fluxion.Platform.CursorShape)(cursor - 1);
+                _application.SetMouseCursor(cursor == Cursor.None ? Fluxion.Platform.CursorShape.Arrow : (Fluxion.Platform.CursorShape)(cursor - 1));
                 _cursor = cursor;
             }
             var editing = Ui.FocusedEdit(out _);
             if (window.TextInput != editing) window.TextInput = editing;
-            if (editing && Ui.Caret(out var caret))
-                window.SetTextInputArea((int)caret.X, (int)caret.Y, (uint)Math.Max(caret.Width, 1), (uint)Math.Max(caret.Height, 1));
+            if (editing && Ui.Caret(out var caret) && _application.Graphics is { } graphics)
+            {
+                var corner = graphics.Area.ToWindow(new Vector2(caret.X, caret.Y));
+                var size = Vector2.Max(new Vector2(caret.Width, caret.Height) / graphics.Area.Ratio, Vector2.One);
+                window.SetTextInputArea((int)corner.X, (int)corner.Y, (uint)size.X, (uint)size.Y);
+            }
         }
     }
 

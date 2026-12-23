@@ -19,7 +19,7 @@ public sealed class Graphics3D : GameService
 {
     private readonly GameApplication _application;
 
-    public Graphics3D(GameApplication application)
+    public Graphics3D(GameApplication application, RenderingSettings3D settings)
     {
         _application = application;
         Resources3D.MakeKeepable(application.Resources);
@@ -31,6 +31,7 @@ public sealed class Graphics3D : GameService
         try
         {
             Renderer = new SceneRenderer3D(graphics, application.Resources) { Source = () => _application.State?.World };
+            settings.ApplyTo(Renderer);
             Pictures.ForArray = !Renderer.Materials.Bindless;
         }
         catch (NotSupportedException unsupported)

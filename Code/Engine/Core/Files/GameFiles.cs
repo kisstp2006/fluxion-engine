@@ -67,10 +67,11 @@ public sealed class GameFiles : IDisposable
     public AssetDatabase Assets { get; }
 
     /// <summary>Where a game called <paramref name="gameName"/> keeps the player's files when nothing says otherwise:
-    /// a folder of that name in the one the system keeps for programs' data.</summary>
+    /// a folder of that name in the one the system keeps for programs' data. <c>Studio/Game</c> is a folder in another.</summary>
     public static string DefaultUserRoot(string gameName)
     {
-        var name = string.Concat(gameName.Split(Path.GetInvalidFileNameChars())).Trim();
+        static string Folder(string name) => string.Concat(name.Split(Path.GetInvalidFileNameChars())).Trim().TrimEnd('.');
+        var name = Path.Combine([.. gameName.Split('/').Select(Folder).Where(folder => folder.Length > 0)]);
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name.Length > 0 ? name : "fluxion");
     }
 

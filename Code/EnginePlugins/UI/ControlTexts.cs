@@ -129,6 +129,8 @@ public static class ControlExtensions
         if (entity.World.TryGetModule<Interface>(out var layer)) layer.Service?.LayoutOf(entity)?.SetFocus(ControlTree.Id(entity, stackalloc byte[ControlTree.IdLength]));
     }
 
+    /// <summary>Where a control was drawn last: x, y, width and height in the pixels <see cref="Fluxion.Core.Input.Mouse.Position"/>
+    /// is in. False when it is not shown.</summary>
     public static bool TryGetUiRect(this Entity entity, out Vector4 rectangle)
     {
         if (entity.World.TryGetModule<Interface>(out var layer) && layer.Service?.LayoutOf(entity) is { } ui && ui.BoxOf(ControlTree.Id(entity, stackalloc byte[ControlTree.IdLength]), out var box))

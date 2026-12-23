@@ -316,6 +316,24 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
     Check(allocated == 0, $"a second of steps of 64 bodies, an area and a ray takes no memory: {allocated} bytes");
 }
 
+// ---- What the project says
+
+var project = Path.Combine(folder, "with-settings");
+Directory.CreateDirectory(project);
+File.WriteAllText(Path.Combine(project, "project.fluxion"), """{ "fluxion_project": 2, "physics_3d": { "gravity": [0, 1.6, 0], "default_linear_damp": 0 } }""");
+using (var application = new GameApplication(new GameApplicationOptions
+{
+    Backend = Fluxion.Platform.Backend.None, ProjectRoot = project, UserRoot = Path.Combine(folder, "user"), Plugins = ["Physics3D"], FixedFrameSeconds = FixedStep,
+}))
+{
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Check(physics.Gravity == new Vector3(0, 1.6f, 0) && physics.DefaultLinearDamp == 0 && physics.DefaultAngularDamp == PhysicsWorld3D.DefaultAngularDampValue, "a world's physics starts as the project says");
+    var crate = world.Spawn(Transform3D.At(0, 0, 0), new RigidBody3D(), Collider3D.Box(new Vector3(0.5f)));
+    Steps(world, 60);
+    Check(crate.Get<Transform3D>().Value.Position.Y > 0.5f, "and things fall that way, up");
+}
+
 Console.WriteLine($"Fluxion.Physics3DPlugin: {checks} checks passed");
 return 0;
 

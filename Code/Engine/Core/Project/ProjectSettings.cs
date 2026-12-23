@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Text.Json;
+using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Graphics;
 
 namespace Fluxion.Core.Project;
 
 /// <summary>A section of the project file, <c>"game_jolt": { … }</c>, read into this class's public fields as the game
 /// starts: each field's name in snake case is its key (<c>GameId</c> is <c>game_id</c>), and a key the file has not
-/// keeps the field's own value. Strings, numbers, booleans, enums, asset ids and string arrays are read. A plugin's
-/// section is read only while the plugin is on. Written at compile time, so nothing is looked up when the game runs.
+/// keeps the field's own value. Strings, numbers, booleans, enums, asset ids, vectors, colours, string arrays and
+/// <see cref="ISettingValue{T}"/>s, alone or in an array, are read, and any of them that is a value type may be nullable:
+/// null is a setting the file does not say. A value that is none of its field's is passed over with a warning in the log.
+/// A plugin's section is read only while the plugin is on. Written at compile time, so nothing is looked up when the game runs.
 /// <code>
 /// [ProjectSettings("game_jolt", Label = "Game Jolt")]
 /// public sealed class GameJoltSettings
@@ -27,6 +33,15 @@ public sealed class ProjectSettingsAttribute(string section) : Attribute
 /// out and an export puts in the game's pack: a private key.</summary>
 [AttributeUsage(AttributeTargets.Field, Inherited = false)]
 public sealed class SecretAttribute : Attribute;
+
+/// <summary>A value of several parts that a settings section holds, alone or in an array: an input action, a bus.</summary>
+public interface ISettingValue<T> where T : ISettingValue<T>
+{
+    /// <summary>The value the file has; false where it has something else.</summary>
+    static abstract bool TryReadSetting(JsonElement value, [NotNullWhen(true)] out T? read);
+
+    static abstract void WriteSetting(Utf8JsonWriter writer, T value);
+}
 
 /// <summary>One field of a settings section, for an editor to draw.</summary>
 public readonly record struct SettingField(string Key, string Name, Type Type, bool Secret);
@@ -90,6 +105,89 @@ public static class SettingsValues
         foreach (var item in value.EnumerateArray())
             if (item.ValueKind == JsonValueKind.String) strings.Add(item.GetString()!);
         return [.. strings];
+    }
+
+    /// <summary>Says that the file has a value there that the setting cannot be.</summary>
+    public static void PassedOver(string section, string key, JsonElement value) =>
+        Log.Warning($"{ProjectFile.FileName}: {section}.{key} cannot be {Shortened(value.GetRawText())}, and is left as it was");
+
+    /// <summary>As much of a value as a line of the log has room for.</summary>
+    private static string Shortened(string text)
+    {
+        const int Longest = 80;
+        return text.Length <= Longest ? text : text[..Longest] + "\u2026";
+    }
+
+    public static bool TryRead<T>(JsonElement value, [NotNullWhen(true)] out T? read) where T : ISettingValue<T> => T.TryReadSetting(value, out read);
+
+    /// <summary>Every value of an array; false where it is none, or one in it is not one of the setting's.</summary>
+    public static bool TryReadAll<T>(JsonElement value, out T[] read) where T : ISettingValue<T>
+    {
+        read = [];
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        var values = new List<T>(value.GetArrayLength());
+        foreach (var item in value.EnumerateArray())
+        {
+            if (!T.TryReadSetting(item, out var one)) return false;
+            values.Add(one);
+        }
+        read = [.. values];
+        return true;
+    }
+
+    /// <summary><c>[x, y]</c>.</summary>
+    public static bool TryRead(JsonElement value, out Vector2 read)
+    {
+        Span<float> parts = stackalloc float[2];
+        var there = TryReadNumbers(value, parts);
+        read = new Vector2(parts);
+        return there;
+    }
+
+    /// <summary><c>[x, y, z]</c>.</summary>
+    public static bool TryRead(JsonElement value, out Vector3 read)
+    {
+        Span<float> parts = stackalloc float[3];
+        var there = TryReadNumbers(value, parts);
+        read = new Vector3(parts);
+        return there;
+    }
+
+    /// <summary><c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>.</summary>
+    public static bool TryRead(JsonElement value, out Color read)
+    {
+        read = default;
+        return value.ValueKind == JsonValueKind.String && Color.TryParse(value.GetString(), out read);
+    }
+
+    private static bool TryReadNumbers(JsonElement value, Span<float> parts)
+    {
+        if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() != parts.Length) return false;
+        for (var index = 0; index < parts.Length; index++)
+            if (value[index].ValueKind != JsonValueKind.Number || !value[index].TryGetSingle(out parts[index])) return false;
+        return true;
+    }
+
+    public static void WriteOne<T>(Utf8JsonWriter writer, T value) where T : ISettingValue<T> => T.WriteSetting(writer, value);
+
+    public static void WriteAll<T>(Utf8JsonWriter writer, string key, IReadOnlyList<T> values) where T : ISettingValue<T>
+    {
+        writer.WriteStartArray(key);
+        foreach (var value in values) T.WriteSetting(writer, value);
+        writer.WriteEndArray();
+    }
+
+    public static void Write(Utf8JsonWriter writer, string key, Vector2 value) => WriteNumbers(writer, key, [value.X, value.Y]);
+
+    public static void Write(Utf8JsonWriter writer, string key, Vector3 value) => WriteNumbers(writer, key, [value.X, value.Y, value.Z]);
+
+    public static void Write(Utf8JsonWriter writer, string key, Color value) => writer.WriteString(key, value.ToHex());
+
+    private static void WriteNumbers(Utf8JsonWriter writer, string key, ReadOnlySpan<float> parts)
+    {
+        writer.WriteStartArray(key);
+        foreach (var part in parts) writer.WriteNumberValue(part);
+        writer.WriteEndArray();
     }
 
     public static void WriteStrings(Utf8JsonWriter writer, string key, IReadOnlyList<string>? strings)

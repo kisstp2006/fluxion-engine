@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Fluxion.Rhi;
@@ -40,6 +41,26 @@ public record struct Color
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Color Hexa(uint value) =>
         new(((value >> 24) & 0xFF) * ByteScale, ((value >> 16) & 0xFF) * ByteScale, ((value >> 8) & 0xFF) * ByteScale, (value & 0xFF) * ByteScale);
+
+    private const int HexDigits = 6, HexaDigits = 8;
+
+    /// <summary><c>#rrggbb</c>, opaque, or <c>#rrggbbaa</c>; the <c>#</c> may be left out.</summary>
+    public static bool TryParse(string? text, out Color color)
+    {
+        color = default;
+        var digits = text.AsSpan().Trim().TrimStart('#');
+        if (digits.Length is not (HexDigits or HexaDigits) || !uint.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var value)) return false;
+        color = digits.Length == HexDigits ? Hex(value) : Hexa(value);
+        return true;
+    }
+
+    /// <summary><c>#rrggbb</c>, with the alpha after it where it is not opaque: what <see cref="TryParse"/> reads.</summary>
+    public readonly string ToHex()
+    {
+        static int Byte(float channel) => (int)MathF.Round(Math.Clamp(channel, 0, 1) * byte.MaxValue);
+        var opaque = $"#{Byte(R):x2}{Byte(G):x2}{Byte(B):x2}";
+        return Byte(A) == byte.MaxValue ? opaque : opaque + Byte(A).ToString("x2");
+    }
 
     /// <summary>Linear light, stored with the sRGB curve.</summary>
     public static Color FromLinear(float r, float g, float b, float a = 1) => new(Encode(r), Encode(g), Encode(b), a);

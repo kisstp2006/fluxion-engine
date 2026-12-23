@@ -28,6 +28,7 @@ using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.Time;
@@ -915,6 +916,8 @@ static class Pictures
             var morphed = new Mesh3D(plain.Positions, plain.Normals, plain.Uvs, plain.Indices, plain.Surfaces) { Morphs = [lift[..lifted]] };
             var bent = stage.Place(stage.Mesh("skinned", skinned), new Vector3(-2.5f, 1.5f, -4));
             var stretched = stage.Place(stage.Mesh("morphed", morphed), new Vector3(-2.5f, -1.5f, -10));
+            // Seen first as they were made, so that what bends them comes to things that stand still.
+            check(Near(At(stage.Draw(2), graphics.Width, stage.PixelOf(new Vector3(-2.5f, 2.1f, -3))), 255, 0, 0), $"{path}: a box no bone was written for is as it was made");
             var bones = stage.Deformations.Bones(bent.Id, 2);
             (bones[0], bones[1]) = (Matrix4x4.Identity, Matrix4x4.CreateTranslation(3, 0, 0));
             stage.Deformations.MorphWeights(stretched.Id, 1)[0] = 1;
@@ -929,6 +932,21 @@ static class Pictures
             var back = stage.Draw();
             check(IsBackground(At(back, graphics.Width, stage.PixelOf(new Vector3(0.5f, -0.9f, -9))))
                   && Near(At(back, graphics.Width, stage.PixelOf(new Vector3(-2.5f, -0.9f, -9))), 255, 0, 0), $"{path}: a morph weighed nought leaves the box as it was");
+            stage.Deformations.Remove(bent.Id);
+            var straight = stage.Draw();
+            check(IsBackground(At(straight, graphics.Width, stage.PixelOf(new Vector3(0.5f, 2.1f, -3))))
+                  && Near(At(straight, graphics.Width, stage.PixelOf(new Vector3(-2.5f, 2.1f, -3))), 255, 0, 0), $"{path}: and with its bones taken away a standing box is whole again");
+        }
+
+        using (var stage = new Stage(graphics, files, path))
+        using (var project = ProjectFile.FromText("""{ "fluxion_project": 2, "rendering_3d": { "quality": "low", "render_scale": 0.75, "most_shadowed_lights": 3 } }"""))
+        {
+            stage.Renderer.Quality = Quality3D.Low;
+            var shadowFilter = stage.Renderer.ShadowFilter;
+            stage.Renderer.Quality = Quality3D.High;
+            project.Settings<RenderingSettings3D>().ApplyTo(stage.Renderer);
+            check(stage.Renderer is { Quality: Quality3D.Low, RenderScale: 0.75f, MostShadowedLights: 3 } && stage.Renderer.ShadowFilter == shadowFilter,
+                  $"{path}: a project says how its 3D world is drawn, and what it leaves out is the preset's");
         }
 
         using (var stage = new Stage(graphics, files, path))
