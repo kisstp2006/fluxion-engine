@@ -3,8 +3,9 @@
 // what the renderer's fast ways are checked against. A path goes from the eye through a pixel to a surface, on from
 // there the way the surface throws light, and so on; at each surface one light is asked for what it sends there, a ray
 // telling whether anything is between. A light with a size is found both ways, by asking it and by meeting it, and each
-// is counted by how likely that way was to find it (Veach's power heuristic). Included by path-trace.fxs and
-// path-trace-array.fxs once they have declared their pictures.
+// is counted by how likely that way was to find it (Veach's power heuristic). Included by path-trace.fxs,
+// path-trace-array.fxs and path-trace-hardware.fxs once they have declared their pictures, each with its way for a ray to
+// find what it meets.
 #include "noise.fxs"
 #include "animated-place.fxs"
 
@@ -18,58 +19,9 @@ uniform PathTracing : 1 {
     uvec4 traced_size;
 }
 
-// A box of the tree (TriangleTree3D's Node): with a count, of so many triangles from the first; without, of the two boxes
-// at the first and after it.
-struct TreeNode {
-    float low_x;
-    float low_y;
-    float low_z;
-    uint first;
-    float high_x;
-    float high_y;
-    float high_z;
-    uint count;
-}
-
-struct TracedTriangle {
-    float corner_x;
-    float corner_y;
-    float corner_z;
-    uint material;
-    float second_x;
-    float second_y;
-    float second_z;
-    uint flags;
-    float third_x;
-    float third_y;
-    float third_z;
-    uint unused;
-}
-
-struct TracedLook {
-    uint first_normal;
-    uint second_normal;
-    uint third_normal;
-    float first_u;
-    float first_v;
-    float second_u;
-    float second_v;
-    float third_u;
-    float third_v;
-}
-
-readonly buffer TreeNode tree_nodes : 0;
-readonly buffer TracedTriangle traced_triangles : 1;
-readonly buffer TracedLook traced_looks : 2;
 // For each pixel, its paths' light in nits, and how many of them met a surface.
 buffer vec4 traced_sums : 4;
 
-const uint traced_both_sides = 1u;
-// The boxes a ray may have to come back to: TriangleTree3D's MostDepth.
-const uint tree_stack = 64u;
-// Each pixel of the group has its own part of them.
-shared uint boxes_waiting[4096];
-private uint first_waiting;
 // How far off a surface a ray leaving it begins, as a share of how far the surface is from the world's middle and at
 // least, in metres: past what a float of that size is wrong by.
 const float lift_share = 0.00001;
@@ -82,6 +34,8 @@ const float least_followed = 0.05;
 // The gloss is followed at least and at most so often, whatever it and the matt light share.
 const float least_choice = 0.1;
 
+// Which of its group's pixels a thread follows.
+private uint traced_thread;
 private uint chance_state;
 
 float chance() {
@@ -107,107 +61,34 @@ void frame_across(vec3 n) {
 }
 
 // ---- What a ray meets -----------------------------------------------------------------------------
+// ray_meets and read_met are path-trace-tree.fxs's or path-trace-rays.fxs's.
 
 private float met_distance;
-private uint met_triangle;
+// The surface that was met, for read_met to say: its material, the ways from the triangle's first corner to the others and
+// their normals, in the world, the corners' places on its pictures, and how near the second and the third the ray came.
+private uint met_material;
+private vec3 met_to_second;
+private vec3 met_to_third;
+private vec3 met_first_normal;
+private vec3 met_second_normal;
+private vec3 met_third_normal;
+private vec2 met_first_uv;
+private vec2 met_second_uv;
+private vec2 met_third_uv;
 private float met_second;
 private float met_third;
 
-vec2 traced_uv(uint index, float second, float third) {
-    float first = 1.0 - second - third;
-    return vec2(traced_looks[index].first_u * first + traced_looks[index].second_u * second + traced_looks[index].third_u * third,
-                traced_looks[index].first_v * first + traced_looks[index].second_v * second + traced_looks[index].third_v * third);
-}
-
-// Whether a ray that crosses a triangle there goes on: where its picture is cut out, and as often as a blended surface
+// Whether a ray that crosses a surface there goes on: where its picture is cut out, and as often as a blended surface
 // lets light by.
-bool goes_through(uint index, float second, float third) {
-    uint material = traced_triangles[index].material;
+bool goes_through(uint material, vec2 picture_place) {
     vec4 details = material_details(material);
     uint flags = uint(details.w + 0.5);
     bool blended = (flags & material_blend) != 0u;
     if (details.z <= 0.0 && !blended) {
         return false;
     }
-    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, animated_place(material, traced_uv(index, second, third))), 0.0).a;
+    float alpha = material_colour(material).a * picture_level(picture_code(details.x, details.y), material_uv(material, animated_place(material, picture_place)), 0.0).a;
     return blended ? chance() >= alpha : alpha < details.z;
-}
-
-// The distance along the ray to where it enters a box, or beyond_all where it misses it or enters it past `most`.
-float box_entered(uint node, vec3 origin, vec3 over_dir, float most) {
-    vec3 low = (vec3(tree_nodes[node].low_x, tree_nodes[node].low_y, tree_nodes[node].low_z) - origin) * over_dir;
-    vec3 high = (vec3(tree_nodes[node].high_x, tree_nodes[node].high_y, tree_nodes[node].high_z) - origin) * over_dir;
-    vec3 near_sides = min(low, high);
-    vec3 far_sides = max(low, high);
-    float entered = max(max(near_sides.x, near_sides.y), max(near_sides.z, 0.0));
-    float left = min(min(far_sides.x, far_sides.y), min(far_sides.z, most));
-    return entered <= left ? entered : beyond_all;
-}
-
-// Whether the ray meets a triangle nearer than `most` (Moller and Trumbore 1997); the nearest is kept in met_*, or the first
-// found where any will do. The eye sees through the backs of surfaces drawn from one side, as the renderer does.
-bool ray_meets(vec3 origin, vec3 dir, float most, bool any_will_do, bool from_eye) {
-    uint stack = first_waiting;
-    uint waiting = 0u;
-    uint node = 0u;
-    bool going = true;
-    bool found = false;
-    met_distance = most;
-    vec3 safe_dir = vec3(abs(dir.x) > least_light ? dir.x : least_light, abs(dir.y) > least_light ? dir.y : least_light, abs(dir.z) > least_light ? dir.z : least_light);
-    vec3 over_dir = vec3(1.0) / safe_dir;
-    [[dont_unroll]] while (going) {
-        uint first = tree_nodes[node].first;
-        uint count = tree_nodes[node].count;
-        bool down = false;
-        if (count > 0u) {
-            [[dont_unroll]] for (uint index = first; index < first + count; index = index + 1u) {
-                vec3 to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
-                vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
-                vec3 p = cross(dir, to_third);
-                float facing = dot(to_second, p);
-                if (facing != 0.0 && !(from_eye && facing < 0.0 && (traced_triangles[index].flags & traced_both_sides) == 0u)) {
-                    vec3 from_corner = origin - vec3(traced_triangles[index].corner_x, traced_triangles[index].corner_y, traced_triangles[index].corner_z);
-                    float second = dot(from_corner, p) / facing;
-                    vec3 q = cross(from_corner, to_second);
-                    float third = dot(dir, q) / facing;
-                    float along = dot(to_third, q) / facing;
-                    if (second >= 0.0 && third >= 0.0 && second + third <= 1.0 && along > 0.0 && along < met_distance) {
-                        if (!goes_through(index, second, third)) {
-                            met_distance = along;
-                            met_triangle = index;
-                            met_second = second;
-                            met_third = third;
-                            found = true;
-                        }
-                    }
-                }
-            }
-        } else if (first > 0u) {
-            float to_left = box_entered(first, origin, over_dir, met_distance);
-            float to_right = box_entered(first + 1u, origin, over_dir, met_distance);
-            bool left_first = to_left <= to_right;
-            float nearer = min(to_left, to_right);
-            float farther = max(to_left, to_right);
-            if (nearer < beyond_all) {
-                node = left_first ? first : first + 1u;
-                down = true;
-                if (farther < beyond_all && waiting < tree_stack) {
-                    boxes_waiting[stack + waiting] = left_first ? first + 1u : first;
-                    waiting = waiting + 1u;
-                }
-            }
-        }
-        if (any_will_do && found) {
-            going = false;
-        } else if (!down) {
-            going = waiting > 0u;
-            if (going) {
-                waiting = waiting - 1u;
-                node = boxes_waiting[stack + waiting];
-            }
-        }
-    }
-    return found;
 }
 
 // ---- How a surface throws light -------------------------------------------------------------------
@@ -439,15 +320,14 @@ vec3 light_from_everywhere(vec3 origin, vec3 dir) {
 private vec3 surface_face;
 
 vec3 surface_met(vec3 v) {
-    uint index = met_triangle;
-    uint material = traced_triangles[index].material;
-    vec3 to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
-    vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
+    read_met();
+    uint material = met_material;
+    vec3 to_second = met_to_second;
+    vec3 to_third = met_to_third;
     float first = 1.0 - met_second - met_third;
     surface_face = normalize(cross(to_second, to_third));
-    vec3 n = normalize(unfolded(traced_looks[index].first_normal) * first + unfolded(traced_looks[index].second_normal) * met_second
-        + unfolded(traced_looks[index].third_normal) * met_third);
-    vec2 uv = material_uv(material, animated_place(material, traced_uv(index, met_second, met_third)));
+    vec3 n = normalize(met_first_normal * first + met_second_normal * met_second + met_third_normal * met_third);
+    vec2 uv = material_uv(material, animated_place(material, met_first_uv * first + met_second_uv * met_second + met_third_uv * met_third));
     if (dot(surface_face, v) < 0.0) {
         surface_face = -surface_face;
     }
@@ -472,9 +352,9 @@ vec3 surface_met(vec3 v) {
     roughness = clamp(roughness, least_roughness, 1.0);
     if (metal_rough.w >= 0.0) {
         // The ways the picture's u and v grow over the triangle.
-        vec2 corner_uv = material_uv(material, vec2(traced_looks[index].first_u, traced_looks[index].first_v));
-        vec2 second_uv = material_uv(material, vec2(traced_looks[index].second_u, traced_looks[index].second_v)) - corner_uv;
-        vec2 third_uv = material_uv(material, vec2(traced_looks[index].third_u, traced_looks[index].third_v)) - corner_uv;
+        vec2 corner_uv = material_uv(material, met_first_uv);
+        vec2 second_uv = material_uv(material, met_second_uv) - corner_uv;
+        vec2 third_uv = material_uv(material, met_third_uv) - corner_uv;
         float turned_by = second_uv.x * third_uv.y - second_uv.y * third_uv.x;
         if (abs(turned_by) > 1e-20) {
             vec3 along_u = (to_second * third_uv.y - to_third * second_uv.y) / turned_by;
@@ -579,7 +459,7 @@ vec4 path_followed(vec3 origin, vec3 dir) {
 }
 
 compute(8, 8) {
-    first_waiting = local_index * tree_stack;
+    traced_thread = local_index;
     uvec2 pixel = uvec2(global_id.x, global_id.y + traced_rows.x);
     if (pixel.x < traced_size.x && global_id.y < traced_rows.y) {
         uint path = traced_rows.z;

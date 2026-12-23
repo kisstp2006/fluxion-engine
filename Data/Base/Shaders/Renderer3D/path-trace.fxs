@@ -11,3 +11,4 @@
 #include "pictures-table.fxs"
 
 #include "path-trace-body.fxs"
+#include "path-trace-tree.fxs"

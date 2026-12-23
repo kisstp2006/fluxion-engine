@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a ray meets, found by the graphics card itself in the world's ray structures (RayScene3D). Included by
+// path-trace-hardware.fxs after path-trace-body.fxs.
+
+raytree ray_world : 0;
+
+// RayScene3D's Instance: its rows in the world, and where its surfaces and its vertices begin.
+struct RayPlaced {
+    vec4 world_x;
+    vec4 world_y;
+    vec4 world_z;
+    uint first_surface;
+    uint first_vertex;
+    uint unused_first;
+    uint unused_second;
+}
+
+struct RaySurface {
+    uint first_index;
+    uint material;
+    uint flags;
+}
+
+struct RayVertex {
+    float x;
+    float y;
+    float z;
+    uint normal;
+    float u;
+    float v;
+}
+
+readonly buffer RayPlaced ray_placed : 0;
+readonly buffer RaySurface ray_surfaces : 1;
+readonly buffer RayVertex ray_vertices : 2;
+readonly buffer uint ray_indices : 3;
+
+// RayScene3D's BothSides.
+const uint ray_both_sides = 1u;
+const uint ray_everything = 255u;
+
+// What was met: the instance, its surface, and the triangle among the surface's.
+private uint met_instance;
+private uint met_surface;
+private uint met_triangle;
+
+uint ray_corner(uint placed_number, uint surface, uint facet, uint corner) {
+    return ray_placed[placed_number].first_vertex + ray_indices[ray_surfaces[surface].first_index + facet * 3u + corner];
+}
+
+vec2 ray_uv(uint vertex_number) {
+    return vec2(ray_vertices[vertex_number].u, ray_vertices[vertex_number].v);
+}
+
+vec3 ray_place(uint vertex_number) {
+    return vec3(ray_vertices[vertex_number].x, ray_vertices[vertex_number].y, ray_vertices[vertex_number].z);
+}
+
+// A vertex's normal in the world: turned by the inverse's transpose, so that it stands upright on a surface stretched one
+// way.
+vec3 ray_normal(uint placed_number, uint vertex_number) {
+    vec3 row_x = ray_placed[placed_number].world_x.xyz;
+    vec3 row_y = ray_placed[placed_number].world_y.xyz;
+    vec3 row_z = ray_placed[placed_number].world_z.xyz;
+    vec3 n = unfolded(ray_vertices[vertex_number].normal);
+    vec3 upright = vec3(dot(cross(row_y, row_z), n), dot(cross(row_z, row_x), n), dot(cross(row_x, row_y), n));
+    return upright * inversesqrt(max(dot(upright, upright), least_light));
+}
+
+// Whether the ray goes on past a triangle that asks: one the eye sees the back of, where it is drawn from one side, or one
+// that lets it by.
+bool ray_passes(uint placed_number, uint geometry, uint facet, vec2 corners, bool back, bool from_eye) {
+    uint surface = ray_placed[placed_number].first_surface + geometry;
+    if (from_eye && back && (ray_surfaces[surface].flags & ray_both_sides) == 0u) {
+        return true;
+    }
+    vec2 at = ray_uv(ray_corner(placed_number, surface, facet, 0u)) * (1.0 - corners.x - corners.y)
+        + ray_uv(ray_corner(placed_number, surface, facet, 1u)) * corners.x + ray_uv(ray_corner(placed_number, surface, facet, 2u)) * corners.y;
+    return goes_through(ray_surfaces[surface].material, at);
+}
+
+// Whether the ray meets a triangle nearer than `most`; the nearest is kept in met_*, or the first found where any will do.
+// The eye sees through the backs of surfaces drawn from one side, as the renderer does.
+bool ray_meets(vec3 origin, vec3 dir, float most, bool any_will_do, bool from_eye) {
+    ray_query ray;
+    if (from_eye) {
+        ray_begin(ray, ray_world, ray_everything, origin, 0.0, dir, most, ray_skip_back);
+    } else if (any_will_do) {
+        ray_begin(ray, ray_world, ray_everything, origin, 0.0, dir, most, ray_first_hit);
+    } else {
+        ray_begin(ray, ray_world, ray_everything, origin, 0.0, dir, most);
+    }
+    while (ray_next(ray)) {
+        if (!ray_passes(candidate_instance(ray), candidate_geometry(ray), candidate_triangle(ray), candidate_corners(ray), !candidate_front(ray), from_eye)) {
+            ray_accept(ray);
+        }
+    }
+    met_distance = most;
+    bool found = ray_met(ray);
+    if (found) {
+        vec2 corners = ray_corners(ray);
+        met_distance = ray_distance(ray);
+        met_instance = ray_instance(ray);
+        met_surface = ray_placed[met_instance].first_surface + ray_geometry(ray);
+        met_triangle = ray_triangle(ray);
+        met_second = corners.x;
+        met_third = corners.y;
+    }
+    return found;
+}
+
+// Reads the triangle that ray_meets found.
+void read_met() {
+    uint first = ray_corner(met_instance, met_surface, met_triangle, 0u);
+    uint second = ray_corner(met_instance, met_surface, met_triangle, 1u);
+    uint third = ray_corner(met_instance, met_surface, met_triangle, 2u);
+    vec4 row_x = ray_placed[met_instance].world_x;
+    vec4 row_y = ray_placed[met_instance].world_y;
+    vec4 row_z = ray_placed[met_instance].world_z;
+    vec3 corner = ray_place(first);
+    met_material = ray_surfaces[met_surface].material;
+    met_to_second = turned(row_x, row_y, row_z, ray_place(second) - corner);
+    met_to_third = turned(row_x, row_y, row_z, ray_place(third) - corner);
+    met_first_normal = ray_normal(met_instance, first);
+    met_second_normal = ray_normal(met_instance, second);
+    met_third_normal = ray_normal(met_instance, third);
+    met_first_uv = ray_uv(first);
+    met_second_uv = ray_uv(second);
+    met_third_uv = ray_uv(third);
+}

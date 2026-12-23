@@ -101,7 +101,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const float ToneIntoSrgb = 3, ToneLinear = 4;
     /// <summary>The lighting block's flag past the kinds of light: local exposure is on; a headset's lens hides tiles of
     /// the eye drawn (LensMask3D).</summary>
-    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024;
+    private const uint LocalExposureFlag = 8, SkyFlag = 32, MeshDecalsFlag = 128, StampsFlag = 256, TemporalFlag = 512, LensFlag = 1024,
+        CoarseShadowsFlag = 2048, HiddenTooFlag = 4096;
 
     /// <summary>The prepass keeps the nearest (depth is reversed); shading draws only where the prepass left the same
     /// depth; the overdraw view adds up every layer.</summary>
@@ -585,7 +586,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     {
         CompileShading(Materials.Features & MaterialFeatures.Compiled);
         string[] others = [ShadeName, TransparentName, .. ToonRenderer3D.Shaders(NoExtensions, null, Materials.Bindless).Select(shader => shader.Name),
-            .. LightmapBaker3D.Shaders(Materials.Bindless)];
+            .. LightmapBaker3D.Shaders(Materials.Bindless), .. (_device.Caps.Features & Features.RayQueries) != 0 ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
         _shaders.Prepare([.. ShaderLibrary3D.Whole(Materials.Bindless, Path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))]);
     }
 
@@ -817,6 +818,8 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>How many times the lens's hidden area was placed on the eye's picture or a pipeline made for it, for the
     /// tests.</summary>
     internal int LensMade => _lens.Made;
+    /// <summary>Whether the graphics card itself followed the last frame's paths.</summary>
+    internal bool PathsByCard => _paths is { ByCard: true };
 
     /// <summary>A colour texture's texels as they are, four floats each, the top row first: half floats and ten-bit
     /// ones too, which the rhi reads back only as eight bits. What an HDR capture reads.</summary>
@@ -933,6 +936,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Whether both eyes read shadows this renderer draws once, and light with the lights it gathered, while their
     /// view is not too wide to share: for the tests to weigh against each eye drawing its own.</summary>
     internal bool ShareShadows { get; set; } = true;
+    /// <summary>Whether the opaque surfaces are shaded by the lights hidden from their tiles too, which changes nothing
+    /// but the time it takes: for the tests.</summary>
+    internal bool LightsHiddenToo { get; set; }
 
     /// <summary>The left eye toned again for the window, of the eye's format and of the size the window last drawn shows
     /// it at, or the eye's before any window was: none until the eyes are prepared, or drawn while

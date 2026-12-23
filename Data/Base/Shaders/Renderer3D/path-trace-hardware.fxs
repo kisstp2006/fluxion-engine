@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Paths followed through the world (path-trace-body.fxs), the rays by the graphics card itself and their
+// surfaces' pictures from the table.
+#include "types.fxs"
+#include "view.fxs"
+#include "placing.fxs"
+#include "look.fxs"
+#include "brdf.fxs"
+#include "lighting.fxs"
+#include "lights.fxs"
+
+#include "pictures-table.fxs"
+
+#include "path-trace-body.fxs"
+#include "path-trace-rays.fxs"
