@@ -14,7 +14,7 @@ public enum InputClock : byte
 }
 
 /// <summary>What the player does this frame: the <see cref="Keyboard"/>, the <see cref="Mouse"/>, the fingers on a
-/// <see cref="Touch"/> screen, the controllers in <see cref="Pads"/>, and the game's <see cref="Actions"/> over them.
+/// <see cref="Touch"/> screen, the controllers in <see cref="Gamepads"/>, and the game's <see cref="Actions"/> over them.
 /// The application folds the platform's events in between <see cref="BeginFrame"/> and the world's step; systems
 /// ask. Every edge is kept twice, for the frame and since the last fixed step, and <see cref="Clock"/> says which a
 /// question answers from, so a fixed system asking <see cref="Keyboard.JustPressed"/> is simply right. Nothing here
@@ -56,14 +56,14 @@ public sealed class InputManager
         Keyboard = new Keyboard(this);
         Mouse = new Mouse(this);
         Touch = new Touch(this);
-        Pads = new Pads(this);
+        Gamepads = new Gamepads(this);
         Actions = new InputActions(this);
     }
 
     public Keyboard Keyboard { get; }
     public Mouse Mouse { get; }
     public Touch Touch { get; }
-    public Pads Pads { get; }
+    public Gamepads Gamepads { get; }
 
     /// <summary>The game's actions, and where each stands this frame.</summary>
     public InputActions Actions { get; }
@@ -153,12 +153,12 @@ public sealed class InputManager
     public float AxisOf(in AxisBinding binding)
     {
         var sum = AnyKeyDown(binding.Positive) - AnyKeyDown(binding.Negative);
-        var controller = binding.Pad == AxisBinding.AnyPad ? Pads.Any : Pads[binding.Pad];
+        var controller = binding.Pad == AxisBinding.AnyPad ? Gamepads.Any : Gamepads[binding.Pad];
         // A number out of range (no input, or a save from a build with more) is no input rather than an enum that
         // does not exist.
-        if (binding.PadAxis < Pads.AxisCount) sum += controller.Axis((GamepadAxis)binding.PadAxis);
-        if (binding.PadPositive < Pads.ButtonCount && controller.IsDown((GamepadButton)binding.PadPositive)) sum += 1;
-        if (binding.PadNegative < Pads.ButtonCount && controller.IsDown((GamepadButton)binding.PadNegative)) sum -= 1;
+        if (binding.PadAxis < Gamepads.AxisCount) sum += controller.Axis((GamepadAxis)binding.PadAxis);
+        if (binding.PadPositive < Gamepads.ButtonCount && controller.IsDown((GamepadButton)binding.PadPositive)) sum += 1;
+        if (binding.PadNegative < Gamepads.ButtonCount && controller.IsDown((GamepadButton)binding.PadNegative)) sum -= 1;
         return Math.Clamp(sum, -1, 1);
     }
 
@@ -171,7 +171,7 @@ public sealed class InputManager
     }
 
     /// <summary>Whether anything at all is held: a key, a button, or a stick past its dead zone.</summary>
-    public bool AnythingHeld => Keyboard.AnyDown || Mouse.Held != MouseButtons.None || Pads.AnythingHeld;
+    public bool AnythingHeld => Keyboard.AnyDown || Mouse.Held != MouseButtons.None || Gamepads.AnythingHeld;
 
     // --- Actions ------------------------------------------------------------------------------------------------
 
@@ -204,8 +204,8 @@ public sealed class InputManager
             {
                 InputBindingKind.Key => Keyboard.Read(binding, ref tapped),
                 InputBindingKind.MouseButton => Mouse.Read(binding, ref tapped),
-                InputBindingKind.PadButton => Pads.ReadButton(binding, ref tapped),
-                _ => Pads.ReadAxis(binding, deadzone),
+                InputBindingKind.PadButton => Gamepads.ReadButton(binding, ref tapped),
+                _ => Gamepads.ReadAxis(binding, deadzone),
             };
             strength = Larger(strength, bindingStrength);
             if (binding.Kind != InputBindingKind.Key) strengthOffKeys = Larger(strengthOffKeys, bindingStrength);
@@ -257,7 +257,7 @@ public sealed class InputManager
         Keyboard.ForgetFrameEdges();
         Mouse.ForgetFrameEdges();
         Actions.ForgetFrameEdges();
-        Pads.ForgetFrameEdges();
+        Gamepads.ForgetFrameEdges();
     }
 
     /// <summary>Forget the edges a fixed step has just seen. Called by the world after every fixed step, and on a
@@ -270,7 +270,7 @@ public sealed class InputManager
         Keyboard.ForgetFixedEdges();
         Mouse.ForgetFixedEdges();
         Actions.ForgetFixedEdges();
-        Pads.ForgetFixedEdges();
+        Gamepads.ForgetFixedEdges();
     }
 
     /// <summary>Folds one platform event in. Events that are not input are passed over, so a caller may hand over

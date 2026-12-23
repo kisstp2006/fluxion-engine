@@ -10,7 +10,7 @@ using Fluxion.Rhi;
 namespace Fluxion.Renderer3D;
 
 /// <summary>The decals laid on bent meshes, which a box or mesh decal would slide over as they move. A decal meant for
-/// characters (<see cref="Decal.OnCharacters"/>) is stamped once, the first frame it is gathered, onto each bent
+/// characters (<see cref="Decal3D.OnCharacters"/>) is stamped once, the first frame it is gathered, onto each bent
 /// instance its box reaches: into a sheet for each material it falls on, three layers of a texture array in the space
 /// of the material's pictures (decal-stamp-draw.fxs lays them out), which the lit passes read wherever the mesh bends
 /// after. The instance's flags, and so its material words, name its sheets' slot; rows of the lights texture after the
@@ -181,10 +181,10 @@ internal sealed class CharacterDecals3D : IDisposable
         _frame++;
         StampCount = 0;
         world.TryGetModule<Deformations3D>(out var deformations);
-        foreach (var chunk in world.Entities.Query<Transform3D, Decal>())
+        foreach (var chunk in world.Entities.Query<Transform3D, Decal3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var decals = chunk.Column<Decal>(1);
+            var decals = chunk.Column<Decal3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < decals.Length; row++)
             {
@@ -340,15 +340,15 @@ internal sealed class CharacterDecals3D : IDisposable
 
     /// <summary>The decal stamped onto every surface of a bent instance its box may reach: the instance's sphere, then
     /// the spheres of the joints the surface hangs from, where they are bent to now.</summary>
-    private void StampOnto(EntityId decalEntity, in Transform3D placed, in Decal decal, GpuScene scene, GeometryPool pool, Deformations3D? deformations)
+    private void StampOnto(EntityId decalEntity, in Transform3D placed, in Decal3D decal, GpuScene scene, GeometryPool pool, Deformations3D? deformations)
     {
         var box = Matrix4x4.CreateScale(decal.Size * 0.5f) * placed.Matrix;
         if (!Matrix4x4.Invert(box, out var inverse)) return;
         var (middle, reach) = (box.Translation, DecalList3D.Reach(box));
         var block = new StampBlock();
         GpuScene.Rows(inverse, out block.BoxX, out block.BoxY, out block.BoxZ);
-        var colour = decal.Color.LinearRgb;
-        block.Colour = new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1));
+        var colour = decal.Tint.LinearRgb;
+        block.Colour = new Vector4(colour, Math.Clamp(decal.Tint.A, 0, 1));
         block.Pictures = new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.SurfaceTexture), NoPicture, NoPicture);
         block.Blends = new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1), Math.Clamp(decal.MetallicBlend, 0, 1), Math.Clamp(decal.OcclusionBlend, 0, 1), 0);
         foreach (var slot in scene.BentSlots)

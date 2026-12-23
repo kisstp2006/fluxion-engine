@@ -19,12 +19,12 @@ namespace Fluxion.Plugins.Navigation;
 /// A <see cref="NavigationAgent3D"/>'s way is found when it is asked where to go next (<see cref="NextPathPosition"/>)
 /// and found again when its target moves, it strays further than its path max distance from it, or an obstacle that
 /// affects ways has moved. Corners nearer than its path desired distance are passed, a link's start with
-/// <see cref="NavigationAgent3DLinkReached"/>; within its target desired distance of the end it has finished.
+/// <see cref="NavigationAgent3D.LinkReached"/>; within its target desired distance of the end it has finished.
 /// Distances are on the ground: an agent's middle is above the floor its way is on.
 ///
 /// An agent with avoidance gives the velocity it wants to <see cref="SetVelocity"/>; at the end of each fixed step each
 /// is given the nearest velocity that keeps out of the others' way, and out of the way of each
-/// <see cref="NavigationObstacle3D"/>, which does not turn for it, in <see cref="NavigationAgent3DVelocityComputed"/>,
+/// <see cref="NavigationObstacle3D"/>, which does not turn for it, in <see cref="NavigationAgent3D.VelocityComputed"/>,
 /// before the physics step.</summary>
 public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<NavigationWorld3D>
 {
@@ -324,7 +324,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         state.FinishedSaid = false;
         agent.Reached = false;
         agent.Finished = state.Path.Count == 0;
-        World.Messages.Send(entity, new NavigationAgent3DPathChanged());
+        World.Messages.Send(entity, new NavigationAgent3D.PathChanged());
     }
 
     /// <summary>Where the agent on <paramref name="entity"/> should head next: the next corner of its way, or where it
@@ -336,7 +336,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         var state = StateOf(entity);
         var stale = !state.Found || Vector3.Distance(state.Target, agent.TargetPosition) > TargetMoved;
         if (!stale && state.Next > 0 && state.Next < state.Path.Count && !agent.Finished)
-            stale = OffLeg(at, state.Path[state.Next - 1], state.Path[state.Next]) > agent.PathMaxDistance;
+            stale = OffLeg(at, state.Path[state.Next - 1], state.Path[state.Next]) > agent.MaxPathDistance;
         // An obstacle that affects ways has moved: found again at once where one stands on what is left of the way,
         // and now and then otherwise, for a shorter way where one has gone.
         if (!stale && state.MovesSeen != _obstacleMoves)
@@ -353,7 +353,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
                 var link = (Start: path[state.Next], End: path[state.Next + 1]);
                 var said = state.Crossing is { } crossing && Vector3.Distance(crossing.Start, link.Start) < SameLink
                            && Vector3.Distance(crossing.End, link.End) < SameLink;
-                if (!said) World.Messages.Send(entity, new NavigationAgent3DLinkReached(link.Start, link.End));
+                if (!said) World.Messages.Send(entity, new NavigationAgent3D.LinkReached(link.Start, link.End));
                 state.Crossing = link;
             }
             if (mark.Kind == PathMarkKind.LinkEnd) state.Crossing = null;
@@ -389,12 +389,12 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         if (reached && !state.ReachedSaid)
         {
             state.ReachedSaid = true;
-            World.Messages.Send(entity, new NavigationAgent3DTargetReached());
+            World.Messages.Send(entity, new NavigationAgent3D.TargetReached());
         }
         if (!state.FinishedSaid)
         {
             state.FinishedSaid = true;
-            World.Messages.Send(entity, new NavigationAgent3DNavigationFinished());
+            World.Messages.Send(entity, new NavigationAgent3D.NavigationFinished());
         }
         return at;
     }
@@ -426,7 +426,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
         _agents.TryGetValue(entity, out var state) ? CollectionsMarshal.AsSpan(state.Path) : [];
 
     /// <summary>The agent wants to go at <paramref name="velocity"/>: what keeps it out of the others' way comes back in
-    /// <see cref="NavigationAgent3DVelocityComputed"/> at the end of this fixed step, the same velocity when it has no
+    /// <see cref="NavigationAgent3D.VelocityComputed"/> at the end of this fixed step, the same velocity when it has no
     /// avoidance.</summary>
     public void SetVelocity(EntityId entity, Vector3 velocity)
     {
@@ -506,7 +506,7 @@ public sealed partial class NavigationWorld3D : WorldModule, IScriptCurrent<Navi
             state.Wanted = null;
             var velocity = state.CrowdIndex >= 0 ? new Vector3(_safe[state.CrowdIndex].X, wanted.Y, _safe[state.CrowdIndex].Y) : wanted;
             state.Velocity = velocity;
-            World.Messages.Send(state.Entity, new NavigationAgent3DVelocityComputed(velocity));
+            World.Messages.Send(state.Entity, new NavigationAgent3D.VelocityComputed(velocity));
         }
     }
 

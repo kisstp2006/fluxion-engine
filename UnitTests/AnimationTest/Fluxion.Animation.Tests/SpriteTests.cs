@@ -7,7 +7,7 @@ using Fluxion.Core.Graphics;
 using Fluxion.Core.World;
 using Fluxion.Renderer2D;
 using static Fluxion.Animation.Tests.Checks;
-using SpriteFinished = Fluxion.Renderer2D.AnimationFinished;
+using SpriteFinished = Fluxion.Renderer2D.AnimatedSprite2D.Finished;
 
 namespace Fluxion.Animation.Tests;
 
@@ -47,15 +47,15 @@ internal static class SpriteTests
         public void Listen(GameWorld world, Entity entity)
         {
             world.Messages.Connect(entity.Id, (Entity _, in SpriteFinished _) => _letters.Append('f'));
-            world.Messages.Connect(entity.Id, (Entity _, in AnimationLooped _) => _letters.Append('l'));
-            world.Messages.Connect(entity.Id, (Entity _, in FrameChanged _) => _letters.Append('n'));
+            world.Messages.Connect(entity.Id, (Entity _, in AnimatedSprite2D.Looped _) => _letters.Append('l'));
+            world.Messages.Connect(entity.Id, (Entity _, in AnimatedSprite2D.FrameChanged _) => _letters.Append('n'));
         }
     }
 
     private sealed record Strip(GameApplication Application, GameWorld World, SpriteFramesId Frames, Entity Sprite, Heard Heard)
     {
         public ref AnimatedSprite2D Of => ref Sprite.Get<AnimatedSprite2D>().Value;
-        public ref Sprite Drawn => ref Sprite.Get<Sprite>().Value;
+        public ref Sprite2D Drawn => ref Sprite.Get<Sprite2D>().Value;
     }
 
     /// <summary>A strip of four cells, each four texels square, in four animations at four frames a second.</summary>
@@ -74,7 +74,7 @@ internal static class SpriteTests
     {
         var (application, world) = Apps.QuarterSecondApp();
         var frames = Rigged(application);
-        var sprite = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite(), made(frames));
+        var sprite = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite2D(), made(frames));
         var heard = new Heard();
         heard.Listen(world, sprite);
         return new Strip(application, world, frames, sprite, heard);
@@ -123,7 +123,7 @@ internal static class SpriteTests
         Check(it.Of.Frame == 0, "at the first");
         it.World.Step();
         Check(!it.Of.Playing && it.Of.Frame == 0 && it.Heard.Said() == "nnf", "a one-shot backwards finishes on the first");
-        it.Of.SpeedScale = -1;
+        it.Of.Speed = -1;
         it.Of.Play(Walk, 1, false, WalkFrames);
         it.World.Step();
         Check(it.Of.Frame == 3 && it.Heard.Said() == "ln", "a negative scale plays backwards, round to the last");
@@ -175,27 +175,27 @@ internal static class SpriteTests
     private static void TheSpriteShowsItsFrame()
     {
         var (application, world) = Apps.QuarterSecondApp();
-        var animated = new AnimatedSprite2D { SpriteFrames = Rigged(application), Frame = 1, Offset = new Vector2(1, -2), FlipH = true };
-        var entity = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite { Tint = new Color(1, 0, 0, 1), Layer = 3 }, animated);
+        var animated = new AnimatedSprite2D { SpriteFrames = Rigged(application), Frame = 1, Offset = new Vector2(1, -2), FlipX = true };
+        var entity = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite2D { Tint = new Color(1, 0, 0, 1), SortLayer = 3 }, animated);
         world.Step();
-        var drawn = entity.Get<Sprite>().Value;
+        var drawn = entity.Get<Sprite2D>().Value;
         Check(drawn.Region.U0 == 0.25f && drawn.Region.U1 == 0.5f, "its frame's part of the sheet");
-        Check(drawn.FlipH && !drawn.FlipV && drawn.ShownRegion.U0 == 0.5f, "flipped");
+        Check(drawn.FlipX && !drawn.FlipY && drawn.ShownRegion.U0 == 0.5f, "flipped");
         Check(drawn.Width == 4 && drawn.Height == 4, "its frame's size");
         Check(drawn.PivotX == 0.25f && drawn.PivotY == 1, "its pivot moved by its offset");
-        Check(drawn.Layer == 3 && drawn.Tint.G == 0, "what is the sprite's own stays its own");
+        Check(drawn.SortLayer == 3 && drawn.Tint.G == 0, "what is the sprite's own stays its own");
         ref var sprite = ref entity.Get<AnimatedSprite2D>().Value;
         sprite.Centered = false;
         sprite.Offset = Vector2.Zero;
-        sprite.FlipH = false;
-        sprite.FlipV = true;
+        sprite.FlipX = false;
+        sprite.FlipY = true;
         world.Step();
-        drawn = entity.Get<Sprite>().Value;
-        Check(drawn.PivotX == 0 && !drawn.FlipH && drawn.FlipV, "from its corner, flipped the other way");
+        drawn = entity.Get<Sprite2D>().Value;
+        Check(drawn.PivotX == 0 && !drawn.FlipX && drawn.FlipY, "from its corner, flipped the other way");
         Check(drawn.ShownRegion.V0 == 1 && drawn.ShownRegion.V1 == 0, "shown upside down");
         entity.Get<AnimatedSprite2D>().Value.SpriteFrames = SpriteFramesId.None;
         world.Step();
-        drawn = entity.Get<Sprite>().Value;
+        drawn = entity.Get<Sprite2D>().Value;
         Check(drawn.Width == 0 && drawn.Region.U1 == 0, "with nothing to show, nothing, not a white texel");
     }
 
@@ -225,7 +225,7 @@ internal static class SpriteTests
     {
         var (application, world) = Apps.QuarterSecondApp();
         var library = application.Resources.Add("hero.anim", AnimationFile.Read(JumpText, "hero.anim"));
-        var hero = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite(), AnimatedSprite2D.Autoplaying(Rigged(application), Walk));
+        var hero = world.Spawn(Fluxion.Renderer2D.Transform2D.At(0, 0), new Sprite2D(), AnimatedSprite2D.Autoplaying(Rigged(application), Walk));
         hero.Add(AnimationPlayer.Of(library));
         Apps.Steps(world, 2);
         Check(hero.Get<AnimatedSprite2D>().Value.Frame == 1, "walking");
@@ -233,7 +233,7 @@ internal static class SpriteTests
         world.Step();
         Check(hero.Get<AnimatedSprite2D>().Value.Animation == Swing, "the jump switched its frames");
         Near(-7.5f, hero.Get<Fluxion.Renderer2D.Transform2D>().Value.Y, "up a quarter of a second in, along quad_out");
-        Check(hero.Get<Sprite>().Value.Width == 4, "and shows a frame of them");
+        Check(hero.Get<Sprite2D>().Value.Width == 4, "and shows a frame of them");
         Apps.Steps(world, 3);
         Check(hero.Get<AnimatedSprite2D>().Value.Animation == Walk && hero.Get<Fluxion.Renderer2D.Transform2D>().Value.Y == 0, "landed, walking again");
         Check(hero.Get<AnimatedSprite2D>().Value.Playing, "its frames still playing");

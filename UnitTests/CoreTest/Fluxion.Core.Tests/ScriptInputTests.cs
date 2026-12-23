@@ -97,7 +97,7 @@ internal static partial class Program
         world.Spawn().AddScript(new Listener(heard, "last"));
 
         input.BeginFrame();
-        input.Pads.ReadSlot(1, connected: true, Pads.ButtonBit(GamepadButton.A), RestingAxes);
+        input.Gamepads.ReadSlot(1, connected: true, Gamepads.ButtonBit(GamepadButton.A), RestingAxes);
         input.Apply(ButtonEvent(MouseButton.Left, KeyAction.Press, 10, 20));
         input.Apply(KeyEvent(Key.Space, KeyAction.Press));
         input.Apply(KeyEvent(Key.Q, KeyAction.Press));

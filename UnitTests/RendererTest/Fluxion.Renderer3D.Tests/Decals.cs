@@ -66,7 +66,7 @@ static class Decals
     }
 
     /// <summary>A decal of <paramref name="decal"/> whose box's middle is on the wall at x, y, shone onto it.</summary>
-    private static Entity Lay(Stage stage, Decal decal, float x = 0, float y = 0) => stage.World.Spawn(Transform3D.At(x, y, 0.05f), decal);
+    private static Entity Lay(Stage stage, Decal3D decal, float x = 0, float y = 0) => stage.World.Spawn(Transform3D.At(x, y, 0.05f), decal);
 
     /// <summary>A square mesh decal of <paramref name="material"/>, <paramref name="side"/> across, on the wall at x, y
     /// (or <paramref name="z"/> in front of it).</summary>
@@ -75,7 +75,7 @@ static class Decals
     {
         var mesh = stage.Mesh($"decal square {x} {y} {z} {sortOrder}", Mesh3D.Plane(side, material));
         return stage.World.Spawn(new Transform3D { Position = new Vector3(x, y, z), Rotation = FacingCamera, Scale = Vector3.One },
-            new MeshDecal { Mesh = mesh, SortOrder = sortOrder, ColorBlend = colorBlend });
+            new MeshDecal3D { Mesh = mesh, SortOrder = sortOrder, ColorBlend = colorBlend });
     }
 
     private static float[] Draw(Stage stage, int frames = 2)
@@ -135,13 +135,13 @@ static class Decals
     private static void Colour(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = WallStage(graphics, files, path);
-        var decal = Lay(stage, new Decal { Color = Opaque(Red) });
+        var decal = Lay(stage, new Decal3D { Tint = Opaque(Red) });
         var picture = Draw(stage);
         var middle = Around(stage, picture, Vector3.Zero);
         check(Close(middle, Red), $"{path}: a red decal makes the wall red under its middle ({Said(middle)})");
         var past = Around(stage, picture, new Vector3(1.5f, 0, 0));
         check(Close(past, Grey), $"{path}: and leaves the wall grey past its box ({Said(past)})");
-        decal.Get<Decal>().Value.Color = Opaque(Red, 0.5f);
+        decal.Get<Decal3D>().Value.Tint = Opaque(Red, 0.5f);
         middle = Around(stage, Draw(stage), Vector3.Zero);
         var half = Vector3.Lerp(Grey, Red, 0.5f);
         check(Close(middle, half), $"{path}: at half its alpha, half way to red: {Said(half)} ({Said(middle)})");
@@ -153,7 +153,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path);
         var halves = Picture(stage, "halves", 16, (x, _) => x < 8 ? ((byte)0, (byte)0, (byte)255, (byte)255) : ((byte)0, (byte)0, (byte)255, (byte)0));
-        Lay(stage, new Decal { Texture = halves, Size = new Vector3(2, 2, 0.5f) });
+        Lay(stage, new Decal3D { Texture = halves, Size = new Vector3(2, 2, 0.5f) });
         var picture = Draw(stage);
         var left = Around(stage, picture, new Vector3(-0.5f, 0, 0));
         var right = Around(stage, picture, new Vector3(0.5f, 0, 0));
@@ -165,7 +165,7 @@ static class Decals
     private static void Emission(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = WallStage(graphics, files, path);
-        Lay(stage, new Decal { Color = Opaque(Red, 0), Emission = Color.White, EmissionIntensity = 2, EmissionBlend = 1 });
+        Lay(stage, new Decal3D { Tint = Opaque(Red, 0), EmissionColor = Color.White, EmissionIntensity = 2, EmissionBlend = 1 });
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         var expected = Grey + new Vector3(2);
         check(Close(middle, expected), $"{path}: an emitting decal adds its light to the wall's: {Said(expected)} ({Said(middle)})");
@@ -177,7 +177,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path, sun: 0, ambient: 1);
         var quarter = Picture(stage, "quarter", 4, (_, _) => ((byte)64, (byte)255, (byte)255, (byte)255), linear: true);
-        Lay(stage, new Decal { Color = Opaque(Red, 0), SurfaceTexture = quarter, OcclusionBlend = 1 });
+        Lay(stage, new Decal3D { Tint = Opaque(Red, 0), SurfaceTexture = quarter, OcclusionBlend = 1 });
         var picture = Draw(stage);
         var wall = Around(stage, picture, new Vector3(1.5f, 0, 0));
         var middle = Around(stage, picture, Vector3.Zero);
@@ -190,10 +190,10 @@ static class Decals
     private static void Metal(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = WallStage(graphics, files, path);
-        var decal = Lay(stage, new Decal { Color = Opaque(Red, 0), Metallic = 1, MetallicBlend = 1, Roughness = 0.2f, RoughnessBlend = 1 });
+        var decal = Lay(stage, new Decal3D { Tint = Opaque(Red, 0), Metallic = 1, MetallicBlend = 1, Roughness = 0.2f, RoughnessBlend = 1 });
         var smooth = Around(stage, Draw(stage), Vector3.Zero);
         check(Limit.Above(smooth.Y, WallGrey * 4), $"{path}: a smooth metal decal mirrors the sun ({Said(smooth)})");
-        decal.Get<Decal>().Value.RoughnessBlend = 0;
+        decal.Get<Decal3D>().Value.RoughnessBlend = 0;
         var rough = Around(stage, Draw(stage), Vector3.Zero);
         check(Limit.Below(rough.Y, WallGrey * 0.9f), $"{path}: a metal decal on a rough wall loses its diffuse light ({Said(rough)})");
     }
@@ -204,7 +204,7 @@ static class Decals
         using var stage = WallStage(graphics, files, path);
         var across = (byte)MathF.Round((MathF.Sin(MathF.PI / 3) * 0.5f + 0.5f) * 255);
         var tilted = Picture(stage, "tilted", 4, (_, _) => (across, (byte)128, (byte)255, (byte)255), linear: true);
-        Lay(stage, new Decal { Color = Opaque(Red, 0), NormalTexture = tilted, NormalBlend = 1 });
+        Lay(stage, new Decal3D { Tint = Opaque(Red, 0), NormalTexture = tilted, NormalBlend = 1 });
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         var expected = Grey * 0.5f;
         check(Close(middle, expected, 0.08f), $"{path}: a decal's normal map tilts the wall from the sun: {Said(expected)} ({Said(middle)})");
@@ -215,7 +215,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path);
         stage.World.Spawn(new Transform3D { Position = new Vector3(0, 0, 0.05f), Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) },
-            new Decal { Color = Opaque(Red) });
+            new Decal3D { Tint = Opaque(Red) });
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         check(Close(middle, Grey), $"{path}: a decal facing away from a surface lays nothing on it ({Said(middle)})");
     }
@@ -225,14 +225,14 @@ static class Decals
     private static void Order(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = WallStage(graphics, files, path);
-        var red = Lay(stage, new Decal { Color = Opaque(Red), SortOrder = 1 });
-        var blue = Lay(stage, new Decal { Color = Opaque(Blue) });
+        var red = Lay(stage, new Decal3D { Tint = Opaque(Red), SortOrder = 1 });
+        var blue = Lay(stage, new Decal3D { Tint = Opaque(Blue) });
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         check(Close(middle, Red), $"{path}: the decal of the higher sort order is laid on top, though drawn first ({Said(middle)})");
-        blue.Get<Decal>().Value.SortOrder = 2;
+        blue.Get<Decal3D>().Value.SortOrder = 2;
         middle = Around(stage, Draw(stage), Vector3.Zero);
         check(Close(middle, Blue), $"{path}: and when the other's order is raised past it, the other is ({Said(middle)})");
-        red.Get<Decal>().Value.SortOrder = 2;
+        red.Get<Decal3D>().Value.SortOrder = 2;
         middle = Around(stage, Draw(stage), Vector3.Zero);
         check(Close(middle, Blue), $"{path}: of one order, the one drawn later is on top ({Said(middle)})");
     }
@@ -243,7 +243,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path);
         stage.World.AddSystem<AgeDecals>();
-        var decal = Lay(stage, new Decal { Color = Opaque(Red), Lifetime = 2, Fade = 1, Age = 1.5f });
+        var decal = Lay(stage, new Decal3D { Tint = Opaque(Red), Lifetime = 2, Fade = 1, Age = 1.5f });
         var middle = Around(stage, Draw(stage), Vector3.Zero);
         var half = Vector3.Lerp(Grey, Red, 0.5f);
         check(Close(middle, half), $"{path}: half a second from its end, a decal is half faded: {Said(half)} ({Said(middle)})");
@@ -264,7 +264,7 @@ static class Decals
         using var stage = WallStage(graphics, files, path);
         for (var row = 0; row < Down; row++)
             for (var column = 0; column < Across; column++)
-                Lay(stage, new Decal { Color = Opaque((row + column) % 2 == 0 ? Red : Blue), Size = new Vector3(Step, Step, 0.5f) * 1.6f },
+                Lay(stage, new Decal3D { Tint = Opaque((row + column) % 2 == 0 ? Red : Blue), Size = new Vector3(Step, Step, 0.5f) * 1.6f },
                     (column - Across / 2 + 0.5f) * Step, (row - Down / 2 + 0.5f) * Step);
         var picture = Draw(stage);
         var (right, wrong) = (0, "");
@@ -319,7 +319,7 @@ static class Decals
         check(Close(middle, Red), $"{path}: the mesh decal of the higher sort order is laid on top ({Said(middle)})");
         var edge = Around(stage, picture, new Vector3(0.8f, 0, 0));
         check(Close(edge, Blue), $"{path}: the other shows past it ({Said(edge)})");
-        Lay(stage, new Decal { Color = Opaque(Blue) });
+        Lay(stage, new Decal3D { Tint = Opaque(Blue) });
         middle = Around(stage, Draw(stage), Vector3.Zero);
         check(Close(middle, Blue), $"{path}: box decals are laid over the mesh decals ({Said(middle)})");
     }
@@ -353,7 +353,7 @@ static class Decals
             {
                 var along = (at / Abreast + 0.5f) / places * (span - 2) + 1;
                 stage.World.Spawn(new Transform3D { Position = new Vector3(along, 0, row + (at % Abreast - 1) * Apart), Rotation = down, Scale = Vector3.One },
-                    new Decal { Color = red, Size = new Vector3(DotSide, DotSide, Depth) });
+                    new Decal3D { Tint = red, Size = new Vector3(DotSide, DotSide, Depth) });
             }
             return;
         }
@@ -378,9 +378,9 @@ static class Decals
             {
                 var place = new Vector3(roomX * room + (at % across + 0.5f) * step, 0, row - room / 2 + (at / across + 0.5f) * step);
                 stage.World.Spawn(new Transform3D { Position = place, Rotation = down, Scale = Vector3.One },
-                    new Decal
+                    new Decal3D
                     {
-                        Texture = dot, Color = colours[laid % colours.Length], Size = new Vector3(step * Covered, step * Covered, Depth),
+                        Texture = dot, Tint = colours[laid % colours.Length], Size = new Vector3(step * Covered, step * Covered, Depth),
                         NormalTexture = bumps, Roughness = 0.3f, RoughnessBlend = 1,
                     });
             }
@@ -408,7 +408,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path);
         var card = Hung(stage);
-        var decal = stage.World.Spawn(Transform3D.At(0, 0, CardZ + 0.05f), new Decal { Color = Opaque(Red), Targets = DecalTargets3D.Characters });
+        var decal = stage.World.Spawn(Transform3D.At(0, 0, CardZ + 0.05f), new Decal3D { Tint = Opaque(Red), Targets = DecalTargets3D.Characters });
         var middle = Around(stage, Draw(stage), new Vector3(0, 0, CardZ));
         check(Close(middle, Red), $"{path}: a decal for characters is stamped red on a bent card ({Said(middle)})");
         stage.Deformations.Bones(card.Id, 1)[0] = Matrix4x4.CreateTranslation(Moved, 0, 0);
@@ -430,7 +430,7 @@ static class Decals
         stage.World.AddSystem<AgeDecals>();
         Hung(stage);
         var decal = stage.World.Spawn(Transform3D.At(0, 0, CardZ + 0.05f),
-            new Decal { Color = Opaque(Red), Targets = DecalTargets3D.Characters, Lifetime = 2, Fade = 1, Age = 1.5f });
+            new Decal3D { Tint = Opaque(Red), Targets = DecalTargets3D.Characters, Lifetime = 2, Fade = 1, Age = 1.5f });
         var middle = Around(stage, Draw(stage), new Vector3(0, 0, CardZ));
         var half = Vector3.Lerp(Grey, Red, 0.5f);
         check(Close(middle, half), $"{path}: a stamp fades as its decal does: {Said(half)} ({Said(middle)})");
@@ -445,7 +445,7 @@ static class Decals
     {
         using var stage = WallStage(graphics, files, path);
         Hung(stage);
-        Lay(stage, new Decal { Color = Opaque(Red), Size = new Vector3(12, 12, 2) });
+        Lay(stage, new Decal3D { Tint = Opaque(Red), Size = new Vector3(12, 12, 2) });
         var picture = Draw(stage);
         var card = Around(stage, picture, new Vector3(0, 0, CardZ));
         var wall = Around(stage, picture, new Vector3(Moved, 0, 0));
@@ -497,7 +497,7 @@ static class Decals
         var plain = Around(stage, Draw(stage, 3), chest);
         var facing = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, -front, Vector3.UnitY));
         stage.World.Spawn(new Transform3D { Position = chest, Rotation = facing, Scale = Vector3.One },
-            new Decal { Color = Opaque(Red), Size = new Vector3(0.12f, 0.12f, 0.3f), Targets = DecalTargets3D.Characters });
+            new Decal3D { Tint = Opaque(Red), Size = new Vector3(0.12f, 0.12f, 0.3f), Targets = DecalTargets3D.Characters });
         var stamped = Around(stage, Draw(stage), chest);
         check(Limit.Above(stamped.X, stamped.Y * 2) && Limit.Above(stamped.X, stamped.Z * 2) && Limit.Above(Vector3.Distance(stamped, plain), 0.05f),
             $"{path}: a decal for characters is stamped red on the avatar's chest ({Said(plain)} to {Said(stamped)})");

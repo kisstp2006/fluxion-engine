@@ -36,7 +36,7 @@ internal static partial class Program
                 case 5 when one.Has<Transform3D>(): one.Remove<Transform3D>(); break;
                 case 5: one.Add(Transform3D.At(Somewhere())); break;
                 case 6:
-                    one.Destroy();
+                    one.Despawn();
                     things.RemoveAll(thing => !thing.IsAlive);
                     while (things.Count < Things) things.Add(Thing());
                     break;

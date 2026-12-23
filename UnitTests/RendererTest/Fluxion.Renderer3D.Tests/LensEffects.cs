@@ -273,7 +273,7 @@ static class LensEffects
         plain = stage.DrawInto(target, 4);
         var throughAir = Ghost(flared, plain, graphics, new Vector2(x, y), 1.6f);
         check(Limit.AtLeast(throughAir, opposite * 0.3f) && Limit.AtMost(throughAir, opposite), $"{path}: and in a sky as much of it as the air lets through ({throughAir:0.###})");
-        sky.Destroy();
+        sky.Despawn();
         Set(stage, new Lens3D { Flare = 1 });
         stage.Camera.Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI);
         var behind = stage.DrawInto(target, 2);

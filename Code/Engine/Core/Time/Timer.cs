@@ -15,12 +15,12 @@ public enum TimerClock : byte
     Update,
 }
 
-/// <summary>A countdown on an entity that sends it a <see cref="TimerTimeout"/> when it runs out: once, or again every
+/// <summary>A countdown on an entity that sends it a <see cref="Timer.Timeout"/> when it runs out: once, or again every
 /// <see cref="WaitTime"/>. Heard before the game's systems of its clock's phase, so what it starts happens in the step
 /// it ran out in.
 /// <code>
 /// var ball = world.Spawn(new Timer { WaitTime = 1.2f, OneShot = true, Autostart = true, Clock = TimerClock.Fixed });
-/// ball.Connect((Entity entity, in TimerTimeout _) => Serve(entity));
+/// ball.Connect((Entity entity, in Timer.Timeout _) => Serve(entity));
 /// </code></summary>
 [Component(Name = "Timer", SnakeCaseFields = true)]
 [ScriptApi]
@@ -51,11 +51,10 @@ public struct Timer
     public void Stop() => TimeLeft = 0;
 
     public readonly bool IsStopped => TimeLeft <= 0;
-}
 
-/// <summary>A <see cref="Timer"/> ran out.</summary>
-[Message]
-public readonly record struct TimerTimeout;
+    /// <summary>A <see cref="Timer"/> ran out.</summary>
+    [Message] public readonly record struct Timeout;
+}
 
 /// <summary>What counts the timers of one clock: the world's own, first in its phase.</summary>
 public abstract class TimerCounting(TimerClock clock) : GameSystem
@@ -86,7 +85,7 @@ public abstract class TimerCounting(TimerClock clock) : GameSystem
                 _fired.Add(entities[row]);
             }
         }
-        foreach (var entity in _fired) World.Messages.Send(entity, new TimerTimeout());
+        foreach (var entity in _fired) World.Messages.Send(entity, new Timer.Timeout());
         _fired.Clear();
     }
 }

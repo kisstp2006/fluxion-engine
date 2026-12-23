@@ -94,13 +94,13 @@ public sealed class Scene3D : WorldModule
         return true;
     }
 
-    /// <summary>The world's background, from its <see cref="World3D"/>; null for none.</summary>
+    /// <summary>The world's background, from its <see cref="Background3D"/>; null for none.</summary>
     public Vector4? Background
     {
         get
         {
-            foreach (var chunk in World.Entities.Query<World3D>())
-                if (chunk.Length > 0) return chunk.Column<World3D>(0)[0].Background;
+            foreach (var chunk in World.Entities.Query<Background3D>())
+                if (chunk.Length > 0) return chunk.Column<Background3D>(0)[0].Color;
             return null;
         }
     }

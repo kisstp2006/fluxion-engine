@@ -66,7 +66,7 @@ public struct ToonLighting3D
     public bool LineArt = true;
     /// <summary>The line's width in pixels a metre away, narrower further, and the widest it is drawn.</summary>
     public float LineWidth = 1.5f;
-    public float LineWidest = 2;
+    [SavedAs("line_widest")] public float MaxLineWidth = 2;
     /// <summary>The share of the depth something nearer must be in front by to make a line.</summary>
     public float LineDepth = 0.04f;
     /// <summary>The turn between two normals that makes a crease's line, one less its cosine; nought for none.</summary>

@@ -41,7 +41,7 @@ internal static class ModelTests
         var worstBind = 0f;
         foreach (var skeleton in rig.Skeletons)
         {
-            var entity = skeleton.Node >= 0 ? root.Find(nodes.Paths[skeleton.Node]) : root;
+            var entity = skeleton.Node >= 0 ? root.FindPath(nodes.Paths[skeleton.Node]) : root;
             var pose = poses.Of(entity.Id)!;
             var placed = skeleton.Node >= 0 ? nodes.Rests[skeleton.Node] : BoneTransform.Identity;
             for (var bone = 0; bone < pose.Skeleton.Count; bone++)
@@ -86,7 +86,7 @@ internal static class ModelTests
         InSteps(world, model, character);
         var nodes = model.Rig.Nodes;
         var skeletonNode = model.Rig.Skeletons[0].Node;
-        var rigEntity = skeletonNode >= 0 ? character.Find(nodes.Paths[skeletonNode]) : character;
+        var rigEntity = skeletonNode >= 0 ? character.FindPath(nodes.Paths[skeletonNode]) : character;
         world.Step();
         BonesAtRest(world, model, character, "the FBX", bindsAtRest: false);
         var pose = world.ModuleOrAdd<SkeletonPoses>().Of(rigEntity.Id)!;
@@ -143,10 +143,10 @@ internal static class ModelTests
         }
         var (made, wanted) = (Told(spawning.Root), Told(whole));
         Check(steps > 2 && spawning.Progress == 1 && made[made.IndexOf('(')..] == wanted[wanted.IndexOf('(')..], $"a model made in {steps} steps is the one made at once");
-        spawning.Root.Destroy();
+        spawning.Root.Despawn();
         var left = ModelScenes.SpawnInSteps(world, model, "Unwanted");
         left.Continue(TimeSpan.Zero);
-        left.Root.Destroy();
+        left.Root.Despawn();
         Check(left.Continue(TimeSpan.Zero) && left.Finished, "one whose root is gone is done with");
     }
 
@@ -178,7 +178,7 @@ internal static class ModelTests
         {
             var place = Rig.PlaceOf(bone)!.Value;
             var nodes = Model.Rig.Nodes;
-            var entity = Root.Find(place.Path);
+            var entity = Root.FindPath(place.Path);
             var pose = World.ModuleOrAdd<SkeletonPoses>().Of(entity.Id)!;
             var global = BoneTransform.FromMatrix(pose.Globals[pose.Skeleton.Find(place.Bone)]);
             var skeleton = Model.Rig.Skeletons.First(held => held.Node < 0 ? place.Path.Length == 0 : nodes.Paths[held.Node] == place.Path);
@@ -251,7 +251,7 @@ internal static class ModelTests
         world.Step();
         Check(root.Get<Expressions3D>().Value.Blink == 1, "unmasked, the layer blinks the eyes");
         ExpressionsMoveMorphs(it);
-        layer.Destroy();
+        layer.Despawn();
 
         EyesLook(it);
         SpringsSwing(it);
@@ -266,7 +266,7 @@ internal static class ModelTests
         if (blink < 0) return;
         foreach (var bind in set.Expressions[blink].Morphs)
         {
-            var weights = it.Root.Find(bind.Path).Get<MorphWeights3D>().Value;
+            var weights = it.Root.FindPath(bind.Path).Get<MorphWeights3D>().Value;
             Near(MathF.Min(1, bind.Weight), weights.Weights[bind.Index], $"the blink's morph {bind.Index} of {bind.Path}", 1e-4f);
         }
     }
@@ -296,7 +296,7 @@ internal static class ModelTests
             var turns = new Quaternion[joints.Length];
             for (var at = 0; at < joints.Length; at++)
             {
-                var pose = poses.Of(it.Root.Find(joints[at].Place.Path).Id)!;
+                var pose = poses.Of(it.Root.FindPath(joints[at].Place.Path).Id)!;
                 turns[at] = pose.Locals[pose.Skeleton.Find(joints[at].Place.Bone)].Rotation;
                 Check(float.IsFinite(turns[at].X + turns[at].Y + turns[at].Z + turns[at].W), "a spring's turn is a number");
             }

@@ -271,12 +271,12 @@ internal sealed class ToonRenderer3D : IDisposable
             if (!_seen[slot]) _characters[slot] = EntityId.None;
         var lineScale = height / LineHeight;
         LineArt = settings.LineArt && settings.LineWidth > 0 && settings.LineStrength > 0;
-        LineReach = MathF.Max(MathF.Floor(settings.LineWidest * lineScale + 0.5f), 1);
+        LineReach = MathF.Max(MathF.Floor(settings.MaxLineWidth * lineScale + 0.5f), 1);
         var header = MemoryMarshal.Cast<byte, Vector4>(_block.AsSpan(0, HeaderBytes));
         header[0] = new Vector4(MathF.Max(settings.Bands, 0), MathF.Max(settings.Floor, 0), settings.OwnTonemap ? (float)settings.Tonemap : -1, 0);
         header[1] = new Vector4(settings.LineWidth * lineScale, MathF.Max(settings.LineDepth, Least.Near), MathF.Max(settings.LineCrease, 0),
             Math.Clamp(settings.LineStrength, 0, 1));
-        header[2] = new Vector4(settings.LineColor.LinearRgb, settings.LineWidest * lineScale);
+        header[2] = new Vector4(settings.LineColor.LinearRgb, settings.MaxLineWidth * lineScale);
         header[3] = new Vector4(night, mainSun, 0, 0);
         MemoryMarshal.AsBytes(_texels.AsSpan()).CopyTo(_block.AsSpan(HeaderBytes));
         _device.UpdateBuffer<byte>(_blockBuffer, 0, _block);

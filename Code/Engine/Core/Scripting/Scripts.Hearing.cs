@@ -8,9 +8,9 @@ namespace Fluxion.Core.Scripting;
 /// <summary>A script that hears <typeparamref name="TMessage"/> sent to its entity: connected for it when it starts,
 /// by what Fluxion.Core.Generators writes, and let go when it stops.
 /// <code>
-/// public sealed class Door : Script, IHears&lt;TimerTimeout&gt;, IHears&lt;Opened&gt;
+/// public sealed class Door : Script, IHears&lt;Timer.Timeout&gt;, IHears&lt;Opened&gt;
 /// {
-///     public void OnMessage(in TimerTimeout message) => Open = !Open;
+///     public void OnMessage(in Timer.Timeout message) => Open = !Open;
 ///     public void OnMessage(in Opened message) => Speed = message.Speed;
 /// }
 /// </code></summary>

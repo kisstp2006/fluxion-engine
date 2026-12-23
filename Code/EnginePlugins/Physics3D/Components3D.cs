@@ -23,7 +23,7 @@ public enum MotionMode3D : byte { Grounded, Floating }
 [Component(Name = "RigidBody3D", SnakeCaseFields = true)]
 public struct RigidBody3D
 {
-    public BodyKind3D Type = BodyKind3D.Dynamic;
+    [SavedAs("type")] public BodyKind3D Kind = BodyKind3D.Dynamic;
     /// <summary>Metres a second.</summary>
     public Vector3 LinearVelocity;
     /// <summary>Radians a second about each axis.</summary>
@@ -74,6 +74,13 @@ public struct Collider3D
     public static Collider3D Cylinder(float radius, float height) => new() { Shape = ColliderShape3D.Cylinder, Radius = radius, Height = height };
     public static Collider3D Convex(AssetId mesh) => new() { Shape = ColliderShape3D.Convex, Mesh = mesh };
     public static Collider3D Triangles(AssetId mesh) => new() { Shape = ColliderShape3D.Mesh, Mesh = mesh };
+
+    /// <summary>Sent to a body, an area or a collider's own static body as one of its colliders begins touching another
+    /// object's: the other object, the two colliders, and whether either is a sensor.</summary>
+    [Message] public readonly record struct ContactBegan(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
+
+    /// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
+    [Message] public readonly record struct ContactEnded(EntityId Body, EntityId OwnCollider, EntityId Collider, bool Sensor);
 }
 
 /// <summary>A joint between this entity's body and <see cref="Connected"/>'s, or the world when that is none. Each
@@ -113,7 +120,7 @@ public struct CharacterBody3D
     public Vector3 UpDirection = Vector3.UnitY;
     public MotionMode3D MotionMode;
     /// <summary>How steep a floor may be, in radians: steeper is a wall.</summary>
-    public float FloorMaxAngle = MathF.PI / 4;
+    [SavedAs("floor_max_angle")] public float MaxFloorAngle = MathF.PI / 4;
     /// <summary>How far down it looks for the floor it walked off, to keep to it.</summary>
     public float FloorSnapLength = 0.1f;
     /// <summary>Stands still on a slope rather than sliding down it.</summary>
@@ -141,6 +148,26 @@ public struct Area3D
     public bool Monitorable = true;
 
     public Area3D() { }
+
+    /// <summary>A body came into an <see cref="Area3D"/>: sent at its first collider in.</summary>
+    [Message] public readonly record struct BodyEntered(EntityId Body);
+
+    /// <summary>A body left an <see cref="Area3D"/>: sent at its last collider out.</summary>
+    [Message] public readonly record struct BodyExited(EntityId Body);
+
+    /// <summary>One collider of a body came into one of an area's: the body, its collider and the area's.</summary>
+    [Message] public readonly record struct BodyColliderEntered(EntityId Body, EntityId Collider, EntityId OwnCollider);
+
+    [Message] public readonly record struct BodyColliderExited(EntityId Body, EntityId Collider, EntityId OwnCollider);
+
+    /// <summary>A monitorable area came into this one.</summary>
+    [Message] public readonly record struct AreaEntered(EntityId Area);
+
+    [Message] public readonly record struct AreaExited(EntityId Area);
+
+    [Message] public readonly record struct AreaColliderEntered(EntityId Area, EntityId Collider, EntityId OwnCollider);
+
+    [Message] public readonly record struct AreaColliderExited(EntityId Area, EntityId Collider, EntityId OwnCollider);
 }
 
 /// <summary>A ray from its entity to <see cref="Target"/>, in the entity's space, asked what it hits after every
@@ -156,7 +183,8 @@ public struct RayCast3D
     public bool ExcludeParent = true;
     public bool Colliding;
     /// <summary>What it hit: the body or area, and the collider.</summary>
-    public EntityId Collider, Shape;
+    [SavedAs("collider")] public EntityId Body;
+    [SavedAs("shape")] public EntityId Collider;
     public Vector3 Point, Normal;
 
     public RayCast3D() { }
@@ -173,45 +201,9 @@ public readonly record struct Contact3D(EntityId A, EntityId B, bool Sensor)
 
 /// <summary>What a ray met first: the body or area its collider belongs to, the collider, where, the way the
 /// surface faces, and how far along the ray.</summary>
-public readonly record struct RayHit3D(EntityId Collider, EntityId Shape, Vector3 Point, Vector3 Normal, float Fraction);
+public readonly record struct RayHit3D(EntityId Body, EntityId Collider, Vector3 Point, Vector3 Normal, float Fraction);
 
 /// <summary>What stopped a character's move: the body it hit, the collider, where the two touch, the way out of what
 /// it hit, how far it went and how far it had still to go, in metres along the motion.</summary>
-public readonly record struct Collision3D(EntityId Collider, EntityId Shape, Vector3 Point, Vector3 Normal, float Travel, float Remainder);
+public readonly record struct Collision3D(EntityId Body, EntityId Collider, Vector3 Point, Vector3 Normal, float Travel, float Remainder);
 
-/// <summary>Sent to a body, an area or a collider's own static body as one of its colliders begins touching another
-/// object's: the other object, the two colliders, and whether either is a sensor.</summary>
-[Message]
-public readonly record struct ContactBegan3D(EntityId Other, EntityId Shape, EntityId OtherShape, bool Sensor);
-
-/// <summary>Sent as two colliders stop touching, the other side already gone or not.</summary>
-[Message]
-public readonly record struct ContactEnded3D(EntityId Other, EntityId Shape, EntityId OtherShape, bool Sensor);
-
-/// <summary>A body came into an <see cref="Area3D"/>: sent at its first collider in.</summary>
-[Message]
-public readonly record struct Area3DBodyEntered(EntityId Body);
-
-/// <summary>A body left an <see cref="Area3D"/>: sent at its last collider out.</summary>
-[Message]
-public readonly record struct Area3DBodyExited(EntityId Body);
-
-/// <summary>One collider of a body came into one of an area's: the body, its collider and the area's.</summary>
-[Message]
-public readonly record struct Area3DBodyShapeEntered(EntityId Body, EntityId BodyShape, EntityId LocalShape);
-
-[Message]
-public readonly record struct Area3DBodyShapeExited(EntityId Body, EntityId BodyShape, EntityId LocalShape);
-
-/// <summary>A monitorable area came into this one.</summary>
-[Message]
-public readonly record struct Area3DAreaEntered(EntityId Area);
-
-[Message]
-public readonly record struct Area3DAreaExited(EntityId Area);
-
-[Message]
-public readonly record struct Area3DAreaShapeEntered(EntityId Area, EntityId AreaShape, EntityId LocalShape);
-
-[Message]
-public readonly record struct Area3DAreaShapeExited(EntityId Area, EntityId AreaShape, EntityId LocalShape);

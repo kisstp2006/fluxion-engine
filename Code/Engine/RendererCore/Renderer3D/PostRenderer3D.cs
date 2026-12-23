@@ -271,14 +271,14 @@ internal sealed class PostRenderer3D : IDisposable
             // A point at infinity blurs into a circle the aperture's width times the focal length over the distance
             // past it: f^2 / (N (S - f)), on the film, over its height, as a radius in the drawn world's pixels.
             var infinity = focal * focal / (MathF.Max(lens.Aperture, 0.5f) * (distance - focal)) / sensor * _height * 0.5f;
-            _block.Focus = new Vector4(distance, infinity, MathF.Max(focus.MostBlur * _height, 1), Math.Max(FocusSamples, 1));
+            _block.Focus = new Vector4(distance, infinity, MathF.Max(focus.MaxBlur * _height, 1), Math.Max(FocusSamples, 1));
             _block.Bokeh = new Vector4(focus.Blades >= 3 ? focus.Blades : 0, focus.BladeRotation, 0, 0);
         }
         if (BlurOn)
         {
             var blur = frame.Blur!.Value;
             var share = Math.Clamp(lens.Shutter / MathF.Min(frame.Delta, LongestFrame) * blur.Scale, 0, MostShutterShare);
-            _block.Shutter = new Vector4(share, MathF.Max(blur.MostBlur * _outHeight, 1), Math.Max(BlurSamples, 2), BlurTile);
+            _block.Shutter = new Vector4(share, MathF.Max(blur.MaxBlur * _outHeight, 1), Math.Max(BlurSamples, 2), BlurTile);
             BlurOn = share > 0;
         }
         if (GlowOn)

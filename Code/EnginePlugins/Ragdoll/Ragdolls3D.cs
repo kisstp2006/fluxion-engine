@@ -113,7 +113,7 @@ public sealed class Ragdolls3D : WorldModule
         for (var above = character; !above.IsNone; above = above.Parent)
         {
             if (!above.TryGet<Avatar3D>(out var avatar) || _poses.Resources?.Get(avatar.Value.Rig) is not { } rig || rig.PlaceOf(HumanBone.Hips) is not { } hips) continue;
-            var skeleton = hips.Path.Length == 0 ? above : above.Find(hips.Path);
+            var skeleton = hips.Path.Length == 0 ? above : above.FindPath(hips.Path);
             if (above == character || skeleton == character) return (skeleton, rig);
         }
         return (character, null);
@@ -212,7 +212,7 @@ public sealed class Ragdolls3D : WorldModule
     private static void LetGo(Limp limp)
     {
         foreach (var body in limp.Bodies)
-            if (body.IsAlive) body.Destroy();
+            if (body.IsAlive) body.Despawn();
         limp.Bodies = [];
         limp.Falling = false;
     }

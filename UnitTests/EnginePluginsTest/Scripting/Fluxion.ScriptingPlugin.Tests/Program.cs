@@ -235,7 +235,7 @@ void ApiDescribed()
           && setParent.Doc.StartsWith("Hangs it from parent"), "an entity's method, which takes an entity by its handle, with its doc");
     Check(described.Function("Entity.IsAlive") is { Pure: true, Result: "bool" } && entity.Methods.All(method => method.Name != "Entity.Get"),
           "a property's getter is pure; a generic method is left out");
-    Check(described.Function("GameWorld.Find") is { Params: [{ Name: "name", Type: "ReflectStr" }] } find && find.Result == described.Handle,
+    Check(described.Function("GameWorld.FindByName") is { Params: [{ Name: "name", Type: "ReflectStr" }] } find && find.Result == described.Handle,
           "a member of the world in use is a function, text given as the core's string");
     var timer = described.Types["Timer"];
     var sample = new Timer();
@@ -244,7 +244,7 @@ void ApiDescribed()
           "a component is a record of its fields where they are, and a class of its methods");
     Check(described.Types["TimerClock"].Kind == Fluxion.Graph.Compiler.TypeKind.Enum && timer.Fields.Single(field => field.Name == "Clock").Type == "TimerClock",
           "an enum a field holds");
-    Check(described.Function("Timer.IsStopped") is { Pure: true } && described.Events.ContainsKey("TimerTimeout"), "a component's method, and a message");
+    Check(described.Function("Timer.IsStopped") is { Pure: true } && described.Events.ContainsKey("Timer.Timeout"), "a component's method, and a message");
     Check(described.Hooks["OnUpdate"].Params is [{ Name: "delta", Type: "float" }]
           && described.Hooks["OnInput"] is { Params: [{ Name: "input", Type: "ScriptInput" }], Result: "bool" }
           && described.Types["ScriptInput"].Fields.Any(field => field.Name == "Key" && field.Type == "Key"),
@@ -270,7 +270,7 @@ unsafe void ApiCalled()
             var given = new ReflectStr(text, (nuint)name.Length);
             ulong found = 0;
             void** findArgs = stackalloc void*[] { &given };
-            Check(api.Call(api.Function("GameWorld.Find"), findArgs, &found) == ScriptingStatus.Ok && found == door.Id.Value, "a function finds an entity by its name");
+            Check(api.Call(api.Function("GameWorld.FindByName"), findArgs, &found) == ScriptingStatus.Ok && found == door.Id.Value, "a function finds an entity by its name");
         }
         var handle = door.Id.Value;
         var seconds = 2.5f;
@@ -460,7 +460,7 @@ unsafe void GraphsRun()
         var resaved = Encoding.UTF8.GetString(Scene.Save(again, new SceneSaveOptions { Root = holderAgain.Id }));
         Check(resaved.Contains($"\"target\": \"{holderAgain.Children[0].Uuid}\""), "and keeps it again");
     }
-    holder.Destroy();
+    holder.Despawn();
 
     // Text variables: kept when they differ from the graph's, read back as text though one looks like a UUID.
     var namer = scripting.Graphs.Load("res://namer.fxgraph", GraphGame.Namer(scripting.Graphs.Api.Types.Values.First(type => type.Kind == Fluxion.Graph.Compiler.TypeKind.String).Name), new AssetId(Uuid.FromUInt128(0x53)));
@@ -492,7 +492,7 @@ unsafe void GraphsRun()
         Check(Said(readNamer, "title") == "fancy" && Said(readNamer, "code") == looksLikeUuid && Said(readNamer, "called") == "Lamp",
               $"and gives it back as text: {Said(readNamer, "title")} {Said(readNamer, "code")}");
     }
-    lampNamed.Destroy();
+    lampNamed.Despawn();
 
     var presser = scripting.Graphs.Load("res://presser.fxgraph", GraphGame.Presser(scripting.Graphs.Api.Handle));
     Check(presser.HasCode, "a graph calls the input and the time in use, and an object it holds by handle: "

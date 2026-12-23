@@ -10,7 +10,7 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>Flat pictures in the 3D world: each <see cref="Sprite3D"/>'s picture and each <see cref="Label3D"/>'s letters,
+/// <summary>Flat pictures in the 3D world: each <see cref="Sprite3D"/>'s picture and each <see cref="Text3D"/>'s letters,
 /// laid out as a <see cref="Text2D"/>'s are in the same fonts' atlases (in a world with no 2D renderer, in the default
 /// font of a set of its own). Each is made on the CPU each frame into quads,
 /// turned as its entity is or facing the camera, and drawn in the transparent pass, an instance a quad
@@ -125,7 +125,7 @@ internal sealed class BillboardRenderer3D : IDisposable
             for (var row = 0; row < sprites.Length; row++)
             {
                 ref readonly var sprite = ref sprites[row];
-                if ((sprite.Layers & layers) == 0) continue;
+                if ((sprite.RenderLayers & layers) == 0) continue;
                 Handle<Picture> shown;
                 var own = default(Texture);
                 int pictureWidth, pictureHeight;
@@ -170,16 +170,16 @@ internal sealed class BillboardRenderer3D : IDisposable
         if (!world.TryGetModule<Texts2D>(out var texts)) return;
         // A world with no 2D renderer has its labels laid out in fonts of the renderer's own.
         var fonts = world.TryGetModule<Scene2D>(out var scene) && scene.Library is { } library ? library.Fonts : _ownFonts ??= new Fonts2D(_device, _resources.Files);
-        foreach (var chunk in world.Entities.Query<Transform3D, Label3D>())
+        foreach (var chunk in world.Entities.Query<Transform3D, Text3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var labels = chunk.Column<Label3D>(1);
+            var labels = chunk.Column<Text3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < labels.Length; row++)
             {
                 ref readonly var label = ref labels[row];
                 var entity = entities[row];
-                if ((label.Layers & layers) == 0 || label.Color.A <= 0) continue;
+                if ((label.RenderLayers & layers) == 0 || label.Color.A <= 0) continue;
                 var text = texts.Of(entity);
                 if (text.IsEmpty || fonts.FaceOf(label.Font) is not { } face) continue;
                 if (!transforms.TryResolve(entity, places[row], alpha, out var placed)) continue;
@@ -213,7 +213,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     }
 
     /// <summary>The label's layout, made again where its text or how it is laid out changed.</summary>
-    private LaidText LayOut(FontFace face, in Label3D label, ReadOnlySpan<char> text, uint version, EntityId entity)
+    private LaidText LayOut(FontFace face, in Text3D label, ReadOnlySpan<char> text, uint version, EntityId entity)
     {
         var asText = TextOf(label);
         if (!_laid.TryGetValue(entity, out var laid))
@@ -233,7 +233,7 @@ internal sealed class BillboardRenderer3D : IDisposable
     }
 
     /// <summary>The <see cref="Text2D"/> a label is laid out as.</summary>
-    public static Text2D TextOf(in Label3D label) => new()
+    public static Text2D TextOf(in Text3D label) => new()
     {
         Font = label.Font, Size = label.Size, Color = label.Color, Alignment = label.Alignment, LineSpacing = label.LineSpacing, WrapWidth = label.WrapWidth,
     };

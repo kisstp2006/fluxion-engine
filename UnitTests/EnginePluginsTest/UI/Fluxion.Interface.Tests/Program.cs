@@ -60,7 +60,7 @@ var api = ScriptApiParts.Of("Fluxion.Interface");
 Check.That(api?.Components.Any(component => component.Name == "Control") == true, "the scripting host sees scene controls");
 Check.That(api?.Functions.Any(function => function.Name.EndsWith("SetUiText", StringComparison.OrdinalIgnoreCase)) == true,
     "the scripting host sees the HUD text setter");
-Check.That(api?.Events.Any(message => message.Name == "UiPressed") == true, "the scripting host sees button signals");
+Check.That(api?.Events.Any(message => message.Name == "Button.Pressed") == true, "the scripting host sees button signals");
 
 var shown = application.Graphics!.ReadPixels();
 File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(picture)!, "world-surface.png"),
@@ -76,15 +76,15 @@ Check.That(game.WorldColor.TryGetUiRect(out var worldRect) && worldRect.X == 0 &
 game.WorldColor.Get<ColorRect>().Value.Color = Color.Blue;
 application.RunFrame();
 Check.Pixel(application.Graphics.ReadPixels(), application.Graphics.Width, 332, 184, 0, 0, 255, "changes to a world's UI reach the displayed texture");
-game.WorldRoot.Get<World2D>().Value.Active = false;
+game.WorldRoot.Get<RenderView2D>().Value.Enabled = false;
 game.WorldColor.Get<ColorRect>().Value.Color = Color.Red;
 application.RunFrame();
 Check.Pixel(application.Graphics.ReadPixels(), application.Graphics.Width, 332, 184, 0, 0, 255, "an inactive world keeps its last picture");
-game.WorldRoot.Get<World2D>().Value.Active = true;
-game.WorldRoot.Get<World2D>().Value.Width = 128;
+game.WorldRoot.Get<RenderView2D>().Value.Enabled = true;
+game.WorldRoot.Get<RenderView2D>().Value.Width = 128;
 application.RunFrame();
 Check.Pixel(application.Graphics.ReadPixels(), application.Graphics.Width, 326, 184, 255, 0, 0, "resizing a world replaces the displayed texture");
-game.WorldRoot.Get<World2D>().Value.Width = 64;
+game.WorldRoot.Get<RenderView2D>().Value.Width = 64;
 application.RunFrame();
 application.Move(324, 176);
 application.RunFrame();
@@ -95,7 +95,7 @@ application.RunFrame();
 Check.That(game.WorldPresses == 1, "a button in a separate world responds through its TextureRect");
 // Showing the world's left half, a press a quarter of the way across its box lands an eighth of the way across the
 // world: on the button, which the whole picture would have put it beside.
-var worldScreen = game.Root.Find("WorldScreen");
+var worldScreen = game.Root.FindPath("WorldScreen");
 worldScreen.Get<TextureRect>().Value.Region = new Region(0, 0, 0.5f, 1);
 application.RunFrame();
 application.Move(336, 178);
@@ -115,7 +115,7 @@ application.Mouse(x, y, KeyAction.Press);
 application.RunFrame();
 application.Mouse(x, y, KeyAction.Release);
 application.RunFrame();
-Check.That(game.Button.Get<Button>().Value.ButtonPressed, "mouse toggles a scene button");
+Check.That(game.Button.Get<Button>().Value.Checked, "mouse toggles a scene button");
 Check.That(game.Presses == 1, "C# subscriptions receive the pressed signal");
 Check.That(game.Button.UiHasFocus(), "the button takes focus");
 var clicks = game.Presses;
@@ -183,17 +183,17 @@ Check.That(!game.Modal.TryGetUiRect(out _) && game.Closures == 1, "closing a pop
 if (args.Length > 1)
 {
     Check.That(saved.Contains("res://UI/HUD.flux", StringComparison.Ordinal), "saving keeps the legacy HUD script asset for future loads");
-    Check.That(game.Hud.FindDescendant("HealthText").UiText() == "ÉLET  42", "the fps-starter HUD was updated by its attached C# script");
-    Check.That(game.Hud.FindDescendant("Crosshair").Find("Left").TryGetUiRect(out var left), "the HUD crosshair is laid out");
+    Check.That(game.Hud.FindByName("HealthText").UiText() == "ÉLET  42", "the fps-starter HUD was updated by its attached C# script");
+    Check.That(game.Hud.FindByName("Crosshair").FindPath("Left").TryGetUiRect(out var left), "the HUD crosshair is laid out");
     Check.That(MathF.Abs(left.X - (application.Graphics.Width / 2f - 13)) < 0.1f, $"legacy crosshair placement matches the scene {left}");
     game.HudScript.Health = 24;
     game.HudScript.Reloading = true;
     game.HudScript.Hit = true;
     application.RunFrame();
-    Check.That(game.Hud.FindDescendant("HealthText").UiText() == "ÉLET  24", "the unchanged HUD updates after damage");
-    Check.That(game.Hud.FindDescendant("AmmoText").UiText().Contains("TÖLTÉS", StringComparison.Ordinal), "the HUD displays the reload state");
-    Check.That(game.Hud.FindDescendant("HitMarker").TryGetUiRect(out _), "a C# script can show the authored hit marker");
-    Check.That(game.Hud.FindDescendant("DamageOverlay").Get<ColorRect>().Value.Color.A > 0, "a C# script changes the authored damage overlay");
+    Check.That(game.Hud.FindByName("HealthText").UiText() == "ÉLET  24", "the unchanged HUD updates after damage");
+    Check.That(game.Hud.FindByName("AmmoText").UiText().Contains("TÖLTÉS", StringComparison.Ordinal), "the HUD displays the reload state");
+    Check.That(game.Hud.FindByName("HitMarker").TryGetUiRect(out _), "a C# script can show the authored hit marker");
+    Check.That(game.Hud.FindByName("DamageOverlay").Get<ColorRect>().Value.Color.A > 0, "a C# script changes the authored damage overlay");
     game.HudScript.Health = 42;
     game.HudScript.Reloading = game.HudScript.Hit = false;
 }
@@ -257,20 +257,20 @@ sealed class Menu(bool loadHud) : GameState
         var menu = Root = roots[0];
         WorldRoot = roots[1];
         WorldSpriteScreen = roots[2];
-        WorldColor = WorldRoot.FindDescendant("WorldColor");
-        WorldRoot.FindDescendant("WorldButton").Connect((Entity _, in UiPressed _) => WorldPresses++);
-        Button = menu.Find("Play");
-        Edit = menu.Find("Edit");
-        Modal = menu.Find("Modal");
-        Modal.Connect((Entity _, in UiPopupClosed _) => Closures++);
+        WorldColor = WorldRoot.FindByName("WorldColor");
+        WorldRoot.FindByName("WorldButton").Connect((Entity _, in Button.Pressed _) => WorldPresses++);
+        Button = menu.FindPath("Play");
+        Edit = menu.FindPath("Edit");
+        Modal = menu.FindPath("Modal");
+        Modal.Connect((Entity _, in Popup.Closed _) => Closures++);
         World.Input.Actions.Add(new InputActionDefinition("touch_demo", []));
         foreach (var name in new[] { "Touch1", "Touch2" })
         {
-            var touch = menu.Find(name);
-            touch.Connect((Entity _, in UiTouchPressed _) => Touches++);
-            touch.Connect((Entity _, in UiTouchReleased _) => Releases++);
+            var touch = menu.FindPath(name);
+            touch.Connect((Entity _, in TouchButton.Pressed _) => Touches++);
+            touch.Connect((Entity _, in TouchButton.Released _) => Releases++);
         }
-        Button.Connect((Entity _, in UiPressed _) => Presses++);
+        Button.Connect((Entity _, in Button.Pressed _) => Presses++);
         if (loadHud)
         {
             World.ModuleOrAdd<SceneScriptSources>().Map("res://UI/HUD.flux", _ => new FixtureHud { Pause = PauseBehavior.Always });
@@ -348,12 +348,12 @@ sealed class FixtureHud : Script
 
     protected override void OnStart()
     {
-        _health = Entity.FindDescendant("HealthText");
-        _ammo = Entity.FindDescendant("AmmoText");
-        _overlay = Entity.FindDescendant("DamageOverlay");
-        _marker = Entity.FindDescendant("HitMarker");
-        Entity.FindDescendant("EnemyText").SetUiText("Leszedve: 1 / 5");
-        Entity.FindDescendant("WeaponList").SetUiText("   [1 PISZTOLY]");
+        _health = Entity.FindByName("HealthText");
+        _ammo = Entity.FindByName("AmmoText");
+        _overlay = Entity.FindByName("DamageOverlay");
+        _marker = Entity.FindByName("HitMarker");
+        Entity.FindByName("EnemyText").SetUiText("Leszedve: 1 / 5");
+        Entity.FindByName("WeaponList").SetUiText("   [1 PISZTOLY]");
     }
 
     protected override void OnUpdate(float delta)

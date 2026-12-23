@@ -16,7 +16,7 @@ namespace Fluxion.Renderer3D;
 /// blend. Decals of a higher <see cref="SortOrder"/> are laid over those of a lower one; box decals over them
 /// all.</summary>
 [Component(Name = "MeshDecal", SnakeCaseFields = true)]
-public struct MeshDecal
+public struct MeshDecal3D
 {
     public Handle<Mesh3D> Mesh;
     /// <summary>How much of the surface's colour the materials' colour replaces, times their alpha.</summary>
@@ -29,7 +29,7 @@ public struct MeshDecal
     public int SortOrder;
     public bool Visible = true;
 
-    public MeshDecal() { }
+    public MeshDecal3D() { }
 }
 
 /// <summary>The frame's mesh decals drawn into the decal buffer, a texture array of three layers (mesh-decal-draw.fxs
@@ -149,10 +149,10 @@ internal sealed class MeshDecalRenderer3D : IDisposable
     public void Gather(GameWorld world, Transforms3D transforms, float alpha)
     {
         Count = 0;
-        foreach (var chunk in world.Entities.Query<Transform3D, MeshDecal>())
+        foreach (var chunk in world.Entities.Query<Transform3D, MeshDecal3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var decals = chunk.Column<MeshDecal>(1);
+            var decals = chunk.Column<MeshDecal3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < decals.Length; row++)
             {

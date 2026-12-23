@@ -78,7 +78,7 @@ static class Skin
         using var stage = new Stage(graphics, files, path, FrameSeconds);
         stage.Scene.DebugView = DebugView3D.None;
         stage.World.Spawn(new Environment3D { AmbientIntensity = scene.Ambient });
-        stage.World.Spawn(new World3D { Background = scene.Background });
+        stage.World.Spawn(new Background3D { Color = scene.Background });
         stage.Camera.Add(new Exposure3D { AdaptToBright = 6, AdaptToDark = 6 });
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(2 * HalfDegrees, 0.05f, 50) with { Jitter = true };
         var spawned = new Models.Spawned();

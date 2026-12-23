@@ -112,17 +112,17 @@ public sealed class PongGame : GameState
 
         // The net: sprites with no texture, the white texel tinted.
         for (var y = Rules.NetTop; y < Rules.FieldHeight; y += Rules.NetGap)
-            World.Spawn(Transform2D.At(Rules.FieldWidth / 2, y), Sprite.Solid(Theme.Net, Rules.NetWidth, Rules.NetHeight) with { Layer = Rules.NetLayer });
+            World.Spawn(Transform2D.At(Rules.FieldWidth / 2, y), Sprite2D.Solid(Theme.Net, Rules.NetWidth, Rules.NetHeight) with { SortLayer = Rules.NetLayer });
 
         World.Spawn(Transform2D.At(Rules.PaddleInset, Rules.FieldHeight / 2).Interpolated(),
-            Sprite.Solid(Theme.Left, Rules.PaddleWidth, Rules.PaddleHeight), new Velocity(), new Paddle(AxisBinding.Keys(Key.W, Key.S).WithPadY(LeftPad)));
+            Sprite2D.Solid(Theme.Left, Rules.PaddleWidth, Rules.PaddleHeight), new Velocity(), new Paddle(AxisBinding.Keys(Key.W, Key.S).WithPadY(LeftPad)));
         World.Spawn(Transform2D.At(Rules.FieldWidth - Rules.PaddleInset, Rules.FieldHeight / 2).Interpolated(),
-            Sprite.Solid(Theme.Right, Rules.PaddleWidth, Rules.PaddleHeight), new Velocity(), new Paddle(AxisBinding.Keys(Key.Up, Key.Down).WithPadY(RightPad)));
+            Sprite2D.Solid(Theme.Right, Rules.PaddleWidth, Rules.PaddleHeight), new Velocity(), new Paddle(AxisBinding.Keys(Key.Up, Key.Down).WithPadY(RightPad)));
 
         var ball = World.Spawn(Transform2D.At(Rules.FieldWidth / 2, Rules.FieldHeight / 2).Interpolated(),
-            Sprite.Solid(Theme.Ink, Rules.BallSize, Rules.BallSize) with { Layer = Rules.BallLayer }, new Velocity(), new Ball(),
+            Sprite2D.Solid(Theme.Ink, Rules.BallSize, Rules.BallSize) with { SortLayer = Rules.BallLayer }, new Velocity(), new Ball(),
             new Timer { WaitTime = Rules.ServePause, OneShot = true, Autostart = true, Clock = TimerClock.Fixed });
-        ball.Connect((Entity _, in TimerTimeout _) => Serve());
+        ball.Connect((Entity _, in Timer.Timeout _) => Serve());
 
         _score = World.Spawn(new Score());
 
@@ -130,9 +130,9 @@ public sealed class PongGame : GameState
         for (byte index = 0; index < Rules.WinningScore; index++)
         {
             World.Spawn(Transform2D.At(Rules.FieldWidth / 2 - Rules.PipMiddleGap - index * Rules.PipGap, Rules.PipTop),
-                Sprite.Solid(Theme.Left, Rules.PipSize, Rules.PipSize) with { Visible = false }, new Pip { Index = index, Side = LeftSide });
+                Sprite2D.Solid(Theme.Left, Rules.PipSize, Rules.PipSize) with { Visible = false }, new Pip { Index = index, Side = LeftSide });
             World.Spawn(Transform2D.At(Rules.FieldWidth / 2 + Rules.PipMiddleGap + index * Rules.PipGap, Rules.PipTop),
-                Sprite.Solid(Theme.Right, Rules.PipSize, Rules.PipSize) with { Visible = false }, new Pip { Index = index, Side = RightSide });
+                Sprite2D.Solid(Theme.Right, Rules.PipSize, Rules.PipSize) with { Visible = false }, new Pip { Index = index, Side = RightSide });
         }
 
         World.AddSystem(new ReadKeys(this));
@@ -198,7 +198,7 @@ public sealed class PongGame : GameState
     {
         protected override void Update()
         {
-            var pads = Input.Pads.Any;
+            var pads = Input.Gamepads.Any;
             if (Input.Keyboard.JustPressed(Key.R) || pads.JustPressed(GamepadButton.Start))
             {
                 game.Score = default;
@@ -302,9 +302,9 @@ public sealed class PongGame : GameState
         protected override void Update()
         {
             var score = game.Score;
-            foreach (var chunk in World.Entities.Query<Sprite, Pip>())
+            foreach (var chunk in World.Entities.Query<Sprite2D, Pip>())
             {
-                var sprites = chunk.Column<Sprite>(0);
+                var sprites = chunk.Column<Sprite2D>(0);
                 var pips = chunk.Column<Pip>(1);
                 for (var row = 0; row < pips.Length; row++)
                     sprites[row].Visible = pips[row].Index < (pips[row].Side == LeftSide ? score.Left : score.Right);

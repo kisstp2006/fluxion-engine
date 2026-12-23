@@ -75,7 +75,7 @@ static class SkyCycles
     /// forward by 0.76, and its atmosphere is sixty kilometres thick. No stars: Cycles' sky has none.</summary>
     public static readonly Sky3D Air = Sky3D.Clear with
     {
-        GroundAlbedo = GroundAlbedo, AtmosphereHeight = 60, HazeDensity = 2e-2f / 3.996e-3f, HazeAbsorption = 0.11f, HazeAnisotropy = 0.76f,
+        GroundAlbedo = GroundAlbedo, AtmosphereHeightKm = 60, HazeDensity = 2e-2f / 3.996e-3f, HazeAbsorption = 0.11f, HazeAnisotropy = 0.76f,
         StarBrightness = 0, MilkyWay = 0, AirglowNits = 0,
     };
 

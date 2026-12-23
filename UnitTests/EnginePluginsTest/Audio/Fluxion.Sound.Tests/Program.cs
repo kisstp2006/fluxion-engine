@@ -169,7 +169,7 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
     for (var at = 0; at < rising.Length; at++) rising[at] = (float)at / rising.Length;
     var climb = sounds.FromSamples(rising, 1, SampleRate);
     var player = world.Spawn(new AudioPlayer { Clip = climb, Autoplay = true });
-    player.Connect((Entity _, in AudioFinished _) => ended++);
+    player.Connect((Entity _, in AudioPlayer.Finished _) => ended++);
     ref AudioPlayer Player() => ref player.Get<AudioPlayer>().Value;
     var first = Hear().Left;
     Check(first > 0, "it plays");
@@ -211,7 +211,7 @@ AudioPlayer Humming() => new() { Clip = hum, Autoplay = true, Loop = true };
         gone(humming);
         Check(Hear() == (0, 0), "and not once " + what);
     }
-    StopsWith("its entity is destroyed", static entity => entity.Destroy());
+    StopsWith("its entity is destroyed", static entity => entity.Despawn());
     StopsWith("its player is removed", static entity => entity.Remove<AudioPlayer>());
     StopsWith("its player is switched off", entity => world.Entities.SetEnabled<AudioPlayer>(entity.Id, false));
     StopsWith("its entity is switched off", entity => world.Tree.SetEnabled(entity.Id, false));

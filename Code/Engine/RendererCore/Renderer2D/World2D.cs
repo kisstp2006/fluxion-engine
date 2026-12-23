@@ -7,15 +7,16 @@ namespace Fluxion.Renderer2D;
 
 /// <summary>A separate 2D world rooted at an entity, with its own rendered picture.</summary>
 [Component(Name = "World2D", SnakeCaseFields = true)]
-public struct World2D
+public struct RenderView2D
 {
     public uint Width = 640, Height = 400;
     public Color ClearColor = Color.Black;
     public TextureFilter Filter = TextureFilter.Linear;
-    public float Energy = 1;
-    public bool Interactive = true, Active = true;
+    [SavedAs("energy")] public float Intensity = 1;
+    public bool Interactive = true;
+    [SavedAs("active")] public bool Enabled = true;
 
-    public World2D() { }
+    public RenderView2D() { }
 }
 
 /// <summary>Shows the picture drawn by a view or separate 2D world.</summary>
@@ -31,7 +32,7 @@ public static class World2DOwnership
     public static Entity Of(Entity entity)
     {
         for (var current = entity; !current.IsNone; current = current.Parent)
-            if (current.Has<World2D>()) return current;
+            if (current.Has<RenderView2D>()) return current;
         return Entity.None;
     }
 }

@@ -237,8 +237,8 @@ public struct Exposure3D
     public float Ev100 = 10;
     public Metering3D Metering = Metering3D.CentreWeighted;
     /// <summary>The darkest and the brightest scene automatic exposure follows, in EV100.</summary>
-    public float MinimumEv100 = -6;
-    public float MaximumEv100 = 18;
+    [SavedAs("minimum_ev100")] public float MinEv100 = -6;
+    [SavedAs("maximum_ev100")] public float MaxEv100 = 18;
     /// <summary>How fast it follows the light as the scene brightens, and as it darkens: an eye's are quicker to the
     /// bright than to the dark.</summary>
     public float AdaptToBright = 3;

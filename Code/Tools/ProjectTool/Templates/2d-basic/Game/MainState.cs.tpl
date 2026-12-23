@@ -22,7 +22,7 @@ public sealed class MainState : GameState
         World.Module<Scene2D>().ClearColor = Color.Hex(0x151A24);
         var center = Transform2D.At(Width / 2, Height / 2);
         World.Spawn(center, Camera2D.Fitting(Width, Height));
-        _square = World.Spawn(center, Sprite.Solid(Color.White, Size, Size));
+        _square = World.Spawn(center, Sprite2D.Solid(Color.White, Size, Size));
     }
 
     protected override void ProcessInput()

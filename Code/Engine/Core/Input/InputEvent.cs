@@ -161,7 +161,7 @@ public sealed class PadAxisEvent : InputEvent
     public float Value { get; internal set; }
 }
 
-/// <summary>A controller's button or axis that changed this frame, as <see cref="Pads"/> read it.</summary>
+/// <summary>A controller's button or axis that changed this frame, as <see cref="Gamepads"/> read it.</summary>
 internal readonly record struct PadChange(byte Pad, bool IsAxis, byte Which, bool Pressed, float Value);
 
 /// <summary>The event objects, made once each and filled again every frame: the frame's keys, then the pointer's and

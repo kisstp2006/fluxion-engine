@@ -153,7 +153,7 @@ foreach (var turnedBones in (bool[])[false, true])
     var head = Applied(place, PlaceOf(pose, "Head"));
     Check(head.Y is > 0 and < 0.3f && Vector3.Distance(head, ragdolls.BodyOf(root.Id, "Head").Get<Transform3D>().Value.Position) < 0.05f, $"and it falls: its head at {head}");
     var before = world.ModuleOrAdd<PhysicsWorld3D>().BodyCount;
-    root.Destroy();
+    root.Despawn();
     Steps(world, 2);
     Check(world.ModuleOrAdd<PhysicsWorld3D>().BodyCount == before - 16, "one destroyed takes its bodies with it");
 }

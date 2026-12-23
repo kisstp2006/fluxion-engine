@@ -80,7 +80,7 @@ internal static class TreeBench
             var built = Build(world);
             bestBuild = Math.Min(bestBuild, Since(started) / EntityCount);
             started = Stopwatch.GetTimestamp();
-            foreach (var root in built.Roots) root.Destroy();
+            foreach (var root in built.Roots) root.Despawn();
             bestDestroy = Math.Min(bestDestroy, Since(started) / EntityCount);
             if (world.Entities.Count != 0) throw new InvalidOperationException("not everything despawned");
         }
@@ -118,7 +118,7 @@ internal static class TreeBench
             bestPath = Math.Min(bestPath, Since(started) / Lookups);
             started = Stopwatch.GetTimestamp();
             for (var lookup = 0; lookup < Lookups; lookup++)
-                if (!kept.Find("group 77").IsNone) found++;
+                if (!kept.FindByName("group 77").IsNone) found++;
             bestName = Math.Min(bestName, Since(started) / Lookups);
         }
         Console.WriteLine($"a path of two names found:                 {bestPath,8:F1} ns");

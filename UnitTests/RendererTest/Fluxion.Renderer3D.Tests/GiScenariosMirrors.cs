@@ -325,7 +325,7 @@ static partial class GiScenarios
     private static void Roughness(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, string folder, Action<bool, string> check, string what)
     {
         var settings = new GlobalIllumination3D();
-        var (roughest, fadeFrom) = (settings.RoughestReflection, settings.RoughestReflection * 0.75f);
+        var (roughest, fadeFrom) = (settings.MaxReflectionRoughness, settings.MaxReflectionRoughness * 0.75f);
         var roughness = new List<float> { 0.02f, 0.1f, 0.2f, 0.3f };
         for (var step = 0; step <= FadeSteps + 1; step++) roughness.Add(fadeFrom + (roughest - fadeFrom) * step / FadeSteps);
         roughness.AddRange([0.8f, 1]);

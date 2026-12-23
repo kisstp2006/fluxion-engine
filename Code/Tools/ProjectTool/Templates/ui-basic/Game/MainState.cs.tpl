@@ -11,18 +11,18 @@ public sealed class MainState : GameState
     {
         Application.Window?.SetSizeLimits(540, 520);
         var screen = LoadScene(Application.MainScene!)[0];
-        _preview = screen.FindDescendant("Preview");
-        _excerpt = screen.FindDescendant("Excerpt");
-        _size = screen.FindDescendant("Size");
-        _label = screen.FindDescendant("SizeLabel");
-        _dark = screen.FindDescendant("Dark");
+        _preview = screen.FindByName("Preview");
+        _excerpt = screen.FindByName("Excerpt");
+        _size = screen.FindByName("Size");
+        _label = screen.FindByName("SizeLabel");
+        _dark = screen.FindByName("Dark");
 
         // Take defaults from the scene so the editor and Reset stay in sync.
         var initialSize = _size.Get<Slider>().Value.Value;
         var initialDark = _dark.Get<CheckBox>().Value.Checked;
-        _size.Connect((Entity _, in UiValueChanged _) => Refresh());
-        _dark.Connect((Entity _, in UiToggled _) => Refresh());
-        screen.FindDescendant("Reset").Connect((Entity _, in UiPressed _) =>
+        _size.Connect((Entity _, in Slider.ValueChanged _) => Refresh());
+        _dark.Connect((Entity _, in Button.Toggled _) => Refresh());
+        screen.FindByName("Reset").Connect((Entity _, in Button.Pressed _) =>
         {
             _size.Get<Slider>().Value.Value = initialSize;
             _dark.Get<CheckBox>().Value.Checked = initialDark;

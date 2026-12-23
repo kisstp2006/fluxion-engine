@@ -215,7 +215,7 @@ AssetId animationsId;
         }, { "uuid": "{{Uuid.Random()}}", "name": "Held", "parent": "{{childUuid}}" }] }
         """, StringComparison.Ordinal));
     application.State.LoadScene("res://arms.scene");
-    Check(world.FindUuid(childUuid) is { IsNone: false } again && again.Find("Held") is { IsNone: false },
+    Check(world.FindUuid(childUuid) is { IsNone: false } again && again.FindPath("Held") is { IsNone: false },
           "the same UUID the next time, so that a scene hangs an entity from one inside a model");
     try
     {
@@ -302,13 +302,13 @@ AssetId animationsId;
     Check(application.Resources.StateOf(none) == ResourceState.Failed, "a mesh the model has not is a load that failed");
 
     // A label over a door says in the next game what it said in this one.
-    var label = world.Spawn(Transform3D.At(0, 2, 0), new Label3D());
+    var label = world.Spawn(Transform3D.At(0, 2, 0), new Text3D());
     label.Name = "Door";
     label.SetText("Exit");
     var labelled = Scene.Save(world, new SceneSaveOptions { Resources = application.Resources });
     application.SetState(new Empty());
     Scene.Load(application.State!.World, labelled, new SceneLoadOptions { Files = application.Files, Resources = application.Resources });
-    Check(application.State.World.Find("Door").Text() is "Exit", "a label is saved with its words");
+    Check(application.State.World.FindByName("Door").Text() is "Exit", "a label is saved with its words");
 }
 
 Directory.Delete(folder, recursive: true);

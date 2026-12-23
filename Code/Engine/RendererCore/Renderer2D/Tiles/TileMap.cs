@@ -80,16 +80,16 @@ public readonly record struct TileCell(byte Source, byte X, byte Y, TileFlags Fl
 /// level.SetTile(3, 7, TileCell.At(0, 1, 0));
 /// </code></summary>
 [Component(Name = "TileMap", SnakeCaseFields = true)]
-public struct TileMap
+public struct TileMap2D
 {
     /// <summary>What the cells name their tiles in. Without one a map draws its cells as white squares its tint
     /// colours, and stops nothing: a level blocked out before its art exists.</summary>
     public Handle<TileSet> TileSet;
     /// <summary>A colour every tile is multiplied by.</summary>
     public Color Tint = Color.White;
-    /// <summary>Drawn with the sprites of this layer, sorted by <see cref="Order"/> inside it.</summary>
-    public short Layer;
-    public float Order;
+    /// <summary>Drawn with the sprites of this layer, sorted by <see cref="SortOrder"/> inside it.</summary>
+    [SavedAs("layer")] public short SortLayer;
+    [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
     /// <summary>The layers its solid tiles are on, and those they stop: the map's own, not each tile's.</summary>
     public uint CollisionLayer = 1, CollisionMask = 1;
@@ -101,9 +101,9 @@ public struct TileMap
     /// the 2D lights are drawn here.</summary>
     public bool LightOcclusion;
 
-    public TileMap() { }
+    public TileMap2D() { }
 
-    public static TileMap Of(Handle<TileSet> tiles) => new() { TileSet = tiles };
+    public static TileMap2D Of(Handle<TileSet> tiles) => new() { TileSet = tiles };
 }
 
 /// <summary>Sixteen by sixteen cells of one map, from <see cref="X"/>, <see cref="Y"/> chunks of the map's origin.

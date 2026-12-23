@@ -179,11 +179,11 @@ public sealed class CreaturesGame : GameState
         var camera = World.Spawn(Transform2D.At(Rules.FieldWidth / 2, Rules.FieldHeight / 2), Camera2D.AtZoom(1), new Follow());
         camera.Name = CameraName;
         // A line pinned to the camera: where in its space is worked out every frame.
-        World.Spawn(new Transform2D { InheritRotation = false }, new Text2D { Size = Rules.HeadingSize, Color = Theme.Heading, Layer = Rules.HeadingLayer }, new Heading())
+        World.Spawn(new Transform2D { InheritRotation = false }, new Text2D { Size = Rules.HeadingSize, Color = Theme.Heading, SortLayer = Rules.HeadingLayer }, new Heading())
             .SetParent(camera);
 
         World.Spawn(Transform2D.At(Rules.FieldWidth / 2, Rules.FieldHeight / 2),
-            Sprite.Solid(Theme.Ground, Rules.FieldWidth, Rules.FieldHeight) with { Layer = Rules.GroundLayer });
+            Sprite2D.Solid(Theme.Ground, Rules.FieldWidth, Rules.FieldHeight) with { SortLayer = Rules.GroundLayer });
 
         // The same numbers on every run, so the herd stands in the same places.
         Randomness.Seed(Rules.Seed);
@@ -195,7 +195,7 @@ public sealed class CreaturesGame : GameState
             var x = Randomness.Range(Rules.SpawnInset, Rules.FieldWidth - Rules.SpawnInset);
             var y = Randomness.Range(Rules.SpawnInset, Rules.FieldHeight - Rules.SpawnInset);
             // Its picture, size and pivot are the walk's to say; each starts somewhere else in it.
-            var body = World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite { Tint = tint }, Walking(frames, Randomness.Float()),
+            var body = World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite2D { Tint = tint }, Walking(frames, Randomness.Float()),
                 new Wander { Dx = MathF.Cos(angle), Dy = MathF.Sin(angle), Phase = Randomness.Float() * MathF.Tau });
 
             if (isPlayer)
@@ -212,7 +212,7 @@ public sealed class CreaturesGame : GameState
                 World.Spawn(Transform2D.At(side, -Rules.EyeRise), Cell(sheet, Atlas.Eye, Theme.Eye, Rules.EyeSize, Rules.EyeSize, Rules.EyeLayer)).SetParent(body);
             // A name plate that tips over with what it names is one nobody can read.
             var plate = World.Spawn(new Transform2D { Y = -Rules.NameRise, InheritRotation = false },
-                new Text2D { Size = Rules.NameSize, Color = Theme.Name, Alignment = TextAlignment.Center, Layer = Rules.NameLayer });
+                new Text2D { Size = Rules.NameSize, Color = Theme.Name, Alignment = TextAlignment.Center, SortLayer = Rules.NameLayer });
             plate.SetParent(body);
             plate.SetText(Rules.Names[index % Rules.Names.Length]);
         }
@@ -239,9 +239,9 @@ public sealed class CreaturesGame : GameState
         return scene.Textures.FromPixels(Atlas.Columns * Atlas.CellSize, Atlas.Rows * Atlas.CellSize, Atlas.Draw(), TextureFilter.Nearest, label: "atlas");
     }
 
-    private static Sprite Cell(TextureId sheet, uint cell, Color tint, float width, float height, short layer) => new()
+    private static Sprite2D Cell(TextureId sheet, uint cell, Color tint, float width, float height, short layer) => new()
     {
-        Texture = sheet, Region = Region.Cell(cell, Atlas.Columns, Atlas.Rows), Tint = tint, Width = width, Height = height, Layer = layer,
+        Texture = sheet, Region = Region.Cell(cell, Atlas.Columns, Atlas.Rows), Tint = tint, Width = width, Height = height, SortLayer = layer,
     };
 
     /// <summary>The walk, played from <paramref name="at"/> of the way through it.</summary>
@@ -312,7 +312,7 @@ public sealed class CreaturesGame : GameState
         {
             var delta = Time.Delta;
             var keys = new Vector2(Input.AxisOf(SteerX), Input.AxisOf(SteerY));
-            var stick = Input.Pads.Any.Stick(StickSide.Left);
+            var stick = Input.Gamepads.Any.Stick(StickSide.Left);
             Vector2? target = Input.Mouse.IsDown(MouseButton.Left) ? scene.PointerInWorld : null;
             foreach (var chunk in World.Entities.Query<Transform2D, Wander, Player>())
             {
@@ -349,7 +349,7 @@ public sealed class CreaturesGame : GameState
             var dragging = Input.Mouse.IsDown(MouseButton.Right);
             if (game.Application.Window is { } window && dragging != (window.CursorMode == CursorMode.Disabled))
                 window.CursorMode = dragging ? CursorMode.Disabled : CursorMode.Normal;
-            var camera = World.Find(CameraName);
+            var camera = World.FindByName(CameraName);
             if (camera.IsNone || !camera.IsAlive) return;
             ref var follow = ref camera.Get<Follow>().Value;
             if (dragging)
@@ -373,8 +373,8 @@ public sealed class CreaturesGame : GameState
     {
         protected override void Update()
         {
-            var player = World.Find(PlayerName);
-            var camera = World.Find(CameraName);
+            var player = World.FindByName(PlayerName);
+            var camera = World.FindByName(CameraName);
             if (player.IsNone || camera.IsNone) return;
             var lookingAt = player.Get<Transform2D>().Value;
             ref var place = ref camera.Get<Transform2D>().Value;
@@ -407,7 +407,7 @@ public sealed class CreaturesGame : GameState
 
         protected override void Update()
         {
-            var camera = World.Find(CameraName);
+            var camera = World.FindByName(CameraName);
             if (camera.IsNone) return;
             var zoom = MathF.Max(camera.Get<Camera2D>().Value.Zoom, SmallestZoom);
             var halfWidth = scene.Width / (2 * zoom);

@@ -27,24 +27,25 @@ public struct XrLocomotion3D
     /// <summary>Walking, in metres a second.</summary>
     public float WalkSpeed = 2;
     /// <summary>A step of snap turning, in degrees, and smooth turning, in degrees a second.</summary>
-    public float SnapDegrees = 45, TurnSpeed = 120;
+    public float SnapDegrees = 45;
+    [SavedAs("turn_speed")] public float TurnDegreesPerSecond = 120;
     /// <summary>How much the view's edges darken while the player walks or turns smoothly, from 0 to 1.</summary>
     public float Vignette = 0.5f;
     /// <summary>How fast a teleport's arc leaves the hand, in metres a second: how far it reaches.</summary>
     public float ArcSpeed = 7;
     /// <summary>The steepest floor the player can stand on, in degrees, and the highest step they climb, in metres.</summary>
-    public float SteepestFloor = 45, StepHeight = 0.4f;
+    [SavedAs("steepest_floor")] public float MaxFloorDegrees = 45;
+    [SavedAs("step_height")] public float MaxStepHeight = 0.4f;
     /// <summary>How wide the player is to the walls, in metres.</summary>
     public float BodyRadius = 0.2f;
     /// <summary>The layers whose colliders are floors and walls to the player.</summary>
     public uint CollisionMask = 1;
 
     public XrLocomotion3D() { }
-}
 
-/// <summary>Sent to the play space's origin as the player is teleported: where their feet are now, in the world.</summary>
-[Message]
-public readonly record struct XrTeleported(Vector3 Floor);
+    /// <summary>Sent to the play space's origin as the player is teleported: where their feet are now, in the world.</summary>
+    [Message] public readonly record struct Teleported(Vector3 Floor);
+}
 
 /// <summary>Where a teleport is aimed while its stick is held, for <see cref="DrawTeleport3D"/> to show.</summary>
 public sealed class TeleportAim3D : WorldModule
@@ -129,7 +130,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         {
             placed.Position += floor - Feet(rules, placed);
             _tracking.Buzz(rules.MoveHand, LandBuzz, BuzzSeconds);
-            World.EntityOf(origin).Send(new XrTeleported(floor));
+            World.EntityOf(origin).Send(new XrLocomotion3D.Teleported(floor));
         }
         if (rules.Moving != XrMoving.Teleport) _aim.Clear();
         if (placed.Position != before.Position || placed.Rotation != before.Rotation) _transforms.TrySetWorld(origin, placed.Position, placed.Rotation);
@@ -171,7 +172,7 @@ public sealed class MoveXrPlayer3D : GameSystem
                 _tracking.Buzz(rules.TurnHand, TurnBuzz, BuzzSeconds);
             }
         }
-        else if (rules.Turning == XrTurning.Smooth) degrees = Past(pushed) * rules.TurnSpeed * Time.Delta;
+        else if (rules.Turning == XrTurning.Smooth) degrees = Past(pushed) * rules.TurnDegreesPerSecond * Time.Delta;
         if (degrees == 0) return false;
         var head = HeadIn(origin);
         // To the right is clockwise seen from above.
@@ -197,7 +198,7 @@ public sealed class MoveXrPlayer3D : GameSystem
         var step = SlideAlongWalls(rules, feet, HeadIn(origin).Y, way * (push * rules.WalkSpeed * Time.Delta));
         var ahead = Feet(rules, origin with { Position = origin.Position + step });
         var climb = ahead.Y - feet.Y;
-        if (step == Vector3.Zero || MathF.Abs(climb) > rules.StepHeight) return false;
+        if (step == Vector3.Zero || MathF.Abs(climb) > rules.MaxStepHeight) return false;
         origin.Position += step + Vector3.UnitY * climb;
         return true;
     }
@@ -206,9 +207,9 @@ public sealed class MoveXrPlayer3D : GameSystem
     /// the walls it meets.</summary>
     private Vector3 SlideAlongWalls(in XrLocomotion3D rules, Vector3 feet, float headHeight, Vector3 motion)
     {
-        var height = MathF.Max(headHeight - feet.Y - rules.StepHeight, 2 * rules.BodyRadius);
+        var height = MathF.Max(headHeight - feet.Y - rules.MaxStepHeight, 2 * rules.BodyRadius);
         var body = new Collider3D { Shape = ColliderShape3D.Capsule, Radius = rules.BodyRadius, Height = height };
-        var middle = feet + Vector3.UnitY * (rules.StepHeight + height / 2);
+        var middle = feet + Vector3.UnitY * (rules.MaxStepHeight + height / 2);
         var moved = Vector3.Zero;
         for (var slide = 0; slide < MostSlides; slide++)
         {
@@ -253,7 +254,7 @@ public sealed class MoveXrPlayer3D : GameSystem
             {
                 _aim.Add(hit.Point);
                 (_aim.Target, _aim.Floor) = (hit.Point, hit.Normal);
-                _aim.CanLand = hit.Normal.Y >= MathF.Cos(float.DegreesToRadians(rules.SteepestFloor)) && HasRoom(rules, hit.Point, origin);
+                _aim.CanLand = hit.Normal.Y >= MathF.Cos(float.DegreesToRadians(rules.MaxFloorDegrees)) && HasRoom(rules, hit.Point, origin);
                 break;
             }
             _aim.Add(next);
@@ -266,8 +267,8 @@ public sealed class MoveXrPlayer3D : GameSystem
     private bool HasRoom(in XrLocomotion3D rules, Vector3 floor, in Transform3D origin)
     {
         var head = HeadIn(origin);
-        var height = MathF.Max(MathF.Max(head.Y - Feet(rules, origin).Y, LeastHeight) - rules.StepHeight, 2 * rules.BodyRadius);
+        var height = MathF.Max(MathF.Max(head.Y - Feet(rules, origin).Y, LeastHeight) - rules.MaxStepHeight, 2 * rules.BodyRadius);
         var body = new Collider3D { Shape = ColliderShape3D.Capsule, Radius = rules.BodyRadius, Height = height };
-        return Space(rules).HasRoom(body, floor + Vector3.UnitY * (rules.StepHeight + height / 2));
+        return Space(rules).HasRoom(body, floor + Vector3.UnitY * (rules.MaxStepHeight + height / 2));
     }
 }

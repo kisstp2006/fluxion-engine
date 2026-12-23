@@ -80,7 +80,7 @@ static class XrBench
         Models.Spawn(stage, scene.Model, scene.File, spawned);
         stage.World.Spawn(Transform3D.At(0, 30, 0) with { Rotation = DarkAndBright.Facing(scene.SunWay) },
             new DirectionalLight3D { Illuminance = QualityBench.SunLux }, new Shadow3D());
-        stage.World.Spawn(Transform3D.At((spawned.Low + spawned.High) / 2), new FogVolume { Size = spawned.High - spawned.Low, Density = FogDensity });
+        stage.World.Spawn(Transform3D.At((spawned.Low + spawned.High) / 2), new FogVolume3D { Size = spawned.High - spawned.Low, Density = FogDensity });
         stage.Camera.Get<Exposure3D>().Value = Exposure3D.At(QualityBench.Ev100);
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, NearPlane, FarPlane) with { Jitter = true };
         stage.Renderer.Use(QualityPreset3D.Vr);

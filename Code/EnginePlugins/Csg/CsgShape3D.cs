@@ -40,8 +40,8 @@ public enum CsgForm3D : byte
 public struct CsgShape3D
 {
     /// <summary>The most corners a <see cref="CsgForm3D.Polygon"/>'s outline has.</summary>
-    public const int MostPoints = 32;
-    public const int MostSides = 128, MostRings = 64;
+    public const int MaxPoints = 32;
+    public const int MaxSides = 128, MaxRings = 64;
 
     public CsgForm3D Shape;
     /// <summary>What it does to what its parent comes to; nothing at the top.</summary>
@@ -80,7 +80,7 @@ public struct CsgShape3D
 
     public static CsgShape3D Polygon(ReadOnlySpan<Vector2> outline, float height)
     {
-        if (outline.Length > MostPoints) throw new ArgumentException($"an outline has at most {MostPoints} corners, not {outline.Length}", nameof(outline));
+        if (outline.Length > MaxPoints) throw new ArgumentException($"an outline has at most {MaxPoints} corners, not {outline.Length}", nameof(outline));
         var shape = new CsgShape3D { Shape = CsgForm3D.Polygon, Height = height, PointCount = (uint)outline.Length };
         outline.CopyTo(shape.Points.Corners);
         return shape;
@@ -101,7 +101,7 @@ public struct CsgShape3D
 }
 
 /// <summary>A polygon's corners: each one's x and then its z, as a scene holds them.</summary>
-[InlineArray(CsgShape3D.MostPoints * 2)]
+[InlineArray(CsgShape3D.MaxPoints * 2)]
 public struct CsgOutline
 {
     public const uint SquareCorners = 4;

@@ -125,7 +125,7 @@ static class Transparency
         check(Close(Centre(), Blue), $"{path}: opaque before changing mesh");
         front.Get<MeshInstance3D>().Value.Mesh = sheet;
         check(Close(Centre(), Over(Red, WallColour)), $"{path}: changing mesh adds a transparent draw");
-        wall.Destroy();
+        wall.Despawn();
         Quad(stage, "replacement", Unlit(stage, "back", Blue), new Vector3(0, 0, -1), 20);
         check(Close(Centre(), Over(Red, Blue)), $"{path}: remapping keeps a transparent draw");
         front.Get<MeshInstance3D>().Value.Mesh = solid;

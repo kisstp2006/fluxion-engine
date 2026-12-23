@@ -70,7 +70,7 @@ public static class AnimatorComponents
 
 /// <summary>What a script does with an entity's animator: what graphs reach, by names. Its states are named by their
 /// path from their layer, <c>Base/Airborne/Fall</c>; its layers by their place, the base layer nought. Its messages,
-/// <see cref="AnimatorStateEntered"/> and the others, name states by the hash of that path.</summary>
+/// <see cref="Animator.StateEntered"/> and the others, name states by the hash of that path.</summary>
 [ScriptApi(Name = "Animator")]
 public static class AnimatorEntities
 {

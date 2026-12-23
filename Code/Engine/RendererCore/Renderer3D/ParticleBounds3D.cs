@@ -56,13 +56,13 @@ internal struct ParticleBounds3D
             EmissionShape3D.Box => settings.EmissionExtents.Length(),
             _ => Math.Abs(settings.EmissionRadius),
         };
-        var speed = Largest(settings.SpeedMin, settings.SpeedMax);
-        var pull = settings.Gravity.Length() + Largest(settings.LinearAccelMin, settings.LinearAccelMax)
-            + Largest(settings.RadialAccelMin, settings.RadialAccelMax) + Largest(settings.TangentialAccelMin, settings.TangentialAccelMax);
+        var speed = Largest(settings.MinSpeed, settings.MaxSpeed);
+        var pull = settings.Gravity.Length() + Largest(settings.MinLinearAccel, settings.MaxLinearAccel)
+            + Largest(settings.MinRadialAccel, settings.MaxRadialAccel) + Largest(settings.MinTangentialAccel, settings.MaxTangentialAccel);
         var lifetime = Math.Max(settings.Lifetime, Particles3DMath.LeastLifetime);
         // Moved a step at a time by the speed at the step's end, one goes up to twice what half of the pull's square says.
         var travelled = (speed + pull * lifetime) * lifetime;
-        var size = Math.Abs(settings.Size) * Largest(settings.ScaleMin, settings.ScaleMax) * Math.Max(1, Math.Abs(settings.ScaleEnd));
+        var size = Math.Abs(settings.Size) * Largest(settings.MinScale, settings.MaxScale) * Math.Max(1, Math.Abs(settings.ScaleEnd));
         var stretched = settings.AlignToVelocity ? Math.Abs(settings.Stretch) * (speed + pull * lifetime) : 0;
         // In the emitter's own space, its scale is that of the way they go as well.
         return start * widest + travelled * (settings.LocalCoords ? widest : 1) + size + stretched;

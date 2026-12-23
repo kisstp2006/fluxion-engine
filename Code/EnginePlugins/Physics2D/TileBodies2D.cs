@@ -43,7 +43,7 @@ public sealed partial class PhysicsWorld2D
         if (_tileMaps is { } maps)
             foreach (var map in maps.Maps)
             {
-                ref var held = ref _entities.Find<TileMap>(map);
+                ref var held = ref _entities.Find<TileMap2D>(map);
                 if (Unsafe.IsNullRef(ref held)) continue;
                 ref var local = ref _entities.Find<Transform2D>(map, _transformId);
                 if (Unsafe.IsNullRef(ref local) || !TryPlace(map, local, out var at)) continue;
@@ -77,7 +77,7 @@ public sealed partial class PhysicsWorld2D
 
     /// <summary>A chunk's body at its map's place, its shapes scaled as the map is; none when nothing in it is solid,
     /// or the map has no tile set to say what is.</summary>
-    private Body MakeTileBody(TileChunk chunk, EntityId map, in TileMap held, TileSet? tiles, Pose at)
+    private Body MakeTileBody(TileChunk chunk, EntityId map, in TileMap2D held, TileSet? tiles, Pose at)
     {
         if (tiles is null) return default;
         Span<TileSolid> solids = stackalloc TileSolid[TileChunk.CellCount];

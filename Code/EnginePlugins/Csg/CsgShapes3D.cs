@@ -138,14 +138,14 @@ public sealed class CsgShapes3D : WorldModule
     {
         var shape = part.Shape;
         var (radius, height) = (MathF.Abs(shape.Radius), MathF.Abs(shape.Height));
-        var (sides, rings) = ((int)Math.Min(shape.Sides, CsgShape3D.MostSides), (int)Math.Min(shape.Rings, CsgShape3D.MostRings));
+        var (sides, rings) = ((int)Math.Min(shape.Sides, CsgShape3D.MaxSides), (int)Math.Min(shape.Rings, CsgShape3D.MaxRings));
         ReadOnlySpan<Vector2> points = shape.Points.Corners;
         return shape.Shape switch
         {
             CsgForm3D.Box => Solid.Box(Vector3.Abs(shape.Size), part.Place, material),
             CsgForm3D.Cylinder => Solid.Cylinder(radius, height, sides, shape.Smooth, part.Place, material),
             CsgForm3D.Sphere => Solid.Sphere(radius, sides, rings, shape.Smooth, part.Place, material),
-            CsgForm3D.Polygon => Solid.Prism(points[..(int)Math.Min(shape.PointCount, CsgShape3D.MostPoints)], height, part.Place, material),
+            CsgForm3D.Polygon => Solid.Prism(points[..(int)Math.Min(shape.PointCount, CsgShape3D.MaxPoints)], height, part.Place, material),
             CsgForm3D.Mesh when part.Mesh is { } mesh => Solid.Mesh(mesh.Positions, mesh.Normals, mesh.Indices, part.Place, material),
             _ => Solid.Empty,
         };

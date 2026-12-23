@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Messages;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
 
@@ -11,7 +12,7 @@ namespace Fluxion.Animation.Tweens;
 /// slid over. A tween is an entity of its own that goes once it is done; its steps run one after another, or together
 /// with the one before them after <c>Parallel</c>. A step takes the value its property holds when it starts and moves
 /// it to the one it was given, by the curve <c>Ease</c> named last. Moved before the game's systems while the world
-/// runs; <see cref="TweenFinished"/> is said once it has played through <see cref="Loops"/> times (nought for ever),
+/// runs; <see cref="Tween.Finished"/> is said once it has played through <see cref="Loops"/> times (nought for ever),
 /// and the entity goes the frame after.
 /// <code>
 /// var slide = world.Tween(menu).Parallel().Ease(Ease.QuadOut);
@@ -35,10 +36,10 @@ public struct Tween
     public bool Done;
 
     public Tween() { }
-}
 
-/// <summary>Every step of a tween played, every loop of them: it is done.</summary>
-public readonly record struct TweenFinished;
+    /// <summary>Every step of a tween played, every loop of them: it is done.</summary>
+    [Message] public readonly record struct Finished;
+}
 
 /// <summary>One step of a tween: a property moved, a wait, or a call.</summary>
 internal sealed class TweenStep
@@ -192,7 +193,7 @@ public sealed class TweenWorld : WorldModule
                 }
             }
         }
-        foreach (var tween in _ended) World.Messages.Send(tween, new TweenFinished());
+        foreach (var tween in _ended) World.Messages.Send(tween, new Tween.Finished());
         foreach (var tween in _gone)
         {
             _plans.Remove(tween);

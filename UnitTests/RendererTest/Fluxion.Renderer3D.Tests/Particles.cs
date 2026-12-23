@@ -73,7 +73,7 @@ static class Particles
     /// <summary>Particles that stay where they start, of one colour all their life, every one started at once.</summary>
     private static Particles3D Still(Vector4 colour, SpriteBlend blend, uint amount, Vector3 extents, float size = 0.2f) => new()
     {
-        Amount = amount, Lifetime = 10, Preprocess = 10, EmissionShape = EmissionShape3D.Box, EmissionExtents = extents, SpeedMin = 0, SpeedMax = 0,
+        Amount = amount, Lifetime = 10, Preprocess = 10, EmissionShape = EmissionShape3D.Box, EmissionExtents = extents, MinSpeed = 0, MaxSpeed = 0,
         Gravity = Vector3.Zero, Size = size, Color = new Color(colour.X, colour.Y, colour.Z, colour.W), ColorEnd = Color.White, Blend = blend,
         Unshaded = true, Seed = 7,
     };
@@ -132,7 +132,7 @@ static class Particles
         using var stage = Dark(graphics, files, path, out _);
         var emitter = Emitter(stage, Vector3.Zero, new Particles3D
         {
-            Amount = Places, Lifetime = 1, SpeedMin = 0, SpeedMax = 0, Gravity = Vector3.Zero, Randomness = 0, Seed = 3,
+            Amount = Places, Lifetime = 1, MinSpeed = 0, MaxSpeed = 0, Gravity = Vector3.Zero, Randomness = 0, Seed = 3,
         });
         Draw(stage, Frames);
         var particles = Read(stage, emitter);
@@ -157,7 +157,7 @@ static class Particles
         using var stage = Dark(graphics, files, path, out _);
         var emitter = Emitter(stage, Vector3.Zero, new Particles3D
         {
-            Amount = Places, Lifetime = 1, SpeedMin = Speed, SpeedMax = Speed, Spread = 0, Direction = Vector3.UnitY, Randomness = 0, Seed = 5,
+            Amount = Places, Lifetime = 1, MinSpeed = Speed, MaxSpeed = Speed, Spread = 0, Direction = Vector3.UnitY, Randomness = 0, Seed = 5,
         });
         Draw(stage, 75);
         var (worst, sideways) = (0f, 0f);
@@ -190,8 +190,8 @@ static class Particles
             {
                 Amount = 200, Lifetime = 0.2f + random.NextSingle(), LocalCoords = kind % 4 == 3, Seed = (uint)kind + 1, Explosiveness = random.NextSingle(),
                 EmissionShape = (EmissionShape3D)(kind % 5), EmissionRadius = random.NextSingle(), EmissionExtents = Way(1), Direction = Way(1), Spread = random.NextSingle() * 3,
-                SpeedMin = Any(3), SpeedMax = Any(3), Gravity = Way(10), LinearAccelMin = Any(5), LinearAccelMax = Any(5), RadialAccelMin = Any(5), RadialAccelMax = Any(5),
-                TangentialAccelMin = Any(5), TangentialAccelMax = Any(5), DampingMax = random.NextSingle(), Size = 0,
+                MinSpeed = Any(3), MaxSpeed = Any(3), Gravity = Way(10), MinLinearAccel = Any(5), MaxLinearAccel = Any(5), MinRadialAccel = Any(5), MaxRadialAccel = Any(5),
+                MinTangentialAccel = Any(5), MaxTangentialAccel = Any(5), MaxDamping = random.NextSingle(), Size = 0,
             });
             emitters[kind].Get<Transform3D>().Value.Scale = Way(2);
         }
@@ -216,7 +216,7 @@ static class Particles
             }
         }
         check(alive > Kinds * Moves * 50 && outside == 0, $"{path}: no particle leaves the box its emitter's settings say ({outside} of {alive})");
-        foreach (var emitter in emitters) emitter.Destroy();
+        foreach (var emitter in emitters) emitter.Despawn();
 
         var trail = Emitter(stage, Vector3.Zero, Still(new Vector4(1, 0, 0, 1), SpriteBlend.Additive, 64, Vector3.Zero) with { Lifetime = 0.5f, Preprocess = 0.5f });
         bool Drawn() => stage.Renderer.ParticleRenderer.SeenOf(trail.Id).Drawn;
@@ -238,7 +238,7 @@ static class Particles
         using var stage = Dark(graphics, files, path, out _);
         var emitter = Emitter(stage, Vector3.Zero, new Particles3D
         {
-            Amount = 32, Lifetime = 0.5f, Explosiveness = 0.5f, OneShot = true, SpeedMin = 0, SpeedMax = 0, Gravity = Vector3.Zero, Randomness = 0,
+            Amount = 32, Lifetime = 0.5f, Explosiveness = 0.5f, OneShot = true, MinSpeed = 0, MaxSpeed = 0, Gravity = Vector3.Zero, Randomness = 0,
             Seed = 9,
         });
         // Its starts spread over the first quarter second; at 0.4 s every place has started and none has lived out its life.
@@ -258,7 +258,7 @@ static class Particles
         using var stage = Dark(graphics, files, path, out _);
         var emitter = Emitter(stage, Vector3.Zero, new Particles3D
         {
-            Emitting = false, Amount = 8, Lifetime = 5, SpeedMin = 1, SpeedMax = 1, Gravity = Vector3.Zero, Seed = 11,
+            Emitting = false, Amount = 8, Lifetime = 5, MinSpeed = 1, MaxSpeed = 1, Gravity = Vector3.Zero, Seed = 11,
         });
         Cycles(stage).Burst(emitter, 100);
         Draw(stage);
@@ -456,7 +456,7 @@ static class Particles
     private static void Labels(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         using var stage = Dark(graphics, files, path, out _);
-        var label = stage.World.Spawn(Transform3D.At(0, 0, 0), new Label3D { Size = 64, PixelSize = 0.01f });
+        var label = stage.World.Spawn(Transform3D.At(0, 0, 0), new Text3D { Size = 64, PixelSize = 0.01f });
         label.SetText("Hello");
         var picture = Draw(stage);
         Finite(picture, $"{path}, a label", check);

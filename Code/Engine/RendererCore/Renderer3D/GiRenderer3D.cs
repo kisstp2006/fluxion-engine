@@ -205,19 +205,19 @@ internal sealed class GiRenderer3D : IDisposable
         _lightmapCopying = _lightmap is not null;
     }
 
-    /// <summary>Finds the world's lightmap, the first <see cref="LightmapGI"/>'s with its data, and readies its planes
+    /// <summary>Finds the world's lightmap, the first <see cref="LightmapGI3D"/>'s with its data, and readies its planes
     /// for the atlas. Returns where its instances' lightmap UVs go, by their entities' ids, or null for none: the same
     /// dictionary while the lightmap is the same.</summary>
     public IReadOnlyDictionary<Uuid, Vector4>? FindLightmap(GameWorld world)
     {
         Lightmap3D? found = null;
         _lightmapEnergy = 0;
-        foreach (var chunk in world.Entities.Query<LightmapGI>())
+        foreach (var chunk in world.Entities.Query<LightmapGI3D>())
         {
-            foreach (ref readonly var settings in chunk.Column<LightmapGI>(0))
+            foreach (ref readonly var settings in chunk.Column<LightmapGI3D>(0))
                 if (!settings.Data.IsNone && _resources.Get(settings.Data) is { } data)
                 {
-                    (found, _lightmapEnergy) = (data, MathF.Max(settings.Energy, 0));
+                    (found, _lightmapEnergy) = (data, MathF.Max(settings.Intensity, 0));
                     break;
                 }
             if (found is not null) break;
@@ -330,7 +330,7 @@ internal sealed class GiRenderer3D : IDisposable
 
     /// <summary>Starts baking the world's lightmap with <paramref name="settings"/>: the frames drawn after take it
     /// further while the world has a <see cref="GlobalIllumination3D"/>, whose field and probes it is lit through.</summary>
-    public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI settings) => Baker.Start(world, _resources, settings);
+    public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI3D settings) => Baker.Start(world, _resources, settings);
 
     /// <summary>The brightest lights near the eye beside the suns, by their light over their distance squared: those a
     /// probe's ray is lit by where it meets something.</summary>

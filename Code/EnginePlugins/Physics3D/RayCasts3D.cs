@@ -29,7 +29,7 @@ public sealed partial class PhysicsWorld3D
     private void Cast(EntityId entity, ref RayCast3D ray)
     {
         ray.Colliding = false;
-        ray.Collider = ray.Shape = EntityId.None;
+        ray.Body = ray.Collider = EntityId.None;
         if (!_transforms.TryWorldTransform(entity, out var placed)) return;
         var from = placed.Position;
         var to = placed.Apply(ray.Target);
@@ -47,8 +47,8 @@ public sealed partial class PhysicsWorld3D
         var filter = QueryFilter.Default with { Mask = ray.CollisionMask, Sensors = ray.HitAreas, Ignore = own };
         if (CastRay(from, to, filter) is not { } hit) return;
         ray.Colliding = true;
+        ray.Body = hit.Body;
         ray.Collider = hit.Collider;
-        ray.Shape = hit.Shape;
         ray.Point = hit.Point;
         ray.Normal = hit.Normal;
     }

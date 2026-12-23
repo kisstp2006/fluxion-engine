@@ -213,7 +213,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>Starts baking <paramref name="world"/>'s lightmap with <paramref name="settings"/>, over its still
     /// instances whose meshes have lightmap UVs: each frame drawn after takes it further while the world has a
     /// <see cref="GlobalIllumination3D"/>, until <see cref="LightmapBake3D.Result"/> holds it.</summary>
-    public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI settings) =>
+    public LightmapBake3D BakeLightmap(GameWorld world, LightmapGI3D settings) =>
         _gi?.BakeLightmap(world, settings) ?? throw new InvalidOperationException("only a scene's own renderer bakes, not a capture's");
     private readonly GpuBuffer _noGiBlock;
     private readonly Texture _noGiAtlas;

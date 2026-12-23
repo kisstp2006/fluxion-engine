@@ -45,13 +45,13 @@ static class ParticlesBench
             ? new Particles3D
             {
                 Amount = Particles, Lifetime = 4, Preprocess = 4, EmissionShape = EmissionShape3D.Box, EmissionExtents = new Vector3(2, 0.2f, 1),
-                SpeedMin = 0.2f, SpeedMax = 0.6f, Gravity = new Vector3(0, 0.3f, 0), Size = 0.15f, Color = new Color(0.7f, 0.7f, 0.7f, 0.3f),
+                MinSpeed = 0.2f, MaxSpeed = 0.6f, Gravity = new Vector3(0, 0.3f, 0), Size = 0.15f, Color = new Color(0.7f, 0.7f, 0.7f, 0.3f),
                 Blend = SpriteBlend.Alpha, Seed = 3,
             }
             : new Particles3D
             {
-                Amount = Particles, Lifetime = 2, Preprocess = 2, EmissionShape = EmissionShape3D.Sphere, EmissionRadius = 0.3f, SpeedMin = 2,
-                SpeedMax = 5, Spread = 0.6f, Size = 0.03f, Color = new Color(1, 0.6f, 0.2f, 1), Blend = SpriteBlend.Additive, Unshaded = true, Seed = 5,
+                Amount = Particles, Lifetime = 2, Preprocess = 2, EmissionShape = EmissionShape3D.Sphere, EmissionRadius = 0.3f, MinSpeed = 2,
+                MaxSpeed = 5, Spread = 0.6f, Size = 0.03f, Color = new Color(1, 0.6f, 0.2f, 1), Blend = SpriteBlend.Additive, Unshaded = true, Seed = 5,
             };
         stage.World.Spawn(Transform3D.At(0, -0.8f, 0), settings);
         for (var frame = 0; frame < WarmFrames; frame++) stage.Draw();

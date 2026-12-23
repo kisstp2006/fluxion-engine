@@ -183,8 +183,8 @@ internal static partial class Program
         using (var world = TestWorld())
         {
             Scene.Load(world, saved);
-            var guarding = world.Find("guard");
-            var post = world.Find("post");
+            var guarding = world.FindByName("guard");
+            var post = world.FindByName("post");
             var guard = guarding.GetScript<Guard>()!;
             Check(guard.Health == 42 && guard.Speed == 1.5f && guard.Motto == null && guard.Mood == Mood.VeryAngry && guard.Post == new Vector2(3, 4)
                   && guard.Path.SequenceEqual([new Vector2(0, 0), new Vector2(16, 0)]) && guard.Codes!.SequenceEqual([7, 9]) && guard.Look == hero
@@ -252,7 +252,7 @@ internal static partial class Program
                 ] }
                 """;
             Scene.Load(world, Encoding.UTF8.GetBytes(kept), source: "kept.json");
-            Check(world.Find("keeper").GetScript<Gate>() is { Open: true }, "a known script is read beside an unknown one");
+            Check(world.FindByName("keeper").GetScript<Gate>() is { Open: true }, "a known script is read beside an unknown one");
             Check(log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/2/Gone") && said.Contains("has no field")),
                   "a field the type no longer has is said, where: " + string.Join(" | ", log.Said));
             Check(log.Said.Count(said => said.Contains("Game.FromANewerBuild")) == 1 && log.Said.Any(said => said.Contains("kept.json: /entities/0/scripts/0")),
@@ -273,8 +273,8 @@ internal static partial class Program
                 "fluxion_scene": 3 } // the end
                 """;
             Scene.Load(world, Encoding.UTF8.GetBytes(anyOrder), source: "order.json");
-            var watch = world.Find("watch");
-            var post = world.Find("post");
+            var watch = world.FindByName("watch");
+            var post = world.FindByName("post");
             Check(watch.GetScript<Guard>() is { Health: 7 } guard && guard.Target == post && post.Parent == watch,
                   "keys in any order, a reference to an entity further on, a child before its parent");
             Check(Encoding.UTF8.GetString(Scene.Save(world)).Contains("\"deep\": true"), "and a key no component has is kept whole");
@@ -314,7 +314,7 @@ internal static partial class Program
         using var files = new GameFiles(project, TestUserFolder);
         using var world = TestWorld();
         Scene.Load(world, Encoding.UTF8.GetBytes(level), new SceneLoadOptions { Files = files }, "level.json");
-        var first = world.Find("first");
+        var first = world.FindByName("first");
         var guard = first.GetScript<Guard>();
         Check(first.Scripts.Count == 2 && guard is { Health: 30, Speed: 4 }, "an instance's root is given what the scene says over its own scripts, not a second");
     }

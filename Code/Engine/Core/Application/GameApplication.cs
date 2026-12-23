@@ -620,7 +620,7 @@ public class GameApplication : IDisposable
             HandleEvent(happened);
         }
         while (_sent.TryDequeue(out var sent)) HandleEvent(sent);
-        Input.Pads.Read(Context.Gamepads);
+        Input.Gamepads.Read(Context.Gamepads);
         if (QuitRequested) return false;
         Resources.Update();
         var systemsStarted = System.Diagnostics.Stopwatch.GetTimestamp();

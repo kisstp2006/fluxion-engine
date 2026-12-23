@@ -154,7 +154,7 @@ static class ControlShaderTests
         Check.That(warnings.Said.FindAll(static said => said.Contains("res://broken.shader:3:", StringComparison.Ordinal)).Count == 1,
             $"a broken shader is said in the log once, with its line: {string.Join(" | ", warnings.Said)}");
 
-        var painted = stage.Root.FindDescendant("Paint");
+        var painted = stage.Root.FindByName("Paint");
         Check.That(painted.ShaderDefault("strength").X == 0.25f && painted.ShaderValue("strength").X == 0.5f && painted.ShaderValue("steps").X == 3,
             "a script reads a value the scene gives, and the shader's own default");
         var saved = Encoding.UTF8.GetString(Fluxion.Core.Scenes.Scene.Save(stage.World, new SceneSaveOptions { Resources = application.Resources }));
@@ -222,7 +222,7 @@ static class ControlShaderTests
         var swapped = application.Resources.Add("swap", CanvasShader.Read("swap", "fragment {\n    target = vec4(sample(TEXTURE, UV).bgr, 1.0);\n}\n"));
         var shaded = world.Spawn(Box(80, 0, 80, 60), new TextureRect(), new ViewTexture { View = camera.Id }, new ControlShader { Shader = swapped });
         shaded.SetParent(canvas);
-        world.Spawn(Transform2D.At(80, 90), new Sprite { Width = 160, Height = 60 }, new ViewTexture { View = camera.Id });
+        world.Spawn(Transform2D.At(80, 90), new Sprite2D { Width = 160, Height = 60 }, new ViewTexture { View = camera.Id });
         const int Frames = 4;
         for (var frame = 0; frame < Frames; frame++) application.RunFrame();
         var shown = application.Graphics!.ReadPixels();
@@ -244,7 +244,7 @@ static class ControlShaderTests
 
     private static Control Box(float x, float y, float width, float height) => new()
     {
-        Position = ControlPosition.Anchored, OffsetLeft = x, OffsetTop = y, Width = ControlSize.Fixed(width), Height = ControlSize.Fixed(height),
+        Placement = ControlPosition.Anchored, OffsetLeft = x, OffsetTop = y, Width = ControlSize.Fixed(width), Height = ControlSize.Fixed(height),
     };
 
     private const string Scene = """

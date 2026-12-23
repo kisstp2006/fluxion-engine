@@ -137,7 +137,7 @@ internal static class AvatarFileTests
         model.Rig.AddTo(application.Resources, "res://older.vrm", model);
         var root = ModelScenes.Spawn(world, model, "Older");
         for (var frame = 0; frame < 8; frame++) world.Step();
-        var hair = root.Find("hips/spine/head/hair").Get<Transform3D>();
+        var hair = root.FindPath("hips/spine/head/hair").Get<Transform3D>();
         var before = hair.Value.Rotation;
         root.Get<Transform3D>().Value.Position += new Vector3(0, 0, 0.5f);
         world.Step();

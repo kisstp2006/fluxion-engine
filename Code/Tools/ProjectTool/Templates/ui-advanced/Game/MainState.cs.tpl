@@ -13,18 +13,18 @@ public sealed class MainState : GameState
     {
         Application.Window?.SetSizeLimits(600, 560);
         _screen = LoadScene(Application.MainScene!)[0];
-        _quantity = _screen.FindDescendant("Quantity");
-        _gift = _screen.FindDescendant("Gift");
-        _review = _screen.FindDescendant("Review");
+        _quantity = _screen.FindByName("Quantity");
+        _gift = _screen.FindByName("Gift");
+        _review = _screen.FindByName("Review");
         _gift.SetUiText($"Gift wrapping     + ${_order.WrapPrice:N2}");
-        _quantity.Connect((Entity _, in UiValueChanged _) => Refresh());
-        _gift.Connect((Entity _, in UiToggled _) => Refresh());
-        _review.Connect((Entity _, in UiPressed _) =>
+        _quantity.Connect((Entity _, in Slider.ValueChanged _) => Refresh());
+        _gift.Connect((Entity _, in Button.Toggled _) => Refresh());
+        _review.Connect((Entity _, in Button.Pressed _) =>
         {
             _reviewing = !_reviewing;
             Refresh();
         });
-        AddDeliveryOptions(_screen.FindDescendant("Choices"));
+        AddDeliveryOptions(_screen.FindByName("Choices"));
         Refresh();
     }
 
@@ -37,7 +37,7 @@ public sealed class MainState : GameState
             var choice = World.Spawn(fill, new Button(), new Focus());
             choice.SetParent(row);
             choice.SetUiText(delivery.Name);
-            choice.Connect((Entity _, in UiPressed _) =>
+            choice.Connect((Entity _, in Button.Pressed _) =>
             {
                 _order.Shipping = delivery;
                 Refresh();
@@ -56,7 +56,7 @@ public sealed class MainState : GameState
         for (var i = 0; i < _choices.Count; i++)
         {
             ref var button = ref _choices[i].Get<Button>().Value;
-            button.ButtonPressed = Order.Options[i] == _order.Shipping;
+            button.Checked = Order.Options[i] == _order.Shipping;
             button.Disabled = _reviewing;
         }
 
@@ -69,5 +69,5 @@ public sealed class MainState : GameState
         _review.SetUiText(_reviewing ? "Edit order" : "Review order");
     }
 
-    private void Label(string name, string text) => _screen.FindDescendant(name).SetUiText(text);
+    private void Label(string name, string text) => _screen.FindByName(name).SetUiText(text);
 }

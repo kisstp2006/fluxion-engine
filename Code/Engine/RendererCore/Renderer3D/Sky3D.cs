@@ -20,8 +20,8 @@ public enum CloudQuality3D : byte { Low, Medium, High }
 public struct Sky3D
 {
     /// <summary>The planet's radius and the air's height over it, in kilometres: the Earth's.</summary>
-    public float PlanetRadius = 6360;
-    public float AtmosphereHeight = 100;
+    [SavedAs("planet_radius")] public float PlanetRadiusKm = 6360;
+    [SavedAs("atmosphere_height")] public float AtmosphereHeightKm = 100;
     /// <summary>How high above the planet's surface the world's origin is, in metres.</summary>
     public float Altitude;
     /// <summary>How much of the light that reaches the ground it gives back: one grey, as the Earth's is about 0.3.</summary>
@@ -35,7 +35,7 @@ public struct Sky3D
     public float HazeAbsorption = 4.4f / 3.996f;
     public float OzoneDensity = 1;
     /// <summary>How far aerial perspective reaches, in kilometres.</summary>
-    public float AerialRange = 64;
+    [SavedAs("aerial_range")] public float AerialRangeKm = 64;
 
     /// <summary>Whether the sun, and the moon, are drawn as discs: their size is their light's angular size.</summary>
     public bool SunDisc = true;

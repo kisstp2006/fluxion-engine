@@ -372,7 +372,7 @@ static partial class GiScenarios
             using var stage = house.Stage;
             if (decal)
                 stage.World.Spawn(Transform3D.At(spot + new Vector3(0, 0.1f, 0)) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) },
-                    new Decal { Color = new Color(colour.X, colour.Y, colour.Z, 1), Size = new Vector3(0.8f, 0.8f, 0.4f) });
+                    new Decal3D { Tint = new Color(colour.X, colour.Y, colour.Z, 1), Size = new Vector3(0.8f, 0.8f, 0.4f) });
             Look(stage, new Vector3(-1.8f, 1.6f, -1), spot);
             var picture = Inspect(stage, $"{what}, the house's floor {(decal ? "with" : "without")} a red decal", folder, decal ? "decal-floor" : "decal-floor-bare", check);
             var (width, pixel) = ((int)graphics.Width, stage.PixelOf(spot));

@@ -1043,7 +1043,7 @@ static class AnimatedModels
         world.Step();
         check(!root.Get<Animator>().Value.Visible, $"{what}: and off screen when the camera looks away");
         camera.Get<Transform3D>().Value.Rotation = Quaternion.Identity;
-        root.Destroy();
+        root.Despawn();
         world.Step();
         application.Resources.Release(handle);
     }
@@ -1064,7 +1064,7 @@ static class AnimatedModels
         world.Step();
         var none = Draw(graphics, renderer);
         check(Pictures.Differing(full, none) > 0, $"{what}: its weights bend it ({Pictures.Differing(full, none)} pixels differ)");
-        root.Destroy();
+        root.Despawn();
         world.Step();
         application.Resources.Release(handle);
     }

@@ -290,7 +290,7 @@ var temporary = again.Spawn(new Transform3D(), new MeshInstance3D(), new CsgShap
 again.Step();
 var letGo = again.Module<CsgShapes3D>().MeshOf(temporary.Id);
 Check(resources.Get(letGo) is not null, "a mesh is kept while its shape is there");
-temporary.Destroy();
+temporary.Despawn();
 again.Step();
 again.Step();
 Check(resources.Get(letGo) is null, "a mesh goes with its shape");

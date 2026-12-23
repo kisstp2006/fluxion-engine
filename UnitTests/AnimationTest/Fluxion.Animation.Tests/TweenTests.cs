@@ -26,7 +26,7 @@ internal static class TweenTests
             .Property(box.Id, "Transform2D.x", TrackValue.Of(100f), 1)
             .Interval(0.5f)
             .Property(box.Id, "Transform2D.y", TrackValue.Of(-40f), 0.5f);
-        world.Messages.Connect(moving.Entity.Id, (Entity _, in TweenFinished _) => finished++);
+        world.Messages.Connect(moving.Entity.Id, (Entity _, in Tween.Finished _) => finished++);
         world.Step();
         Near(25, box.Get<Transform2D>().Value.X, "a quarter along the first step");
         Apps.Steps(world, 3);
@@ -65,7 +65,7 @@ internal static class TweenTests
         Apps.Steps(world, 3);
         Check(panel.Get<Appearance>().Value.Modulate.A == 0 && panel.Get<Transform2D>().Value.X == 0, "both done");
         var again = world.Tween(panel.Id).Property(panel.Id, "Transform2D.x", TrackValue.Of(50f), 1);
-        panel.Destroy();
+        panel.Despawn();
         Apps.Steps(world, 2);
         Check(!world.Entities.IsAlive(again.Entity.Id), "one that hangs from its entity goes with it");
     }

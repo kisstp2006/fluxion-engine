@@ -480,7 +480,7 @@ static class GlobalIllumination
         AwaitFields(stage);
         stage.Draw(Settling);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var bake = stage.Renderer.BakeLightmap(stage.World, new LightmapGI { TexelsPerUnit = LightmapTexels, Quality = LightmapGI.QualityLevel.High });
+        var bake = stage.Renderer.BakeLightmap(stage.World, new LightmapGI3D { TexelsPerUnit = LightmapTexels, Quality = LightmapGI3D.QualityLevel.High });
         var frames = 0;
         for (; !bake.Done && frames < MostBakeFrames; frames++) stage.Draw();
         Console.WriteLine($"  {what}: baked {bake.Instances} instances, {bake.Texels} texels in a {bake.Result?.Width}x{bake.Result?.Height} lightmap, {bake.Settings.Rays} rays each, in {frames} frames, {clock.Elapsed.TotalSeconds:0.0} s");
@@ -490,7 +490,7 @@ static class GlobalIllumination
             using var file = new MemoryStream();
             result.Write(file);
             var read = Lightmap3D.Read(file.ToArray(), "lightmap");
-            stage.World.Spawn(new LightmapGI { Data = stage.Resources.Add("lightmap", read) });
+            stage.World.Spawn(new LightmapGI3D { Data = stage.Resources.Add("lightmap", read) });
         }
         return bake;
     }

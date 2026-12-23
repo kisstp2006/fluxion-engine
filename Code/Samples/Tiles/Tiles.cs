@@ -123,7 +123,7 @@ public sealed class TilesGame(bool showViews) : GameState
         tiles.SourceById(0)!.Texture = Sheet.Draw(scene.Textures);
         var set = scene.Library!.AddTileSet("tiles.tileset", tiles);
 
-        _level = World.Spawn(new Transform2D { ScaleX = Rules.MapScale, ScaleY = Rules.MapScale }, new TileMap { TileSet = set, Layer = -1 });
+        _level = World.Spawn(new Transform2D { ScaleX = Rules.MapScale, ScaleY = Rules.MapScale }, new TileMap2D { TileSet = set, SortLayer = -1 });
         // The floor, a pool in it, and stone under it all.
         for (var x = 0; x < Rules.LevelWidth; x++)
         {
@@ -152,13 +152,13 @@ public sealed class TilesGame(bool showViews) : GameState
         for (var at = 0; at < ways.Length; at++) _level.SetTile(3 + 2 * at, 3, Sheet.Arrow with { Flags = Sheet.Arrow.Flags | ways[at] });
 
         // Blocked out before its art exists: white squares, tinted, stopping nothing.
-        var blocked = World.Spawn(Transform2D.At(640, 96), new TileMap { Tint = Theme.Blocked });
+        var blocked = World.Spawn(Transform2D.At(640, 96), new TileMap2D { Tint = Theme.Blocked });
         for (var x = 0; x < 6; x++)
             for (var y = 0; y < 3; y++) blocked.SetTile(x, y, TileCell.At(0, 0, 0));
 
         // A map turned and tinted, its stones a slope the crates stand on.
         var slope = World.Spawn(new Transform2D { X = 760, Y = 300, Rotation = Rules.SlopeTurn, ScaleX = Rules.MapScale, ScaleY = Rules.MapScale },
-            new TileMap { TileSet = set, Tint = Theme.Turned });
+            new TileMap2D { TileSet = set, Tint = Theme.Turned });
         for (var y = -1; y <= 1; y++)
             for (var x = -2; x <= 2; x++) slope.SetTile(x, y, Sheet.Stone);
 
@@ -178,7 +178,7 @@ public sealed class TilesGame(bool showViews) : GameState
     }
 
     private void Crate(float x, float y) =>
-        World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
+        World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite2D.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
             new Collider2D { Friction = Rules.CrateFriction });
 
     /// <summary>F3: the colliders, the tiles' among them.</summary>
@@ -199,7 +199,7 @@ public sealed class TilesGame(bool showViews) : GameState
         protected override void Update()
         {
             var at = scene.PointerInWorld;
-            if (Input.Keyboard.JustPressed(Key.Space) || Input.Pads.Any.JustPressed(GamepadButton.A)) game.Crate(at.X, at.Y);
+            if (Input.Keyboard.JustPressed(Key.Space) || Input.Gamepads.Any.JustPressed(GamepadButton.A)) game.Crate(at.X, at.Y);
             var maps = World.Module<TileMaps>();
             if (maps.CellAt(game._level.Id, at) is not { } cell) return;
             if (Input.Mouse.IsDown(MouseButton.Left)) game._level.SetTile(cell.X, cell.Y, Sheet.Ground);

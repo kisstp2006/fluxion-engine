@@ -16,7 +16,7 @@ internal readonly ref struct PlayerSpace3D(PhysicsWorld3D physics, uint mask)
     {
         var filter = QueryFilter.Default with { Mask = mask };
         if (physics.CastRay(from, to, filter) is not { } first) return null;
-        if (!IsHeld(first.Collider)) return first;
+        if (!IsHeld(first.Body)) return first;
         Span<RayHit> hits = stackalloc RayHit[MostHits];
         RayHit3D? nearest = null;
         foreach (var hit in physics.Physics.CastRayAll(from, to - from, hits, filter))
@@ -32,10 +32,10 @@ internal readonly ref struct PlayerSpace3D(PhysicsWorld3D physics, uint mask)
     public RayHit3D? CastBody(in Collider3D body, Vector3 middle, Vector3 motion)
     {
         var wall = physics.CastShape(body, middle, Quaternion.Identity, motion, QueryFilter.Default with { Mask = mask });
-        if (wall is not { } first || !IsHeld(first.Collider)) return wall;
-        wall = physics.CastShape(body, middle, Quaternion.Identity, motion, QueryFilter.Default with { Mask = mask, Ignore = physics.BodyOf(first.Collider) });
+        if (wall is not { } first || !IsHeld(first.Body)) return wall;
+        wall = physics.CastShape(body, middle, Quaternion.Identity, motion, QueryFilter.Default with { Mask = mask, Ignore = physics.BodyOf(first.Body) });
         // A second held thing hides what is past it, so the place the body goes to is asked instead.
-        return wall is { } second && IsHeld(second.Collider) && HasRoom(body, middle + motion) ? null : wall;
+        return wall is { } second && IsHeld(second.Body) && HasRoom(body, middle + motion) ? null : wall;
     }
 
     /// <summary>Whether nothing is where the player's body would be.</summary>

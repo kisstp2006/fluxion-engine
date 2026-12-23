@@ -89,7 +89,7 @@ public sealed class FollowXrRig3D : GameSystem
         if (_madeHead.IsAlive)
         {
             _madeHead.Parent.Remove<XrOrigin3D>();
-            _madeHead.Destroy();
+            _madeHead.Despawn();
         }
         _madeHead = default;
         if (!HasOwnCamera()) return;

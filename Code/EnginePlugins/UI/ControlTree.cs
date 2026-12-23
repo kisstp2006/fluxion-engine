@@ -93,9 +93,9 @@ internal sealed partial class ControlTree
             if (!entity.TryGet<Control>(out var control) || !Visible(entity))
             {
                 _input.Remove(entity.Id);
-                if (old.Hovered) entity.Send(new UiPointerExited());
-                if (old.Focused) entity.Send(new UiFocusExited());
-                if (old.PopupWasOpen && open && !popup.Value.Open) entity.Send(new UiPopupClosed());
+                if (old.Hovered) entity.Send(new Control.PointerExited());
+                if (old.Focused) entity.Send(new Control.FocusExited());
+                if (old.PopupWasOpen && open && !popup.Value.Open) entity.Send(new Popup.Closed());
                 continue;
             }
             var acceptsInput = AcceptsInput(entity);
@@ -118,11 +118,11 @@ internal sealed partial class ControlTree
                 (tooltip.IsNone || entity.IsDescendantOf(tooltip))) tooltip = entity;
             if (!interactive) continue;
 
-            if (hovered && !old.Hovered) entity.Send(new UiPointerEntered());
-            if (!hovered && old.Hovered) entity.Send(new UiPointerExited());
-            if (focused && !old.Focused) entity.Send(new UiFocusEntered());
-            if (!focused && old.Focused) entity.Send(new UiFocusExited());
-            if (old.PopupWasOpen && !opening) entity.Send(new UiPopupClosed());
+            if (hovered && !old.Hovered) entity.Send(new Control.PointerEntered());
+            if (!hovered && old.Hovered) entity.Send(new Control.PointerExited());
+            if (focused && !old.Focused) entity.Send(new Control.FocusEntered());
+            if (!focused && old.Focused) entity.Send(new Control.FocusExited());
+            if (old.PopupWasOpen && !opening) entity.Send(new Popup.Closed());
             if (!entity.IsActive) continue;
 
             var clicked = (hovered || focused || old.Held) && ui.IsElementReleased(id);
@@ -154,7 +154,7 @@ internal sealed partial class ControlTree
         _shaded.Clear();
         var hasWorlds = !worldRoot.IsNone;
         if (!hasWorlds)
-            foreach (var chunk in _world.Entities.Query<World2D>())
+            foreach (var chunk in _world.Entities.Query<RenderView2D>())
                 if (!chunk.Entities.IsEmpty) { hasWorlds = true; break; }
         foreach (var chunk in _world.Entities.Query<Control>())
         {
@@ -232,7 +232,7 @@ internal sealed partial class ControlTree
         {
             Width = ToSizing(value.Width),
             Height = ToSizing(value.Height),
-            ZIndex = value.ZIndex,
+            ZIndex = value.SortOrder,
             Capture = value.MouseFilter == MouseFilter.Stop,
             Passthrough = value.MouseFilter == MouseFilter.Ignore,
             Direction = Direction.TopToBottom,
@@ -247,7 +247,7 @@ internal sealed partial class ControlTree
             declaration.Height = Sizing.Fixed(rootSize.Y);
             declaration.Passthrough = value.MouseFilter != MouseFilter.Stop;
         }
-        else if (value.Position == ControlPosition.Anchored)
+        else if (value.Placement == ControlPosition.Anchored)
         {
             var across = value.AnchorRight > value.AnchorLeft;
             var down = value.AnchorBottom > value.AnchorTop;
@@ -279,7 +279,7 @@ internal sealed partial class ControlTree
                 declaration.Floating = &floating;
             }
             else if (declaration.Floating == null) declaration.Floating = &floating;
-            declaration.Floating->ZIndex = (short)Math.Clamp(popupLayer + value.ZIndex, popupLayer, short.MaxValue);
+            declaration.Floating->ZIndex = (short)Math.Clamp(popupLayer + value.SortOrder, popupLayer, short.MaxValue);
             declaration.Floating->Clip = FloatClip.None;
         }
 
@@ -289,7 +289,7 @@ internal sealed partial class ControlTree
             var color = GameColor.White;
             for (var at = entity; !at.IsNone; at = at.Parent)
                 if (at.TryGet<UiAppearance>(out var own))
-                    color = Multiply(color, own.Value.Modulate);
+                    color = Multiply(color, own.Value.Tint);
             if (color != GameColor.White)
             {
                 tint = new Ink { Opacity = 1, Tint = ToColor(color) };
@@ -298,7 +298,7 @@ internal sealed partial class ControlTree
         }
         else if (hasAppearance)
         {
-            tint = new Ink { Opacity = 1, Tint = ToColor(appearance.Value.Modulate) };
+            tint = new Ink { Opacity = 1, Tint = ToColor(appearance.Value.Tint) };
             declaration.Ink = &tint;
         }
 
@@ -350,7 +350,7 @@ internal sealed partial class ControlTree
             ? Look.Groove : isPopup ? Look.Popup : entity.TryGet<PanelContainer>(out var panel) && panel.Value.Background ? Look.Panel : Look.Default;
         var themed = _themes?.ActiveFor(themePath) == true;
         byte state = look != Look.Default || themed ? Ui.StateOf(!disabled, ui.IsPointerOver(id), ui.IsElementPressed(id),
-            isButton && button.Value.ButtonPressed || isCheck && check.Value.Checked, false) : (byte)State.Normal;
+            isButton && button.Value.Checked || isCheck && check.Value.Checked, false) : (byte)State.Normal;
         var style = new TextStyle { FontSize = 16, Color = look == Look.Default ? ui.Ink(Inks.Text) : ui.LookText((byte)look, state) };
         if (look != Look.Default) declaration = ui.Dress(declaration, (byte)look, state);
         if (entity.TryGet<ColorRect>(out var rect)) declaration.BackgroundColor = ToColor(rect.Value.Color);

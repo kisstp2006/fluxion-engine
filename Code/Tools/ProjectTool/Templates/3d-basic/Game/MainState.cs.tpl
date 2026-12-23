@@ -25,7 +25,7 @@ public sealed class MainState : GameState
         var slate = graphics.AddMaterial("slate", new Material { Color = new(0.055f, 0.065f, 0.09f, 1), Roughness = 1 });
         var floor = graphics.AddMesh("floor", Mesh3D.Plane(24, slate));
         World.Spawn(Transform3D.At(0, -0.5f, 0), MeshInstance3D.Of(floor));
-        World.Spawn(new World3D { Background = new(0.025f, 0.03f, 0.045f, 1) },
+        World.Spawn(new Background3D { Color = new(0.025f, 0.03f, 0.045f, 1) },
             new Environment3D { AmbientIntensity = 3500, Tonemap = Tonemap3D.Neutral });
         var sun = Transform3D.At(-4, 8, 5);
         sun.LookAt(Vector3.Zero, Vector3.UnitY);

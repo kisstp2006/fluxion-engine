@@ -94,7 +94,7 @@ public sealed class ShadowsGame(ShownLight first) : GameState
     /// exposure for it.</summary>
     private void ShowLight()
     {
-        if (_lit.IsAlive) _lit.Destroy();
+        if (_lit.IsAlive) _lit.Despawn();
         var aim = Transform3D.At(Look.SpotPlace);
         aim.LookAt(Look.SpotAim, Vector3.UnitY);
         _lit = _light switch

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Files;
+using Fluxion.Core.Messages;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.World;
 using Fluxion.Ecs;
@@ -157,9 +158,9 @@ public sealed class SpriteFramesLibrary
     }
 }
 
-/// <summary>Plays an animation of its <see cref="SpriteFrames"/> in the <see cref="Sprite"/> beside it, writing the
+/// <summary>Plays an animation of its <see cref="SpriteFrames"/> in the <see cref="Sprite2D"/> beside it, writing the
 /// sprite's texture, region, mirroring, size and pivot every frame; its tint, layer, order and blend stay the
-/// sprite's. Played at <see cref="SpeedScale"/> times the animation's speed, backwards below nought.</summary>
+/// sprite's. Played at <see cref="Speed"/> times the animation's speed, backwards below nought.</summary>
 [Component(Name = "AnimatedSprite2D", SnakeCaseFields = true)]
 public struct AnimatedSprite2D
 {
@@ -175,11 +176,12 @@ public struct AnimatedSprite2D
     public bool Centered = true;
     /// <summary>Moves the picture from where <see cref="Centered"/> puts it, in texels.</summary>
     public Vector2 Offset;
-    public bool FlipH, FlipV;
+    [SavedAs("flip_h")] public bool FlipX;
+    [SavedAs("flip_v")] public bool FlipY;
     public int Frame;
     /// <summary>How far through the frame it is, from nought to one.</summary>
     public float FrameProgress;
-    public float SpeedScale = 1;
+    [SavedAs("speed_scale")] public float Speed = 1;
     public bool Playing;
     /// <summary><see cref="Play"/>'s own speed, turned round by a ping-pong.</summary>
     public float CustomSpeed = 1;
@@ -208,7 +210,7 @@ public struct AnimatedSprite2D
             else (Frame, FrameProgress) = (0, 0);
             return;
         }
-        var backwards = float.IsNegative(SpeedScale * CustomSpeed);
+        var backwards = float.IsNegative(Speed * CustomSpeed);
         if (fromEnd && backwards && Frame == 0 && FrameProgress <= 0) (Frame, FrameProgress) = (Math.Max(frameCount - 1, 0), 1);
         else if (!fromEnd && !backwards && frameCount >= 0 && Frame == Math.Max(frameCount - 1, 0) && FrameProgress >= 1) (Frame, FrameProgress) = (0, 0);
     }
@@ -222,8 +224,17 @@ public struct AnimatedSprite2D
         (Frame, FrameProgress) = (0, 0);
     }
 
-    /// <summary><see cref="SpeedScale"/> times <see cref="Play"/>'s speed while it plays, nought while it does not.</summary>
-    public readonly float PlayingSpeed => Playing ? SpeedScale * CustomSpeed : 0;
+    /// <summary><see cref="Speed"/> times <see cref="Play"/>'s speed while it plays, nought while it does not.</summary>
+    public readonly float PlayingSpeed => Playing ? Speed * CustomSpeed : 0;
+
+    /// <summary>An animation of an <see cref="AnimatedSprite2D"/> reached its end with no loop.</summary>
+    [Message] public readonly record struct Finished;
+
+    /// <summary>An animation of an <see cref="AnimatedSprite2D"/> went round again.</summary>
+    [Message] public readonly record struct Looped;
+
+    /// <summary>An <see cref="AnimatedSprite2D"/> moved on to another frame.</summary>
+    [Message] public readonly record struct FrameChanged;
 }
 
 /// <summary>An animated sprite's operations by the names of its animations, on the component's handle.
@@ -263,15 +274,6 @@ public static class AnimatedSprite2DComponents
         public string CurrentName => FramesOf(sprite)?.At(sprite.Value.Animation)?.Name ?? "";
     }
 }
-
-/// <summary>An animation of an <see cref="AnimatedSprite2D"/> reached its end with no loop.</summary>
-public readonly record struct AnimationFinished;
-
-/// <summary>An animation of an <see cref="AnimatedSprite2D"/> went round again.</summary>
-public readonly record struct AnimationLooped;
-
-/// <summary>An <see cref="AnimatedSprite2D"/> moved on to another frame.</summary>
-public readonly record struct FrameChanged;
 
 /// <summary>Plays the sprite animations, before the game's frame and before the animations that set a sprite's own.</summary>
 [RunIn(Phase.Update, Band = SystemBand.EngineFirst)]
@@ -314,9 +316,9 @@ public sealed class AnimateSprites2D : GameSystem
         }
         foreach (var (entity, said) in _said)
         {
-            if (said == SaidFinished) World.Messages.Send(entity, new AnimationFinished());
-            else if (said == SaidLooped) World.Messages.Send(entity, new AnimationLooped());
-            else World.Messages.Send(entity, new FrameChanged());
+            if (said == SaidFinished) World.Messages.Send(entity, new AnimatedSprite2D.Finished());
+            else if (said == SaidLooped) World.Messages.Send(entity, new AnimatedSprite2D.Looped());
+            else World.Messages.Send(entity, new AnimatedSprite2D.FrameChanged());
         }
         _said.Clear();
     }
@@ -332,7 +334,7 @@ public sealed class AnimateSprites2D : GameSystem
         {
             if (steps > count) return;
             var shown = frames[Math.Clamp(sprite.Frame, 0, last)];
-            var speed = (double)animation.Speed * sprite.SpeedScale * sprite.CustomSpeed / shown.Length;
+            var speed = (double)animation.Speed * sprite.Speed * sprite.CustomSpeed / shown.Length;
             if (speed == 0 || !double.IsFinite(speed)) return;
             var pace = Math.Abs(speed);
             if (!double.IsNegative(speed))
@@ -403,7 +405,7 @@ public sealed class AnimateSprites2D : GameSystem
     }
 }
 
-/// <summary>Writes each animated sprite's frame into its <see cref="Sprite"/>, after the game's frame.</summary>
+/// <summary>Writes each animated sprite's frame into its <see cref="Sprite2D"/>, after the game's frame.</summary>
 [RunIn(Phase.Late, Band = SystemBand.EngineLast)]
 public sealed class ShowAnimatedSprites2D : GameSystem
 {
@@ -414,10 +416,10 @@ public sealed class ShowAnimatedSprites2D : GameSystem
     protected override void Update()
     {
         if (_scene.Library is not { } library) return;
-        foreach (var chunk in World.Entities.Query<AnimatedSprite2D, Sprite>())
+        foreach (var chunk in World.Entities.Query<AnimatedSprite2D, Sprite2D>())
         {
             var animated = chunk.Column<AnimatedSprite2D>(0);
-            var drawn = chunk.Column<Sprite>(1);
+            var drawn = chunk.Column<Sprite2D>(1);
             for (var row = 0; row < animated.Length; row++)
             {
                 ref readonly var sprite = ref animated[row];
@@ -436,8 +438,8 @@ public sealed class ShowAnimatedSprites2D : GameSystem
                 var height = frame.Height > 0 ? frame.Height : textureHeight;
                 shown.Texture = frame.Texture;
                 shown.Region = Region.FromPixels(frame.Width > 0 ? frame.X : 0, frame.Height > 0 ? frame.Y : 0, width, height, textureWidth, textureHeight);
-                shown.FlipH = sprite.FlipH;
-                shown.FlipV = sprite.FlipV;
+                shown.FlipX = sprite.FlipX;
+                shown.FlipY = sprite.FlipY;
                 shown.Width = width;
                 shown.Height = height;
                 var middle = sprite.Centered ? 0.5f : 0;

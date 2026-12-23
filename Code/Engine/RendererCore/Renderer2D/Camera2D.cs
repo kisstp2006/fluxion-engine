@@ -18,7 +18,7 @@ public struct Camera2D
     /// <summary>Clockwise on screen; the world turns the other way.</summary>
     public float Rotation;
     public short Priority;
-    public bool Active = true;
+    [SavedAs("active")] public bool Current = true;
     /// <summary>The render layers it sees.</summary>
     public uint CullMask = uint.MaxValue;
     /// <summary>Where it looks, moved from where it is: a shake.</summary>

@@ -8,7 +8,7 @@ using Fluxion.Rhi;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The fog of the world's <see cref="Environment3D"/> and its <see cref="FogVolume"/>s, and the lights' dust,
+/// <summary>The fog of the world's <see cref="Environment3D"/> and its <see cref="FogVolume3D"/>s, and the lights' dust,
 /// kept for the frames of a <see cref="SceneRenderer3D"/> in a grid of cells over the view (froxels, fog.fxs): how far
 /// each cell is seen, the cells lit and gathered with the frames before, the grid integrated along the view with the
 /// air's aerial perspective, and all of it, with the fog past the grid, drawn over the opaque frame. The renderer calls
@@ -317,10 +317,10 @@ internal sealed class FogRenderer3D : IDisposable
     {
         var count = 0u;
         var drift = (float)(seconds % DriftSeconds);
-        foreach (var chunk in world.Entities.Query<Transform3D, FogVolume>())
+        foreach (var chunk in world.Entities.Query<Transform3D, FogVolume3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var volumes = chunk.Column<FogVolume>(1);
+            var volumes = chunk.Column<FogVolume3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < volumes.Length && count < MostVolumes; row++)
             {

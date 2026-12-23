@@ -303,7 +303,7 @@ public sealed partial class PhysicsWorld3D
     private static Facing FacingOf(in CharacterBody3D state, Vector3 up, Vector3 normal)
     {
         if (state.MotionMode == MotionMode3D.Floating) return Facing.Wall;
-        var steep = MathF.Cos(state.FloorMaxAngle) - FloorTolerance;
+        var steep = MathF.Cos(state.MaxFloorAngle) - FloorTolerance;
         if (Vector3.Dot(normal, up) >= steep) return Facing.Floor;
         if (Vector3.Dot(normal, -up) >= steep) return Facing.Ceiling;
         return Facing.Wall;

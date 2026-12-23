@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
 using Fluxion.Ecs;
 using Fluxion.Renderer2D;
@@ -46,7 +47,7 @@ public struct Sprite3D
     /// <summary>Drawn over everything, whatever is in front of it.</summary>
     public bool NoDepthTest;
     /// <summary>The render layers it is on.</summary>
-    public uint Layers = 1;
+    [SavedAs("layers")] public uint RenderLayers = 1;
 
     public Sprite3D() { }
 
@@ -57,7 +58,7 @@ public struct Sprite3D
 /// <see cref="Size"/> <see cref="PixelSize"/> metres across, turned as the entity is or toward the camera, drawn with
 /// the see-through surfaces. What it says is the world's <see cref="Texts2D"/>: <c>entity.SetText("Exit")</c>.</summary>
 [Component(Name = "Label3D", SnakeCaseFields = true)]
-public struct Label3D
+public struct Text3D
 {
     public FontId Font;
     /// <summary>Pixels to the em: how finely the letters are drawn. Their size in the world is this times
@@ -75,16 +76,16 @@ public struct Label3D
     /// <summary>Whether it shows from behind too; one turned toward the camera always shows.</summary>
     public bool DoubleSided = true;
     public bool NoDepthTest;
-    public uint Layers = 1;
+    [SavedAs("layers")] public uint RenderLayers = 1;
 
-    public Label3D() { }
+    public Text3D() { }
 }
 
 #pragma warning disable CA2255 // A scene reads a label's words once this assembly is loaded, however it was reached.
 file static class LabelTextRegistration
 {
     [System.Runtime.CompilerServices.ModuleInitializer]
-    internal static void Register() => TextInScenes<Label3D>.Register();
+    internal static void Register() => TextInScenes<Text3D>.Register();
 }
 #pragma warning restore CA2255
 
@@ -93,11 +94,11 @@ file static class LabelTextRegistration
 ///
 /// The cycle is a <see cref="Lifetime"/> long. Each of <see cref="Amount"/> places starts a particle once a cycle, the
 /// starts spread over it, or bunched at its beginning by <see cref="Explosiveness"/>. <see cref="OneShot"/> stops after
-/// one cycle, says <see cref="ParticlesFinished"/> once the last is gone, and turns <see cref="Emitting"/> off.
+/// one cycle, says <see cref="Particles3D.Finished"/> once the last is gone, and turns <see cref="Emitting"/> off.
 /// <see cref="Particles3DWorld.Burst"/> lets go of more at once, and <see cref="Particles3DWorld.Restart"/> starts
 /// again. In metres and seconds: a particle starts at the emitter, in a sphere, on its surface, in a box or on a ring,
 /// and goes along <see cref="Direction"/>, turned by up to <see cref="Spread"/> from it, at a speed from
-/// <see cref="SpeedMin"/> to <see cref="SpeedMax"/>. <see cref="Gravity"/> pulls it, its own acceleration pushes it along
+/// <see cref="MinSpeed"/> to <see cref="MaxSpeed"/>. <see cref="Gravity"/> pulls it, its own acceleration pushes it along
 /// its way, away from the emitter or round its y, and damping slows it.
 ///
 /// What is mixed by alpha takes the light where it is, as dust and smoke do: the light from everywhere, the suns and
@@ -117,7 +118,7 @@ public struct Particles3D
     public bool OneShot;
     /// <summary>Seconds run through before it is first shown: rain already falling.</summary>
     public float Preprocess;
-    public float SpeedScale = 1;
+    [SavedAs("speed_scale")] public float Speed = 1;
     /// <summary>How far the starts are bunched at the beginning of the cycle, from nought to one.</summary>
     public float Explosiveness;
     /// <summary>How much of its lifetime a particle may lose, at random, from nought to one.</summary>
@@ -137,19 +138,27 @@ public struct Particles3D
     public Vector3 Direction = Vector3.UnitY;
     /// <summary>How far from <see cref="Direction"/> a particle may go, in radians: a cone.</summary>
     public float Spread = 0.4f;
-    public float SpeedMin = 2, SpeedMax = 4;
+    [SavedAs("speed_min")] public float MinSpeed = 2;
+    [SavedAs("speed_max")] public float MaxSpeed = 4;
     /// <summary>In metres a second each second, the world's way.</summary>
     public Vector3 Gravity = new(0, -9.8f, 0);
     /// <summary>Along its way: forward above nought, back below.</summary>
-    public float LinearAccelMin, LinearAccelMax;
+    [SavedAs("linear_accel_min")] public float MinLinearAccel;
+    [SavedAs("linear_accel_max")] public float MaxLinearAccel;
     /// <summary>Away from the emitter above nought, toward it below.</summary>
-    public float RadialAccelMin, RadialAccelMax;
+    [SavedAs("radial_accel_min")] public float MinRadialAccel;
+    [SavedAs("radial_accel_max")] public float MaxRadialAccel;
     /// <summary>Round the emitter's y, anticlockwise from above above nought.</summary>
-    public float TangentialAccelMin, TangentialAccelMax;
+    [SavedAs("tangential_accel_min")] public float MinTangentialAccel;
+    [SavedAs("tangential_accel_max")] public float MaxTangentialAccel;
     /// <summary>Speed lost each second.</summary>
-    public float DampingMin, DampingMax;
+    [SavedAs("damping_min")] public float MinDamping;
+    [SavedAs("damping_max")] public float MaxDamping;
     /// <summary>How its picture is turned when it starts, in radians, and how fast it turns, in radians a second.</summary>
-    public float AngleMin, AngleMax, SpinMin, SpinMax;
+    [SavedAs("angle_min")] public float MinAngle;
+    [SavedAs("angle_max")] public float MaxAngle;
+    [SavedAs("spin_min")] public float MinSpin;
+    [SavedAs("spin_max")] public float MaxSpin;
     /// <summary>Lies along the way it goes rather than turned by its angle: a streak of rain, a spark's trail.</summary>
     public bool AlignToVelocity;
     /// <summary>With <see cref="AlignToVelocity"/>, how much longer it is for each metre a second it goes, in
@@ -164,7 +173,8 @@ public struct Particles3D
     public ushort FramesAcross = 1, FramesDown = 1;
     /// <summary>How many times its frames play through over its life; for nought, each shows one of its own at random.</summary>
     public float FrameSpeed = 1;
-    public float ScaleMin = 1, ScaleMax = 1;
+    [SavedAs("scale_min")] public float MinScale = 1;
+    [SavedAs("scale_max")] public float MaxScale = 1;
     /// <summary>What its scale is multiplied by at the end of its life, and how it gets there.</summary>
     public float ScaleEnd = 1;
     public Curve3D ScaleCurve;
@@ -183,10 +193,11 @@ public struct Particles3D
     public float SoftDistance = 0.25f;
     public Billboard3D Billboard = Billboard3D.Enabled;
     public bool NoDepthTest;
-    public uint Layers = 1;
+    [SavedAs("layers")] public uint RenderLayers = 1;
 
     public Particles3D() { }
+
+    /// <summary>A one-shot <see cref="Particles3D"/>'s burst is over: its last particle is gone, and it emits no more.</summary>
+    [Message] public readonly record struct Finished;
 }
 
-/// <summary>A one-shot <see cref="Particles3D"/>'s burst is over: its last particle is gone, and it emits no more.</summary>
-public readonly record struct ParticlesFinished;

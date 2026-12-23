@@ -222,7 +222,7 @@ static class PictureEffects
             const float Nits = 500, Aimed = 1, Distance = 5;
             var lens = stage.Camera.Get<Camera3D>().Value with { FieldOfView = 12 * MathF.PI / 180, Aperture = 1.4f, Jitter = true };
             stage.Camera.Get<Camera3D>().Value = lens;
-            var settings = new DepthOfField3D { FocusDistance = Distance, MostBlur = 0.1f };
+            var settings = new DepthOfField3D { FocusDistance = Distance, MaxBlur = 0.1f };
             stage.Camera.Add(settings);
             Expose(stage, Nits, Aimed);
             // A plane whose left edge is on the picture's middle, at the distance given.
@@ -251,7 +251,7 @@ static class PictureEffects
                 check(Limit.AtLeast(width, expected * 0.65f) && Limit.AtMost(width, expected * 1.5f + 1),
                     $"{path}: an edge {distance} metres away blurs over {width:0.#} pixels, as a circle of {circle:0.#} does ({expected:0.#})");
             }
-            plane.Destroy();
+            plane.Despawn();
             var square = stage.Place(stage.Mesh("square", Mesh3D.Plane(0.1f, glowing)), new Vector3(0, 0, Distance - 20), FacingCamera);
             stage.Camera.Remove<DepthOfField3D>();
             var unblurred = stage.DrawInto(target, 48, averaged: 8);
@@ -262,7 +262,7 @@ static class PictureEffects
             // clean; a small square over black keeps a little more than its light by it (13 % measured).
             check(Limit.AtMost(MathF.Abs(after - before), before * FocusKept) && Lighting.Finite(blurred),
                 $"{path}: a square out of focus keeps its light ({after:0.##} against {before:0.##})");
-            square.Destroy();
+            square.Despawn();
         }
         finally
         {
@@ -305,7 +305,7 @@ static class PictureEffects
             var still = Smear(false);
             var unblurred = Smear(true);
             // Turned on straight after the bar stopped: the bar must be settled where it is through the change to the world.
-            stage.Camera.Add(new MotionBlur3D { MostBlur = 0.25f });
+            stage.Camera.Add(new MotionBlur3D { MaxBlur = 0.25f });
             var stillBlurred = Smear(false);
             var blurred = Smear(true);
             const float Expected = PixelsPerFrame / 2;
@@ -415,7 +415,7 @@ static class PictureEffects
                 check(Limit.Above(half.Light, whole.Light * 0.6f) && Limit.AtMost(half.Missing, 0.02f),
                     $"{path}: wires half a pixel thick, upscaled from half the size {how}, keep {half.Light / whole.Light:P0} of their light, broken in {half.Missing:P0} of the columns");
             }
-            foreach (var entity in wires) entity.Destroy();
+            foreach (var entity in wires) entity.Despawn();
             stage.Camera.Get<Transform3D>().Value.Position = new Vector3(0, 0, 5);
             var gone = stage.DrawInto(target, Round);
             check(Limit.AtMost(gone.Where((_, at) => at % 4 == 1).Max(), wall * 1.02f), $"{path}: taken away, the wires leave nothing behind after {Round} frames");
