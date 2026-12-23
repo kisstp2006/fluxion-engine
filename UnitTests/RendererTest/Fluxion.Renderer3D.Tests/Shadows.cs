@@ -38,6 +38,9 @@ static class Shadows
         Cube(graphics, files, path, check);
         LampBudget(graphics, files, path, check);
         SharedAtlas(graphics, files, path, check);
+        BehindAreaLights(graphics, files, path, check);
+        HiddenLamps(graphics, files, path, check);
+        HiddenAtEdges(graphics, files, path, check);
         Contact(graphics, files, path, check);
         Moving(graphics, files, path, check);
         Scrolling(graphics, files, path, check);
@@ -86,6 +89,29 @@ static class Shadows
         stage.Renderer.MostShadowedLights = 1;
         stage.Draw(FirstFrames);
         check(stage.Renderer.ShadowStatistics.Views == 1, $"{path}, the lamp beside the camera keeps its shadow before a far, larger one");
+    }
+
+    /// <summary>What turns behind an area light has none of its shadow drawn again, and what turns before it has.</summary>
+    private static void BehindAreaLights(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        using var stage = Lit(graphics, files, path, new Vector3(0, 5, 5), Vector3.Zero, 100);
+        Ground(stage);
+        var place = Transform3D.At(0, 2, 0) with { Rotation = DarkAndBright.Facing(-Vector3.UnitY) };
+        stage.World.Spawn(place, new AreaLight3D { Intensity = 100, Range = 8, Width = 0.5f, Height = 0.5f }, new Shadow3D());
+        var blade = stage.Place(stage.Mesh("blade", Mesh3D.Box(Vector3.One, Lighting.Matte(stage, "blade", Vector4.One))), new Vector3(0, 3.2f, 0));
+        int PiecesWhileTurning(float height)
+        {
+            // The ground has stood long enough by then not to count as moving.
+            for (var frame = 0; frame < StillFrames; frame++)
+            {
+                blade.Get<Transform3D>().Value = Transform3D.At(0, height, 0) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, frame * 0.2f), Scale = new Vector3(0.6f) };
+                stage.Draw();
+            }
+            return stage.Renderer.ShadowStatistics.MoverPieces;
+        }
+        var behind = PiecesWhileTurning(3.2f);
+        var before = PiecesWhileTurning(0.8f);
+        check(before > 0 && behind == 0, $"{path}, a cube turning behind an area light has no shadow drawn again ({behind} views, {before} before it)");
     }
 
     /// <summary>Lamps share the atlas: one alone is given a sharper view than each of many, a view is made larger again
@@ -336,6 +362,105 @@ static class Shadows
         Capture(stage, path, "light", with);
         Compare(stage, without, with, [new(0.6f, 0, 0.6f), new(-0.6f, 0, -0.6f), new(1.5f, 0, 1.5f), new(-1.2f, 0, 1.4f)], LitTolerance,
             [new(1.8f, 0, 0), new(-1.8f, 0, 0), new(0, 0, 1.8f), new(0, 0, -1.8f)], Shadowed, $"{path}, a point light among four boxes", check);
+    }
+
+    /// <summary>Rooms side by side without a roof, a lamp of another kind in each, seen from above while a box slides
+    /// through one: the lamps the walls hide from a room are left out of its shading, and the picture stays the same.</summary>
+    private static void HiddenLamps(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int rooms = 4;
+        const float side = 2.5f, wall = 0.15f, height = 1.6f, candela = 100;
+        using var stage = Lit(graphics, files, path, new Vector3(0.4f, 11, 3), Vector3.Zero, candela * Grey / MathF.PI);
+        Ground(stage);
+        var walls = stage.Mesh("wall", Mesh3D.Box(new Vector3(rooms * side + wall, height, wall), Lighting.Matte(stage, "white", Vector4.One)));
+        for (var at = 0; at <= rooms; at++)
+        {
+            var away = (at - rooms / 2) * side;
+            stage.Place(walls, new Vector3(0, height / 2, away));
+            stage.Place(walls, new Vector3(away, height / 2, 0)).Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2);
+        }
+        var down = DarkAndBright.Facing(-Vector3.UnitY);
+        for (var room = 0; room < rooms * rooms; room++)
+        {
+            var middle = new Vector3((room % rooms - (rooms - 1) / 2f) * side, height * 0.6f, (room / rooms - (rooms - 1) / 2f) * side);
+            var place = Transform3D.At(middle + new Vector3(0.3f, 0, -0.2f)) with { Rotation = down };
+            var lamp = (room % 5) switch
+            {
+                0 => stage.World.Spawn(place, new PointLight3D { Intensity = candela * 10, Range = 12, Radius = 0.05f }),
+                1 => stage.World.Spawn(place, new PointLight3D { Intensity = candela * 10, Range = 12 }),
+                2 => stage.World.Spawn(place, new SpotLight3D { Intensity = candela * 10, Range = 12, Angle = 0.6f }),
+                3 => stage.World.Spawn(place, new AreaLight3D { Intensity = candela * 10, Range = 12, Width = 0.5f, Height = 0.3f }),
+                _ => stage.World.Spawn(place, new AreaLight3D { Shape = AreaShape3D.Tube, Intensity = candela * 10, Range = 12, Width = 0.6f, Height = 0.05f }),
+            };
+            lamp.Add(new Shadow3D());
+        }
+        // A slab over a slope, whose lit part beside its shadow is nearer to the lamp than the part in it; and a toon ball,
+        // which shows its shade under the lamps the walls hide.
+        Box(stage, new Vector3(0.7f, 0.05f, 0.7f), new Vector3(side * 0.5f, 0.45f, side * 0.5f));
+        stage.Place(stage.Mesh("slope", Mesh3D.Box(new Vector3(1.6f, 0.05f, 1.6f), Lighting.Matte(stage, "slope", Vector4.One))), new Vector3(side * 0.5f, 0.2f, side * 0.5f),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f));
+        var toon = stage.Resources.Add("toon", new Material { Name = "toon", Toon = new ToonSurface { ShadeColor = new Vector3(0.6f, 0.3f, 0.3f) } });
+        stage.Place(stage.Mesh("ball", Mesh3D.Sphere(0.35f, material: toon)), new Vector3(-side * 0.5f, 0.4f, side * 0.5f));
+        var box = Box(stage, new Vector3(0.4f), new Vector3(-side, 0.3f, 0.6f));
+        stage.Draw(StillFrames);
+        foreach (var filter in (ReadOnlySpan<ShadowFilter3D>)[ShadowFilter3D.Soft, ShadowFilter3D.Hard, ShadowFilter3D.Moments])
+        {
+            stage.Renderer.ShadowFilter = filter;
+            box.Get<Transform3D>().Value.Position.X += 0.3f;
+            var picture = stage.Draw(FirstFrames);
+            Capture(stage, path, $"hidden-lamps-{filter}", picture);
+            stage.Renderer.LightsHiddenToo = true;
+            var every = stage.Draw(1);
+            stage.Scene.DebugView = DebugView3D.LightCount;
+            var reaching = Counted(stage.Draw(1));
+            stage.Renderer.LightsHiddenToo = false;
+            var lighting = Counted(stage.Draw(1));
+            stage.Scene.DebugView = DebugView3D.None;
+            check(Limit.AtMost(Pictures.Differing(picture, every), 0), $"{path}, {rooms * rooms} rooms with a lamp each, {filter} shadows: as lit without the lamps the walls hide");
+            check(filter == ShadowFilter3D.Moments || lighting < reaching, $"{path}, {filter} shadows: the walls hide lamps from the shading ({lighting} counted, {reaching} with them)");
+        }
+    }
+
+    /// <summary>The soft edge of a shadow seen close by, on ground that leans to a lamp with a size: the lamp is left out of no
+    /// tile where some of its light still arrives.</summary>
+    private static void HiddenAtEdges(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float candela = 100, dim = 0.05f;
+        using var stage = Lit(graphics, files, path, new Vector3(0.2f, 0.25f, 0.45f), new Vector3(0.2f, 0, 0), candela * dim * Grey / MathF.PI);
+        var matte = Lighting.Matte(stage, "white", Vector4.One);
+        var ground = stage.Place(stage.Mesh("ground", Mesh3D.Box(new Vector3(6, 0.05f, 6), matte)), Vector3.Zero);
+        stage.Place(stage.Mesh("slab", Mesh3D.Box(new Vector3(0.5f, 0.02f, 0.5f), matte)), new Vector3(0.35f, 0.35f, 0));
+        var (lampAt, edge) = (new Vector3(1.4f, 1.2f, 0), new Vector3(0.6f, 0.36f, 0));
+        var lamp = stage.World.Spawn(Transform3D.At(lampAt), new PointLight3D { Intensity = candela, Range = 8, Radius = 0.08f }, new Shadow3D());
+        var differing = 0;
+        foreach (var leans in (ReadOnlySpan<float>)[-0.6f, -0.2f, 0.2f, 0.4f, 0.6f])
+        foreach (var radius in (ReadOnlySpan<float>)[0, 0.05f, 0.2f, 0.5f])
+        {
+            ground.Get<Transform3D>().Value.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, leans);
+            // Where the slab's edge on the lamp's side throws its shadow, the camera near enough for a tile to show little of it.
+            var (top, way) = (new Vector2(lampAt.X, lampAt.Y), new Vector2(edge.X - lampAt.X, edge.Y - lampAt.Y));
+            var (up, thick) = (new Vector2(-MathF.Sin(leans), MathF.Cos(leans)), 0.025f);
+            var hit = top + way * ((thick - Vector2.Dot(top, up)) / Vector2.Dot(way, up));
+            var at = new Vector3(hit, 0);
+            var from = at + new Vector3(up, 0) * 0.12f + new Vector3(0, 0, 0.12f);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(from) with { Rotation = DarkAndBright.Facing(at - from) };
+            lamp.Get<PointLight3D>().Value.Radius = radius;
+            var picture = stage.Draw(StillFrames);
+            Capture(stage, path, $"hidden-edge-{leans}-{radius}", picture);
+            stage.Renderer.LightsHiddenToo = true;
+            var every = stage.Draw(1);
+            stage.Renderer.LightsHiddenToo = false;
+            differing += Pictures.Differing(picture, every);
+        }
+        check(Limit.AtMost(differing, 0), $"{path}, a shadow's soft edge close by is the same with every lamp walked");
+    }
+
+    /// <summary>The lights counted all over a light count view, as its colours say: from blue through green toward red.</summary>
+    private static long Counted(byte[] picture)
+    {
+        var sum = 0L;
+        for (var at = 0; at < picture.Length; at += 4) sum += picture[at] + picture[at + 1] - picture[at + 2];
+        return sum;
     }
 
     /// <summary>A box sliding along under the sun, then standing: its shadow where it is, none where it was.</summary>

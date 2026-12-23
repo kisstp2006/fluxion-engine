@@ -234,3 +234,29 @@ uint lowest_bit(uint word) {
     uint lowest = word & (0u - word);
     return uint(log2(float(lowest)) + 0.5);
 }
+
+// Whether a binned light may light something in a sphere, by its range, its cone and the way it faces: its shadow is
+// not asked.
+bool light_meets(uint light, vec4 sphere) {
+    vec4 placed = light_at(light, light_texel_place);
+    vec4 shines = light_at(light, light_texel_way);
+    uint kind = uint(shines.w + 0.5);
+    vec3 from = sphere.xyz - placed.xyz;
+    float away_squared = dot(from, from);
+    float reach = placed.w + sphere.w;
+    bool result = away_squared < reach * reach;
+    float along = dot(from, shines.xyz);
+    if (kind == light_spot) {
+        // How far the sphere's middle is outside the side of the cone.
+        float tangent = light_at(light, light_texel_soft).x;
+        float aside = sqrt(max(away_squared - along * along, 0.0));
+        result = result && aside - along * tangent < sphere.w * sqrt(1.0 + tangent * tangent);
+    } else if (kind == light_rectangle || kind == light_disc) {
+        result = result && along > -sphere.w;
+    } else if (kind == light_probe) {
+        // It lights what is in its box alone.
+        vec3 outside = max(abs(from) - light_at(light, light_texel_shape).xyz, vec3(0.0));
+        result = dot(outside, outside) <= sphere.w * sphere.w;
+    }
+    return result;
+}

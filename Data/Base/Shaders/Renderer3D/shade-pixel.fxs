@@ -24,6 +24,12 @@ texture2d_array mesh_decals : 7;
 // The light count view's scale: this many lights is red.
 const float most_lights_shown = 32.0;
 
+// An opaque surface is lit by the lights that may light one in its tile (light-bins.fxs); a toon one by those hidden from
+// it too.
+uint walked_tiles() {
+    return (light_flags & lighting_hidden_too) != 0u || walk_hidden_too != 0u ? tiles_reaching : tiles_lighting;
+}
+
 // What is behind a solid surface is not drawn yet: the light from everywhere comes through it instead.
 vec3 light_behind(vec3 here, vec3 ray, float depth, float roughness) {
     return ambient.rgb;

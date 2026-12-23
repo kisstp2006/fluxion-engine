@@ -36,10 +36,6 @@ const float group_taps = 4.0;
 // The most groups of readings a soft edge takes, where frames are gathered and where not.
 const float most_gathered_groups = 2.0;
 const float most_groups = 16.0;
-// The blocker search reaches this far at least and at most, in texels, and the readings spread this far at most.
-const float least_search = 2.0;
-const float most_search = 24.0;
-const float most_spread = 32.0;
 // Where a sun's cascade starts giving way to the next, as a share of the way to its edge, and where its shadow
 // starts fading out, as a share of how far it shadows.
 const float cascade_blend = 0.85;

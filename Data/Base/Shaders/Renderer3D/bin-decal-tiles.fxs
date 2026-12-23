@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// The box decals' half of the light tiles, under the lights' rows (decals.fxs reads it): a group of threads for each
+// The box decals' block of the light tiles, under the lights' (decals.fxs reads it): a group of threads for each
 // tile. The tile's first texel holds the first and last decal its words may have bits for, those of the first and last
 // group of sixty-four (decal-bounds.fxs) whose tiles take the tile in and that reach no farther in than the farthest
 // depth the pyramid holds under it; a first past the last for none. Then a texel for each group from the first to the
 // last, a bit for each of its decals that does the same, sixteen to a word and four words to a texel. The texels past
-// the last are left as they were: nothing reads them, so most of the half is not written at all.
+// the last are left as they were: nothing reads them, so most of the block is not written at all.
 #include "view.fxs"
 #include "lighting.fxs"
 #include "decal-bounds.fxs"
@@ -66,7 +66,7 @@ compute(64) {
     group_barrier();
     uint first = first_group;
     uint past = past_group;
-    ivec2 at = ivec2(int(tile_x * uint(decal_grid.z)), int(tile_y + uint(tile_grid.y)));
+    ivec2 at = ivec2(int(tile_x * uint(decal_grid.z)), int(tile_y) + tile_rows(tiles_decals));
     if (lane == 0u) {
         tiles[at] = first < past ? vec4(float(first * decals_per_group), float(past * decals_per_group - 1u), 0.0, 0.0) : vec4(1.0, 0.0, 0.0, 0.0);
     }

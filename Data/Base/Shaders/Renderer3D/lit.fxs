@@ -484,6 +484,7 @@ bool runs_custom(uint flags) {
 
 vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, uint material, bool back_face, vec2 pixel) {
     begin_shadows(pixel);
+    walk_hidden_too = 0u;
     vec4 more = material_at(material, material_texel_turn);
     vec2 uv = material_uv(material, picture_place);
     // Every derivative before anything branches: a pixel's neighbours may take another way.
@@ -515,6 +516,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
     }
     surface_opacity = base.a;
     if (compiled(material_toon) && ((material & material_drawn_toon) != 0u || (flags & material_toon) != 0u)) {
+        walk_hidden_too = 1u;
         return toon_pixel(here, smooth_normal, axis_u, picture_place, material, back_face, pixel, place_x, place_y, uv_x, uv_y);
     }
     bool custom = runs_custom(flags);

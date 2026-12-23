@@ -13,9 +13,9 @@ int depth_bin_of(float along_view) {
     return int(min(sqrt(share) * depth_grid.z, depth_grid.z - 1.0));
 }
 
-// One of a tile's sixteen-light words: a texel holds four, each a whole number below 65536.
+// One of a tile's sixteen-light words, from the block of the tiles the including pass walks (its walked_tiles): a texel holds four, each a whole number below 65536.
 uint tile_word(ivec2 tile, uint word) {
-    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(tile_grid.z) + int(word / 4u), tile.y), 0);
+    vec4 texel = texel_fetch(light_tiles, ivec2(tile.x * int(tile_grid.z) + int(word / 4u), tile.y + tile_rows(walked_tiles())), 0);
     uint lane = word % 4u;
     float chosen = lane == 0u ? texel.x : (lane == 1u ? texel.y : (lane == 2u ? texel.z : texel.w));
     return uint(chosen + 0.5);
@@ -34,6 +34,8 @@ private uint walk_last;
 private uint walk_low;
 private uint walk_bits;
 private ivec2 walk_tile;
+// Not nought for a toon surface: it shows its shade and its rim under a lamp that is hidden from it too.
+private uint walk_hidden_too;
 
 void light_walk_start(vec3 p, vec2 pixel) {
     walked_suns = 0u;

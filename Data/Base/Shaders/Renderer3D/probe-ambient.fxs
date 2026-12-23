@@ -45,7 +45,7 @@ vec3 probe_lookup(vec3 way, vec3 p, vec4 middle, vec4 captured, vec4 box, vec4 l
 }
 
 // Takes what the probe `index` gives a surface at p with the normal n, reflecting `mirrored` (and the coat's `coated`, when it
-// has one), if its box holds p.
+// has one), if its box holds p; what scatters only where the GI's own probes do not give it.
 void probe_take(uint index, vec3 p, vec3 n, vec3 mirrored, vec3 coated, float roughness, float coat_roughness, bool has_coat) {
     vec4 middle = light_at(index, light_texel_place);
     vec4 box = light_at(index, light_texel_shape);
@@ -59,7 +59,9 @@ void probe_take(uint index, vec3 p, vec3 n, vec3 mirrored, vec3 coated, float ro
         ivec2 corner = probe_block_corner(uint(captured.w + 0.5));
         int side = int(probe_block_side);
         probe_specular_sum = probe_specular_sum + environment_specular(corner, side, probe_lookup(mirrored, p, middle, captured, box, look), roughness) * (look.xyz * weight);
-        probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);
+        if ((gi_flags & gi_has_probes) == 0u) {
+            probe_diffuse_sum = probe_diffuse_sum + environment_diffuse(corner, side, n) * (look.xyz * weight);
+        }
         if (has_coat) {
             probe_coat_sum = probe_coat_sum + environment_specular(corner, side, probe_lookup(coated, p, middle, captured, box, look), coat_roughness) * (look.xyz * weight);
         }

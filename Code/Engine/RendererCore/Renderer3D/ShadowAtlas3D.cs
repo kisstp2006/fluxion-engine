@@ -217,9 +217,13 @@ internal struct ShadowView
     /// <summary>Texels a unit of error covers, for the levels of detail.</summary>
     public float Detail;
     public bool Perspective;
+    /// <summary>Whether something that moves is drawn over what stands still in it this frame.</summary>
+    public bool Moves;
     public int Entry;
     /// <summary>A lamp view's place and axis, and how many texels a unit across covers a unit along it.</summary>
     public Vector3 Place, Axis;
+    /// <summary>The way an area light shines, whose shadow nothing behind it asks for; nought for a lamp that shines all round.</summary>
+    public Vector3 Facing;
     public float Scale, Near;
     /// <summary>A sun view's axes and window origin, in its texels of the world.</summary>
     public Vector3 Right, Up;
@@ -588,7 +592,14 @@ internal sealed class ShadowPlanner
             var level = _tiles.LevelOf(wanted);
             if (!spot && (!FaceSeen(request.Place, axis, range, planes) || (request.Kind is LightList.KindRectangle or LightList.KindDisc && Vector3.Dot(axis, way) < BehindArea))) level = 0;
             var entry = Take(request.Light, face, level, new Vector4(request.Place, range), new Vector4(axis * halfTangent, near));
-            if (entry < 0) return;
+            if (entry < 0)
+            {
+                // Without a tile for each of its faces it has no shadow, and is counted as without. The faces that have
+                // one are drawn whole when they are next asked for: what changes meanwhile is not marked in them.
+                for (var at = first; at < ViewCount; at++) _entryList[_views[at].Entry].Drawn = false;
+                ViewCount = first;
+                return;
+            }
             ref var kept = ref _entryList[entry];
             var side = _tiles.SideOf(kept.Level);
             var border = Math.Min(MostBorder, side / 8);
@@ -605,6 +616,7 @@ internal sealed class ShadowPlanner
             view.Info = new Vector4(side, 2 * widened / side, near, range);
             view.Light = new Vector4(request.Place, 0);
             view.Perspective = true;
+            view.Facing = request.Kind is LightList.KindRectangle or LightList.KindDisc ? way : Vector3.Zero;
             view.Detail = side / (2 * widened * ErrorTexels);
             view.Entry = entry;
             (view.Place, view.Axis, view.Scale, view.Near) = (request.Place, axis, side / (2 * widened), near);
@@ -716,6 +728,7 @@ internal sealed class ShadowPlanner
             if ((instance.Flags & (uint)InstanceFlags.CastsShadow) == 0 || instance.Layers == 0 || instance.Sphere.W <= 0) continue;
             for (var at = 0; at < ViewCount; at++)
             {
+                if (Behind(_views[at], instance.Sphere)) continue;
                 ref var entry = ref _entryList[_views[at].Entry];
                 entry.Moved = entry.Moved.Union(RectOf(_views[at], instance.Sphere, (int)_views[at].Info.X));
             }
@@ -737,11 +750,16 @@ internal sealed class ShadowPlanner
             }
             var copied = entry.Moved.Union(entry.MovedBefore);
             if (!whole && !copied.IsEmpty) CopyPieces.Add(new ShadowPiece(at, copied));
-            if (!entry.Moved.IsEmpty) MoverPieces.Add(new ShadowPiece(at, entry.Moved));
+            _views[at].Moves = !entry.Moved.IsEmpty;
+            if (_views[at].Moves) MoverPieces.Add(new ShadowPiece(at, entry.Moved));
             entry.Dirty = TexelRect.Empty;
             entry.Drawn = true;
         }
     }
+
+    /// <summary>Whether a sphere is wholly behind an area light, where it hides nothing from it.</summary>
+    private static bool Behind(in ShadowView view, Vector4 sphere) =>
+        Vector3.Dot(new Vector3(sphere.X, sphere.Y, sphere.Z) - view.Place, view.Facing) < -sphere.W;
 
     /// <summary>The texels of a view's window a sphere covers, a texel more round; none where it is outside.</summary>
     private static TexelRect RectOf(in ShadowView view, Vector4 sphere, int side)

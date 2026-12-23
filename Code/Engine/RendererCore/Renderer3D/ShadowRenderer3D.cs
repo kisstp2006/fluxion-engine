@@ -54,10 +54,12 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>Where in a round's words its overflow and its counts are.</summary>
     private const int Overflowed = 3, MeshletsWord = 4, KeptWord = 5, TrianglesWord = 6;
     private const int MostJobs = 1024, MostPieces = 1024, RoundCount = 2, UniformSlot = 256;
-    private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 24 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
+    private const int ShadowsBlockFloats = ShadowPlanner.MostViews * 25 + 12, ShadowsBlockBytes = ShadowsBlockFloats * sizeof(float);
+    /// <summary>Where the shaders find the Shadows block (shadow-views.fxs).</summary>
+    private const uint ShadowsSlot = 3;
     private const int ShadowsBlockSlot = (ShadowsBlockBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
     private const int LookupsAt = 0, TilesAt = ShadowPlanner.MostViews * 16, InfoAt = TilesAt + ShadowPlanner.MostViews * 4;
-    private const int AtlasAt = InfoAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4;
+    private const int AtlasAt = InfoAt + ShadowPlanner.MostViews * 4, FrameAt = AtlasAt + 4, ContactAt = FrameAt + 4, MoversAt = ContactAt + 4;
     private const int RoundsAt = ShadowsBlockSlot, JobsAt = RoundsAt + RoundCount * UniformSlot;
     private const int UniformBytes = JobsAt + MostJobs * 2 * UniformSlot;
     private const uint CounterWords = 8224, ReadBackWords = 32, RoundWords = 8, SeenNearest = 16, SeenFarthest = 17;
@@ -180,11 +182,11 @@ internal sealed class ShadowRenderer3D : IDisposable
         MakeOwn();
     }
 
-    /// <summary>An atlas and lists of its own.</summary>
+    /// <summary>An atlas and lists of its own, the atlas a small one until a light casts a shadow.</summary>
     private void MakeOwn()
     {
         _owns = true;
-        MakeAtlas(_planner.AtlasSide);
+        MakeAtlas(SideWithoutShadows);
         MakeLists(ItemsAtFirst, ClustersAtFirst, VerticesAtFirst, IndicesAtFirst);
     }
 
@@ -263,8 +265,14 @@ internal sealed class ShadowRenderer3D : IDisposable
         return pipeline;
     }
 
+    /// <summary>The side of an atlas with no shadow in it yet.</summary>
+    private const int SideWithoutShadows = 64;
+    /// <summary>The side the atlas is made at, <see cref="AtlasSide"/> once a light cast a shadow.</summary>
+    private int _madeSide;
+
     private void MakeAtlas(int side)
     {
+        _madeSide = side;
         var atlas = new TextureDesc { Width = (uint)side, Height = (uint)side, Format = Format.Depth32Float, Usage = Usage.RenderTarget | Usage.Sampled };
         _still = _device.CreateTexture(atlas, default, "3D still shadows");
         _live = _device.CreateTexture(atlas, default, "3D shadows");
@@ -272,7 +280,8 @@ internal sealed class ShadowRenderer3D : IDisposable
         _hizLevels = (uint)System.Numerics.BitOperations.Log2(coarse) + 1;
         _hizTexture = _device.CreateTexture(new TextureDesc
         {
-            Width = coarse, Height = coarse, MipLevels = _hizLevels, Format = Format.R32Float, Usage = Usage.Storage | Usage.Sampled,
+            // The farthest of what stands still in the left half, the nearest in the right.
+            Width = coarse * 2, Height = coarse, MipLevels = _hizLevels, Format = Format.R32Float, Usage = Usage.Storage | Usage.Sampled,
         }, default, "3D still shadows' coarse depth");
         var moments = (uint)side >> MomentShift;
         _momentTexture = _device.CreateTexture(new TextureDesc
@@ -321,14 +330,17 @@ internal sealed class ShadowRenderer3D : IDisposable
         _graph?.Replace(_gFrameDepth, _frameDepth);
     }
 
-    /// <summary>The atlas made anew at <paramref name="side"/> texels, every view drawn again.</summary>
+    /// <summary>The atlas <paramref name="side"/> texels wide from the next frame with a shadow on, every view drawn again.</summary>
     public void ResizeAtlas(int side)
     {
         if (side == _planner.AtlasSide) return;
         _planner = new ShadowPlanner(side);
-        if (!_owns) return;
+    }
+
+    private void RemakeAtlas()
+    {
         DestroyAtlas();
-        MakeAtlas(side);
+        MakeAtlas(_planner.AtlasSide);
         if (_graph is not null) ReplaceAtlas(_graph);
     }
 
@@ -392,6 +404,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             DrawNone();
             return;
         }
+        if (_madeSide != _planner.AtlasSide) RemakeAtlas();
         lights.MarkShadows();
         var views = _planner.Views;
         WriteShadowsBlock(views, camera, temporal, frame);
@@ -496,6 +509,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             MemoryMarshal.Write(MemoryMarshal.AsBytes(block.Slice(LookupsAt + at * 16, 16)), in views[at].Lookup);
             Write(block, TilesAt + at * 4, views[at].Tile);
             Write(block, InfoAt + at * 4, views[at].Info);
+            block[MoversAt + at] = views[at].Moves ? 1 : 0;
         }
         var side = _planner.AtlasSide;
         Write(block, AtlasAt, new Vector4(1f / side, side, 0, (float)ShadowFilter));
@@ -711,6 +725,16 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// <summary>The lit passes read the atlas, the moments and the frame's depth.</summary>
     public void ReadBy(RenderGraph.PassBuilder pass) => pass.Reads(_gLive).Reads(_gMoments).Reads(_gFrameDepth);
 
+    /// <summary>Whether the still casters' coarse depth says what they hide wholly: once it was drawn, and unless the
+    /// shadows are read by their moments, which let some light through where there is none.</summary>
+    public bool CoarseTells => Active && ShadowFilter != ShadowFilter3D.Moments && (_borrowing ? _lender! : this)._hizHolds;
+
+    /// <summary>What reads the still casters' coarse depth, and the texture.</summary>
+    public void CoarseReadBy(RenderGraph.PassBuilder pass) => pass.Reads(_gHiz);
+    public Texture Coarse => _hizTexture;
+    /// <summary>The views as the shaders know them, without the atlas.</summary>
+    public void BindViews(CommandList list) => list.SetUniformBuffer(ShadowsSlot, _uniforms, 0, ShadowsBlockBytes);
+
     /// <summary>Which shadow passes run this frame.</summary>
     public void SetEnabled(RenderGraph graph)
     {
@@ -728,7 +752,7 @@ internal sealed class ShadowRenderer3D : IDisposable
     /// frame's depth. Their blue noise is in the lighting tables.</summary>
     public void Bind(CommandList list)
     {
-        list.SetUniformBuffer(3, _uniforms, 0, ShadowsBlockBytes);
+        BindViews(list);
         list.SetTexture(10, _live, _compare);
         list.SetTexture(11, _live, _point);
         list.SetTexture(12, _momentTexture, _point);
@@ -937,7 +961,7 @@ internal sealed class ShadowRenderer3D : IDisposable
             list.SetStorageTexture(0, _hizTexture, level - 1);
             list.SetStorageTexture(1, _hizTexture, level);
             var size = Math.Max(side >> (int)level, 1);
-            list.Dispatch(ThreadGroups.For(size, ImageGroup), ThreadGroups.For(size, ImageGroup));
+            list.Dispatch(ThreadGroups.For(size * 2, ImageGroup), ThreadGroups.For(size, ImageGroup));
         }
     }
 
