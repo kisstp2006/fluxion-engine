@@ -24,6 +24,7 @@ try
     if (args.Length >= 1 && args[0] == "run") return Run(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "api") return Api(args.AsSpan(1));
     if (args.Length >= 1 && args[0] == "new") return NewProject.Run(args.AsSpan(1));
+    if (args.Length >= 1 && args[0] == "plugin") return PluginCommand.Run(args.AsSpan(1));
     Console.Error.WriteLine("usage: " + Usage);
     return 2;
 }
