@@ -469,10 +469,24 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>The bricks of a cascade's window within a band of a box of the world.</summary>
     private void DirtyBox(int cascade, Vector3 low, Vector3 high)
     {
+        if (_dirtyCount[cascade] == BricksPerCascade) return;
         var (from, to) = BricksOver(cascade, low, high);
+        // A level opened brings hundreds of boxes over most of the window, so its rows are gone along.
+        var dirty = _dirty[cascade];
+        var added = 0;
         for (var z = from.Z; z <= to.Z; z++)
             for (var y = from.Y; y <= to.Y; y++)
-                for (var x = from.X; x <= to.X; x++) Dirty(cascade, new Int3(x, y, z));
+            {
+                var row = dirty.AsSpan(SlotOf(new Int3(0, y, z)), BricksAcross);
+                for (var x = from.X; x <= to.X; x++)
+                {
+                    ref var brick = ref row[x & (BricksAcross - 1)];
+                    if (brick) continue;
+                    brick = true;
+                    added++;
+                }
+            }
+        _dirtyCount[cascade] += added;
     }
 
     /// <summary>The bricks round where an instance is composed, in every cascade: no farther from where it was last than

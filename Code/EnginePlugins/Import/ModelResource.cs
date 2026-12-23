@@ -62,6 +62,9 @@ public sealed class ModelResource : IDisposable
     /// <summary>Its meshes and pictures made for the 3D renderer on the loading thread, until they are kept.</summary>
     internal ModelDrawing3D? Drawing { get; set; }
 
+    /// <summary>What draws it, told of it before it is in a world (<see cref="ModelSpawning"/>); null with the 3D renderer off.</summary>
+    internal SceneRenderer3D? Renderer { get; set; }
+
     /// <summary>The model's own id; none until the asset database has given it one.</summary>
     public AssetId Id { get; internal set; }
 

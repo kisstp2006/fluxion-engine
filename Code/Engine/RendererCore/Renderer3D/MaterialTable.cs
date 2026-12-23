@@ -443,26 +443,24 @@ internal sealed class MaterialTable : IDisposable
     /// <summary>A rise each time a material is written: what was drawn with them before is stale.</summary>
     internal int WrittenRevision { get; private set; }
 
-    /// <summary>Gives a material that is to be drawn soon its place, to be written with the rest.</summary>
-    public void Add(Material material)
-    {
-        if (material.GpuIndex < 0) AddMaterial(material);
-    }
+    /// <summary>Whether the table has a material as it is now, its pictures on the GPU.</summary>
+    public bool Holds(Material material) => material.GpuIndex >= 0 && _revisions[material.GpuIndex] == material.Revision;
 
-    /// <summary>Writes materials added or changed, their pictures put on the GPU, until the time <paramref name="until"/>:
-    /// one at least. How many are left.</summary>
-    public int WriteUntil(long until)
+    /// <summary>Gives a material that is to be drawn soon its place, its pictures put on the GPU first until the time
+    /// <paramref name="until"/>, one at least; whether all of it is there. Streamed pictures come small, and so together.</summary>
+    public bool Take(Material material, long until)
     {
-        var left = 0;
-        var past = false;
-        for (var index = 0; index < _materials.Count; index++)
-        {
-            if (_revisions[index] == _materials[index].Revision) continue;
-            if (past) left++;
-            else WriteChanged(index);
-            past = System.Diagnostics.Stopwatch.GetTimestamp() >= until;
-        }
-        return left;
+        if (Streaming.Budget == 0)
+            foreach (var handle in (ReadOnlySpan<Handle<Picture>>)
+                     [material.Picture, material.MetalRoughPicture, material.NormalPicture, material.OcclusionPicture, material.EmissionPicture])
+            {
+                if (_resources.Get(handle) is not { GpuIndex: < 0 } picture) continue;
+                AddPicture(picture);
+                if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
+            }
+        if (material.GpuIndex < 0) AddMaterial(material);
+        WriteChanged(material.GpuIndex);
+        return true;
     }
 
     private void WriteChanged(int index)
