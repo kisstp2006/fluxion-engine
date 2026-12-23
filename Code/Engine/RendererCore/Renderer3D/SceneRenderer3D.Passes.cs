@@ -47,11 +47,12 @@ public sealed partial class SceneRenderer3D
     }
 
     /// <summary>The pass blocks, by slot: the instance culling and emission of each phase, the arguments of each phase
-    /// and stage, and the meshlet culling of each phase and kind.</summary>
+    /// and stage, the meshlet culling of each phase and kind, and each kind of surfaces shaded.</summary>
     private static PassBlock PassOf(int slot) => slot switch
     {
         < ArgumentsSlot => new PassBlock { Phase = (uint)slot },
         < MeshletsSlot => new PassBlock { Phase = (uint)((slot - ArgumentsSlot) / StagesPerPhase), Stage = (uint)((slot - ArgumentsSlot) % StagesPerPhase) },
+        >= ShadeSlot => new PassBlock { Kind = (uint)(slot - ShadeSlot) },
         _ => new PassBlock { Phase = (uint)((slot - MeshletsSlot) / KindCount), Kind = (uint)((slot - MeshletsSlot) % KindCount) },
     };
 
@@ -376,34 +377,47 @@ public sealed partial class SceneRenderer3D
         _sky.Bind(list);
     }
 
-    private void ShadeCompute(CommandList list, bool overdraw)
+    /// <summary>The opaque surfaces lit where the prepass left them, each by a shader with no more code than its material
+    /// asks for, or all of them counted over each other.</summary>
+    private void Shade(CommandList list, bool overdraw)
     {
         list.BeginPass(ShadeTarget());
         list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(overdraw ? _overdraw : _frameHasExtras ? _shade : _plainShade);
+        if (overdraw) DrawSurfaces(list, _overdraw, GpuConstants.ShadesAll);
+        else
+        {
+            var onlyPlain = _shadeFeatures == MaterialFeatures.None;
+            DrawSurfaces(list, _shadePlain.For(_frameHasExtras), onlyPlain ? GpuConstants.ShadesAll : GpuConstants.ShadesPlain);
+            DrawSurfaces(list, _shadeOpenBase.For(_frameHasExtras), GpuConstants.ShadesOpenBase);
+            DrawSurfaces(list, _shadeExtended.For(_frameHasExtras), GpuConstants.ShadesExtended);
+        }
+        list.EndPass();
+    }
+
+    /// <summary>The surfaces of a kind drawn, unless the kind has no pipeline as no material is of it.</summary>
+    private void DrawSurfaces(CommandList list, Pipeline pipeline, uint kind)
+    {
+        if (pipeline.IsNone) return;
+        list.SetPipeline(pipeline);
         BindView(list);
+        BindPass(list, ShadeSlot + (int)kind);
+        if (Path == GeometryPath3D.MeshShaders)
+        {
+            BindMeshBuffers(list);
+            list.SetStorageBuffer(5, _counters);
+            list.SetStorageBuffer(7, _clusters);
+        }
         BindPictures(list);
         BindLights(list);
+        if (Path == GeometryPath3D.MeshShaders)
+        {
+            list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
+            return;
+        }
         list.SetVertexBuffer(0, _clusterVertices);
         list.SetIndexBuffer(_clusterIndices, IndexFormat.U32);
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.SolidKind));
         list.DrawIndexedIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.DrawAll + GpuConstants.MaskedKind));
-        list.EndPass();
-    }
-
-    private void ShadeMesh(CommandList list, bool overdraw)
-    {
-        list.BeginPass(ShadeTarget());
-        list.SetViewport(new Viewport(0, 0, _width, _height));
-        list.SetPipeline(overdraw ? _meshOverdraw : _frameHasExtras ? _meshShade : _plainShade);
-        BindView(list);
-        BindMeshBuffers(list);
-        list.SetStorageBuffer(5, _counters);
-        list.SetStorageBuffer(7, _clusters);
-        BindPictures(list);
-        BindLights(list);
-        list.DrawMeshIndirect(_arguments, ArgumentSlot.Offset(ArgumentSlot.Drawn));
-        list.EndPass();
     }
 
     /// <summary>The toon outlines' hulls: into the prepass's depth, normals and motion, or shaded over the frame's light

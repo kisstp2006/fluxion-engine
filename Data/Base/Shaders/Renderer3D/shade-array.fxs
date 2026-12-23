@@ -19,6 +19,7 @@ attribute uint facing_word : 6;
 attribute uint lightmap_packed : 7;
 
 #include "pictures-array.fxs"
+#include "shaded-kind.fxs"
 
 varying vec3 normal;
 varying vec3 smooth_grain;
@@ -39,7 +40,7 @@ varying float along_normal;
 #include "shade-pixel.fxs"
 
 vertex {
-    position = view_projection * vec4(place, 1.0);
+    position = shaded_here(material_number) ? view_projection * vec4(place, 1.0) : outside_screen;
     surface_place = place;
     now_place = motion_view_projection * vec4(place, 1.0);
     before_place = previous_view_projection * vec4(previous_place, 1.0);

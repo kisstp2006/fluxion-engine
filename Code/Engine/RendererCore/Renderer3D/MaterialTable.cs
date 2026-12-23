@@ -40,8 +40,11 @@ internal enum MaterialFeatures : uint
     /// <summary>Not a material's: a pass with the code for what few frames have, area lights, light profiles, light
     /// pictures, reflection probes and decals.</summary>
     FrameExtras = 2097152,
+    /// <summary>OpenPBR's with more than a base that scatters and mirrors: a coat, fuzz, a thin film, a grain, or light
+    /// let through or scattered under it.</summary>
+    OpenPbrLayers = 4194304,
     /// <summary>What a lit pass compiles in or leaves out.</summary>
-    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | Subsurface | Translucent | Custom | Toon,
+    Compiled = Clearcoat | Sheen | Transmission | Volume | Specular | Iridescence | Anisotropy | OpenPbr | OpenPbrLayers | Subsurface | Translucent | Custom | Toon,
 }
 
 /// <summary>Every material drawn and the pictures they draw with, as the shaders read them: the materials 64 texels
@@ -504,6 +507,8 @@ internal sealed class MaterialTable : IDisposable
         else if (material.OpenPbr is { } open)
         {
             features |= MaterialFeatures.OpenPbr;
+            if (open.CoatWeight > 0 || open.FuzzWeight > 0 || open.ThinFilmWeight > 0 || open.SpecularRoughnessAnisotropy > 0
+                || open.TransmissionWeight > 0 || open.SubsurfaceWeight > 0) features |= MaterialFeatures.OpenPbrLayers;
             if (open.TransmissionWeight > 0) features |= MaterialFeatures.Transmission;
             if (open.SubsurfaceWeight > 0 && !open.GeometryThinWalled) features |= MaterialFeatures.Subsurface;
             if (open.SubsurfaceWeight > 0 && open.GeometryThinWalled) features |= MaterialFeatures.Translucent;

@@ -19,6 +19,7 @@ readonly buffer uint counters : 5;
 readonly buffer Cluster clusters : 7;
 
 #include "pictures-table.fxs"
+#include "shaded-kind.fxs"
 
 varying vec3 normal;
 varying vec3 smooth_grain;
@@ -44,7 +45,7 @@ shared vec4 screen_places[64];
 mesh(32) triangles(64, 124) {
     uint drawn = group_id.y * dispatch_width + group_id.x;
     uint kept = counters[count_clusters] < cluster_capacity ? counters[count_clusters] : cluster_capacity;
-    bool live = drawn < kept;
+    bool live = drawn < kept && shaded_here(clusters[drawn].material);
     uint instance = live ? clusters[drawn].instance : 0u;
     uint meshlet = live ? clusters[drawn].meshlet : 0u;
     uint counts = live ? meshlets[meshlet].counts : 0u;

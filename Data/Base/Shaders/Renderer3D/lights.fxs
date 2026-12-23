@@ -113,46 +113,59 @@ vec3 edge_flow(vec3 from_corner, vec3 to_corner) {
     return cross(from_corner, to_corner) * part;
 }
 
-// Where the edge from a, over the horizon, to b, under it, crosses it.
-vec3 horizon_cut(vec3 over, vec3 under) {
-    return normalize(over * (-under.z) + under * over.z);
+// How much of an edge's flow goes straight up, in a space whose z is.
+float edge_rise(vec3 from_corner, vec3 to_corner) {
+    return edge_flow(from_corner, to_corner).z;
 }
+
+// Where a shape's outline goes under the horizon and where it comes back (edge_over).
+private vec3 outline_gone;
+private vec3 outline_back;
 
 // What an edge gives of itself over the horizon, in a space whose z is up: from its first end, or where it comes up
 // over the horizon, to its last end, or where it goes under.
 float edge_over(vec3 from_corner, vec3 to_corner) {
     bool from_over = from_corner.z > 0.0;
     bool to_over = to_corner.z > 0.0;
-    vec3 start = from_over ? from_corner : horizon_cut(to_corner, from_corner);
-    vec3 end = to_over ? to_corner : horizon_cut(from_corner, to_corner);
-    return from_over || to_over ? edge_flow(start, end).z : 0.0;
+    vec3 start = from_corner;
+    vec3 end = to_corner;
+    if (from_over != to_over) {
+        vec3 crossing = normalize(from_corner * abs(to_corner.z) + to_corner * abs(from_corner.z));
+        if (from_over) {
+            end = crossing;
+            outline_gone = crossing;
+        } else {
+            start = crossing;
+            outline_back = crossing;
+        }
+    }
+    return from_over || to_over ? edge_rise(start, end) : 0.0;
 }
 
 // How a lobe whose rows are x, y and z sees the quadrilateral c0 to c3 from here, as a share of the whole cosine
-// lobe: its edges over the horizon, and the arc of the horizon from where they go under to where they come back. A
+// lobe, less than nothing from its back: its edges over the horizon, and the arc of the horizon from where they go under to where they come back. A
 // flat shape crosses a plane through the eye twice or not at all.
 float quad_seen(vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 x, vec3 y, vec3 z) {
-    vec3 a = normalize(vec3(dot(c0, x), dot(c0, y), dot(c0, z)));
-    vec3 b = normalize(vec3(dot(c1, x), dot(c1, y), dot(c1, z)));
-    vec3 c = normalize(vec3(dot(c2, x), dot(c2, y), dot(c2, z)));
-    vec3 d = normalize(vec3(dot(c3, x), dot(c3, y), dot(c3, z)));
-    float sum = edge_over(a, b) + edge_over(b, c) + edge_over(c, d) + edge_over(d, a);
-    float highest = max(max(a.z, b.z), max(c.z, d.z));
-    float lowest = min(min(a.z, b.z), min(c.z, d.z));
-    if (highest > 0.0 && lowest <= 0.0) {
-        vec3 gone = vec3(1.0, 0.0, 0.0);
-        vec3 back = vec3(1.0, 0.0, 0.0);
-        if (a.z > 0.0 && b.z <= 0.0) { gone = horizon_cut(a, b); }
-        if (b.z > 0.0 && c.z <= 0.0) { gone = horizon_cut(b, c); }
-        if (c.z > 0.0 && d.z <= 0.0) { gone = horizon_cut(c, d); }
-        if (d.z > 0.0 && a.z <= 0.0) { gone = horizon_cut(d, a); }
-        if (b.z > 0.0 && a.z <= 0.0) { back = horizon_cut(b, a); }
-        if (c.z > 0.0 && b.z <= 0.0) { back = horizon_cut(c, b); }
-        if (d.z > 0.0 && c.z <= 0.0) { back = horizon_cut(d, c); }
-        if (a.z > 0.0 && d.z <= 0.0) { back = horizon_cut(a, d); }
-        sum = sum + edge_flow(gone, back).z;
+    vec3 a = vec3(dot(c0, x), dot(c0, y), dot(c0, z));
+    vec3 b = vec3(dot(c1, x), dot(c1, y), dot(c1, z));
+    vec3 c = vec3(dot(c2, x), dot(c2, y), dot(c2, z));
+    vec3 d = vec3(dot(c3, x), dot(c3, y), dot(c3, z));
+    float sum = 0.0;
+    if (max(max(a.z, b.z), max(c.z, d.z)) > 0.0) {
+        a = normalize(a);
+        b = normalize(b);
+        c = normalize(c);
+        d = normalize(d);
+        if (min(min(a.z, b.z), min(c.z, d.z)) > 0.0) {
+            sum = edge_rise(a, b) + edge_rise(b, c) + edge_rise(c, d) + edge_rise(d, a);
+        } else {
+            outline_gone = vec3(1.0, 0.0, 0.0);
+            outline_back = vec3(1.0, 0.0, 0.0);
+            sum = edge_over(a, b) + edge_over(b, c) + edge_over(c, d) + edge_over(d, a);
+            sum = sum + edge_rise(outline_gone, outline_back);
+        }
     }
-    return max(sum, 0.0);
+    return sum;
 }
 
 // An octagon's corners' distance from its middle, so that it is as large as the disc it stands for.
@@ -192,19 +205,15 @@ float octagon_seen(vec3 middle, vec3 right, vec3 up, vec3 x, vec3 y, vec3 z) {
 
 // What an area light seen as kind, its middle at to_middle and its half sides across and along, gives a lobe whose
 // rows are x, y and z: a disc through its octagon, a rectangle through its quadrilateral, a tube through its
-// quadrilateral from whichever side sees more. The far side is the same corners wound the other way, along turned
-// round; both sides are taken in one loop, so that the quadrilateral is written once.
+// quadrilateral from whichever side it is seen.
 float area_seen(uint kind, vec3 to_middle, vec3 across, vec3 along, vec3 x, vec3 y, vec3 z) {
     float result = 0.0;
     if (kind == light_disc) {
         result = octagon_seen(to_middle, across, along, x, y, z);
     } else {
-        uint sides = kind == light_tube ? 2u : 1u;
-        [[dont_unroll]] for (uint side = 0u; side < sides; side += 1u) {
-            vec3 turned = side == 0u ? along : -along;
-            float seen = quad_seen(to_middle - across - turned, to_middle + across - turned, to_middle + across + turned, to_middle - across + turned, x, y, z);
-            result = side == 0u ? seen : max(result, seen);
-        }
+        result = quad_seen(to_middle - across - along, to_middle + across - along, to_middle + across + along, to_middle - across + along, x, y, z);
+        // The corners wound the other way see as much less than nothing.
+        result = kind == light_tube ? abs(result) : max(result, 0.0);
     }
     return result;
 }

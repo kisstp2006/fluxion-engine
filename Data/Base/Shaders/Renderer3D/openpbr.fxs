@@ -95,11 +95,21 @@ vec2 open_mapped_way(float code, vec2 uv, vec2 otherwise) {
     return result;
 }
 
-// The material's numbers times their pictures, kept for the lights; what the base colour, the specular roughness,
-// the metalness and the alpha are times.
-vec4 open_read(uint material, vec2 uv) {
-    vec4 base_values = material_at(material, material_texel_open_base);
-    vec4 specular = material_at(material, material_texel_open_specular);
+// What a material lays over its base or lets through it, read from its texels; nothing where the pass is compiled
+// without them, so that the compiler leaves out all that reads them.
+void open_read_layers(uint material, vec2 uv, float grain, vec4 maps_specular, vec4 maps_film) {
+    open_coat = vec4(0.0);
+    open_coat_gloss = vec4(0.0);
+    open_coat_dark = vec4(0.0);
+    open_fuzz = vec4(0.0);
+    open_fuzz_film = vec4(0.0);
+    open_transmit = vec4(0.0);
+    open_medium = vec4(0.0);
+    open_scatter = vec3(0.0);
+    open_sub = vec4(0.0);
+    if (!compiled(material_openpbr_layers)) {
+        return;
+    }
     vec4 coat = material_at(material, material_texel_open_coat);
     vec4 coat_more = material_at(material, material_texel_open_coat_more);
     vec4 fuzz = material_at(material, material_texel_open_fuzz);
@@ -108,17 +118,13 @@ vec4 open_read(uint material, vec2 uv) {
     vec4 scatter = material_at(material, material_texel_open_scatter);
     vec4 subsurface = material_at(material, material_texel_subsurface);
     vec4 subsurface_colour = material_at(material, material_texel_subsurface_colour);
-    // The pictures' codes in OpenPbrInput's order, four a texel.
-    vec4 maps_base = material_at(material, material_texel_open_maps);
-    vec4 maps_specular = material_at(material, material_texel_open_maps + 1u);
     vec4 maps_coat = material_at(material, material_texel_open_maps + 2u);
     vec4 maps_fuzz = material_at(material, material_texel_open_maps + 3u);
-    vec4 maps_film = material_at(material, material_texel_open_maps + 4u);
     vec4 maps_colours = material_at(material, material_texel_open_maps + 5u);
-    open_drawn = 1u;
-    open_base = vec4(base_values.y * open_mapped(maps_base.z, uv), base_values.w * open_mapped(maps_specular.y, uv), 0.0, scatter.w);
-    open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * open_mapped(maps_base.w, uv));
-    open_coat = vec4(coat.rgb * open_mapped_colour(maps_colours.y, uv), clamp(specular.w * open_mapped(maps_coat.y, uv), 0.0, 1.0));
+    float coat_weight = material_at(material, material_texel_open_specular).w;
+    open_base.y = grain * open_mapped(maps_specular.y, uv);
+    open_base.w = scatter.w;
+    open_coat = vec4(coat.rgb * open_mapped_colour(maps_colours.y, uv), clamp(coat_weight * open_mapped(maps_coat.y, uv), 0.0, 1.0));
     float coat_reflects = (coat_more.y - 1.0) / (coat_more.y + 1.0);
     open_coat_gloss = vec4(coat.w * open_mapped(maps_coat.z, uv), coat_more.x * open_mapped(maps_coat.w, uv), coat_reflects * coat_reflects, coat_more.y);
     open_coat_dark = vec4(coat_more.z * open_mapped(maps_fuzz.x, uv), coat_more.w, 1.0, 1.0);
@@ -132,6 +138,21 @@ vec4 open_read(uint material, vec2 uv) {
     open_medium = material_at(material, material_texel_open_medium);
     open_scatter = scatter.rgb;
     open_sub = vec4(subsurface_colour.rgb * open_mapped_colour(maps_colours.x, uv), subsurface.x * open_mapped(maps_specular.w, uv));
+}
+
+// The material's numbers times their pictures, kept for the lights; what the base colour, the specular roughness,
+// the metalness and the alpha are times.
+vec4 open_read(uint material, vec2 uv) {
+    vec4 base_values = material_at(material, material_texel_open_base);
+    vec4 specular = material_at(material, material_texel_open_specular);
+    // The pictures' codes in OpenPbrInput's order, four a texel.
+    vec4 maps_base = material_at(material, material_texel_open_maps);
+    vec4 maps_specular = material_at(material, material_texel_open_maps + 1u);
+    vec4 maps_film = material_at(material, material_texel_open_maps + 4u);
+    open_drawn = 1u;
+    open_base = vec4(base_values.y * open_mapped(maps_base.z, uv), 0.0, 0.0, 0.0);
+    open_specular = vec4(specular.rgb * open_mapped_colour(maps_film.z, uv), base_values.z * open_mapped(maps_base.w, uv));
+    open_read_layers(material, uv, base_values.w, maps_specular, maps_film);
     return vec4(base_values.x * open_mapped(maps_base.x, uv), open_mapped(maps_specular.x, uv), open_mapped(maps_base.y, uv),
                 open_mapped(maps_film.y, uv));
 }
