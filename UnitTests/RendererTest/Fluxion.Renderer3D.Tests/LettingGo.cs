@@ -18,6 +18,7 @@ static class LettingGo
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         PicturesSwapped(graphics, files, path, check);
+        FarApart(graphics, path, check);
         foreach (var bent in (bool[])[false, true])
         {
             var what = $"{path}: {(bent ? "bent" : "still")} meshes swapped";
@@ -51,6 +52,21 @@ static class LettingGo
             check(Limit.AtMost(Pictures.Differing(afterwards, empty), 0), $"{what}: one let go while shown is drawn no more");
             check(beside.IsAlive && stage.Renderer.Pool.Entries.Count(entry => entry is not null) == 1, $"{what}: the one beside it stays");
         }
+    }
+
+    /// <summary>What comes into the room of what left, and what comes at the end, is written there and nothing in between.</summary>
+    private static void FarApart(GraphicsDevice graphics, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Kept = 100_000, Room = 1000, Capacity = Kept * 2;
+        using var list = new GpuList<uint>(graphics.Device, "far apart", Capacity);
+        list.Add(new uint[Kept]);
+        list.Upload();
+        list.GiveBack(0, Room);
+        foreach (var count in (ReadOnlySpan<int>)[Room, Room * 2]) list.Changed(list.Reserve(count), count);
+        list.Upload();
+        check(list.WrittenCount == Room * 3, $"{path}: {Room * 3} items far apart in {Kept} are written alone ({list.WrittenCount})");
+        list.Upload();
+        check(list.WrittenCount == 0, $"{path}: and once ({list.WrittenCount})");
     }
 
     /// <summary>Pictures let go leave the GPU, kept whole or streamed: one after another shown in place of the last takes the

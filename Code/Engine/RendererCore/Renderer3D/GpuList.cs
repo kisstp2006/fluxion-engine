@@ -7,7 +7,8 @@ namespace Fluxion.Renderer3D;
 /// <summary>A list of <typeparamref name="T"/> kept on the CPU and in a GPU buffer, made again twice the size when the
 /// list outgrows it. What changed is written before the next frame: a few items each where it goes; in a list that
 /// scatters, more handed over packed, with the slot of each, for a compute pass to put in place; else, or when most of
-/// the list changed, one span from the first changed to the last.</summary>
+/// the list changed, one span from the first changed to the last. What was added or given many at once is written in spans
+/// of its own, however far apart they are.</summary>
 internal sealed class GpuList<T>(Device device, string label, int capacity, BufferKind kind = BufferKind.Storage,
                                  BufferUsage usage = BufferUsage.None, bool scatters = false) : IGivesRoom, IDisposable
     where T : unmanaged
@@ -18,6 +19,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private const int WrittenAlone = 16;
     /// <summary>A change of more items at once is kept as a span, not item by item.</summary>
     private const int ItemsAtOnce = 64;
+    /// <summary>Two spans with no more items between them than this are written as one.</summary>
+    private const int MostBetween = 256;
     /// <summary>When more than a part this large of the list changed, it is written as one span.</summary>
     private const int SpanPart = 4;
     /// <summary>The most items one scatter pass puts in place, a word a thread: as many groups of 64 as a dispatch
@@ -30,7 +33,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private int[] _changed = new int[Math.Max(capacity, 1)];
     private int _changedCount;
     private uint _stamp = 1;
-    private int _spanFrom = int.MaxValue, _spanTo;
+    /// <summary>The spans to write, in the order they changed.</summary>
+    private readonly List<(int From, int To)> _spans = [];
     private int _gpuCapacity;
     private T[] _packed = [];
     private uint[] _targets = [];
@@ -44,6 +48,8 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     public GpuBuffer Packed { get; private set; }
     public GpuBuffer Targets { get; private set; }
     public int ScatteredCount { get; private set; }
+    /// <summary>How many items the last upload wrote where they go.</summary>
+    public int WrittenCount { get; private set; }
     public Span<T> Items => _items.AsSpan(0, Count);
 
     public ref T this[int index] => ref _items[index];
@@ -136,8 +142,7 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
         if (count <= 0) return;
         if (count > ItemsAtOnce)
         {
-            _spanFrom = Math.Min(_spanFrom, from);
-            _spanTo = Math.Max(_spanTo, from + count);
+            AddSpan(from, from + count);
             return;
         }
         for (var item = from; item < from + count; item++)
@@ -146,6 +151,32 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
             _stamps[item] = _stamp;
             _changed[_changedCount++] = item;
         }
+    }
+
+    /// <summary>A span to write: one that goes on where the last ended, as items added one after another do, makes that longer.</summary>
+    private void AddSpan(int from, int to)
+    {
+        if (_spans.Count > 0 && _spans[^1] is var last && from >= last.From && from <= last.To + MostBetween) _spans[^1] = (last.From, Math.Max(last.To, to));
+        else _spans.Add((from, to));
+    }
+
+    /// <summary>Writes the spans from the first in the list to the last, those that touch or nearly do as one.</summary>
+    private void WriteSpans()
+    {
+        if (_spans.Count == 0) return;
+        _spans.Sort();
+        var (from, to) = _spans[0];
+        foreach (var span in _spans)
+        {
+            if (span.From > to + MostBetween)
+            {
+                Write(from, to);
+                from = span.From;
+            }
+            to = Math.Max(to, span.To);
+        }
+        Write(from, to);
+        _spans.Clear();
     }
 
     private void Grow(int needed)
@@ -161,34 +192,33 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     /// one.</summary>
     public bool Upload()
     {
-        ScatteredCount = 0;
+        (ScatteredCount, WrittenCount) = (0, 0);
         var remade = false;
         if (Buffer.IsNone || Count > _gpuCapacity)
         {
             if (!Buffer.IsNone) device.Destroy(Buffer);
             _gpuCapacity = Math.Max(_items.Length, 1);
             Buffer = device.CreateBuffer(kind, (nuint)(_gpuCapacity * Unsafe.SizeOf<T>()), false, label, usage | BufferUsage.Storage);
-            (_spanFrom, _spanTo, remade) = (0, Count, true);
+            _spans.Clear();
+            _spans.Add((0, Count));
+            (_changedCount, remade) = (0, true);
         }
         if (scatters && Packed.IsNone) remade |= MakePacked(PackedAtLeast);
         var alone = _changedCount <= WrittenAlone;
         if (!alone && (!scatters || _changedCount > Count / SpanPart || _changedCount > MostScattered))
         {
-            for (var at = 0; at < _changedCount; at++)
-            {
-                _spanFrom = Math.Min(_spanFrom, _changed[at]);
-                _spanTo = Math.Max(_spanTo, _changed[at] + 1);
-            }
+            var (from, to) = (int.MaxValue, 0);
+            for (var at = 0; at < _changedCount; at++) (from, to) = (Math.Min(from, _changed[at]), Math.Max(to, _changed[at] + 1));
+            _spans.Add((from, to));
             _changedCount = 0;
         }
-        if (_spanFrom < _spanTo) Write(_spanFrom, _spanTo);
+        WriteSpans();
         if (alone)
         {
-            for (var at = 0; at < _changedCount; at++)
-                if (_changed[at] < _spanFrom || _changed[at] >= _spanTo) Write(_changed[at], _changed[at] + 1);
+            for (var at = 0; at < _changedCount; at++) Write(_changed[at], _changed[at] + 1);
         }
         else if (_changedCount > 0) remade |= Pack();
-        (_spanFrom, _spanTo, _changedCount) = (int.MaxValue, 0, 0);
+        _changedCount = 0;
         if (++_stamp == 0)
         {
             Array.Clear(_stamps);
@@ -230,7 +260,9 @@ internal sealed class GpuList<T>(Device device, string label, int capacity, Buff
     private void Write(int from, int to)
     {
         to = Math.Min(to, Count);
-        if (from < to) device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, to - from));
+        if (from >= to) return;
+        device.UpdateBuffer(Buffer, (nuint)(from * Unsafe.SizeOf<T>()), new ReadOnlySpan<T>(_items, from, to - from));
+        WrittenCount += to - from;
     }
 
     public void Dispose()
