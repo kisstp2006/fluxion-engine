@@ -2,7 +2,7 @@
 // The probes lit this frame put in the GI atlas the lit passes read: a group two probes (whose distances share a
 // texel), each probe's 6x6 irradiance in an 8x8 block and its 14x14 distances in a 16x16 one, their borders copied
 // from the texels across the octahedron's fold so that a bilinear read wraps as the sphere does; and each probe's own
-// texel, how far it was pushed and whether it is lit: not while its last rays came from inside something.
+// texel, how far it was pushed and the mark of the place it is lit for: nought while its last rays came from inside something.
 #include "gi-block.fxs"
 #include "gi-probes.fxs"
 
@@ -46,7 +46,7 @@ compute(256) {
         gi_atlas_out[corner + at] = probe_irradiance[probe * probe_irradiance_texels + uint(source.y * 6 + source.x)];
     } else if (local_index < 130u) {
         uint probe = local_index == 128u ? first : second;
-        gi_atlas_out[ivec2(gi_probe_rows.xy) + ivec2(int(probe % 2048u), int(probe / 2048u))] = vec4(probe_states[probe].offset.xyz, probe_states[probe].offset.w < -0.5 ? 0.0 : 1.0);
+        gi_atlas_out[ivec2(gi_probe_rows.xy) + ivec2(int(probe % 2048u), int(probe / 2048u))] = vec4(probe_states[probe].offset.xyz, probe_states[probe].offset.w < -0.5 ? 0.0 : probe_mark(probe_states[probe].place.xyz));
     }
     // Every thread a texel of the pair's distances.
     ivec2 at = ivec2(int(local_index % 16u), int(local_index / 16u));

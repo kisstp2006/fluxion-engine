@@ -95,3 +95,9 @@ const uint gi_probe_rays = 64u;
 const uint gi_repeated_rays = 8u;
 const uint gi_repeated_apart = 8u;
 const uint gi_all_probe_rays = 72u;
+
+// Which of the places a whole grid apart a probe's slot is lit for, from one to 512: its place wrapped eight grids along each axis.
+float probe_mark(ivec3 place) {
+    uvec3 grids = (uvec3(place) / uvec3(gi_probe_grid.xyz)) & uvec3(7u);
+    return float(1u + grids.x + 8u * (grids.y + 8u * grids.z));
+}

@@ -24,6 +24,8 @@ private vec2 gi_lightmap_place;
 private vec4 gi_reflected;
 // How much of the probes round the point the last gi_cascade_light read see it.
 private float gi_seen;
+// The mark of the place in the world the last gi_probe_index was for (probe_mark).
+private float gi_probe_mark;
 
 vec4 gi_atlas_read(vec2 texel) {
     return sample_level(gi_atlas, texel * gi_atlas_size.zw, 0.0);
@@ -35,6 +37,7 @@ uint gi_probe_index(int cascade, ivec3 grid) {
     ivec3 dims = ivec3(gi_probe_grid.xyz);
     ivec3 world = ivec3(floor((gi_probe_cascades[cascade].xyz - gi_probe_anchor.xyz) / gi_probe_cascades[cascade].w + vec3(0.5))) + grid;
     ivec3 slot = ivec3(uvec3(world) & uvec3(dims - ivec3(1)));
+    gi_probe_mark = probe_mark(world);
     return uint(cascade) * uint(dims.x * dims.y * dims.z) + uint((slot.z * dims.y + slot.y) * dims.x + slot.x);
 }
 
@@ -107,7 +110,8 @@ vec4 gi_cascade_light(int cascade, vec3 p, vec3 placed_n, vec3 n, vec3 to_viewer
         vec4 data = texel_fetch(gi_atlas, gi_data_texel(index), 0);
         vec3 probe = place.xyz + vec3(probe_grid) * spacing + data.xyz;
         vec3 share = mix(vec3(1.0) - alpha, alpha, offset);
-        float trilinear = share.x * share.y * share.z * data.w;
+        // A slot whose probe has moved on to another place, and has not been lit there yet, says nothing.
+        float trilinear = share.x * share.y * share.z * (data.w == gi_probe_mark ? 1.0 : 0.0);
         vec3 to_probe = probe - p;
         float facing = (dot(to_probe, placed_n) / max(length(to_probe), least_length) + 1.0) * 0.5;
         // A probe behind the surface's own plane is on its other side: it counts only where none in front does.
