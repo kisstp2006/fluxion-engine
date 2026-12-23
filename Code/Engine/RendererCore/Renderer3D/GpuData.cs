@@ -206,4 +206,8 @@ internal static class GpuConstants
     public const int MeshletVertexLimit = 64, MeshletTriangleLimit = 124, MeshletLanes = 32;
     public const uint DispatchWidth = 1024;
     public const uint FirstPhase = 0, SecondPhase = 1, SolidKind = 0, MaskedKind = 1;
+    /// <summary>Which surfaces a shading draw takes: all, those whose materials have no extension, those OpenPBR draws with
+    /// no more than its base, or the rest.</summary>
+    public const uint ShadesAll = 0, ShadesPlain = 1, ShadesOpenBase = 2, ShadesExtended = 3;
+    public const int ShadedKinds = 4;
 }

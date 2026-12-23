@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Which surfaces a draw of the shading takes, as its pass's kind says: all of them, those whose materials have no
+// extension, those OpenPBR draws with no more than its base, or the rest. Each is lit by a shader with no more code
+// than it needs.
+#include "pass.fxs"
+
+const uint shades_all = 0u;
+const uint shades_plain = 1u;
+const uint shades_open_base = 2u;
+const uint shades_extended = 3u;
+// Where a vertex goes whose surface another draw takes: past the far end of what the screen shows.
+const vec4 outside_screen = vec4(2.0, 2.0, 2.0, 1.0);
+
+bool shaded_here(uint chosen) {
+    uint extensions = uint(material_at(chosen, material_texel_details).w + 0.5) & material_extensions;
+    uint kind_of_it = shades_extended;
+    if ((chosen & material_drawn_toon) == 0u) {
+        kind_of_it = extensions == 0u ? shades_plain : (extensions == material_openpbr ? shades_open_base : shades_extended);
+    }
+    return kind == shades_all || kind == kind_of_it;
+}

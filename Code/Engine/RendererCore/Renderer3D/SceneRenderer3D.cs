@@ -42,7 +42,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private const int UniformSlot = 256;
     private const int InstanceSlots = 2, ArgumentSlots = 6, MeshletSlots = 4;
     private const int ArgumentsSlot = InstanceSlots, MeshletsSlot = ArgumentsSlot + ArgumentSlots;
-    private const int PassSlotCount = MeshletsSlot + MeshletSlots;
+    private const int ShadeSlot = MeshletsSlot + MeshletSlots, PassSlotCount = ShadeSlot + GpuConstants.ShadedKinds;
     private const int StagesPerPhase = 3;
     private const int UniformBytes = ViewBlock.Size + PassSlotCount * UniformSlot;
     private const int LightingOffset = (UniformBytes + UniformSlot - 1) / UniformSlot * UniformSlot;
@@ -148,10 +148,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private readonly Pipeline _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale;
     private readonly Pipeline _fsrMotion, _fsrCoverage;
     private readonly Pipeline _boundDecals, _binDecalTiles;
-    private Pipeline _shade, _overdraw, _meshShade, _meshOverdraw, _tone, _toneLens, _readTexels, _readVolume;
-    /// <summary>The shading without the code for what few frames have, for the frames that have none of it: the same
-    /// picture, drawn faster. Made with the other, so that neither is waited for in the middle of a game.</summary>
-    private Pipeline _plainShade;
+    private Pipeline _overdraw, _tone, _toneLens, _readTexels, _readVolume;
+    /// <summary>The shading of the surfaces whose materials have no extension, of those OpenPBR draws with no more than its
+    /// base, and of the rest, each where there may be any: the same picture as one shading of all, drawn faster.</summary>
+    private Shading3D _shadePlain, _shadeOpenBase, _shadeExtended;
+
+    /// <summary>A shading without the code for what few frames have, and with it. Made together, so that neither is waited
+    /// for in the middle of a game.</summary>
+    private readonly record struct Shading3D(Pipeline Usual, Pipeline WithExtras)
+    {
+        public Pipeline For(bool extras) => extras ? WithExtras : Usual;
+    }
+
     private bool _frameHasExtras;
     private readonly Pipeline _subsurface, _subsurfaceBack, _colourPyramidFirst, _giColourFirst, _composite;
     private Pipeline _transparent, _accumulate, _reveal;
@@ -542,22 +550,24 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         _shaders.Optimise($"{features} {Materials.SurfacesRevision} {Pool.AfterIndices.Count > 0}",
             ShadingShaders((uint)features, (uint)(features | MaterialFeatures.FrameExtras), CustomSurfaces()));
 
-    private void MakeShading(uint plainFeatures, string? surfaces)
+    private void MakeShading(uint extensions, string? surfaces)
     {
-        var features = plainFeatures | (uint)MaterialFeatures.FrameExtras;
-        Replace(ref _plainShade, Path == GeometryPath3D.Compute
-            ? Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, plainFeatures, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat)
-            : Raster(ShadeName, LightFormat, Shading, default, [], plainFeatures, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
-        if (Path == GeometryPath3D.Compute)
+        const uint Extras = (uint)MaterialFeatures.FrameExtras;
+        var features = extensions | Extras;
+        Pipeline Lit(uint compiled, string? withSurfaces, DepthState depth, BlendState blend) =>
+            Raster(ShadeName, LightFormat, depth, blend, Path == GeometryPath3D.Compute ? ShadeAttributes : [], compiled, surfaces: withSurfaces,
+                optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat);
+        void ReplaceShading(ref Shading3D kept, Shading3D made)
         {
-            Replace(ref _shade, Raster(ShadeName, LightFormat, Shading, default, ShadeAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _overdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, ShadeAttributes, features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
+            Destroy(kept);
+            kept = made;
         }
-        else
-        {
-            Replace(ref _meshShade, Raster(ShadeName, LightFormat, Shading, default, [], features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
-            Replace(ref _meshOverdraw, Raster(ShadeName, LightFormat, Everything, BlendState.Additive, [], features, surfaces: surfaces, optimization: _shadeOptimization, second: ScreenGi3D.SurfaceFormat));
-        }
+        Replace(ref _overdraw, Lit(features, surfaces, Everything, BlendState.Additive));
+        Shading3D Shades(uint compiled, string? withSurfaces) =>
+            new(Lit(compiled, withSurfaces, Shading, default), Lit(compiled | Extras, withSurfaces, Shading, default));
+        ReplaceShading(ref _shadePlain, Shades(NoExtensions, null));
+        ReplaceShading(ref _shadeOpenBase, (extensions & OpenBase) != 0 ? Shades(OpenBase, null) : default);
+        ReplaceShading(ref _shadeExtended, (extensions & ~OpenBase) != 0 ? Shades(extensions, surfaces) : default);
         if ((features & (uint)MaterialFeatures.Toon) != 0)
             _toon.MakePipelines(features, surfaces, Materials.Bindless, _shadeOptimization, PrepassFormat, LightFormat, DepthFormat);
         if (Pool.AfterIndices.Count == 0) return;
@@ -572,16 +582,18 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private void PrepareShaders()
     {
         CompileShading(Materials.Features & MaterialFeatures.Compiled);
-        const uint NoExtensions = 0;
         string[] others = [ShadeName, TransparentName, .. ToonRenderer3D.Shaders(NoExtensions, null, Materials.Bindless).Select(shader => shader.Name),
             .. LightmapBaker3D.Shaders(Materials.Bindless)];
         _shaders.Prepare([.. ShaderLibrary3D.Whole(Materials.Bindless, Path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))]);
     }
 
     /// <summary>The shaders <see cref="MakeShading(uint, string?)"/> makes, to compile ahead together.</summary>
-    private ShaderLibrary3D.Variant[] ShadingShaders(uint plainFeatures, uint features, string? surfaces)
+    private ShaderLibrary3D.Variant[] ShadingShaders(uint extensions, uint features, string? surfaces)
     {
-        var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, plainFeatures, surfaces), new(ShadeName, features, surfaces) };
+        const uint Extras = (uint)MaterialFeatures.FrameExtras;
+        var wanted = new List<ShaderLibrary3D.Variant> { new(ShadeName, NoExtensions), new(ShadeName, Extras), new(ShadeName, features, surfaces) };
+        if ((extensions & OpenBase) != 0) wanted.AddRange([new(ShadeName, OpenBase), new(ShadeName, OpenBase | Extras)]);
+        if ((extensions & ~OpenBase) != 0) wanted.Add(new(ShadeName, extensions, surfaces));
         if ((features & (uint)MaterialFeatures.Toon) != 0) wanted.AddRange(ToonRenderer3D.Shaders(features, surfaces, Materials.Bindless));
         if (Pool.AfterIndices.Count > 0) wanted.Add(new(TransparentName, features, surfaces));
         return [.. wanted];
@@ -594,6 +606,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     /// <summary>The shaders the opaque surfaces and those drawn after them are shaded by.</summary>
     private string TransparentName => Materials.Bindless ? "transparent" : "transparent-array";
     private string ShadeName => Path != GeometryPath3D.Compute ? "mesh-shade" : Materials.Bindless ? "shade" : "shade-array";
+
+    private const uint NoExtensions = (uint)MaterialFeatures.None, OpenBase = (uint)MaterialFeatures.OpenPbr;
+
+    private void Destroy(Shading3D shading)
+    {
+        if (!shading.Usual.IsNone) _device.Destroy(shading.Usual);
+        if (!shading.WithExtras.IsNone) _device.Destroy(shading.WithExtras);
+    }
 
     private void Replace(ref Pipeline kept, Pipeline made)
     {
@@ -930,7 +950,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
         Span<int> read = MemoryMarshal.Cast<uint, int>(counters);
         return new Renderer3DStats(
-            Scene.Count, read[Counter.InstancesTested], read[Counter.InstancesSeen], read[Counter.InstancesSeenLate],
+            Scene.Taken, read[Counter.InstancesTested], read[Counter.InstancesSeen], read[Counter.InstancesSeenLate],
             read[Counter.MeshletsTested], read[Counter.MeshletsSeen],
             read[Counter.MeshletsDropped + (int)CullResult.OutsideFrustum], read[Counter.MeshletsDropped + (int)CullResult.FacingAway],
             read[Counter.MeshletsDropped + (int)CullResult.TooSmall], read[Counter.MeshletsDropped + (int)CullResult.Hidden],
@@ -963,13 +983,16 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         ReadOnlySpan<Pipeline> pipelines =
         [
             _reset, _scatter, _cullInstances, _argumentsPipeline, _pyramidFirst, _pyramidNext, _pyramidNextTwo, _skin, _bound,
-            _cullMeshlets, _emit, _prepass, _prepassMasked, _shade, _plainShade, _overdraw, _meshPrepass, _meshPrepassMasked, _meshShade, _meshOverdraw,
+            _cullMeshlets, _emit, _prepass, _prepassMasked, _overdraw, _meshPrepass, _meshPrepassMasked,
             _binDepth, _binTiles, _histogram, _adapt, _localSplat, _localBlur, _temporal, _temporalUpscale, _fsrMotion, _fsrCoverage, _tone, _toneLens, _readTexels, _readVolume, _subsurface, _subsurfaceBack,
             _boundDecals, _binDecalTiles,
             _colourPyramidFirst, _giColourFirst, _composite, _transparent, _accumulate, _reveal, _overlayDepthCopy, _pictureLayer, _mirror,
         ];
         foreach (var pipeline in pipelines)
             if (!pipeline.IsNone) _device.Destroy(pipeline);
+        Destroy(_shadePlain);
+        Destroy(_shadeOpenBase);
+        Destroy(_shadeExtended);
         ReadOnlySpan<GpuBuffer> buffers =
             [_uniforms, _counters, _arguments, _items, _retests, _clusters, _clusterVertices, _clusterIndices, _histogramCounts, _localCounts,
              _subsurfaceDraws, _subsurfaceTiles];

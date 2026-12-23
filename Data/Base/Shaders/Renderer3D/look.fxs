@@ -147,6 +147,11 @@ const uint material_weighted_blend = 262144u;
 const uint material_custom = 524288u;
 // Drawn by the toon model (toon.fxs).
 const uint material_toon = 1048576u;
+// Drawn by OpenPBR with more than its base: a coat, fuzz, a thin film, a grain, or light let through or under it.
+const uint material_openpbr_layers = 4194304u;
+// The extensions that are compiled into the lit passes only where a material has them.
+const uint material_extensions = material_clearcoat | material_sheen | material_transmission | material_volume | material_specular
+    | material_iridescence | material_anisotropy | material_openpbr | material_openpbr_layers | material_subsurface | material_translucent | material_custom | material_toon;
 // Not a material's: whether a pass has the code for what few frames have (lit.fxs's frame_has says what).
 const uint frame_extras = 2097152u;
 

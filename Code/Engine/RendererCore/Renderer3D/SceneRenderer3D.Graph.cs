@@ -333,19 +333,19 @@ public sealed partial class SceneRenderer3D
         _lensFillPass = graph.AddPass("lens fill", FillLens).Draws(_gDepth).Index;
         if (Path == GeometryPath3D.Compute)
         {
-            _shadePass = graph.AddPass("shade", list => ShadeCompute(list, false))
+            _shadePass = graph.AddPass("shade", list => Shade(list, false))
                 .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
-            _overdrawPass = graph.AddPass("overdraw", list => ShadeCompute(list, true))
+            _overdrawPass = graph.AddPass("overdraw", list => Shade(list, true))
                 .Reads(_gClusterVertices).Reads(_gClusterIndices).Reads(_gArguments).Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource)
                 .Draws(_gDepth).Draws(_gLight).Index;
         }
         else
         {
-            _shadePass = graph.AddPass("shade", list => ShadeMesh(list, false))
+            _shadePass = graph.AddPass("shade", list => Shade(list, false))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
-            _overdrawPass = graph.AddPass("overdraw", list => ShadeMesh(list, true))
+            _overdrawPass = graph.AddPass("overdraw", list => Shade(list, true))
                 .Binds(_gInstances).Binds(_gMeshlets).Binds(_gMeshletData).Binds(_gPool).Binds(_gCounters).Binds(_gClusters).Reads(_gArguments)
                 .Reads(_gBins).Reads(_gTiles).Reads(_gExposure).Reads(_sky.AtlasResource).Draws(_gDepth).Draws(_gLight).Index;
         }
