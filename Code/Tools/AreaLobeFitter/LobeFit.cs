@@ -16,6 +16,7 @@ internal sealed class LobeFit
     private const double DarkestShare = 0.02;
     private const int Iterations = 600;
     private const double FirstStep = 0.05;
+    private const double HoldWeight = 1e-3;
     private const float LowestLight = 1e-5f;
 
     private readonly GlossLobe _lobe;
@@ -59,8 +60,24 @@ internal sealed class LobeFit
         _darkest = DarkestShare * _regionShares.Max();
     }
 
-    public TransformedCosine Minimised(TransformedCosine start) =>
-        TransformedCosine.From(Simplex.Minimised(Error, start.Numbers(), FirstStep, Iterations));
+    /// <summary>The cosine nearest the lobe, held loosely at <paramref name="start"/>: a lobe much narrower than the
+    /// hemisphere looks the same with any lean, its scales grown with it, and unheld they run away without end.</summary>
+    public TransformedCosine Minimised(TransformedCosine start)
+    {
+        var from = start.Numbers();
+        return TransformedCosine.From(Simplex.Minimised(numbers => Error(numbers) + HoldWeight * Strayed(numbers, from), from, FirstStep, Iterations));
+    }
+
+    private static double Strayed(double[] numbers, double[] from)
+    {
+        var strayed = 0.0;
+        for (var number = 0; number < numbers.Length; number++)
+        {
+            var share = (numbers[number] - from[number]) / (1 + Math.Abs(from[number]));
+            strayed += share * share;
+        }
+        return strayed;
+    }
 
     /// <summary>The region the cosine is furthest from the lobe in, as a share of its light.</summary>
     public double WorstRegion(TransformedCosine cosine)

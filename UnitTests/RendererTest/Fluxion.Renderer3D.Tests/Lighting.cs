@@ -30,7 +30,7 @@ static class Lighting
 
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
-        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Bins, Faces, Curves, Outputs, Dither, Temporal, EmptyBehind, Exposure, Local, Wild];
+        Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts = [Units, Gloss, Bins, Faces, Curves, Outputs, Dither, Temporal, EmptyBehind, Exposure, Local, Wild];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -130,6 +130,42 @@ static class Lighting
         }, disc, "the same disc in lumens");
         Measure(Vector3.UnitZ, new AreaLight3D { Width = 1, Height = 2, Intensity = Nits, Unit = LightUnit3D.Nits, Range = FarAway },
             Rectangle(Nits, 1, 2, 1), "a rectangle of 100 nits, one by two, a metre away");
+    }
+
+    /// <summary>A white metal floor shows a panel of light in it as bright as the panel is, however smooth it is and from
+    /// steep to shallow, and nothing beside it; and the table that gloss is read from holds no runaway number.</summary>
+    private static void Gloss(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const float Nits = 100, Away = 10, PanelAway = 4, PanelSide = 1, FarAway = 1000, GlossTolerance = 0.1f;
+        float[] roughnesses = [0, 0.045f, 0.07f, 0.095f, 0.12f];
+        float[] steepnesses = [0.95f, 0.6f, 0.3f];
+        using var stage = Lit(graphics, files, path, out _);
+        var panel = stage.World.Spawn(Transform3D.At(0, 0, 0), new AreaLight3D { Width = PanelSide, Height = PanelSide, Intensity = Nits, Unit = LightUnit3D.Nits, Range = FarAway });
+        Expose(stage, Nits);
+        foreach (var steepness in steepnesses)
+        {
+            // The camera looks down at the floor's middle, and the panel stands where that look is mirrored to, facing it.
+            var down = MathF.Asin(steepness);
+            var level = MathF.Cos(down);
+            stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, steepness * Away, level * Away) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -down) };
+            panel.Get<Transform3D>().Value = Transform3D.At(0, steepness * PanelAway, -level * PanelAway) with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI + down) };
+            foreach (var roughness in roughnesses)
+            {
+                var polished = stage.Resources.Add($"polished {steepness} {roughness}", new Material { Name = "polished", Color = Vector4.One, Metallic = 1, Roughness = roughness });
+                var floor = stage.Place(stage.Mesh($"floor {steepness} {roughness}", Mesh3D.Plane(60, polished)), Vector3.Zero);
+                var picture = stage.Draw(2);
+                var mirrored = Around(picture, graphics.Width, stage.PixelOf(Vector3.Zero)) / Aimed;
+                var beside = Around(picture, graphics.Width, stage.PixelOf(new Vector3(PanelSide * 2, 0, 0))) / Aimed;
+                floor.Destroy();
+                check(Close(mirrored, 1, GlossTolerance) && Limit.Below(beside, GlossTolerance),
+                      $"{path}: a floor of roughness {roughness} seen {steepness} from along it mirrors a panel at its own brightness ({mirrored:0.###}, {beside:0.###} beside it)");
+            }
+        }
+
+        const float MostOfTable = 10;
+        var most = 0f;
+        foreach (var number in AreaLobes3D.Table) most = MathF.Max(most, MathF.Abs(number));
+        check(Limit.Below(most, MostOfTable), $"the table of area lights' gloss holds no number past {MostOfTable} ({most})");
     }
 
     /// <summary>The illuminance under the middle of a rectangle of <paramref name="nits"/>, <paramref name="width"/> by
