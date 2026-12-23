@@ -15,6 +15,9 @@ static class FieldComposing
     private const int Things = 16_000, BenchFrames = 160, FirstTold = 20, SettleFrames = 60, FramesPerRun = 40;
     private const int Beside = 300, Steps = 40;
     private const float Reach = 70, Height = 8, Spacing = 1.5f, TurnPerFrame = 0.15f;
+    /// <summary>The bricks of the two far cascades a frame may compose while something keeps moving in them, and the turns
+    /// after which it is taken to.</summary>
+    private const int FarBricksAFrame = 12, KeepsTurning = 100;
     /// <summary>How far apart two compositions of the same may be, in metres: a half's rounding.</summary>
     private const float Same = 0.001f;
 
@@ -32,6 +35,27 @@ static class FieldComposing
             check(apart == 0 && Apart(untouched[cascade], put[cascade]) > 0,
                 $"{graphics.Device.Backend}, a thing that drifted and came to rest is in the distance field's cascade {cascade} where it rests ({apart} voxels otherwise)");
         }
+        Turning(graphics, files, check);
+    }
+
+    /// <summary>A thing that keeps turning, as a fan: the far cascades follow it a few bricks a frame, without falling
+    /// ever farther behind.</summary>
+    private static void Turning(GraphicsDevice graphics, GameFiles files, Action<bool, string> check)
+    {
+        using var stage = Scene(graphics, files, Beside, out var blade);
+        Settle(stage);
+        var fields = stage.Renderer.Gi!.Fields;
+        var (most, taken) = (0, 0);
+        for (var frame = 0; frame < BenchFrames; frame++)
+        {
+            blade.Get<Transform3D>().Value = blade.Get<Transform3D>().Value with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, frame * TurnPerFrame) };
+            stage.Draw();
+            var far = fields.ComposedIn(2) + fields.ComposedIn(3);
+            if (frame >= KeepsTurning) (most, taken) = (Math.Max(most, far), taken + far);
+        }
+        stage.Draw(SettleFrames);
+        check(taken > 0 && most <= FarBricksAFrame && fields.Following == 0,
+            $"{graphics.Device.Backend}, a blade that keeps turning has at most {most} of the far cascades' bricks composed in a frame ({taken} in {BenchFrames - KeepsTurning} frames), and none waits once it rests ({fields.Following})");
     }
 
     private static int Apart(Vector2[] one, Vector2[] other)
@@ -54,7 +78,7 @@ static class FieldComposing
                 moved.Get<Transform3D>().Value = moved.Get<Transform3D>().Value with { Position = from + step * at };
                 stage.Draw();
             }
-        stage.Draw(2);
+        stage.Draw(SettleFrames);
         var fields = stage.Renderer.Gi!.Fields;
         return [.. fields.Distances.Select((distances, cascade) => Read(graphics.Device, distances, fields.Owners[cascade]))];
     }

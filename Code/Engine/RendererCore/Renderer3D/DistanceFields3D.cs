@@ -64,6 +64,11 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>How far, in a cascade's voxels, a thing may move before the cascades after the first are composed again round
     /// it: less than the read between their voxels blurs anyway.</summary>
     private const float UnseenDrift = 0.125f;
+    /// <summary>The first cascade whose bricks round what keeps moving wait for their turn, and how many of them a frame
+    /// composes in each: thousands of things are near one of its bricks, and nobody sees so far off that it is a few frames
+    /// behind. What a frame does not use is saved up to so many, so that what moves once is followed at once.</summary>
+    private const int FirstFollowing = 2, MostFollowedAtOnce = 256;
+    private static readonly int[] FollowedAFrame = [0, 0, 8, 4];
     private const uint AtlasSide = 256, FirstAtlasDepth = 64, MostAtlasDepth = 2048;
     private const int FirstInstances = 1024, FirstJobInstances = 4096;
     private const uint JobBytes = 32, PassBytes = 256;
@@ -101,6 +106,9 @@ internal sealed class DistanceFields3D : IDisposable
     private bool _placed;
     private readonly bool[][] _dirty = new bool[Cascades][];
     private readonly int[] _dirtyCount = new int[Cascades];
+    /// <summary>The far cascades' bricks to be composed since something moved in them, in turn from the one after the last.</summary>
+    private readonly bool[][] _followed = new bool[Cascades][];
+    private readonly int[] _followedCount = new int[Cascades], _followedNext = new int[Cascades], _mayFollow = new int[Cascades];
     private readonly int[][] _jobOf = new int[Cascades][];
     private readonly List<GpuFieldJob> _jobs = [];
     private readonly int[] _cascadeJobs = new int[Cascades], _cascadeFirst = new int[Cascades];
@@ -142,6 +150,7 @@ internal sealed class DistanceFields3D : IDisposable
                 Dimension = Dimension.D3, Width = Side, Height = Side, DepthOrLayers = Side, MipLevels = 1, Format = Format.R32Float, Usage = Usage.Sampled | Usage.Storage,
             }, MemoryMarshal.AsBytes(noOne.AsSpan()), $"3D distance field owners {cascade}");
             _dirty[cascade] = new bool[BricksPerCascade];
+            _followed[cascade] = new bool[BricksPerCascade];
             _jobOf[cascade] = new int[BricksPerCascade];
             Array.Fill(_jobOf[cascade], -1);
         }
@@ -173,6 +182,9 @@ internal sealed class DistanceFields3D : IDisposable
     /// <summary>Bricks composed this frame, and those still waiting.</summary>
     public int Composed => _jobs.Count;
     public int Waiting => _dirtyCount.Sum();
+    /// <summary>Of those composed the ones in a cascade, and the far bricks round what moved that wait for their turn.</summary>
+    internal int ComposedIn(int cascade) => _cascadeJobs[cascade];
+    internal int Following => _followedCount.Sum();
 
     /// <summary>The box of the world round what moved, changed, came or went in the field this frame, where it was and
     /// where it is: low above high if nothing did.</summary>
@@ -466,13 +478,16 @@ internal sealed class DistanceFields3D : IDisposable
         _dirtyCount[cascade]++;
     }
 
-    /// <summary>The bricks of a cascade's window within a band of a box of the world.</summary>
-    private void DirtyBox(int cascade, Vector3 low, Vector3 high)
+    /// <summary>The bricks of a cascade's window within a band of a box of the world: at once, or in their turn in a far
+    /// cascade where something only moved.</summary>
+    private void DirtyBox(int cascade, Vector3 low, Vector3 high, bool moved = false)
     {
-        if (_dirtyCount[cascade] == BricksPerCascade) return;
+        moved &= cascade >= FirstFollowing;
+        ref var count = ref (moved ? _followedCount : _dirtyCount)[cascade];
+        if (count == BricksPerCascade) return;
         var (from, to) = BricksOver(cascade, low, high);
         // A level opened brings hundreds of boxes over most of the window, so its rows are gone along.
-        var dirty = _dirty[cascade];
+        var dirty = (moved ? _followed : _dirty)[cascade];
         var added = 0;
         for (var z = from.Z; z <= to.Z; z++)
             for (var y = from.Y; y <= to.Y; y++)
@@ -486,17 +501,17 @@ internal sealed class DistanceFields3D : IDisposable
                     added++;
                 }
             }
-        _dirtyCount[cascade] += added;
+        count += added;
     }
 
     /// <summary>The bricks round where an instance is composed, in every cascade: no farther from where it was last than
     /// it drifted since.</summary>
-    private void DirtyKept(int slot)
+    private void DirtyKept(int slot, bool moved = false)
     {
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
             ref var drift = ref _drift[slot * Cascades + cascade];
-            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift));
+            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift), moved);
             drift = 0;
         }
         _drifts[slot] = false;
@@ -516,8 +531,8 @@ internal sealed class DistanceFields3D : IDisposable
                 _drifts[slot] = true;
                 continue;
             }
-            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift));
-            DirtyBox(cascade, low, high);
+            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift), moved: true);
+            DirtyBox(cascade, low, high, moved: true);
             drift = 0;
         }
     }
@@ -562,7 +577,7 @@ internal sealed class DistanceFields3D : IDisposable
             if (same && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
             {
                 // Come to rest, it is composed where it is.
-                if (_drifts[slot]) DirtyKept(slot);
+                if (_drifts[slot]) DirtyKept(slot, moved: true);
                 continue;
             }
             changed = true;
@@ -634,7 +649,8 @@ internal sealed class DistanceFields3D : IDisposable
         return (middle - reach, middle + reach);
     }
 
-    /// <summary>This frame's bricks: the waiting ones, the nearest cascade's first, so many at most.</summary>
+    /// <summary>This frame's bricks: the waiting ones, the nearest cascade's first, so many at most, and a few of the far
+    /// ones round what moves.</summary>
     private void TakeJobs()
     {
         for (var cascade = 0; cascade < Cascades; cascade++)
@@ -648,14 +664,35 @@ internal sealed class DistanceFields3D : IDisposable
                 if (!dirty[slot]) continue;
                 dirty[slot] = false;
                 _dirtyCount[cascade]--;
-                var brick = BrickAt(cascade, slot);
-                _jobOf[cascade][slot] = _jobs.Count;
-                _jobs.Add(new GpuFieldJob { BrickX = brick.X, BrickY = brick.Y, BrickZ = brick.Z, Cascade = (uint)cascade });
-                _jobLow[cascade] = new Int3(Math.Min(_jobLow[cascade].X, brick.X), Math.Min(_jobLow[cascade].Y, brick.Y), Math.Min(_jobLow[cascade].Z, brick.Z));
-                _jobHigh[cascade] = new Int3(Math.Max(_jobHigh[cascade].X, brick.X), Math.Max(_jobHigh[cascade].Y, brick.Y), Math.Max(_jobHigh[cascade].Z, brick.Z));
+                TakeJob(cascade, slot);
+            }
+            var followed = _followed[cascade];
+            _mayFollow[cascade] = Math.Min(_mayFollow[cascade] + FollowedAFrame[cascade], MostFollowedAtOnce);
+            var last = Math.Min(_jobs.Count + _mayFollow[cascade], MostJobs);
+            for (var step = 0; step < BricksPerCascade && _followedCount[cascade] > 0 && _jobs.Count < last; step++)
+            {
+                var slot = _followedNext[cascade];
+                _followedNext[cascade] = (slot + 1) % BricksPerCascade;
+                if (!followed[slot]) continue;
+                TakeJob(cascade, slot);
+                _mayFollow[cascade]--;
             }
             _cascadeJobs[cascade] = _jobs.Count - _cascadeFirst[cascade];
         }
+    }
+
+    private void TakeJob(int cascade, int slot)
+    {
+        if (_followed[cascade][slot])
+        {
+            _followed[cascade][slot] = false;
+            _followedCount[cascade]--;
+        }
+        var brick = BrickAt(cascade, slot);
+        _jobOf[cascade][slot] = _jobs.Count;
+        _jobs.Add(new GpuFieldJob { BrickX = brick.X, BrickY = brick.Y, BrickZ = brick.Z, Cascade = (uint)cascade });
+        _jobLow[cascade] = new Int3(Math.Min(_jobLow[cascade].X, brick.X), Math.Min(_jobLow[cascade].Y, brick.Y), Math.Min(_jobLow[cascade].Z, brick.Z));
+        _jobHigh[cascade] = new Int3(Math.Max(_jobHigh[cascade].X, brick.X), Math.Max(_jobHigh[cascade].Y, brick.Y), Math.Max(_jobHigh[cascade].Z, brick.Z));
     }
 
     /// <summary>Each brick's instances, those whose box and band reach it, in runs: counted, then filled. An instance
