@@ -83,6 +83,7 @@ internal static class ModelTests
         Check(model.Rig.Skeletons.Count == 1 && model.Rig.Skeletons[0].Skeleton.Find("Mid") >= 0, "its bones in a skeleton");
 
         var character = ModelScenes.Spawn(world, model, "Character");
+        InSteps(world, model, character);
         var nodes = model.Rig.Nodes;
         var skeletonNode = model.Rig.Skeletons[0].Node;
         var rigEntity = skeletonNode >= 0 ? character.Find(nodes.Paths[skeletonNode]) : character;
@@ -122,6 +123,31 @@ internal static class ModelTests
         Near(50, Turned(mid), "with a layer: Mid as the player has it", 0.5f);
         Near(50, Turned(tip), "and Tip as the layer, which masks all but it", 0.5f);
         application.Resources.Release(handle);
+    }
+
+    /// <summary>A model made a step a frame ends as the one made at once, and goes when it is no longer wanted.</summary>
+    private static void InSteps(GameWorld world, ModelResource model, Entity whole)
+    {
+        static string Told(Entity entity)
+        {
+            var told = entity.Name + "(";
+            foreach (var child in entity.Children) told += Told(child);
+            return told + ")";
+        }
+        var spawning = ModelScenes.SpawnInSteps(world, model, "Bit by bit");
+        var (steps, progress) = (1, 0f);
+        for (; !spawning.Continue(TimeSpan.Zero); steps++)
+        {
+            Check(spawning.Progress >= progress && spawning.Progress < 1, "a model made in steps: how much of it is made only grows");
+            progress = spawning.Progress;
+        }
+        var (made, wanted) = (Told(spawning.Root), Told(whole));
+        Check(steps > 2 && spawning.Progress == 1 && made[made.IndexOf('(')..] == wanted[wanted.IndexOf('(')..], $"a model made in {steps} steps is the one made at once");
+        spawning.Root.Destroy();
+        var left = ModelScenes.SpawnInSteps(world, model, "Unwanted");
+        left.Continue(TimeSpan.Zero);
+        left.Root.Destroy();
+        Check(left.Continue(TimeSpan.Zero) && left.Finished, "one whose root is gone is done with");
     }
 
     // ---- An avatar ----------------------------------------------------------------------------------------

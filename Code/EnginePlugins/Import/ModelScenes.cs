@@ -23,18 +23,38 @@ public static class ModelScenes
     /// resources, as a model loaded through them is, or as <see cref="ModelRig.AddTo"/> keeps them.</summary>
     public static Entity Spawn(GameWorld world, ModelResource model, string name)
     {
+        var spawning = SpawnInSteps(world, model, name);
+        spawning.Continue(TimeSpan.MaxValue);
+        return spawning.Root;
+    }
+
+    /// <summary><see cref="Spawn"/> over as many frames as the game likes: the root is there at once, and each
+    /// <see cref="ModelSpawning.Continue"/> makes more of what hangs from it.</summary>
+    public static ModelSpawning SpawnInSteps(GameWorld world, ModelResource model, string name)
+    {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(model);
-        var rig = model.Rig;
-        var nodes = rig.Nodes;
         var root = world.Spawn(new Transform3D());
         root.Name = name;
+        return new ModelSpawning(root, Steps(world, model, root));
+    }
+
+    /// <summary>Makes a model under its root, a node or a drawn mesh a step, each step giving how much of it is made.</summary>
+    private static IEnumerable<float> Steps(GameWorld world, ModelResource model, Entity root)
+    {
+        var rig = model.Rig;
+        var nodes = rig.Nodes;
+        var steps = nodes.Count * 2f;
         var needed = Needed(model, rig);
         var head = ToonHeadNode(model);
         if (head >= 0) needed[head] = true;
         var entities = new Entity?[nodes.Count];
         for (var node = 0; node < nodes.Count; node++)
-            if (needed[node]) EntityOf(world, model, rig, root, node, entities, needed, 0);
+        {
+            if (!needed[node]) continue;
+            EntityOf(world, model, rig, root, node, entities, needed, 0);
+            yield return node / steps;
+        }
         foreach (var skeleton in rig.Skeletons)
             if (skeleton.Node < 0) root.Add(Skeleton3D.Of(skeleton.Handle));
         if (rig.Humanoid is not null)
@@ -45,9 +65,14 @@ public static class ModelScenes
             if (rig.Humanoid.Springs.Count > 0) root.Add(new SpringBones3D());
         }
         if (rig.Library is not null) root.Add(AnimationPlayer.Of(rig.LibraryHandle));
-        if (model.DrawnMeshes.Length > 0) Draw(model, root, entities);
+        if (model.DrawnMeshes.Length > 0)
+        {
+            for (var node = 0; node < nodes.Count; node++)
+                if (Draw(model, root, entities, node)) yield return (nodes.Count + node) / steps;
+            var bounds = model.Bounds;
+            root.Add(new ModelBounds3D { Middle = new Vector3(bounds.X, bounds.Y, bounds.Z), Radius = bounds.W });
+        }
         if (IsToon(model)) root.Add(ToonCharacterOf(model, head >= 0 && entities[head] is { } headEntity ? headEntity.Id : EntityId.None));
-        return root;
     }
 
     private static bool IsToon(ModelResource model)
@@ -78,24 +103,17 @@ public static class ModelScenes
         return character with { Head = head, HeadCenter = shape.Center, HeadRotation = shape.Rotation, HeadRadii = shape.Radii };
     }
 
-    /// <summary>Each mesh node drawn, a skinned one bent by the pose of the skeleton its skin is of, and the sphere
-    /// around the model kept on its root.</summary>
-    private static void Draw(ModelResource model, Entity root, Entity?[] entities)
+    /// <summary>A mesh node drawn, a skinned one bent by the pose of the skeleton its skin is of; whether it is one.</summary>
+    private static bool Draw(ModelResource model, Entity root, Entity?[] entities, int node)
     {
         var rig = model.Rig;
-        var nodes = model.Model.Nodes;
-        for (var node = 0; node < nodes.Count; node++)
-        {
-            var mesh = nodes[node].Mesh;
-            if (mesh < 0 || mesh >= model.DrawnMeshes.Length || entities[node] is not { } entity) continue;
-            entity.Add(MeshInstance3D.Of(model.DrawnMeshes[mesh]) with { CastShadow = model.CastShadow });
-            var skin = nodes[node].Skin;
-            if (skin < 0 || skin >= model.SkinBindings.Length || model.SkinBindings[skin].IsNone) continue;
-            var holder = rig.Skeletons[rig.SkeletonOfSkin[skin]].Node;
-            if ((holder >= 0 ? entities[holder] : root) is { } skeleton) entity.Add(new ModelSkin3D { Skin = model.SkinBindings[skin], Skeleton = skeleton.Id });
-        }
-        var bounds = model.Bounds;
-        root.Add(new ModelBounds3D { Middle = new Vector3(bounds.X, bounds.Y, bounds.Z), Radius = bounds.W });
+        var drawn = model.Model.Nodes[node];
+        if (drawn.Mesh < 0 || drawn.Mesh >= model.DrawnMeshes.Length || entities[node] is not { } entity) return false;
+        entity.Add(MeshInstance3D.Of(model.DrawnMeshes[drawn.Mesh]) with { CastShadow = model.CastShadow });
+        if (drawn.Skin < 0 || drawn.Skin >= model.SkinBindings.Length || model.SkinBindings[drawn.Skin].IsNone) return true;
+        var holder = rig.Skeletons[rig.SkeletonOfSkin[drawn.Skin]].Node;
+        if ((holder >= 0 ? entities[holder] : root) is { } skeleton) entity.Add(new ModelSkin3D { Skin = model.SkinBindings[drawn.Skin], Skeleton = skeleton.Id });
+        return true;
     }
 
     /// <summary>Which nodes are entities: each that is no bone, each skeleton is on, and each bone something hangs
@@ -122,8 +140,8 @@ public static class ModelScenes
         var parent = parentNode >= 0 && depth <= nodes.Count ? EntityOf(world, model, rig, root, parentNode, entities, needed, depth + 1) : root;
         var place = nodes.IsBone(node) ? nodes.Rests[node].RelativeTo(parentNode >= 0 ? nodes.Rests[parentNode] : BoneTransform.Identity) : nodes.Locals[node];
         var entity = world.Spawn(new Transform3D { Position = place.Translation, Rotation = place.Rotation, Scale = place.Scale });
-        entity.Name = nodes.Names[node];
         entity.SetParent(parent);
+        entity.Name = nodes.Names[node];
         entities[node] = entity;
         if (nodes.IsBone(node)) entity.Add(BoneAttachment3D.Of(nodes.Names[node]));
         foreach (var skeleton in rig.Skeletons)
