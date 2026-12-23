@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -30,6 +31,11 @@ public sealed class EntityTree
     /// <summary>Tried after a taken name before giving up and keeping it: "Rock 2" to "Rock 99999".</summary>
     private const int MaxNameNumber = 100_000;
     private const int FirstNameNumber = 2;
+    /// <summary>What stands between a name and its number, and the room the two may take.</summary>
+    private const char NumberSeparator = ' ';
+    private const int NumberRoom = 12;
+    /// <summary>The longest name whose numbers are tried on the stack.</summary>
+    private const int MostNameOnStack = 256;
     /// <summary>The room a family is given with its first member; it doubles from there.</summary>
     private const int FirstFamilyRoom = 4;
     /// <summary>One shelf of spare member arrays for each power of two an array's length can be.</summary>
@@ -87,6 +93,8 @@ public sealed class EntityTree
     private Family _roots;
     /// <summary>Each named entity by its name in the scope of its parent: what a path's step and a new name look up.</summary>
     private readonly NameTable<EntityId> _bySiblingName = new();
+    /// <summary>For a name asked for again among a parent's children, the number to try first: every one below it is taken.</summary>
+    private readonly NameTable<int> _nextNumber = new();
     /// <summary>Everyone called a name, in the order they were given it, in the one scope of the whole world.</summary>
     private readonly NameTable<Roster> _named = new();
     private readonly Dictionary<Uuid, EntityId> _byUuid = [];
@@ -570,10 +578,17 @@ public sealed class EntityTree
     private string FreeName(EntityId parent, string wanted, EntityId except)
     {
         if (SiblingNamed(parent, wanted, except).IsNone) return wanted;
-        for (var number = FirstNameNumber; number < MaxNameNumber; number++)
+        Span<char> tried = wanted.Length <= MostNameOnStack ? stackalloc char[wanted.Length + NumberRoom] : new char[wanted.Length + NumberRoom];
+        wanted.CopyTo(tried);
+        tried[wanted.Length] = NumberSeparator;
+        ref var next = ref _nextNumber.GetOrAdd(parent.Value, wanted);
+        for (var number = Math.Max(next, FirstNameNumber); number < MaxNameNumber; number++)
         {
-            var tried = $"{wanted} {number}";
-            if (SiblingNamed(parent, tried, except).IsNone) return tried;
+            number.TryFormat(tried[(wanted.Length + 1)..], out var digits, provider: CultureInfo.InvariantCulture);
+            var name = tried[..(wanted.Length + 1 + digits)];
+            if (!SiblingNamed(parent, name, except).IsNone) continue;
+            next = number;
+            return name.ToString();
         }
         return wanted;
     }
@@ -609,7 +624,14 @@ public sealed class EntityTree
 
     private void DropSiblingName(EntityId entity, EntityId parent, string name)
     {
-        if (_bySiblingName.TryGetValue(parent.Value, name, out var holder) && holder == entity) _bySiblingName.Remove(parent.Value, name);
+        if (!_bySiblingName.TryGetValue(parent.Value, name, out var holder) || holder != entity) return;
+        _bySiblingName.Remove(parent.Value, name);
+        _nextNumber.Remove(parent.Value, name);
+        // The number it had is free again.
+        var separator = name.LastIndexOf(NumberSeparator);
+        if (separator <= 0 || !int.TryParse(name.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var number)) return;
+        var counted = name.AsSpan(0, separator);
+        if (_nextNumber.TryGetValue(parent.Value, counted, out var next) && number < next) _nextNumber.GetOrAdd(parent.Value, counted.ToString()) = number;
     }
 
     private void LeaveName(Roster roster, EntityId entity)

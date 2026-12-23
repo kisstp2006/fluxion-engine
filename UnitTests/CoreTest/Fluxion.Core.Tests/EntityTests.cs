@@ -103,6 +103,31 @@ internal static partial class Program
         Check(hand.Parent.IsNone && arm.Children.Count == 1 && world.Roots[4] == hand, "back among the roots, last");
     }
 
+    /// <summary>Many children called one thing are numbered in turn, a number given back is given out again, and the thousandth
+    /// costs what the second did: its own string.</summary>
+    private static void NumberedNames(GameWorld world)
+    {
+        const int Copies = 2000;
+        // A string of a name and four digits, and what the tables grow by.
+        const long MostBytesEach = 600;
+        var tree = world.Spawn();
+        var copies = new Entity[Copies];
+        for (var copy = 0; copy < Copies; copy++) (copies[copy] = world.Spawn()).SetParent(tree);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var copy in copies) copy.Name = "Leaf";
+        var each = (GC.GetAllocatedBytesForCurrentThread() - before) / Copies;
+        Check(copies[0].Name == "Leaf" && copies[1].Name == "Leaf 2" && copies[^1].Name == $"Leaf {Copies}" && each < MostBytesEach, $"names numbered in turn, {each} bytes each");
+        copies[4].Name = "Twig";
+        copies[2].Name = "Bud";
+        var (first, second, third) = (world.Spawn(), world.Spawn(), world.Spawn());
+        foreach (var late in (ReadOnlySpan<Entity>)[first, second, third])
+        {
+            late.SetParent(tree);
+            late.Name = "Leaf";
+        }
+        Check(first.Name == "Leaf 3" && second.Name == "Leaf 5" && third.Name == $"Leaf {Copies + 1}", $"numbers given back are given out again ({first.Name}, {second.Name}, {third.Name})");
+    }
+
     private static void NamesAndPaths()
     {
         using var world = TestWorld();
@@ -125,6 +150,7 @@ internal static partial class Program
         Check(loose.Name == "Hand", "the same name elsewhere in the tree");
         loose.SetParent(arm);
         Check(loose.Name == "Hand 2", "a new parent renames what would be taken");
+        NumberedNames(world);
         var finger = world.Spawn();
         finger.Name = "Tip";
         finger.SetParent(other);
