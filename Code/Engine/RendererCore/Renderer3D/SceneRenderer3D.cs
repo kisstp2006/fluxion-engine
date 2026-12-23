@@ -509,9 +509,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
     }
 
-    /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. In a
-    /// headset, where the world must not stand still, what the materials ask for is compiled beside the frames, and
-    /// they are drawn plain until then: by the second eye as long as by the first, so that both show the same.</summary>
+    /// <summary>The lit passes made again where materials ask more of them, or their optimised shaders are there. What the
+    /// materials ask for is compiled beside the frames, and they are drawn plain until then: by a headset's second eye as long as
+    /// by the first, so that both show the same.</summary>
     private void RemakeShading()
     {
         var first = _stereo ? _owner : null;
@@ -520,9 +520,24 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         var optimised = _shadeOptimization != HlslOptimization.Full && _shadeShaders.Done.IsCompleted;
         // A render view's world stands still with its owner's.
         var inHeadset = _stereo || (!ViewOf.IsNone && _owner!.Mirroring);
-        var ready = first?.ShadesAsAsked ?? (!inHeadset || Repeatable || CompileShading(features).Usable.IsCompleted);
-        if (asked ? ready : optimised && !Repeatable) MakeShading(features);
+        if (asked ? first?.ShadesAsAsked ?? ShadingIsThere(features, inHeadset) : optimised && !Repeatable) MakeShading(features);
     }
+
+    /// <summary>Whether the lit passes' shaders for <paramref name="features"/> are compiled, or are to be waited for: before
+    /// the first frame there is nothing to hold up. Those kept from another run are there within moments, which are waited for once
+    /// but in a headset, so that nothing is seen plain for a frame or two.</summary>
+    private bool ShadingIsThere(MaterialFeatures features, bool inHeadset)
+    {
+        var usable = CompileShading(features).Usable;
+        if (usable.IsCompleted || Repeatable || _frame <= 1) return true;
+        if (inHeadset || _waitedFor == usable) return false;
+        _waitedFor = usable;
+        return usable.Wait(MostShadingWait);
+    }
+
+    /// <summary>The longest a frame waits for shaders that may be kept from another run.</summary>
+    private static readonly TimeSpan MostShadingWait = TimeSpan.FromMilliseconds(30);
+    private Task? _waitedFor;
 
     /// <summary>Whether the lit passes have the custom surfaces and the transparency there are now.</summary>
     private bool ShadesAsAsked => _surfacesRevision == Materials.SurfacesRevision && (!_transparent.IsNone || Pool.AfterIndices.Count == 0);

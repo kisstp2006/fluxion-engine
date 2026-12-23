@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using Fluxion.Core.Files;
 using Fluxion.Core.Graphics;
@@ -108,6 +110,7 @@ static class SurfaceShaders
     {
         Drawn(graphics, files, path, check);
         Emitting(graphics, files, path, check);
+        WhileCompiling(graphics, files, path, check);
         foreach (var transparency in (ReadOnlySpan<Transparency3D>)[Transparency3D.Sorted, Transparency3D.WeightedBlended])
             SeeThrough(graphics, files, path, transparency, check);
     }
@@ -213,6 +216,36 @@ static class SurfaceShaders
         Quad(stage, "turned", turned, new Vector3(0, 0, 1));
         measured = Around(stage, Draw(stage), left);
         check(Close(measured, new Vector3(0, 0, 0.5f)), $"{path}: a surface shader reads its material's emission picture where it likes: blue ({Said(measured)})");
+    }
+
+    /// <summary>A shader no run has seen, first met in the middle of a game: the frame does not wait for it, its surface is drawn
+    /// plain, and as the shader says once that is compiled.</summary>
+    private static void WhileCompiling(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const double MostCompileSeconds = 120;
+        using var stage = Dark(graphics, files, path);
+        // Ever another shade of green, so that no kept shader fits.
+        var green = 0.5f + Random.Shared.NextSingle() / 4;
+        var text = string.Create(CultureInfo.InvariantCulture, $"fragment {{\n    ALBEDO = vec3(0.0, {green:0.0000000}, 0.0);\n}}\n");
+        SceneRenderer3D.Repeatable = false;
+        try
+        {
+            Draw(stage);
+            Quad(stage, "late", stage.Resources.Add("late", new Material { Name = "late", Color = new Vector4(Paint, 1), Unlit = true, Surface = SurfaceShader3D.Read("late", text) }), Vector3.Zero);
+            var plain = Around(stage, Draw(stage), Vector3.Zero);
+            check(Close(plain, Paint), $"{path}: a surface whose shader is still compiled is drawn plain: {Said(Paint)} ({Said(plain)})");
+            var (clock, expected, shown) = (Stopwatch.StartNew(), new Vector3(0, green, 0), plain);
+            while (!Close(shown, expected) && clock.Elapsed.TotalSeconds < MostCompileSeconds)
+            {
+                Thread.Sleep(20);
+                shown = Around(stage, Draw(stage), Vector3.Zero);
+            }
+            check(Close(shown, expected), $"{path}: and as its shader says once it is there, {clock.Elapsed.TotalSeconds:0.0} s later: {Said(expected)} ({Said(shown)})");
+        }
+        finally
+        {
+            SceneRenderer3D.Repeatable = true;
+        }
     }
 
     /// <summary>A red sheet, solid as its material says, made half see-through by its shader, over a grey wall.</summary>
