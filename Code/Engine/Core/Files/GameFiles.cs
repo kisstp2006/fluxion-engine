@@ -30,6 +30,9 @@ public sealed class GameFiles : IDisposable
     private const string UserMount = "user";
     private const string ProgramMount = "program";
 
+    /// <summary>What a file is called while it is being written.</summary>
+    private const string PartExtension = ".part";
+
     private readonly VirtualFileSystem _files = new();
     /// <summary>The mount table is used from one thread at a time; loading threads read through it too.</summary>
     private readonly Lock _guard = new();
@@ -160,7 +163,8 @@ public sealed class GameFiles : IDisposable
     }
 
     /// <summary>Over what the file held, its folders made. Only <c>user://</c>, a writable project, and the system's
-    /// own paths take it.</summary>
+    /// own paths take it. The file holds what it held or all of <paramref name="bytes"/>, never a part of them: a save
+    /// that a crash or a power cut stops leaves the older one whole.</summary>
     public void WriteBytes(string path, ReadOnlySpan<byte> bytes)
     {
         lock (_guard)
@@ -174,8 +178,21 @@ public sealed class GameFiles : IDisposable
             }
         }
         if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder) Directory.CreateDirectory(folder);
-        using var file = File.Create(path);
-        file.Write(bytes);
+        var part = path + PartExtension;
+        try
+        {
+            using (var file = File.Create(part))
+            {
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(part, path, overwrite: true);
+        }
+        catch
+        {
+            File.Delete(part);
+            throw;
+        }
     }
 
     public void WriteText(string path, string text) => WriteBytes(path, Encoding.UTF8.GetBytes(text));
