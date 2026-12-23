@@ -360,6 +360,25 @@ if (mode == "memory")
 // ---- Cameras -----------------------------------------------------------------------------------
 
 var remembered = new RememberedShaders(run);
+run.Run("cameras", TestRun.NoDevice, "a spot's cone inside the sphere it is binned by", () =>
+{
+    var random = new Random(1);
+    foreach (var angle in (float[])[0.02f, 0.4f, MathF.PI / 4, 1, 1.5f])
+    {
+        var (tip, way, range) = (new Vector3(3, -2, 1), Vector3.Normalize(new Vector3(1, 2, -3)), 7f);
+        var (middle, radius) = LightList.SphereOfCone(tip, way, angle, range);
+        var farthest = 0f;
+        for (var at = 0; at < 20_000; at++)
+        {
+            // On the cone's rim, and anywhere in it.
+            var off = at % 2 == 0 ? angle : angle * random.NextSingle();
+            var beside = Vector3.Transform(Vector3.Normalize(Vector3.Cross(way, Axes.Beside(way))), Quaternion.CreateFromAxisAngle(way, MathF.Tau * random.NextSingle()));
+            var lit = tip + (way * MathF.Cos(off) + beside * MathF.Sin(off)) * (at % 2 == 0 ? range : range * random.NextSingle());
+            farthest = MathF.Max(farthest, Vector3.Distance(lit, middle));
+        }
+        Check(farthest <= radius * 1.0001f && farthest >= radius * 0.999f && radius <= range, $"a cone of {angle:0.00}: all it lights is within {farthest:0.000} m of a sphere of {radius:0.000}");
+    }
+});
 run.Run("cameras", TestRun.NoDevice, "cameras with depth reversed, their frusta and their jitter", () =>
 {
     var lens = Camera3D.Perspective(MathF.PI / 3, 0.1f, 100);

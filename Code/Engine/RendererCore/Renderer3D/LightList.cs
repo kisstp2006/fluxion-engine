@@ -73,6 +73,21 @@ internal sealed class LightList : IDisposable
     /// <summary>Rows past the lights' kept for the box decals, from the next <see cref="Upload"/> on.</summary>
     public void ReserveDecalRows(int rows) => _decalRows = rows;
 
+    /// <summary>The lights <paramref name="other"/> gathered for this frame, with the shadows written into their records: a
+    /// second eye's are its owner's.</summary>
+    public void CopyFrom(LightList other)
+    {
+        (DirectionalCount, BinnedCount, Flags, HasVolumetric, Farthest) = (other.DirectionalCount, other.BinnedCount, other.Flags, other.HasVolumetric, other.Farthest);
+        (Remade, TextureRemade, _requestCount) = (false, false, 0);
+        if (_suns.Length < other._suns.Length) Array.Resize(ref _suns, other._suns.Length);
+        if (_spheres.Length < other._spheres.Length) MakeRoom(other._spheres.Length);
+        other._suns.AsSpan(0, DirectionalCount * FloatsPerLight).CopyTo(_suns);
+        other._binned.AsSpan(0, BinnedCount * FloatsPerLight).CopyTo(_binned);
+        other._spheres.AsSpan(0, BinnedCount).CopyTo(_spheres);
+        other._depths.AsSpan(0, BinnedCount).CopyTo(_depths);
+        other._order.AsSpan(0, BinnedCount).CopyTo(_order);
+    }
+
     /// <summary>The lights of <paramref name="world"/> that light what <paramref name="camera"/> sees.</summary>
     public void Gather(GameWorld world, Transforms3D transforms, in CameraView3D camera, float alpha, SkyRenderer3D? sky = null, ProbeRenderer3D? probes = null, bool shadowsEnabled = true)
     {
@@ -245,7 +260,8 @@ internal sealed class LightList : IDisposable
     private void AddPointLike(in Transform3D at, uint kind, Vector3 colour, float range, float radius, float specular, float band,
                               Handle<Picture> cookie, Vector2 cone, float coneTangent, float volumetric, Vector4 viewRow)
     {
-        var record = NextBinned(at.Position, range, viewRow);
+        var (middle, reach) = kind == KindSpot ? SphereOfCone(at.Position, at.Forward, MathF.Atan(coneTangent), range) : (at.Position, range);
+        var record = NextBinned(middle, reach, viewRow);
         if (record.IsEmpty) return;
         record.Put(LightTexel.Place, at.Position, range);
         record.Put(LightTexel.Way, at.Forward, kind);
@@ -314,9 +330,19 @@ internal sealed class LightList : IDisposable
         return record;
     }
 
-    /// <summary>The next binned light's record, its sphere and depth kept for sorting; none past the most a frame
-    /// lights with.</summary>
-    private Span<float> NextBinned(Vector3 place, float range, Vector4 viewRow)
+    /// <summary>The smallest sphere that holds all a spot lights: its cone, no farther than its range. A narrow one's goes
+    /// through its tip and its rim, a wide one's middle lies on the plane of its rim.</summary>
+    internal static (Vector3 Middle, float Radius) SphereOfCone(Vector3 tip, Vector3 way, float angle, float range)
+    {
+        var (sine, cosine) = MathF.SinCos(angle);
+        if (cosine < sine) return (tip + way * (range * cosine), range * sine);
+        var radius = range / (2 * cosine);
+        return (tip + way * radius, radius);
+    }
+
+    /// <summary>The next binned light's record, the sphere it lights in and its depth kept for sorting; none past the most a
+    /// frame lights with.</summary>
+    private Span<float> NextBinned(Vector3 middle, float radius, Vector4 viewRow)
     {
         if (BinnedCount >= MostBinned)
         {
@@ -325,24 +351,26 @@ internal sealed class LightList : IDisposable
             return default;
         }
         var count = BinnedCount;
-        if (count + 1 > _spheres.Length)
-        {
-            var capacity = _spheres.Length * 2;
-            Array.Resize(ref _binned, capacity * FloatsPerLight);
-            Array.Resize(ref _spheres, capacity);
-            Array.Resize(ref _sortedSpheres, capacity);
-            Array.Resize(ref _depths, capacity);
-            Array.Resize(ref _order, capacity);
-        }
-        var along = Vector3.Dot(new Vector3(viewRow.X, viewRow.Y, viewRow.Z), place) + viewRow.W;
-        _spheres[count] = new Vector4(place, range);
+        if (count + 1 > _spheres.Length) MakeRoom(_spheres.Length * 2);
+        var along = Vector3.Dot(new Vector3(viewRow.X, viewRow.Y, viewRow.Z), middle) + viewRow.W;
+        _spheres[count] = new Vector4(middle, radius);
         _depths[count] = along;
         _order[count] = count;
-        Farthest = MathF.Max(Farthest, along + range);
+        Farthest = MathF.Max(Farthest, along + radius);
         BinnedCount++;
         var record = new Span<float>(_binned, count * FloatsPerLight, FloatsPerLight);
         record.Clear();
         return record;
+    }
+
+    /// <summary>Room for <paramref name="capacity"/> binned lights.</summary>
+    private void MakeRoom(int capacity)
+    {
+        Array.Resize(ref _binned, capacity * FloatsPerLight);
+        Array.Resize(ref _spheres, capacity);
+        Array.Resize(ref _sortedSpheres, capacity);
+        Array.Resize(ref _depths, capacity);
+        Array.Resize(ref _order, capacity);
     }
 
     /// <summary>The suns, then the binned lights nearest first, into the texture; their spheres into the buffer: once

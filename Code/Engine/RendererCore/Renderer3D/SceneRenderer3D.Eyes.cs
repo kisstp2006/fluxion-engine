@@ -78,9 +78,9 @@ public sealed partial class SceneRenderer3D
     /// their play space, whatever the scale of the rig the camera hangs from.</summary>
     public bool RenderEyes(GraphicsDevice graphics, in StereoEye3D left, in StereoEye3D right, out float near, out float far)
     {
-        // The second eye first, so that the left eye knows whether its fog's cells can be read by both.
+        // The second eye first: the left eye works out what both read.
         var second = MakeSecondEye(graphics);
-        var drawn = DrawEye(graphics, left, second._fog.HasPartner ? right : null);
+        var drawn = DrawEye(graphics, left, right);
         (near, far) = (_camera.Near / _worldPerMetre, _camera.Far / _worldPerMetre);
         drawn &= second.DrawEye(graphics, right);
         _views!.Show(graphics);
@@ -183,8 +183,8 @@ public sealed partial class SceneRenderer3D
         _mirrorPicture = default;
     }
 
-    /// <summary>The frame for <paramref name="eye"/>; its fog's grid seen around both it and <paramref name="paired"/>
-    /// where that is given.</summary>
+    /// <summary>The frame for <paramref name="eye"/>; its shadows and its fog's grid seen around both it and
+    /// <paramref name="paired"/> where that is given.</summary>
     private bool DrawEye(GraphicsDevice graphics, in StereoEye3D eye, StereoEye3D? paired = null)
     {
         (_stereo, _eye, _pairedEye) = (true, eye, paired);
