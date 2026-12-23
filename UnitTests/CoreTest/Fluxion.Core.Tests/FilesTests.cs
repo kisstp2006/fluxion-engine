@@ -41,11 +41,17 @@ internal static partial class Program
             files.WriteText("user://saves/one.json", "{}");
             Check(File.ReadAllText(Path.Combine(user, "saves", "one.json")) == "{}", "user:// writes into the player's folder, its folders made");
             Check(files.ReadText("user://saves/one.json") == "{}", "and reads it back");
+            files.WriteText("user://saves/one.json", "[]");
+            Check(File.ReadAllText(Path.Combine(user, "saves", "one.json")) == "[]" && Directory.GetFiles(Path.Combine(user, "saves")).Length == 1,
+                  "written over whole, with nothing left beside it");
             Check(Throws<VfsException>(() => files.WriteText("res://art/new.txt", "new")), "a game does not write its project");
             Check(files.Exists("program://" + Path.GetFileName(Environment.ProcessPath)), "program:// is the running program's folder");
             var own = Path.Combine(project, "own", "text.txt");
             files.WriteText(own, "own");
             Check(files.ReadText(own) == "own" && files.Exists(own), "any other path is the system's own");
+            using (new FileStream(own, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Check(Throws<UnauthorizedAccessException>(() => files.WriteText(own, "newer")), "a file held by another is not written");
+            Check(File.ReadAllText(own) == "own" && Directory.GetFiles(Path.GetDirectoryName(own)!).Length == 1, "and stays as it was, with nothing left beside it");
         }
         using (var editing = new GameFiles(project, user, projectWritable: true))
         {
