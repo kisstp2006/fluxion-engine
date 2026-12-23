@@ -413,9 +413,20 @@ static class PictureEffects
             var half = Drawn(0.5f, false);
             check(stage.Renderer.DrawnSize == (graphics.Width / 2, graphics.Height / 2), $"{path}: at half scale the world is drawn {stage.Renderer.DrawnSize}");
             var white = Nits / (Nits / Aimed) * Shown;
-            var differing = 0.0;
-            for (var at = 1; at < whole.Length; at += 4) differing += MathF.Abs(whole[at] - half[at]);
-            differing /= whole.Length / 4 * white;
+            // The mean difference of two pictures' greens, as a share of white.
+            double Apart(float[] picture, float[] other)
+            {
+                var sum = 0.0;
+                for (var at = 1; at < picture.Length; at += 4) sum += MathF.Abs(picture[at] - other[at]);
+                return sum / (picture.Length / 4 * white);
+            }
+            if (upscaling == Antialiasing3D.Temporal)
+            {
+                stage.Renderer.RenderScale = 0.6f;
+                var changed = Apart(half, stage.DrawInto(target));
+                check(Limit.Below(changed, 0.002), $"{path}: drawn at another share of the picture, the frames gathered go on: the next frame is {changed:P2} apart");
+            }
+            var differing = Apart(whole, half);
             check(Limit.Below(differing, 0.02) && Lighting.Finite(half), $"{path}: {how} from half the size, still, the picture is as drawn whole ({differing:P1} apart on average)");
             // The slanted edge crosses the middle row at its middle; the bar is a third of the way in from the left.
             float[] EdgeRow(float[] picture) => Row(picture, graphics.Width, middleY, 0)[(int)(graphics.Width * 0.4f)..(int)(graphics.Width * 0.6f)];
@@ -423,9 +434,7 @@ static class PictureEffects
             check(Limit.AtMost(sharpHalf, sharpWhole + 1), $"{path}: {how}, the edge is as sharp ({sharpHalf:0.##} pixels against {sharpWhole:0.##})");
             var wholeMoving = Drawn(1, true);
             var halfMoving = Drawn(0.5f, true);
-            var apart = 0.0;
-            for (var at = 1; at < whole.Length; at += 4) apart += MathF.Abs(wholeMoving[at] - halfMoving[at]);
-            apart /= whole.Length / 4 * white;
+            var apart = Apart(wholeMoving, halfMoving);
             check(Limit.Below(apart, 0.04), $"{path}: {how} while the camera moves, the picture is as drawn whole ({apart:P1} apart on average)");
             stage.Renderer.RenderScale = 1;
             stage.Renderer.Antialiasing = Antialiasing3D.Temporal;
