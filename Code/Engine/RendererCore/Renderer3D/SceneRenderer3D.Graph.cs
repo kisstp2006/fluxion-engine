@@ -54,6 +54,8 @@ public sealed partial class SceneRenderer3D
     private void Resize(uint width, uint height, uint outWidth, uint outHeight)
     {
         Resizes++;
+        // Drawn at another share of the same picture, the frames gathered go on.
+        var pictureChanges = (outWidth, outHeight) != (_outWidth, _outHeight) || _history[0].IsNone;
         (_width, _height) = (Math.Max(width, 1), Math.Max(height, 1));
         (_outWidth, _outHeight) = (Math.Max(outWidth, 1), Math.Max(outHeight, 1));
         _post.Resize(_width, _height, _outWidth, _outHeight);
@@ -89,7 +91,7 @@ public sealed partial class SceneRenderer3D
             _device.WriteTexture(_colourPyramid, nought.AsSpan(0, (int)(levelWidth * levelHeight * LightBytes)),
                 new TextureRegion((uint)level, 0, 0, 0, levelWidth, levelHeight, 1));
         }
-        MakeHistory();
+        if (pictureChanges) MakeHistory();
         if (!_built) return;
         _graph.Replace(_gPyramid, _pyramid);
         _graph.Replace(_gColourPyramid, _colourPyramid);
