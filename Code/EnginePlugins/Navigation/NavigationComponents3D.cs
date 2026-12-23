@@ -30,7 +30,7 @@ public enum NavigationScope3D : byte
 /// world.Module&lt;NavigationWorld3D&gt;().BakeInto(region.Id, "res://levels/office.navmesh");
 /// </code>
 /// A bake lays the solid of every collider it finds in columns of cells, keeps the tops an agent can stand on (no
-/// steeper than <see cref="AgentMaxSlope"/>, with <see cref="AgentHeight"/> of air above), wears them back from walls
+/// steeper than <see cref="MaxFloorAngle"/>, with <see cref="AgentHeight"/> of air above), wears them back from walls
 /// and drops by <see cref="AgentRadius"/>, and draws what is left as convex polygons. A box, a ball, a capsule, a
 /// cylinder and a convex collider are solid; a mesh is only its surface. What moves (a rigid body, a character, an
 /// area) is left out.</summary>
@@ -45,18 +45,18 @@ public struct NavigationRegion3D
     /// <summary>A cell's side on the ground and its step up: smaller is truer, and slower to bake.</summary>
     [Range(0.05, 2)] public float CellSize = NavigationBakeSettings.DefaultCellSize;
     [Range(0.05, 2)] public float CellHeight = NavigationBakeSettings.DefaultCellHeight;
-    /// <summary>The agents it is for. <see cref="AgentMaxClimb"/> is the highest kerb a way goes up: no higher than what
+    /// <summary>The agents it is for. <see cref="MaxStepHeight"/> is the highest kerb a way goes up: no higher than what
     /// walks it steps up, a character's <c>MaxStepHeight</c>, or it is stopped there.</summary>
     [Range(0.1, 20)] public float AgentHeight = NavigationBakeSettings.DefaultAgentHeight;
     [Range(0, 10)] public float AgentRadius = NavigationBakeSettings.DefaultAgentRadius;
-    [Range(0, 10)] public float AgentMaxClimb = NavigationBakeSettings.DefaultAgentMaxClimb;
+    [SavedAs("agent_max_climb")] [Range(0, 10)] public float MaxStepHeight = NavigationBakeSettings.DefaultAgentMaxClimb;
     /// <summary>The steepest slope an agent walks up, in radians.</summary>
-    public float AgentMaxSlope = NavigationBakeSettings.DefaultAgentMaxSlope;
+    [SavedAs("agent_max_slope")] public float MaxFloorAngle = NavigationBakeSettings.DefaultAgentMaxSlope;
     /// <summary>Pieces of floor smaller than this, in square metres, are left out.</summary>
     public float MinRegionArea = NavigationBakeSettings.DefaultMinRegionArea;
     /// <summary>How long an edge along a wall may be (nought for any), and how far, in cells, it may stray from them.</summary>
-    public float EdgeMaxLength = NavigationBakeSettings.DefaultEdgeMaxLength;
-    public float EdgeMaxError = NavigationBakeSettings.DefaultEdgeMaxError;
+    [SavedAs("edge_max_length")] public float MaxEdgeLength = NavigationBakeSettings.DefaultEdgeMaxLength;
+    [SavedAs("edge_max_error")] public float MaxEdgeError = NavigationBakeSettings.DefaultEdgeMaxError;
     /// <summary>How far apart the heights sampled inside each polygon are; nought samples none.</summary>
     public float DetailSampleDistance = NavigationBakeSettings.DefaultDetailSampleDistance;
     /// <summary>A box on the ground, in the region's space, the mesh is cut to: none while its size is nought. What is
@@ -74,11 +74,11 @@ public struct NavigationRegion3D
         CellHeight = CellHeight,
         AgentHeight = AgentHeight,
         AgentRadius = AgentRadius,
-        AgentMaxClimb = AgentMaxClimb,
-        AgentMaxSlope = AgentMaxSlope,
+        AgentMaxClimb = MaxStepHeight,
+        AgentMaxSlope = MaxFloorAngle,
         MinRegionArea = MinRegionArea,
-        EdgeMaxLength = EdgeMaxLength,
-        EdgeMaxError = EdgeMaxError,
+        EdgeMaxLength = MaxEdgeLength,
+        EdgeMaxError = MaxEdgeError,
         DetailSampleDistance = DetailSampleDistance,
         Bounds = BakeBoundsSize.X > 0 && BakeBoundsSize.Z > 0
             ? new NavigationBakeBounds(BakeBoundsCenter - BakeBoundsSize / 2, BakeBoundsCenter + BakeBoundsSize / 2)
@@ -96,7 +96,7 @@ public struct NavigationRegion3D
 /// entity.Get&lt;CharacterBody3D&gt;().Value.Velocity = Vector3.Normalize(toward) * 4;
 /// </code>
 /// With <see cref="AvoidanceEnabled"/> it keeps out of other agents' way too: the velocity it wants goes to
-/// <c>SetVelocity</c>, and the one that keeps clear comes back in <see cref="NavigationAgent3DVelocityComputed"/> at the
+/// <c>SetVelocity</c>, and the one that keeps clear comes back in <see cref="NavigationAgent3D.VelocityComputed"/> at the
 /// end of the fixed step, before the physics.</summary>
 [Component(Name = "NavigationAgent3D", SnakeCaseFields = true)]
 public struct NavigationAgent3D
@@ -116,7 +116,7 @@ public struct NavigationAgent3D
     public float PathDesiredDistance = DefaultPathDesiredDistance;
     public float TargetDesiredDistance = DefaultTargetDesiredDistance;
     /// <summary>Further than this from its path, the way is found again.</summary>
-    public float PathMaxDistance = DefaultPathMaxDistance;
+    [SavedAs("path_max_distance")] public float MaxPathDistance = DefaultPathMaxDistance;
     /// <summary>How wide it is and how fast it goes, for keeping out of the way.</summary>
     public float Radius = DefaultRadius;
     public float MaxSpeed = DefaultMaxSpeed;
@@ -134,11 +134,26 @@ public struct NavigationAgent3D
     public NavigationAgent3D() { }
 
     public static NavigationAgent3D To(Vector3 target) => new() { TargetPosition = target };
+
+    /// <summary>A way was found: to a new target, or again after straying.</summary>
+    [Message] public readonly record struct PathChanged;
+
+    /// <summary>It got to the target: within its target desired distance of it.</summary>
+    [Message] public readonly record struct TargetReached;
+
+    /// <summary>It is there, or as near as the way goes.</summary>
+    [Message] public readonly record struct NavigationFinished;
+
+    /// <summary>The velocity that keeps out of the others' way.</summary>
+    [Message] public readonly record struct VelocityComputed(Vector3 SafeVelocity);
+
+    /// <summary>At the start of a link: a jump to make, a drop, a ladder.</summary>
+    [Message] public readonly record struct LinkReached(Vector3 Start, Vector3 End);
 }
 
 /// <summary>A way between two places the mesh does not join: a jump across a gap, a drop off a ledge, a ladder. Its
 /// ends are found on the nearest navigation mesh, within <see cref="SearchRadius"/>; an agent's way may go along it,
-/// and the agent hears <see cref="NavigationAgent3DLinkReached"/> at its start, to make the jump.</summary>
+/// and the agent hears <see cref="NavigationAgent3D.LinkReached"/> at its start, to make the jump.</summary>
 [Component(Name = "NavigationLink3D", SnakeCaseFields = true)]
 public struct NavigationLink3D
 {
@@ -178,22 +193,3 @@ public struct NavigationObstacle3D
     public NavigationObstacle3D() { }
 }
 
-/// <summary>A way was found: to a new target, or again after straying.</summary>
-[Message]
-public readonly record struct NavigationAgent3DPathChanged;
-
-/// <summary>It got to the target: within its target desired distance of it.</summary>
-[Message]
-public readonly record struct NavigationAgent3DTargetReached;
-
-/// <summary>It is there, or as near as the way goes.</summary>
-[Message]
-public readonly record struct NavigationAgent3DNavigationFinished;
-
-/// <summary>The velocity that keeps out of the others' way.</summary>
-[Message]
-public readonly record struct NavigationAgent3DVelocityComputed(Vector3 SafeVelocity);
-
-/// <summary>At the start of a link: a jump to make, a drop, a ladder.</summary>
-[Message]
-public readonly record struct NavigationAgent3DLinkReached(Vector3 Start, Vector3 End);

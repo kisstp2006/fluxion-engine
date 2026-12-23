@@ -11,12 +11,12 @@ namespace Fluxion.Renderer3D;
 
 /// <summary>A lightmap being baked by <see cref="SceneRenderer3D.BakeLightmap"/>: each frame the renderer draws takes it
 /// further, once the world's distance field is whole. <see cref="Result"/> holds the lightmap when it is done, for a
-/// <see cref="LightmapGI"/>'s <see cref="LightmapGI.Data"/>.</summary>
+/// <see cref="LightmapGI3D"/>'s <see cref="LightmapGI3D.Data"/>.</summary>
 public sealed class LightmapBake3D
 {
-    internal LightmapBake3D(LightmapGI settings) => Settings = settings;
+    internal LightmapBake3D(LightmapGI3D settings) => Settings = settings;
 
-    public LightmapGI Settings { get; }
+    public LightmapGI3D Settings { get; }
     /// <summary>How far it has come, from nought to one.</summary>
     public float Progress => Steps == 0 ? 0 : (float)StepsDone / Steps;
     public bool Done => Result is not null;
@@ -42,7 +42,7 @@ public sealed class LightmapBake3D
 
 /// <summary>Bakes the light from everywhere onto the still meshes with lightmap UVs (<see cref="Mesh3D.Unwrapped"/>):
 /// each instance is given a square of the lightmap as large as its lightmap UVs' square is in the world at the
-/// <see cref="LightmapGI"/>'s texels a metre, the squares packed in rows; every texel a triangle covers the middle of
+/// <see cref="LightmapGI3D"/>'s texels a metre, the squares packed in rows; every texel a triangle covers the middle of
 /// becomes a place and a normal in the world. Then, a step a frame, the texels' rays go out through the world's
 /// distance field and are lit where they end as the probes' are (gi-lightmap-trace, gi-lightmap-shade), each texel
 /// summing its light as linear spherical harmonics. When all have gone, the sums are read back; texels whose rays met
@@ -108,7 +108,7 @@ internal sealed class LightmapBaker3D : IDisposable
 
     /// <summary>Lays the lightmap out over the world's still lightmapped instances and finds its texels' places, for the
     /// frames after to light.</summary>
-    public LightmapBake3D Start(GameWorld world, ResourceManager resources, LightmapGI settings)
+    public LightmapBake3D Start(GameWorld world, ResourceManager resources, LightmapGI3D settings)
     {
         if (_trace.IsNone)
         {

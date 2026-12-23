@@ -270,7 +270,7 @@ static class SkyTests
             sun.Add(new Shadow3D());
         }
         for (var at = 0; at < 4; at++)
-            stage.World.Spawn(Transform3D.At(at * 6 - 9, 1.5f, -12), new FogVolume { Size = new Vector3(5, 3, 5), Density = 0.3f, NoiseStrength = 0.6f, Wind = new Vector3(0.5f, 0, 0) });
+            stage.World.Spawn(Transform3D.At(at * 6 - 9, 1.5f, -12), new FogVolume3D { Size = new Vector3(5, 3, 5), Density = 0.3f, NoiseStrength = 0.6f, Wind = new Vector3(0.5f, 0, 0) });
         for (var at = 0; at < 8; at++)
         {
             var lamp = stage.World.Spawn(Transform3D.At(at % 2 == 0 ? -4 : 4, 4, -3 - at * 3),

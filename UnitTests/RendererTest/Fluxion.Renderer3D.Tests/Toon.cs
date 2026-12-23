@@ -258,7 +258,7 @@ static class Toon
         toon.OutlineLightingMix = 0;
         foreach (var sun in stage.World.Entities.Query<DirectionalLight3D>())
             sun.Column<DirectionalLight3D>(0)[0].Illuminance = MathF.PI;
-        ball.Destroy();
+        ball.Despawn();
         var cutOut = stage.Resources.Add("cut out", new Material
         {
             Name = "cut out", Color = new Vector4(LitColour, 0), AlphaMode = AlphaMode3D.Mask, Toon = toon,
@@ -277,7 +277,7 @@ static class Toon
     {
         var lines = new ToonLighting3D
         {
-            Floor = 0, OwnTonemap = false, LineArt = true, LineWidth = 60, LineWidest = 20, LineDepth = 0.04f, LineCrease = 0, LineStrength = 1,
+            Floor = 0, OwnTonemap = false, LineArt = true, LineWidth = 60, MaxLineWidth = 20, LineDepth = 0.04f, LineCrease = 0, LineStrength = 1,
             LineColor = new Color(0, 0, 0),
         };
         var grey = new Vector3(0.6f);
@@ -611,7 +611,7 @@ static class ToonAvatar
         var height = MathF.Max(2 * bounds.Y, bounds.W);
         const float Background = 0.5f;
         world.Spawn(new Environment3D { AmbientIntensity = 0, Tonemap = Tonemap3D.Clip });
-        world.Spawn(new World3D { Background = new Vector4(Background, Background, Background, 1) });
+        world.Spawn(new Background3D { Color = new Vector4(Background, Background, Background, 1) });
         world.Spawn(new ToonLighting3D { Bands = 0, Floor = 0, OwnTonemap = false, LineArt = false });
         var toward = Vector3.Normalize(new Vector3(0.6f, 0.8f, front));
         world.Spawn(Transform3D.At(toward * 10) with { Rotation = DarkAndBright.Facing(-toward) }, new DirectionalLight3D { Illuminance = MathF.PI });
@@ -645,7 +645,7 @@ static class ToonAvatar
         File.WriteAllText(Path.Combine(folder, "toon", "look.json"), FormattableString.Invariant(
             $"{{\"width\":{graphics.Width},\"height\":{graphics.Height},\"background\":{Background},\"front\":{front},\"sun\":[{toward.X},{toward.Y},{toward.Z}],\"lux\":{MathF.PI},\"views\":[{string.Join(",", said)}]}}"));
         Console.WriteLine($"toon look: {said.Count} pictures and look.json in {Path.Combine(folder, "toon")}");
-        root.Destroy();
+        root.Despawn();
         world.Step();
         application.Resources.Release(handle);
     });
@@ -702,7 +702,7 @@ static class ToonAvatar
         var bounds = model.Bounds;
         var reach = MathF.Max(bounds.W, 0.01f);
         world.Spawn(new Environment3D { AmbientIntensity = scene.Ambient });
-        world.Spawn(new World3D { Background = scene.Background });
+        world.Spawn(new Background3D { Color = scene.Background });
         var eye = new Vector3(bounds.X + reach * 0.3f, bounds.Y + reach * 0.2f, bounds.Z + reach * 2.2f);
         world.Spawn(Transform3D.At(eye) with { Rotation = DarkAndBright.Facing(new Vector3(bounds.X, bounds.Y, bounds.Z) - eye) },
             Camera3D.Perspective(MathF.PI / 3, reach / 100, reach * 10), new Exposure3D { AdaptToBright = 6, AdaptToDark = 6 });
@@ -734,7 +734,7 @@ static class ToonAvatar
         {
             graphics.Device.Destroy(target);
         }
-        root.Destroy();
+        root.Despawn();
         world.Step();
         application.Resources.Release(handle);
     }

@@ -60,7 +60,7 @@ internal static partial class Program
         player.Name = "player";
         Check(player.ToString() == $"player ({player.Id.Index}.{player.Id.Generation})", "said by its name: " + player);
 
-        player.Destroy();
+        player.Despawn();
         Check(!player.IsAlive && !health.Exists, "a destroyed entity");
         try
         {
@@ -136,15 +136,15 @@ internal static partial class Program
         var hand = world.Spawn();
         hand.Name = "Hand";
         hand.SetParent(arm);
-        Check(arm.Find("Hand") == hand && world.FindPath("Arm/Hand") == hand && hand.Find("..") == arm, "paths down and up");
-        Check(hand.Find("../Hand") == hand && hand.Find("/Arm") == arm && hand.Find("./.") == hand, "paths with dots and from the roots");
-        Check(arm.Find("Hand/Nothing").IsNone && arm.Find("Nothing").IsNone, "a path that leads nowhere");
+        Check(arm.FindPath("Hand") == hand && world.FindPath("Arm/Hand") == hand && hand.FindPath("..") == arm, "paths down and up");
+        Check(hand.FindPath("../Hand") == hand && hand.FindPath("/Arm") == arm && hand.FindPath("./.") == hand, "paths with dots and from the roots");
+        Check(arm.FindPath("Hand/Nothing").IsNone && arm.FindPath("Nothing").IsNone, "a path that leads nowhere");
 
         var other = world.Spawn();
         other.SetParent(arm);
         other.Name = "Hand";
         Check(other.Name == "Hand 2" && !other.TryRename("Hand") && other.TryRename("Thumb"), "names are unique among siblings");
-        Check(world.Find("Hand") == hand && world.Find("Thumb") == other, "found by name");
+        Check(world.FindByName("Hand") == hand && world.FindByName("Thumb") == other, "found by name");
         var loose = world.Spawn();
         loose.Name = "Hand";
         Check(loose.Name == "Hand", "the same name elsewhere in the tree");
@@ -154,18 +154,18 @@ internal static partial class Program
         var finger = world.Spawn();
         finger.Name = "Tip";
         finger.SetParent(other);
-        Check(arm.FindDescendant("Tip") == finger && world.Roots[0].FindDescendant("Hand") == hand, "found however far down");
+        Check(arm.FindByName("Tip") == finger && world.Roots[0].FindByName("Hand") == hand, "found however far down");
         finger.Name = null;
-        Check(finger.Name is null && world.Find("Tip").IsNone, "a name taken away");
+        Check(finger.Name is null && world.FindByName("Tip").IsNone, "a name taken away");
 
         // The same string asked for again is found without hashing: never once the names have moved or gone.
         const string asked = "Wrist";
         finger.Name = asked;
-        var foundFirst = world.Find(asked) == finger;
+        var foundFirst = world.FindByName(asked) == finger;
         for (var grown = 0; grown < GrowingNames; grown++) world.Spawn().Name = $"grown {grown}";
-        var foundAfterGrowing = world.Find(asked) == finger;
+        var foundAfterGrowing = world.FindByName(asked) == finger;
         finger.Name = null;
-        Check(foundFirst && foundAfterGrowing && world.Find(asked).IsNone, "the same string asked for again");
+        Check(foundFirst && foundAfterGrowing && world.FindByName(asked).IsNone, "the same string asked for again");
 
         // Two of one name, and two of one group: the first gone, the other stays found after the frame's sweep.
         var twins = new[] { world.Spawn(), world.Spawn() };
@@ -175,9 +175,9 @@ internal static partial class Program
             twin.Name = "Twin";
             twin.Groups.Add("twins");
         }
-        twins[0].Destroy();
+        twins[0].Despawn();
         world.Tree.Sweep();
-        Check(world.Find("Twin") == twins[1] && world.Groups["twins"].Count == 1, "one of two that share a name and a group is gone");
+        Check(world.FindByName("Twin") == twins[1] && world.Groups["twins"].Count == 1, "one of two that share a name and a group is gone");
     }
 
     private static void GroupsAndUuids()
@@ -207,7 +207,7 @@ internal static partial class Program
         Check(Throws<InvalidOperationException>(() => second.Uuid = known), "one living entity per UUID");
         var made = world.Tree.UuidOrNew(second.Id);
         Check(made.Version == 4 && world.FindUuid(made) == second && world.Tree.UuidOrNew(second.Id) == made, "a new UUID, kept");
-        first.Destroy();
+        first.Despawn();
         Check(world.FindUuid(known).IsNone, "a dead entity's UUID is free");
         second.Uuid = known;
         Check(world.FindUuid(known) == second && world.FindUuid(made).IsNone, "given another");
@@ -247,9 +247,9 @@ internal static partial class Program
         turret.SetParent(tank);
         var barrel = world.Spawn();
         barrel.SetParent(turret);
-        tank.Destroy();
-        Check(!tank.IsAlive && !turret.IsAlive && !barrel.IsAlive && world.Find("turret").IsNone, "a branch destroyed at once");
-        tank.Destroy();
+        tank.Despawn();
+        Check(!tank.IsAlive && !turret.IsAlive && !barrel.IsAlive && world.FindByName("turret").IsNone, "a branch destroyed at once");
+        tank.Despawn();
 
         var raw = world.Spawn();
         raw.Name = "raw";
@@ -258,7 +258,7 @@ internal static partial class Program
         world.Entities.Despawn(raw.Id);
         Check(child.IsAlive, "despawned straight in the entities, what hung from it waits for the frame's end");
         world.Step();
-        Check(!child.IsAlive && world.Find("raw").IsNone, "and goes then, its name with it");
+        Check(!child.IsAlive && world.FindByName("raw").IsNone, "and goes then, its name with it");
         var reused = world.Spawn();
         Check(reused.Name is null && reused.Parent.IsNone && reused.Children.Count == 0, "a slot used again holds nothing of the dead");
     }
@@ -284,7 +284,7 @@ internal static partial class Program
 
         var count = 0;
         window.Connect((Entity _, in Hit _) => count++);
-        window.Destroy();
+        window.Despawn();
         world.Messages.Send(window.Id, new Hit(4));
         world.Messages.Deliver(world);
         Check(count == 0, "a dead entity's connections are dropped");
@@ -304,12 +304,12 @@ internal static partial class Program
             items.Add(item);
         }
         items[3].SetParent(shelf);
-        items[5].Destroy();
+        items[5].Despawn();
         Check(box.Children.Count == 8 && box.Children[3] == items[4] && items[6].SiblingIndex == 4, "a family with holes in it");
         Check(NamesOf(box.Children).SequenceEqual(["item 0", "item 1", "item 2", "item 4", "item 6", "item 7", "item 8", "item 9"]),
               "walked over its holes: " + string.Join(", ", NamesOf(box.Children)));
         world.Step();
-        Check(box.Children.Count == 8 && box.Children[7] == items[9] && box.Find("item 9") == items[9], "closed up at the frame's end");
+        Check(box.Children.Count == 8 && box.Children[7] == items[9] && box.FindPath("item 9") == items[9], "closed up at the frame's end");
 
         var walked = 0;
         foreach (var item in box.Children)
@@ -330,7 +330,7 @@ internal static partial class Program
         Check(met.Distinct().Count() == met.Count && !met.Contains(moved) && met.Count == 8 && shelf.Children.Count == 29,
               $"members moved and the family grown while walked: {met.Count} met, none twice");
         Check(shelf.Children[0] == moved && shelf.Children[1] == met[0], "and the family in its new order after");
-        foreach (var item in shelf.Children) item.Destroy();
+        foreach (var item in shelf.Children) item.Despawn();
         Check(shelf.Children.Count == 0 && items.TrueForAll(item => !item.IsAlive), "each destroyed as it was walked");
 
         // A child made and destroyed every frame: the family's array is used again, and the frame allocates nothing.
@@ -339,7 +339,7 @@ internal static partial class Program
             var spark = world.Spawn();
             spark.SetParent(shelf);
             world.Spawn().SetParent(spark);
-            spark.Destroy();
+            spark.Despawn();
             world.Step();
         }
         for (var warm = 0; warm < 100; warm++) Frame();
@@ -361,10 +361,10 @@ internal static partial class Program
         void Work()
         {
             health.Value.Points++;
-            _ = arm.Find("Hand").Has<Health>() && hand.Parent == arm;
+            _ = arm.FindPath("Hand").Has<Health>() && hand.Parent == arm;
             foreach (var child in arm.Children) child.Get<Health>().Value.Points++;
             foreach (var root in world.Roots) _ = root.Name;
-            _ = world.Find("Hand");
+            _ = world.FindByName("Hand");
         }
         Work();
         var before = GC.GetAllocatedBytesForCurrentThread();

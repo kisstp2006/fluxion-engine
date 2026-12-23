@@ -114,7 +114,7 @@ internal sealed class ScreenGi3D : IDisposable
         block.ScreenPlaces = new Vector4(side, top, side, top + HalfHeight);
         block.ScreenSize = new Vector4(side, top + 2 * HalfHeight, HalfWidth, HalfHeight);
         block.ScreenSettings = new Vector4(MathF.Max(settings.ScreenRadius, LeastRadius), MathF.Max(settings.ScreenIntensity, 0),
-                                           MathF.Max(settings.ReflectionDistance, LeastReflection), Math.Clamp(settings.RoughestReflection, 0, 1));
+                                           MathF.Max(settings.ReflectionDistance, LeastReflection), Math.Clamp(settings.MaxReflectionRoughness, 0, 1));
         block.ScreenTrace = new Vector4(Levels, LightThickness, ReflectionThickness, MostReflectionSteps);
     }
 

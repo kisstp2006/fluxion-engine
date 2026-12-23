@@ -16,7 +16,7 @@ namespace Fluxion.Plugins.Physics3D;
 /// <summary>A world's 3D physics: a body for every <see cref="RigidBody3D"/>, <see cref="CharacterBody3D"/> and
 /// <see cref="Area3D"/>, and for every <see cref="Collider3D"/> with none above it; a shape for every collider and a
 /// joint for every <see cref="Joint3D"/>. Kept in step with the entities before each fixed step and written back
-/// after it; what touched is sent to the bodies as <see cref="ContactBegan3D"/> and <see cref="ContactEnded3D"/>,
+/// after it; what touched is sent to the bodies as <see cref="Collider3D.ContactBegan"/> and <see cref="Collider3D.ContactEnded"/>,
 /// what came into an area as its messages, and every <see cref="RayCast3D"/> is asked what it hits.</summary>
 public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<PhysicsWorld3D>
 {
@@ -257,14 +257,14 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
                 Reserve(index);
                 ref var link = ref _bodies[index];
                 ref readonly var rigid = ref rigids[row];
-                if (link.Entity == entity && link.Role == Role.Rigid && link.Rigid.Type == rigid.Type) Update(ref link, places[row], rigid, followsParent: false);
+                if (link.Entity == entity && link.Role == Role.Rigid && link.Rigid.Kind == rigid.Kind) Update(ref link, places[row], rigid, followsParent: false);
                 else
                 {
                     if (!TryPlace(entity, places[row], out var at)) continue;
                     Make(ref link, entity, places[row], at, rigid, Role.Rigid);
                 }
                 _bodySeen[index] = _mark;
-                if (rigid.Type != BodyKind3D.Static) _moving.Add(index);
+                if (rigid.Kind != BodyKind3D.Static) _moving.Add(index);
             }
         }
     }
@@ -273,7 +273,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <see cref="RigidBody3D"/> as well is a rigid body, and this is passed over.</summary>
     private void SyncOwnBodies<TComponent>(Role role, string name, bool followsParent, bool moves) where TComponent : unmanaged
     {
-        var kinematic = new RigidBody3D { Type = BodyKind3D.Kinematic };
+        var kinematic = new RigidBody3D { Kind = BodyKind3D.Kinematic };
         foreach (var chunk in _entities.Query<Transform3D, TComponent>())
         {
             var entities = chunk.Entities;
@@ -307,7 +307,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     private void Update(ref BodyLink link, in Transform3D place, in RigidBody3D rigid, bool followsParent)
     {
         var parent = _tree.ParentOf(link.Entity);
-        if (Moved(link.Transform, place) || link.Parent != parent || ((rigid.Type == BodyKind3D.Static || followsParent) && !parent.IsNone))
+        if (Moved(link.Transform, place) || link.Parent != parent || ((rigid.Kind == BodyKind3D.Static || followsParent) && !parent.IsNone))
         {
             if (TryPlace(link.Entity, place, out var at))
             {
@@ -344,7 +344,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     private void Make(ref BodyLink link, EntityId entity, in Transform3D place, Placed at, in RigidBody3D rigid, Role role)
     {
         if (!link.Entity.IsNone) Destroy(link.Body);
-        var definition = BodyDef.Of((BodyType)rigid.Type, at.Position);
+        var definition = BodyDef.Of((BodyType)rigid.Kind, at.Position);
         definition.Rotation = at.Rotation;
         definition.LinearVelocity = rigid.LinearVelocity;
         definition.AngularVelocity = rigid.AngularVelocity;
@@ -441,7 +441,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         else
         {
             if (!TryPlace(entity, place, out var at)) return;
-            Make(ref link, entity, place, at, new RigidBody3D { Type = BodyKind3D.Static }, Role.Static);
+            Make(ref link, entity, place, at, new RigidBody3D { Kind = BodyKind3D.Static }, Role.Static);
         }
         _bodySeen[entity.Index] = _mark;
     }
@@ -881,13 +881,13 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
         var messages = World.Messages;
         if (_entities.IsAlive(first))
         {
-            if (began) messages.Send(first, new ContactBegan3D(second, contact.A, contact.B, contact.Sensor));
-            else messages.Send(first, new ContactEnded3D(second, contact.A, contact.B, contact.Sensor));
+            if (began) messages.Send(first, new Collider3D.ContactBegan(second, contact.A, contact.B, contact.Sensor));
+            else messages.Send(first, new Collider3D.ContactEnded(second, contact.A, contact.B, contact.Sensor));
         }
         if (_entities.IsAlive(second))
         {
-            if (began) messages.Send(second, new ContactBegan3D(first, contact.B, contact.A, contact.Sensor));
-            else messages.Send(second, new ContactEnded3D(first, contact.B, contact.A, contact.Sensor));
+            if (began) messages.Send(second, new Collider3D.ContactBegan(first, contact.B, contact.A, contact.Sensor));
+            else messages.Send(second, new Collider3D.ContactEnded(first, contact.B, contact.A, contact.Sensor));
         }
     }
 
@@ -978,7 +978,7 @@ public sealed partial class PhysicsWorld3D : WorldModule, IScriptCurrent<Physics
     /// <summary>The entity of the first collider from <paramref name="from"/> to <paramref name="to"/> on a layer of
     /// <paramref name="mask"/>, sensors left out; none for nothing.</summary>
     [ScriptApi]
-    public Entity FirstCollider(Vector3 from, Vector3 to, uint mask) => World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Collider : EntityId.None);
+    public Entity FirstCollider(Vector3 from, Vector3 to, uint mask) => World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Body : EntityId.None);
 
     /// <summary>A collider under <paramref name="point"/>, or none.</summary>
     [ScriptApi]

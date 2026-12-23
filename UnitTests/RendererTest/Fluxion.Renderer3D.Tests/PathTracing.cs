@@ -165,7 +165,7 @@ static class PathTracing
             var expected = Grey * illuminance / MathF.PI;
             var measured = Around(Traced(stage, target, expected), graphics.Width, middle);
             check(Close(measured, expected), $"{path}: paths find {what} giving the wall {expected:0.###} nits ({measured:0.###})");
-            lamp.Destroy();
+            lamp.Despawn();
         }
         const float Candela = 100, Nits = 100, FarAway = 1000, Radius = 0.5f;
         Measure(new Vector3(0, 0, 3), new DirectionalLight3D { Illuminance = 1000 }, 1000, "a sun of 1000 lux");

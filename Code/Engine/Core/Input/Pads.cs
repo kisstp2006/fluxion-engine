@@ -15,7 +15,7 @@ public enum StickSide : byte { Left, Right }
 /// var walk = Input.Pads.Any.LeftStick;
 /// if (Input.Pads[0].JustPressed(GamepadButton.A)) Jump();
 /// </code></summary>
-public sealed class Pads : IScriptCurrent<Pads>
+public sealed class Gamepads : IScriptCurrent<Gamepads>
 {
     public const int MaxCount = Context.MaxGamepads;
     public const float DefaultStickDeadzone = 0.2f;
@@ -38,21 +38,21 @@ public sealed class Pads : IScriptCurrent<Pads>
     private PadAxes _anyNegative;
     private bool _anyStale;
 
-    internal Pads(InputManager input) => _input = input;
+    internal Gamepads(InputManager input) => _input = input;
 
     public float StickDeadzone { get; set; } = DefaultStickDeadzone;
     public float TriggerDeadzone { get; set; } = DefaultTriggerDeadzone;
 
     /// <summary>The controller in a slot, from nought.</summary>
-    public PadView this[int slot] => new(this, slot);
+    public GamepadView this[int slot] => new(this, slot);
 
     /// <summary>A headset's two hand controllers, as one controller.</summary>
-    public PadView Headset => new(this, InputBinding.HeadsetPad);
+    public GamepadView Headset => new(this, InputBinding.HeadsetPad);
 
     /// <summary>Every connected controller at once: a button any of them holds, the stick leaning furthest.</summary>
-    public PadView Any => new(this, InputBinding.AnyPad);
+    public GamepadView Any => new(this, InputBinding.AnyPad);
 
-    static Pads IScriptCurrent<Pads>.Current => ApiCall.Current<GameWorld>().Input.Pads;
+    static Gamepads IScriptCurrent<Gamepads>.Current => ApiCall.Current<GameWorld>().Input.Gamepads;
 
     // A controller by its slot, -1 for every connected one at once: what a script of another language asks, which
     // holds no PadView.
@@ -85,7 +85,7 @@ public sealed class Pads : IScriptCurrent<Pads>
     [ScriptApi, Pure]
     public float Axis(int slot, GamepadAxis axis) => View(slot).Axis(axis);
 
-    private PadView View(int slot) => slot < 0 ? Any : this[slot];
+    private GamepadView View(int slot) => slot < 0 ? Any : this[slot];
 
     internal InputClock Clock => _input.Clock;
 
@@ -308,7 +308,7 @@ public sealed class Pads : IScriptCurrent<Pads>
     internal static ushort ButtonBit(GamepadButton button) => (uint)button < ButtonCount ? (ushort)(1 << (int)button) : (ushort)0;
 }
 
-[InlineArray(Pads.AxisCount)]
+[InlineArray(Gamepads.AxisCount)]
 internal struct PadAxes
 {
     private float _element;
@@ -324,8 +324,8 @@ public struct PadReading
 
     public void Hold(GamepadButton button, bool held)
     {
-        if (held) Down |= Pads.ButtonBit(button);
-        else Down &= (ushort)~Pads.ButtonBit(button);
+        if (held) Down |= Gamepads.ButtonBit(button);
+        else Down &= (ushort)~Gamepads.ButtonBit(button);
     }
 
     /// <summary>A stick's axis from -1 to 1, down and right positive; a trigger from 0 to 1.</summary>
@@ -342,12 +342,12 @@ internal struct PadState
 
 /// <summary>A controller, or every connected one at once: its buttons with their edges by the input's clock, and its
 /// sticks and triggers with their dead zones taken out.</summary>
-public readonly struct PadView
+public readonly struct GamepadView
 {
-    private readonly Pads _pads;
+    private readonly Gamepads _pads;
     private readonly int _slot;
 
-    internal PadView(Pads pads, int slot)
+    internal GamepadView(Gamepads pads, int slot)
     {
         _pads = pads;
         _slot = slot;
@@ -372,7 +372,7 @@ public readonly struct PadView
         foreach (ref readonly var state in _pads.States(_slot))
         {
             if (!state.Connected) continue;
-            var leaning = Pads.RoundDeadzone(state.Axes[(int)horizontal], state.Axes[(int)vertical], _pads.StickDeadzone);
+            var leaning = Gamepads.RoundDeadzone(state.Axes[(int)horizontal], state.Axes[(int)vertical], _pads.StickDeadzone);
             if (leaning.LengthSquared() > furthest.LengthSquared()) furthest = leaning;
         }
         return furthest;
@@ -391,8 +391,8 @@ public readonly struct PadView
 
     private float Trigger(GamepadAxis axis)
     {
-        if ((uint)axis >= Pads.AxisCount) return 0;
-        return Pads.TriggerReading(_pads.Pushed(_slot, axis, AxisDirection.Positive), _pads.TriggerDeadzone);
+        if ((uint)axis >= Gamepads.AxisCount) return 0;
+        return Gamepads.TriggerReading(_pads.Pushed(_slot, axis, AxisDirection.Positive), _pads.TriggerDeadzone);
     }
 
     private enum EdgeKind : byte { Down, Pressed, Released, FixedPressed, FixedReleased }
@@ -408,6 +408,6 @@ public readonly struct PadView
             EdgeKind.FixedPressed => state.FixedPressed,
             _ => state.FixedReleased,
         };
-        return (bits & Pads.ButtonBit(button)) != 0;
+        return (bits & Gamepads.ButtonBit(button)) != 0;
     }
 }

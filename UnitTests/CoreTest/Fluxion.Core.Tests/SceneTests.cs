@@ -133,12 +133,12 @@ internal static partial class Program
                   "an asset, a resource loaded by its id, a nested struct, an enum, a name, a list");
             var follows = turret.Get<Fluxion.Core.Tests.Scenes.Follows>().Value;
             Check(follows.Target == player.Id && follows.Distance == 5, "an entity by its UUID, and a field code cannot reach");
-            Check(world.Entities.IsDisabled<Fluxion.Core.Tests.Scenes.Marked>(turret.Id) && !world.Find("asleep").Enabled, "a component switched off, an entity switched off");
+            Check(world.Entities.IsDisabled<Fluxion.Core.Tests.Scenes.Marked>(turret.Id) && !world.FindByName("asleep").Enabled, "a component switched off, an entity switched off");
 
             var again = Scene.Load(world, saved, new SceneLoadOptions { Files = files, Resources = resources });
             Check(world.Entities.Count == 6 && world.EntityOf(again[0].Id).Uuid != playerUuid && world.FindUuid(playerUuid) == player,
                   "a scene read twice: new UUIDs the second time");
-            var secondTurret = again[0].Find("turret");
+            var secondTurret = again[0].FindPath("turret");
             Check(secondTurret.Get<Fluxion.Core.Tests.Scenes.Follows>().Value.Target == again[0].Id, "a reference points inside its own scene first");
         }
         Check(Encoding.UTF8.GetString(saved) == text, "and writing it again changes nothing");
@@ -190,23 +190,23 @@ internal static partial class Program
         using var resources = new ResourceManager(files);
         using var world = new GameWorld();
         var roots = Scene.Load(world, Encoding.UTF8.GetBytes(old), new SceneLoadOptions { Files = files, Resources = resources }, "old.json");
-        var camera = world.Find("camera");
+        var camera = world.FindByName("camera");
         var below = Entity.None;
         foreach (var child in camera.Children) below = child;
         var look = below.Get<Fluxion.Core.Tests.Scenes.Look>().Value;
         Check(look.Picture == AssetId.Parse(HeroUid) && look.Color.R == 0.25f, "a res:// path read by the .uid file beside it");
         Check(resources.IdOf(look.Words) == AssetId.Parse("uid://16fd2706-8baf-433b-82eb-8c7fada847da"), "and by the id the scene's assets give it");
 
-        var first = world.Find("first");
-        var second = world.Find("second");
+        var first = world.FindByName("first");
+        var second = world.FindByName("second");
         Check(roots.Count == 3 && first.Uuid == Uuid.Parse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), "an instance's root is the entity the scene names");
         var placed = first.Get<Fluxion.Core.Tests.Scenes.Placed>().Value;
         Check(placed.Position == new Vector2(1, 9) && !first.Has<Fluxion.Core.Tests.Scenes.Marked>() && second.Has<Fluxion.Core.Tests.Scenes.Marked>(),
               "its scene's components, with what the instance gives over them and takes away");
-        var bulb = first.Find("bulb");
+        var bulb = first.FindPath("bulb");
         Span<byte> bytes = stackalloc byte[16];
         Uuid.Parse("22222222-2222-4222-8222-222222222222").WriteBytes(bytes);
-        Check(bulb.Uuid == Uuid.FromName(first.Uuid, bytes) && second.Find("bulb").Uuid != bulb.Uuid, "its insides get UUIDs made by name from the instance's and their own");
+        Check(bulb.Uuid == Uuid.FromName(first.Uuid, bytes) && second.FindPath("bulb").Uuid != bulb.Uuid, "its insides get UUIDs made by name from the instance's and their own");
         Check(bulb.Get<Fluxion.Core.Tests.Scenes.Follows>().Value.Target == first.Id, "a reference inside an instance points at its own");
 
         var written = Encoding.UTF8.GetString(Scene.Save(world, new SceneSaveOptions { Resources = resources }));

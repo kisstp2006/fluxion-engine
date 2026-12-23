@@ -189,7 +189,7 @@ internal readonly record struct TileSheet(TextureId Texture, float MarginX, floa
 /// <summary>A <c>.tileset</c> file that does not read: what is wrong, and where.</summary>
 public sealed class TileSetException(string message) : FormatException(message);
 
-/// <summary>The tiles a <see cref="TileMap"/> is painted with, as a <c>.tileset</c> file describes them:
+/// <summary>The tiles a <see cref="TileMap2D"/> is painted with, as a <c>.tileset</c> file describes them:
 /// <code>
 /// {
 ///   "fluxion_tileset": 1,

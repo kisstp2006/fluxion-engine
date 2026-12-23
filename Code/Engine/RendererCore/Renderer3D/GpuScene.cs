@@ -444,7 +444,7 @@ internal sealed class GpuScene : IDisposable
         var moved = kept.Mesh != entry.Index || matrix != kept.World || bent != kept.Bent;
         var previous = kept.Mesh < 0 ? matrix : kept.World;
         var casts = (instance.CastShadow ? (uint)InstanceFlags.CastsShadow : 0) | (instance.GiMode == GiMode3D.Off ? (uint)InstanceFlags.NoGi : 0);
-        if (!moved && gpu.Layers == (instance.Visible ? instance.Layers : 0) && gpu.Material == MaterialOf(look)
+        if (!moved && gpu.Layers == (instance.Visible ? instance.RenderLayers : 0) && gpu.Material == MaterialOf(look)
             && (gpu.Flags & (uint)(InstanceFlags.CastsShadow | InstanceFlags.NoGi)) == casts && (gpu.Flags & CharacterMask) == character
             && kept.LightmapRevision == _lightmapRevision) return;
         if (moved)
@@ -470,7 +470,7 @@ internal sealed class GpuScene : IDisposable
         if (instance.CastShadow) flags |= InstanceFlags.CastsShadow;
         if (instance.GiMode == GiMode3D.Off) flags |= InstanceFlags.NoGi;
         gpu.Scale = scale;
-        gpu.Layers = instance.Visible ? instance.Layers : 0;
+        gpu.Layers = instance.Visible ? instance.RenderLayers : 0;
         if (kept.Bent && (!bent || kept.BentMesh != entry)) StopBending(slot);
         if (bent)
         {

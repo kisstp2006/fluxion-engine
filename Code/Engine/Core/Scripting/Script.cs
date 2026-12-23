@@ -14,7 +14,7 @@ namespace Fluxion.Core.Scripting;
 /// {
 ///     public bool Open;
 ///
-///     protected override void OnStart() => Entity.Connect((Entity _, in TimerTimeout _) => Open = !Open);
+///     protected override void OnStart() => Entity.Connect((Entity _, in Timer.Timeout _) => Open = !Open);
 ///
 ///     protected override void OnUpdate(float delta)
 ///     {
@@ -146,7 +146,7 @@ public abstract class Script
     protected ScriptWait NextFrame() => new(this, 0);
 
     /// <summary>Sends <paramref name="message"/> to its entity: what <see cref="Entity.Connect{TMessage}"/> hears.</summary>
-    protected void Emit<TMessage>(in TMessage message) where TMessage : struct => Entity.Send(message);
+    protected void Send<TMessage>(in TMessage message) where TMessage : struct => Entity.Send(message);
 
     /// <summary>Takes it off its entity: no hook of it is called after this, and <see cref="OnStop"/> at the end of the
     /// frame.</summary>

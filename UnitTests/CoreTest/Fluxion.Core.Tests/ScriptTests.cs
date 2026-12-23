@@ -63,7 +63,7 @@ internal sealed class Door : Script
     public int Heard;
 
     protected override void OnStart() => Entity.Connect((Entity _, in Opened opened) => Heard += opened.Times);
-    protected override void OnUpdate(float delta) => Emit(new Opened(2));
+    protected override void OnUpdate(float delta) => Send(new Opened(2));
 }
 
 internal static partial class Program
@@ -138,7 +138,7 @@ internal static partial class Program
         seen.Clear();
         taken.Remove();
         Check(!taken.IsAttached && seen.Count == 0, "taken off: OnStop waits for the frame's end");
-        parent.Destroy();
+        parent.Despawn();
         world.Step();
         Check(seen.SequenceEqual(["stays update", "parent stop", "child stop", "taken off stop"]),
               "the dead and the taken off stop at the frame's end, in the order added: " + string.Join(", ", seen));

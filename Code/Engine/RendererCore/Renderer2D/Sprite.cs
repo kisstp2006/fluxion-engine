@@ -44,10 +44,10 @@ public struct Region
 public enum SpriteBlend : byte { Alpha, Additive, Subtractive, Multiply }
 
 /// <summary>A picture on a <see cref="Transform2D"/>: a region of a texture, or of the white texel for none, tinted,
-/// sized in world units and turned about its pivot. Sorted back to front by <see cref="Layer"/>, then
-/// <see cref="Order"/>; what shares a layer, an order, a blend and a texture is one draw.</summary>
+/// sized in world units and turned about its pivot. Sorted back to front by <see cref="SortLayer"/>, then
+/// <see cref="SortOrder"/>; what shares a layer, an order, a blend and a texture is one draw.</summary>
 [Component(Name = "Sprite", SnakeCaseFields = true)]
-public struct Sprite
+public struct Sprite2D
 {
     public TextureId Texture;
     public Color Tint = Color.White;
@@ -58,23 +58,23 @@ public struct Sprite
     public float Height;
     /// <summary>The point of it, from nought to one across and down, that sits on its transform.</summary>
     public float PivotX = 0.5f, PivotY = 0.5f;
-    public short Layer;
+    [SavedAs("layer")] public short SortLayer;
     public bool Visible = true;
     public SpriteBlend Blend;
     /// <summary>Mirrored left to right.</summary>
-    public bool FlipH;
+    [SavedAs("flip_h")] public bool FlipX;
     /// <summary>Mirrored top to bottom.</summary>
-    public bool FlipV;
+    [SavedAs("flip_v")] public bool FlipY;
     /// <summary>Sorted between the layer and the texture.</summary>
-    public float Order;
+    [SavedAs("order")] public float SortOrder;
 
-    public Sprite() { }
+    public Sprite2D() { }
 
     /// <summary>A whole texture.</summary>
-    public static Sprite Of(TextureId texture) => new() { Texture = texture };
+    public static Sprite2D Of(TextureId texture) => new() { Texture = texture };
 
     /// <summary>A rectangle of one colour: no texture, so no artwork and no second pipeline.</summary>
-    public static Sprite Solid(Color color, float width, float height) => new() { Tint = color, Width = width, Height = height };
+    public static Sprite2D Solid(Color color, float width, float height) => new() { Tint = color, Width = width, Height = height };
 
     /// <summary>The region it shows, mirrored as it says.</summary>
     public readonly Region ShownRegion
@@ -82,8 +82,8 @@ public struct Sprite
         get
         {
             var region = Region;
-            if (FlipH) region = region.FlippedX();
-            if (FlipV) region = region.FlippedY();
+            if (FlipX) region = region.FlippedX();
+            if (FlipY) region = region.FlippedY();
             return region;
         }
     }

@@ -97,10 +97,10 @@ public sealed class DrawDebugViews : GameSystem
         var alpha = Time.Alpha;
         var textures = _scene.Library?.Textures;
         Span<Vector2> corners = stackalloc Vector2[4];
-        foreach (var chunk in World.Entities.Query<Transform2D, Sprite>())
+        foreach (var chunk in World.Entities.Query<Transform2D, Sprite2D>())
         {
             var places = chunk.Column<Transform2D>(0);
-            var sprites = chunk.Column<Sprite>(1);
+            var sprites = chunk.Column<Sprite2D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < sprites.Length; row++)
             {
@@ -137,7 +137,7 @@ public sealed class DrawDebugViews : GameSystem
             for (var row = 0; row < cameras.Length; row++)
             {
                 ref readonly var camera = ref cameras[row];
-                if (!camera.Active || camera.FitWidth <= 0 || camera.FitHeight <= 0) continue;
+                if (!camera.Current || camera.FitWidth <= 0 || camera.FitHeight <= 0) continue;
                 if (!_transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 var turned = new Transform2D { X = placed.X, Y = placed.Y, Rotation = camera.Rotation + placed.Rotation };
                 float halfWidth = camera.FitWidth / 2, halfHeight = camera.FitHeight / 2;

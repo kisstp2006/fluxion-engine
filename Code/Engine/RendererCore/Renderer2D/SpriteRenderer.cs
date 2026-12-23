@@ -142,7 +142,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var world = _library.World;
         _hasSeparateWorlds = false;
         if (world is not null)
-            foreach (var chunk in world.Entities.Query<World2D>())
+            foreach (var chunk in world.Entities.Query<RenderView2D>())
                 if (!chunk.Entities.IsEmpty) { _hasSeparateWorlds = true; break; }
         _drawWorld = Entity.None;
         DrawWorld(world, target);
@@ -151,7 +151,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
     /// <summary>Draws the contents belonging to a separate 2D world into a target.</summary>
     public void RenderWorld(Entity worldRoot, in RenderTarget target)
     {
-        if (worldRoot.IsNone || !worldRoot.Has<World2D>()) throw new ArgumentException("the entity has no World2D", nameof(worldRoot));
+        if (worldRoot.IsNone || !worldRoot.Has<RenderView2D>()) throw new ArgumentException("the entity has no World2D", nameof(worldRoot));
         _drawWorld = worldRoot;
         _hasSeparateWorlds = true;
         DrawWorld(worldRoot.World, target);
@@ -197,10 +197,10 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var (left, top, right, bottom) = view.Bounds;
         var separate = _hasSeparateWorlds;
         var textures = _library.Textures;
-        foreach (var chunk in world.Entities.Query<Transform2D, Sprite>())
+        foreach (var chunk in world.Entities.Query<Transform2D, Sprite2D>())
         {
             var places = chunk.Column<Transform2D>(0);
-            var sprites = chunk.Column<Sprite>(1);
+            var sprites = chunk.Column<Sprite2D>(1);
             // Found once a chunk: empty where its sprites show their own textures, as nearly all do.
             var views = chunk.Optional<ViewTexture>();
             var entities = chunk.Entities;
@@ -226,7 +226,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var source = texture.Live ? (int)shown.Index : 0;
                 Add(SpriteInstance.Quad(placed.X, placed.Y, width, height, sprite.PivotX, sprite.PivotY, cosine, sine, sprite.Tint,
                         new Vector4(region.U0, region.V0, region.U1, region.V1)),
-                    RankOf(sprite.Layer, sprite.Order, sprite.Blend, (uint)source), source, sprite.Blend);
+                    RankOf(sprite.SortLayer, sprite.SortOrder, sprite.Blend, (uint)source), source, sprite.Blend);
             }
         }
     }
@@ -241,10 +241,10 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
         var separate = _hasSeparateWorlds;
         var textures = _library.Textures;
         var resources = _library.Resources;
-        foreach (var chunk in world.Entities.Query<Transform2D, TileMap>())
+        foreach (var chunk in world.Entities.Query<Transform2D, TileMap2D>())
         {
             var places = chunk.Column<Transform2D>(0);
-            var tileMaps = chunk.Column<TileMap>(1);
+            var tileMaps = chunk.Column<TileMap2D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < tileMaps.Length; row++)
             {
@@ -266,7 +266,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                 var down = new Vector2(-sine, cosine) * (tileHeight * placed.ScaleY);
                 var origin = new Vector2(placed.X, placed.Y);
                 var tint = new Vector4(map.Tint.R, map.Tint.G, map.Tint.B, map.Tint.A);
-                var white = RankOf(map.Layer, map.Order, SpriteBlend.Alpha, 0);
+                var white = RankOf(map.SortLayer, map.SortOrder, SpriteBlend.Alpha, 0);
                 var (sheet, sheetSource, rank) = (default(TileSheet), -1, white);
                 foreach (var held in tiles)
                 {
@@ -288,7 +288,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                         if (cell.Source != sheetSource && set is not null)
                         {
                             (sheet, sheetSource) = (set.SheetOf(textures, cell.Source), cell.Source);
-                            rank = sheet.Texture.IsNone ? white : RankOf(map.Layer, map.Order, SpriteBlend.Alpha, sheet.Texture.Index);
+                            rank = sheet.Texture.IsNone ? white : RankOf(map.SortLayer, map.SortOrder, SpriteBlend.Alpha, sheet.Texture.Index);
                         }
                         var (region, turned) = cell.DrawnFrom(sheet.RegionOf(cell));
                         var middle = first + across * (index % TileChunk.Side) + down * (index / TileChunk.Side);
@@ -348,7 +348,7 @@ public sealed class SpriteRenderer : RenderLayer, IDisposable
                     continue;
                 }
                 var (sine, cosine) = MathF.SinCos(placed.Rotation);
-                var rank = RankOf(label.Layer, label.Order, SpriteBlend.Alpha, fontIndex);
+                var rank = RankOf(label.SortLayer, label.SortOrder, SpriteBlend.Alpha, fontIndex);
                 var source = -(int)fontIndex;
                 var texel = 1f / face.Side;
                 foreach (var glyph in laid.Glyphs)

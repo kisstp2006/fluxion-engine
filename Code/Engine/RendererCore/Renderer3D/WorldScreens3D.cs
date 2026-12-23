@@ -7,7 +7,7 @@ using Fluxion.Renderer2D;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The 2D worlds shown on meshes: an entity with a <see cref="World2D"/> and a <see cref="MeshInstance3D"/> is
+/// <summary>The 2D worlds shown on meshes: an entity with a <see cref="RenderView2D"/> and a <see cref="MeshInstance3D"/> is
 /// drawn with a material made from the one its <see cref="Material3D"/> names, as it is now, its picture all the light
 /// it gives off; with none named, a screen and nothing else, which mirrors no lamp. The material is the engine's while
 /// it runs and written nowhere: the entity's own components stay as the scene says. Where the ray through the pointer
@@ -39,9 +39,9 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
     public void Update(GameWorld world, GpuScene scene)
     {
         _frame++;
-        foreach (var chunk in world.Entities.Query<World2D, MeshInstance3D>())
+        foreach (var chunk in world.Entities.Query<RenderView2D, MeshInstance3D>())
         {
-            var worlds = chunk.Column<World2D>(0);
+            var worlds = chunk.Column<RenderView2D>(0);
             var looks = chunk.Optional<Material3D>();
             var entities = chunk.Entities;
             for (var row = 0; row < worlds.Length; row++)
@@ -51,7 +51,7 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
                 screen.Frame = _frame;
                 var named = looks.IsEmpty ? default : looks[row].Material;
                 var from = named.IsNone ? null : resources.Get(named);
-                var energy = worlds[row].Energy;
+                var energy = worlds[row].Intensity;
                 if (!screen.Look.IsNone && named == screen.Named && ReferenceEquals(from, screen.From) && (from is null || from.Revision == screen.FromRevision)
                     && energy == screen.Energy)
                     continue;
@@ -92,16 +92,16 @@ internal sealed class WorldScreens3D(ResourceManager resources, MaterialTable ma
             if (camera.RayThrough(pointer, new Vector2(width, height)) is not var (from, along)) return;
             (near, direction) = (from, along);
         }
-        foreach (var chunk in world.Entities.Query<Transform3D, World2D, MeshInstance3D>())
+        foreach (var chunk in world.Entities.Query<Transform3D, RenderView2D, MeshInstance3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var worlds = chunk.Column<World2D>(1);
+            var worlds = chunk.Column<RenderView2D>(1);
             var meshes = chunk.Column<MeshInstance3D>(2);
             var entities = chunk.Entities;
             for (var row = 0; row < worlds.Length; row++)
             {
                 ref readonly var shown = ref worlds[row];
-                if (!shown.Interactive || !shown.Active || !meshes[row].Visible || !_screens.TryGetValue(entities[row], out var screen)) continue;
+                if (!shown.Interactive || !shown.Enabled || !meshes[row].Visible || !_screens.TryGetValue(entities[row], out var screen)) continue;
                 if (meshes[row].Mesh.IsNone || resources.Get(meshes[row].Mesh) is not { } mesh) continue;
                 if (!transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var placed) || !Matrix4x4.Invert(placed.Matrix, out var inside)) continue;
                 var from = Vector3.Transform(near, inside);

@@ -105,10 +105,10 @@ public sealed class LightGame : GameState
         if (asked && _bake is null && graphics.Renderer is { } renderer)
         {
             Console.WriteLine("Baking the room's light");
-            _bake = renderer.BakeLightmap(World, new LightmapGI { TexelsPerUnit = Room.LightmapTexelsPerMetre });
+            _bake = renderer.BakeLightmap(World, new LightmapGI3D { TexelsPerUnit = Room.LightmapTexelsPerMetre });
         }
         if (_bake?.Result is not { } lightmap) return;
-        World.Spawn(new LightmapGI { Data = graphics.Resources.Add("room's light", lightmap) });
+        World.Spawn(new LightmapGI3D { Data = graphics.Resources.Add("room's light", lightmap) });
         Console.WriteLine($"Baked: {_bake.Texels} places on the walls, in a {lightmap.Width}x{lightmap.Height} lightmap");
         _bake = null;
     }

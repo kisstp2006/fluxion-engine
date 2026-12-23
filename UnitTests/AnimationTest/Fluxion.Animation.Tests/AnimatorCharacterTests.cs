@@ -88,7 +88,7 @@ internal static class AnimatorCharacterTests
         public float Turned(HumanBone bone)
         {
             var place = Rig.PlaceOf(bone)!.Value;
-            var pose = World.ModuleOrAdd<SkeletonPoses>().Of(Root.Find(place.Path).Id)!;
+            var pose = World.ModuleOrAdd<SkeletonPoses>().Of(Root.FindPath(place.Path).Id)!;
             var index = pose.Skeleton.Find(place.Bone);
             var turn = Quaternion.Normalize(pose.Locals[index].Rotation) * Quaternion.Conjugate(Quaternion.Normalize(pose.Skeleton.Bones[index].Rest.Rotation));
             return 2 * MathF.Acos(Math.Clamp(MathF.Abs(turn.W), 0, 1)) / Degrees;
@@ -220,7 +220,7 @@ internal static class AnimatorCharacterTests
             new GridAnimation("swing", [0, 1, 2], 4, AnimationLoop.PingPong), new GridAnimation("still", [0], 4));
         application.Resources.Add("hero.anim", AnimationFile.Read(SpriteClipsText, "hero.anim"));
         var controller = application.Resources.Add("hero.animator", AnimatorFile.Read(SpriteText, "hero.animator"));
-        var hero = world.Spawn(Transform2D.At(0, 0), new Sprite(), AnimatedSprite2D.Autoplaying(frames, Still), Animator.Of(controller));
+        var hero = world.Spawn(Transform2D.At(0, 0), new Sprite2D(), AnimatedSprite2D.Autoplaying(frames, Still), Animator.Of(controller));
         ref AnimatedSprite2D Shown() => ref hero.Get<AnimatedSprite2D>().Value;
         world.Step();
         Check(Shown().Animation == Still, "standing, its still frames");

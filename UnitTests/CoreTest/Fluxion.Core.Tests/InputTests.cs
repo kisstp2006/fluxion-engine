@@ -79,22 +79,22 @@ internal static partial class Program
         axes[(int)GamepadAxis.LeftX] = 0.6f;
         axes[(int)GamepadAxis.LeftY] = 0.8f;
         axes[(int)GamepadAxis.RightTrigger] = 0.55f;
-        input.Pads.ReadSlot(1, connected: true, Pads.ButtonBit(GamepadButton.A), axes);
-        Check(input.Pads[1].Connected && !input.Pads[0].Connected && input.Pads.Any.Connected, "slots");
-        Check(input.Pads[1].IsDown(GamepadButton.A) && input.Pads.Any.JustPressed(GamepadButton.A) && input.LastDevice == InputDevice.Pad,
+        input.Gamepads.ReadSlot(1, connected: true, Gamepads.ButtonBit(GamepadButton.A), axes);
+        Check(input.Gamepads[1].Connected && !input.Gamepads[0].Connected && input.Gamepads.Any.Connected, "slots");
+        Check(input.Gamepads[1].IsDown(GamepadButton.A) && input.Gamepads.Any.JustPressed(GamepadButton.A) && input.LastDevice == InputDevice.Pad,
               "a button with its edge, any pad, and the player is on the controller");
-        var stick = input.Pads.Any.Stick(StickSide.Left);
+        var stick = input.Gamepads.Any.Stick(StickSide.Left);
         Check(Near(stick.Length(), 1) && Near(stick.X / stick.Y, 0.75f), "a full stick is length one, its direction kept: " + stick);
-        Check(Near(input.Pads[1].Axis(GamepadAxis.RightTrigger), 0.5f), "a trigger past its dead zone is rescaled");
+        Check(Near(input.Gamepads[1].Axis(GamepadAxis.RightTrigger), 0.5f), "a trigger past its dead zone is rescaled");
 
         axes[(int)GamepadAxis.LeftX] = 0.1f;
         axes[(int)GamepadAxis.LeftY] = 0.1f;
         input.BeginFrame();
-        input.Pads.ReadSlot(1, connected: true, NoButtons, axes);
-        Check(input.Pads.Any.Stick(StickSide.Left) == Vector2.Zero && input.Pads[1].JustReleased(GamepadButton.A), "a resting stick is still");
+        input.Gamepads.ReadSlot(1, connected: true, NoButtons, axes);
+        Check(input.Gamepads.Any.Stick(StickSide.Left) == Vector2.Zero && input.Gamepads[1].JustReleased(GamepadButton.A), "a resting stick is still");
         input.BeginFrame();
-        input.Pads.ReadSlot(1, connected: false, NoButtons, RestingAxes);
-        Check(!input.Pads.Any.Connected && !input.AnythingHeld, "unplugged");
+        input.Gamepads.ReadSlot(1, connected: false, NoButtons, RestingAxes);
+        Check(!input.Gamepads.Any.Connected && !input.AnythingHeld, "unplugged");
     }
 
     /// <summary>A headset's hands are one controller, in a slot of their own or bound by name.</summary>
@@ -106,10 +106,10 @@ internal static partial class Program
         held.Hold(GamepadButton.A, true);
         held.Push(GamepadAxis.LeftX, 1);
         input.BeginFrame();
-        input.Pads.ReadHeadset(held);
-        input.Pads.Read([]);
+        input.Gamepads.ReadHeadset(held);
+        input.Gamepads.Read([]);
         input.UpdateActions();
-        Check(input.Pads.Headset.Connected && input.Pads[0].Connected && input.Pads.Any.JustPressed(GamepadButton.A) && input.Pads.Headset.LeftStick == Vector2.UnitX,
+        Check(input.Gamepads.Headset.Connected && input.Gamepads[0].Connected && input.Gamepads.Any.JustPressed(GamepadButton.A) && input.Gamepads.Headset.LeftStick == Vector2.UnitX,
               "the hands take the first free slot");
         Check(input.Actions["jump"].JustPressed, "an action bound to the headset hears them");
 
@@ -121,10 +121,10 @@ internal static partial class Program
         Check(Throws<FormatException>(() => again.Actions.Read(written.Replace("\"headset\"", "\"wheel\""))), "a controller by any other name is refused");
 
         input.BeginFrame();
-        input.Pads.ReadHeadset(default);
-        input.Pads.Read([]);
+        input.Gamepads.ReadHeadset(default);
+        input.Gamepads.Read([]);
         input.UpdateActions();
-        Check(!input.Pads.Headset.Connected && !input.Pads.Any.Connected && !input.Actions["jump"].IsDown, "gone, it lets go of everything");
+        Check(!input.Gamepads.Headset.Connected && !input.Gamepads.Any.Connected && !input.Actions["jump"].IsDown, "gone, it lets go of everything");
     }
 
     private static void Actions()
@@ -149,7 +149,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.Space, KeyAction.Press));
         var axes = (float[])RestingAxes.Clone();
         axes[(int)GamepadAxis.LeftX] = -0.75f;
-        input.Pads.ReadSlot(0, connected: true, Pads.ButtonBit(GamepadButton.A), axes);
+        input.Gamepads.ReadSlot(0, connected: true, Gamepads.ButtonBit(GamepadButton.A), axes);
         input.UpdateActions();
         var left = input.Actions["left"];
         Check(jump.IsDown && jump.JustPressed && jump.Strength == 1, "down by a key, with its edge");
@@ -379,7 +379,7 @@ internal static partial class Program
             input.BeginFrame();
             input.Apply(frame % 2 == 0 ? press : release);
             input.Apply(moved);
-            input.Pads.ReadSlot(0, connected: true, NoButtons, RestingAxes);
+            input.Gamepads.ReadSlot(0, connected: true, NoButtons, RestingAxes);
             world.Step();
         }
         const int WarmUpFrames = 4, MeasuredFrames = 1000;

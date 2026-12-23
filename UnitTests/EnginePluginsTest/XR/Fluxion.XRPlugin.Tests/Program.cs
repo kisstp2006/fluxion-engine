@@ -399,7 +399,7 @@ using (var run = WithHeadset())
     run.World.ModuleOrAdd<Scene3D>();
     CameraOf(run.World);
     // Fog round the rig, whose grid the window drew last: its textures are made before the headset's first frame too.
-    run.World.Spawn(Transform3D.At(rigPlace), new FogVolume { Size = new Vector3(FogAround), Density = FogDensity });
+    run.World.Spawn(Transform3D.At(rigPlace), new FogVolume3D { Size = new Vector3(FogAround), Density = FogDensity });
     RunFrames(run.Application, OneFrame);
     var headset = run.Service.Headset!;
     (int Made, int SecondMade) lensesBegan = default;
@@ -850,7 +850,7 @@ using (var run = WithHeadset())
     run.Simulated.Head = Posef.Identity;
     var graphics3D = run.Application.Plugins.Service<Graphics3D>();
     var panel = Transform3D.At(rigPlace + new Vector3(0, 0, -2));
-    var shown = run.World.Spawn(panel, MeshInstance3D.Of(graphics3D.AddMesh("panel", Mesh3D.Box(new Vector3(1, 1, 0.01f), graphics3D.AddMaterial("plain", new Material { Name = "plain" })))), new World2D());
+    var shown = run.World.Spawn(panel, MeshInstance3D.Of(graphics3D.AddMesh("panel", Mesh3D.Box(new Vector3(1, 1, 0.01f), graphics3D.AddMaterial("plain", new Material { Name = "plain" })))), new RenderView2D());
     var aim = AimedAt(new Vector3(0.2f, 0, 0), new Vector3(0.25f, 0.25f, -2));
     run.Simulated.SetHand(left: false, aim, aim);
     RunFrames(run.Application, FocusedFrames);
@@ -864,7 +864,7 @@ using (var run = WithHeadset())
 
 using (var run = WithHeadset())
 {
-    var pads = run.Application.Input.Pads;
+    var pads = run.Application.Input.Gamepads;
     RunFrames(run.Application, FocusedFrames);
     Check(pads.Headset.Connected && pads.Any.Connected && pads[0].Connected, "the hands are the first controller");
     run.Simulated.SetInput("/user/hand/left/input/thumbstick", new Vector2(0, 1));
@@ -971,7 +971,7 @@ using (var run = WithHeadset())
 using (var run = WithHeadset())
 {
     CameraOf(run.World);
-    run.World.Spawn(new World3D { Background = Vector4.One });
+    run.World.Spawn(new Background3D { Color = Vector4.One });
     var tracking = run.World.ModuleOrAdd<XrTracking3D>();
     const int size = (int)RhiSwapchainImages.EyeSize;
     (byte, byte, byte, byte)[] Look()
@@ -1069,7 +1069,7 @@ using (var run = WithHeadset(interaction))
     run.Simulated.SetInput(LeftStick, default(Vector2));
     var landing = aim.Target;
     Vector3? told = null;
-    world.Messages.Handle<XrTeleported>((Entity _, in XrTeleported message) => told = message.Floor);
+    world.Messages.Handle<XrLocomotion3D.Teleported>((Entity _, in XrLocomotion3D.Teleported message) => told = message.Floor);
     RunFrames(run.Application, FocusedFrames);
     var feet = Placed(origin).Apply(new Vector3(0, 0, 0));
     Check(Vector3.Distance(feet, landing) < Tolerance && !aim.Aiming && told == landing, $"let go, the player stands there: {feet}");
@@ -1118,7 +1118,7 @@ using (var run = WithHeadset(interaction))
     run.Simulated.SetHandVelocity(left: false, thrown, default);
     run.Simulated.SetInput(RightSqueeze, 0f);
     Vector3? speed = null;
-    world.Messages.Handle<XrReleased>((Entity _, in XrReleased message) => speed = message.Velocity);
+    world.Messages.Handle<XrGrabbable3D.Released>((Entity _, in XrGrabbable3D.Released message) => speed = message.Velocity);
     RunFrames(run.Application, StartingFrames);
     Check(!ball.Has<XrHeld3D>() && speed == thrown && ball.Get<RigidBody3D>().Value is { GravityScale: 1, LinearVelocity.Z: < -4 },
           $"an opened hand throws it with its own speed: {speed}, then {ball.Get<RigidBody3D>().Value.LinearVelocity}");
@@ -1145,7 +1145,7 @@ if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } av
     run.Simulated.SetHand(left: false, right, right);
     RunFrames(run.Application, StartingFrames);
     run.Application.Resources.FinishAll();
-    for (var frame = 0; frame < 400 && !(origin.Get<XrBody3D>().Value.Worn is { IsNone: false } made && MeshesOf(world.EntityOf(made)).Any(mesh => mesh.Value.Visible && mesh.Value.Layers == RenderLayers3D.OwnEyes)); frame++)
+    for (var frame = 0; frame < 400 && !(origin.Get<XrBody3D>().Value.Worn is { IsNone: false } made && MeshesOf(world.EntityOf(made)).Any(mesh => mesh.Value.Visible && mesh.Value.RenderLayers == RenderLayers3D.OwnEyes)); frame++)
     {
         RunFrames(run.Application, OneFrame);
         Thread.Sleep(5);
@@ -1163,7 +1163,7 @@ if (Environment.GetEnvironmentVariable("FLUXION_TEST_VRM") is { Length: > 0 } av
         Check(Vector3.Distance(BoneAt(bone), grip.Position + new Vector3(1, 0, 2)) < 0.12f, $"its {bone} holds what the player holds: {BoneAt(bone)}");
     Check(BoneAt(HumanBone.LeftFoot).Y is > 0 and < 0.15f && BoneAt(HumanBone.RightFoot).Y is > 0 and < 0.15f, "it stands on the floor");
     Check(BoneAt(HumanBone.LeftHand).X < BoneAt(HumanBone.RightHand).X && BoneAt(HumanBone.LeftToes).Z < BoneAt(HumanBone.LeftFoot).Z, "and faces as the player does");
-    var layers = MeshesOf(avatar).Select(mesh => mesh.Value.Layers).ToList();
+    var layers = MeshesOf(avatar).Select(mesh => mesh.Value.RenderLayers).ToList();
     Check(layers.Contains(RenderLayers3D.OwnEyes) && layers.Contains(RenderLayers3D.OthersEyes), $"the wearer sees it without its head: {string.Join(", ", layers)}");
     long allocated = 0;
     for (var frame = 0; frame < 2 * SteadyFrames; frame++)

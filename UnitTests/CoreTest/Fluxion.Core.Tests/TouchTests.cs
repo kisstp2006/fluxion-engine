@@ -137,7 +137,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.Down, KeyAction.Press));
         var axes = (float[])RestingAxes.Clone();
         axes[(int)GamepadAxis.LeftY] = 1;
-        input.Pads.ReadSlot(0, connected: true, Pads.ButtonBit(GamepadButton.DpadDown), axes);
+        input.Gamepads.ReadSlot(0, connected: true, Gamepads.ButtonBit(GamepadButton.DpadDown), axes);
         Check(input.AxisOf(move) == 1 && input.AxisOf(AxisBinding.None) == 0, "held to the range; nothing bound reads nought");
 
         using var world = TestWorld();
@@ -148,7 +148,7 @@ internal static partial class Program
         input.Apply(KeyEvent(Key.E, KeyAction.Press));
         Check(jump.Describe() == "Space", "said as the keyboard's, the player on the keyboard");
         input.BeginFrame();
-        input.Pads.ReadSlot(1, connected: true, Pads.ButtonBit(GamepadButton.B), RestingAxes);
+        input.Gamepads.ReadSlot(1, connected: true, Gamepads.ButtonBit(GamepadButton.B), RestingAxes);
         Check(jump.Describe() == "Pad A" && input.Actions.Add(new InputActionDefinition("none", [])).Describe() == "",
               "said as the controller's once the player picks one up");
     }

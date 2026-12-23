@@ -114,7 +114,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         _scene = World.ModuleOrAdd<Scene2D>();
         _transformId = _entities.Id<Transform2D>();
         _rigidId = _entities.Id<RigidBody2D>();
-        _spriteId = _entities.Id<Sprite>();
+        _spriteId = _entities.Id<Sprite2D>();
     }
 
     public override void Dispose()
@@ -170,7 +170,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     /// <paramref name="mask"/>, sensors left out; none for nothing.</summary>
     [ScriptApi]
     public Entity FirstCollider(Vector2 from, Vector2 to, uint mask) =>
-        World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Collider : EntityId.None);
+        World.EntityOf(CastRay(from, to, mask) is { } hit ? hit.Body : EntityId.None);
 
     /// <summary>The entity whose collider a shape is, or was until this step removed it.</summary>
     public EntityId EntityOf(Shape shape)
@@ -255,14 +255,14 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
                 Reserve(index);
                 ref var link = ref _bodies[index];
                 ref readonly var rigid = ref rigids[row];
-                if (link.Entity == entity && link.HasRigid && link.Rigid.Type == rigid.Type) Update(ref link, places[row], rigid);
+                if (link.Entity == entity && link.HasRigid && link.Rigid.Kind == rigid.Kind) Update(ref link, places[row], rigid);
                 else
                 {
                     if (!TryPlace(entity, places[row], out var at)) continue;
                     Make(ref link, entity, places[row], at, rigid, hasRigid: true);
                 }
                 _bodySeen[index] = _mark;
-                if (rigid.Type != BodyKind.Static) _moving.Add(index);
+                if (rigid.Kind != BodyKind2D.Static) _moving.Add(index);
             }
         }
     }
@@ -274,7 +274,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         if (Unsafe.IsNullRef(ref body)) return;
         var was = link.Rigid;
         var parent = _tree.ParentOf(link.Entity);
-        if (Moved(link.Transform, place) || link.Parent != parent || (rigid.Type == BodyKind.Static && !parent.IsNone))
+        if (Moved(link.Transform, place) || link.Parent != parent || (rigid.Kind == BodyKind2D.Static && !parent.IsNone))
         {
             if (TryPlace(link.Entity, place, out var at))
             {
@@ -292,7 +292,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         }
         body.LinearDamping = LinearDampOf(rigid);
         body.AngularDamping = AngularDampOf(rigid);
-        body.Bullet = rigid.ContinuousCd != ContinuousDetection.Disabled;
+        body.Bullet = rigid.ContinuousDetection != ContinuousDetection.Disabled;
         if (rigid.GravityScale != was.GravityScale)
         {
             body.GravityScale = rigid.GravityScale;
@@ -303,9 +303,9 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             body.AllowSleep = rigid.CanSleep;
             body.Wake();
         }
-        if (rigid.FixedRotation != was.FixedRotation)
+        if (rigid.LockRotation != was.LockRotation)
         {
-            body.FixedRotation = rigid.FixedRotation;
+            body.FixedRotation = rigid.LockRotation;
             Physics.UpdateMass(link.Body);
         }
         link.Rigid = rigid;
@@ -318,17 +318,17 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     private void Make(ref BodyLink link, EntityId entity, in Transform2D place, Pose at, in RigidBody2D rigid, bool hasRigid)
     {
         if (!link.Entity.IsNone) Destroy(link.Body);
-        var made = hasRigid ? rigid : new RigidBody2D { Type = BodyKind.Static };
-        var definition = BodyDef.Of((BodyType)made.Type, new Vector2(at.X, at.Y));
+        var made = hasRigid ? rigid : new RigidBody2D { Kind = BodyKind2D.Static };
+        var definition = BodyDef.Of((BodyType)made.Kind, new Vector2(at.X, at.Y));
         definition.Angle = at.Rotation;
         definition.LinearVelocity = made.LinearVelocity;
         definition.AngularVelocity = made.AngularVelocity;
         definition.LinearDamping = LinearDampOf(made);
         definition.AngularDamping = AngularDampOf(made);
         definition.GravityScale = made.GravityScale;
-        definition.FixedRotation = made.FixedRotation;
+        definition.FixedRotation = made.LockRotation;
         definition.AllowSleep = made.CanSleep;
-        definition.Bullet = made.ContinuousCd != ContinuousDetection.Disabled;
+        definition.Bullet = made.ContinuousDetection != ContinuousDetection.Disabled;
         definition.UserData = entity.Value;
         link = new BodyLink
         {
@@ -479,12 +479,12 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     {
         var wanted = collider.Shape switch
         {
-            ColliderShape.Rectangle => collider.Extents.X == 0 || collider.Extents.Y == 0,
-            ColliderShape.Circle => collider.Radius == 0,
+            ColliderShape2D.Rectangle => collider.Extents.X == 0 || collider.Extents.Y == 0,
+            ColliderShape2D.Circle => collider.Radius == 0,
             _ => collider.Radius == 0 || collider.Extents.Y == 0,
         };
         if (!wanted) return Vector4.Zero;
-        ref var drawn = ref _entities.Find<Sprite>(entity, _spriteId);
+        ref var drawn = ref _entities.Find<Sprite2D>(entity, _spriteId);
         if (Unsafe.IsNullRef(ref drawn)) return Vector4.Zero;
         var (textureWidth, textureHeight) = _scene.Library?.Textures.SizeOf(drawn.Texture) ?? (1u, 1u);
         var size = drawn.SizeOn(textureWidth, textureHeight);
@@ -514,7 +514,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         Geometry geometry;
         switch (collider.Shape)
         {
-            case ColliderShape.Rectangle:
+            case ColliderShape2D.Rectangle:
             {
                 if (collider.Extents.X == 0 || collider.Extents.Y == 0) offset += fromSprite;
                 var halfWidth = MathF.Abs(collider.Extents.X != 0 ? collider.Extents.X * place.ScaleX : inputs.Sprite.X * place.ScaleX / 2);
@@ -525,7 +525,7 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
                 geometry = Geometry.OffsetBox(halfWidth, halfHeight, centre, turn);
                 break;
             }
-            case ColliderShape.Circle:
+            case ColliderShape2D.Circle:
             {
                 if (collider.Radius == 0) offset += fromSprite;
                 var radius = MathF.Abs(collider.Radius != 0 ? collider.Radius : inputs.Sprite.X / 2) * MathF.Max(MathF.Abs(place.ScaleX), MathF.Abs(place.ScaleY));

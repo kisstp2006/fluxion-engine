@@ -379,8 +379,8 @@ static class Xr
         stage.Place(stage.Mesh("grey box", Mesh3D.Box(new Vector3(GreySide), grey)), GreyPlace);
         stage.World.Spawn(new Transform3D { Rotation = SunTurn }, new DirectionalLight3D { Illuminance = SunLux }, new Shadow3D());
         stage.Place(stage.Mesh("far wall", Mesh3D.Box(FarWallSize, grey)), FarWallPlace);
-        stage.World.Spawn(Transform3D.At(FogMiddle), new FogVolume { Size = new Vector3(FogSide), Density = FogDensity });
-        stage.World.Spawn(Transform3D.At(PuffPlace), new FogVolume { Size = new Vector3(PuffSide), Density = PuffDensity });
+        stage.World.Spawn(Transform3D.At(FogMiddle), new FogVolume3D { Size = new Vector3(FogSide), Density = FogDensity });
+        stage.World.Spawn(Transform3D.At(PuffPlace), new FogVolume3D { Size = new Vector3(PuffSide), Density = PuffDensity });
         stage.World.Spawn(Transform3D.At(StripLampPlace), new PointLight3D { Range = StripLampRange }, new Shadow3D());
         using var eyes = new Eyes(graphics.Device);
         Draw(stage, eyes, FogFrames, out _, out _);
@@ -755,7 +755,7 @@ static class Xr
         check(alike == Frames && reds == Frames / 2, $"{path}: both eyes see the same of a mirror's picture in {alike} of {Frames} frames, red in {reds}");
         check(stage.Renderer.Views!.All(view => view.ShadowAtlasSize == SmallAtlas), $"{path}: a mirror is drawn with the settings the game gave the renderer");
 
-        behind.Get<RenderView3D>().Value.Active = false;
+        behind.Get<RenderView3D>().Value.Enabled = false;
         Draw(stage, eyes, 1, out _, out _);
         check(graphics.Views.TryGet(behind.Id, out _) && Redder(eyes.Left) != 0, $"{path}: a view that is not active keeps its last picture");
     }

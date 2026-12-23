@@ -39,7 +39,7 @@ Entity MakeMap(GameApplication application)
 {
     application.SetState(new Empty());
     var set = application.Plugins.Service<Graphics2D>().AddTileSet("bench.tileset", TileSetText);
-    return application.State!.World.Spawn(new Transform2D(), TileMap.Of(set));
+    return application.State!.World.Spawn(new Transform2D(), TileMap2D.Of(set));
 }
 
 // Every fourth row a floor, and a ramp here and there across the rest.

@@ -175,7 +175,7 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
     /// <summary>The first living entity called <paramref name="name"/>, in the order they were given it; none when
     /// nothing is.</summary>
     [ScriptApi]
-    public Entity Find(string name) => new(this, Tree.Find(name));
+    public Entity FindByName(string name) => new(this, Tree.Find(name));
 
     /// <summary>Where a path of names leads from the roots: "Level/Door".</summary>
     [ScriptApi]

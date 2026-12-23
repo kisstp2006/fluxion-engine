@@ -82,7 +82,7 @@ public sealed class CratesGame(bool showViews) : GameState
         Wall(Rules.FieldWidth - 10, Rules.FieldHeight / 2, 20, Rules.FieldHeight, 0);
         Wall(330, 380, 300, 16, 0.3f);
 
-        World.Spawn(Transform2D.At(820, 460), Sprite.Solid(Theme.Basket, 200, 140), new Collider2D { Sensor = true }, new Basket()).Name = Rules.BasketName;
+        World.Spawn(Transform2D.At(820, 460), Sprite2D.Solid(Theme.Basket, 200, 140), new Collider2D { Sensor = true }, new Basket()).Name = Rules.BasketName;
 
         for (var row = 0; row < Rules.PyramidRows; row++)
             for (var column = 0; column < Rules.PyramidRows - row; column++)
@@ -93,7 +93,7 @@ public sealed class CratesGame(bool showViews) : GameState
         Ball(790, 200);
         Ball(850, 120);
 
-        var pin = World.Spawn(Transform2D.At(Rules.Pin.X, Rules.Pin.Y), Sprite.Solid(Theme.Wall, Rules.PinSize, Rules.PinSize), new Collider2D());
+        var pin = World.Spawn(Transform2D.At(Rules.Pin.X, Rules.Pin.Y), Sprite2D.Solid(Theme.Wall, Rules.PinSize, Rules.PinSize), new Collider2D());
         var bob = Ball(Rules.Hanging.X, Rules.Hanging.Y);
         physics.Sync();
         var rod = JointDef.Of(JointType.Distance, physics.BodyOf(pin.Id), physics.BodyOf(bob.Id), Rules.Pin);
@@ -129,15 +129,15 @@ public sealed class CratesGame(bool showViews) : GameState
     }
 
     private void Wall(float x, float y, float width, float height, float rotation) =>
-        World.Spawn(new Transform2D { X = x, Y = y, Rotation = rotation }, Sprite.Solid(Theme.Wall, width, height), new Collider2D());
+        World.Spawn(new Transform2D { X = x, Y = y, Rotation = rotation }, Sprite2D.Solid(Theme.Wall, width, height), new Collider2D());
 
     private Entity Crate(float x, float y) =>
-        World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
+        World.Spawn(Transform2D.At(x, y).Interpolated(), Sprite2D.Solid(Theme.Crate, Rules.CrateSize, Rules.CrateSize), new RigidBody2D(),
             new Collider2D { Friction = Rules.CrateFriction });
 
     private Entity Ball(float x, float y) =>
-        World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite { Texture = _disc, Tint = Theme.Ball, Width = Rules.BallSize, Height = Rules.BallSize },
-            new RigidBody2D(), new Collider2D { Shape = ColliderShape.Circle, Bounce = 0.5f });
+        World.Spawn(Transform2D.At(x, y).Interpolated(), new Sprite2D { Texture = _disc, Tint = Theme.Ball, Width = Rules.BallSize, Height = Rules.BallSize },
+            new RigidBody2D(), new Collider2D { Shape = ColliderShape2D.Circle, Bounce = 0.5f });
 
     /// <summary>A white disc with a soft edge, for tinting.</summary>
     private static TextureId Disc(Textures2D textures)
@@ -179,10 +179,10 @@ public sealed class CratesGame(bool showViews) : GameState
     {
         protected override void Update()
         {
-            if (!Input.Keyboard.JustPressed(Key.Space) && !Input.Pads.Any.JustPressed(GamepadButton.A)) return;
+            if (!Input.Keyboard.JustPressed(Key.Space) && !Input.Gamepads.Any.JustPressed(GamepadButton.A)) return;
             foreach (var chunk in World.Entities.Query<RigidBody2D>())
                 foreach (ref var body in chunk.Column<RigidBody2D>(0))
-                    if (body.Type == BodyKind.Dynamic) body.LinearVelocity.Y -= Rules.Throw;
+                    if (body.Kind == BodyKind2D.Dynamic) body.LinearVelocity.Y -= Rules.Throw;
         }
     }
 
@@ -206,7 +206,7 @@ public sealed class CratesGame(bool showViews) : GameState
 
         protected override void Update()
         {
-            var basket = World.Find(Rules.BasketName);
+            var basket = World.FindByName(Rules.BasketName);
             if (!basket.IsAlive) return;
             ref var held = ref basket.Get<Basket>().Value;
             foreach (var contact in physics.ContactsBegun)
@@ -214,7 +214,7 @@ public sealed class CratesGame(bool showViews) : GameState
             foreach (var contact in physics.ContactsEnded)
                 if (!contact.Other(basket.Id).IsNone && held.Inside > 0) held.Inside--;
 
-            var counter = World.Find(Rules.CounterName);
+            var counter = World.FindByName(Rules.CounterName);
             if (!counter.IsAlive) return;
             Span<char> line = stackalloc char[LineRoom];
             if (line.TryWrite($"{held.Inside} in the basket, {physics.BodyCount} bodies, {physics.AwakeCount} awake", out var written))

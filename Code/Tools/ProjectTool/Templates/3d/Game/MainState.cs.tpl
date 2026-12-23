@@ -17,7 +17,7 @@ public sealed class MainState : GameState
     {
         if (Application.MainScene is { } scene) LoadScene(scene);
 
-        World.Spawn(new World3D { Background = new(0.52f, 0.81f, 0.94f, 1) },
+        World.Spawn(new Background3D { Color = new(0.52f, 0.81f, 0.94f, 1) },
             new Environment3D { AmbientIntensity = 3500, Tonemap = Tonemap3D.Neutral });
         var sun = Transform3D.At(-4, 7, 5);
         sun.LookAt(Vector3.Zero, Vector3.UnitY);

@@ -37,12 +37,12 @@ internal sealed class OwnEyesView
             if (entity.TryGet<MeshInstance3D>(out var drawn))
             {
                 var kind = KindOf(rig, avatar, entity);
-                if (kind == FirstPersonKind.ThirdPersonOnly || (kind == FirstPersonKind.Auto && onHead)) drawn.Value.Layers = RenderLayers3D.OthersEyes;
-                else if (kind == FirstPersonKind.FirstPersonOnly) (drawn.Value.Layers, drawn.Value.CastShadow) = (RenderLayers3D.OwnEyes, false);
+                if (kind == FirstPersonKind.ThirdPersonOnly || (kind == FirstPersonKind.Auto && onHead)) drawn.Value.RenderLayers = RenderLayers3D.OthersEyes;
+                else if (kind == FirstPersonKind.FirstPersonOnly) (drawn.Value.RenderLayers, drawn.Value.CastShadow) = (RenderLayers3D.OwnEyes, false);
                 else if (kind == FirstPersonKind.Auto && entity.TryGet<ModelSkin3D>(out var skin) && resources.Get(drawn.Value.Mesh) is { Joints: not null } mesh &&
                          resources.Get(skin.Value.Skin) is { } binding)
                 {
-                    drawn.Value.Layers = RenderLayers3D.OthersEyes;
+                    drawn.Value.RenderLayers = RenderLayers3D.OthersEyes;
                     _making.Add((entity, BackgroundWork.Run(() => WithoutHead(mesh, binding, ofHead))));
                 }
             }
@@ -61,7 +61,7 @@ internal sealed class OwnEyesView
             if (!whole.IsAlive || headless.Result is not { } mesh) continue;
             var drawn = whole.Get<MeshInstance3D>().Value;
             var own = world.Spawn(whole.Get<Core.Spatial.Transform3D>().Value, whole.Get<ModelSkin3D>().Value,
-                drawn with { Mesh = resources.Add($"{resources.PathOf(drawn.Mesh)} without its head", mesh), Layers = RenderLayers3D.OwnEyes, CastShadow = false });
+                drawn with { Mesh = resources.Add($"{resources.PathOf(drawn.Mesh)} without its head", mesh), RenderLayers = RenderLayers3D.OwnEyes, CastShadow = false });
             own.Name = $"{whole.Name} for its wearer";
             own.SetParent(whole.Parent);
         }

@@ -132,7 +132,7 @@ static class Shadows
         var (largest, smallest) = stage.Renderer.ShadowViewSides;
         check(stage.Renderer.ShadowStatistics.Views == many && largest < alone && smallest * smallest * (long)many <= (long)atlas * atlas && smallest > 0,
             $"{path}, {many} lamps share the atlas: views {smallest} to {largest} across, and {alone} for one alone");
-        foreach (var other in others) other.Destroy();
+        foreach (var other in others) other.Despawn();
         stage.Draw(FirstFrames);
         check(stage.Renderer.ShadowViewSides.Largest == alone, $"{path}, a lamp left alone has its sharp view back");
     }

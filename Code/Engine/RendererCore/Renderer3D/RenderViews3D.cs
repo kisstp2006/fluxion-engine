@@ -48,9 +48,9 @@ internal sealed class RenderViews3D(SceneRenderer3D owner, ResourceManager resou
             var asked = chunk.Column<RenderView3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < asked.Length; row++)
-                if (asked[row].Active)
+                if (asked[row].Enabled)
                     _asked.Add((entities[row], Math.Max(asked[row].Width, 1), Math.Max(asked[row].Height, 1),
-                                Math.Clamp(asked[row].Persistence, 0, RenderView3D.MostPersistence)));
+                                Math.Clamp(asked[row].Persistence, 0, RenderView3D.MaxPersistence)));
                 else _resting.Add(entities[row]);
         }
         var madeOne = false;

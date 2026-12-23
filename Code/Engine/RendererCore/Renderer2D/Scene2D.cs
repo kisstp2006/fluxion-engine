@@ -50,7 +50,7 @@ public sealed class Scene2D : WorldModule
             for (var row = 0; row < cameras.Length; row++)
             {
                 ref readonly var candidate = ref cameras[row];
-                if (!candidate.Active || (found && candidate.Priority <= lens.Priority)) continue;
+                if (!candidate.Current || (found && candidate.Priority <= lens.Priority)) continue;
                 if (World2DOwnership.Of(World.EntityOf(entities[row])) != worldRoot) continue;
                 if (!_transforms.TryResolve(entities[row], places[row], 1, out var at)) continue;
                 (camera, lens, placed, found) = (World.EntityOf(entities[row]), candidate, at, true);

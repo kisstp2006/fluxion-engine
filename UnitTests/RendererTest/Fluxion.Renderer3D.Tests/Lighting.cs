@@ -46,7 +46,7 @@ static class Lighting
         var stage = new Stage(graphics, files, path, frameSeconds);
         stage.Scene.DebugView = DebugView3D.None;
         environment = stage.World.Spawn(new Environment3D { AmbientIntensity = 0, Tonemap = Tonemap3D.Clip });
-        stage.World.Spawn(new World3D { Background = new Vector4(0, 0, 0, 1) });
+        stage.World.Spawn(new Background3D { Color = new Vector4(0, 0, 0, 1) });
         stage.Camera.Add(Exposure3D.At(10));
         return stage;
     }
@@ -110,7 +110,7 @@ static class Lighting
             Expose(stage, expected);
             var measured = Around(stage.Draw(2), graphics.Width, middle) / Aimed * expected;
             check(Close(measured, expected), $"{path}: {what} gives the wall {expected:0.###} nits ({measured:0.###})");
-            lamp.Destroy();
+            lamp.Despawn();
         }
         const float Candela = 100, Nits = 100, FarAway = 1000;
         Measure(new Vector3(0, 0, 3), new DirectionalLight3D { Illuminance = 1000 }, 1000, "a sun of 1000 lux");
@@ -156,7 +156,7 @@ static class Lighting
                 var picture = stage.Draw(2);
                 var mirrored = Around(picture, graphics.Width, stage.PixelOf(Vector3.Zero)) / Aimed;
                 var beside = Around(picture, graphics.Width, stage.PixelOf(new Vector3(PanelSide * 2, 0, 0))) / Aimed;
-                floor.Destroy();
+                floor.Despawn();
                 check(Close(mirrored, 1, GlossTolerance) && Limit.Below(beside, GlossTolerance),
                       $"{path}: a floor of roughness {roughness} seen {steepness} from along it mirrors a panel at its own brightness ({mirrored:0.###}, {beside:0.###} beside it)");
             }
@@ -192,14 +192,14 @@ static class Lighting
             Expose(stage, Grey * Many * Candela / MathF.PI);
             var one = stage.World.Spawn(Transform3D.At(0, 0, 1), new PointLight3D { Intensity = Many * Candela, Unit = LightUnit3D.Candela, Range = FarAway });
             var single = stage.Draw(2);
-            one.Destroy();
+            one.Despawn();
             var lights = new List<Entity>();
             for (var at = 0; at < Many; at++)
                 lights.Add(stage.World.Spawn(Transform3D.At(0, 0, 1), new PointLight3D { Intensity = Candela, Unit = LightUnit3D.Candela, Range = FarAway }));
             var many = stage.Draw(2);
             check(Close(Around(many, graphics.Width, middle), Around(single, graphics.Width, middle)) && Limit.Below(Pictures.Differing(single, many), graphics.Width * graphics.Height / 200),
                   $"{path}: a hundred lights in one place light the wall as one a hundred times as bright ({Around(many, graphics.Width, middle)}, {Around(single, graphics.Width, middle)})");
-            foreach (var light in lights) light.Destroy();
+            foreach (var light in lights) light.Despawn();
         }
         using (var stage = Lit(graphics, files, path, out _))
         {
@@ -435,7 +435,7 @@ static class Lighting
         const int frames = 24, mostOff = 1;
         const float step = 0.08f;
         using var stage = Lit(graphics, files, path, out _);
-        foreach (var chunk in stage.World.Entities.Query<World3D>()) chunk.Column<World3D>(0)[0].Background = new Vector4(0.3f, 0.3f, 0.3f, 1);
+        foreach (var chunk in stage.World.Entities.Query<Background3D>()) chunk.Column<Background3D>(0)[0].Color = new Vector4(0.3f, 0.3f, 0.3f, 1);
         stage.Camera.Get<Camera3D>().Value.Jitter = true;
         var box = stage.Place(stage.Mesh("box", Mesh3D.Box(Vector3.One, Matte(stage, "black", new Vector4(0, 0, 0, 1)))), default);
         byte[] picture = [];
@@ -482,8 +482,8 @@ static class Lighting
         }
         const float Faint = 0.0001f;
         var darkest = Glowing(Faint, 120);
-        var floor = Faint / (1.2f * MathF.Pow(2, metered.MinimumEv100));
-        check(Close(darkest, floor, 0.12f), $"{path}: a wall of {Faint} nits stops at EV100 {metered.MinimumEv100} ({darkest}, not {floor})");
+        var floor = Faint / (1.2f * MathF.Pow(2, metered.MinEv100));
+        check(Close(darkest, floor, 0.12f), $"{path}: a wall of {Faint} nits stops at EV100 {metered.MinEv100} ({darkest}, not {floor})");
         stage.Camera.Get<Exposure3D>().Value = metered with { AdaptToBright = 3, AdaptToDark = 1 };
         Glowing(500, 150);
         // A stop brighter, then a stop darker: what part of the stop each closes in ten frames.

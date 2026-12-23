@@ -138,14 +138,14 @@ public sealed class TileMaps : WorldModule
             if (!IsMap(_maps[index])) Clear(_maps[index]);
     }
 
-    private bool IsMap(EntityId map) => _entities.Has<TileMap>(map) || _entities.IsDisabled<TileMap>(map);
+    private bool IsMap(EntityId map) => _entities.Has<TileMap2D>(map) || _entities.IsDisabled<TileMap2D>(map);
 
     // ---- What a map's cells are -----------------------------------------------------------------
 
     /// <summary>The tile set a map paints with, when it has one and it has loaded.</summary>
     public TileSet? TileSetOf(EntityId map)
     {
-        ref var held = ref _entities.FindEvenDisabled<TileMap>(map);
+        ref var held = ref _entities.FindEvenDisabled<TileMap2D>(map);
         return Unsafe.IsNullRef(ref held) ? null : _scene.Library?.Resources.Get(held.TileSet);
     }
 
@@ -155,7 +155,7 @@ public sealed class TileMaps : WorldModule
         : new Vector2(TileSet.DefaultTileSize);
 
     /// <summary>Which cell of a map a point of the world is in, counted as <see cref="SetTile"/> counts them; null for
-    /// an entity with no <see cref="TileMap"/>, or one that cannot be placed.</summary>
+    /// an entity with no <see cref="TileMap2D"/>, or one that cannot be placed.</summary>
     public TileCoordinates? CellAt(EntityId map, Vector2 point)
     {
         ref var local = ref _entities.Find<Transform2D>(map);
@@ -205,7 +205,7 @@ public sealed class TileMaps : WorldModule
 }
 
 /// <summary>Tile sets as scripts of other languages load them, <c>TileSets.Load</c> and so on: a set's handle is what
-/// a <see cref="TileMap"/>'s <c>tile_set</c> holds. C# code loads them through <see cref="Graphics2D"/>.</summary>
+/// a <see cref="TileMap2D"/>'s <c>tile_set</c> holds. C# code loads them through <see cref="Graphics2D"/>.</summary>
 [ScriptApi(Name = "TileSets")]
 public static class ScriptTileSets
 {
@@ -224,7 +224,7 @@ public static class ScriptTileSets
     private static ResourceManager Resources => ApiCall.Current<ResourceManager>();
 }
 
-/// <summary>Tiles painted on the entity a <see cref="TileMap"/> is on: scripts of other languages call them
+/// <summary>Tiles painted on the entity a <see cref="TileMap2D"/> is on: scripts of other languages call them
 /// <c>Tiles.SetTile</c> and so on, the map's handle first.</summary>
 [ScriptApi(Name = "Tiles")]
 public static class TileExtensions

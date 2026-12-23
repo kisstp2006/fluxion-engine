@@ -49,8 +49,8 @@ internal readonly struct CompiledBinding
         {
             InputBindingKind.Key => KeyBits.TryIndex(binding.Key, out var index) ? index : NoSource,
             InputBindingKind.MouseButton => (uint)binding.MouseButton < Mouse.ButtonCount ? 1 << (int)binding.MouseButton : NoSource,
-            InputBindingKind.PadButton => (uint)binding.PadButton < Pads.ButtonCount ? 1 << (int)binding.PadButton : NoSource,
-            _ => (uint)binding.PadAxis < Pads.AxisCount ? (int)binding.PadAxis : NoSource,
+            InputBindingKind.PadButton => (uint)binding.PadButton < Gamepads.ButtonCount ? 1 << (int)binding.PadButton : NoSource,
+            _ => (uint)binding.PadAxis < Gamepads.AxisCount ? (int)binding.PadAxis : NoSource,
         };
     }
 

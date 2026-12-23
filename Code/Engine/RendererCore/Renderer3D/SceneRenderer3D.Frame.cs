@@ -36,7 +36,7 @@ public sealed partial class SceneRenderer3D
             : viewing ? scene is not null && scene.TryCamera(ViewOf, out cameraEntity, out lens, out placed)
             : scene is not null && scene.TryFindCamera(out cameraEntity, out lens, out placed);
         if (capturing is not null) (lens, placed) = (capturing.Lens, capturing.Placed);
-        _background = scene?.Background ?? new World3D().Background;
+        _background = scene?.Background ?? new Background3D().Color;
         if (world is null || scene is null || !hasCamera)
         {
             ClearOnly(target);
@@ -318,7 +318,7 @@ public sealed partial class SceneRenderer3D
         _sky.Active ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity;
 
     /// <summary>The frame's light and how it is exposed and pictured, from the world's <see cref="Environment3D"/> and
-    /// <see cref="World3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
+    /// <see cref="Background3D"/>, the camera's <see cref="Exposure3D"/> and the renderer's output.</summary>
     private void WriteLighting(GameWorld world, in Environment3D environment, Entity cameraEntity, in Camera3D lens)
     {
         var exposure = Capture is { } capturing ? Exposure3D.At(capturing.Ev100) : cameraEntity.TryGet<Exposure3D>(out var given) ? given.Value : new Exposure3D();
@@ -347,7 +347,7 @@ public sealed partial class SceneRenderer3D
             Ambient = new Vector4(Ambient(environment), 0),
             TileGrid = new Vector4(TilesAcross, TilesDown, _texelsPerTile, TilePixels),
             DepthGrid = new Vector4(near, far, DepthBins, 1 / (far - near)),
-            ExposureSettings = new Vector4(manual, exposure.Compensation, exposure.MinimumEv100, exposure.MaximumEv100),
+            ExposureSettings = new Vector4(manual, exposure.Compensation, exposure.MinEv100, exposure.MaxEv100),
             Adaptation = new Vector4(exposure.AdaptToBright, exposure.AdaptToDark, _meteredBefore ? world.Time.UnscaledDelta : 0, (float)exposure.Metering),
             LocalExposure = new Vector4(exposure.HighlightContrast, exposure.ShadowContrast, exposure.Detail, LocalStops),
             LocalGrid = new Vector4(_localWidth, _localHeight, LocalDepth, _localWidth * _localHeight * LocalDepth * 2),

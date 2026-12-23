@@ -48,8 +48,8 @@ static class Views
               $"{path}: and a sprite showing it shows what it sees, the red box {Said(shown)}");
         var beside = Middle(stage, picture, new Vector3(1.5f, 0, 0));
         check(Limit.AtMost(Vector3.Distance(beside, WallColour), 0.02), $"{path}: and the wall beside it, the main camera seeing no box {Said(beside)}");
-        camera.Get<RenderView3D>().Value.Active = false;
-        box.Destroy();
+        camera.Get<RenderView3D>().Value.Enabled = false;
+        box.Despawn();
         shown = Middle(stage, Draw(stage, 3), Vector3.Zero);
         check(Limit.Above(shown.X, 0.3) && Limit.Below(shown.Y, shown.X / 4), $"{path}: a view that rests shows the last picture it drew {Said(shown)}");
         camera.Remove<RenderView3D>();
@@ -123,7 +123,7 @@ static class Views
         {
             var screen = Quad(stage, "screen", default, Vector3.Zero, ScreenSize);
             // A nit of the screen's white, which the stage's exposure shows as one.
-            screen.Add(new World2D { Width = Side, Height = Side, Energy = 1 / Fluxion.Renderer3D.WorldScreens3D.WhiteNits });
+            screen.Add(new RenderView2D { Width = Side, Height = Side, Intensity = 1 / Fluxion.Renderer3D.WorldScreens3D.WhiteNits });
             graphics.Views.Publish(screen.Id, drawn, Side, Side);
             var picture = Draw(stage, 3);
             var (left, right) = (Middle(stage, picture, new Vector3(-ScreenSize / 4, 0, 0)), Middle(stage, picture, new Vector3(ScreenSize / 4, 0, 0)));

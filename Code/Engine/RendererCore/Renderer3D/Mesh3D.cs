@@ -94,7 +94,7 @@ public sealed partial class Mesh3D
     public int LightmapTexels { get; init; }
 
     /// <summary>This mesh with lightmap UVs of its own, its vertices split where its charts meet, made for a lightmap of
-    /// <paramref name="texelsPerUnit"/> texels a unit of it (<see cref="LightmapGI.TexelsPerUnit"/>); itself where it has
+    /// <paramref name="texelsPerUnit"/> texels a unit of it (<see cref="LightmapGI3D.TexelsPerUnit"/>); itself where it has
     /// them already.</summary>
     public Mesh3D Unwrapped(float texelsPerUnit = 8) => LightmapUvs is not null ? this : LightmapUnwrap3D.Unwrap(this, texelsPerUnit);
 

@@ -24,8 +24,8 @@ public struct Text2D
     public float LineSpacing = 1;
     /// <summary>Lines break at the last space before this width; nought breaks them only where the words do.</summary>
     public float WrapWidth;
-    public short Layer;
-    public float Order;
+    [SavedAs("layer")] public short SortLayer;
+    [SavedAs("order")] public float SortOrder;
     public bool Visible = true;
 
     public Text2D() { }

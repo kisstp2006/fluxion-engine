@@ -61,8 +61,8 @@ internal sealed class ReflectMirrors : GameSystem
         var aspect = (float)view.Width / view.Height;
         var half = mirror.Size / 2;
         var reach = MathF.Max(half.Y + MathF.Abs(head.Y), (half.X + MathF.Abs(head.X)) / aspect);
-        view.Active = head.Z > Nearest && reach < Flattest * head.Z && Sees(eyes, placed.Position, half.Length());
-        if (!view.Active) return;
+        view.Enabled = head.Z > Nearest && reach < Flattest * head.Z && Sees(eyes, placed.Position, half.Length());
+        if (!view.Enabled) return;
 
         ref var lens = ref camera.Get<Camera3D>().Value;
         (lens.FieldOfView, lens.Near) = (2 * MathF.Atan(reach / head.Z), head.Z);

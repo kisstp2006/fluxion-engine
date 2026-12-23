@@ -230,7 +230,7 @@ static class Fog
     {
         using var stage = Foggy(graphics, files, path, out _);
         Wall(stage);
-        stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume { Size = new Vector3(2), Density = 0.5f, Color = Color.White, EdgeFade = 0 });
+        stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume3D { Size = new Vector3(2), Density = 0.5f, Color = Color.White, EdgeFade = 0 });
         var picture = Draw(stage);
         Finite(picture, $"{path}, a fog volume", check);
         var inside = At(stage, picture, Middle(stage));
@@ -247,7 +247,7 @@ static class Fog
         using var stage = Foggy(graphics, files, path, out _);
         Wall(stage);
         stage.World.Spawn(Transform3D.At(0, 0, 2.5f),
-            new FogVolume { Size = new Vector3(2), Density = Density, Color = Color.White, EdgeFade = 0, EmissionColor = Color.White, EmissionIntensity = Glowing });
+            new FogVolume3D { Size = new Vector3(2), Density = Density, Color = Color.White, EdgeFade = 0, EmissionColor = Color.White, EmissionIntensity = Glowing });
         var seen = At(stage, Draw(stage), Middle(stage));
         var through = MathF.Exp(-2 * Density);
         var expected = new Vector3(WallLight * through + (Ambient + Glowing) * (1 - through));
@@ -261,7 +261,7 @@ static class Fog
         {
             using var stage = Foggy(graphics, files, path, out _);
             Wall(stage);
-            stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume { Size = new Vector3(2), Density = 1, Color = Color.White, EdgeFade = 0, Shape = shape });
+            stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume3D { Size = new Vector3(2), Density = 1, Color = Color.White, EdgeFade = 0, Shape = shape });
             return At(stage, Draw(stage), stage.PixelOf(new Vector3(1.8f, 1.8f, 0)), 1).Y - WallLight;
         }
         var (box, ellipsoid) = (FogAt(FogShape3D.Box), FogAt(FogShape3D.Ellipsoid));
@@ -273,7 +273,7 @@ static class Fog
     {
         using var stage = Foggy(graphics, files, path, out _);
         Wall(stage);
-        stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume
+        stage.World.Spawn(Transform3D.At(0, 0, 2.5f), new FogVolume3D
         {
             Size = new Vector3(4, 4, 2), Density = 1, Color = Color.White, EdgeFade = 0, NoiseStrength = 1, NoiseScale = 0.5f, Wind = new Vector3(3, 0, 0),
         });
@@ -413,7 +413,7 @@ static class Fog
         {
             using var stage = Foggy(graphics, files, path, out var environment);
             Wall(stage);
-            if (box) stage.World.Spawn(Transform3D.At(0, 0, BoxZ), new FogVolume { Size = new Vector3(2), Density = BoxDensity, Color = Color.White, EdgeFade = 0 });
+            if (box) stage.World.Spawn(Transform3D.At(0, 0, BoxZ), new FogVolume3D { Size = new Vector3(2), Density = BoxDensity, Color = Color.White, EdgeFade = 0 });
             else FogOn(environment, Density);
             if (pane)
             {

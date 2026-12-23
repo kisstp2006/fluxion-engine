@@ -16,22 +16,22 @@ internal sealed partial class ControlTree
     {
         if (entity.TryGet<Button>(out var button) && !button.Value.Disabled)
         {
-            if (held && !wasHeld) entity.Send(new UiButtonDown());
-            if (!held && wasHeld) entity.Send(new UiButtonUp());
+            if (held && !wasHeld) entity.Send(new Button.Down());
+            if (!held && wasHeld) entity.Send(new Button.Up());
             if (clicked)
             {
                 if (button.Value.ToggleMode)
                 {
-                    var pressed = button.Value.ButtonPressed = !button.Value.ButtonPressed;
-                    entity.Send(new UiToggled(pressed));
+                    var pressed = button.Value.Checked = !button.Value.Checked;
+                    entity.Send(new Button.Toggled(pressed));
                 }
-                entity.Send(new UiPressed());
+                entity.Send(new Button.Pressed());
             }
         }
         else if (clicked && entity.TryGet<CheckBox>(out var check) && !check.Value.Disabled)
         {
             var isChecked = check.Value.Checked = !check.Value.Checked;
-            entity.Send(new UiToggled(isChecked));
+            entity.Send(new Button.Toggled(isChecked));
         }
 
         if (entity.TryGet<Slider>(out var slider) && !slider.Value.Disabled)
@@ -59,7 +59,7 @@ internal sealed partial class ControlTree
                 if (next != value.Value)
                 {
                     slider.Value.Value = next;
-                    entity.Send(new UiValueChanged(next));
+                    entity.Send(new Slider.ValueChanged(next));
                 }
             }
         }
@@ -69,9 +69,9 @@ internal sealed partial class ControlTree
             if (ui.TextChanged(id) && ui.TextValueOf(id, out var text))
             {
                 _text.Set(entity.Id, ControlTexts.Member.Text, text.ToString());
-                entity.Send(new UiTextChanged());
+                entity.Send(new LineEdit.TextChanged());
             }
-            if (ui.TextSubmitted(id)) entity.Send(new UiTextSubmitted());
+            if (ui.TextSubmitted(id)) entity.Send(new LineEdit.Submitted());
         }
 
         if (entity.TryGet<TabContainer>(out var tabs) && _tabCounts.TryGetValue(entity.Id, out var count))
@@ -81,7 +81,7 @@ internal sealed partial class ControlTree
             {
                 if (!ui.IsElementReleased(TabId(entity, index, tabId)) || tabs.Value.Current == index) continue;
                 tabs.Value.Current = (ushort)index;
-                entity.Send(new UiTabChanged(index));
+                entity.Send(new TabContainer.TabChanged(index));
                 break;
             }
         }

@@ -35,8 +35,8 @@ internal static class GraphGame
         var ticks = Add(update, "ticks", null, null, version == 2 ? 2 : 1);
         update.Link(elapsed, "then", ticks, "in");
 
-        // On each TimerTimeout its entity hears: heard += 1.
-        var handler = new Function { Name = "OnTimeout", Kind = FunctionKind.Handler, Event = "TimerTimeout" };
+        // On each Timer.Timeout its entity hears: heard += 1.
+        var handler = new Function { Name = "OnTimeout", Kind = FunctionKind.Handler, Event = "Timer.Timeout" };
         graph.Functions.Add(handler);
         var heard = Add(handler, "heard", null, null, 1);
         handler.Link(handler.Add("entry"), "then", heard, "in");
@@ -86,7 +86,7 @@ internal static class GraphGame
             last = set;
         }
         var pad = Node(update, "var.set", "pad");
-        update.Link(Node(update, "call", "Pads.IsConnected").Set("slot", -1), "value", pad, "value");
+        update.Link(Node(update, "call", "Gamepads.IsConnected").Set("slot", -1), "value", pad, "value");
         update.Link(last, "then", pad, "in");
         var fingers = Node(update, "var.set", "fingers");
         update.Link(Node(update, "call", "Touch.Count"), "value", fingers, "value");

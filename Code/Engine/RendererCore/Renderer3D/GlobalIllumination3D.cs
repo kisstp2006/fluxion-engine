@@ -47,14 +47,14 @@ public struct GlobalIllumination3D
     /// <summary>How far a reflection is followed, in metres.</summary>
     public float ReflectionDistance = 30;
     /// <summary>The roughest surface a traced reflection is followed on; rougher ones read the probes alone.</summary>
-    public float RoughestReflection = 0.6f;
+    [SavedAs("roughest_reflection")] public float MaxReflectionRoughness = 0.6f;
 
     public GlobalIllumination3D() { }
 }
 
 /// <summary>The light from everywhere at every pixel inside a box of the world, beside a transform: a grid of probes
 /// over the box, each holding how lit a surface facing any way is there, eight read round each pixel, only those that
-/// see it. Baked with the world's <see cref="LightmapGI"/>; realtime, lit again every frame from what its probes' rays
+/// see it. Baked with the world's <see cref="LightmapGI3D"/>; realtime, lit again every frame from what its probes' rays
 /// met at the bake. Its box is along the world's axes.</summary>
 [Component(Name = "ProbeVolume3D", SnakeCaseFields = true)]
 public struct ProbeVolume3D
@@ -90,7 +90,7 @@ public struct ProbeVolume3D
 /// (<see cref="GiMode3D.Static"/>) held in a lightmap over their lightmap UVs, and in the world's
 /// <see cref="ProbeVolume3D"/>s for what moves. The first one found with its data is the world's.</summary>
 [Component(Name = "LightmapGI", SnakeCaseFields = true)]
-public struct LightmapGI
+public struct LightmapGI3D
 {
     public enum MaxSizeLevel : byte { X512, X1024, X2048, X4096, X8192 }
     public enum QualityLevel : byte { Low, Medium, High, Ultra }
@@ -98,7 +98,7 @@ public struct LightmapGI
     /// <summary>What was baked.</summary>
     public Handle<Lightmap3D> Data;
     /// <summary>What its light is multiplied by.</summary>
-    public float Energy = 1;
+    [SavedAs("energy")] public float Intensity = 1;
     /// <summary>How many texels a unit of surface has, across.</summary>
     public float TexelsPerUnit = 8;
     public MaxSizeLevel MaxSize = MaxSizeLevel.X2048;
@@ -109,7 +109,7 @@ public struct LightmapGI
     /// <summary>How far apart the probes that light what moves are, in metres.</summary>
     public float ProbeSpacing = 2;
 
-    public LightmapGI() { }
+    public LightmapGI3D() { }
 
     public readonly int MaxTexels => 512 << (int)MaxSize;
     public readonly int Rays => 16 << (2 * (int)Quality);

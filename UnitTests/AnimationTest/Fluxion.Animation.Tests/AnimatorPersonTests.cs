@@ -165,7 +165,7 @@ internal static class AnimatorPersonTests
     {
         var it = MakePerson();
         var passes = 0;
-        it.World.Messages.Connect(it.Root.Id, (Entity _, in AnimatorIKPass pass) => passes += pass.Layer == 0 ? 1 : 0);
+        it.World.Messages.Connect(it.Root.Id, (Entity _, in Animator.IKPass pass) => passes += pass.Layer == 0 ? 1 : 0);
         it.World.Step();
         Check(passes == 1 && it.Animator.Runtime!.HasIkPass, "told of its IK pass");
         var goal = new Vector3(0.1f, 0.4f, 0.2f);

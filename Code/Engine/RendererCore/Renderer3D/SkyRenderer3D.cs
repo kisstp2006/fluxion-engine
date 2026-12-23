@@ -187,7 +187,7 @@ internal sealed class SkyRenderer3D : IDisposable
         var eyeRadius = _model.Bottom + MathF.Max(eyeHeight, LeastEyeHeight) / MetresPerKilometre;
         var block = new SkyBlock
         {
-            Planet = new Vector4(_model.Bottom, _model.Top, eyeRadius, MathF.Max(sky.AerialRange, 1)),
+            Planet = new Vector4(_model.Bottom, _model.Top, eyeRadius, MathF.Max(sky.AerialRangeKm, 1)),
             Rayleigh = new Vector4(_model.Rayleigh, 1 / AtmosphereModel.RayleighScaleHeight),
             MieScattering = new Vector4(_model.MieScattering, 1 / AtmosphereModel.MieScaleHeight),
             MieExtinction = new Vector4(_model.MieExtinction, _model.MieAnisotropy),

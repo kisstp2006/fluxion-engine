@@ -41,7 +41,7 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
             {
                 var controller = World.EntityOf(chunk.Entities[row]);
                 if (_tracking.Hand(chunk.Column<XrController3D>(1)[row].Hand).Bare && !HasParts(controller))
-                    _without.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].Layers));
+                    _without.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].RenderLayers));
             }
         foreach (var (controller, layers) in _without) AddParts(controller, layers);
         _without.Clear();
@@ -116,7 +116,7 @@ internal sealed class DrawXrHands(ResourceManager resources) : GameSystem
         }
 
         void Add(HandJoint from, HandJoint to, Handle<Mesh3D> mesh) =>
-            World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { Layers = layers, GiMode = GiMode3D.Off, Visible = false })
+            World.Spawn(new Transform3D(), new XrHandPart3D { From = from, To = to }, MeshInstance3D.Of(mesh) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false })
                  .SetParent(controller);
     }
 

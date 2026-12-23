@@ -47,7 +47,7 @@ internal sealed class DecalList3D : IDisposable
     private long[] _seen = new long[FirstCapacity];
     private int[] _number = new int[FirstCapacity];
     private Transform3D[] _placedWas = new Transform3D[FirstCapacity];
-    private Decal[] _decalWas = new Decal[FirstCapacity];
+    private Decal3D[] _decalWas = new Decal3D[FirstCapacity];
     private float[] _fadeWas = new float[FirstCapacity];
     private Vector4[] _sphereOf = new Vector4[FirstCapacity];
     private float[] _records = new float[FloatsPerRow];
@@ -108,10 +108,10 @@ internal sealed class DecalList3D : IDisposable
         CameraView3D.Planes(camera.PlainViewProjection, planes);
         var viewRow = LightList.ViewDepthRow(camera.View);
         var visible = 0;
-        foreach (var chunk in world.Entities.Query<Transform3D, Decal>())
+        foreach (var chunk in world.Entities.Query<Transform3D, Decal3D>())
         {
             var places = chunk.Column<Transform3D>(0);
-            var decals = chunk.Column<Decal>(1);
+            var decals = chunk.Column<Decal3D>(1);
             var entities = chunk.Entities;
             for (var row = 0; row < decals.Length; row++)
             {
@@ -260,13 +260,13 @@ internal sealed class DecalList3D : IDisposable
         for (var slot = 0; slot < _slotsUsed; slot++) _fadeWas[slot] = float.NaN;
     }
 
-    private bool Changed(int slot, in Transform3D placed, in Decal decal, float fade)
+    private bool Changed(int slot, in Transform3D placed, in Decal3D decal, float fade)
     {
         var was = decal;
         was.Age = 0;
         if (fade == _fadeWas[slot] && placed.Position == _placedWas[slot].Position && placed.Rotation == _placedWas[slot].Rotation
             && placed.Scale == _placedWas[slot].Scale
-            && MemoryMarshal.AsBytes(new ReadOnlySpan<Decal>(in was)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<Decal>(in _decalWas[slot]))))
+            && MemoryMarshal.AsBytes(new ReadOnlySpan<Decal3D>(in was)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<Decal3D>(in _decalWas[slot]))))
             return false;
         _placedWas[slot] = placed;
         _decalWas[slot] = was;
@@ -276,7 +276,7 @@ internal sealed class DecalList3D : IDisposable
 
     /// <summary>A decal's eight texels: the world into its box's -1 to 1 (three rows), its colour and the colour's blend,
     /// its pictures, its numbers and each channel's blend, every blend faded; and its sphere.</summary>
-    private void Write(int slot, in Transform3D placed, in Decal decal, float fade)
+    private void Write(int slot, in Transform3D placed, in Decal3D decal, float fade)
     {
         var record = _records.AsSpan(slot * FloatsPerDecal, FloatsPerDecal);
         record.Clear();
@@ -292,14 +292,14 @@ internal sealed class DecalList3D : IDisposable
         record.Put(DecalTexel.X, x);
         record.Put(DecalTexel.Y, y);
         record.Put(DecalTexel.Z, z);
-        var colour = decal.Color.LinearRgb;
-        record.Put(DecalTexel.Color, new Vector4(colour, Math.Clamp(decal.Color.A, 0, 1) * fade));
+        var colour = decal.Tint.LinearRgb;
+        record.Put(DecalTexel.Color, new Vector4(colour, Math.Clamp(decal.Tint.A, 0, 1) * fade));
         record.Put(DecalTexel.Maps, new Vector4(_materials.CodeOf(decal.Texture), _materials.CodeOf(decal.NormalTexture), _materials.CodeOf(decal.SurfaceTexture),
             _materials.CodeOf(decal.EmissionTexture)));
         var order = Math.Clamp(decal.SortOrder - LeastOrder, 0, OrderLevels - 1);
         record.Put(DecalTexel.Surface, new Vector4(Math.Clamp(decal.Roughness, 0, 1), Math.Clamp(decal.Metallic, 0, 1), Math.Clamp(decal.NormalBlend, 0, 1) * fade,
             (float)order * Numbers + _number[slot]));
-        var emission = decal.Emission.LinearRgb * MathF.Max(decal.EmissionIntensity, 0);
+        var emission = decal.EmissionColor.LinearRgb * MathF.Max(decal.EmissionIntensity, 0);
         record.Put(DecalTexel.Emission, new Vector4(emission, Math.Clamp(decal.EmissionBlend, 0, 1) * fade));
         record.Put(DecalTexel.Blends, new Vector4(Math.Clamp(decal.RoughnessBlend, 0, 1) * fade, Math.Clamp(decal.MetallicBlend, 0, 1) * fade,
             Math.Clamp(decal.OcclusionBlend, 0, 1) * fade, SideOf(decal)));
@@ -315,7 +315,7 @@ internal sealed class DecalList3D : IDisposable
 
     /// <summary>The texels across the picture the decal's level of detail is reckoned by: its colour's, or the first it
     /// has; the array's layer on a device without bindless pictures.</summary>
-    private float SideOf(in Decal decal)
+    private float SideOf(in Decal3D decal)
     {
         var handle = !decal.Texture.IsNone ? decal.Texture : !decal.SurfaceTexture.IsNone ? decal.SurfaceTexture
             : !decal.NormalTexture.IsNone ? decal.NormalTexture : decal.EmissionTexture;

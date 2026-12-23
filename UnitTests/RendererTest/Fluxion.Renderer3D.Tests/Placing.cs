@@ -44,7 +44,7 @@ static class Placing
                 case 5 when one.Has<MeshInstance3D>(): one.Remove<MeshInstance3D>(); break;
                 case 5: one.Add(MeshInstance3D.Of(meshes[0])); break;
                 case 6:
-                    one.Destroy();
+                    one.Despawn();
                     things.RemoveAll(thing => !thing.IsAlive);
                     while (things.Count < Things) Add();
                     break;
@@ -109,7 +109,7 @@ static class Placing
             transforms.TryResolve(thing.Id, thing.Get<Transform3D>().Value, 1, out var placed);
             var instance = thing.Get<MeshInstance3D>().Value;
             var right = slots.TryGetValue(thing.Id, out var slot) && scene.WorldAt(slot) == placed.Matrix
-                && scene.Instances[slot].Layers == (instance.Visible ? instance.Layers : 0)
+                && scene.Instances[slot].Layers == (instance.Visible ? instance.RenderLayers : 0)
                 && scene.Instances[slot].Material == (thing.Has<Material3D>() ? (uint)stage.Resources.Get(thing.Get<Material3D>().Value.Material)!.GpuIndex : GpuConstants.NoMaterial);
             check(right, $"{when}: {thing} is placed as it stands");
         }

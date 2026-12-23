@@ -83,7 +83,7 @@ public sealed class DrawPhysicsViews3D : GameSystem
         {
             ref var body = ref World.Entities.Find<RigidBody3D>(at);
             if (!Unsafe.IsNullRef(ref body))
-                return body.Type switch { BodyKind3D.Static => Color.Green, BodyKind3D.Kinematic => Color.Blue, _ => Color.Orange };
+                return body.Kind switch { BodyKind3D.Static => Color.Green, BodyKind3D.Kinematic => Color.Blue, _ => Color.Orange };
             if (World.Entities.Has<Area3D>(at)) return Color.Cyan;
         }
         return Color.Green;
@@ -149,7 +149,7 @@ public sealed class DrawPhysicsViews3D : GameSystem
             for (var row = 0; row < bodies.Length; row++)
             {
                 ref readonly var body = ref bodies[row];
-                if (body.Type == BodyKind3D.Static || !_transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
+                if (body.Kind == BodyKind3D.Static || !_transforms.TryResolve(entities[row], places[row], alpha, out var placed)) continue;
                 pen.Cross(placed.Position, Reach, Color.Yellow);
                 var travel = body.LinearVelocity * ArrowSeconds;
                 if (travel.LengthSquared() > LeastArrow * LeastArrow) pen.Arrow(placed.Position, placed.Position + travel, Color.Yellow);

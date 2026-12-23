@@ -11,7 +11,7 @@ using Fluxion.Core.Spatial;
 using Fluxion.Core.World;
 using Fluxion.Renderer2D;
 using static Fluxion.Animation.Tests.Checks;
-using Finished = Fluxion.Animation.Players.AnimationFinished;
+using Finished = Fluxion.Animation.Players.AnimationPlayer.AnimationFinished;
 
 namespace Fluxion.Animation.Tests;
 
@@ -72,7 +72,7 @@ internal static class PlayerTests
         child.SetParent(root);
         child.Name = "Child";
         var heard = new Heard();
-        world.Messages.Connect(root.Id, (Entity _, in AnimationStarted _) => heard.Started++);
+        world.Messages.Connect(root.Id, (Entity _, in AnimationPlayer.AnimationStarted _) => heard.Started++);
         world.Messages.Connect(root.Id, (Entity _, in Finished said) =>
         {
             heard.Finished++;

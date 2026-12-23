@@ -91,7 +91,7 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
         else if (Headset is { } headset) TakeFrame(headset, tracking);
         tracking?.Fill(Headset);
         if (tracking is not null) tracking.PointingHand = _flat.Pointer.Hand;
-        if (settings.ControllersAsGamepad) application.Input.Pads.ReadHeadset(Headset?.AsPad() ?? default);
+        if (settings.ControllersAsGamepad) application.Input.Gamepads.ReadHeadset(Headset?.AsPad() ?? default);
     }
 
     private void TakeFrame(XrHeadset headset, XrTracking3D? tracking)

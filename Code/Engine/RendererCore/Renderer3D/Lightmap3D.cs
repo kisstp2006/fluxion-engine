@@ -5,7 +5,7 @@ using Fluxion.Id;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>What a <see cref="LightmapGI"/> baked: the light from everywhere on the still meshes, as linear spherical
+/// <summary>What a <see cref="LightmapGI3D"/> baked: the light from everywhere on the still meshes, as linear spherical
 /// harmonics of the first order a texel (light from all round and its lean along x, y and z, for each of red, green
 /// and blue: a surface's own normal map picks its share), over each instance's lightmap UVs placed in one picture; and
 /// the probes of the world's <see cref="ProbeVolume3D"/>s as the bake lit them.</summary>

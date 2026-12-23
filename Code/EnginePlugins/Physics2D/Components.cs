@@ -4,7 +4,7 @@ using Fluxion.Ecs;
 namespace Fluxion.Plugins.Physics2D;
 
 /// <summary>How a body moves: never, as it is told, or as it is pushed.</summary>
-public enum BodyKind : byte { Static, Kinematic, Dynamic }
+public enum BodyKind2D : byte { Static, Kinematic, Dynamic }
 
 /// <summary>How a fast body is kept from passing through a thin one.</summary>
 public enum ContinuousDetection : byte { Disabled, CastRay, CastShape }
@@ -14,7 +14,7 @@ public enum ContinuousDetection : byte { Disabled, CastRay, CastShape }
 [Component(Name = "RigidBody2D", SnakeCaseFields = true)]
 public struct RigidBody2D
 {
-    public BodyKind Type = BodyKind.Dynamic;
+    [SavedAs("type")] public BodyKind2D Kind = BodyKind2D.Dynamic;
     /// <summary>Units a second.</summary>
     public Vector2 LinearVelocity;
     /// <summary>Radians a second, clockwise on screen.</summary>
@@ -24,22 +24,22 @@ public struct RigidBody2D
     /// <summary>How much of its spin it loses a second; below nought, the world's.</summary>
     public float AngularDamp = -1;
     public float GravityScale = 1;
-    public bool FixedRotation;
+    [SavedAs("fixed_rotation")] public bool LockRotation;
     public bool CanSleep = true;
-    public ContinuousDetection ContinuousCd;
+    [SavedAs("continuous_cd")] public ContinuousDetection ContinuousDetection;
 
     public RigidBody2D() { }
 }
 
 /// <summary>What a collider is shaped like.</summary>
-public enum ColliderShape : byte { Rectangle, Circle, Capsule }
+public enum ColliderShape2D : byte { Rectangle, Circle, Capsule }
 
 /// <summary>A shape: of the body on its entity, of the nearest body above it, or a static body of its own. A size of
 /// nought is its sprite's.</summary>
 [Component(Name = "Collider2D", SnakeCaseFields = true)]
 public struct Collider2D
 {
-    public ColliderShape Shape;
+    public ColliderShape2D Shape;
     /// <summary>Half its width and height: a rectangle's, and a capsule's height.</summary>
     public Vector2 Extents;
     /// <summary>A circle's, and a capsule's.</summary>
@@ -71,4 +71,4 @@ public readonly record struct Contact2D(EntityId A, EntityId B, bool Sensor)
 
 /// <summary>What a ray met first: the object its collider belongs to, the collider, where, the way the surface faces,
 /// and how far along the ray.</summary>
-public readonly record struct RayHit2D(EntityId Collider, EntityId Shape, Vector2 Point, Vector2 Normal, float Fraction);
+public readonly record struct RayHit2D(EntityId Body, EntityId Collider, Vector2 Point, Vector2 Normal, float Fraction);

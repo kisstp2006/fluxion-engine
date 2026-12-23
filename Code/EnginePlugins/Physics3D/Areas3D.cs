@@ -152,13 +152,13 @@ public sealed partial class PhysicsWorld3D
         var messages = World.Messages;
         if (between.IsArea)
         {
-            if (first) messages.Send(between.Area, new Area3DAreaEntered(between.Object));
-            messages.Send(between.Area, new Area3DAreaShapeEntered(between.Object, other, local));
+            if (first) messages.Send(between.Area, new Area3D.AreaEntered(between.Object));
+            messages.Send(between.Area, new Area3D.AreaColliderEntered(between.Object, other, local));
         }
         else
         {
-            if (first) messages.Send(between.Area, new Area3DBodyEntered(between.Object));
-            messages.Send(between.Area, new Area3DBodyShapeEntered(between.Object, other, local));
+            if (first) messages.Send(between.Area, new Area3D.BodyEntered(between.Object));
+            messages.Send(between.Area, new Area3D.BodyColliderEntered(between.Object, other, local));
         }
     }
 
@@ -174,13 +174,13 @@ public sealed partial class PhysicsWorld3D
         var messages = World.Messages;
         if (between.IsArea)
         {
-            messages.Send(between.Area, new Area3DAreaShapeExited(between.Object, other, local));
-            if (last) messages.Send(between.Area, new Area3DAreaExited(between.Object));
+            messages.Send(between.Area, new Area3D.AreaColliderExited(between.Object, other, local));
+            if (last) messages.Send(between.Area, new Area3D.AreaExited(between.Object));
         }
         else
         {
-            messages.Send(between.Area, new Area3DBodyShapeExited(between.Object, other, local));
-            if (last) messages.Send(between.Area, new Area3DBodyExited(between.Object));
+            messages.Send(between.Area, new Area3D.BodyColliderExited(between.Object, other, local));
+            if (last) messages.Send(between.Area, new Area3D.BodyExited(between.Object));
         }
     }
 

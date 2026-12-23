@@ -130,7 +130,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     using var application = Make();
     application.SetState(new Empty());
     var world = application.State!.World;
-    var map = world.Spawn(Transform2D.At(0, 0), new TileMap());
+    var map = world.Spawn(Transform2D.At(0, 0), new TileMap2D());
     // A 3 by 2 block, a lone full tile and a slope; the picture-only tile makes nothing.
     for (var x = 0; x < 3; x++)
         for (var y = 0; y < 2; y++) map.PaintTile(x, y, 0, 0);
@@ -153,7 +153,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     var physics = world.ModuleOrAdd<PhysicsWorld2D>();
     var maps = world.Module<TileMaps>();
     var solid = graphics.AddTileSet("tiles.tileset", SolidTiles);
-    var map = world.Spawn(Transform2D.At(0, 0), TileMap.Of(solid));
+    var map = world.Spawn(Transform2D.At(0, 0), TileMap2D.Of(solid));
     map.SetTile(-1, -1, TileCell.At(0, 0, 0));
     map.SetTile(0, 0, TileCell.At(0, 0, 0));
     map.SetTile(1024, 1024, TileCell.At(0, 0, 0));
@@ -171,7 +171,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     map.SetTile(2, 0, TileCell.At(0, 3, 0));
     physics.Sync();
     Check(physics.BodyCount == 1 && physics.Physics.ShapeCount == 1, $"two solid tiles side by side are one box on one body: {physics.BodyCount} bodies, {physics.Physics.ShapeCount} shapes");
-    Check(physics.CastRay(new Vector2(8, -8), new Vector2(8, 24)) is { } hit && hit.Collider == map.Id && hit.Shape == map.Id, "a ray stops at the tiles, and names the map");
+    Check(physics.CastRay(new Vector2(8, -8), new Vector2(8, 24)) is { } hit && hit.Body == map.Id && hit.Collider == map.Id, "a ray stops at the tiles, and names the map");
     Check(physics.CastRay(new Vector2(40, -8), new Vector2(40, 24)) is null, "a tile its set says nothing of stops nothing");
 
     // As a script casts it, through the scripting API: a hit is a record whose collider is the entity's handle, and
@@ -184,7 +184,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     var struck = world.AddSystem(new RayProbe(castRay, new Vector2(8, -8), new Vector2(8, 24)));
     var missed = world.AddSystem(new RayProbe(castRay, new Vector2(40, -8), new Vector2(40, 24)));
     world.Step();
-    Check(struck.Hit.Collider == map.Id && struck.Hit.Point.Y == 0 && struck.Hit.Normal == new Vector2(0, -1) && missed.Hit.Collider.IsNone,
+    Check(struck.Hit.Body == map.Id && struck.Hit.Point.Y == 0 && struck.Hit.Normal == new Vector2(0, -1) && missed.Hit.Body.IsNone,
           $"and a script's ray gives the entity it met, where and which way: {struck.Hit}");
 
     // The tiles and the debug drawing as a script of another language calls them: the map by its handle.
@@ -206,7 +206,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     world.RemoveSystem(painter);
 
     // A tile set as a script loads it: a resource of its type, held by its handle as a map holds it.
-    Check(tilesApi.Types.Single(type => type.Name == "TileMap").Fields.Single(field => field.Name == "TileSet").Type == "handle"
+    Check(tilesApi.Types.Single(type => type.Name == "TileMap2D").Fields.Single(field => field.Name == "TileSet").Type == "handle"
           && TileFunction("TileSets.Load").Result == "handle" && TileFunction("TileSets.State").Parameters[0].Type == "handle",
           "a tile set is in the scripting API as a resource of its type, and a map's set as its handle");
     var loader = world.AddSystem(new TileSetProbe(TileFunction("TileSets.Load"), TileFunction("TileSets.State")));
@@ -227,7 +227,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     var frameBytes = GC.GetAllocatedBytesForCurrentThread() - before;
     Check(frameBytes == 0, $"a frame of tiles takes no memory, and this took {frameBytes} bytes");
 
-    map.Destroy();
+    map.Despawn();
     application.RunFrame();
     application.RunFrame();
     Check(maps.Maps.IsEmpty && physics.Physics.ShapeCount == 0, "a map's tiles go when the map does, and its bodies with them");
@@ -241,11 +241,11 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     var maps = world.Module<TileMaps>();
 
     // Used cells are the smallest rectangle round what is painted, across chunks; another map's are its own.
-    var plain = world.Spawn(Transform2D.At(0, 0), new TileMap());
+    var plain = world.Spawn(Transform2D.At(0, 0), new TileMap2D());
     Check(maps.UsedCells(plain.Id) is null && !maps.TryGetBounds(plain.Id, out _, out _), "a map with nothing painted uses no cells");
     plain.SetTile(3, 2, TileCell.At(0, 0, 0));
     plain.SetTile(-20, 40, TileCell.At(0, 0, 0));
-    world.Spawn(Transform2D.At(0, 0), new TileMap()).SetTile(100, 100, TileCell.At(0, 0, 0));
+    world.Spawn(Transform2D.At(0, 0), new TileMap2D()).SetTile(100, 100, TileCell.At(0, 0, 0));
     Check(maps.UsedCells(plain.Id) is { X: -20, Y: 2, Last: { X: 3, Y: 40 } }, $"used cells across chunks: {maps.UsedCells(plain.Id)}");
     Check(maps.TryGetBounds(plain.Id, out var topLeft, out var bottomRight) && topLeft == new Vector2(-320, 32) && bottomRight == new Vector2(64, 656),
           "and the box they fill, in the map's pixels");
@@ -255,7 +255,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
         { "fluxion_tileset": 1, "tile_size": [16, 16], "data_layers": [{ "name": "damage", "type": "int" }],
           "sources": [{ "id": 0, "tiles": [{ "at": [1, 0], "data": { "damage": 3 } }] }] }
         """);
-    var hurting = world.Spawn(Transform2D.At(100, 0), TileMap.Of(damage));
+    var hurting = world.Spawn(Transform2D.At(100, 0), TileMap2D.Of(damage));
     hurting.SetTile(2, 1, TileCell.At(0, 1, 0));
     hurting.SetTile(3, 1, TileCell.At(0, 0, 0));
     Check(maps.TileData(hurting.Id, 2, 1, "damage") == TileValue.Of(3) && maps.TileData(hurting.Id, 3, 1, "damage") == TileValue.Of(0), "a tile says its data, nought for none");
@@ -267,7 +267,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
 
     // A tile's own shape is a polygon, turned the way its cell is.
     var physics = world.ModuleOrAdd<PhysicsWorld2D>();
-    var ramp = world.Spawn(Transform2D.At(0, 400), TileMap.Of(graphics.AddTileSet("ramp.tileset", Ramp)));
+    var ramp = world.Spawn(Transform2D.At(0, 400), TileMap2D.Of(graphics.AddTileSet("ramp.tileset", Ramp)));
     ramp.SetTile(0, 0, TileCell.At(0, 0, 0));
     physics.Sync();
     // Rising to the right: at its left edge only the last pixels are solid, at its right edge all but the first.
@@ -287,7 +287,7 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     application.SetState(new Empty());
     var copy = application.State!.World;
     Scene.Load(copy, Encoding.UTF8.GetBytes(text), new SceneLoadOptions { Resources = application.Resources });
-    var loaded = copy.Find("level");
+    var loaded = copy.FindByName("level");
     var cell = loaded.TileAt(-2, 18);
     Check(cell is { Source: 1, X: 7, Y: 3 } && cell.Has(TileFlags.FlipH) && loaded.TileAt(0, 0).X == 1 && loaded.TileAt(5, 5).IsEmpty
           && copy.Module<TileMaps>().ChunkAt(loaded.Id, -1, 1) is not null, "and reads them back");
@@ -299,9 +299,9 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     application.SetState(new Empty());
     var world = application.State!.World;
     world.ModuleOrAdd<PhysicsWorld2D>().Gravity = new Vector2(0, 981);
-    var floor = world.Spawn(Transform2D.At(0, 0), TileMap.Of(application.Plugins.Service<Graphics2D>().AddTileSet("tiles.tileset", SolidTiles)));
+    var floor = world.Spawn(Transform2D.At(0, 0), TileMap2D.Of(application.Plugins.Service<Graphics2D>().AddTileSet("tiles.tileset", SolidTiles)));
     for (var x = 0; x < 10; x++) floor.PaintTile(x, 0, 0, 0);
-    var crate = world.Spawn(Transform2D.At(40, -30), new Sprite { Width = 28, Height = 28 }, new RigidBody2D(), new Collider2D());
+    var crate = world.Spawn(Transform2D.At(40, -30), new Sprite2D { Width = 28, Height = 28 }, new RigidBody2D(), new Collider2D());
     for (var frame = 0; frame < 60; frame++) application.RunFrame();
     var resting = crate.Get<Transform2D>().Value.Y + 14;
     Check(MathF.Abs(resting) < 1, $"a crate stands on the tiles: its bottom is at {resting}");
@@ -365,10 +365,10 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     application.SetState(new Empty());
     var world = application.State!.World;
     var smooth = graphics.Textures.Load(sheet);
-    world.Spawn(Transform2D.At(0, 0), Sprite.Of(smooth)).Name = "smooth";
-    world.Spawn(Transform2D.At(0, 0), Sprite.Of(graphics.Textures.Load(sheet, TextureFilter.Nearest, TextureWrap.Repeat))).Name = "sharp";
-    world.Spawn(Transform2D.At(0, 0), Sprite.Of(graphics.Textures.FromPixels(1, 1, [1, 2, 3, 4]))).Name = "painted";
-    world.Spawn(Transform2D.At(0, 0), new Sprite(), AnimatedSprite2D.Autoplaying(graphics.SpriteFrames.Load(hero), 0)).Name = "hero";
+    world.Spawn(Transform2D.At(0, 0), Sprite2D.Of(smooth)).Name = "smooth";
+    world.Spawn(Transform2D.At(0, 0), Sprite2D.Of(graphics.Textures.Load(sheet, TextureFilter.Nearest, TextureWrap.Repeat))).Name = "sharp";
+    world.Spawn(Transform2D.At(0, 0), Sprite2D.Of(graphics.Textures.FromPixels(1, 1, [1, 2, 3, 4]))).Name = "painted";
+    world.Spawn(Transform2D.At(0, 0), new Sprite2D(), AnimatedSprite2D.Autoplaying(graphics.SpriteFrames.Load(hero), 0)).Name = "hero";
     var score = world.Spawn(Transform2D.At(0, 0), new Text2D { Font = graphics.Fonts.Load(letters) });
     score.Name = "score";
     score.SetText("Ötven \"pont\"\nmegvan");
@@ -382,16 +382,16 @@ GameApplication Make(bool capture = false) => new(new GameApplicationOptions
     world = application.State!.World;
     SceneLoadOptions reading = new() { Files = application.Files, Resources = application.Resources };
     Scene.Load(world, Encoding.UTF8.GetBytes(saved), reading);
-    TextureId TextureOf(string name) => world.Find(name).Get<Sprite>().Value.Texture;
+    TextureId TextureOf(string name) => world.FindByName(name).Get<Sprite2D>().Value.Texture;
     Check(TextureOf("smooth") == smooth && TextureOf("sharp") != smooth && graphics.Textures.SizeOf(TextureOf("sharp")) == (SheetWidth, SheetHeight), "read again, they are the textures already held");
     Check(TextureOf("painted").IsNone, "one painted by code has no name to be saved by");
-    Check(world.Find("score").Text() is "Ötven \"pont\"\nmegvan" && world.Find("silent").Text().IsEmpty, "a text says what it said");
-    Check(world.Find("score").Get<Text2D>().Value.Font == graphics.Fonts.Load(letters), "in the font it had");
+    Check(world.FindByName("score").Text() is "Ötven \"pont\"\nmegvan" && world.FindByName("silent").Text().IsEmpty, "a text says what it said");
+    Check(world.FindByName("score").Get<Text2D>().Value.Font == graphics.Fonts.Load(letters), "in the font it had");
     var again = Encoding.UTF8.GetString(Scene.Save(world, options));
     Check(again == System.Text.RegularExpressions.Regex.Replace(saved, "\\s*\"texture\": null\\s*", ""), "and the scene is written the same again: " + again);
 
     // Played by name.
-    var sprite = world.Find("hero").Get<AnimatedSprite2D>();
+    var sprite = world.FindByName("hero").Get<AnimatedSprite2D>();
     sprite.Play("hit");
     Check(sprite.IsPlaying && sprite.CurrentName == "hit", "an animation is played by its name");
     for (var frame = 0; frame < 30; frame++) application.RunFrame();

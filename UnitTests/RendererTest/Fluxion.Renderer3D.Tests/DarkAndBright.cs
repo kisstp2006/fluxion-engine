@@ -78,7 +78,7 @@ static class DarkAndBright
             AmbientIntensity = scene.Ambient, AmbientColor = new Color(scene.AmbientColour.X, scene.AmbientColour.Y, scene.AmbientColour.Z),
             Fog = scene.Fog > 0, FogDensity = scene.Fog,
         });
-        stage.World.Spawn(new World3D { Background = scene.Background });
+        stage.World.Spawn(new Background3D { Color = scene.Background });
         stage.Camera.Add(new Exposure3D { AdaptToBright = 6, AdaptToDark = 6 });
         stage.Camera.Get<Camera3D>().Value = Camera3D.Perspective(MathF.PI / 3, 0.05f, 200) with { Jitter = true };
         Look(stage, new Vector3(0.4f, 1.5f, 3.6f), new Vector3(0, 1.05f, 0));
@@ -159,7 +159,7 @@ static class DarkAndBright
         var scene = stage.World.ModuleOrAdd<Scene3D>();
         scene.DebugView = DebugView3D.Albedo;
         var with = draw(2);
-        foreach (var entity in character) entity.Destroy();
+        foreach (var entity in character) entity.Despawn();
         var without = draw(2);
         scene.DebugView = DebugView3D.None;
         var (wide, high) = ((int)width, (int)height);

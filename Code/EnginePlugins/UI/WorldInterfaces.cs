@@ -85,7 +85,7 @@ internal sealed class WorldInterfaces(
             if (surface.Open) { surface.Layout.End(); surface.Open = false; }
             if (!_world.Entities.IsAlive(id)) continue;
             var entity = _world.EntityOf(id);
-            if (!entity.TryGet<World2D>(out var component) || !component.Value.Active) continue;
+            if (!entity.TryGet<RenderView2D>(out var component) || !component.Value.Enabled) continue;
             surface.Layout.Tick(seconds);
             FeedPointer(_world, entity, component.Value, surface, screen);
             surface.Layout.Begin(SurfaceSize(surface.Width, surface.Height));
@@ -110,17 +110,17 @@ internal sealed class WorldInterfaces(
         }
         _removed.Clear();
         foreach (var id in _surfaces.Keys)
-            if (!world.Entities.IsAlive(id) || !world.EntityOf(id).Has<World2D>()) _removed.Add(id);
+            if (!world.Entities.IsAlive(id) || !world.EntityOf(id).Has<RenderView2D>()) _removed.Add(id);
         foreach (var id in _removed) Remove(id);
 
-        foreach (var chunk in world.Entities.Query<World2D>())
+        foreach (var chunk in world.Entities.Query<RenderView2D>())
         {
-            var worlds = chunk.Column<World2D>(0);
+            var worlds = chunk.Column<RenderView2D>(0);
             var entities = chunk.Entities;
             for (var index = 0; index < worlds.Length; index++)
             {
                 var component = worlds[index];
-                if (!component.Active) continue;
+                if (!component.Enabled) continue;
                 var entity = world.EntityOf(entities[index]);
                 var width = Math.Max(component.Width, 1);
                 var height = Math.Max(component.Height, 1);
@@ -173,7 +173,7 @@ internal sealed class WorldInterfaces(
         }
     }
 
-    private void FeedPointer(GameWorld world, Entity worldRoot, World2D component, Surface surface, Ui screen)
+    private void FeedPointer(GameWorld world, Entity worldRoot, RenderView2D component, Surface surface, Ui screen)
     {
         var mouse = world.Input.Mouse;
         var down = mouse.IsDown(MouseButton.Left);

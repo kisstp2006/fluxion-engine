@@ -33,6 +33,12 @@ public struct XrGrabbable3D
     public float SlipsAt = 0.5f;
 
     public XrGrabbable3D() { }
+
+    /// <summary>Sent to a thing as a hand picks it up.</summary>
+    [Message] public readonly record struct Grabbed(EntityId Controller);
+
+    /// <summary>Sent to a thing as a hand lets go of it, with the speed it was thrown at.</summary>
+    [Message] public readonly record struct Released(EntityId Controller, Vector3 Velocity);
 }
 
 /// <summary>On a thing while it is held: by which controller, where it is in that hand, and the gravity it gets back.</summary>
@@ -44,14 +50,6 @@ public struct XrHeld3D
     public Quaternion Turn;
     public float GravityScale;
 }
-
-/// <summary>Sent to a thing as a hand picks it up.</summary>
-[Message]
-public readonly record struct XrGrabbed(EntityId Controller);
-
-/// <summary>Sent to a thing as a hand lets go of it, with the speed it was thrown at.</summary>
-[Message]
-public readonly record struct XrReleased(EntityId Controller, Vector3 Velocity);
 
 /// <summary>Picks up what a squeezing hand reaches, and throws it with the hand's own speed as the grip opens.</summary>
 [RunIn(Phase.Input)]
@@ -103,7 +101,7 @@ public sealed class GrabWithXrHands3D : GameSystem
         foreach (var collider in found[..count])
         {
             var thing = World.EntityOf(_physics.ObjectOf(collider));
-            if (!thing.IsAlive || !thing.Has<XrGrabbable3D>() || !thing.TryGet<RigidBody3D>(out var body) || body.Value.Type != BodyKind3D.Dynamic) continue;
+            if (!thing.IsAlive || !thing.Has<XrGrabbable3D>() || !thing.TryGet<RigidBody3D>(out var body) || body.Value.Kind != BodyKind3D.Dynamic) continue;
             if (!_transforms.TryWorldTransform(thing.Id, out var placed)) continue;
             var away = Vector3.DistanceSquared(placed.Position, palm.Position);
             if (away < nearestAway) (nearest, nearestAway) = (thing, away);
@@ -118,7 +116,7 @@ public sealed class GrabWithXrHands3D : GameSystem
             Controller = hand.Id, Offset = Vector3.Transform(where.Position - palm.Position, into), Turn = Quaternion.Normalize(into * where.Rotation), GravityScale = gravity,
         });
         _tracking.Buzz(side, GrabBuzz, BuzzSeconds);
-        nearest.Send(new XrGrabbed(hand.Id));
+        nearest.Send(new XrGrabbable3D.Grabbed(hand.Id));
     }
 
     /// <summary>Lets go of what a hand no longer squeezes, no longer reaches or that is gone.</summary>
@@ -155,7 +153,7 @@ public sealed class GrabWithXrHands3D : GameSystem
             ref var body = ref thing.Get<RigidBody3D>().Value;
             (body.GravityScale, body.LinearVelocity, body.AngularVelocity) = (held.GravityScale, velocity, spin);
             thing.Remove<XrHeld3D>();
-            thing.Send(new XrReleased(held.Controller, velocity));
+            thing.Send(new XrGrabbable3D.Released(held.Controller, velocity));
         }
         _released.Clear();
     }

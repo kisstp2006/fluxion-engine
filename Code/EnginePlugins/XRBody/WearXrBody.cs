@@ -161,7 +161,7 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
         var root = ModelScenes.Spawn(World, model, "avatar");
         // The body moves by the player, not by a clip of the file's.
         root.Remove<AnimationPlayer>();
-        var skeleton = root.Find(hips.Path);
+        var skeleton = root.FindPath(hips.Path);
         if (_poses.Of(skeleton.Id) is { } pose && _transforms.TryWorldTransform(skeleton.Id, out var inModel) &&
             new BodyPose(rig, pose, new BoneTransform(inModel.Position, inModel.Rotation, inModel.Scale)) is { IsWhole: true } body)
         {
@@ -171,14 +171,14 @@ internal sealed class WearXrBody(ResourceManager resources, PlayerProfile player
             _following = false;
             return;
         }
-        root.Destroy();
+        root.Despawn();
         Log.Warning($"{resources.PathOf(avatar)} is not worn: its arms, legs, spine and head are not on one skeleton.");
     }
 
     private void TakeOff()
     {
         if (_rig is not null) _tracking.HandsDrawn = false;
-        if (_avatar.IsAlive) _avatar.Destroy();
+        if (_avatar.IsAlive) _avatar.Despawn();
         (_avatar, _worn, _rig, _body, _view) = (default, default, null, null, null);
     }
 

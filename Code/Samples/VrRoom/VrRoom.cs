@@ -142,7 +142,7 @@ public sealed class VrRoomGame : GameState
             new DirectionalLight3D { Illuminance = Room.SunLux, Body = CelestialBody3D.Sun }, new Shadow3D { MaxDistance = Room.ShadowReach });
         World.Spawn(new Environment3D { Tonemap = Tonemap3D.AgX });
         World.Spawn(new GlobalIllumination3D());
-        World.Spawn(Transform3D.At(0, middle, 0), new FogVolume { Size = new Vector3(Room.Side, Room.WallHeight, Room.Side), Density = Room.FogDensity });
+        World.Spawn(Transform3D.At(0, middle, 0), new FogVolume3D { Size = new Vector3(Room.Side, Room.WallHeight, Room.Side), Density = Room.FogDensity });
 
         // The play space's origin, seated, with the head under it: the camera, which the headset moves while it shows the room.
         // The player wears their own avatar there, once they chose one: the console's avatar FILE.vrm.

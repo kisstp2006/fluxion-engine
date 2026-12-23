@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Evaluation;
+using Fluxion.Core.Messages;
 using Fluxion.Core.Resources;
 using Fluxion.Ecs;
 
@@ -162,10 +163,11 @@ public struct AnimationPlayer
     /// <summary>What it is posed with but where it is in what it plays, as one number: never nought.</summary>
     internal readonly ulong Look() =>
         (ulong)(uint)HashCode.Combine(BlendX, BlendY, Weight, Mode, Mask, Over, Order) << 1 | 1;
+
+    /// <summary>A player began a clip or space: from <see cref="AnimationPlayer.Play"/>, or the next of its queue.</summary>
+    [Message] public readonly record struct AnimationStarted(short Animation);
+
+    /// <summary>A player's clip that does not loop got to its end (its start, played backwards) and stopped there.</summary>
+    [Message] public readonly record struct AnimationFinished(short Animation);
 }
 
-/// <summary>A player began a clip or space: from <see cref="AnimationPlayer.Play"/>, or the next of its queue.</summary>
-public readonly record struct AnimationStarted(short Animation);
-
-/// <summary>A player's clip that does not loop got to its end (its start, played backwards) and stopped there.</summary>
-public readonly record struct AnimationFinished(short Animation);

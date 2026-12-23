@@ -113,10 +113,10 @@ public sealed class ApiGenerator : IIncrementalGenerator
             }
             if (depth > MostDepth)
             {
-                why = $"{type.Name} nests too deep";
+                why = $"{FullName(type)} nests too deep";
                 return null;
             }
-            if (_fieldCounts.ContainsKey(named.Name)) return named.Name;
+            if (_fieldCounts.ContainsKey(FullName(named))) return FullName(named);
             return named.TypeKind == TypeKind.Enum ? DescribeEnum(named) : DescribeRecord(named, depth, out why);
         }
 
@@ -138,7 +138,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
             var target = TypeOf(type);
             var underlying = type.EnumUnderlyingType!;
             var members = new StringBuilder();
-            var stamp = new StringBuilder("enum ").Append(type.Name).Append(':');
+            var stamp = new StringBuilder("enum ").Append(FullName(type)).Append(':');
             foreach (var member in type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue))
             {
                 var value = underlying.SpecialType == SpecialType.System_UInt64 ? unchecked((long)Convert.ToUInt64(member.ConstantValue))
@@ -147,12 +147,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 stamp.Append(member.Name).Append('=').Append(value).Append(',');
             }
             var isFlags = type.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.FlagsAttribute");
-            _fieldCounts[type.Name] = 0;
-            Add(TypeEntry, "", type.Name,
-                $"new({Literal(type.Name)}, {Scripting}ApiTypeKind.Enum, {Unsafe}.SizeOf<{target}>(), {Unsafe}.SizeOf<{target}>()) "
+            _fieldCounts[FullName(type)] = 0;
+            Add(TypeEntry, "", FullName(type),
+                $"new({Literal(FullName(type))}, {Scripting}ApiTypeKind.Enum, {Unsafe}.SizeOf<{target}>(), {Unsafe}.SizeOf<{target}>()) "
                 + $"{{ Underlying = {Literal(underlying.ToDisplayString())}, Members = [{members}], IsFlags = {(isFlags ? "true" : "false")} }}",
                 "", stamp.ToString());
-            return type.Name;
+            return FullName(type);
         }
 
         /// <summary>A struct as a record of its fields. One the API marks (a component, a message, a [ScriptApi] struct)
@@ -165,7 +165,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
             var target = TypeOf(type);
             var fields = new StringBuilder();
             var accessors = new StringBuilder();
-            var stamp = new StringBuilder("record ").Append(type.Name).Append(':');
+            var stamp = new StringBuilder("record ").Append(FullName(type)).Append(':');
             var count = 0;
             foreach (var field in Fields(type))
             {
@@ -175,11 +175,11 @@ public sealed class ApiGenerator : IIncrementalGenerator
                     || type.GetMembers(name).Any(property => property is IPropertySymbol { DeclaredAccessibility: Accessibility.Public, IsStatic: false }
                                                              && field.Name != name);
                 var fieldType = isPublic ? NameOf(field.Type, false, out why, depth + 1) : null;
-                if (!isPublic) why = $"{type.Name} keeps {name} its own";
+                if (!isPublic) why = $"{FullName(type)} keeps {name} its own";
                 if (fieldType == null)
                 {
                     if (!marked) return null;
-                    if (isPublic) LeaveOut($"{type.Name}.{name}", why);
+                    if (isPublic) LeaveOut($"{FullName(type)}.{name}", why);
                     continue;
                 }
                 var accessor = $"{Placeholder}_{count}";
@@ -192,12 +192,12 @@ public sealed class ApiGenerator : IIncrementalGenerator
                 count++;
             }
             why = "";
-            _fieldCounts[type.Name] = count;
-            Add(TypeEntry, "", type.Name, $"{Placeholder}()",
+            _fieldCounts[FullName(type)] = count;
+            Add(TypeEntry, "", FullName(type), $"{Placeholder}()",
                 $"    private static {Scripting}ApiType {Placeholder}()\n    {{\n{(count == 0 ? "" : $"        var value = default({target});\n")}"
-                + $"        return new({Literal(type.Name)}, {Scripting}ApiTypeKind.Record, {Unsafe}.SizeOf<{target}>(), {Call}AlignmentOf<{target}>()) {{ Fields = [{fields}] }};\n    }}\n"
+                + $"        return new({Literal(FullName(type))}, {Scripting}ApiTypeKind.Record, {Unsafe}.SizeOf<{target}>(), {Call}AlignmentOf<{target}>()) {{ Fields = [{fields}] }};\n    }}\n"
                 + accessors, stamp.ToString());
-            return type.Name;
+            return FullName(type);
         }
 
         /// <summary>A member of <paramref name="type"/>: a function, or a method of <paramref name="owner"/>'s class
@@ -206,7 +206,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         public void Member(INamedTypeSymbol type, ISymbol member, string? owner, string? self, FieldAccess fields)
         {
             var named = AttributeOf(type, ScriptApiName)?.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string;
-            var where = $"{named ?? type.Name}.{member.Name}";
+            var where = $"{named ?? FullName(type)}.{member.Name}";
             if (member.DeclaredAccessibility != Accessibility.Public || member.IsImplicitlyDeclared || member.IsOverride
                 || member is IFieldSymbol described && (described.IsConst || fields == FieldAccess.None) || ImplementsInterface(type, member)) return;
             string name, target, of;
@@ -219,7 +219,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
             else if (self == null)
             {
                 if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol or IFieldSymbol)
-                    LeaveOut(where, $"an instance member of {type.Name}, which a script holds no handle of nor has one in use of");
+                    LeaveOut(where, $"an instance member of {FullName(type)}, which a script holds no handle of nor has one in use of");
                 return;
             }
             else
@@ -394,6 +394,9 @@ public sealed class ApiGenerator : IIncrementalGenerator
         type.AllInterfaces.SelectMany(contract => contract.GetMembers())
             .Any(required => SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(required), member));
 
+    /// <summary>A type as the API names it: after what it is in, as a message after its component, <c>Timer.Timeout</c>.</summary>
+    private static string FullName(ITypeSymbol type) => type.ContainingType is { } outer ? $"{FullName(outer)}.{type.Name}" : type.Name;
+
     /// <summary>Whether code outside the assembly can name it.</summary>
     private static bool Visible(INamedTypeSymbol type)
     {
@@ -415,7 +418,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var where = symbol.Locations.FirstOrDefault();
         if (!Visible(type) || type.IsGenericType)
         {
-            describer.LeaveOut(type.Name, "a generic or hidden type");
+            describer.LeaveOut(FullName(type), "a generic or hidden type");
             return describer.Given(where);
         }
         // What an instance member is called on: what the handle names, the one in use, or a component on the handle's
@@ -424,7 +427,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var target = TypeOf(type);
         if (Implements(type, HandleName))
         {
-            (owner, self) = (type.Name, $"{Call}FromHandle<{target}>(args.At<ulong>(0))");
+            (owner, self) = (FullName(type), $"{Call}FromHandle<{target}>(args.At<ulong>(0))");
             describer.Add(ClassEntry, "", owner, $"{DocLiteral(type)}, null", "", $"class {owner}");
         }
         else if (Implements(type, CurrentName)) self = $"{Call}Current<{target}>()";
@@ -449,7 +452,7 @@ public sealed class ApiGenerator : IIncrementalGenerator
         var record = describer.NameOf(type, false, out var why);
         if (record == null)
         {
-            describer.LeaveOut(type.Name, why);
+            describer.LeaveOut(FullName(type), why);
             return describer.Given(where);
         }
         if (isComponent)
@@ -463,8 +466,8 @@ public sealed class ApiGenerator : IIncrementalGenerator
         {
             var payload = describer.FieldsOf(record) == 0 ? null : record;
             var heard = type.IsUnmanagedType ? $"<{TypeOf(type)}>" : "";
-            describer.Add(EventEntry, "", type.Name, $"new {Scripting}ApiEvent{heard}({Literal(type.Name)}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
-                          $"event {type.Name}:{payload}");
+            describer.Add(EventEntry, "", FullName(type), $"new {Scripting}ApiEvent{heard}({Literal(FullName(type))}, {DocLiteral(type)}, {(payload == null ? "null" : Literal(payload))})", "",
+                          $"event {FullName(type)}:{payload}");
         }
         return describer.Given(where);
     }

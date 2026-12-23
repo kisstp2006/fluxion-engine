@@ -31,19 +31,19 @@ public sealed class MainState : GameState
 
         var center = Transform2D.At(Flight.Width / 2, Flight.Height / 2);
         World.Spawn(center, Camera2D.Fitting(Flight.Width, Flight.Height));
-        World.Spawn(center, new Sprite { Texture = _valleyArt, Width = Flight.Width, Height = Flight.Height, Layer = -1 });
-        _balloon = World.Spawn(new Transform2D(), new Sprite { Texture = _balloonArt, Width = 78, Height = 99, Layer = 1 });
+        World.Spawn(center, new Sprite2D { Texture = _valleyArt, Width = Flight.Width, Height = Flight.Height, SortLayer = -1 });
+        _balloon = World.Spawn(new Transform2D(), new Sprite2D { Texture = _balloonArt, Width = 78, Height = 99, SortLayer = 1 });
 
         _stars = new Entity[_flight.StarCount];
         for (var i = 0; i < _stars.Length; i++)
         {
-            var star = new Sprite { Texture = _starArt, Width = 64, Height = 64 };
+            var star = new Sprite2D { Texture = _starArt, Width = 64, Height = 64 };
             _stars[i] = World.Spawn(new Transform2D(), star);
             World.Spawn(Slot(i), star with { Tint = Color.Hexa(0xA7A9F567) });
         }
 
         _hint = World.Spawn(Transform2D.At(Flight.Width / 2, Flight.Height - 39).Scaled(0.5f),
-            new Text2D { Alignment = TextAlignment.Center, Color = Color.Hex(0xFFF2DA), Size = 34, Layer = 2 });
+            new Text2D { Alignment = TextAlignment.Center, Color = Color.Hex(0xFFF2DA), Size = 34, SortLayer = 2 });
     }
 
     private Transform2D Slot(int index) =>

@@ -22,8 +22,8 @@ internal readonly struct AtmosphereModel
 
     public AtmosphereModel(in Sky3D sky)
     {
-        Bottom = MathF.Max(sky.PlanetRadius, 1);
-        Top = Bottom + MathF.Max(sky.AtmosphereHeight, 1);
+        Bottom = MathF.Max(sky.PlanetRadiusKm, 1);
+        Top = Bottom + MathF.Max(sky.AtmosphereHeightKm, 1);
         Rayleigh = RayleighPerKilometre * MathF.Max(sky.AirDensity, 0);
         var haze = MathF.Max(sky.HazeDensity, 0);
         MieScattering = new Vector3(MieScatteringPerKilometre * haze);

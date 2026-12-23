@@ -14,10 +14,11 @@ public struct TouchButton
 {
     public bool PassbyPress;
     public TouchButtonVisibility Visibility;
-}
 
-[Message] public readonly record struct UiTouchPressed;
-[Message] public readonly record struct UiTouchReleased;
+    [Message] public readonly record struct Pressed;
+
+    [Message] public readonly record struct Released;
+}
 
 internal sealed partial class ControlTree
 {
@@ -54,7 +55,7 @@ internal sealed partial class ControlTree
             if (!held) continue;
             _seenTouch.Add(entity.Id);
             _fingers[entity.Id] = finger;
-            if (!wasDown) entity.Send(new UiTouchPressed());
+            if (!wasDown) entity.Send(new TouchButton.Pressed());
             var name = _text.Get(entity.Id, ControlTexts.Member.Action);
             if (name.Length != 0 && _world.Input.Actions.Find(name) is { } action) _nextActions.Add(action);
         }
@@ -65,7 +66,7 @@ internal sealed partial class ControlTree
         foreach (var idDecl in _endedTouches)
         {
             _fingers.Remove(idDecl);
-            if (_world.Entities.IsAlive(idDecl)) _world.EntityOf(idDecl).Send(new UiTouchReleased());
+            if (_world.Entities.IsAlive(idDecl)) _world.EntityOf(idDecl).Send(new TouchButton.Released());
         }
 
         foreach (var action in _touchActions)

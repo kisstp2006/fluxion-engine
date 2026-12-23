@@ -15,7 +15,7 @@ namespace Fluxion.Plugins.XR;
 public struct XrControllerModel3D
 {
     /// <summary>The layers it is drawn on, for cameras to leave out.</summary>
-    public uint Layers = 1;
+    [SavedAs("layers")] public uint RenderLayers = 1;
 
     public XrControllerModel3D() { }
 }
@@ -131,7 +131,7 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
             for (var row = 0; row < chunk.Length; row++)
             {
                 var controller = World.EntityOf(chunk.Entities[row]);
-                if (!HasParts(controller)) _bare.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].Layers));
+                if (!HasParts(controller)) _bare.Add((controller, chunk.Column<XrControllerModel3D>(0)[row].RenderLayers));
             }
         foreach (var (controller, layers) in _bare) AddParts(controller, layers);
         _bare.Clear();
@@ -163,7 +163,7 @@ internal sealed class DrawXrControllers(ResourceManager resources) : GameSystem
         _meshes ??= new XrControllerMeshes(resources);
         for (var part = XrControllerPart.Body; part <= XrControllerPart.Secondary; part++)
         {
-            var mesh = MeshInstance3D.Of(_meshes[part]) with { Layers = layers, GiMode = GiMode3D.Off, Visible = false };
+            var mesh = MeshInstance3D.Of(_meshes[part]) with { RenderLayers = layers, GiMode = GiMode3D.Off, Visible = false };
             World.Spawn(new Transform3D(), new XrControllerPart3D { Part = part }, mesh).SetParent(controller);
         }
     }

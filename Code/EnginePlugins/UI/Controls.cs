@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using Fluxion.Core.Graphics;
+using Fluxion.Core.Messages;
 using Fluxion.Core.Scripting;
 using Fluxion.Ecs;
 
@@ -42,18 +43,26 @@ public struct Insets
 public struct Control
 {
     public ControlSize Width = new(), Height = new();
-    public ControlPosition Position;
+    [SavedAs("position")] public ControlPosition Placement;
     public float AnchorLeft, AnchorTop, AnchorRight, AnchorBottom;
     public float OffsetLeft, OffsetTop, OffsetRight, OffsetBottom;
     public ControlGrow GrowHorizontal = ControlGrow.End, GrowVertical = ControlGrow.End;
     public bool Visible = true, Clip;
     public MouseFilter MouseFilter = MouseFilter.Pass;
-    public short ZIndex;
+    [SavedAs("z_index")] public short SortOrder;
     public float Scale = 1;
 
     public Control() { }
 
-    public static Control Fill() => new() { Position = ControlPosition.Anchored, AnchorRight = 1, AnchorBottom = 1 };
+    public static Control Fill() => new() { Placement = ControlPosition.Anchored, AnchorRight = 1, AnchorBottom = 1 };
+
+    [Message] public readonly record struct PointerEntered;
+
+    [Message] public readonly record struct PointerExited;
+
+    [Message] public readonly record struct FocusEntered;
+
+    [Message] public readonly record struct FocusExited;
 }
 
 [Component(Name = "CanvasLayer", SnakeCaseFields = true)]
@@ -146,10 +155,20 @@ public struct ThemeOverride
 [Component(Name = "Button", SnakeCaseFields = true)]
 public struct Button
 {
-    public bool Disabled, ToggleMode, ButtonPressed;
+    public bool Disabled;
+    public bool ToggleMode;
+    [SavedAs("button_pressed")] public bool Checked;
     public HorizontalAlignment Alignment = HorizontalAlignment.Center;
 
     public Button() { }
+
+    [Message] public readonly record struct Pressed;
+
+    [Message] public readonly record struct Down;
+
+    [Message] public readonly record struct Up;
+
+    [Message] public readonly record struct Toggled(bool Checked);
 }
 
 [Component(Name = "CheckBox", SnakeCaseFields = true)]
@@ -160,6 +179,10 @@ public struct LineEdit
 {
     public bool Multiline, Password, Disabled;
     public uint MaxLength;
+
+    [Message] public readonly record struct TextChanged;
+
+    [Message] public readonly record struct Submitted;
 }
 
 [Component(Name = "Slider", SnakeCaseFields = true)]
@@ -169,6 +192,8 @@ public struct Slider
     public bool Vertical, Disabled;
 
     public Slider() { }
+
+    [Message] public readonly record struct ValueChanged(float Value);
 }
 
 [Component(Name = "ProgressBar", SnakeCaseFields = true)]
@@ -195,6 +220,8 @@ public struct Popup
     public Color Veil = new(0, 0, 0, 0.5f);
 
     public Popup() { }
+
+    [Message] public readonly record struct Closed;
 }
 
 [Component(Name = "TabContainer", SnakeCaseFields = true)]
@@ -203,6 +230,8 @@ public struct TabContainer
     public ushort Current, Separation = 4;
 
     public TabContainer() { }
+
+    [Message] public readonly record struct TabChanged(int Index);
 }
 
 [Component(Name = "RichText", SnakeCaseFields = true)]
@@ -242,7 +271,7 @@ public struct NinePatchRect
 [Component(Name = "Appearance", SnakeCaseFields = true)]
 public struct UiAppearance
 {
-    public Core.Graphics.Color Modulate = Core.Graphics.Color.White;
+    [SavedAs("modulate")] public Core.Graphics.Color Tint = Core.Graphics.Color.White;
     public bool Visible = true;
 
     public UiAppearance() { }

@@ -378,7 +378,7 @@ float Walk(GameWorld world, Entity walker, float seconds, Action<Vector3>? each 
 
 // Each agent with avoidance moves by the velocity that comes back.
 void MovesBySafeVelocity(Entity agent, Action? heard = null) =>
-    agent.Connect((Entity self, in NavigationAgent3DVelocityComputed computed) =>
+    agent.Connect((Entity self, in NavigationAgent3D.VelocityComputed computed) =>
     {
         heard?.Invoke();
         var body = self.Get<CharacterBody3D>();
@@ -423,7 +423,7 @@ void WantTowardNext(Entity agent, float speed)
     Under(region, world.Spawn(Transform3D.At(0, -0.5f, 0), Drawn(new Vector3(20, 1, 20))));
     Under(region, world.Spawn(Transform3D.At(0, 1.5f, 0), Drawn(new Vector3(2, 3, 2))));
     Under(region, world.Spawn(Transform3D.At(0, 1, 0), Drawn(new Vector3(30, 0.5f, 30)) with { Visible = false }));
-    Under(region, world.Spawn(Transform3D.At(5, 0.5f, 5), Drawn(new Vector3(2, 1, 2)), new RigidBody3D { Type = BodyKind3D.Dynamic }));
+    Under(region, world.Spawn(Transform3D.At(5, 0.5f, 5), Drawn(new Vector3(2, 1, 2)), new RigidBody3D { Kind = BodyKind3D.Dynamic }));
     region.BakeNavigationMesh();
     var way = world.Module<NavigationWorld3D>().FindPath(new Vector3(0, 0, -7), new Vector3(0, 0, 7));
     Check(way.Length >= 3 && LegsClear(way, 1.1f) && Vector3.Distance(way[^1], new Vector3(0, 0, 7)) < 0.3f, "a region is baked from the meshes that are drawn too");
@@ -439,8 +439,8 @@ void WantTowardNext(Entity agent, float speed)
     Level(world).BakeNavigationMesh();
     var walker = Walker(world, new Vector3(0, 0, -7), NavigationAgent3D.To(new Vector3(0.5f, 0, 7)));
     int reached = 0, finished = 0;
-    walker.Connect((Entity _, in NavigationAgent3DTargetReached _) => reached++);
-    walker.Connect((Entity _, in NavigationAgent3DNavigationFinished _) => finished++);
+    walker.Connect((Entity _, in NavigationAgent3D.TargetReached _) => reached++);
+    walker.Connect((Entity _, in NavigationAgent3D.NavigationFinished _) => finished++);
     world.Step();
     var throughPillar = false;
     var seconds = Walk(world, walker, 10, position => throughPillar |= MathF.Max(MathF.Abs(position.X), MathF.Abs(position.Z)) <= 1.2f);
@@ -511,9 +511,9 @@ void WantTowardNext(Entity agent, float speed)
     Scene.Load(copy, Encoding.UTF8.GetBytes(text), new SceneLoadOptions { Resources = other.Resources });
     var way = copy.Module<NavigationWorld3D>().FindPath(new Vector3(0, 0, -7), new Vector3(0, 0, 7));
     Check(way.Length >= 3 && LegsClear(way, 1.1f), "and another application reads it back from the file, a way round the pillar on it");
-    var agent = copy.Find("Walker").Get<NavigationAgent3D>().Value;
-    var link = copy.Find("Ladder").Get<NavigationLink3D>().Value;
-    var obstacle = copy.Find("Guard").Get<NavigationObstacle3D>().Value;
+    var agent = copy.FindByName("Walker").Get<NavigationAgent3D>().Value;
+    var link = copy.FindByName("Ladder").Get<NavigationLink3D>().Value;
+    var obstacle = copy.FindByName("Guard").Get<NavigationObstacle3D>().Value;
     Check(agent.TargetPosition == new Vector3(1, 0, 7) && agent.AvoidanceEnabled && agent.MaxSpeed == 3 && agent.Radius == NavigationAgent3D.DefaultRadius,
           "an agent is read back as it was saved");
     Check(!link.Bidirectional && link.TravelCost == 5 && link.EndPosition == new Vector3(0, 0, 1) && obstacle.AffectPaths && obstacle.Radius == 0.75f,
@@ -557,7 +557,7 @@ void WantTowardNext(Entity agent, float speed)
     var walker = Walker(world, new Vector3(-6, 0, 0.5f), NavigationAgent3D.To(new Vector3(6, 0, -0.5f)));
     var links = 0;
     // At the link's start: over it at once, as a jump would take it.
-    walker.Connect((Entity self, in NavigationAgent3DLinkReached reached) =>
+    walker.Connect((Entity self, in NavigationAgent3D.LinkReached reached) =>
     {
         links++;
         self.Get<Transform3D>().Value.Position = reached.End + new Vector3(0, 0.9f, 0);
@@ -579,7 +579,7 @@ void WantTowardNext(Entity agent, float speed)
     region.BakeNavigationMesh();
     var walker = Walker(world, new Vector3(0, 0, -4), NavigationAgent3D.To(new Vector3(0, 0, 4)));
     var changed = 0;
-    walker.Connect((Entity _, in NavigationAgent3DPathChanged _) => changed++);
+    walker.Connect((Entity _, in NavigationAgent3D.PathChanged _) => changed++);
     world.Step();
     walker.NextPathPosition();
     float Doorway()
@@ -645,8 +645,8 @@ void WantTowardNext(Entity agent, float speed)
     Check(functions.All(name => api.Functions.Any(function => function.Name == name)), "navigation's operations are in the scripting API");
     string[] components = ["NavigationRegion3D", "NavigationAgent3D", "NavigationLink3D", "NavigationObstacle3D"];
     Check(components.All(name => api.Components.Any(component => component.Name == name)), "and its components");
-    string[] events = ["NavigationAgent3DPathChanged", "NavigationAgent3DTargetReached", "NavigationAgent3DNavigationFinished", "NavigationAgent3DVelocityComputed",
-                       "NavigationAgent3DLinkReached"];
+    string[] events = ["NavigationAgent3D.PathChanged", "NavigationAgent3D.TargetReached", "NavigationAgent3D.NavigationFinished", "NavigationAgent3D.VelocityComputed",
+                       "NavigationAgent3D.LinkReached"];
     Check(events.All(name => api.Events.Any(heard => heard.Name == name)), "and its messages, as events a graph hears");
     var walker = Walker(world, new Vector3(0, 0, -7), NavigationAgent3D.To(new Vector3(0, 0, 7)));
     var script = world.AddSystem(new WalkerScript(walker, region));
@@ -729,7 +729,7 @@ internal sealed class WalkerScript(Entity walker, Entity region) : GameSystem
         {
             _ready = true;
             region.BakeNavigationMesh();
-            walker.Connect((Entity self, in NavigationAgent3DVelocityComputed computed) =>
+            walker.Connect((Entity self, in NavigationAgent3D.VelocityComputed computed) =>
             {
                 Moves++;
                 var body = self.Get<CharacterBody3D>();

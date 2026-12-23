@@ -6,7 +6,7 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>What a <see cref="Decal"/> lands on: the surfaces inside its box as they are drawn, the bent characters it
+/// <summary>What a <see cref="Decal3D"/> lands on: the surfaces inside its box as they are drawn, the bent characters it
 /// touches, drawn once into each one's own decal layer, or both.</summary>
 public enum DecalTargets3D : byte
 {
@@ -20,22 +20,22 @@ public enum DecalTargets3D : byte
 /// <summary>A picture laid onto whatever is inside a box in the 3D world, beside a <c>Transform3D</c>: a bullet's hole
 /// in a wall, a scorch on a floor, a puddle, a painted line, blood on a character. It is shone along the box's own -z,
 /// its top the box's +y, onto every lit surface inside that faces it, bending over a corner as the surface does. Each
-/// channel of the surface is blended on its own: the colour by <see cref="Color"/>'s alpha, the normal, roughness,
+/// channel of the surface is blended on its own: the colour by <see cref="Tint"/>'s alpha, the normal, roughness,
 /// metal, occlusion and emission each by its own blend; all of it by the coverage of its pictures' alpha, or a soft
 /// round dot where it has none. Thousands are drawn, binned with the lights, laid in <see cref="SortOrder"/> and then in
 /// the order they were first drawn. Bent meshes take a decal only through <see cref="DecalTargets3D.Characters"/>. With
 /// a <see cref="Lifetime"/> it fades over its last <see cref="Fade"/> seconds and is despawned when its time is
 /// up.</summary>
 [Component(Name = "Decal", SnakeCaseFields = true)]
-public struct Decal
+public struct Decal3D
 {
-    /// <summary>The colour laid on, by its alpha. None is a soft round dot of <see cref="Color"/>.</summary>
+    /// <summary>The colour laid on, by its alpha. None is a soft round dot of <see cref="Tint"/>.</summary>
     public Handle<Picture> Texture;
     /// <summary>The box's whole size along its own axes, in metres, before its transform's scale: how wide and tall the
     /// picture is, and how deep into what it is laid on it reaches.</summary>
     public Vector3 Size = new(1, 1, 0.5f);
     /// <summary>Multiplied into the picture; its alpha is how much of the surface's colour it covers.</summary>
-    public Color Color = Color.White;
+    [SavedAs("color")] public Color Tint = Color.White;
     /// <summary>How long it lasts, in seconds: nought for ever.</summary>
     public float Lifetime;
     /// <summary>Over how many of its last seconds it fades away.</summary>
@@ -59,7 +59,7 @@ public struct Decal
     public float OcclusionBlend;
     /// <summary>The light it gives off of its own, <see cref="EmissionIntensity"/> nits of this colour, times its
     /// emission picture.</summary>
-    public Color Emission = Color.Black;
+    [SavedAs("emission")] public Color EmissionColor = Color.Black;
     public float EmissionIntensity;
     public Handle<Picture> EmissionTexture;
     /// <summary>How much of the surface's own emission the decal's replaces: nought leaves it.</summary>
@@ -69,7 +69,7 @@ public struct Decal
     public int SortOrder;
     public DecalTargets3D Targets = DecalTargets3D.Surfaces;
 
-    public Decal() { }
+    public Decal3D() { }
 
     public readonly bool OnSurfaces => Targets != DecalTargets3D.Characters;
     public readonly bool OnCharacters => Targets != DecalTargets3D.Surfaces;
@@ -99,9 +99,9 @@ public sealed class AgeDecals : GameSystem
     protected override void Update()
     {
         var delta = Time.Delta;
-        foreach (var chunk in World.Entities.Query<Decal>())
+        foreach (var chunk in World.Entities.Query<Decal3D>())
         {
-            var decals = chunk.Column<Decal>(0);
+            var decals = chunk.Column<Decal3D>(0);
             var entities = chunk.Entities;
             for (var row = 0; row < decals.Length; row++)
             {

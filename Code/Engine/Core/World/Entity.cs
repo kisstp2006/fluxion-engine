@@ -18,7 +18,7 @@ namespace Fluxion.Core.World;
 /// player.Name = "player";
 /// var health = player.Get&lt;Health&gt;();
 /// health.Value.Points -= 10;
-/// var hand = player.Find("Arm/Hand");
+/// var hand = player.FindPath("Arm/Hand");
 /// </code></summary>
 [DebuggerDisplay("{ToString(),nq}")]
 [ScriptApi]
@@ -143,10 +143,10 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
 
     /// <summary>Where a path of names leads from it: "Arm/Hand", "../Door", "/Level/Exit" from the roots. None where a
     /// step finds nothing.</summary>
-    public Entity Find(ReadOnlySpan<char> path) => new(World, Tree.FindPath(Id, path));
+    public Entity FindPath(ReadOnlySpan<char> path) => new(World, Tree.FindPath(Id, path));
 
     /// <summary>The first entity called <paramref name="name"/> that hangs from it, however far down.</summary>
-    public Entity FindDescendant(string name) => new(World, Tree.FindIn(Id, name));
+    public Entity FindByName(string name) => new(World, Tree.FindIn(Id, name));
 
     /// <summary>What it is called, unique among its siblings, or null. Set to a name a sibling has, it is given the
     /// first free one after it: "Rock 2".</summary>
@@ -173,7 +173,7 @@ public readonly struct Entity : IEquatable<Entity>, IScriptHandle<Entity>
     public EntityGroupList Groups => new(this);
 
     /// <summary>Despawns it and everything that hangs from it, now. No entity, or one gone already: nothing.</summary>
-    public void Destroy() => _world?.Tree.Destroy(Id);
+    public void Despawn() => _world?.Tree.Destroy(Id);
 
     // ---- Messages ---------------------------------------------------------------------------------
 

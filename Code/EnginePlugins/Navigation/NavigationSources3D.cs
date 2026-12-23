@@ -55,7 +55,7 @@ public static class NavigationGeometry3D
         for (var step = 0; step < MostAncestors && !at.IsNone; step++)
         {
             ref var rigid = ref entities.Find<RigidBody3D>(at);
-            if (!Unsafe.IsNullRef(ref rigid) && rigid.Type != BodyKind3D.Static) return true;
+            if (!Unsafe.IsNullRef(ref rigid) && rigid.Kind != BodyKind3D.Static) return true;
             if (entities.Has<CharacterBody3D>(at) || entities.Has<Area3D>(at)) return true;
             at = world.Tree.ParentOf(at);
         }

@@ -8,7 +8,7 @@ namespace Fluxion.Renderer3D;
 /// Each frame it moves every emitter's clock on by the world's time and turns that into which starts of its places fall
 /// in the frame: a place's starts are its share of the cycle after the cycle began, once each cycle. The renderer spawns
 /// those and moves the rest, and the same frame drawn twice, by two views, spawns them once. A one-shot emitter says
-/// <see cref="ParticlesFinished"/> once its last particle may be gone: its last start, or its last burst, a whole lifetime
+/// <see cref="Particles3D.Finished"/> once its last particle may be gone: its last start, or its last burst, a whole lifetime
 /// ago.</summary>
 public sealed class Particles3DWorld : WorldModule
 {
@@ -76,7 +76,7 @@ public sealed class Particles3DWorld : WorldModule
     }
 
     /// <summary>Every emitter's clock moved on to the world's time, once a frame, however many ask: the game before its
-    /// frame, so that <see cref="ParticlesFinished"/> is said in it, and the renderer as it draws, for a world whose
+    /// frame, so that <see cref="Particles3D.Finished"/> is said in it, and the renderer as it draws, for a world whose
     /// systems do not run.</summary>
     public void Advance()
     {
@@ -101,7 +101,7 @@ public sealed class Particles3DWorld : WorldModule
             if (!emitter.Seen) _gone.Add(entity);
         foreach (var entity in _gone) _emitters.Remove(entity);
         _gone.Clear();
-        foreach (var entity in _finished) World.Messages.Send(entity, new ParticlesFinished());
+        foreach (var entity in _finished) World.Messages.Send(entity, new Particles3D.Finished());
     }
 
     private Emitter EmitterOf(EntityId entity)
@@ -143,14 +143,14 @@ public sealed class Particles3DWorld : WorldModule
             if (settings.Preprocess > 0 && settings.Emitting)
             {
                 // Every place's latest start before then spawns, however long ago, and is moved on from it.
-                emitter.Now = Math.Min(settings.Preprocess, MostPreprocess) * settings.SpeedScale;
+                emitter.Now = Math.Min(settings.Preprocess, MostPreprocess) * settings.Speed;
                 (emitter.SpawnFrom, emitter.SpawnTo) = (double.NegativeInfinity, emitter.Now);
                 if (settings.OneShot && emitter.Now - emitter.CycleStart >= lifetime) emitter.Spent = true;
             }
         }
         if (emitter.Asked > 0) TakeBursts(emitter);
         if (delta <= 0) return false;
-        var moved = delta * settings.SpeedScale;
+        var moved = delta * settings.Speed;
         var before = emitter.Now;
         emitter.Now += moved;
         emitter.Moved = moved;

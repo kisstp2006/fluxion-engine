@@ -5,7 +5,7 @@ using Fluxion.Ecs;
 
 namespace Fluxion.Renderer3D;
 
-/// <summary>The shape a <see cref="FogVolume"/> fills.</summary>
+/// <summary>The shape a <see cref="FogVolume3D"/> fills.</summary>
 public enum FogShape3D : byte
 {
     Box,
@@ -20,7 +20,7 @@ public enum FogShape3D : byte
 /// <see cref="Scattering"/>), and gives off light of its own. Up to 32 are drawn, those within the environment's fog
 /// distance of the camera.</summary>
 [Component(Name = "FogVolume", SnakeCaseFields = true)]
-public struct FogVolume
+public struct FogVolume3D
 {
     /// <summary>Its whole size along its own axes, in metres, before its transform's scale.</summary>
     public Vector3 Size = new(4, 2, 4);
@@ -44,5 +44,5 @@ public struct FogVolume
     /// <summary>How much of the suns' and lamps' light it throws back, against the light from everywhere's.</summary>
     public float Scattering = 1;
 
-    public FogVolume() { }
+    public FogVolume3D() { }
 }

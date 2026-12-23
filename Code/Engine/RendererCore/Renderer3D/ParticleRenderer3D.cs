@@ -242,12 +242,12 @@ internal sealed class ParticleRenderer3D : IDisposable
             Window = window,
             Cycle = new Vector4(lifetime, lifetime * (1 - Math.Clamp(settings.Explosiveness, 0, 1)), settings.Randomness, settings.Spread),
             Shape = new Vector4(settings.EmissionRadius, settings.EmissionExtents.X, settings.EmissionExtents.Y, settings.EmissionExtents.Z),
-            Direction = new Vector4(settings.Direction, settings.SpeedMin),
-            Gravity = new Vector4(settings.Gravity, settings.SpeedMax),
-            LinearRadial = new Vector4(settings.LinearAccelMin, settings.LinearAccelMax, settings.RadialAccelMin, settings.RadialAccelMax),
-            TangentialDamping = new Vector4(settings.TangentialAccelMin, settings.TangentialAccelMax, settings.DampingMin, settings.DampingMax),
-            Turning = new Vector4(settings.AngleMin, settings.AngleMax, settings.SpinMin, settings.SpinMax),
-            Scales = new Vector4(settings.ScaleMin, settings.ScaleMax, settings.ScaleEnd, settings.Size),
+            Direction = new Vector4(settings.Direction, settings.MinSpeed),
+            Gravity = new Vector4(settings.Gravity, settings.MaxSpeed),
+            LinearRadial = new Vector4(settings.MinLinearAccel, settings.MaxLinearAccel, settings.MinRadialAccel, settings.MaxRadialAccel),
+            TangentialDamping = new Vector4(settings.MinTangentialAccel, settings.MaxTangentialAccel, settings.MinDamping, settings.MaxDamping),
+            Turning = new Vector4(settings.MinAngle, settings.MaxAngle, settings.MinSpin, settings.MaxSpin),
+            Scales = new Vector4(settings.MinScale, settings.MaxScale, settings.ScaleEnd, settings.Size),
             Colour = settings.Color.Linear, ColourRandom = settings.ColorRandom.Linear, ColourEnd = settings.ColorEnd.Linear,
             Frames = new Vector4(settings.FramesAcross, settings.FramesDown, settings.FrameSpeed, settings.SoftDistance),
             Stretch = new Vector4(settings.Stretch, picture, 0, 0),
@@ -259,7 +259,7 @@ internal sealed class ParticleRenderer3D : IDisposable
         if (moves) held.Aged += emitter.Moved;
         held.Bounds.Add(settings, placed, held.Aged);
         // One out of view is only moved on.
-        var drawn = held.Drawn = (settings.Layers & layers) != 0 && !held.Bounds.Outside(planes);
+        var drawn = held.Drawn = (settings.RenderLayers & layers) != 0 && !held.Bounds.Outside(planes);
         var frame = new Frame
         {
             Held = held, Grown = grown, Slot = slot, Moves = moves, Drawn = drawn, Blend = settings.Blend, NoDepthTest = settings.NoDepthTest,

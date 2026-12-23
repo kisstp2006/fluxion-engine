@@ -6,6 +6,7 @@ using Fluxion.Audio;
 using Fluxion.Core.Application;
 using Fluxion.Core.Assets;
 using Fluxion.Core.Diagnostics;
+using Fluxion.Core.Messages;
 using Fluxion.Core.Plugins;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Scripting;
@@ -63,7 +64,7 @@ public enum AudioRequest : byte { None, Play, Stop, Seek }
 
 /// <summary>A sound its entity plays: data the audio pass makes the sound do, once a frame after the game's late
 /// systems. <see cref="Play"/>, <see cref="Stop"/> and <see cref="Seek"/> ask that pass; <see cref="Playing"/> and
-/// <see cref="Position"/> say what it found. <see cref="AudioFinished"/> is said when a sound that does not loop
+/// <see cref="Position"/> say what it found. <see cref="AudioPlayer.Finished"/> is said when a sound that does not loop
 /// comes to its end. It is held while its entity does not run, as in a paused world, unless a <see cref="Processing"/>
 /// on it or above it says otherwise; and it stops when its entity or it goes or is switched off.</summary>
 [Component(Name = "AudioPlayer", SnakeCaseFields = true)]
@@ -117,6 +118,9 @@ public struct AudioPlayer
         From = MathF.Max(to, 0);
         if (Request != AudioRequest.Play) Request = AudioRequest.Seek;
     }
+
+    /// <summary>A clip that does not loop played to its end.</summary>
+    [Message] public readonly record struct Finished;
 }
 
 /// <summary>Beside an <see cref="AudioPlayer"/> and a <c>Transform2D</c>: the player is quieter the farther it is
@@ -143,9 +147,6 @@ public struct AudioListener2D
 
     public AudioListener2D() { }
 }
-
-/// <summary>A clip that does not loop played to its end.</summary>
-public readonly record struct AudioFinished;
 
 /// <summary>The device, the clips and the buses. Silent with no window: a server, a test, a captured run.</summary>
 public sealed class Sounds : GameService
@@ -435,7 +436,7 @@ internal sealed class PlayAudio(Sounds sounds) : GameSystem
                     player.Voice = 0;
                     player.Playing = false;
                     player.Position = 0;
-                    World.Messages.Send(entity, new AudioFinished());
+                    World.Messages.Send(entity, new AudioPlayer.Finished());
                     continue;
                 }
                 var (gain, pan) = Heard(entity, player, listener);

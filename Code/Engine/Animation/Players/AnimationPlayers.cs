@@ -101,8 +101,8 @@ public sealed class AnimationPlayers : WorldModule
         }
         foreach (var said in _said)
         {
-            if (said.Started) World.Messages.Send(said.Entity, new AnimationStarted(said.Animation));
-            else World.Messages.Send(said.Entity, new AnimationFinished(said.Animation));
+            if (said.Started) World.Messages.Send(said.Entity, new AnimationPlayer.AnimationStarted(said.Animation));
+            else World.Messages.Send(said.Entity, new AnimationPlayer.AnimationFinished(said.Animation));
         }
         foreach (var (entity, passed) in _reached) World.Messages.Send(entity, new ClipEventReached(passed.Name, passed.Number, passed.Text));
         _reached.Clear();

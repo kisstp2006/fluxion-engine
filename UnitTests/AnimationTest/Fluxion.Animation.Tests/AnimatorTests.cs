@@ -464,9 +464,9 @@ internal static class AnimatorTests
         it.Animator.AddBehaviour(State("Base/Move"), counting);
         StateBehaviours.Register("counter", () => new Counting());
         var said = new List<string>();
-        it.World.Messages.Connect(it.Root.Id, (Entity _, in AnimatorStateEntered entered) => said.Add($"in {entered.State == AnimatorHash.Of("Base/Move")}"));
-        it.World.Messages.Connect(it.Root.Id, (Entity _, in AnimatorStateExited exited) => said.Add("out"));
-        it.World.Messages.Connect(it.Root.Id, (Entity _, in AnimatorTransitionStarted started) => said.Add("across"));
+        it.World.Messages.Connect(it.Root.Id, (Entity _, in Animator.StateEntered entered) => said.Add($"in {entered.State == AnimatorHash.Of("Base/Move")}"));
+        it.World.Messages.Connect(it.Root.Id, (Entity _, in Animator.StateExited exited) => said.Add("out"));
+        it.World.Messages.Connect(it.Root.Id, (Entity _, in Animator.TransitionStarted started) => said.Add("across"));
         it.World.Messages.Connect(it.Root.Id, (Entity _, in ClipEventReached reached) => said.Add(reached.NameText));
         it.World.Step();
         Check(said.SequenceEqual(["in False"]), "told it went into its default: " + string.Join(",", said));

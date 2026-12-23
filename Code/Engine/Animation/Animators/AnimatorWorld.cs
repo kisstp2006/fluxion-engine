@@ -210,15 +210,15 @@ public sealed class AnimatorWorld : WorldModule
             switch (happening.Kind)
             {
                 case HappeningKind.Entered:
-                    World.Messages.Send(entity, new AnimatorStateEntered(happening.Layer, graph.States[happening.State].Hash));
+                    World.Messages.Send(entity, new Animator.StateEntered(happening.Layer, graph.States[happening.State].Hash));
                     Behave(instance, happening.Layer, happening.State, BehaviourCall.Enter);
                     break;
                 case HappeningKind.Exited:
-                    World.Messages.Send(entity, new AnimatorStateExited(happening.Layer, graph.States[happening.State].Hash));
+                    World.Messages.Send(entity, new Animator.StateExited(happening.Layer, graph.States[happening.State].Hash));
                     Behave(instance, happening.Layer, happening.State, BehaviourCall.Exit);
                     break;
                 case HappeningKind.TransitionStarted:
-                    World.Messages.Send(entity, new AnimatorTransitionStarted(happening.Layer, graph.States[happening.State].Hash,
+                    World.Messages.Send(entity, new Animator.TransitionStarted(happening.Layer, graph.States[happening.State].Hash,
                                                                               graph.States[happening.Other].Hash));
                     break;
                 default:
@@ -236,7 +236,7 @@ public sealed class AnimatorWorld : WorldModule
         }
         if (instance.PoseNow)
             for (var layer = 0; layer < graph.Layers.Length; layer++)
-                if (graph.Layers[layer].IkPass) World.Messages.Send(entity, new AnimatorIKPass(layer));
+                if (graph.Layers[layer].IkPass) World.Messages.Send(entity, new Animator.IKPass(layer));
         if (instance.RootMode != RootMotionMode.Off && World.Entities.IsAlive(entity)) MoveRoot(instance);
     }
 

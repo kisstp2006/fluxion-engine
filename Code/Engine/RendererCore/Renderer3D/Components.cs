@@ -20,7 +20,7 @@ public struct MeshInstance3D
 {
     public Handle<Mesh3D> Mesh;
     /// <summary>The render layers it is on: a camera draws it where its cull mask has one of them.</summary>
-    public uint Layers = 1;
+    [SavedAs("layers")] public uint RenderLayers = 1;
     public bool CastShadow = true;
     public bool Visible = true;
     /// <summary>How it takes part in the light from everywhere.</summary>
@@ -50,12 +50,12 @@ public struct RenderView3D
 {
     public uint Width = 512, Height = 512;
     /// <summary>Whether it is drawn: one that is not keeps its last picture, at no cost to the frame.</summary>
-    public bool Active = true;
-    /// <summary>How much of its last picture stays in each one it draws, nought to <see cref="MostPersistence"/>: what moves smears,
+    [SavedAs("active")] public bool Enabled = true;
+    /// <summary>How much of its last picture stays in each one it draws, nought to <see cref="MaxPersistence"/>: what moves smears,
     /// as an old security camera's does.</summary>
     public float Persistence;
     /// <summary>More than this would hardly ever let go of what it saw.</summary>
-    public const float MostPersistence = 0.95f;
+    public const float MaxPersistence = 0.95f;
 
     public RenderView3D() { }
 
@@ -104,12 +104,12 @@ public struct Camera3D
 
 /// <summary>The colour behind the 3D world, on one entity of the world: as the screen shows it, past the tone curve.</summary>
 [Component(Name = "World3D", SnakeCaseFields = true)]
-public struct World3D
+public struct Background3D
 {
     /// <summary>Linear, as the screen shows it: one is the paper white.</summary>
-    public Vector4 Background = new(0.02f, 0.02f, 0.025f, 1);
+    [SavedAs("background")] public Vector4 Color = new(0.02f, 0.02f, 0.025f, 1);
 
-    public World3D() { }
+    public Background3D() { }
 }
 
 /// <summary>Depth of field, on a camera's entity: what is nearer or farther than <see cref="FocusDistance"/> blurred
@@ -126,7 +126,7 @@ public struct DepthOfField3D
     public int Blades = 6;
     public float BladeRotation;
     /// <summary>The widest a point blurs, as a share of the picture's height.</summary>
-    public float MostBlur = 0.02f;
+    [SavedAs("most_blur")] public float MaxBlur = 0.02f;
 
     public DepthOfField3D() { }
 }
@@ -138,7 +138,7 @@ public struct MotionBlur3D
 {
     public float Scale = 1;
     /// <summary>The longest blur, as a share of the picture's height.</summary>
-    public float MostBlur = 0.04f;
+    [SavedAs("most_blur")] public float MaxBlur = 0.04f;
 
     public MotionBlur3D() { }
 }

@@ -70,23 +70,19 @@ public struct Animator
 
     /// <summary>An animator of <paramref name="controller"/>.</summary>
     public static Animator Of(Handle<AnimatorController> controller) => new() { Controller = controller };
+
+    /// <summary>A layer of an animator went into a state, as a transition to it began, or as it started.</summary>
+    [Message] public readonly record struct StateEntered(int Layer, int State);
+
+    /// <summary>A layer of an animator left a state, as a transition from it ended.</summary>
+    [Message] public readonly record struct StateExited(int Layer, int State);
+
+    /// <summary>A layer of an animator began a transition from one state to another.</summary>
+    [Message] public readonly record struct TransitionStarted(int Layer, int From, int To);
+
+    /// <summary>A layer with the IK pass on was posed: goals set now are reached at the next pass.</summary>
+    [Message] public readonly record struct IKPass(int Layer);
 }
-
-/// <summary>A layer of an animator went into a state, as a transition to it began, or as it started.</summary>
-[Message]
-public readonly record struct AnimatorStateEntered(int Layer, int State);
-
-/// <summary>A layer of an animator left a state, as a transition from it ended.</summary>
-[Message]
-public readonly record struct AnimatorStateExited(int Layer, int State);
-
-/// <summary>A layer of an animator began a transition from one state to another.</summary>
-[Message]
-public readonly record struct AnimatorTransitionStarted(int Layer, int From, int To);
-
-/// <summary>A layer with the IK pass on was posed: goals set now are reached at the next pass.</summary>
-[Message]
-public readonly record struct AnimatorIKPass(int Layer);
 
 /// <summary>Where a state behaviour's state is, as it is called.</summary>
 public readonly record struct AnimatorStateContext(Entity Entity, AnimatorLayer Layer, AnimatorState State, float NormalizedTime);
