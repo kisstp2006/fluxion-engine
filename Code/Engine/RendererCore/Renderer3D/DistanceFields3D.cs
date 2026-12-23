@@ -14,8 +14,9 @@ internal struct GpuMeshField
 {
     /// <summary>The middle of its first voxel in the mesh's space (xyz) and a voxel's least side (w).</summary>
     public Vector4 Corner;
-    /// <summary>Its first texel in the atlases, and its size (width, height times 256, depth times 65536).</summary>
-    public uint AtlasX, AtlasY, AtlasZ, Size;
+    /// <summary>Its first texel across the atlases (x and y times 256) and in their depth, its size (width, height times
+    /// 256, depth times 65536), and where its surfaces' materials start among the fields'.</summary>
+    public uint AtlasAcross, AtlasZ, Size, FirstMaterial;
     /// <summary>A voxel's sides along x, y and z, and how far inside the mesh its deepest voxel is (w, nought where it
     /// has no inside).</summary>
     public Vector4 Voxel;
@@ -75,6 +76,8 @@ internal sealed class DistanceFields3D : IDisposable
     private readonly List<GeometryPool.Entry?> _fieldOf = [];
     private readonly List<MeshDistanceField3D?> _fields = [];
     private readonly List<AtlasBox?> _boxes = [];
+    /// <summary>Where each mesh's surfaces' materials are in <see cref="Materials"/>, and how many.</summary>
+    private readonly List<(int At, int Count)> _materials = [];
     private readonly SkylinePacker3D _packer = new(AtlasSide, AtlasSide);
     private int _considered = -1, _pending;
     /// <summary>Whether the atlases were made again since the last <see cref="Update"/>.</summary>
@@ -109,7 +112,7 @@ internal sealed class DistanceFields3D : IDisposable
     private float _firstVoxel = 0.125f;
     private readonly int[] _composePasses = new int[Cascades];
     private readonly GraphResource[] _gDistances = new GraphResource[Cascades], _gOwners = new GraphResource[Cascades];
-    private GraphResource _gMeshDistances, _gMeshSurfaces, _gInstances, _gMeshFields, _gJobs, _gJobInstances;
+    private GraphResource _gMeshDistances, _gMeshSurfaces, _gInstances, _gMeshFields, _gMaterials, _gJobs, _gJobInstances;
 
     private readonly record struct Int3(int X, int Y, int Z);
 
@@ -144,6 +147,7 @@ internal sealed class DistanceFields3D : IDisposable
         (MeshDistances, MeshSurfaces) = MakeAtlases(_atlasDepth);
         Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances);
         MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256);
+        Materials = new GpuList<uint>(device, "3D mesh fields' materials", 256);
         _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
         _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
         _passes = device.CreateBuffer(BufferKind.Uniform, Cascades * PassBytes, true, "3D field passes");
@@ -156,6 +160,8 @@ internal sealed class DistanceFields3D : IDisposable
     public Sampler Linear => _linear;
     public GpuList<GpuFieldInstance> Instances { get; }
     public GpuList<GpuMeshField> MeshFields { get; }
+    /// <summary>The place in the material table of each surface's material, a mesh's one after another.</summary>
+    public GpuList<uint> Materials { get; }
     /// <summary>Mesh fields still being made on the CPU.</summary>
     public int Pending => _pending;
     /// <summary>How many meshes' fields are not made yet: the rest of the pending ones only wait for the next frame.</summary>
@@ -197,6 +203,7 @@ internal sealed class DistanceFields3D : IDisposable
     public GraphResource OwnersResource(int cascade) => _gOwners[cascade];
     public GraphResource InstancesResource => _gInstances;
     public GraphResource MeshFieldsResource => _gMeshFields;
+    public GraphResource MaterialsResource => _gMaterials;
     public GraphResource MeshSurfacesResource => _gMeshSurfaces;
     public GraphResource MeshDistancesResource => _gMeshDistances;
 
@@ -222,7 +229,7 @@ internal sealed class DistanceFields3D : IDisposable
         }, label: "3D mesh distance fields"),
         _device.CreateTexture(new TextureDesc
         {
-            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rg32Float,
+            Dimension = Dimension.D3, Width = AtlasSide, Height = AtlasSide, DepthOrLayers = depth, MipLevels = 1, Format = Format.Rgba8Unorm,
             Usage = Usage.Sampled | Usage.Storage,
         }, label: "3D mesh field surfaces"));
 
@@ -266,6 +273,7 @@ internal sealed class DistanceFields3D : IDisposable
         TakeJobs();
         remade |= Instances.Upload();
         remade |= MeshFields.Upload();
+        remade |= Materials.Upload();
         remade |= WriteJobs();
         return remade;
     }
@@ -290,12 +298,14 @@ internal sealed class DistanceFields3D : IDisposable
                 _fieldOf.Add(null);
                 _fields.Add(null);
                 _boxes.Add(null);
+                _materials.Add((0, 0));
                 MeshFields.Add(new GpuMeshField());
             }
             var entry = pool.Entries[at];
             if (_fieldOf[at] == entry) continue;
             if (_boxes[at] is { } box) _packer.GiveBack(box);
-            (_fieldOf[at], _fields[at], _boxes[at]) = (entry, null, null);
+            if (_materials[at].Count > 0) Materials.GiveBack(_materials[at].At, _materials[at].Count);
+            (_fieldOf[at], _fields[at], _boxes[at], _materials[at]) = (entry, null, null, (0, 0));
             if (entry is null || entry.Bendable) continue;
             var mesh = entry.Mesh;
             var surfaceMaterials = new int[mesh.Surfaces.Length];
@@ -312,7 +322,7 @@ internal sealed class DistanceFields3D : IDisposable
                 try
                 {
                     field = MeshFieldCache.FieldOf(mesh, surfaceTwoSided);
-                    field?.ShowSurfacesWith(surfaceMaterials);
+                    if (field is not null) field.SurfaceMaterials = surfaceMaterials;
                 }
                 finally
                 {
@@ -389,10 +399,14 @@ internal sealed class DistanceFields3D : IDisposable
         var region = new TextureRegion(0, place.X, place.Y, place.Z, (uint)field.Width, (uint)field.Height, (uint)field.Depth);
         _device.WriteTexture(MeshDistances, MemoryMarshal.AsBytes(field.Distances.AsSpan()), region);
         _device.WriteTexture(MeshSurfaces, MemoryMarshal.AsBytes(field.Surfaces.AsSpan()), region);
+        var count = Math.Min(field.SurfaceMaterials.Length, MeshDistanceField3D.MostSurfaces);
+        var first = Materials.Reserve(count);
+        for (var surface = 0; surface < count; surface++) Materials[first + surface] = (uint)field.SurfaceMaterials[surface];
+        _materials[mesh] = (first, count);
         MeshFields.Set(mesh, new GpuMeshField
         {
             Corner = new Vector4(field.Corner, MathF.Min(field.Voxel.X, MathF.Min(field.Voxel.Y, field.Voxel.Z))),
-            AtlasX = place.X, AtlasY = place.Y, AtlasZ = place.Z,
+            AtlasAcross = place.X | place.Y << 8, AtlasZ = place.Z, FirstMaterial = (uint)first,
             Size = (uint)field.Width | (uint)field.Height << 8 | (uint)field.Depth << 16, Voxel = new Vector4(field.Voxel, field.Deepest),
         });
         field.LetGo();
@@ -701,6 +715,7 @@ internal sealed class DistanceFields3D : IDisposable
         _gMeshSurfaces = graph.Import(MeshSurfaces, "mesh field surfaces");
         _gInstances = graph.Import(Instances.Buffer, "field instances");
         _gMeshFields = graph.Import(MeshFields.Buffer, "mesh fields");
+        _gMaterials = graph.Import(Materials.Buffer, "mesh fields' materials");
         _gJobs = graph.Import(_jobBuffer, "field jobs");
         _gJobInstances = graph.Import(_jobInstanceBuffer, "field job instances");
         for (var cascade = 0; cascade < Cascades; cascade++)
@@ -721,6 +736,7 @@ internal sealed class DistanceFields3D : IDisposable
         graph.Replace(_gMeshSurfaces, MeshSurfaces);
         graph.Replace(_gInstances, Instances.Buffer);
         graph.Replace(_gMeshFields, MeshFields.Buffer);
+        graph.Replace(_gMaterials, Materials.Buffer);
         graph.Replace(_gJobs, _jobBuffer);
         graph.Replace(_gJobInstances, _jobInstanceBuffer);
     }
@@ -762,6 +778,7 @@ internal sealed class DistanceFields3D : IDisposable
         _device.Destroy(_passes);
         Instances.Dispose();
         MeshFields.Dispose();
+        Materials.Dispose();
     }
 
     /// <summary>Boxes placed in a 3D atlas of a fixed width and height over a grid of columns, each box where the

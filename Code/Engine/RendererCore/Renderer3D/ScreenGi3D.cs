@@ -134,7 +134,7 @@ internal sealed class ScreenGi3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("GI shade reflections", list => Shade(list, graph, atlas, fields)).Reads(atlas).Binds(_gRays).Writes(_gRawReflections)
-            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probesRead);
+            .Binds(fields.InstancesResource).Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(skyAtlas).Writes(probesRead);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
         _resolvePass = graph.AddPass("GI screen resolve", list => Resolve(list, graph, inputs, atlas))
@@ -241,6 +241,7 @@ internal sealed class ScreenGi3D : IDisposable
         list.SetStorageBuffer(0, _rays);
         list.SetStorageBuffer(2, fields.Instances.Buffer);
         list.SetStorageBuffer(3, fields.MeshFields.Buffer);
+        list.SetStorageBuffer(6, fields.Materials.Buffer);
         list.SetTexture(7, fields.MeshSurfaces, _point);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _repeat);
         list.SetTexture(GiRenderer3D.AtlasSlot, graph.TextureOf(atlas), _linear);

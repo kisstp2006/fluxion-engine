@@ -247,7 +247,7 @@ internal sealed class ProbeGi3D : IDisposable
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) trace.Reads(fields.DistancesResource(cascade)).Reads(fields.OwnersResource(cascade));
         _tracePass = trace.Index;
         var shade = graph.AddPass("shade probe rays", list => Shade(list, fields)).Binds(_gStates).Writes(_gRays).Binds(fields.InstancesResource)
-            .Binds(fields.MeshFieldsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Binds(_gList).Reads(_gArguments).Writes(ReadResource);
+            .Binds(fields.MeshFieldsResource).Binds(fields.MaterialsResource).Reads(fields.MeshSurfacesResource).Reads(atlas).Reads(skyAtlas).Binds(_gList).Reads(_gArguments).Writes(ReadResource);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) shade.Reads(fields.DistancesResource(cascade));
         _shadePass = shade.Index;
         _blendPass = graph.AddPass("blend probes", Blend).Writes(_gStates).Binds(_gRays).Writes(_gIrradiance).Writes(_gMoments).Writes(_gEchoes).Binds(_gList).Reads(_gArguments).Index;
@@ -316,6 +316,7 @@ internal sealed class ProbeGi3D : IDisposable
         list.SetStorageBuffer(1, _rays);
         list.SetStorageBuffer(2, fields.Instances.Buffer);
         list.SetStorageBuffer(3, fields.MeshFields.Buffer);
+        list.SetStorageBuffer(6, fields.Materials.Buffer);
         list.SetTexture(7, fields.MeshSurfaces, _point);
         for (var cascade = 0; cascade < DistanceFields3D.Cascades; cascade++) list.SetTexture((uint)(10 + cascade), fields.Distances[cascade], _repeat);
         list.SetStorageBuffer(4, _list);

@@ -12,9 +12,6 @@ internal static class MeshFieldCache
 {
     /// <summary>Raised when a field is made or kept otherwise.</summary>
     private const int Version = 1;
-    /// <summary>A voxel's surface is kept in one word: the surface's number above, its picture place's fraction below.</summary>
-    private const int PlaceBits = 24, MostSurfaces = 1 << 32 - PlaceBits;
-    private const uint PlaceMask = (1u << PlaceBits) - 1;
 
     /// <summary>What a kept file begins with, the voxels' distances and then their surfaces after it.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -31,7 +28,7 @@ internal static class MeshFieldCache
     /// run's, or made now.</summary>
     public static MeshDistanceField3D? FieldOf(Mesh3D mesh, bool[] surfaceTwoSided)
     {
-        if (!mesh.FromFile || mesh.Surfaces.Length > MostSurfaces) return MeshDistanceField3D.Make(mesh, surfaceTwoSided);
+        if (!mesh.FromFile || mesh.Surfaces.Length > MeshDistanceField3D.MostSurfaces) return MeshDistanceField3D.Make(mesh, surfaceTwoSided);
         var key = KeyOf(mesh, surfaceTwoSided);
         if (Disk.Read(key, Read) is { } kept) return kept;
         var made = MeshDistanceField3D.Make(mesh, surfaceTwoSided);
@@ -60,11 +57,9 @@ internal static class MeshFieldCache
             || Math.Max(header.Width, Math.Max(header.Height, header.Depth)) > MeshDistanceField3D.MostVoxels
             || voxels * (Marshal.SizeOf<Half>() + sizeof(uint)) != file.Length - file.Position) return null;
         var distances = GC.AllocateUninitializedArray<Half>((int)voxels);
-        var words = GC.AllocateUninitializedArray<uint>((int)voxels);
+        var surfaces = GC.AllocateUninitializedArray<uint>((int)voxels);
         file.ReadExactly(MemoryMarshal.AsBytes(distances.AsSpan()));
-        file.ReadExactly(MemoryMarshal.AsBytes(words.AsSpan()));
-        var surfaces = GC.AllocateUninitializedArray<float>(words.Length * 2);
-        for (var at = 0; at < words.Length; at++) (surfaces[at * 2], surfaces[at * 2 + 1]) = (words[at] >> PlaceBits, words[at] & PlaceMask);
+        file.ReadExactly(MemoryMarshal.AsBytes(surfaces.AsSpan()));
         return new MeshDistanceField3D(header.Width, header.Height, header.Depth, header.Corner, header.Voxel, header.Deepest, distances, surfaces);
     }
 
@@ -74,10 +69,8 @@ internal static class MeshFieldCache
         {
             Width = field.Width, Height = field.Height, Depth = field.Depth, Corner = field.Corner, Voxel = field.Voxel, Deepest = field.Deepest,
         };
-        var words = new uint[field.Distances.Length];
-        for (var at = 0; at < words.Length; at++) words[at] = (uint)field.Surfaces[at * 2] << PlaceBits | (uint)field.Surfaces[at * 2 + 1];
         file.Write(MemoryMarshal.AsBytes(new ReadOnlySpan<Header>(in header)));
         file.Write(MemoryMarshal.AsBytes(field.Distances.AsSpan()));
-        file.Write(MemoryMarshal.AsBytes(words.AsSpan()));
+        file.Write(MemoryMarshal.AsBytes(field.Surfaces.AsSpan()));
     }
 }

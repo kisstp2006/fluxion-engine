@@ -6,14 +6,15 @@
 // buffers 2 and 3.
 
 // A mesh's field in the atlases (GpuMeshField): its first voxel's middle in its space (xyz) and a voxel's least side
-// (w), its first texel, its size, eight bits a side, and a voxel's sides along x, y and z and how far inside it its
-// deepest voxel is (w, nought where it has no inside).
+// (w), its first texel across (eight bits a side) and in depth, its size, eight bits a side, where its surfaces' materials
+// start in field_materials (gi-hit.fxs), and a voxel's sides along x, y and z and how far inside it its deepest voxel is
+// (w, nought where it has no inside).
 struct MeshField {
     vec4 corner;
-    uint atlas_x;
-    uint atlas_y;
+    uint atlas_across;
     uint atlas_z;
     uint size;
+    uint first_material;
     vec4 voxel;
 }
 
@@ -36,8 +37,7 @@ const uint no_field_mesh = 0xffffffffu;
 // How far a cascade's distances reach, in its voxels, and the margin of voxels round a mesh's own field.
 const float field_band = 8.0;
 const float mesh_field_margin = 2.0;
-// A voxel's surface: a picture place's fraction is u plus v times this, each in 4095ths.
-const float field_picture_shift = 4096.0;
+// A voxel's surface: a picture place's fraction, twelve bits a coordinate, each in 4095ths.
 const float field_picture_steps = 4095.0;
 
 vec3 mesh_field_size(uint size) {
@@ -58,5 +58,6 @@ vec3 mesh_voxel_place(uint mesh, vec3 local) {
 
 // Mesh `mesh`'s first texel in the atlases.
 vec3 mesh_field_atlas(uint mesh) {
-    return vec3(float(mesh_fields[mesh].atlas_x), float(mesh_fields[mesh].atlas_y), float(mesh_fields[mesh].atlas_z));
+    uint across = mesh_fields[mesh].atlas_across;
+    return vec3(float(across & 255u), float(across >> 8u), float(mesh_fields[mesh].atlas_z));
 }

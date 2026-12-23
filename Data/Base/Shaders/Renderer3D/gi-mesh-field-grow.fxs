@@ -5,13 +5,13 @@
 texture3d earlier_distances : 0;
 texture3d earlier_surfaces : 1;
 image3d r16f distances : 0;
-image3d rg32f surfaces : 1;
+image3d rgba8 surfaces : 1;
 
 compute(4, 4, 4) {
     ivec3 at = ivec3(global_id);
     ivec3 size = texture_size(earlier_distances, 0);
     if (at.x < size.x && at.y < size.y && at.z < size.z) {
         distances[at] = texel_fetch(earlier_distances, at, 0).r;
-        surfaces[at] = texel_fetch(earlier_surfaces, at, 0).rg;
+        surfaces[at] = texel_fetch(earlier_surfaces, at, 0);
     }
 }
