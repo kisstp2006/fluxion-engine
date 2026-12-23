@@ -5,7 +5,7 @@
 // and how much light a metre of it throws toward the eye, in exposed nits - the light from everywhere, the volumes' own
 // glow, and every sun and lamp that reaches it through its moment shadow (shadow-moments.fxs), the clouds for a body of
 // the sky, scattered by the phase toward the eye; a light's own dust (its volumetric strength) adds to what it alone
-// lights. The group first finds the lamps whose spheres reach its piece of the view.
+// lights, and hides as much of what is behind it as it throws aside. The group first finds the lamps whose spheres reach its piece of the view.
 //
 // The cell is then gathered with the history, read where the cell's middle was in the frame before (through last
 // frame's view and slices): the history is moved into the box the cell's neighbours span this frame (their mean and
@@ -97,10 +97,13 @@ float fog_dust_of(float kept) {
 // besides), on the ray from the eye; spread is the cell's width squared, which a lamp inside it is no nearer than.
 // light_fast is one where it moves fast.
 private float light_fast;
+// How much a metre of the dust that lights show in the cell hides: the thickest of theirs, as they share the air.
+private float dust_hides;
 
 vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
     vec4 rises = light_at(index, light_texel_up);
-    vec3 scattering = scatter + vec3(fog_dust_of(rises.w) * fog_albedo.w);
+    float dust = fog_dust_of(rises.w) * fog_albedo.w;
+    vec3 scattering = scatter + vec3(dust);
     vec3 result = vec3(0.0);
     light_fast = 0.0;
     if (scattering.r + scattering.g + scattering.b > 0.0) {
@@ -110,6 +113,7 @@ vec3 fog_lamp(uint index, vec3 p, vec3 ray, vec3 scatter, float spread) {
             vec3 toward = (light_at(index, light_texel_place).xyz - p) / max(arriving.w, least_length);
             if (arriving.r + arriving.g + arriving.b > 0.0) {
                 float lit = moment_shadow(index, false, p, toward);
+                dust_hides = max(dust_hides, dust * lit);
                 result = arriving.rgb * scattering * (lit * fog_phase(dot(toward, ray), fog_height.w));
             }
         }
@@ -249,16 +253,19 @@ compute(8, 8) {
         }
         vec3 light = around_scatter * fog_around.rgb + glow;
         vec3 fast_light = vec3(0.0);
+        dust_hides = 0.0;
         float g = fog_height.w;
         [[dont_unroll]] for (uint sun = 0u; sun < directional_count; sun = sun + 1u) {
             vec4 marks = light_at(sun, light_texel_up);
-            vec3 scattering = lit_scatter + vec3(fog_dust_of(marks.w) * fog_albedo.w);
+            float dust = fog_dust_of(marks.w) * fog_albedo.w;
+            vec3 scattering = lit_scatter + vec3(dust);
             if (scattering.r + scattering.g + scattering.b > 0.0) {
                 vec3 toward = -light_at(sun, light_texel_way).xyz;
                 float lit = moment_shadow(sun, true, p, toward);
                 if (marks.x > 0.5) {
                     lit = lit * cloud_sunlight(p, toward);
                 }
+                dust_hides = max(dust_hides, dust * lit);
                 vec3 given = light_at(sun, light_texel_colour).rgb * scattering * (lit * fog_phase(dot(toward, ray), g));
                 light = light + given;
                 fast_light = marks.w < 0.0 ? fast_light + given : fast_light;
@@ -278,7 +285,7 @@ compute(8, 8) {
             }
         }
         fast_share = clamp(luminance_of(fast_light) / max(luminance_of(light), least_exposure), 0.0, 1.0);
-        made = vec4(clamp(light * exposure, vec3(0.0), vec3(fog_most_light)), clamp(extinction, 0.0, fog_most_extinction));
+        made = vec4(clamp(light * exposure, vec3(0.0), vec3(fog_most_light)), clamp(extinction + dust_hides, 0.0, fog_most_extinction));
         // A number gone wrong is no fog rather than a stain the history keeps.
         if (!(made.r + made.g + made.b + made.a >= 0.0)) {
             made = vec4(0.0);

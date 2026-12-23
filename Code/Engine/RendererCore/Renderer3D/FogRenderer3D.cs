@@ -42,8 +42,6 @@ internal sealed class FogRenderer3D : IDisposable
     private const float SliceKnee = 2;
     /// <summary>How much of a cell is the new frame's once there is a history, and where a fast light lights it.</summary>
     private const float SettledShare = 0.08f, FastShare = 0.25f;
-    /// <summary>How much light a metre of air throws back for each unit of a light's volumetric strength.</summary>
-    private const float DustPerVolumetric = 0.02f;
     private const float MostAnisotropy = 0.95f;
     /// <summary>The golden ratio's fraction: the blue noise's turn from one frame to the next, so each lands between the others.</summary>
     private const double NoiseTurn = 0.6180339887498949;
@@ -242,7 +240,7 @@ internal sealed class FogRenderer3D : IDisposable
         ref var block = ref _block;
         block.Height = new Vector4(heightFog ? MathF.Max(environment.FogDensity, 0) : 0, environment.FogHeight, heightFog ? MathF.Max(environment.FogHeightDensity, 0) : 0,
             Math.Clamp(environment.FogAnisotropy, -MostAnisotropy, MostAnisotropy));
-        block.Albedo = new Vector4(environment.FogColor.LinearRgb, DustPerVolumetric);
+        block.Albedo = new Vector4(environment.FogColor.LinearRgb, MathF.Max(environment.DustDensity, 0));
         block.Ambient = new Vector4(sky ? Vector3.Zero : environment.AmbientColor.LinearRgb * environment.AmbientIntensity, 0);
         block.Temporal = new Vector4(SettledShare, FastShare, (float)(frame * NoiseTurn % 1.0), _hasHistory ? 1 : 0);
         block.Flags = (GridOn ? FogBlock.HasGrid : 0) | (heightFog ? FogBlock.HasHeight : 0) | (_volumeCount > 0 ? FogBlock.HasVolumes : 0) | (dust ? FogBlock.HasDust : 0)
