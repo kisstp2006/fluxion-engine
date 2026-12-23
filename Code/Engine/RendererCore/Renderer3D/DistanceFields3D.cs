@@ -59,6 +59,9 @@ internal sealed class DistanceFields3D : IDisposable
     public const uint NoMesh = uint.MaxValue;
     /// <summary>The most bricks composed in a frame.</summary>
     public const int MostJobs = 1024;
+    /// <summary>How far, in a cascade's voxels, a thing may move before the cascades after the first are composed again round
+    /// it: less than the read between their voxels blurs anyway.</summary>
+    private const float UnseenDrift = 0.125f;
     private const uint AtlasSide = 256, FirstAtlasDepth = 64, MostAtlasDepth = 2048;
     private const int FirstInstances = 1024, FirstJobInstances = 4096;
     private const uint JobBytes = 32, PassBytes = 256;
@@ -84,6 +87,10 @@ internal sealed class DistanceFields3D : IDisposable
     private uint[] _keptMesh = new uint[FirstInstances], _keptMaterial = new uint[FirstInstances];
     private bool[] _keptIn = new bool[FirstInstances];
     private Vector3[] _keptLow = new Vector3[FirstInstances], _keptHigh = new Vector3[FirstInstances];
+    /// <summary>By slot and cascade, the farthest a point of the slot may have moved since it was composed there; and which
+    /// slots have moved so in any.</summary>
+    private float[] _drift = new float[FirstInstances * Cascades];
+    private bool[] _drifts = new bool[FirstInstances];
     private int _keptCount, _layout = -1;
 
     private readonly Int3[] _origins = new Int3[Cascades];
@@ -436,15 +443,45 @@ internal sealed class DistanceFields3D : IDisposable
         _dirtyCount[cascade]++;
     }
 
-    /// <summary>The bricks of every cascade's window within a band of a box of the world.</summary>
-    private void DirtyBox(Vector3 low, Vector3 high)
+    /// <summary>The bricks of a cascade's window within a band of a box of the world.</summary>
+    private void DirtyBox(int cascade, Vector3 low, Vector3 high)
+    {
+        var (from, to) = BricksOver(cascade, low, high);
+        for (var z = from.Z; z <= to.Z; z++)
+            for (var y = from.Y; y <= to.Y; y++)
+                for (var x = from.X; x <= to.X; x++) Dirty(cascade, new Int3(x, y, z));
+    }
+
+    /// <summary>The bricks round where an instance is composed, in every cascade: no farther from where it was last than
+    /// it drifted since.</summary>
+    private void DirtyKept(int slot)
     {
         for (var cascade = 0; cascade < Cascades; cascade++)
         {
-            var (from, to) = BricksOver(cascade, low, high);
-            for (var z = from.Z; z <= to.Z; z++)
-                for (var y = from.Y; y <= to.Y; y++)
-                    for (var x = from.X; x <= to.X; x++) Dirty(cascade, new Int3(x, y, z));
+            ref var drift = ref _drift[slot * Cascades + cascade];
+            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift));
+            drift = 0;
+        }
+        _drifts[slot] = false;
+    }
+
+    /// <summary>An instance that moved from its kept box to another, no point of it farther than
+    /// <paramref name="moved"/>: composed again in the cascades it has moved far enough to be seen in.</summary>
+    private void DirtyMoved(int slot, Vector3 low, Vector3 high, float moved)
+    {
+        _drifts[slot] = false;
+        for (var cascade = 0; cascade < Cascades; cascade++)
+        {
+            ref var drift = ref _drift[slot * Cascades + cascade];
+            if (cascade > 0 && drift + moved <= UnseenDrift * VoxelOf(cascade))
+            {
+                drift += moved;
+                _drifts[slot] = true;
+                continue;
+            }
+            DirtyBox(cascade, _keptLow[slot] - new Vector3(drift), _keptHigh[slot] + new Vector3(drift));
+            DirtyBox(cascade, low, high);
+            drift = 0;
         }
     }
 
@@ -473,7 +510,7 @@ internal sealed class DistanceFields3D : IDisposable
         {
             if (slot >= count)
             {
-                if (_keptIn[slot]) DirtyBox(_keptLow[slot], _keptHigh[slot]);
+                if (_keptIn[slot]) DirtyKept(slot);
                 if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
                 _keptIn[slot] = false;
                 continue;
@@ -482,10 +519,16 @@ internal sealed class DistanceFields3D : IDisposable
             var mesh = gpu.Mesh;
             var taking = gpu.Layers != 0 && (gpu.Flags & (uint)(InstanceFlags.Bent | InstanceFlags.NoGi)) == 0 && mesh < _fields.Count && _fields[(int)mesh] is not null;
             if (gpu.Layers != 0 && !taking) _leftOut.Add(gpu.Sphere);
-            if (!everything && taking == _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot]
-                && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
+            var same = !everything && taking == _keptIn[slot] && mesh == _keptMesh[slot] && gpu.Material == _keptMaterial[slot];
+            if (same && gpu.WorldX == _keptRows[slot * 3] && gpu.WorldY == _keptRows[slot * 3 + 1] && gpu.WorldZ == _keptRows[slot * 3 + 2])
+            {
+                // Come to rest, it is composed where it is.
+                if (_drifts[slot]) DirtyKept(slot);
                 continue;
-            if (_keptIn[slot]) DirtyBox(_keptLow[slot], _keptHigh[slot]);
+            }
+            var onlyMoved = same && taking;
+            var was = MatrixOf(_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]);
+            if (_keptIn[slot] && !onlyMoved) DirtyKept(slot);
             // All of it placed again is no move: what was there is where it was.
             if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
             (_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]) = (gpu.WorldX, gpu.WorldY, gpu.WorldZ);
@@ -504,8 +547,14 @@ internal sealed class DistanceFields3D : IDisposable
             var field = _fields[(int)mesh]!;
             var size = new Vector3(field.Width - 1, field.Height - 1, field.Depth - 1) * field.Voxel;
             var (low, high) = WorldBox(world, field.Corner, field.Corner + size);
+            if (onlyMoved)
+            {
+                // How far its points moved is as a box of the mesh's space placed by the difference of the two.
+                var (from, to) = WorldBox(world - was, field.Corner, field.Corner + size);
+                DirtyMoved(slot, low, high, Vector3.Max(Vector3.Abs(from), Vector3.Abs(to)).Length());
+            }
             (_keptLow[slot], _keptHigh[slot]) = (low, high);
-            DirtyBox(low, high);
+            if (!onlyMoved) DirtyKept(slot);
             if (!everything) Moved(low, high);
         }
         _keptCount = count;
@@ -522,6 +571,8 @@ internal sealed class DistanceFields3D : IDisposable
             Array.Resize(ref _keptIn, size);
             Array.Resize(ref _keptLow, size);
             Array.Resize(ref _keptHigh, size);
+            Array.Resize(ref _drift, size * Cascades);
+            Array.Resize(ref _drifts, size);
         }
         if (Instances.Count < count) Instances.Reserve(count - Instances.Count);
     }

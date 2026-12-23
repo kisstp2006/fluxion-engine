@@ -195,6 +195,12 @@ if (mode == "gibench")
         GiBench.Run(gpu, files, path, folder, $"{gpu.Device.Backend} ({gpu.Device.Info.Renderer}), {path}, 1920x1080");
     return;
 }
+if (mode == "composebench")
+{
+    using var gpu = GraphicsDevice.Offscreen(Width, Height, software: false);
+    FieldComposing.Bench(gpu, files);
+    return;
+}
 if (mode == "gatherbench")
 {
     // The processor's time over a hundred thousand instances a frame, on the first GPU.
@@ -584,6 +590,7 @@ foreach (var (name, _, open) in setups)
                 {
                     LettingGo.Fields(graphics, files, path, Check);
                     GlobalIllumination.Run(graphics, files, path, folder, Check);
+                    FieldComposing.Run(graphics, files, Check);
                     Reflections.Run(graphics, files, path, folder, Check);
                     GlobalIllumination.Lightmapped(graphics, files, path, folder, Check);
                 });

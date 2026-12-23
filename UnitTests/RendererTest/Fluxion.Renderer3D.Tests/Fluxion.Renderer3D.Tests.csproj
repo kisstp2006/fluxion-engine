@@ -33,4 +33,7 @@
     <ProjectReference Include="../../../Code/Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
                       GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders/*.fxs" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

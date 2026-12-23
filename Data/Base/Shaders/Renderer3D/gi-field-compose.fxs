@@ -6,6 +6,10 @@
 // scale in the world's. A mesh with no inside (a plane, or faces that show both sides) is thickened to a voxel of the
 // cascade: a ray stops where the field read between voxels comes near enough nought, and the read of a surface with
 // nothing behind it, between two voxels, never does.
+//
+// A coarse cascade's brick has hundreds of instances near it, and a voxel only a few that could be its nearest. So its
+// blocks of two voxels a side first find theirs: a block's eight threads share the instances out, and each keeps those that
+// at the block's middle are not farther than the nearest it has met by more than the block's voxels can make up for.
 #include "gi-block.fxs"
 #include "gi-fields.fxs"
 
@@ -30,6 +34,19 @@ readonly buffer uint job_instances : 1;
 texture3d mesh_distances : 0;
 image3d r16f field_distances : 0;
 image3d r32f field_owners : 1;
+
+// A brick's blocks, their voxels a side, and the instances a block keeps a bit for: those past them every voxel looks at.
+const uint block_side = 2u;
+const uint blocks_across = 4u;
+const uint blocks = 64u;
+const uint threads_a_block = 8u;
+const uint near_words = 48u;
+const uint most_sorted = 1536u;
+// How much farther than the nearest at a block's middle an instance may be and still be the nearest at one of its voxels,
+// in voxels: twice the way there (half the root of three), and half as much again for distances outside a mesh's
+// field, which are told from its edge and may change faster than the way gone.
+const float nearest_slack = 2.6;
+shared uint near_bits[3072];
 
 float instance_distance(uint instance, vec3 p, float side) {
     uint mesh = field_instances[instance].mesh;
@@ -57,10 +74,40 @@ compute(8, 8, 8) {
     uint count = field_jobs[job].count;
     vec3 p = (vec3(voxel) + vec3(0.5)) * side;
     float band = field_band * side;
+    uvec3 block_at = local_id / uvec3(block_side);
+    uint block = block_at.x + blocks_across * (block_at.y + blocks_across * block_at.z);
+    uvec3 within = local_id % uvec3(block_side);
+    uint lane = within.x + 2u * (within.y + 2u * within.z);
+    uint sorted = count < most_sorted ? count : most_sorted;
+    uint words = (sorted + 31u) / 32u;
+    for (uint cleared = lane; cleared < words; cleared = cleared + threads_a_block) { near_bits[block * near_words + cleared] = 0u; }
+    group_barrier();
+    vec3 middle = p + (vec3(0.5) - vec3(within)) * side;
+    float nearest = band;
+    for (uint asked = lane; asked < sorted; asked = asked + threads_a_block) {
+        float middle_distance = instance_distance(job_instances[first + asked], middle, side);
+        nearest = min(nearest, middle_distance);
+        if (middle_distance <= nearest + nearest_slack * side) { atomic_or(near_bits[block * near_words + asked / 32u], 1u << (asked % 32u)); }
+    }
+    group_barrier();
     float best = band;
     float owner = -1.0;
-    for (uint at = 0u; at < count; at = at + 1u) {
-        uint slot = job_instances[first + at];
+    for (uint word = 0u; word < words; word = word + 1u) {
+        uint bits = near_bits[block * near_words + word];
+        for (uint at = word * 32u; bits != 0u; at = at + 1u) {
+            if ((bits & 1u) != 0u) {
+                uint slot = job_instances[first + at];
+                float distance_to = instance_distance(slot, p, side);
+                if (distance_to < best) {
+                    best = distance_to;
+                    owner = float(slot);
+                }
+            }
+            bits = bits >> 1u;
+        }
+    }
+    for (uint rest = sorted; rest < count; rest = rest + 1u) {
+        uint slot = job_instances[first + rest];
         float distance_to = instance_distance(slot, p, side);
         if (distance_to < best) {
             best = distance_to;
