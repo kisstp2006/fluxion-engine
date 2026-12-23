@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-using System.Text.Json;
 using Fluxion.Animation.Avatars;
 using Fluxion.Animation.Clips;
 using Fluxion.Animation.Humanoid;
@@ -23,7 +22,7 @@ public sealed class ModelRig
     public const string ExpressionsPart = "expressions";
     public const string MorphsPart = "morphs";
 
-    internal ModelRig(ImportedModel model, string? clips, ReadOnlySpan<byte> bytes, float scale, string source, int[]? humanBones = null)
+    internal ModelRig(ImportedModel model, string? clips, float scale, string source, int[]? humanBones = null)
     {
         Nodes = new ModelNodes(model);
         (Skeletons, SkeletonOfSkin) = SkeletonsOf(model, Nodes);
@@ -43,16 +42,15 @@ public sealed class ModelRig
             // A model that is no VRM is a person where its .import names its bones, its hips among them.
             if (humanBones is { Length: > 0 } named)
             {
-                var made = HumanoidOf(named, Nodes, Quaternion.Identity, new AvatarMeta(Name: source));
+                var made = HumanoidOf(named, Nodes, Quaternion.Identity, new AvatarMeta { Name = source });
                 if (made.PlaceOf(HumanBone.Hips) is not null) Humanoid = made;
             }
             return;
         }
-        using var json = VrmExtensions.JsonOf(bytes);
         Humanoid = HumanoidOf(avatar.HumanBones, Nodes, avatar.Front.Z < 0 ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI) : Quaternion.Identity,
-            new AvatarMeta(Name: avatar.Name, Version: avatar.SpecVersion, Authors: string.Join(", ", avatar.Authors), License: avatar.LicenseUrl));
-        Expressions = ExpressionsOf(avatar, Nodes, json?.RootElement);
-        if (json is not null) VrmExtensions.Read(json.RootElement, Humanoid, Nodes, scale);
+            AvatarReader.MetaOf(avatar));
+        Expressions = ExpressionsOf(avatar, Nodes);
+        AvatarReader.Read(avatar, Humanoid, Nodes, scale);
     }
 
     public ModelNodes Nodes { get; }
@@ -177,7 +175,7 @@ public sealed class ModelRig
 
     /// <summary>The avatar's expressions, its presets first: the morphs each draws, and what its VRM says of its
     /// overrides.</summary>
-    private static ExpressionSet ExpressionsOf(ModelAvatar avatar, ModelNodes nodes, JsonElement? json)
+    private static ExpressionSet ExpressionsOf(ModelAvatar avatar, ModelNodes nodes)
     {
         var expressions = new List<Expression>();
         foreach (var held in avatar.Expressions)
@@ -185,13 +183,15 @@ public sealed class ModelRig
             var morphs = new List<MorphBind>();
             foreach (var morph in held.Morphs)
                 if (morph.Node < nodes.Count) morphs.Add(new MorphBind(nodes.Paths[morph.Node], (int)morph.Morph, morph.Weight));
-            var made = new Expression(held.Name)
+            expressions.Add(new Expression(held.Name)
             {
                 Preset = held.Preset >= 0 && ExpressionSet.TryPreset(held.Name, out var preset) ? preset : null,
                 Binary = held.Binary,
                 Morphs = [.. morphs],
-            };
-            expressions.Add(json is { } root ? VrmExtensions.Overridden(root, made) : made);
+                OverrideBlink = (ExpressionOverride)held.OverrideBlink,
+                OverrideLookAt = (ExpressionOverride)held.OverrideLookAt,
+                OverrideMouth = (ExpressionOverride)held.OverrideMouth,
+            });
             if (expressions.Count - (expressions.Count(expression => expression.Preset is not null)) >= Expressions3D.MaxCustom) break;
         }
         return new ExpressionSet(expressions);
