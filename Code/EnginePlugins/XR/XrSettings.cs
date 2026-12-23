@@ -8,7 +8,8 @@ namespace Fluxion.Plugins.XR;
 [ProjectSettings("xr", Label = "VR headset")]
 public sealed class XrSettings
 {
-    /// <summary>The refresh rate asked of the headset, in hertz; it keeps its own where it does not offer this one.</summary>
+    /// <summary>The refresh rate asked of the headset, in hertz; it keeps its own where it does not offer this one. A
+    /// game may offer its player the others with <see cref="XrHeadset.RefreshRates"/>.</summary>
     public float RefreshRate = 72;
 
     /// <summary>Whether the fixed step, physics' among it, runs at the headset's refresh rate while it shows the game, so that

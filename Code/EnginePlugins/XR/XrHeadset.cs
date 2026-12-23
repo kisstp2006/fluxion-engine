@@ -117,6 +117,9 @@ public sealed class XrHeadset : IDisposable
     /// <summary>The display's refresh rate now, in hertz; 0 where the runtime does not say.</summary>
     public float RefreshRate => _disposed || _session is null ? 0f : _session.RefreshRate;
 
+    /// <summary>The refresh rates the display has, in hertz, for a game's own menu; none where the runtime does not say.</summary>
+    public ReadOnlySpan<float> RefreshRates => _disposed || _session is null ? default : _session.RefreshRates;
+
     /// <summary>The head in the play space, at the predicted display time of the last frame that showed the game.</summary>
     public Posef Head { get; private set; } = Posef.Identity;
 
@@ -463,7 +466,7 @@ public sealed class XrHeadset : IDisposable
                 {
                     case SessionState.Ready:
                         session.Begin();
-                        AskForRefreshRate(session);
+                        AskForRefreshRate(_settings.RefreshRate);
                         ReadLenses(session, happened.Time);
                         for (var eye = 0; eye < EyeCount; eye++) ReadHiddenArea(session, eye);
                         Began?.Invoke();
@@ -519,18 +522,20 @@ public sealed class XrHeadset : IDisposable
         IsLost = true;
     }
 
-    /// <summary>Asks for the project's refresh rate where the runtime offers it; a refusal leaves the display at the
-    /// runtime's rate and the session as it is.</summary>
-    private void AskForRefreshRate(XrSession session)
+    /// <summary>Asks for <paramref name="rate"/>, one of <see cref="RefreshRates"/>: whether the runtime took it. A rate it does not
+    /// offer, or a refusal, leaves the display at the rate it has and the session as it is.</summary>
+    public bool AskForRefreshRate(float rate)
     {
-        if (!session.RefreshRates.Contains(_settings.RefreshRate)) return;
+        if (!RefreshRates.Contains(rate)) return false;
         try
         {
-            session.RequestRefreshRate(_settings.RefreshRate);
+            _session!.RequestRefreshRate(rate);
+            return true;
         }
         catch (XrException refused)
         {
             Log.Warning($"The headset keeps the runtime's refresh rate: {refused.Message}");
+            return false;
         }
     }
 
