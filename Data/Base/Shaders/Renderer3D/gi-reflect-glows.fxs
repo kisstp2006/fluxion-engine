@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What the screen's reflections of what glows share. A reflected ray seldom meets a small thing that glows, so its glow on a
+// rough floor would be dim and grainy, and the distance field holds it coarsely or not at all, so that it would be another as
+// the thing leaves the picture. So each texel asks the parts of what glows (gi-reflect-glow), and a ray that meets one,
+// on the screen or in the field, brings the rest of its light: the surer the lobe sends its rays there, the more.
+#include "numbers.fxs"
+#include "luminance.fxs"
+
+// A surface smoother than this, its roughness squared, reflects as a mirror does: its rays find all there is. A little more
+// than the smoothest a surface is taken to be (least_roughness in brdf.fxs).
+const float reflect_mirror = 0.003;
+// The part of the view, in steradians, that rays and asking tell alike when the lobe sends one ray there: a bulb's from near.
+const float told_alike = 0.01;
+
+// How likely the lobe of roughness `alpha` round n, seen from v, sends a ray toward l, a steradian (Heitz 2018).
+float lobe_likely(vec3 n, vec3 v, vec3 l, float alpha) {
+    float n_v = max(dot(n, v), 0.001);
+    float n_h = max(dot(n, normalize(v + l)), 0.0);
+    float square = alpha * alpha;
+    // Its root over the spread, squared after: the spread of a smooth lobe squared is less than a float tells from nought.
+    float root = alpha / (n_h * n_h * (square - 1.0) + 1.0);
+    float facets = root * root / (0.5 * two_pi);
+    float seen = 2.0 * n_v / (n_v + sqrt(square + (1.0 - square) * n_v * n_v));
+    return dot(n, l) > 0.0 ? facets * seen / (4.0 * n_v) : 0.0;
+}
+
+// The share a ray brings of a glow it met, from how likely it went there; the asking brings the rest.
+float lobe_share(float likely) {
+    return likely * told_alike / (1.0 + likely * told_alike);
+}

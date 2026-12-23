@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The probes lit this frame ask the parts of what glows (gi-glows.fxs) for their light: a group a probe. Every part is weighed
+// by how much it would give were nothing in the way, and as many as a probe has rays for are asked, one ray each through the
+// distance field: all of them where there are no more, else each as often as it is bright, taken at even steps along the
+// sum of the weights, the steps begun elsewhere each turn. What each gives is kept for the blending, with the part it is of.
+#include "gi-block.fxs"
+#include "gi-probes.fxs"
+#include "gi-glows.fxs"
+
+texture3d gi_field_0 : 0;
+texture3d gi_field_1 : 1;
+texture3d gi_field_2 : 2;
+texture3d gi_field_3 : 3;
+#include "gi-trace.fxs"
+#include "gi-owners.fxs"
+
+readonly buffer ProbeState probe_states : 0;
+readonly buffer GlowPart glows : 1;
+readonly buffer vec4 glow_light : 2;
+buffer vec4 probe_glow : 3;
+readonly buffer uint probe_list : 4;
+
+// As many as Glows3D ever gives.
+shared float glow_weights[512];
+
+// Where a turn's steps begin, and a probe's: each a share of a step after the last's.
+const float turn_step = 0.618034;
+const float probe_step = 0.7548777;
+// An even light from all round is its brightness times this at a surface.
+const float half_way_round = 0.5 * two_pi;
+
+// The nearest a part is taken to be to a probe, squared: a probe speaks for all the places up to half a spacing from it,
+// and what is one over the distance squared at each is on average, over a ball so big round a part, three over its radius squared.
+float glow_nearest(float spacing) {
+    return spacing * spacing / 12.0;
+}
+
+// How much of the view, in steradians, part `at` takes from round a place, times the share of its light asked for: `toward`
+// leads from the part to the place.
+float glow_seen(uint at, vec3 toward, float distance_squared, float nearest) {
+    vec4 against = glows[at].against;
+    float round_share = glows[at].place.w;
+    float shown = glow_shown(glows[at].along_x, against.x, round_share, toward) + glow_shown(glows[at].along_y, against.y, round_share, toward)
+        + glow_shown(glows[at].along_z, against.z, round_share, toward);
+    // From near, what is large leans away toward its edges: as a disc of its size would give, facing the place.
+    return shown / ((max(distance_squared, nearest) + shown / half_way_round) * (1.0 + glow_rays_met(against.w, distance_squared)));
+}
+
+compute(64) {
+    uint update = probe_list[group_id.x];
+    int cascade = update_cascade(update);
+    uint slot = update_slot(update);
+    uint probe = uint(cascade) * probes_per_cascade() + slot;
+    ivec3 place = probe_world_place(cascade, slot);
+    vec3 offset = probe_state_is(probe_states[probe].place, place) ? probe_states[probe].offset.xyz : vec3(0.0);
+    vec3 origin = probe_stands_at(cascade, place) + offset;
+    float nearest = glow_nearest(gi_probe_cascades[cascade].w);
+    uint count = gi_glows.x;
+    for (uint at = local_index; at < count; at = at + 64u) {
+        vec3 away = origin - glows[at].place.xyz;
+        float distance_squared = dot(away, away);
+        glow_weights[at] = glow_light[at].w * glow_seen(at, away / max(sqrt(distance_squared), least_length), distance_squared, nearest);
+    }
+    group_barrier();
+    if (local_index <= glow_rays) {
+        float total = 0.0;
+        for (uint at = 0u; at < count; at = at + 1u) {
+            total = total + glow_weights[at];
+        }
+        uint asked = local_index;
+        float times = local_index < count ? 1.0 : 0.0;
+        if (count > glow_rays) {
+            float begun = fract(float(probe_turn(cascade) % 1024u) * turn_step + float(probe) * probe_step);
+            float aim = total * (float(local_index) + begun) / float(glow_rays);
+            float passed = 0.0;
+            bool found = false;
+            asked = count - 1u;
+            for (uint at = 0u; at < count && !found; at = at + 1u) {
+                passed = passed + glow_weights[at];
+                if (passed > aim) {
+                    asked = at;
+                    found = true;
+                }
+            }
+            times = glow_weights[asked] > 0.0 ? total / (float(glow_rays) * glow_weights[asked]) : 0.0;
+        }
+        vec4 given = vec4(0.0);
+        if (local_index == glow_rays) {
+            given.r = total / half_way_round;
+        } else if (times > 0.0 && glow_weights[asked] > 0.0) {
+            vec3 to_part = glows[asked].place.xyz - origin;
+            float far = length(to_part);
+            vec3 dir = to_part / max(far, least_length);
+            if (glow_reached(origin, dir, far, glows[asked].instance)) {
+                given = vec4(glow_light[asked].rgb * (times * glow_seen(asked, -dir, far * far, nearest) / half_way_round), float(asked));
+            }
+        }
+        probe_glow[update * glow_answers + local_index] = given;
+    }
+}

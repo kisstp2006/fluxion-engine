@@ -15,7 +15,7 @@ const uint late_bit = 2147483648u;
 // and those that are the cluster's own.
 const uint character_shift = 24u;
 const uint character_bits = 127u;
-const uint cluster_bits = 16777215u;
+const uint cluster_bits = 8388607u;
 
 // The toon atlas: the characters' own shadows (toon.fxs).
 texture2d toon_atlas : 14;
@@ -49,9 +49,18 @@ vec3 heat(float level) {
     return clamp(vec3(scaled - 2.0, 2.0 - abs(scaled - 2.0), 2.0 - scaled), vec3(0.0), vec3(1.0));
 }
 
+// The surface for the next frame's screen reflections: how rough it is, or one where they leave it be, and how far along the
+// view it is, which tells that frame whether its surface there is this one: below nought where most of its light is a
+// glow that the reflections ask for besides.
+vec4 surface_kept(vec3 here) {
+    float along = dot(view_depth_row.xyz, here) + view_depth_row.w;
+    return vec4(gi_surface_roughness, gi_surface_glows != 0u ? -along : along, 0.0, 1.0);
+}
+
 vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place, uint chosen, uint number, bool back_face, vec2 motion, vec2 pixel) {
     vec4 result = vec4(0.0);
     gi_surface_roughness = 1.0;
+    gi_surface_glows = 0u;
     walk_hidden_too = 0u;
     if (debug_view == view_none || debug_view == view_exposure) {
         toon_character = (number >> character_shift) & character_bits;
@@ -62,6 +71,9 @@ vec4 shaded_pixel(vec3 here, vec3 vertex_normal, vec3 axis_u, vec2 picture_place
             float luminance = luminance_of(result.rgb);
             float stops = log2(max(luminance, least_squared) / 0.18);
             result = vec4(heat(stops / 10.0 + 0.5), 1.0);
+        }
+        if ((number & cluster_asked) == 0u || gi_glows.x == 0u) {
+            gi_surface_glows = 0u;
         }
     } else {
         vec3 n = normalize(vertex_normal);

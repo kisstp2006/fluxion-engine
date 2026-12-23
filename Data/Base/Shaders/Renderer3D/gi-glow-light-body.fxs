@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What each part of what glows gives off this frame, in the atlas's units (rgb), its picture read at its four places, and how
+// bright that is (a). Included by gi-glow-light.fxs and gi-glow-light-array.fxs once they have
+// declared their pictures.
+#include "gi-glows.fxs"
+
+readonly buffer GlowPart glows : 0;
+buffer vec4 glow_light : 1;
+
+// A coarse level of a picture: a place stands for a large piece of it.
+const float glow_picture_level = 4.0;
+
+compute(64) {
+    uint at = group_id.x * 64u + local_index;
+    if (at < gi_glows.x) {
+        uint material = glows[at].material;
+        vec3 light = material_at(material, material_texel_emission).rgb;
+        float picture = material_at(material, material_texel_maps).w;
+        if (picture >= 0.0) {
+            vec4 first = glows[at].first_uvs;
+            vec4 second = glows[at].second_uvs;
+            light = light * 0.25 * (picture_level(picture, material_uv(material, first.xy), glow_picture_level).rgb
+                + picture_level(picture, material_uv(material, first.zw), glow_picture_level).rgb
+                + picture_level(picture, material_uv(material, second.xy), glow_picture_level).rgb
+                + picture_level(picture, material_uv(material, second.zw), glow_picture_level).rgb);
+        }
+        light = min(light / gi_settings.y, vec3(gi_settings.z));
+        glow_light[at] = vec4(light, dot(light, vec3(1.0)));
+    }
+}

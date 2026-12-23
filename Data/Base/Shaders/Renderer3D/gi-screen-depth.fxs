@@ -82,7 +82,7 @@ compute(8, 8) {
                     vec2 offset = vec2(float(around % 3 - 1), float(around / 3 - 1));
                     vec2 shaded = texel_fetch(surfaces, ivec2(clamp(then_pixel + offset, vec2(0.0), screen.xy - vec2(1.0))), 0).rg;
                     float off = abs(offset.x) + abs(offset.y);
-                    if (abs(shaded.g - then_along) < surface_reach && off < nearest_off) {
+                    if (abs(abs(shaded.g) - then_along) < surface_reach && off < nearest_off) {
                         roughness = shaded.r;
                         nearest_off = off;
                     }

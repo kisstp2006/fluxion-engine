@@ -24,15 +24,16 @@ internal struct GpuMeshField
 
 /// <summary>An instance as the distance field composes and shades it, by its slot in the scene: the rows that take a
 /// point of the world into its mesh's space, its mesh (<see cref="DistanceFields3D.NoMesh"/> when it is left out), the
-/// material it draws every surface with (or none), and the least of its scales, which a distance in its mesh's space
-/// is at least.</summary>
+/// material it draws every surface with (or none), the least of its scales, which a distance in its mesh's space
+/// is at least, and the area of each part of what glows of it the probes ask for (<see cref="Glows3D"/>), nought where they
+/// ask for none.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuFieldInstance
 {
     public Vector4 InverseX, InverseY, InverseZ;
     public uint Mesh, Material;
     public float Scale;
-    public uint Unused;
+    public float GlowArea;
 }
 
 /// <summary>A brick of a cascade to compose again: its place in the world's grid of that cascade's bricks, and the
@@ -148,6 +149,7 @@ internal sealed class DistanceFields3D : IDisposable
         Instances = new GpuList<GpuFieldInstance>(device, "3D field instances", FirstInstances);
         MeshFields = new GpuList<GpuMeshField>(device, "3D mesh fields", 256);
         Materials = new GpuList<uint>(device, "3D mesh fields' materials", 256);
+        Glows = new Glows3D(device);
         _jobBuffer = device.CreateBuffer(BufferKind.Storage, _jobCapacity * JobBytes, false, "3D field jobs");
         _jobInstanceBuffer = device.CreateBuffer(BufferKind.Storage, _jobInstanceCapacity * sizeof(uint), false, "3D field job instances");
         _passes = device.CreateBuffer(BufferKind.Uniform, Cascades * PassBytes, true, "3D field passes");
@@ -162,6 +164,8 @@ internal sealed class DistanceFields3D : IDisposable
     public GpuList<GpuMeshField> MeshFields { get; }
     /// <summary>The place in the material table of each surface's material, a mesh's one after another.</summary>
     public GpuList<uint> Materials { get; }
+    /// <summary>What glows of the instances in the field.</summary>
+    public Glows3D Glows { get; }
     /// <summary>Mesh fields still being made on the CPU.</summary>
     public int Pending => _pending;
     /// <summary>How many meshes' fields are not made yet: the rest of the pending ones only wait for the next frame.</summary>
@@ -196,6 +200,10 @@ internal sealed class DistanceFields3D : IDisposable
     internal long PackedVoxels => _packer.Voxels;
     internal int TakenCount => _keptIn.Take(_keptCount).Count(taken => taken);
     internal long AssignedTotal, JobsTotal;
+    /// <summary>Whether the instance in <paramref name="slot"/> is in the field; and the place in the material table of a
+    /// surface's own material, of a mesh by its place in the pool.</summary>
+    internal bool Takes(int slot) => _keptIn[slot];
+    internal int MaterialOf(int mesh, int surface) => _fields[mesh]!.SurfaceMaterials[surface];
     internal (Vector3 Low, Vector3 High) KeptBox(int slot) => (_keptLow[slot], _keptHigh[slot]);
     /// <summary>One over the mesh atlases' width, height and depth.</summary>
     public Vector4 AtlasScale => new(1f / AtlasSide, 1f / AtlasSide, 1f / _atlasDepth, 0);
@@ -269,11 +277,12 @@ internal sealed class DistanceFields3D : IDisposable
         foreach (var job in _jobs) _jobOf[job.Cascade][SlotOf(new Int3(job.BrickX, job.BrickY, job.BrickZ))] = -1;
         _jobs.Clear();
         Place(eye);
-        Follow(scene, everything);
+        Glows.Update(this, scene, pool, materials, eye, changed: Follow(scene, everything));
         TakeJobs();
         remade |= Instances.Upload();
         remade |= MeshFields.Upload();
         remade |= Materials.Upload();
+        remade |= Glows.Parts.Upload();
         remade |= WriteJobs();
         return remade;
     }
@@ -515,15 +524,17 @@ internal sealed class DistanceFields3D : IDisposable
     }
 
     /// <summary>Every slot against what it was composed as: one that moved, changed or came or went has the bricks round
-    /// where it was and where it is composed again.</summary>
-    private void Follow(GpuScene scene, bool everything)
+    /// where it was and where it is composed again. Whether any did.</summary>
+    private bool Follow(GpuScene scene, bool everything)
     {
+        var changed = everything;
         var count = scene.Count;
         Grow(count);
         for (var slot = 0; slot < Math.Max(count, _keptCount); slot++)
         {
             if (slot >= count)
             {
+                changed |= _keptIn[slot];
                 if (_keptIn[slot]) DirtyKept(slot);
                 if (_keptIn[slot] && !everything) Moved(_keptLow[slot], _keptHigh[slot]);
                 _keptIn[slot] = false;
@@ -540,6 +551,7 @@ internal sealed class DistanceFields3D : IDisposable
                 if (_drifts[slot]) DirtyKept(slot);
                 continue;
             }
+            changed = true;
             var onlyMoved = same && taking;
             var was = MatrixOf(_keptRows[slot * 3], _keptRows[slot * 3 + 1], _keptRows[slot * 3 + 2]);
             if (_keptIn[slot] && !onlyMoved) DirtyKept(slot);
@@ -572,6 +584,7 @@ internal sealed class DistanceFields3D : IDisposable
             if (!everything) Moved(low, high);
         }
         _keptCount = count;
+        return changed;
     }
 
     private void Grow(int count)
@@ -779,6 +792,7 @@ internal sealed class DistanceFields3D : IDisposable
         Instances.Dispose();
         MeshFields.Dispose();
         Materials.Dispose();
+        Glows.Dispose();
     }
 
     /// <summary>Boxes placed in a 3D atlas of a fixed width and height over a grid of columns, each box where the

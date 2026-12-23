@@ -68,7 +68,7 @@ compute(64) {
         cluster_vertices[at].u = pool[now].u;
         cluster_vertices[at].v = pool[now].v;
         cluster_vertices[at].material = clusters[cluster].material;
-        cluster_vertices[at].cluster = cluster | (phase == second_phase ? last_bit : 0u) | (flags & instance_character);
+        cluster_vertices[at].cluster = cluster | (phase == second_phase ? last_bit : 0u) | (flags & instance_character) | cluster_asked_of(flags);
         uint grain = pool[now].tangent;
         if (grain != 0u) {
             grain = tangent_word(turned(instances[instance].world_x, instances[instance].world_y, instances[instance].world_z, unfolded(grain)));

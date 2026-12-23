@@ -65,7 +65,5 @@ fragment {
     gi_lightmap_place = lightmapped != 0 ? lightmap_uv : vec2(-1.0);
     begin_shadow_rise(surface_place - eye_place.xyz, normal, along_normal, back_face);
     target = shaded_pixel(surface_place, normal, smooth_grain, uv, uint(material), uint(cluster), back_face, motion, frag_coord);
-    // The surface for the next frame's screen reflections: how rough it is, or one where they leave it be, and how far
-    // along the view it is, which tells that frame whether its surface there is this one.
-    target1 = vec4(gi_surface_roughness, dot(view_depth_row.xyz, surface_place) + view_depth_row.w, 0.0, 1.0);
+    target1 = surface_kept(surface_place);
 }

@@ -66,6 +66,12 @@ bool screen_inside(vec2 uv) {
     return uv.x >= 0.0 && uv.y >= 0.0 && uv.x <= 1.0 && uv.y <= 1.0;
 }
 
+// How much of a reflection found at uv is kept by its nearness to the screen's edges.
+float screen_edge_kept(vec2 uv) {
+    vec2 to_edge = min(uv, vec2(1.0) - uv);
+    return smoothstep(0.0, 0.06, min(to_edge.x, to_edge.y));
+}
+
 // The uv of a half-sized texel's middle.
 vec2 screen_uv(vec2 texel) {
     return (texel + vec2(0.5)) / gi_screen_size.zw;

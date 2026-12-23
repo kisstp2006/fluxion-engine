@@ -68,6 +68,8 @@ uniform GlobalIllumination : 7 {
     vec4 gi_stir;
     // Where the probes' places are counted from (xyz): it goes with the moving room the camera is in, and they with it.
     vec4 gi_probe_anchor;
+    // How many parts of what glows the probes ask for their light (gi-glows.fxs), and nought.
+    uvec4 gi_glows;
     uint gi_flags;
     uint gi_frame;
     uint gi_volume_count;

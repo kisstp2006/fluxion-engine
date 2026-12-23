@@ -807,6 +807,7 @@ vec4 lit_pixel(vec3 here, vec3 smooth_normal, vec3 axis_u, vec2 picture_place, u
         // what it reflects where it is sure, for a surface no rougher than the block lets.
         if (gi_on_screen != 0u) {
             gi_surface_roughness = roughness;
+            gi_surface_glows = luminance_of(emitted) > luminance_of(light) ? 1u : 0u;
             // The lightmap has the light from nearby in it already.
             if ((gi_flags & gi_has_screen) != 0u && !lightmapped) {
                 vec4 nearby = gi_screen_light(pixel, here);

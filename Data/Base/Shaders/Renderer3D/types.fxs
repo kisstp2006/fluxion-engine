@@ -240,6 +240,15 @@ const uint no_lightmap = 4294967295u;
 // Bits 24 to 30: the toon character the instance belongs to, plus one (GpuInstance.Flags), which the shading passes
 // carry in the cluster's number.
 const uint instance_character = 2130706432u;
+// Of the distance field, so that what of it glows is asked for its light (gi-glows.fxs): what is bent or left out of the light
+// from everywhere is not. In the cluster's number, below the character.
+const uint instance_no_gi = 128u;
+const uint cluster_asked = 8388608u;
+
+uint cluster_asked_of(uint flags) {
+    return (flags & (instance_bent | instance_no_gi)) == 0u ? cluster_asked : 0u;
+}
+
 const uint material_masked = 1u;
 const uint material_double_sided = 2u;
 const uint material_unlit = 4u;
