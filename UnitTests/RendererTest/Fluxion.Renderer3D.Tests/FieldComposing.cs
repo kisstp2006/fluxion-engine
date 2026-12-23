@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Numerics;
+using Fluxion.Core.Files;
+using Fluxion.Core.Graphics;
+using Fluxion.Core.Spatial;
+using Fluxion.Core.World;
+using Fluxion.Renderer3D;
+using Fluxion.Rhi;
+using Fluxion.ShaderCompiler;
+
+/// <summary>The distance field composed again round what moves: that it holds a thing come to rest as if it had always
+/// been there, and the GPU's time of one thing turning among thousands that stand still.</summary>
+static class FieldComposing
+{
+    private const int Things = 16_000, BenchFrames = 160, FirstTold = 20, SettleFrames = 60, FramesPerRun = 40;
+    private const int Beside = 300, Steps = 40;
+    private const float Reach = 70, Height = 8, Spacing = 1.5f, TurnPerFrame = 0.15f;
+    /// <summary>How far apart two compositions of the same may be, in metres: a half's rounding.</summary>
+    private const float Same = 0.001f;
+
+    /// <summary>A thing drifts by steps too small for the coarse cascades to follow each, and rests: every voxel is then
+    /// as in a world where it was put there at once.</summary>
+    public static void Run(GraphicsDevice graphics, GameFiles files, Action<bool, string> check)
+    {
+        var (from, step) = (new Vector3(0, 2, -3), new Vector3(0.021f, 0.004f, 0));
+        var drifted = Fields(graphics, files, from, step);
+        var put = Fields(graphics, files, from + step * Steps, Vector3.Zero);
+        var untouched = Fields(graphics, files, from, Vector3.Zero);
+        for (var cascade = 0; cascade < drifted.Length; cascade++)
+        {
+            var apart = Apart(drifted[cascade], put[cascade]);
+            check(apart == 0 && Apart(untouched[cascade], put[cascade]) > 0,
+                $"{graphics.Device.Backend}, a thing that drifted and came to rest is in the distance field's cascade {cascade} where it rests ({apart} voxels otherwise)");
+        }
+    }
+
+    private static int Apart(Vector2[] one, Vector2[] other)
+    {
+        var apart = 0;
+        for (var at = 0; at < one.Length; at++)
+            if (MathF.Abs(one[at].X - other[at].X) > Same) apart++;
+        return apart;
+    }
+
+    /// <summary>Every cascade's voxels among a few hundred things, once one of them has gone so many steps and rested.</summary>
+    private static Vector2[][] Fields(GraphicsDevice graphics, GameFiles files, Vector3 from, Vector3 step)
+    {
+        using var stage = Scene(graphics, files, Beside, out var moved);
+        moved.Get<Transform3D>().Value = moved.Get<Transform3D>().Value with { Position = from };
+        Settle(stage);
+        if (step != Vector3.Zero)
+            for (var at = 1; at <= Steps; at++)
+            {
+                moved.Get<Transform3D>().Value = moved.Get<Transform3D>().Value with { Position = from + step * at };
+                stage.Draw();
+            }
+        stage.Draw(2);
+        var fields = stage.Renderer.Gi!.Fields;
+        return [.. fields.Distances.Select((distances, cascade) => Read(graphics.Device, distances, fields.Owners[cascade]))];
+    }
+
+    /// <summary>Boxes and balls strewn over the ground, and a blade among them.</summary>
+    private static Stage Scene(GraphicsDevice graphics, GameFiles files, int things, out Entity blade)
+    {
+        var stage = Lighting.Lit(graphics, files, GeometryPath3D.Compute, out _);
+        stage.World.Spawn(new GlobalIllumination3D { ProbeSpacing = Spacing });
+        var box = stage.Mesh("box", Mesh3D.Box(Vector3.One, Lighting.Matte(stage, "box", Vector4.One)));
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.5f, material: Lighting.Matte(stage, "ball", Vector4.One)));
+        var random = new Random(1);
+        for (var at = 0; at < things; at++)
+        {
+            var place = new Vector3((random.NextSingle() - 0.5f) * Reach * 2, random.NextSingle() * Height, (random.NextSingle() - 0.5f) * Reach * 2);
+            var turn = Quaternion.CreateFromYawPitchRoll(random.NextSingle() * MathF.Tau, random.NextSingle(), random.NextSingle());
+            var size = new Vector3(0.2f + random.NextSingle() * 2, 0.2f + random.NextSingle(), 0.2f + random.NextSingle() * 2);
+            stage.World.Spawn(Transform3D.At(place) with { Rotation = turn, Scale = size }, new MeshInstance3D { Mesh = at % 3 == 0 ? ball : box });
+        }
+        blade = stage.World.Spawn(Transform3D.At(0, 2, -3) with { Scale = new Vector3(1.2f, 0.05f, 0.2f) }, new MeshInstance3D { Mesh = box });
+        stage.Camera.Get<Transform3D>().Value = Transform3D.At(0, 2, 5);
+        return stage;
+    }
+
+    private static void Settle(Stage stage)
+    {
+        stage.Draw();
+        GlobalIllumination.AwaitFields(stage);
+        stage.Draw(SettleFrames);
+    }
+
+    /// <summary>Times composing, a pass a cascade, the blade turning.</summary>
+    public static void Bench(GraphicsDevice graphics, GameFiles files)
+    {
+        using var stage = Scene(graphics, files, Things, out var blade);
+        Settle(stage);
+        var fields = stage.Renderer.Gi!.Fields;
+        stage.Renderer.ProfilePasses = true;
+        var times = new SortedDictionary<string, List<double>>();
+        var (jobs, assigned) = (fields.JobsTotal, fields.AssignedTotal);
+        for (var frame = 0; frame < BenchFrames; frame++)
+        {
+            stage.Renderer.ProfiledPast = frame / FramesPerRun * stage.Renderer.MostProfiledPasses;
+            blade.Get<Transform3D>().Value = blade.Get<Transform3D>().Value with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, frame * TurnPerFrame) };
+            stage.Draw();
+            _ = stage.Renderer.ReadStats();
+            if (frame < FirstTold) continue;
+            foreach (var (pass, milliseconds) in stage.Renderer.ReadPassTimings())
+            {
+                if (!pass.StartsWith("compose", StringComparison.Ordinal)) continue;
+                if (!times.TryGetValue(pass, out var list)) times[pass] = list = [];
+                list.Add(milliseconds);
+            }
+        }
+        (jobs, assigned) = (fields.JobsTotal - jobs, fields.AssignedTotal - assigned);
+        Console.WriteLine($"composebench: {(double)jobs / BenchFrames:F0} bricks a frame, {(double)assigned / Math.Max(jobs, 1):F0} things near each");
+        foreach (var (pass, list) in times) Console.WriteLine($"  {pass}: {list.Average():F3} ms the times it was drawn ({list.Count})");
+    }
+
+    /// <summary>A field's voxels: how far each is from the nearest surface, and whose that is.</summary>
+    private static Vector2[] Read(Device device, Texture distances, Texture owners)
+    {
+        using var stream = typeof(FieldComposing).Assembly.GetManifestResourceStream("read-field.fxs")!;
+        using var reader = new StreamReader(stream);
+        var compiled = ShaderCompiler.Compile(reader.ReadToEnd(), new ShaderOptions { Targets = ShaderTargets.Hlsl50 | ShaderTargets.SpirvVulkan });
+        if (!compiled.Ok) throw new InvalidOperationException(compiled.Log);
+        var shader = device.CreateShader(new ShaderSources { HlslCompute = compiled[ShaderTarget.Hlsl50].Text(ShaderStage.Compute), SpirvCompute = compiled[ShaderTarget.SpirvVulkan].Words(ShaderStage.Compute), Label = "read-field" });
+        var pipeline = device.CreateComputePipeline(shader, "read-field");
+        device.Destroy(shader);
+        const int side = 128, group = 4;
+        var voxels = new Vector2[side * side * side];
+        var buffer = device.CreateBuffer(BufferKind.Storage, (nuint)(voxels.Length * 8), usage: BufferUsage.Storage);
+        var sampler = device.CreateSampler(new SamplerDesc());
+        var list = new CommandList();
+        list.Barrier(buffer, Access.Storage);
+        list.SetPipeline(pipeline);
+        list.SetTexture(0, distances, sampler);
+        list.SetTexture(1, owners, sampler);
+        list.SetStorageBuffer(0, buffer);
+        list.Dispatch(side / group, side / group, side / group);
+        list.Barrier(buffer, Access.Read);
+        device.Submit(list);
+        device.ReadBuffer(buffer, 0, voxels.AsSpan());
+        device.Destroy(buffer);
+        device.Destroy(sampler);
+        device.Destroy(pipeline);
+        return voxels;
+    }
+}

@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// A distance field's voxels and whose they are, copied into a buffer the processor reads: x first, then y, then z.
+texture3d distances : 0;
+texture3d owners : 1;
+buffer vec2 voxels : 0;
+
+compute(4, 4, 4) {
+    ivec3 at = ivec3(global_id);
+    voxels[global_id.x + 128u * (global_id.y + 128u * global_id.z)] = vec2(texel_fetch(distances, at, 0).r, texel_fetch(owners, at, 0).r);
+}
