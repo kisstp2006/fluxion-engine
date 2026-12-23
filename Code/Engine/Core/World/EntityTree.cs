@@ -844,8 +844,8 @@ public sealed class EntityTree
     {
         var members = roster.Members;
         var kept = 0;
-        foreach (var member in members)
-            if (Entities.IsAlive(member)) members[kept++] = member;
+        for (var at = 0; at < members.Count; at++)
+            if (Entities.IsAlive(members[at])) members[kept++] = members[at];
         members.RemoveRange(kept, members.Count - kept);
         roster.HasDead = false;
     }

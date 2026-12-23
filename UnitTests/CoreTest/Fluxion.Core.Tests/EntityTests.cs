@@ -140,6 +140,18 @@ internal static partial class Program
         var foundAfterGrowing = world.Find(asked) == finger;
         finger.Name = null;
         Check(foundFirst && foundAfterGrowing && world.Find(asked).IsNone, "the same string asked for again");
+
+        // Two of one name, and two of one group: the first gone, the other stays found after the frame's sweep.
+        var twins = new[] { world.Spawn(), world.Spawn() };
+        twins[1].SetParent(arm);
+        foreach (var twin in twins)
+        {
+            twin.Name = "Twin";
+            twin.Groups.Add("twins");
+        }
+        twins[0].Destroy();
+        world.Tree.Sweep();
+        Check(world.Find("Twin") == twins[1] && world.Groups["twins"].Count == 1, "one of two that share a name and a group is gone");
     }
 
     private static void GroupsAndUuids()
