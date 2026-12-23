@@ -94,14 +94,15 @@ internal sealed class ScreenGi3D : IDisposable
         }, label: "3D GI what moved of itself");
         _rawLight = Half("3D GI light from nearby, unfiltered");
         _rawReflections = Half("3D GI reflections, unfiltered");
-        _rays = _device.CreateBuffer<byte>(BufferKind.Storage, new byte[HalfWidth * HalfHeight * RayBytes], label: "3D GI reflection rays");
+        // Nothing to begin with: each frame writes a ray before it reads it.
+        _rays = _device.CreateBuffer(BufferKind.Storage, (nuint)(HalfWidth * HalfHeight * RayBytes), label: "3D GI reflection rays");
         Parity = 0;
     }
 
     private Texture Half(string label) => _device.CreateTexture(new TextureDesc
     {
         Width = (uint)HalfWidth, Height = (uint)HalfHeight, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Storage | Usage.Sampled,
-    }, new byte[HalfWidth * HalfHeight * 8], label);
+    }, Nought.For(_device, HalfWidth * HalfHeight * 8), label);
 
     /// <summary>The screen's part of the GI block: its pictures' corners in the atlas, from row <paramref name="top"/>,
     /// this frame's side; and how far it looks and reflects.</summary>

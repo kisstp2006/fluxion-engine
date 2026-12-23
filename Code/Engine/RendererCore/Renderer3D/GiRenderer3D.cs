@@ -250,7 +250,7 @@ internal sealed class GiRenderer3D : IDisposable
         _device.CreateTexture(new TextureDesc
         {
             Width = (uint)AtlasWidth, Height = (uint)AtlasHeight, Format = Format.Rgba16Float, MipLevels = 1, Usage = Usage.Sampled | Usage.Storage,
-        }, new byte[AtlasWidth * AtlasHeight * 8], "3D GI atlas");
+        }, Nought.For(_device, AtlasWidth * AtlasHeight * 8), "3D GI atlas");
 
     /// <summary>Reads the world's settings and readies the frame's fields, probes and block round
     /// <paramref name="eye"/>, the screen's passes left out where <paramref name="noScreen"/>. Returns whether a texture

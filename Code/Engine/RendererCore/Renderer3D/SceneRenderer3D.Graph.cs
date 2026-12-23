@@ -72,12 +72,10 @@ public sealed partial class SceneRenderer3D
         if (!_subsurfaceTiles.IsNone) _device.Destroy(_subsurfaceTiles);
         var tiles = (ThreadGroups.For(_width, SubsurfaceTileSide)) * (ThreadGroups.For(_height, SubsurfaceTileSide));
         _subsurfaceTiles = _device.CreateBuffer(BufferKind.Vertex, tiles * sizeof(uint), false, "3D subsurface tiles", BufferUsage.Storage);
-        // The next frame reads both as the frame before's. Only Direct3D 12 begins a texture at nought, and elsewhere a
-        // texture's memory may still hold what another renderer left: light, or a NaN, laid into the GI's history.
+        // The next frame reads both as the frame before's, so they begin at nought.
         var (pyramidWidth, pyramidHeight) = ((_width + 1) / 2, (_height + 1) / 2);
-        var nought = new byte[Math.Max(_width * _height * SurfaceBytes, pyramidWidth * pyramidHeight * LightBytes)];
         if (!_surfaces.IsNone) _device.Destroy(_surfaces);
-        _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), nought.AsSpan(0, (int)(_width * _height * SurfaceBytes)), "3D surfaces");
+        _surfaces = _device.CreateTexture(Attachment(ScreenGi3D.SurfaceFormat), Nought.For(_device, _width * _height * SurfaceBytes), "3D surfaces");
         _gi?.Resize((int)_width, (int)_height);
         if (!_colourPyramid.IsNone) _device.Destroy(_colourPyramid);
         var colourLevels = Math.Min((uint)BitOperations.Log2(Math.Max(pyramidWidth, pyramidHeight)) + 1, ColourPyramidLevels);
@@ -85,10 +83,10 @@ public sealed partial class SceneRenderer3D
         {
             Width = pyramidWidth, Height = pyramidHeight, MipLevels = colourLevels, Format = LightFormat, Usage = Usage.Storage | Usage.Sampled,
         }, label: "3D colour pyramid");
-        for (var level = 0; level < colourLevels; level++)
+        for (var level = 0; level < colourLevels && !Nought.IsGiven(_device); level++)
         {
             var (levelWidth, levelHeight) = (Math.Max(pyramidWidth >> level, 1), Math.Max(pyramidHeight >> level, 1));
-            _device.WriteTexture(_colourPyramid, nought.AsSpan(0, (int)(levelWidth * levelHeight * LightBytes)),
+            _device.WriteTexture(_colourPyramid, Nought.For(_device, levelWidth * levelHeight * LightBytes),
                 new TextureRegion((uint)level, 0, 0, 0, levelWidth, levelHeight, 1));
         }
         if (pictureChanges) MakeHistory();
