@@ -12,3 +12,4 @@
 #include "pictures-array.fxs"
 
 #include "path-trace-body.fxs"
+#include "path-trace-tree.fxs"

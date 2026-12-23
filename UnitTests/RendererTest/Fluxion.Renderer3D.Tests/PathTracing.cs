@@ -87,6 +87,7 @@ static class PathTracing
         Furnace(graphics, files, path, check);
         Lights(graphics, files, path, check);
         Gathering(graphics, files, path, check);
+        ByCard(graphics, files, path, check);
     }
 
     private static PathTracing3D Asked => new() { Samples = Samples, Bounces = Bounces, PathsAFrame = int.MaxValue };
@@ -196,6 +197,62 @@ static class PathTracing
         stage.Camera.Get<Transform3D>().Value.Position += Vector3.UnitX;
         stage.DrawInto(target);
         check(stage.Scene.PathsTraced is 1, $"{path}: and when the camera does ({stage.Scene.PathsTraced})");
+        graphics.Device.Destroy(target);
+    }
+
+    /// <summary>The same paths followed by the graphics card itself and by the compute shader, past surfaces that ask the
+    /// shader about each triangle, ones that are mirrored, stretched and bent, and once more after one bends again.</summary>
+    public static void ByCard(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        if ((graphics.Device.Caps.Features & Features.RayQueries) == 0) return;
+        const float Nits = 100, Lift = 1.5f, MostApart = 0.01f;
+        const int Few = 8;
+        var standing = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
+        using var stage = PictureEffects.Linear(graphics, files, path, out var environment, out var target);
+        environment.Get<Environment3D>().Value.AmbientIntensity = Nits;
+        stage.World.Spawn(Transform3D.At(new Vector3(1, 3, 3)), new PointLight3D { Intensity = 2000, Unit = LightUnit3D.Candela, Range = 100, Radius = 0.2f });
+        var (red, green) = (Lighting.Matte(stage, "red", new Vector4(0.8f, 0.2f, 0.2f, 1)), Lighting.Matte(stage, "green", new Vector4(0.2f, 0.8f, 0.2f, 1)));
+        var bothSides = stage.Resources.Add("both sides", new Material { Color = new Vector4(0.2f, 0.4f, 0.9f, 1), DoubleSided = true });
+        var holes = stage.Resources.Add("holes", new Picture(2, 1, Format.Rgba8UnormSrgb, [[255, 255, 255, 255, 255, 255, 255, 0]])
+        {
+            Sampling = PictureSampling.Nearest | PictureSampling.ClampU | PictureSampling.ClampV,
+        });
+        var cutOut = stage.Resources.Add("cut out", new Material { Picture = holes, AlphaMode = AlphaMode3D.Mask, DoubleSided = true });
+        stage.Place(stage.Mesh("floor", Mesh3D.Plane(12, green)), new Vector3(0, -1.5f, 0));
+        stage.Place(stage.Mesh("card", Mesh3D.Plane(1.5f, cutOut)), new Vector3(-1.5f, 0.6f, 0.5f), standing);
+        // The eye sees through the first, which shows it its back, and not through the second.
+        var away = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2);
+        stage.Place(stage.Mesh("one side", Mesh3D.Plane(1, red)), new Vector3(0, 1, 0.5f), away);
+        stage.Place(stage.Mesh("two sides", Mesh3D.Plane(1, bothSides)), new Vector3(1.3f, 1, 0.5f), away);
+        var ball = stage.Mesh("ball", Mesh3D.Sphere(0.6f, material: red));
+        stage.Place(ball, new Vector3(0, -0.8f, 0));
+        stage.Place(ball, new Vector3(1.6f, -0.6f, -0.5f)).Get<Transform3D>().Value.Scale = new Vector3(-1.4f, 0.7f, 1);
+        var box = Mesh3D.Box(Vector3.One, bothSides);
+        var up = Enumerable.Range(0, box.VertexCount).Where(vertex => box.Positions[vertex].Y > 0).Select(vertex => new MorphDelta3D(vertex, new Vector3(Lift, 0, 0), Vector3.Zero));
+        var bent = stage.Place(stage.Mesh("bent", new Mesh3D(box.Positions, box.Normals, box.Uvs, box.Indices, box.Surfaces) { Morphs = [[.. up]] }), new Vector3(-1.6f, -0.9f, -1));
+
+        float[] Seen(bool byCard)
+        {
+            if (stage.Camera.Has<PathTracing3D>()) stage.Camera.Remove<PathTracing3D>();
+            stage.Camera.Add(new PathTracing3D { Samples = Few, Bounces = 4, PathsAFrame = int.MaxValue, HardwareRays = byCard });
+            PictureEffects.Expose(stage, Nits, Aimed);
+            var picture = stage.DrawInto(target, 3);
+            check(stage.Scene.PathsTraced == Few && stage.Renderer.PathsByCard == byCard, $"{path}: the paths are followed by {(byCard ? "the card itself" : "the shader")}");
+            return picture;
+        }
+        foreach (var weight in (float[])[0, 1])
+        {
+            stage.Deformations.MorphWeights(bent.Id, 1)[0] = weight;
+            var (byShader, byCard) = (Seen(false), Seen(true));
+            var apart = 0;
+            for (var at = 0; at < byCard.Length; at += 4) if (!Close(byCard[at + 1], byShader[at + 1])) apart++;
+            var share = apart / (byCard.Length / 4f);
+            check(Limit.Below(share, MostApart), $"{path}: the card's own rays meet what the shader's do, a box bent {weight:0} ({share:P2} of the pixels apart)");
+            // The structures made smaller since, and the scene built of them again: the same picture.
+            stage.Camera.Get<PathTracing3D>().Value.Samples = Few * 4;
+            stage.DrawInto(target, 3);
+            stage.Camera.Get<PathTracing3D>().Value.Samples = Few;
+        }
         graphics.Device.Destroy(target);
     }
 }

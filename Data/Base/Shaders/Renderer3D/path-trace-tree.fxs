@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// What a ray meets, found by a compute shader in a tree of the world's triangles (TriangleTree3D): for cards that follow no
+// rays themselves. Included by path-trace.fxs and path-trace-array.fxs after path-trace-body.fxs.
+
+// A box of the tree (TriangleTree3D's Node): with a count, of so many triangles from the first; without, of the two boxes
+// at the first and after it.
+struct TreeNode {
+    float low_x;
+    float low_y;
+    float low_z;
+    uint first;
+    float high_x;
+    float high_y;
+    float high_z;
+    uint count;
+}
+
+struct TracedTriangle {
+    float corner_x;
+    float corner_y;
+    float corner_z;
+    uint material;
+    float second_x;
+    float second_y;
+    float second_z;
+    uint flags;
+    float third_x;
+    float third_y;
+    float third_z;
+    uint unused;
+}
+
+struct TracedLook {
+    uint first_normal;
+    uint second_normal;
+    uint third_normal;
+    float first_u;
+    float first_v;
+    float second_u;
+    float second_v;
+    float third_u;
+    float third_v;
+}
+
+readonly buffer TreeNode tree_nodes : 0;
+readonly buffer TracedTriangle traced_triangles : 1;
+readonly buffer TracedLook traced_looks : 2;
+
+// PathTracer3D's BothSides.
+const uint traced_both_sides = 1u;
+// The boxes a ray may have to come back to: TriangleTree3D's MostDepth.
+const uint tree_stack = 64u;
+// Each pixel of the group has its own part of them.
+shared uint boxes_waiting[4096];
+
+// The triangle that was met.
+private uint met_triangle;
+
+vec2 traced_uv(uint index, float second, float third) {
+    float first = 1.0 - second - third;
+    return vec2(traced_looks[index].first_u * first + traced_looks[index].second_u * second + traced_looks[index].third_u * third,
+                traced_looks[index].first_v * first + traced_looks[index].second_v * second + traced_looks[index].third_v * third);
+}
+
+// The distance along the ray to where it enters a box, or beyond_all where it misses it or enters it past `most`.
+float box_entered(uint node, vec3 origin, vec3 over_dir, float most) {
+    vec3 low = (vec3(tree_nodes[node].low_x, tree_nodes[node].low_y, tree_nodes[node].low_z) - origin) * over_dir;
+    vec3 high = (vec3(tree_nodes[node].high_x, tree_nodes[node].high_y, tree_nodes[node].high_z) - origin) * over_dir;
+    vec3 near_sides = min(low, high);
+    vec3 far_sides = max(low, high);
+    float entered = max(max(near_sides.x, near_sides.y), max(near_sides.z, 0.0));
+    float left = min(min(far_sides.x, far_sides.y), min(far_sides.z, most));
+    return entered <= left ? entered : beyond_all;
+}
+
+// Whether the ray meets a triangle nearer than `most` (Moller and Trumbore 1997); the nearest is kept in met_*, or the first
+// found where any will do. The eye sees through the backs of surfaces drawn from one side, as the renderer does.
+bool ray_meets(vec3 origin, vec3 dir, float most, bool any_will_do, bool from_eye) {
+    uint stack = traced_thread * tree_stack;
+    uint waiting = 0u;
+    uint node = 0u;
+    bool going = true;
+    bool found = false;
+    met_distance = most;
+    vec3 safe_dir = vec3(abs(dir.x) > least_light ? dir.x : least_light, abs(dir.y) > least_light ? dir.y : least_light, abs(dir.z) > least_light ? dir.z : least_light);
+    vec3 over_dir = vec3(1.0) / safe_dir;
+    [[dont_unroll]] while (going) {
+        uint first = tree_nodes[node].first;
+        uint count = tree_nodes[node].count;
+        bool down = false;
+        if (count > 0u) {
+            [[dont_unroll]] for (uint index = first; index < first + count; index = index + 1u) {
+                vec3 to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
+                vec3 to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
+                vec3 p = cross(dir, to_third);
+                float facing = dot(to_second, p);
+                if (facing != 0.0 && !(from_eye && facing < 0.0 && (traced_triangles[index].flags & traced_both_sides) == 0u)) {
+                    vec3 from_corner = origin - vec3(traced_triangles[index].corner_x, traced_triangles[index].corner_y, traced_triangles[index].corner_z);
+                    float second = dot(from_corner, p) / facing;
+                    vec3 q = cross(from_corner, to_second);
+                    float third = dot(dir, q) / facing;
+                    float along = dot(to_third, q) / facing;
+                    if (second >= 0.0 && third >= 0.0 && second + third <= 1.0 && along > 0.0 && along < met_distance) {
+                        if (!goes_through(traced_triangles[index].material, traced_uv(index, second, third))) {
+                            met_distance = along;
+                            met_triangle = index;
+                            met_second = second;
+                            met_third = third;
+                            found = true;
+                        }
+                    }
+                }
+            }
+        } else if (first > 0u) {
+            float to_left = box_entered(first, origin, over_dir, met_distance);
+            float to_right = box_entered(first + 1u, origin, over_dir, met_distance);
+            bool left_first = to_left <= to_right;
+            float nearer = min(to_left, to_right);
+            float farther = max(to_left, to_right);
+            if (nearer < beyond_all) {
+                node = left_first ? first : first + 1u;
+                down = true;
+                if (farther < beyond_all && waiting < tree_stack) {
+                    boxes_waiting[stack + waiting] = left_first ? first + 1u : first;
+                    waiting = waiting + 1u;
+                }
+            }
+        }
+        if (any_will_do && found) {
+            going = false;
+        } else if (!down) {
+            going = waiting > 0u;
+            if (going) {
+                waiting = waiting - 1u;
+                node = boxes_waiting[stack + waiting];
+            }
+        }
+    }
+    return found;
+}
+
+
+// Reads the triangle that ray_meets found.
+void read_met() {
+    uint index = met_triangle;
+    met_material = traced_triangles[index].material;
+    met_to_second = vec3(traced_triangles[index].second_x, traced_triangles[index].second_y, traced_triangles[index].second_z);
+    met_to_third = vec3(traced_triangles[index].third_x, traced_triangles[index].third_y, traced_triangles[index].third_z);
+    met_first_normal = unfolded(traced_looks[index].first_normal);
+    met_second_normal = unfolded(traced_looks[index].second_normal);
+    met_third_normal = unfolded(traced_looks[index].third_normal);
+    met_first_uv = vec2(traced_looks[index].first_u, traced_looks[index].first_v);
+    met_second_uv = vec2(traced_looks[index].second_u, traced_looks[index].second_v);
+    met_third_uv = vec2(traced_looks[index].third_u, traced_looks[index].third_v);
+}

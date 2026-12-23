@@ -9,7 +9,8 @@ namespace Fluxion.Renderer3D;
 /// <summary>Follows the paths a camera's <see cref="PathTracing3D"/> asks for (path-trace.fxs) and shows what they have
 /// gathered in place of the frame's light (path-trace-show.fxs). The world's triangles are kept where they are in the
 /// world, in one <see cref="TriangleTree3D"/> made on the CPU again when an instance moves or bends; the gathering begins
-/// again with it, and when the camera, the lights or the materials change.</summary>
+/// again with it, and when the camera, the lights or the materials change. A graphics card that follows rays itself is given
+/// the world as its own structures instead (<see cref="RayScene3D"/>).</summary>
 internal sealed class PathTracer3D : IDisposable
 {
     /// <summary>A triangle as rays meet it: a corner and the ways to the two others.</summary>
@@ -40,6 +41,8 @@ internal sealed class PathTracer3D : IDisposable
         public uint Width, Height, Lights, Paths;
     }
 
+    /// <summary>The shader that follows rays by the card, which only a card with ray queries runs.</summary>
+    public const string ByCardShader = "path-trace-hardware";
     private const int Corners = 3;
     private const uint ImageGroup = 8, BlockStride = 256, ShownBytes = 16;
     /// <summary>The rows a dispatch works on: a card that takes too long over one is taken for dead.</summary>
@@ -57,12 +60,17 @@ internal sealed class PathTracer3D : IDisposable
     private readonly bool _bindless;
     private readonly GpuBuffer _blocks;
     private readonly byte[] _blockBytes = new byte[MostPieces * BlockStride];
-    private Pipeline _trace, _show;
+    private readonly bool _hasRays;
+    /// <summary>The world as the card's own ray tracing meets it, while paths are followed by it.</summary>
+    private RayScene3D? _rays;
+    private Pipeline _trace, _traceByCard, _show;
     private GpuBuffer _nodes, _triangles, _looks, _sums;
     private GraphResource _gNodes, _gTriangles, _gLooks, _gSums;
     private int _tracePass, _showPass, _pieces;
     private uint _width, _height, _row;
-    private bool _shows, _gathered;
+    private bool _shows, _gathered, _byCard;
+    /// <summary>The materials' <see cref="MaterialTable.MeetingRevision"/> the world was gathered with.</summary>
+    private int _meeting;
     /// <summary>What the light gathered so far was gathered of, and what this frame's would be.</summary>
     private byte[] _seen = [];
     private readonly List<byte> _now = [];
@@ -70,6 +78,7 @@ internal sealed class PathTracer3D : IDisposable
     public PathTracer3D(Device device, ShaderLibrary3D shaders, bool bindless)
     {
         (_device, _shaders, _bindless) = (device, shaders, bindless);
+        _hasRays = bindless && (device.Caps.Features & Features.RayQueries) != 0;
         _blocks = device.CreateBuffer(BufferKind.Uniform, ShownAt + BlockStride, true, "3D path tracing");
         // Until there is a world to trace: a box of nothing.
         _nodes = Kept<TriangleTree3D.Node>([], "nodes");
@@ -82,6 +91,9 @@ internal sealed class PathTracer3D : IDisposable
     /// tables, the exposure and the sky. Set by the renderer that owns it.</summary>
     public Action<CommandList>? BindShading;
     public Func<Texture>? LightOf;
+
+    /// <summary>Whether the graphics card itself followed the last frame's rays.</summary>
+    public bool ByCard => _byCard && _shows;
 
     /// <summary>The paths each pixel's light is gathered from so far.</summary>
     public int Gathered { get; private set; }
@@ -109,17 +121,21 @@ internal sealed class PathTracer3D : IDisposable
         {
             // What moves meanwhile is not followed: the world is gathered afresh when paths are asked for again.
             (Gathered, _row, _seen, _gathered) = (0, 0, [], false);
+            LetRaysGo();
             return;
         }
-        if (_trace.IsNone)
+        var byCard = _hasRays && settings.HardwareRays;
+        if (byCard) _rays ??= new RayScene3D(_device);
+        else LetRaysGo();
+        if (byCard != _byCard) (_byCard, _gathered) = (byCard, false);
+        if (byCard && _traceByCard.IsNone) _traceByCard = _shaders.CreateCompute(ByCardShader);
+        else if (!byCard && _trace.IsNone) _trace = _shaders.CreateCompute(_bindless ? "path-trace" : "path-trace-array");
+        if (_show.IsNone) _show = _shaders.CreateCompute("path-trace-show");
+        if (!_gathered || materials.MeetingRevision != _meeting || scene.MovedThisFrame.Count > 0 || scene.RestyledThisFrame.Count > 0 || scene.BendsThisFrame)
         {
-            _trace = _shaders.CreateCompute(_bindless ? "path-trace" : "path-trace-array");
-            _show = _shaders.CreateCompute("path-trace-show");
-        }
-        if (!_gathered || scene.MovedThisFrame.Count > 0 || scene.RestyledThisFrame.Count > 0 || scene.BendsThisFrame)
-        {
-            Gather(world, scene, materials, graph);
-            _gathered = true;
+            if (byCard) _rays!.Gather(world, scene, materials);
+            else Gather(world, scene, materials, graph);
+            (_gathered, _meeting) = (true, materials.MeetingRevision);
             _seen = [];
         }
         if (width != _width || height != _height)
@@ -136,6 +152,14 @@ internal sealed class PathTracer3D : IDisposable
         _now.AddRange(MemoryMarshal.AsBytes<int>([materials.WrittenRevision, settings.Bounces]));
         if (!CollectionsMarshal.AsSpan(_now).SequenceEqual(_seen)) (Gathered, _row, _seen) = (0, 0, [.. _now]);
         Plan(settings, (uint)(lights.DirectionalCount + lights.BinnedCount));
+        if (byCard && _pieces > 0) _rays!.Ready();
+    }
+
+    /// <summary>The card's structures take much of its memory: none is kept that no path is followed through.</summary>
+    private void LetRaysGo()
+    {
+        _rays?.Dispose();
+        _rays = null;
     }
 
     /// <summary>The frame's dispatches: bands of rows from where the last frame's ended, one path a pixel each.</summary>
@@ -215,7 +239,7 @@ internal sealed class PathTracer3D : IDisposable
 
     /// <summary>A mesh's vertices and normals in the world, moved by its morphs and then its bones as skin.fxs moves
     /// them.</summary>
-    private static (Vector3[] Positions, Vector3[] Normals) InWorld(Mesh3D mesh, Matrix4x4 toWorld, Deformations3D.Entry? bent)
+    internal static (Vector3[] Positions, Vector3[] Normals) InWorld(Mesh3D mesh, Matrix4x4 toWorld, Deformations3D.Entry? bent)
     {
         var positions = (Vector3[])mesh.Positions.Clone();
         var normals = (Vector3[])mesh.Normals.Clone();
@@ -260,17 +284,23 @@ internal sealed class PathTracer3D : IDisposable
 
     private void Trace(CommandList list)
     {
+        if (_byCard) _rays!.Build(list);
         for (var piece = 0; piece < _pieces; piece++)
         {
-            list.SetPipeline(_trace);
+            list.SetPipeline(_byCard ? _traceByCard : _trace);
             BindShading?.Invoke(list);
             list.SetUniformBuffer(1, _blocks, (uint)piece * BlockStride, (uint)Marshal.SizeOf<Block>());
-            list.SetStorageBuffer(NodesSlot, _nodes);
-            list.SetStorageBuffer(TrianglesSlot, _triangles);
-            list.SetStorageBuffer(LooksSlot, _looks);
+            if (_byCard) _rays!.Bind(list);
+            else
+            {
+                list.SetStorageBuffer(NodesSlot, _nodes);
+                list.SetStorageBuffer(TrianglesSlot, _triangles);
+                list.SetStorageBuffer(LooksSlot, _looks);
+            }
             list.SetStorageBuffer(SumsSlot, _sums);
             list.Dispatch(ThreadGroups.For(_width, ImageGroup), ThreadGroups.For(RowsAtOnce, ImageGroup));
         }
+        if (_byCard) _rays!.Shrink(list);
     }
 
     private void Show(CommandList list)
@@ -285,8 +315,9 @@ internal sealed class PathTracer3D : IDisposable
 
     public void Dispose()
     {
+        _rays?.Dispose();
         foreach (var buffer in (ReadOnlySpan<GpuBuffer>)[_blocks, _nodes, _triangles, _looks, _sums]) _device.Destroy(buffer);
-        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_trace, _show])
+        foreach (var pipeline in (ReadOnlySpan<Pipeline>)[_trace, _traceByCard, _show])
             if (!pipeline.IsNone) _device.Destroy(pipeline);
     }
 }

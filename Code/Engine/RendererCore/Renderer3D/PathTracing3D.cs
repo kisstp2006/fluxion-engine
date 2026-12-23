@@ -24,4 +24,7 @@ public struct PathTracing3D
     /// <summary>The most paths begun in one frame: fewer keep the frames coming on a slow graphics card, more have the
     /// picture done sooner.</summary>
     public int PathsAFrame = 1 << 18;
+    /// <summary>Whether a graphics card that can follows the rays itself: the same picture, sooner. Without it, and on every
+    /// other card, a compute shader follows them.</summary>
+    public bool HardwareRays = true;
 }
