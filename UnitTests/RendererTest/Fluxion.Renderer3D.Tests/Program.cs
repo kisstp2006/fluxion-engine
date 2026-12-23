@@ -46,6 +46,8 @@ if (mode == "simplify-bench")
 }
 SceneRenderer3D.Repeatable = true;
 var run = new TestRun(mode);
+// The quick tier draws with quickly compiled shaders on Direct3D 11: optimising them takes it minutes.
+ShaderLibrary3D.NeverOptimised = run.Quick;
 void Check(bool condition, string what) => run.Check(condition, what);
 
 var folder = Path.Combine(Path.GetTempPath(), "fluxion-renderer3d-tests");

@@ -21,6 +21,9 @@ sealed class Runs(string engine, string libraries)
     private const string Core = "Fluxion.Core.Tests", Tool = "Fluxion.ProjectTool.Tests", Renderer = "Fluxion.Renderer3D.Tests", Interface = "Fluxion.Interface.Tests";
     /// <summary>The 3D groups that draw otherwise on a device of the processor's own.</summary>
     private const string SoftwareGroups = "surfaces,decals,picture-effects,toon,cluster-levels,streamed-levels,streamed-pictures,pictures,models";
+    /// <summary>The 3D groups that hold materials against pictures of other renderers and by eye: about half of the time,
+    /// they run beside the others.</summary>
+    private const string MaterialGroups = "surfaces,toon,spheres,openpbr,matrix", OtherGroups = "-surfaces,-toon,-spheres,-openpbr,-matrix";
     /// <summary>The starter that needs no module.</summary>
     private const string EmptyStarter = "empty";
     private const string Templates = "Code/Tools/ProjectTool/Templates/";
@@ -38,12 +41,15 @@ sealed class Runs(string engine, string libraries)
     public Run[] All { get; } =
     [
         new("ProjectTool", Tool, 200, 3),
-        new("Renderer3D on Direct3D 12", Renderer, 200, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D12"), (Groups, "-gi")] },
-        new("Renderer3D on Direct3D 11", Renderer, 210, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D11"), (Groups, "-opengl")], OtherDevice = true },
-        new("Renderer3D on Vulkan", Renderer, 200, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "Vulkan"), (Groups, "-opengl")], OtherDevice = true },
+        new("Renderer3D on Direct3D 12", Renderer, 480, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D12"), (Groups, OtherGroups + ",-gi")] },
+        new("Materials on Direct3D 12", Renderer, 300, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D12"), (Groups, MaterialGroups)] },
+        new("Renderer3D on Direct3D 11", Renderer, 500, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D11"), (Groups, OtherGroups + ",-opengl")], OtherDevice = true },
+        new("Materials on Direct3D 11", Renderer, 400, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "D3D11"), (Groups, MaterialGroups)], OtherDevice = true },
+        new("Renderer3D on Vulkan", Renderer, 450, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "Vulkan"), (Groups, OtherGroups + ",-opengl")], OtherDevice = true },
+        new("Materials on Vulkan", Renderer, 300, 2) { Arguments = ["quick"], Environment = [(Card, "1"), (Only, "Vulkan"), (Groups, MaterialGroups)], OtherDevice = true },
         new("Renderer3D on the processor", Renderer, 120, 4) { Arguments = ["quick"], Environment = [(Card, "0"), (Groups, SoftwareGroups)], OtherDevice = true },
-        new("Light from everywhere", Renderer, 60) { Environment = [(Card, "1"), (Only, "D3D12 HighPerformance"), (Groups, "gi")] },
-        new("Light from everywhere on the second card", Renderer, 130) { Environment = [(Card, "1"), (Only, "D3D12 LowPower"), (Groups, "gi")], OtherDevice = true },
+        new("Light from everywhere", Renderer, 60, 2) { Environment = [(Card, "1"), (Only, "D3D12 HighPerformance"), (Groups, "gi")] },
+        new("Light from everywhere on the second card", Renderer, 130, 2) { Environment = [(Card, "1"), (Only, "D3D12 LowPower"), (Groups, "gi")], OtherDevice = true },
         new("XR", "Fluxion.XRPlugin.Tests", 70, 3),
         new("Scripting", "Fluxion.ScriptingPlugin.Tests", 30),
         new("Animation", "Fluxion.Animation.Tests", 10),
