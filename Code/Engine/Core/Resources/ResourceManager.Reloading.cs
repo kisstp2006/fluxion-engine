@@ -135,13 +135,12 @@ public sealed partial class ResourceManager
         }
         while (_taking is not null || _reread.TryDequeue(out _taking))
         {
-            if (Take(_taking, until))
-            {
-                var file = _taking.File;
-                _taking = null;
-                _reloading--;
-                if (--file.Left == 0 && file.WasTaken) _taken.Add(file.Path);
-            }
+            // What is not done yet has done what is good for one frame.
+            if (!Take(_taking, until)) break;
+            var file = _taking.File;
+            _taking = null;
+            _reloading--;
+            if (--file.Left == 0 && file.WasTaken) _taken.Add(file.Path);
             if (Stopwatch.GetTimestamp() >= until) break;
         }
         if (_taken.Count == 0) return;

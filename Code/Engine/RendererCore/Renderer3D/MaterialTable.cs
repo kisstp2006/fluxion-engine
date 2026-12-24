@@ -90,6 +90,9 @@ internal sealed class MaterialTable : IDisposable
     private int _changedFrom = int.MaxValue, _changedTo;
     private bool _layersChanged;
     private int _layersWritten;
+    /// <summary>The layers of pictures let go of, for those that come, and those that another picture has now.</summary>
+    private readonly Stack<int> _freeLayers = new();
+    private readonly List<int> _layersToWrite = [];
     private int _tableSize;
     /// <summary>Whether the table can grow no more: a picture without a place in it has the one past its end.</summary>
     private bool _tableIsWhole;
@@ -454,11 +457,21 @@ internal sealed class MaterialTable : IDisposable
         }
         else
         {
-            place = _pictures.Count;
-            _pictures.Add(picture);
-            _layers.Add(picture.Layer ?? LayerOf(picture));
+            var layer = picture.Layer ?? LayerOf(picture);
             picture.Layer = null;
+            if (_freeLayers.TryPop(out place))
+            {
+                (_pictures[place], _layers[place]) = (picture, layer);
+                if (place < _layersWritten) _layersToWrite.Add(place);
+            }
+            else
+            {
+                place = _pictures.Count;
+                _pictures.Add(picture);
+                _layers.Add(layer);
+            }
             _layersChanged = true;
+            if (picture.View.IsNone) picture.LetGo += _gone.Add;
         }
         picture.Places.Put(this, place);
         return place;
@@ -473,8 +486,9 @@ internal sealed class MaterialTable : IDisposable
         public bool IsWhole;
     }
 
-    /// <summary>How much of a picture goes to the graphics card at a time: about a millisecond's worth.</summary>
-    private const int BytesAtATime = 4 << 20;
+    /// <summary>How much of a picture goes to the graphics card in a frame: about a millisecond's worth. With more, the
+    /// frame could come to wait for the card.</summary>
+    private const int BytesAFrame = 4 << 20;
     private readonly Dictionary<Picture, ReadiedPicture> _readied = [];
 
     /// <summary>Puts some of a picture on the graphics card before it takes another's place, so that no frame waits for all of
@@ -488,8 +502,11 @@ internal sealed class MaterialTable : IDisposable
             readied = new ReadiedPicture(_device.CreateTexture(PictureStreaming.DescOf(picture, 0), label: picture.Name));
             _readied.Add(picture, readied);
             picture.LetGo += _gone.Add;
+            // Room for a large one takes its own time.
+            if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
         }
         // Compressed texels stand in blocks, four rows of them in one.
+        var left = BytesAFrame;
         var texelRows = picture.Format is Format.Rgba8UnormSrgb or Format.Rgba8Unorm ? 1 : CompressedBlockSide;
         while (readied.Level < picture.Levels.Length)
         {
@@ -497,13 +514,14 @@ internal sealed class MaterialTable : IDisposable
             var (width, height) = (Math.Max(picture.Width >> readied.Level, 1), Math.Max(picture.Height >> readied.Level, 1));
             var rows = (height + texelRows - 1) / texelRows;
             var rowBytes = bytes.Length / rows;
-            var count = Math.Min(Math.Max(BytesAtATime / rowBytes, 1), rows - readied.Row);
+            var count = Math.Min(Math.Max(left / rowBytes, 1), rows - readied.Row);
             var firstTexel = readied.Row * texelRows;
             _device.WriteTexture(readied.Texture, bytes.AsSpan(readied.Row * rowBytes, count * rowBytes),
                 new TextureRegion((uint)readied.Level, 0, (uint)firstTexel, 0, (uint)width, (uint)Math.Min(count * texelRows, height - firstTexel), 1));
             readied.Row += count;
+            left -= count * rowBytes;
             if (readied.Row == rows) (readied.Level, readied.Row) = (readied.Level + 1, 0);
-            if (readied.Level < picture.Levels.Length && System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
+            if (readied.Level < picture.Levels.Length && (left <= 0 || System.Diagnostics.Stopwatch.GetTimestamp() >= until)) return false;
         }
         return readied.IsWhole = true;
     }
@@ -619,6 +637,14 @@ internal sealed class MaterialTable : IDisposable
             var place = picture.Places.In(this);
             if (_readied.Remove(picture, out var readied)) _device.Destroy(readied.Texture);
             if (place < 0) continue;
+            if (!_bindless)
+            {
+                // Its layer is the next picture's, written in order after the frames that read it.
+                _freeLayers.Push(place);
+                _pictures[place] = _pictures[0];
+                picture.Places.Forget(this);
+                continue;
+            }
             var texture = _pictureTextures.Remove(picture, out var whole) ? whole : Streaming.Remove(picture);
             _dropping.Add((texture, _frame));
             Leave(picture);
@@ -925,10 +951,17 @@ internal sealed class MaterialTable : IDisposable
             }, label: "3D picture layers");
             _layersWritten = 0;
         }
-        for (var layer = _layersWritten; layer < count; layer++)
-            for (var level = 0; level < _layers[layer].Length; level++)
-                _device.WriteTexture(PictureArray, _layers[layer][level], new TextureRegion((uint)level, 0, 0, (uint)layer, 0, 0, 1));
+        foreach (var layer in _layersToWrite)
+            if (layer < _layersWritten) WriteLayer(layer);
+        _layersToWrite.Clear();
+        for (var layer = _layersWritten; layer < count; layer++) WriteLayer(layer);
         _layersWritten = count;
+    }
+
+    private void WriteLayer(int layer)
+    {
+        for (var level = 0; level < _layers[layer].Length; level++)
+            _device.WriteTexture(PictureArray, _layers[layer][level], new TextureRegion((uint)level, 0, 0, (uint)layer, 0, 0, 1));
     }
 
     public void Dispose()
