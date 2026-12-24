@@ -347,12 +347,19 @@ public sealed class EntityTree
     /// <summary>Told each entity that was hung from another parent, or from none.</summary>
     internal event Action<EntityId>? Hung;
 
-    /// <summary>A parent's children in their order; the roots for none.</summary>
+    /// <summary>A parent's children in their order; the roots for none. What a scene on its way has made is not among them, unless the
+    /// parent is made by it too.</summary>
     public EntityChildren ChildrenOf(EntityId parent) => new(this, parent);
 
     /// <summary>How many children a parent has; the roots for none.</summary>
     public int ChildCountOf(EntityId parent)
     {
+        if (HiddenFrom(parent) is not null)
+        {
+            var seen = 0;
+            foreach (var _ in ChildrenOf(parent)) seen++;
+            return seen;
+        }
         ref var family = ref FamilyOrNull(parent);
         var placed = Unsafe.IsNullRef(ref family) ? 0 : family.Count;
         return parent.IsNone ? placed + UnplacedRoots().Length : placed;
@@ -369,6 +376,12 @@ public sealed class EntityTree
     internal EntityId ChildAt(EntityId parent, int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
+        if (HiddenFrom(parent) is not null)
+        {
+            foreach (var child in ChildrenOf(parent))
+                if (index-- == 0) return child.Id;
+            return default;
+        }
         ref var family = ref FamilyOrNull(parent);
         if (!Unsafe.IsNullRef(ref family))
             foreach (var member in family.Slots)
@@ -558,6 +571,9 @@ public sealed class EntityTree
         foreach (var entity in entities) _hidden.Remove(entity);
     }
 
+    /// <summary>What a walk of the parent's children passes over; null where that is nothing.</summary>
+    internal HashSet<EntityId>? HiddenFrom(EntityId parent) => _hidden.Count > 0 && !IsHidden(parent) ? _hidden : null;
+
     internal bool IsHiddenItself(EntityId entity) => _hidden.Contains(entity);
 
     /// <summary>Whether the entity is part of a scene that is not all there yet.</summary>
@@ -719,16 +735,13 @@ public sealed class EntityTree
 
     /// <summary>The first entity called <paramref name="name"/> that hangs from <paramref name="root"/>, however far
     /// down: a family's members before their children, in the tree's order. The whole world for none.</summary>
-    public EntityId FindIn(EntityId root, string name) => FindIn(root, name, passesHidden: _hidden.Count > 0 && !IsHidden(root));
-
-    private EntityId FindIn(EntityId root, string name, bool passesHidden)
+    public EntityId FindIn(EntityId root, string name)
     {
         foreach (var child in ChildrenOf(root))
-            if (NameOf(child.Id) == name && !(passesHidden && _hidden.Contains(child.Id))) return child.Id;
+            if (NameOf(child.Id) == name) return child.Id;
         foreach (var child in ChildrenOf(root))
         {
-            if (passesHidden && _hidden.Contains(child.Id)) continue;
-            var found = FindIn(child.Id, name, passesHidden);
+            var found = FindIn(child.Id, name);
             if (!found.IsNone) return found;
         }
         return default;
@@ -975,6 +988,8 @@ public readonly struct EntityChildren
         private EntityId _current;
         /// <summary>For a walk of the roots, the tree whose roots nobody placed come after the placed ones.</summary>
         private EntityTree? _unplacedNext;
+        /// <summary>What a scene on its way has made, which is passed over; null while there is none.</summary>
+        private readonly HashSet<EntityId>? _hidden;
 
         internal Enumerator(EntityTree tree, EntityId parent)
         {
@@ -984,11 +999,12 @@ public readonly struct EntityChildren
             _next = 0;
             _current = default;
             _unplacedNext = parent.IsNone ? tree : null;
+            _hidden = tree.HiddenFrom(parent);
         }
 
         public readonly Entity Current => Entity.Known(_world, _current);
 
-        /// <summary>One method that calls nothing on the walk itself, so a foreach keeps the walk in registers.</summary>
+        /// <summary>One method that calls next to nothing on the walk itself, so a foreach keeps the walk in registers.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
@@ -1001,7 +1017,7 @@ public readonly struct EntityChildren
                     var member = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_members!), next);
                     _next = next + 1;
                     // A hole, left by one that went during the walk, is the rare way round.
-                    if (!member.IsNone)
+                    if (!member.IsNone && (_hidden is null || !_hidden.Contains(member)))
                     {
                         _current = member;
                         return true;

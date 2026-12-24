@@ -85,6 +85,7 @@ internal static partial class Program
         SeenWholeOrNotAtAll();
         LayersWaitForTheirScene();
         LetGoHalfWay();
+        ClearedMeanwhile();
         FaultyInSteps();
         LargeSceneInSteps();
     }
@@ -204,6 +205,28 @@ internal static partial class Program
             Check(Throws<ObjectDisposedException>(() => opening.Continue(TimeSpan.Zero)), "one let go does not go on");
         }
         Check(!world.FindUuid(Uuid.Parse(Player)).IsNone, "the scene opens after all that with its own UUIDs");
+    }
+
+    /// <summary>A game takes its old level away while the next is on its way, which it does not see yet.</summary>
+    private static void ClearedMeanwhile()
+    {
+        using var files = new GameFiles(IslandProject(), TestUserFolder);
+        using var resources = new ResourceManager(files);
+        using var world = new GameWorld();
+        var holder = world.Spawn();
+        holder.Name = "Holder";
+        using var opening = Scene.Begin(world, BusyLevel(files, isFaulty: false), new SceneLoadOptions { Files = files, Resources = resources }, "level.json");
+        StepByStep(opening, resources, () =>
+        {
+            var level = world.Spawn();
+            level.SetParent(holder);
+            Check(world.Roots.Count == 1 && world.Roots[0] == holder && world.Roots[1].IsNone, $"at {opening.Progress} the roots are what was there before");
+            foreach (var root in world.Roots)
+                foreach (var child in root.Children) child.Despawn();
+            Check(holder.IsAlive && holder.Children.Count == 0, "what was there goes");
+        });
+        foreach (var root in world.Roots) Check(root == holder || opening.Roots.Contains(root), "once it is there its roots are the world's");
+        Check(!world.FindUuid(Uuid.Parse(Player)).IsNone && world.Roots.Count == opening.Roots.Count + 1, "and the next level is whole");
     }
 
     private static void FaultyInSteps()
