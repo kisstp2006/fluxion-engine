@@ -208,6 +208,36 @@ var worded = game.Button.UiText();
 Check.That(Drawn("\uF7FE").AsSpan().SequenceEqual(Drawn("\uF7FF")) && !Drawn(Icons.Home).AsSpan().SequenceEqual(Drawn(Icons.Rocket)), "a control's text can have the engine's icons");
 Drawn(worded);
 Check.That(application.Plugins.Service<UserInterface>().DrawCalls > 0, "RHI submitted UI batches");
+// While a headset shows the game, the interface has a size of its own, and the player another over it.
+application.RunFrame();
+game.Button.TryGetUiRect(out var flat);
+var layer = game.World.Module<Interface>();
+var uiSettings = application.Plugins.Settings<UISettings>();
+(uiSettings.HeadsetScale, layer.PlayerHeadsetScale) = (2, 1.5f);
+float PixelsAUnit() => application.Plugins.Service<UserInterface>().Scale;
+var plainScale = PixelsAUnit();
+application.RunFrame();
+Check.That(PixelsAUnit() == plainScale, "the headset's size is not the window's");
+application.Graphics!.DrawFlatApart(application.Graphics.Width, application.Graphics.Height);
+application.RunFrame();
+Check.That(MathF.Abs(PixelsAUnit() - plainScale * 3) < 0.001f, $"in a headset the project's and the player's scale are both taken: {PixelsAUnit()}");
+(uiSettings.HeadsetScale, layer.PlayerHeadsetScale, uiSettings.LeastHeadsetFontSize) = (1, 1, 0);
+application.RunFrame();
+application.RunFrame();
+var plainLetters = application.Graphics.ReadPixels();
+uiSettings.LeastHeadsetFontSize = 24;
+application.RunFrame();
+application.RunFrame();
+Check.That(!plainLetters.AsSpan().SequenceEqual(application.Graphics.ReadPixels()), "its letters are no smaller than the least");
+application.Graphics.DrawFlatInWindow();
+uiSettings.LeastHeadsetFontSize = 0;
+layer.PlayerScale = 2;
+application.RunFrame();
+Check.That(PixelsAUnit() == plainScale * 2, "on a screen the player has a size too");
+layer.PlayerScale = 1;
+application.RunFrame();
+application.RunFrame();
+Check.That(game.Button.TryGetUiRect(out var again) && again == flat, "and back as it was");
 // Not with the HUD: its fixture script formats new strings every frame, as the game's own script does.
 if (args.Length <= 1)
 {

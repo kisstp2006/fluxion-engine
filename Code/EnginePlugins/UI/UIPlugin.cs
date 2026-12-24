@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Fluxion.Core.Application;
+using Fluxion.Core.Configuration;
 using Fluxion.Core.Diagnostics;
 using Fluxion.Core.Graphics;
 using Fluxion.Core.Input;
@@ -32,6 +33,11 @@ public sealed class UISettings
     public string Font = "";
     /// <summary>How big everything is drawn, on top of the screen's own scale.</summary>
     public float Scale = 1;
+    /// <summary>How big everything is drawn, on top of <see cref="Scale"/>, while a headset shows the game.</summary>
+    public float HeadsetScale = 1;
+    /// <summary>The smallest a control's letters are while a headset shows the game, as font sizes are given; nought for as
+    /// they are.</summary>
+    public ushort LeastHeadsetFontSize;
     /// <summary>A theme file of the game's, or empty for the kit's own.</summary>
     public string Theme = "";
 }
@@ -59,6 +65,20 @@ public sealed class Interface : WorldModule
 
     /// <summary>What the frame's layout is declared on; null when the plugin is not on.</summary>
     public Ui? Ui => Service?.Ui;
+
+    private static readonly FloatCVar SavedScale = new("ui.player_scale", 1, "How large the player has the interface, on top of what the game has", CVarFlags.Save, LeastPlayerScale, MostPlayerScale);
+    private static readonly FloatCVar SavedHeadsetScale = new("ui.player_headset_scale", 1, "How large the player has the interface in a headset, on top of what the game has", CVarFlags.Save, LeastPlayerScale, MostPlayerScale);
+    /// <summary>How small and how large a player may have the interface.</summary>
+    public const float LeastPlayerScale = 0.5f, MostPlayerScale = 3;
+
+    /// <summary>How large the player has the interface, one for as the game made it, on top of the project's own scale: what a
+    /// settings menu's slider sets. Kept from run to run, for every world.</summary>
+    public float PlayerScale { get => SavedScale.Value; set => SavedScale.Value = value; }
+
+    /// <summary>The same while a headset shows the game, when it stands in place of <see cref="PlayerScale"/>.</summary>
+    public float PlayerHeadsetScale { get => SavedHeadsetScale.Value; set => SavedHeadsetScale.Value = value; }
+
+    internal static float ScaleOfPlayer(bool inHeadset) => (inHeadset ? SavedHeadsetScale : SavedScale).Value;
 
     /// <summary>Whether the pointer is over the interface, rather than the game behind it: a game's click there is
     /// the interface's.</summary>
@@ -197,6 +217,10 @@ public sealed class UserInterface : GameService
         }
     }
 
+    private ushort _leastFontSize;
+    /// <summary>How many pixels one unit of the interface is.</summary>
+    internal float Scale => _scale;
+
     protected override void WorldMade(GameWorld world) => world.ModuleOrAdd<Interface>().Service = this;
 
     protected override void Update()
@@ -208,7 +232,11 @@ public sealed class UserInterface : GameService
         Ui.Tick(seconds);
         var input = _application.Input;
         var mouse = input.Mouse;
-        var scale = _settings.Scale > 0 ? _settings.Scale : 1;
+        // The flat layers have a picture of their own while a headset shows them.
+        var inHeadset = _application.Graphics?.Flat is not null;
+        var scale = (_settings.Scale > 0 ? _settings.Scale : 1) * Interface.ScaleOfPlayer(inHeadset);
+        if (inHeadset && _settings.HeadsetScale > 0) scale *= _settings.HeadsetScale;
+        _leastFontSize = inHeadset ? _settings.LeastHeadsetFontSize : (ushort)0;
         var (width, height) = SurfaceSize();
         var surface = Surface.Of(width, height, scale);
         if (_application.Window is { } window)
@@ -253,7 +281,7 @@ public sealed class UserInterface : GameService
         _frameOpen = true;
         _activeControls?.Process(Ui, seconds);
         _worldInterfaces?.Update(seconds, Ui);
-        if (_activeControls is not null) (_activeControls.ViewPicture, _activeControls.CanDraw) = (_viewPicture, _canDraw);
+        if (_activeControls is not null) (_activeControls.ViewPicture, _activeControls.CanDraw, _activeControls.LeastFontSize) = (_viewPicture, _canDraw, _leastFontSize);
         // What is over the interface, or typed into a field, is the interface's: the game's unhandled input is not.
         input.PointerHandled |= Ui.WantsPointer();
         input.KeyboardHandled |= Ui.WantsKeyboard();
