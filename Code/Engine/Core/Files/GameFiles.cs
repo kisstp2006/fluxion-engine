@@ -37,6 +37,8 @@ public sealed class GameFiles : IDisposable
     /// <summary>The mount table is used from one thread at a time; loading threads read through it too.</summary>
     private readonly Lock _guard = new();
     private bool _userMounted;
+    /// <summary>What is read in the place of the files on the disk, by their <c>res://</c> paths.</summary>
+    private readonly Dictionary<string, byte[]> _laid = new(StringComparer.Ordinal);
 
     /// <summary>The project at <paramref name="projectRoot"/>, the player's files under <paramref name="userRoot"/>,
     /// and the program's folder, the running program's own when none is given. The project is written to only when
@@ -119,9 +121,31 @@ public sealed class GameFiles : IDisposable
         lock (_guard)
         {
             var inside = Inside(path, writing: false, out var system);
+            if (IsLaid(path, out _)) return true;
             if (system) return File.Exists(path) || Directory.Exists(path);
             return inside is not null && (_files.Exists(inside) || _files.List(inside + "/*").Length > 0);
         }
+    }
+
+    /// <summary>Has <paramref name="bytes"/> read in the place of the project's file at <paramref name="path"/>, <c>res://</c> or
+    /// <c>uid://</c>, whether there is one on the disk or not: what an editor holds and has not saved. Null takes it away, and
+    /// the disk's is read again. Writing to the file and listing its folder go to the disk as before. What was read already
+    /// is read again by <see cref="Resources.ResourceManager.Reload"/>.</summary>
+    public void Lay(string path, byte[]? bytes)
+    {
+        lock (_guard)
+        {
+            var file = Assets.PathOf(path) ?? path;
+            if (!file.StartsWith(ProjectScheme, StringComparison.Ordinal)) throw new ArgumentException($"{path} is no file of the project", nameof(path));
+            if (bytes is null) _laid.Remove(file);
+            else _laid[file] = [.. bytes];
+        }
+    }
+
+    private bool IsLaid(string path, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out byte[]? bytes)
+    {
+        bytes = null;
+        return _laid.Count > 0 && _laid.TryGetValue(Assets.PathOf(path) ?? path, out bytes);
     }
 
     /// <summary>The whole file; <see cref="FileNotFoundException"/> when there is none.</summary>
@@ -138,6 +162,11 @@ public sealed class GameFiles : IDisposable
         bool system;
         lock (_guard)
         {
+            if (IsLaid(path, out var laid))
+            {
+                bytes = [.. laid];
+                return true;
+            }
             inside = Inside(path, writing: false, out system);
             if (!system)
                 try
