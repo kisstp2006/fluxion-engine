@@ -171,6 +171,28 @@ public sealed partial class SceneEdit : IDisposable
         PutIn(PlaceBehind(parent, after), target, above, behind);
     }
 
+    /// <summary>Makes the whole text that of another version of the scene, to the byte, as when an older one is brought back. What both have
+    /// is the same entity still.</summary>
+    public void TakeOver(SceneFile version)
+    {
+        ThrowIfOver();
+        _listBefore ??= [.. _file.Entities];
+        var here = _file.Entities.ToDictionary(entity => entity.Key);
+        for (var index = _file.Entities.Count - 1; index >= 0; index--) _file.TakeOut(index);
+        foreach (var theirs in version.Entities)
+        {
+            if (here.TryGetValue(theirs.Key, out var entity))
+            {
+                Rewrite(entity, theirs.Text);
+                _moved.Add(entity);
+            }
+            else entity = new(theirs.Key, theirs.Text);
+            _file.PutIn(_file.Entities.Count, entity);
+        }
+        Rewrite(_file.Head, version.Head.Text);
+        Rewrite(_file.End, version.End.Text);
+    }
+
     /// <summary>Ends the edit. Gives the step it left, or null when it changed nothing.</summary>
     public SceneStep? Commit()
     {
