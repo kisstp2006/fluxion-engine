@@ -305,7 +305,7 @@ internal sealed class DistanceFields3D : IDisposable
         _jobs.Clear();
         Place(eye);
         Follow(scene, everything);
-        Glows.Update(this, scene, pool, materials, eye, changed: everything || _changed.Count > 0);
+        Glows.Update(this, scene, pool, materials, eye, _changed, everything: everything || WalksAll && _changed.Count > 0);
         TakeJobs();
         remade |= Instances.Upload();
         remade |= MeshFields.Upload();
