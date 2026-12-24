@@ -163,6 +163,8 @@ public sealed class XrService(GameApplication application, XrSettings settings) 
 
     private void Open()
     {
+        // A program that only shows the game's worlds, as an editor, does not take the headset.
+        if (application.IsGuest) return;
         if (application.Graphics is not { } graphics)
         {
             OnMonitor(NoGraphics);

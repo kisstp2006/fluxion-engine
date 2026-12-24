@@ -249,6 +249,9 @@ public sealed class Textures2D : IDisposable
         return (entry.Width, entry.Height);
     }
 
+    /// <summary>The texture itself, for a tool that draws it with a pipeline of its own; the white texel for one not held.</summary>
+    public Texture TextureOf(TextureId texture) => EntryOf(texture).Gpu;
+
     /// <summary>Rewrites its pixels, as a texture painted at run time is.</summary>
     public void Write(TextureId texture, ReadOnlySpan<byte> rgba)
     {

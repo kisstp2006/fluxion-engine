@@ -335,10 +335,10 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         var features = _device.Caps.Features;
         if ((features & (Features.Compute | Features.Indirect)) != (Features.Compute | Features.Indirect))
             throw new NotSupportedException($"the 3D renderer needs compute shaders and indirect draws, which {_device.Backend} does not have");
-        var meshShaders = (features & Features.MeshShaders) != 0 && _device.Backend != Backend.D3D11;
+        var fastest = FastestPath(_device);
         _upscaler = (features & Features.Upscale) != 0;
-        Path = path ?? (meshShaders ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute);
-        if (Path == GeometryPath3D.MeshShaders && !meshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");
+        Path = path ?? fastest;
+        if (Path == GeometryPath3D.MeshShaders && fastest != GeometryPath3D.MeshShaders) throw new NotSupportedException("this GPU draws no mesh shaders");
         Resources3D.MakeKeepable(resources);
         _resources = resources;
         _owner = owner;
@@ -462,6 +462,9 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         Build();
     }
 
+    private static GeometryPath3D FastestPath(Device device) =>
+        (device.Caps.Features & Features.MeshShaders) != 0 && device.Backend != Backend.D3D11 ? GeometryPath3D.MeshShaders : GeometryPath3D.Compute;
+
     private Pipeline Raster(string name, Format color, DepthState depth, BlendState blend, VertexAttribute[] attributes, uint features = ShaderLibrary3D.AllFeatures,
                             bool depthTarget = true, string? surfaces = null, uint stride = ClusterVertexStride, VertexStep step = VertexStep.PerVertex,
                             Format second = Format.None, Topology topology = Topology.Triangles, HlslOptimization optimization = HlslOptimization.Full)
@@ -549,7 +552,7 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             return;
         }
         // Before the first frame there is nothing to hold up.
-        var waits = Repeatable || _frame <= 1;
+        var waits = Repeatable || _frame <= 1 && !NeverWaits;
         if (_litNext is null)
         {
             var features = _lit.Features | (Materials.Features & MaterialFeatures.Compiled);
@@ -631,10 +634,35 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     private void PrepareShaders()
     {
         CompileShading(Materials.Features & MaterialFeatures.Compiled);
-        string[] others = [ShadeName, TransparentName, .. ToonRenderer3D.Shaders(NoExtensions, null, Materials.Bindless).Select(shader => shader.Name),
-            .. LightmapBaker3D.Shaders(Materials.Bindless), .. (_device.Caps.Features & Features.RayQueries) != 0 ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
-        _shaders.Prepare([.. ShaderLibrary3D.Whole(Materials.Bindless, Path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))]);
+        _shaders.Prepare(PassShaders(_device, Path));
     }
+
+    private static ShaderLibrary3D.Variant[] PassShaders(Device device, GeometryPath3D path)
+    {
+        var features = device.Caps.Features;
+        var bindless = (features & Features.Bindless) != 0;
+        string[] others = [ShadeNameOf(path, bindless), TransparentNameOf(bindless), .. ToonRenderer3D.Shaders(NoExtensions, null, bindless).Select(shader => shader.Name),
+            .. LightmapBaker3D.Shaders(bindless), .. (features & Features.RayQueries) != 0 ? Array.Empty<string>() : [PathTracer3D.ByCardShader]];
+        return [.. ShaderLibrary3D.Whole(bindless, path == GeometryPath3D.MeshShaders).Except(others).Select(name => new ShaderLibrary3D.Variant(name))];
+    }
+
+    /// <summary>Compiles, beside the frames of <paramref name="graphics"/>, what a renderer made there waits for: a program whose
+    /// window must not stand still makes its renderer once this is done, and gives it <see cref="NeverWaits"/>. Nothing is left to
+    /// do where an earlier run on the machine kept them.</summary>
+    public static Task CompileAhead(GraphicsDevice graphics)
+    {
+        var device = graphics.Device;
+        var path = FastestPath(device);
+        var library = new ShaderLibrary3D(device);
+        const uint Extras = (uint)MaterialFeatures.FrameExtras;
+        var shade = ShadeNameOf(path, (device.Caps.Features & Features.Bindless) != 0);
+        var lit = library.Optimise(shade, [new(shade, NoExtensions), new(shade, Extras)]);
+        return Task.WhenAll(lit.Usable, Task.Factory.StartNew(() => library.Prepare(PassShaders(device, path)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+    }
+
+    /// <summary>For a program whose window must not stand still: the first frames too are drawn plain while the shaders their materials
+    /// ask for are compiled. A game waits for them there, as nothing is seen of it before.</summary>
+    public bool NeverWaits { get; set; }
 
     /// <summary>The shaders <see cref="BeginPipelines"/> and <see cref="MakeOverdraw"/> ask for, to compile ahead together.</summary>
     private ShaderLibrary3D.Variant[] ShadingShaders(uint extensions, uint features, string? surfaces)
@@ -653,8 +681,10 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
     public void Ready(ModelDrawing3D model) => Materials.Ready(model.Pictures);
 
     /// <summary>The shaders the opaque surfaces and those drawn after them are shaded by.</summary>
-    private string TransparentName => Materials.Bindless ? "transparent" : "transparent-array";
-    private string ShadeName => Path != GeometryPath3D.Compute ? "mesh-shade" : Materials.Bindless ? "shade" : "shade-array";
+    private string TransparentName => TransparentNameOf(Materials.Bindless);
+    private string ShadeName => ShadeNameOf(Path, Materials.Bindless);
+    private static string TransparentNameOf(bool bindless) => bindless ? "transparent" : "transparent-array";
+    private static string ShadeNameOf(GeometryPath3D path, bool bindless) => path != GeometryPath3D.Compute ? "mesh-shade" : bindless ? "shade" : "shade-array";
 
     private const uint NoExtensions = (uint)MaterialFeatures.None, OpenBase = (uint)MaterialFeatures.OpenPbr;
 
@@ -816,6 +846,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
             (_world, Through, _intoPicture) = (drawn, through, into);
         }
     }
+
+    /// <summary>Whether the depth of what is seen is kept beside each picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>,
+    /// for a tool to hide its own lines behind the world.</summary>
+    public bool DepthWanted { get; set; }
+
+    /// <summary>That depth, as large as the last picture and with near things at the greater numbers; none until one was drawn
+    /// with it wanted. The renderer makes another one for another size.</summary>
+    public Texture PictureDepth => _overlayDepth;
 
     private readonly GraphicsDevice _graphics;
     /// <summary>Whether the frame goes into a picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>, which
