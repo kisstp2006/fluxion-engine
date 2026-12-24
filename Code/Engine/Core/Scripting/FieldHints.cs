@@ -41,6 +41,17 @@ public sealed class UnitAttribute(string unit) : FieldHintAttribute
     public string Unit { get; } = unit;
 }
 
+/// <summary>A field that means something only while another field of the same part has one of these values: it is not shown
+/// while that has any other. A value is an enum's member by its name, or <c>"true"</c>.
+/// <code>
+/// [UsedWhen(nameof(Shape), nameof(ColliderShape3D.Sphere))] public float Radius = 0.5f;
+/// </code></summary>
+public sealed class UsedWhenAttribute(string field, params string[] values) : FieldHintAttribute
+{
+    public string Field { get; } = field;
+    public IReadOnlyList<string> Values { get; } = values;
+}
+
 /// <summary>What a <see cref="HandleAttribute"/> field is, to whoever drags it in the scene rather than typing it.</summary>
 public enum HandleShape
 {
