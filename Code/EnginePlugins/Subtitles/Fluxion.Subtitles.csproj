@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Fluxion.Plugins.Subtitles</RootNamespace>
+    <Description>The words of the sounds that are heard, shown at the bottom of the screen: a words file beside each sound, a colour for each speaker, and the size and how much of it the player chooses.</Description>
+    <!-- Offers the plugin to new projects. -->
+    <FluxionModule>Subtitles</FluxionModule>
+    <FluxionModuleName>Subtitles</FluxionModuleName>
+    <FluxionModuleGroup>Interface</FluxionModuleGroup>
+    <FluxionModuleSummary>The words of the sounds that are heard, on the screen.</FluxionModuleSummary>
+    <FluxionModuleRequires>Audio,UI</FluxionModuleRequires>
+    <FluxionDeps Condition="'$(FluxionDeps)' == ''">$(MSBuildThisFileDirectory)../../../../</FluxionDeps>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Fluxion.Subtitles.Tests" />
+    <ProjectReference Include="../Audio/Fluxion.Sound.csproj" />
+    <ProjectReference Include="../UI/Fluxion.Interface.csproj" />
+    <ProjectReference Include="../../Tools/Generators/Fluxion.Core.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+    <ProjectReference Include="$(FluxionDeps)fluxion-ecs/Code/Core/World/Managed/Fluxion.Ecs.Generators/Fluxion.Ecs.Generators.csproj" OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishAot;RuntimeIdentifier;SelfContained" />
+  </ItemGroup>
+</Project>
