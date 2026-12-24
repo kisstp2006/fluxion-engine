@@ -2,6 +2,14 @@
   "{{SceneHeader}}": {{SceneVersion}},
   "entities": [
     {
+      "uuid": "e92b7c14-0d5a-4a68-b3f1-7c4e8d06a9f2",
+      "name": "Game",
+      "scripts": [
+        { "type": "{{Namespace}}.Controls", "Text": {{ControlsLiteral}} },
+        { "type": "{{Namespace}}.Quit" }
+      ]
+    },
+    {
       "uuid": "c2eddd48-0b7a-4f1c-b2a2-d6267c328032",
       "name": "Sky",
       "Environment": { "ambient_intensity": 3500, "tonemap": "neutral" },
@@ -17,6 +25,7 @@
     {
       "uuid": "2d279ebb-15eb-41ab-afad-7ca2e0203c03",
       "name": "Camera",
+      "scripts": [ { "type": "{{Namespace}}.MillCamera", "Around": "a2d74142-0ff9-4bb6-a37c-906b490696d4" } ],
       "Camera3D": { "projection": "orthographic", "size": 7, "far": 30, "jitter": true },
       "Exposure3D": { "mode": "fixed", "ev100": 13, "local": false },
       "Transform3D": { "position": { "x": 4.7942553, "y": 5.35, "z": 8.7758255 }, "rotation": { "x": -0.20333143, "y": 0.2418949, "z": 0.05191904, "w": 0.94733715 } }
@@ -613,6 +622,7 @@
       "uuid": "f7f5c073-cff1-4baf-ad90-fab361b9dc1b",
       "parent": "8229e73e-f2b8-4029-8ad8-f7974e504df1",
       "name": "Sails",
+      "scripts": [ { "type": "{{Namespace}}.Sails" } ],
       "Transform3D": { "position": { "x": 0, "y": 2.38, "z": 1.29 }, "rotation": { "x": 0, "y": 0, "z": 0.38268346, "w": 0.9238795 } }
     },
     {

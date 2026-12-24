@@ -33,12 +33,18 @@
     {
       "uuid": "18aaf474-6ae9-4ab4-a2c2-5b1c362ff456",
       "name": "Camera",
+      "scripts": [ { "type": "{{Namespace}}.OrbitCamera", "Around": "4755d5c8-e48f-4e50-8043-d7b279805a7e" } ],
       "Camera3D": { "projection": "orthographic", "size": 2.8, "far": 20, "jitter": true },
       "Exposure3D": { "mode": "fixed", "ev100": 13, "local": false },
       "Transform3D": {
         "position": { "x": 2.6526842, "y": 2.0388024, "z": 3.7157173 },
         "rotation": { "x": -0.19852336, "y": 0.29835677, "z": 0.06359249, "w": 0.9314117 }
       }
+    },
+    {
+      "uuid": "c7d1a6e3-5b0f-4e92-a1c8-3f60b9d2e745",
+      "name": "Game",
+      "scripts": [ { "type": "{{Namespace}}.Quit" } ]
     }
   ]
 }
