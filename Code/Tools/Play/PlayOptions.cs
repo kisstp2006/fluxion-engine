@@ -23,6 +23,10 @@ public sealed class PlayOptions
     /// <summary>Release runs at the game's full speed, and leaves the Debug build to the programmer's own tools.</summary>
     public string Configuration { get; init; } = "Release";
 
+    /// <summary>The game's assembly, whole, as one that follows its code has built it already: it is started as it is, and nothing is
+    /// built. Null to build the project.</summary>
+    public string? Program { get; init; }
+
     /// <summary>Whether the game is built first; without it the last build is played.</summary>
     public bool Build { get; init; } = true;
 

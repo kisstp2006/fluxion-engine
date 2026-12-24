@@ -90,7 +90,7 @@ internal sealed class WorkerProcess : IDisposable
             }
             if (line.Result is not { } text) break;
             if (Read(text) is not { } said) continue;
-            if (said.Says != WorkerSays.Settled) last = said;
+            if (said.Says is not (WorkerSays.Settled or WorkerSays.Program)) last = said;
             heard(said);
         }
         _program.WaitForExit();
