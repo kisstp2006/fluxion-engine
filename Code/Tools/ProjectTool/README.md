@@ -30,9 +30,9 @@ From the engine folder, with the C# engine's dependencies installed, run the int
 dotnet run --project UnitTests/ToolsTest/Fluxion.ProjectTool.Tests
 ```
 
-The checks use temporary directories. They read the active catalog, preview and create every starter, launch each game without a window and verify API export and failure exit codes.
+The checks use temporary directories. They read the active catalog, preview and create every starter, launch each game without a window and verify the code's description and failure exit codes.
 
-`fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion api <folder> --out output/api.json` creates the output directory as needed. Omit `--out` for JSON on stdout. The fingerprint goes to stderr. Outside a game, `fluxion api` exports the engine API.
+`fluxion run <folder> -- --headless --frames 3` runs a short game check. `fluxion describe <folder> --out output/code.json` describes the game's components and scripts, with their fields, defaults, messages and events, and holds the scripting API as its `api` member. It creates the output directory as needed. Omit `--out` for JSON on stdout. Outside a game, `fluxion describe` describes the engine. When the game does not build, its errors go to stderr and into `problems`, and the exit code is 1.
 
 The CLI returns 2 for invalid arguments and 1 for project, build or I/O errors. Successful commands return 0. A running game can also return its own exit code.
 

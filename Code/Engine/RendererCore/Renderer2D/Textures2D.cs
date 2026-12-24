@@ -30,6 +30,8 @@ public struct TextureId : IEquatable<TextureId>, ISceneNamed<TextureId>
     public static bool operator ==(TextureId left, TextureId right) => left.Index == right.Index;
     public static bool operator !=(TextureId left, TextureId right) => left.Index != right.Index;
 
+    static bool ISceneNamed<TextureId>.NamesAsset => true;
+
     static TextureId ISceneNamed<TextureId>.Read(SceneReader reader, ref Utf8JsonReader json, string key)
     {
         TextureFilter? filter = null;
