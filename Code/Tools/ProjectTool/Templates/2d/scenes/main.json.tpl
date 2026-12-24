@@ -35,6 +35,7 @@
     {
       "uuid": "cb1f0c24-b108-4f0e-80de-7706edca7a0f",
       "name": "Balloon",
+      "groups": ["player"],
       "scripts": [ { "type": "{{Namespace}}.Balloon" } ],
       "Sprite": {
         "texture": "{{Asset:Assets/Balloon.png}}",
