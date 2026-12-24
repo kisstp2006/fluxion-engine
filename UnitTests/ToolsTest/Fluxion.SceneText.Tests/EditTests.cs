@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Text;
+using System.Text.Json;
 using static Fluxion.SceneText.Tests.TestScenes;
 
 namespace Fluxion.SceneText.Tests;
@@ -17,6 +18,11 @@ static class EditTests
         AddsEntities();
         DeletesEntities();
         MovesEntities();
+        MovesNotesAlong();
+        KeepsEachNote();
+        LeavesNotesSetApart();
+        KeepsMadeUpKeysApart();
+        KeepsWhatHasNoLetters();
         KeepsHistory();
         RefusesWhatIsWrong();
     }
@@ -195,6 +201,137 @@ static class EditTests
             edit.Move(BallKey, null, null);
             edit.Move(BallKey, null, RoomKey);
         });
+    }
+
+    private static void MovesNotesAlong()
+    {
+        const string Yard = "[ // the yard\n", Sun = $"    // The sun.\n    {{ \"uuid\": \"{Room}\", \"name\": \"Sun\" }}", Six = " // sets at six\n",
+            Heading = "\n    // ===== Lamps from here on =====\n    // { \"name\": \"Old lamp\" },\n\n",
+            Key = $"    // The key light. Above 900 the wall burns out.\n    // Ask before it is moved.\n    {{\n      \"uuid\": \"{Lamp}\",\n      \"name\": \"Key\"\n    }}", Door = " // by the door\n",
+            Fill = $"    {{ \"uuid\": \"{Ball}\", \"name\": \"Fill\" }}", End = "    // No more lamps.\n";
+        Expect.True(WithNotes.Contains(Yard + Sun + "," + Six + Heading + Key + "," + Door + Fill + "\n" + End), "the parts are those of the scene");
+        Becomes(edit => edit.Move(LampKey, null, null), Yard + Key + "," + Door + Sun + "," + Six + Heading + Fill + "\n" + End);
+        Becomes(edit => edit.Move(LampKey, null, BallKey), Yard + Sun + "," + Six + Heading + Fill + ",\n" + Key + Door + End);
+        Becomes(edit => edit.Move(BallKey, null, RoomKey), Yard + Sun + "," + Six + Fill + ",\n" + Heading + Key + Door + End);
+        Becomes(edit => edit.Move(RoomKey, null, BallKey), Yard + Heading + Key + "," + Door + Fill + ",\n" + Sun + Six + End);
+        // Moved to a list that is on one line, an entity brings lines along where its notes need them.
+        Changes(WithNotes.Replace("\n    { \"uuid\": \"" + Ball, " { \"uuid\": \"" + Ball).Replace(Door[..^1], ""), edit => edit.Move(RoomKey, null, BallKey),
+            (Sun + "," + Six + Heading, Heading), ("\"Fill\" }\n", "\"Fill\" },\n" + Sun + Six));
+
+        static void Becomes(Action<SceneEdit> action, string wanted) =>
+            Changes(WithNotes, action, (Yard + Sun + "," + Six + Heading + Key + "," + Door + Fill + "\n" + End, wanted));
+    }
+
+    /// <summary>However entities are moved about, no note is lost, and those written line by line stand by their own.</summary>
+    private static void KeepsEachNote()
+    {
+        const int Entities = 6, Moves = 300;
+        var numbered = string.Concat(Enumerable.Range(0, Entities).Select(number =>
+            $"    // {number} above\n    {{ \"uuid\": \"{new Guid(number + 1, 1, 1, new byte[8])}\", \"name\": \"{number}\" }}{(number < Entities - 1 ? "," : "")} // {number} behind\n"));
+        numbered = "{\n  \"fluxion_scene\": 3,\n  \"entities\": [\n" + numbered + "  ]\n}\n";
+        var mixed = $$"""
+            { "fluxion_scene": 3, "entities": [ /* first */ { "uuid": "{{Room}}" }, /* second */ { "uuid": "{{Lamp}}" } /* its own */, // of the line
+              /* third */ { "uuid": "{{Ball}}", "at": [ // here
+                1 ] } // behind it
+              , { "name": "no UUID" }, { "name": "last" } /* last */ ] } // end
+            """.ReplaceLineEndings("\n");
+        foreach (var scene in new[] { numbered, mixed, ByHand, WithNotes })
+            foreach (var text in new[] { scene, scene.Replace("\n", "\r\n") })
+            {
+                var file = Read(text);
+                var wanted = Notes(file);
+                var random = new Random(Moves);
+                for (var move = 0; move < Moves; move++)
+                {
+                    using (var edit = file.Edit("move"))
+                    {
+                        var (entity, after) = (file.Entities[random.Next(file.Entities.Count)], file.Entities[random.Next(file.Entities.Count)]);
+                        if (entity != after && after.Parent is null) edit.Move(entity.Key, null, after.Key);
+                        else if (entity != after) edit.Move(entity.Key, null, null);
+                        edit.Commit();
+                    }
+                    file = Again(file);
+                    Expect.Equal(Notes(file), wanted, $"the notes after move {move}");
+                    if (scene != numbered) continue;
+                    var lines = Encoding.UTF8.GetString(file.ToBytes()).ReplaceLineEndings("\n").Split('\n');
+                    foreach (var (line, entity) in lines.Index().Where(each => each.Item.Contains("\"name\"")))
+                    {
+                        var number = entity.Split("\"name\": \"")[1][0];
+                        Expect.True(lines[line - 1] == $"    // {number} above" && entity.EndsWith($" // {number} behind", StringComparison.Ordinal), $"the notes of {number} stand by it after move {move}");
+                    }
+                }
+            }
+
+        static SceneFile Again(SceneFile file) => SceneFile.Read(file.ToBytes(), "again");
+    }
+
+    /// <summary>All comments of a scene, in the order of their letters.</summary>
+    private static string Notes(SceneFile file)
+    {
+        var notes = new List<string>();
+        var json = new Utf8JsonReader(file.ToBytes(), new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Allow });
+        while (json.Read())
+            if (json.TokenType == JsonTokenType.Comment) notes.Add(json.GetComment());
+        return string.Join('\n', notes.Order(StringComparer.Ordinal));
+    }
+
+    private static void LeavesNotesSetApart()
+    {
+        Changes(WithNotes, edit => edit.Delete(LampKey),
+            ($"    // The key light. Above 900 the wall burns out.\n    // Ask before it is moved.\n    {{\n      \"uuid\": \"{Lamp}\",\n      \"name\": \"Key\"\n    }}, // by the door\n", ""));
+        // Without another entity behind it.
+        var last = WithNotes.Replace($",\n    {{ \"uuid\": \"{Ball}\", \"name\": \"Fill\" }}", "").Replace($", // by the door\n    {{ \"uuid\": \"{Ball}\", \"name\": \"Fill\" }}\n    // No more lamps.", " // by the door");
+        Changes(last, edit => edit.Delete(LampKey), ("\"Sun\" },", "\"Sun\" }"),
+            ($"    // The key light. Above 900 the wall burns out.\n    // Ask before it is moved.\n    {{\n      \"uuid\": \"{Lamp}\",\n      \"name\": \"Key\"\n    }} // by the door\n", ""));
+        // So it is with a field.
+        Changes(ByHand.Replace("later\n", "later\n\n        // Sizes.\n\n        // How wide it is.\n"), edit => edit.Remove(BallKey, "Sprite/width"),
+            ("}, // more", "} // more"), ("        // How wide it is.\n        \"width\": 20 // in units\n", ""));
+    }
+
+    /// <summary>An entity without a UUID goes by a made-up key, which somebody may write as a UUID.</summary>
+    private static void KeepsMadeUpKeysApart()
+    {
+        var file = Read(ByHand);
+        var (room, before) = (file.Entities[0], file.ToBytes());
+        using (var edit = file.Edit("add"))
+        {
+            var added = edit.Add($$"""[{ "uuid": "{{room.Key}}", "name": "New" }, { "name": "Child", "parent": "{{room.Key}}" }]""", null, null);
+            Expect.True(added[0] != room.Key && file.Find(added[1])!.Parent == added[0], "the added one gets a UUID of its own");
+            edit.Commit();
+        }
+        Expect.True(file.Find(room.Key) == room && file.Entities.Select(entity => entity.Key).Distinct().Count() == file.Entities.Count, "each is found by its key");
+        file.History.Undo();
+        Expect.SameBytes(file.ToBytes(), before, "undone");
+    }
+
+    /// <summary>Half a letter in an escape is JSON, though no text: it is left alone, and shown as it is written.</summary>
+    private static void KeepsWhatHasNoLetters()
+    {
+        const string Half = "\\ud83d";
+        var scene = Plain.Replace("\"name\": \"Ball\"", $"\"name\": \"cut {Half}\",\n      \"{Half}\": \"{Half}\"").Replace("\"speed\"", $"\"{Half}\"");
+        var ball = Read(scene).Find(BallKey)!;
+        Expect.True(ball.Name == "cut " + Half && ball.Json(Half) == $"\"{Half}\"" && ball.Parts.Contains(Half), "it is shown as it is written");
+        Changes(scene, edit => edit.Delete(LampKey), ($$"""
+                {
+                  "uuid": "{{Lamp}}",
+                  "parent": "{{Room}}",
+                  "name": "Lamp",
+                  "SpotLight3D": {
+                    "intensity": 500,
+                    "color": [1, 1, 1]
+                  },
+                  "scripts": [
+                    { "type": "Example.Flicker", "Speed": 2, "Target": "{{Ball}}" }
+                  ]
+                },
+
+            """.ReplaceLineEndings("\n"), ""), ($"\"target\": \"{Lamp}\", \"others\": [\"{Room}\", \"{Lamp}\"]", $"\"target\": null, \"others\": [\"{Room}\", null]"));
+        Changes(scene, edit => edit.Set(BallKey, "name", "\"whole\""), ("cut " + Half, "whole"));
+        Changes(scene, edit => edit.Set(BallKey, Half, "1"), ($"\"{Half}\": \"{Half}\"", $"\"{Half}\": 1"));
+        Changes(scene, edit => edit.Set(LampKey, "name", $"\"{Half}\""), ("\"Lamp\"", $"\"{Half}\""));
+        Changes(scene, edit => edit.Move(BallKey, RoomKey, LampKey), ($"\"uuid\": \"{Ball}\",", $"\"uuid\": \"{Ball}\",\n      \"parent\": \"{Room}\","));
+        var header = Read($$"""{ "{{Half}}": 1, "fluxion_scene": 3, "entities": [{ "\u0075uid": "{{Ball}}", "{{Half}}": 1 }] }""");
+        Expect.True(header.Find(BallKey) is not null, "a key may be one too");
     }
 
     private static void KeepsHistory()

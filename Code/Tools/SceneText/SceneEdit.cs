@@ -55,7 +55,8 @@ public sealed class SceneEdit : IDisposable
         var bodies = text[0] == '[' ? SceneSyntax.ItemsAt(text, 0)!.All.Select(item => text[item.ValueStart..item.ValueEnd]).ToArray() : [text];
         if (bodies.Any(body => body[0] != '{')) throw new ArgumentException("an entity is an object, and what is added is not");
 
-        var taken = _file.Entities.Select(entity => entity.Uuid).OfType<Guid>().Append(SceneFile.EndKey).ToHashSet();
+        // Also the made-up keys, as people write UUIDs that look like them.
+        var taken = _file.Entities.Select(entity => entity.Uuid).OfType<Guid>().Concat(_file.Keys).ToHashSet();
         var newUuids = new Dictionary<Guid, Guid>();
         var added = new Dictionary<Guid, SceneEntity>();
         foreach (var body in bodies)
@@ -107,14 +108,14 @@ public sealed class SceneEdit : IDisposable
         CheckPlace(parent, after);
         if (after == entity) throw new ArgumentException($"{_file.PathOf(target)} cannot stand behind itself");
         var met = new HashSet<SceneEntity>();
-        for (var above = parent is { } key ? _file.Find(key) : null; above is not null && met.Add(above); above = _file.ParentOf(above))
-            if (above == target) throw new ArgumentException($"{_file.PathOf(target)} cannot hang from itself or from what hangs from it");
+        for (var holder = parent is { } key ? _file.Find(key) : null; holder is not null && met.Add(holder); holder = _file.ParentOf(holder))
+            if (holder == target) throw new ArgumentException($"{_file.PathOf(target)} cannot hang from itself or from what hangs from it");
         Rewrite(target, WithParent(target, parent));
         // Its place in the list only says which child comes before which, so it moves only when that is wrong.
         if (SiblingBefore(target)?.Key == after) return;
-        TakeOut(_file.IndexOf(target));
+        var (above, behind) = TakeOut(_file.IndexOf(target));
         _moved.Add(target);
-        PutIn(PlaceBehind(parent, after), target);
+        PutIn(PlaceBehind(parent, after), target, above, behind);
     }
 
     /// <summary>Ends the edit. Gives the step it left, or null when it changed nothing.</summary>
@@ -208,7 +209,7 @@ public sealed class SceneEdit : IDisposable
         while (json.Read())
         {
             depth = json.CurrentDepth;
-            if (json.TokenType == JsonTokenType.PropertyName) isOwn = depth == 1 && json.ValueTextEquals(SceneSyntax.Uuid);
+            if (json.TokenType == JsonTokenType.PropertyName) isOwn = depth == 1 && SceneSyntax.IsText(ref json, SceneSyntax.Uuid);
             else if (!isOwn && SceneSyntax.UuidOf(ref json) is { } uuid && change(uuid) is { } other)
             {
                 var (start, end) = SceneSyntax.SkipValue(ref json);
@@ -259,16 +260,19 @@ public sealed class SceneEdit : IDisposable
         return false;
     }
 
-    private void TakeOut(int index)
+    /// <summary>Takes an entity out of the list, and gives the comments about it, which go with it.</summary>
+    private (byte[] Above, byte[] Behind) TakeOut(int index)
     {
         _listBefore ??= [.. _file.Entities];
         var (entity, hasNext) = (_file.Entities[index], index + 1 < _file.Entities.Count);
         var next = hasNext ? _file.Entities[index + 1] : _file.End;
+        var notes = (SceneGaps.NotesAbove(entity.Gap), SceneGaps.NotesBehind(next.Gap));
         Rewrite(next, (byte[])[.. SceneGaps.WithoutItem(entity.Gap, next.Gap, index > 0, hasNext), .. next.Body]);
         _file.TakeOut(index);
+        return notes;
     }
 
-    private void PutIn(int index, SceneEntity entity)
+    private void PutIn(int index, SceneEntity entity, byte[]? above = null, byte[]? behind = null)
     {
         if (!_file.HasList) WriteList();
         _listBefore ??= [.. _file.Entities];
@@ -283,13 +287,19 @@ public sealed class SceneEdit : IDisposable
         }
         // The first entity may stand on the line of the bracket, so where there is another, that one shows the way.
         else separator = SceneGaps.SeparatorOf((index > 1 || !hasNext ? entities[index - 1] : next).Gap);
-        var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, hasNext);
-        var body = entity.Body.ToArray();
+        // A comment ends with its line, so where there is one the entity comes on a line of its own.
+        if ((above?.Length > 0 || behind?.Length > 0 || SceneGaps.NotesBehind(gap).Length > 0) && !SceneGaps.HasLineBreak(separator)) separator = LineSeparator(entity);
+        var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, hasNext, behind);
+        byte[] body = [.. above ?? [], .. entity.Body];
         if (!SceneGaps.SeparatorOf(entity.Gap).AsSpan().SequenceEqual(separator)) body = _rewriter.Fit(body, SceneGaps.IndentOf(separator));
         Rewrite(entity, (byte[])[.. before, .. body]);
         Rewrite(next, (byte[])[.. after, .. next.Body]);
         _file.PutIn(index, entity);
     }
+
+    /// <summary>A line break and the indent that this entity had, or else the first of the list that is on a line of its own.</summary>
+    private byte[] LineSeparator(SceneEntity entity) =>
+        _file.Entities.Prepend(entity).Select(each => SceneGaps.SeparatorOf(each.Gap)).FirstOrDefault(separator => SceneGaps.HasLineBreak(separator)) ?? Encoding.UTF8.GetBytes(_file.NewLine);
 
     /// <summary>What sets the first entity of an empty list apart from the bracket, and the bracket behind it: a level
     /// deeper than the list is written.</summary>

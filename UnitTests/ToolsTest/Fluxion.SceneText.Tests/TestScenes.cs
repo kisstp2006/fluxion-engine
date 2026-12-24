@@ -86,12 +86,38 @@ static class TestScenes
         // The end.
         """.ReplaceLineEndings("\n");
 
+    /// <summary>With comments that each tell of the entity below them or before them on the line, and one of a part of
+    /// the scene, set apart by blank lines.</summary>
+    public static readonly string WithNotes = $$"""
+        {
+          "fluxion_scene": 3,
+          "entities": [ // the yard
+            // The sun.
+            { "uuid": "{{Room}}", "name": "Sun" }, // sets at six
+
+            // ===== Lamps from here on =====
+            // { "name": "Old lamp" },
+
+            // The key light. Above 900 the wall burns out.
+            // Ask before it is moved.
+            {
+              "uuid": "{{Lamp}}",
+              "name": "Key"
+            }, // by the door
+            { "uuid": "{{Ball}}", "name": "Fill" }
+            // No more lamps.
+          ]
+        }
+
+        """.ReplaceLineEndings("\n");
+
     private static readonly string OneLine = $$$"""{"fluxion_scene":3,"entities":[{"uuid":"{{{Room}}}","name":"Room"},{"uuid":"{{{Lamp}}}","parent":"{{{Room}}}","name":"Lamp","SpotLight3D":{"intensity":500}}]}""";
 
     public static readonly TestScene[] Written =
     [
         Of("plain", Plain), Of("plain, CRLF", Plain.Replace("\n", "\r\n")), Of("plain, tabs", Plain.Replace("  ", "\t")),
         Of("by hand", ByHand), Of("by hand, CRLF", ByHand.Replace("\n", "\r\n")), Of("by hand, tabs", ByHand.Replace("  ", "\t")),
+        Of("with notes", WithNotes), Of("with notes, CRLF", WithNotes.Replace("\n", "\r\n")),
         Of("with a byte-order mark", "\uFEFF" + ByHand), Of("one line", OneLine),
         Of("empty", """{ "fluxion_scene": 3, "entities": [] }"""), Of("empty, lines", "{\n  \"fluxion_scene\": 3,\n  \"entities\": []\n}\n"),
         Of("no list", "{\n  \"fluxion_scene\": 3\n}\n"), Of("no list, one line", """{"fluxion_scene":3}"""),

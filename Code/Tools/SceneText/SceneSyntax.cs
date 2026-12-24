@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace Fluxion.SceneText;
@@ -45,7 +46,7 @@ internal static class SceneSyntax
             var (name, keyEnd) = (items.Count.ToString(CultureInfo.InvariantCulture), itemStart);
             if (!isList)
             {
-                (name, keyEnd) = (json.GetString()!, itemStart + json.ValueSpan.Length + Quotes);
+                (name, keyEnd) = (TextOf(ref json), itemStart + json.ValueSpan.Length + Quotes);
                 json.Read();
             }
             var (valueStart, valueEnd) = SkipValue(ref json);
@@ -86,21 +87,45 @@ internal static class SceneSyntax
         return names.Contains("") ? throw new ArgumentException($"\"{path}\" is no path of a value, such as Sprite/color") : names;
     }
 
-    /// <summary>Whether two values mean the same, however they are written: 1 is 1.0.</summary>
+    /// <summary>Whether two values mean the same, however they are written: 1 is 1.0. Those with half a letter in an escape are
+    /// not compared.</summary>
     public static bool Same(ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second)
     {
         if (first.Span.SequenceEqual(second.Span)) return true;
         using var one = JsonDocument.Parse(first, ReadingValues);
         using var other = JsonDocument.Parse(second, ReadingValues);
-        return JsonElement.DeepEquals(one.RootElement, other.RootElement);
+        try
+        {
+            return JsonElement.DeepEquals(one.RootElement, other.RootElement);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
     }
+
+    /// <summary>The text the reader is at. One with half a letter in an escape, as <c>\ud83d</c>, is valid JSON but no text,
+    /// and is given as it is written.</summary>
+    public static string TextOf(ref Utf8JsonReader json)
+    {
+        try
+        {
+            return json.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            return Encoding.UTF8.GetString(json.ValueSpan);
+        }
+    }
+
+    public static bool IsText(ref Utf8JsonReader json, string text) => json.ValueIsEscaped ? TextOf(ref json) == text : json.ValueTextEquals(text);
 
     /// <summary>The UUID a value is, or null: the nil one names nothing.</summary>
     public static Guid? UuidOf(ref Utf8JsonReader json)
     {
         // Every text of a scene may come here, and only one as long as a UUID is worth a closer look.
         if (json.TokenType != JsonTokenType.String || !json.ValueIsEscaped && json.ValueSpan.Length is not (UuidLength or UuidLengthBare or UuidLengthInBraces)) return null;
-        return Guid.TryParse(json.GetString(), out var uuid) && uuid != Guid.Empty ? uuid : null;
+        return Guid.TryParse(TextOf(ref json), out var uuid) && uuid != Guid.Empty ? uuid : null;
     }
 
     /// <summary>What a JSON reader says is wrong, without the place it adds, which counts from 0.</summary>

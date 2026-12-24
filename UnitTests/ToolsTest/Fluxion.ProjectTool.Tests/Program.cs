@@ -106,6 +106,12 @@ void EditScene()
     Check(File.ReadAllText(older) == before, "the version before is kept");
     File.WriteAllText(scene, before[..^1]);
     Invoke(1, "scene", "list", scene);
+    // In the code page of an old editor, which has a byte for the letter that UTF-8 has not.
+    var oldBytes = System.Text.Encoding.Latin1.GetBytes(before.Replace("\"Room\"", "\"Szobá\""));
+    File.WriteAllBytes(scene, oldBytes);
+    Invoke(1, "scene", "list", scene);
+    Invoke(1, "scene", "set", scene, Lamp, "SpotLight3D/intensity", "900");
+    Check(File.ReadAllBytes(scene).AsSpan().SequenceEqual(oldBytes), "a scene that is not UTF-8 is left alone");
 }
 
 void Check(bool ok, string detail)
