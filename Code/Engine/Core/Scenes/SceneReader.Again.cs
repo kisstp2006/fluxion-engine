@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Fluxion.Core.Scripting;
@@ -30,7 +31,7 @@ public sealed partial class SceneReader
         {
             JsonElement old = default;
             var had = was is not null && was.RootElement.TryGetProperty(member.Name, out old);
-            if (had && old.GetRawText() == member.Value.GetRawText()) continue;
+            if (had && JsonMarshal.GetRawUtf8Value(old).SequenceEqual(JsonMarshal.GetRawUtf8Value(member.Value))) continue;
             changed.Add(member.Name);
             if (member.Name is Scene.UuidKey or Scene.InstanceKey && was is not null) return null;
             if (had && !CanReadOver(member.Name, old, member.Value, isInstance)) return null;

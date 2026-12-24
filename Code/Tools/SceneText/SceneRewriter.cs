@@ -67,6 +67,53 @@ internal readonly struct SceneRewriter(string newLine)
         }
     }
 
+    /// <summary>Gives and takes away fields of the object at a path in one going over: a large tile map has thousands of chunks, of
+    /// which a stroke changes a few. An object that is not there yet is made with each field on a line of its own, and one that is
+    /// left with nothing goes.</summary>
+    /// <param name="values">What each field is to be; null takes it away.</param>
+    public byte[] SetWithin(byte[] text, int start, string path, IReadOnlyList<KeyValuePair<string, byte[]?>> values)
+    {
+        var items = SceneSyntax.TryFind(text, start, SceneSyntax.Split(path), out var holder) ? SceneSyntax.ItemsAt(text, holder.ValueStart) : null;
+        var given = new Dictionary<string, byte[]>();
+        foreach (var (name, value) in values)
+            if (value is not null) given[name] = value;
+        if (items is null or { IsList: true } or { All.Count: 0 }) return given.Count == 0 ? text : Set(text, start, path, Lines(given));
+        var gone = values.Where(value => value.Value is null).Select(value => value.Key).ToHashSet();
+        if (given.Count == 0 && items.All.All(item => gone.Contains(item.Name))) return Remove(text, start, path);
+
+        for (var index = items.All.Count - 1; index >= 0; index--)
+        {
+            if (!gone.Contains(items.All[index].Name)) continue;
+            var before = text.Length;
+            text = RemoveAt(text, items, index);
+            items = items.Without(index, before - text.Length);
+        }
+        var known = items.All.Select(item => item.Name).ToHashSet();
+        var added = given.Where(value => !known.Contains(value.Key)).ToList();
+        if (items.All.Count == 0) return Set(text, start, path, Lines(added));
+        if (added.Count > 0) text = Add(text, items, added, items.All.Count);
+
+        // What is new stands behind all that is replaced here.
+        var written = new List<byte>(text.Length);
+        var copied = 0;
+        foreach (var item in items.All)
+        {
+            if (!given.TryGetValue(item.Name, out var value)) continue;
+            written.AddRange(text.AsSpan(copied..item.ValueStart));
+            written.AddRange(value);
+            copied = item.ValueEnd;
+        }
+        written.AddRange(text.AsSpan(copied..));
+        return [.. written];
+    }
+
+    private static byte[] Lines(IEnumerable<KeyValuePair<string, byte[]>> values)
+    {
+        var lines = new List<byte>("{"u8.ToArray());
+        foreach (var (name, value) in values) lines.AddRange([.. lines.Count == 1 ? "\n  "u8 : ",\n  "u8, .. Key(name), .. ": "u8, .. value]);
+        return [.. lines, .. "\n}"u8];
+    }
+
     /// <summary>Takes away the field or item at a path; the text as it is when there is none. An object keeps its brackets,
     /// as an empty component is one with every field at its default.</summary>
     public static byte[] Remove(byte[] text, int start, string path)
@@ -135,7 +182,9 @@ internal readonly struct SceneRewriter(string newLine)
         return shared > 0 && old.All.Count - shared + given.All.Count - shared <= MostItemsMoved;
     }
 
-    private byte[] Add(byte[] text, SceneItems items, string name, byte[] value, int index)
+    private byte[] Add(byte[] text, SceneItems items, string name, byte[] value, int index) => Add(text, items, [new(name, value)], index);
+
+    private byte[] Add(byte[] text, SceneItems items, IReadOnlyList<KeyValuePair<string, byte[]>> values, int index)
     {
         var (count, start) = (items.All.Count, items.EndBefore(index));
         var gap = text.AsSpan(start..items.StartOf(index));
@@ -145,8 +194,15 @@ internal readonly struct SceneRewriter(string newLine)
         var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, index < count);
         if (gap.IsEmpty && count == 0) after = [(byte)' '];
         var indent = SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, start);
-        byte[] key = items.IsList ? [] : [.. Key(name), .. count == 0 ? ": "u8 : ColonOf(text, items.All[neighbour])];
-        return [.. text[..start], .. before, .. key, .. Fit(value, indent), .. after, .. text[items.StartOf(index)..]];
+        byte[] colon = [.. count == 0 ? ": "u8 : ColonOf(text, items.All[neighbour])];
+        var added = new List<byte>();
+        foreach (var (name, value) in values)
+        {
+            if (added.Count > 0) added.AddRange([(byte)',', .. separator]);
+            if (!items.IsList) added.AddRange([.. Key(name), .. colon]);
+            added.AddRange(Fit(value, indent));
+        }
+        return [.. text[..start], .. before, .. added, .. after, .. text[items.StartOf(index)..]];
     }
 
     private static byte[] RemoveAt(byte[] text, SceneItems items, int index)
