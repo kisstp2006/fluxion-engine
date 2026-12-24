@@ -21,16 +21,6 @@
       "covers": ["Code/Tools/ProjectWizard/Fonts/"]
     },
     {
-      "name": "Noto Sans", "use": "A font for games in a browser.", "author": "The Noto Project Authors",
-      "licence": "SIL Open Font License 1.1", "link": "https://github.com/notofonts/latin-greek-cyrillic", "text": "NotoSans.txt",
-      "covers": ["runtime/web/NotoSans-Regular.ttf"]
-    },
-    {
-      "name": "Noto Color Emoji", "use": "The emoji of games in a browser.", "author": "Google",
-      "licence": "SIL Open Font License 1.1", "link": "https://github.com/googlefonts/noto-emoji", "text": "NotoColorEmoji.txt",
-      "covers": ["runtime/web/NotoColorEmoji.ttf", "runtime/web/NotoColorEmojiFlags.ttf"]
-    },
-    {
       "name": "Clay", "use": "The way a game's interface is laid out, by way of Ply.", "author": "Nic Barker",
       "licence": "zlib", "link": "https://github.com/nicbarker/clay", "text": "Clay.txt",
       "covers": ["../fluxion-ui/Code/RendererCore/UI/"]

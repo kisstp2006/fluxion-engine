@@ -31,8 +31,6 @@
     <EmbeddedResource Include="../../../Data/Base/Credits/*" LogicalName="Fluxion.Core.Credits.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../../Data/Base/Icons/SystemUIcons/UNLICENSE.txt" LogicalName="Fluxion.Core.Credits.SystemUIcons.txt" />
     <EmbeddedResource Include="../../Tools/ProjectWizard/Fonts/Inter-OFL.txt" LogicalName="Fluxion.Core.Credits.Inter.txt" />
-    <EmbeddedResource Include="../../../runtime/web/NotoSans-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoSans.txt" />
-    <EmbeddedResource Include="../../../runtime/web/NotoColorEmoji-OFL.txt" LogicalName="Fluxion.Core.Credits.NotoColorEmoji.txt" />
     <InternalsVisibleTo Include="Fluxion.Core.Tests" />
     <InternalsVisibleTo Include="Fluxion.Export" />
     <InternalsVisibleTo Include="Fluxion.Renderer3D.Tests" />
