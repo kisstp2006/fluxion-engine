@@ -24,6 +24,8 @@ static class TilesInView
         var graphics = application.Graphics!;
         var service = application.Plugins.Service<Graphics2D>();
         var renderer = service.Renderer!;
+        // Every quad is looked at below, so none may be on the card alone.
+        renderer.KeepsTiles = false;
         var random = new Random(20261224);
         (int Width, int Height)[] sizes = [(16, 16), (8, 24), (40, 12)];
         var sets = Array.ConvertAll(sizes, size => service.AddTileSet($"{size.Width}x{size.Height}.tileset",
@@ -92,6 +94,7 @@ static class TilesInView
         }
         finally
         {
+            renderer.KeepsTiles = true;
             graphics.Device.Destroy(picture);
         }
     }
