@@ -2,6 +2,7 @@
 using System.Buffers;
 using System.Text.Json;
 using System.Text.Encodings.Web;
+using Fluxion.Core.Files;
 
 namespace Fluxion.Renderer2D;
 
@@ -351,14 +352,33 @@ public sealed class TileSet
 
     /// <summary>Where the tiles of source <paramref name="source"/> are on its sheet, found once for all its tiles; no
     /// texture when it has none, or its texture is not live.</summary>
-    internal TileSheet SheetOf(Textures2D textures, byte source)
+    internal TileSheet SheetOf(Textures2D textures, byte source) => SheetOf(textures, SourceById(source));
+
+    private TileSheet SheetOf(Textures2D textures, TileSource? source)
     {
-        if (SourceById(source) is not { Texture: { IsNone: false } texture } held) return default;
+        if (source is not { Texture: { IsNone: false } texture } held) return default;
         ref readonly var entry = ref textures.EntryOf(texture);
         return entry.Live
             ? new TileSheet(texture, held.MarginX, held.MarginY, _tileWidth + held.SeparationX, _tileHeight + held.SeparationY, _tileWidth, _tileHeight,
                 entry.Width, entry.Height)
             : default;
+    }
+
+    private static ulong _lastSheetsVersion;
+    private readonly List<(byte Source, TileSheet Sheet)> _seenSheets = [];
+    private ulong _sheetsVersion;
+
+    /// <summary>A number that changes whenever the place of a tile on its sheet does, or a sheet comes or goes; never nought,
+    /// and never that of another set.</summary>
+    internal ulong SheetsVersion(Textures2D textures)
+    {
+        var same = _sheetsVersion != 0 && _seenSheets.Count == _sources.Count;
+        for (var index = 0; same && index < _sources.Count; index++)
+            same = _seenSheets[index] == (_sources[index].Id, SheetOf(textures, _sources[index]));
+        if (same) return _sheetsVersion;
+        _seenSheets.Clear();
+        foreach (var source in _sources) _seenSheets.Add((source.Id, SheetOf(textures, source)));
+        return _sheetsVersion = Interlocked.Increment(ref _lastSheetsVersion);
     }
 
     /// <summary>Lets go of the sheets it read itself.</summary>
@@ -374,8 +394,6 @@ public sealed class TileSet
 
     // ---- The file ------------------------------------------------------------------------------
 
-    private static readonly JsonDocumentOptions Reading = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
-
     /// <summary>A set from a <c>.tileset</c> file's text, its textures named and not yet read. A file that does not make
     /// sense throws, saying why; a tile or a layer that does not is passed over and said to <paramref name="warn"/>.</summary>
     public static TileSet Parse(string name, ReadOnlySpan<byte> json, Action<string>? warn = null)
@@ -384,7 +402,7 @@ public sealed class TileSet
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json.ToArray(), Reading);
+            document = JsonDocument.Parse(json.ToArray(), HandWrittenJson.Document);
         }
         catch (JsonException failed)
         {

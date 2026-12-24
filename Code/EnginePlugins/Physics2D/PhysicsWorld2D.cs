@@ -345,8 +345,29 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
         Physics.DestroyBody(body);
     }
 
+    /// <summary>What the colliders hung from one parent share while the world is gone through, as nothing moves then: whose
+    /// body they are on, none for their own, and where the parent is.</summary>
+    private struct Shared
+    {
+        public EntityId Parent, Owner;
+        /// <summary>Whether no body is above them, and each is one of its own.</summary>
+        public bool Alone;
+        /// <summary>Whether <see cref="Place"/> says where the parent is: not where it is nowhere.</summary>
+        public bool Placed;
+        public Transform2D Place;
+    }
+
+    private Shared SharedUnder(EntityId parent, EntityId child)
+    {
+        var owner = OwnerOf(child);
+        var shared = new Shared { Parent = parent, Owner = owner, Alone = owner == child };
+        if (shared.Alone) shared.Placed = _transforms.TryWorldTransform(parent, out shared.Place);
+        return shared;
+    }
+
     private void SyncColliders()
     {
+        var shared = new Shared { Alone = true };
         foreach (var chunk in _entities.Query<Transform2D, Collider2D>())
         {
             var places = chunk.Column<Transform2D>(0);
@@ -358,14 +379,16 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             for (var row = 0; row < colliders.Length; row++)
             {
                 var entity = entities[row];
-                var owner = ownBody || _tree.ParentOf(entity).IsNone ? entity : OwnerOf(entity);
+                var parent = ownBody ? EntityId.None : _tree.ParentOf(entity);
+                if (parent != shared.Parent) shared = parent.IsNone ? new Shared { Alone = true } : SharedUnder(parent, entity);
+                var owner = ownBody || shared.Alone ? entity : shared.Owner;
                 if (owner.IsNone) continue;
                 Reserve((int)entity.Index);
                 Reserve((int)owner.Index);
-                if (!ownBody && owner == entity) SyncStatic(entity, places[row]);
+                if (!ownBody && owner == entity) SyncStatic(entity, places[row], shared);
                 ref readonly var bodyLink = ref _bodies[owner.Index];
                 if (bodyLink.Entity != owner || _bodySeen[owner.Index] != _mark) continue;
-                if (!TryInputs(entity, places[row], colliders[row], owner, out var inputs)) continue;
+                if (!TryInputs(entity, places[row], colliders[row], bodyLink, out var inputs)) continue;
                 ref var link = ref _shapes[entity.Index];
                 if (link.Entity != entity || link.Body != bodyLink.Body || !Inputs.Same(link.MadeFrom, inputs)) Reshape(ref link, entity, bodyLink.Body, inputs);
                 _shapeSeen[entity.Index] = _mark;
@@ -374,15 +397,14 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>A collider with no body above it is a static body of its own.</summary>
-    private void SyncStatic(EntityId entity, in Transform2D place)
+    private void SyncStatic(EntityId entity, in Transform2D place, in Shared shared)
     {
         ref var link = ref _bodies[entity.Index];
         if (link.Entity == entity && !link.HasRigid)
         {
-            var parent = _tree.ParentOf(entity);
-            if (Moved(link.Transform, place) || !parent.IsNone || link.Parent != parent)
+            if (Moved(link.Transform, place) || !shared.Parent.IsNone || link.Parent != shared.Parent)
             {
-                if (!TryPlace(entity, place, out var at)) return;
+                if (!TryPlace(entity, place, shared, out var at)) return;
                 if (at != link.Placed)
                 {
                     ref var body = ref Physics.Get(link.Body);
@@ -390,15 +412,23 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
                     link.Placed = at;
                 }
                 link.Transform = place;
-                link.Parent = parent;
+                link.Parent = shared.Parent;
             }
         }
         else
         {
-            if (!TryPlace(entity, place, out var at)) return;
+            if (!TryPlace(entity, place, shared, out var at)) return;
             Make(ref link, entity, place, at, default, hasRigid: false);
         }
         _bodySeen[entity.Index] = _mark;
+    }
+
+    /// <summary>Where an entity whose parent is <paramref name="shared"/>'s is in the world.</summary>
+    private bool TryPlace(EntityId entity, in Transform2D place, in Shared shared, out Pose at)
+    {
+        if (!shared.Placed) return TryPlace(entity, place, out at);
+        at = Pose.Of(Transform2D.Compose(shared.Place, _transforms.Stepped(entity, place, 1)));
+        return at.IsFinite;
     }
 
     private bool Owns(EntityId entity) => _entities.Has<RigidBody2D>(entity);
@@ -428,12 +458,14 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
     }
 
     /// <summary>What a shape is made from: the collider, the links from its body down to it composed, and its sprite.</summary>
-    private bool TryInputs(EntityId entity, in Transform2D place, in Collider2D collider, EntityId owner, out Inputs inputs)
+    [SkipLocalsInit] // Only the links written are read.
+    private bool TryInputs(EntityId entity, in Transform2D place, in Collider2D collider, in BodyLink body, out Inputs inputs)
     {
         inputs = default;
-        Vector2 scale;
-        if (owner == entity && _tree.ParentOf(entity).IsNone) scale = new Vector2(place.ScaleX, place.ScaleY);
-        else if (!TryWorldScale(owner, out scale)) return false;
+        var owner = body.Entity;
+        // A still body was placed just now; one that moves may have been scaled by what it hangs from since it was.
+        var scale = new Vector2(body.Placed.ScaleX, body.Placed.ScaleY);
+        if (body.HasRigid && !TryWorldScale(owner, out scale)) return false;
         var frame = new Transform2D { ScaleX = scale.X, ScaleY = scale.Y };
         if (owner != entity)
         {
@@ -625,9 +657,12 @@ public sealed partial class PhysicsWorld2D : WorldModule, IScriptCurrent<Physics
             ref var link = ref _bodies[index];
             ref var body = ref Physics.Get(link.Body);
             if (Unsafe.IsNullRef(ref body)) continue;
+            var at = body.Transform.P;
+            // What lies still under no parent has it written already.
+            if (link.Parent.IsNone && at.X == link.Transform.X && at.Y == link.Transform.Y && body.Angle == link.Transform.Rotation
+                && body.LinearVelocity == link.Rigid.LinearVelocity && body.AngularVelocity == link.Rigid.AngularVelocity) continue;
             ref var place = ref _entities.Find<Transform2D>(link.Entity, _transformId);
             if (Unsafe.IsNullRef(ref place)) continue;
-            var at = body.Transform.P;
             if (!TryLocal(link.Entity, place, at, body.Angle, out var local)) continue;
             place.X = local.X;
             place.Y = local.Y;

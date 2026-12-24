@@ -55,10 +55,10 @@ public sealed partial class ResourceManager : IDisposable, IScriptCurrent<Resour
     private int _failed;
     private bool _disposed;
 
-    /// <summary>Reads through <paramref name="files"/>; text and bytes have their loaders already.</summary>
     /// <summary>The files the resources are read from.</summary>
     public GameFiles Files => _files;
 
+    /// <summary>Reads through <paramref name="files"/>; text and bytes have their loaders already.</summary>
     public ResourceManager(GameFiles files)
     {
         _files = files;

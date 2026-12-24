@@ -192,6 +192,35 @@ Entity Floor(GameWorld world) => world.Spawn(Transform3D.At(0, -0.5f, 0), Collid
 
 // ---- Characters on floors that move --------------------------------------------------------------
 
+// Still walls that hang from the same group, from another one, and from none.
+{
+    using var application = Make();
+    var world = Fresh(application);
+    var physics = world.ModuleOrAdd<PhysicsWorld3D>();
+    Entity WallAt(float x, Entity parent)
+    {
+        var wall = world.Spawn(Transform3D.At(x, 0, 0), Collider3D.Box(new Vector3(0.5f)));
+        wall.SetParent(parent);
+        return wall;
+    }
+    var (near, far) = (world.Spawn(Transform3D.At(0, 0, 0)), world.Spawn(Transform3D.At(0, 0, 20)));
+    var (first, second, other, alone) = (WallAt(2, near), WallAt(6, near), WallAt(2, far), WallAt(12, Entity.None));
+    bool Tops(Entity wall, float x, float z, float top) =>
+        physics.CastRay(new Vector3(x, 9, z), new Vector3(x, -9, z)) is { } hit && hit.Body == wall.Id && MathF.Abs(hit.Point.Y - top) < Near;
+    world.Step();
+    Check(Tops(first, 2, 0, 0.5f) && Tops(second, 6, 0, 0.5f) && Tops(other, 2, 20, 0.5f) && Tops(alone, 12, 0, 0.5f), "walls under groups stand where their groups put them");
+    near.Get<Transform3D>().Value.Scale = new Vector3(2);
+    world.Step();
+    Check(Tops(first, 4, 0, 1) && Tops(second, 12, 0, 1) && Tops(other, 2, 20, 0.5f), "made twice as big with their group, and no others");
+    near.Get<Transform3D>().Value.Position.Z = 5;
+    second.SetParent(far);
+    world.Step();
+    Check(Tops(first, 4, 5, 1) && Tops(second, 6, 20, 0.5f) && Tops(alone, 12, 0, 0.5f), "moved with it, and as big as the group one was hung from since");
+    near.Add(new RigidBody3D { Kind = BodyKind3D.Kinematic });
+    world.Step();
+    Check(Tops(near, 4, 5, 1) && physics.BodyCount == 4, $"and part of the group's body once it has one ({physics.BodyCount} bodies)");
+}
+
 {
     using var application = Make();
     var world = Fresh(application);
