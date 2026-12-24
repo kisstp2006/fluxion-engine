@@ -53,7 +53,7 @@ internal sealed class LitPipelines3D(Device device, MaterialFeatures features, i
 
     /// <summary>Has a pipeline made on another thread, and given to <paramref name="use"/> with the rest; its shader is let go
     /// then.</summary>
-    public void Begin(PipelineSetup setup, Action<Pipeline> use) => _making.Add((device.BeginPipeline(setup), setup.Shader, use));
+    public void Begin(PipelineSetup setup, Action<Pipeline> use) => _making.Add((device.BeginPipeline(setup, BackgroundWork.Awaited), setup.Shader, use));
 
     /// <summary>Waits for those not made yet, and puts these in the last set's place, which is let go.</summary>
     public void Finish()

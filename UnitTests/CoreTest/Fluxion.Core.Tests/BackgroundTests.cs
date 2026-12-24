@@ -15,6 +15,8 @@ internal static partial class Program
         var ownThread = Environment.CurrentManagedThreadId;
         var behind = BackgroundWork.Run(() => Environment.CurrentManagedThreadId);
         Check(behind.Result == ownThread, "work waited for before its turn is done by who waits");
+        var awaited = Task.Factory.StartNew(() => Environment.CurrentManagedThreadId, CancellationToken.None, TaskCreationOptions.None, BackgroundWork.Awaited);
+        Check(SpinWait.SpinUntil(() => awaited.IsCompleted, WaitedMilliseconds) && awaited.Result != ownThread, "what is awaited is done meanwhile, on threads of its own");
         held.Set();
         Task.WaitAll(pieces);
 
