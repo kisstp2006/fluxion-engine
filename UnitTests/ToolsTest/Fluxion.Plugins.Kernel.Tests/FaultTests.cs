@@ -73,6 +73,7 @@ static class FaultTests
         Tangled(check);
         ReplacerFails(check);
         GiverMended(check);
+        GiverNowhere(check);
         AskedWrongly(check);
         CommandOnBadService(check);
         UnreadableCard(check);
@@ -252,6 +253,19 @@ static class FaultTests
             check.Same($"{States(host)} {Editor.Take()}", "a:Off f:On picked", "and takes the service from anybody who gives it");
         check.Same($"{States(host)} {Editor.Take()}", "a:Off f:Waiting undone undone", "until that is taken back");
         check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "a", "to wait is no problem");
+    }
+
+    /// <summary>A service nobody here gives, as when the project has no such folder: the one that asks waits, and nothing is wrong.</summary>
+    private static void GiverNowhere(Checks check)
+    {
+        var folder = Path.Combine(Toys.Folder, "giver-nowhere");
+        Toys.Plugin("F", """[EditorPlugin("f")] public sealed class Plugin : EditorPlugin { public override void Start(IEditorContext editor) => Editor.Do(editor.Service<ISelection>().Name); }""", folder);
+        using var host = PluginHost.Start(new() { Folders = [new(folder, FromSource: true, Ours: false)] });
+        check.Same(States(host), "f:Waiting", "it waits");
+        check.That(host.Order.States["f"].Reason.Contains("ISelection"), "it says for what it waits: " + host.Order.States["f"].Reason);
+        check.Same(string.Join(' ', host.Problems.Select(problem => problem.PluginId)), "", "to wait for what nobody gives is no problem");
+        using (host.Context.Add("service", "selection", new Picked()))
+            check.Same($"{States(host)} {Editor.Take()}", "f:On picked", "it comes on with the first who gives it");
     }
 
     private sealed class Picked : Shared.ISelection
