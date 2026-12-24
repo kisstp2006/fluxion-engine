@@ -133,7 +133,7 @@ public sealed partial class SceneReader
         var first = _spawned.Count;
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within) { _links = _links };
+            var inner = new SceneReader(World, _options, path, _spawned, _within) { _links = _links, _missingParts = _missingParts };
             foreach (var step in inner.ReadText(BytesOf(files, path), layer)) yield return step;
             made.AddRange(inner.Roots);
         }
@@ -211,6 +211,7 @@ public sealed partial class SceneReader
             var roots = new List<EntityId>();
             var reader = Reading();
             foreach (var step in reader.ReadLayerScene(file, entity, roots)) yield return step;
+            reader.SayMissingParts();
             layer.Made.AddRange(roots);
         }
         else foreach (var step in ReadParts(layer.Text, entity)) yield return step;
@@ -224,12 +225,13 @@ public sealed partial class SceneReader
             }
 
         SceneReader Reading(EntityId into = default) =>
-            new(world, options, scope.Source, layer.Made, [scope.Source], scope.Instance, into, scope) { _isLayerComing = true, _links = links };
+            new(world, options, scope.Source, layer.Made, [scope.Source], scope.Instance, into, scope) { _isLayerComing = true, _links = links, _missingParts = [] };
 
         IEnumerable<float> ReadParts(string text, EntityId into)
         {
             var reader = Reading(into);
             foreach (var step in reader.ReadText(Encoding.UTF8.GetBytes($$"""{"{{Scene.Header}}":{{Scene.Version}},"{{EntitiesKey}}":[{{text}}]}"""), default)) yield return step;
+            reader.SayMissingParts();
             if (scope.Instance is not null) world.ModuleOrAdd<SceneKept>().MarkLate(scope.Root, reader.Parts);
         }
 
