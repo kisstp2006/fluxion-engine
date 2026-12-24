@@ -24,6 +24,7 @@ public sealed class ProjectCode
         Context = context;
         Assembly = assembly;
         OutputFolder = outputFolder;
+        Api = ScriptApiParts.Of(assembly.GetName().Name!);
     }
 
     /// <summary>The project file, as the module's path.</summary>
@@ -45,6 +46,9 @@ public sealed class ProjectCode
 
     internal ProjectLoadContext Context { get; private set; }
 
+    /// <summary>What it gave the scripting API as it loaded, taken back as it goes.</summary>
+    internal ScriptApiPart? Api { get; private set; }
+
     /// <summary>The other projects' newer code loaded with this one, which takes their older code's place in the same
     /// reload.</summary>
     internal List<Companion> Companions { get; } = [];
@@ -57,6 +61,7 @@ public sealed class ProjectCode
     {
         var older = Context;
         (Context, Assembly, OutputFolder) = (newer.Context, newer.Assembly, newer.OutputFolder ?? OutputFolder);
+        Api = ScriptApiParts.Of(newer.Assembly.GetName().Name!);
         return older;
     }
 }
@@ -317,6 +322,7 @@ public sealed class CSharpRuntime : IScriptRuntime
     {
         var code = (ProjectCode)unit;
         if (_live.TryGetValue(code.Project, out var current) && current == code) _live.Remove(code.Project);
+        if (code.Api is { } api) ScriptApiParts.Remove(api);
         code.Context.Unload();
         foreach (var retired in code.Retired) retired.Unload();
         code.Retired.Clear();

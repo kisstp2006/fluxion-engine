@@ -78,6 +78,13 @@ public static class SettingsCatalog
     public static void Add(SettingsDescriptor descriptor)
     {
         lock (Guard) ByType[descriptor.Type] = descriptor;
+        Scripting.LoadedCode.WhenUnloaded(descriptor.Type.Assembly, Forget);
+    }
+
+    private static void Forget(System.Reflection.Assembly assembly)
+    {
+        lock (Guard)
+            foreach (var type in ByType.Keys.Where(type => type.Assembly == assembly).ToList()) ByType.Remove(type);
     }
 
     public static IReadOnlyCollection<SettingsDescriptor> All
