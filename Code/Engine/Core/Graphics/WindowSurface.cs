@@ -6,7 +6,7 @@ namespace Fluxion.Core.Graphics;
 /// <summary>One more window drawn by a device that has its own already: a tool's panel torn out, a second player's screen.
 /// Everything on the device can be drawn into it. Not with OpenGL, whose device draws into the one window it was made with.
 /// <code>
-/// using var beside = new WindowSurface(graphics, window.NativeHandle, 640, 480);
+/// using var beside = new WindowSurface(graphics, (nint)window.NativeHandle, 640, 480);
 /// panels.Draw(commands, beside.Target(Color4.Black), seconds);
 /// beside.Present();
 /// </code></summary>
