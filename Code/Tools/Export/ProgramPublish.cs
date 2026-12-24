@@ -12,7 +12,7 @@ namespace Fluxion.Export;
 internal sealed class ProgramPublish(ExportOptions options, string projectRoot, string workFolder, string name, ProjectFile project, Action<string> said)
 {
     private const string Configuration = "Release", BaseFramework = "Microsoft.NETCore.App", RuntimePlace = "**RID**";
-    private const string ErrorMark = ": error ", IconName = "icon.ico";
+    private const string ErrorMark = ": error ", WarningMark = ": warning ", BuiltMark = " -> ", IconName = "icon.ico";
 
     /// <summary>The kind of computer the game is for: this one's, as the engine's native libraries are.</summary>
     private static readonly string Computer = RuntimeInformation.RuntimeIdentifier;
@@ -34,8 +34,11 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         [
             "publish", game, "--configuration", Configuration, "--runtime", Computer, "--self-contained", withRuntime ? "true" : "false",
             "--artifacts-path", Path.Combine(workFolder, "build"), "--output", program, "-nologo", "-v:m", "-tl:off", "-clp:NoSummary", "-nodeReuse:false",
-            // Symbols have the paths of this computer in them. The libraries are linked and not copied into each project's folder.
-            "-p:DebugType=none", "-p:CreateHardLinksForCopyLocalIfPossible=true", "-p:CreateHardLinksForCopyFilesToOutputDirectoryIfPossible=true",
+            // Symbols have the paths of this computer in them.
+            "-p:DebugType=none",
+            // Each project has the libraries in its folder: one file under many names, rather than hundreds of megabytes.
+            "-p:CreateHardLinksForCopyLocalIfPossible=true", "-p:CreateHardLinksForCopyFilesToOutputDirectoryIfPossible=true",
+            "-p:CreateHardLinksForAdditionalFilesIfPossible=true", "-p:CreateHardLinksForPublishFilesIfPossible=true",
             "-p:DisableTransitiveFrameworkReferenceDownloads=true",
             // Fluxion.props reads these.
             "-p:FluxionExport=true", "-p:FluxionExportName=" + Escaped(name), "-p:FluxionExportVersion=" + Escaped(settings.Version),
@@ -47,7 +50,9 @@ internal sealed class ProgramPublish(ExportOptions options, string projectRoot, 
         var code = DotNet(arguments, line =>
         {
             if (line.Contains(ErrorMark, StringComparison.Ordinal) && !errors.Contains(line)) errors.Add(line);
-            said(line);
+            else if (line.Contains(WarningMark, StringComparison.Ordinal)) said(line);
+            // "Fluxion.Core -> C:/…/Fluxion.Core.dll": one more project is built.
+            else if (line.IndexOf(BuiltMark, StringComparison.Ordinal) is > 0 and var arrow) said(line[..arrow].Trim());
         }, stop);
         if (code != 0) throw new ExportException(errors.Count > 0 ? errors : [$"the build failed and said no error: run dotnet publish on {game} to see why"]);
         return new GameProgram(program, engine);

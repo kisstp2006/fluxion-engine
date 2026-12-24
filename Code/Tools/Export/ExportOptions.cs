@@ -27,7 +27,7 @@ public enum ExportStep { Reading, Publishing, Copying, Checking }
 /// <summary>How far an export is.</summary>
 /// <param name="Done">How many of the step's files are done; nought where <paramref name="Count"/> is.</param>
 /// <param name="Count">How many files the step has; nought where nobody can say.</param>
-/// <param name="About">What it is at: a file, or what the build says.</param>
+/// <param name="About">What it is at: a file, or a project of the C# code just built, or a warning of it.</param>
 public readonly record struct ExportProgress(ExportStep Step, int Done, int Count, string About);
 
 public enum ExportOutcome

@@ -64,8 +64,8 @@ internal static class ExportCommand
             var last = ExportStep.Reading;
             export.Progressed += progress =>
             {
-                if (progress.Step == ExportStep.Publishing) Console.WriteLine(progress.About);
-                else if (progress.Step != last) Console.WriteLine($"{progress.Step} {progress.Count} files");
+                if (progress.Step == ExportStep.Publishing) Console.WriteLine("  " + progress.About);
+                else if (progress.Step != last && progress.Count > 0) Console.WriteLine($"{progress.Step} {progress.Count} files");
                 last = progress.Step;
             };
             return Say(export.Run(stop.Token), withRuntime);
