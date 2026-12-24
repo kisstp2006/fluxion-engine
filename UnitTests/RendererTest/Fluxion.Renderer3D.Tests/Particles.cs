@@ -29,7 +29,7 @@ static class Particles
     public static void Run(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
     {
         Action<GraphicsDevice, GameFiles, GeometryPath3D, Action<bool, string>>[] parts =
-            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OutOfView, OneSided, CutSprite, Labels, DebugLines];
+            [Cycle, Thrown, Bounded, OneShot, Bursts, Added, SortedAmongGlass, Soft, LitAndShadowed, Fogged, Daylight, Sprites, OutOfView, LinesCloseTogether, OneSided, CutSprite, Labels, DebugLines];
         foreach (var part in parts)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -464,6 +464,36 @@ static class Particles
         (sprite.Get<Transform3D>().Value.Position.X, label.Get<Transform3D>().Value.Position.X) = (0, Beside);
         var middle = Middle(stage, Draw(stage, 1), Vector3.Zero);
         check(stage.Renderer.FlatDrawn == 1 && Limit.AtMost(Vector3.Distance(middle, new Vector3(1, 0, 0)), 0.02), $"{path}: and is there in its first frame in view {Said(middle)}");
+    }
+
+    /// <summary>A label whose lines stand closer together than its letters are high, moved up out of the view, is drawn
+    /// until the last of its letters is out.</summary>
+    private static void LinesCloseTogether(GraphicsDevice graphics, GameFiles files, GeometryPath3D path, Action<bool, string> check)
+    {
+        const int Halvings = 16;
+        using var stage = Dark(graphics, files, path, out _);
+        var label = stage.World.Spawn(new Transform3D(), new Text3D { Size = 64, PixelSize = 0.01f, PivotY = 0, LineSpacing = 0.6f });
+        label.SetText("gypsy\ngypsy");
+        float[] DrawnAt(float height)
+        {
+            label.Get<Transform3D>().Value = Transform3D.At(0, height, 0);
+            return Draw(stage, 1);
+        }
+        var (within, past) = (0f, 100f);
+        DrawnAt(past);
+        check(stage.Renderer.FlatDrawn == 0, $"{path}: a label far over the view is not drawn");
+        for (var halving = 0; halving < Halvings; halving++)
+        {
+            var middle = (within + past) / 2;
+            DrawnAt(middle);
+            if (stage.Renderer.FlatDrawn > 0) within = middle;
+            else past = middle;
+        }
+        var picture = DrawnAt(within);
+        var bright = 0;
+        for (var green = 1; green < picture.Length; green += 4)
+            if (picture[green] > 0.1f) bright++;
+        check(stage.Renderer.FlatDrawn == 1 && bright == 0, $"{path}: a label of close lines is drawn until its last letter is out of the view, at {within:0.000} ({bright} bright pixels just before)");
     }
 
     /// <summary>One-sided sprites: one that faces the camera shows, one that faces away does not, nor does one the camera is
