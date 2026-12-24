@@ -50,6 +50,7 @@ public sealed partial class SceneReader
         foreach (var name in names)
         {
             if (SceneComponents.Find(name) is { } component) component.Remove(World.Entities, entity);
+            else if (SceneBeside.Find(name) is { } beside && MayUse(beside.GetType())) beside.TakeOff(World, entity);
             else
             {
                 var (type, place) = ScriptPlace.Parse(name);
