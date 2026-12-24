@@ -40,16 +40,18 @@ public sealed class GameFiles : IDisposable
 
     /// <summary>The project at <paramref name="projectRoot"/>, the player's files under <paramref name="userRoot"/>,
     /// and the program's folder, the running program's own when none is given. The project is written to only when
-    /// <paramref name="projectWritable"/>: by an editor, never by a shipped game.</summary>
-    public GameFiles(string projectRoot, string userRoot, string? programRoot = null, bool projectWritable = false)
+    /// <paramref name="projectWritable"/>: by an editor, never by a shipped game. The files under
+    /// <paramref name="overlayRoot"/> are read before the project's: see <see cref="Application.GameApplicationOptions.OverlayRoot"/>.</summary>
+    public GameFiles(string projectRoot, string userRoot, string? programRoot = null, bool projectWritable = false, string? overlayRoot = null)
     {
         ProjectRoot = Path.GetFullPath(projectRoot);
         UserRoot = Path.GetFullPath(userRoot);
         ProgramRoot = Path.GetFullPath(programRoot ?? AppContext.BaseDirectory);
-        Assets = new AssetDatabase(ProjectRoot);
+        Assets = new AssetDatabase(ProjectRoot, overlayRoot);
         try
         {
             _files.MountDirectory(ProjectMount, ProjectRoot, projectWritable);
+            if (Directory.Exists(overlayRoot)) _files.MountDirectory(ProjectMount, Path.GetFullPath(overlayRoot));
             _files.MountDirectory(ProgramMount, ProgramRoot);
             if (Directory.Exists(UserRoot)) MountUser();
         }

@@ -12,6 +12,7 @@ using Fluxion.Core.Plugins;
 using Fluxion.Core.Project;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Time;
+using Fluxion.Core.World;
 using Fluxion.Platform;
 
 namespace Fluxion.Core.Application;
@@ -61,13 +62,24 @@ public sealed class GameApplicationOptions
     public bool? LogToFile { get; set; }
     /// <summary>Whether frames wait for the screen this run, over the saved <c>renderer.vsync</c>; null leaves it.</summary>
     public bool? VerticalSync { get; set; }
+    /// <summary>The scene the game starts in instead of the project's main one: <c>res://levels/two.json</c>, or its id,
+    /// <c>uid://…</c>. Null is the project's.</summary>
+    public string? MainScene { get; set; }
+    /// <summary>A folder laid over the project's: a file in it is read instead of the project's of the same path, and one
+    /// the project has not is there too. What an editor plays unsaved changes from; null for none.</summary>
+    public string? OverlayRoot { get; set; }
+    /// <summary>Whether another program plays the game and reads what it says: each log entry is then one line of JSON on
+    /// the output (<see cref="Diagnostics.JsonLogWriter"/>), a line on the input is a command for the
+    /// <see cref="GameApplication.Console"/>, and an error ends the game without waiting to be read in its window.</summary>
+    public bool Supervised { get; set; }
 
     /// <summary>The options a game is started with, as its command line changes <paramref name="defaults"/>:
     /// <c>--headless</c> runs with no window, <c>--frames N</c> ends after N frames, <c>--capture FILE.png</c> saves the
     /// last and counts every frame as one fixed step, <c>--size WxH</c>, <c>--width</c>, <c>--height</c> and <c>--backend d3d11|d3d12|vulkan|gl|gles</c> say what to draw, <c>--project FOLDER</c> and
     /// <c>--user FOLDER</c> say where <c>res://</c> and <c>user://</c> are, <c>--console on|off</c> whether it has a console
     /// window, <c>--log on|off</c> whether its log goes to a file, <c>--vsync on|off</c> whether frames wait for the screen, <c>--stats FILE.json</c> where a report of what
-    /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's.
+    /// each frame cost goes, and <c>--plugin NAME</c>, which may be given again, turns a plugin on besides the project's. <c>--scene PATH</c> starts in that scene, <c>--overlay FOLDER</c> lays a
+    /// folder over the project's, and <c>--supervised</c> speaks JSON with the program that started it.
     /// Anything else is the game's own.</summary>
     public static GameApplicationOptions FromArguments(ReadOnlySpan<string> arguments, GameApplicationOptions? defaults = null)
     {
@@ -123,6 +135,17 @@ public sealed class GameApplicationOptions
                 case "--stats" when next is not null:
                     options.StatsPath = Path.GetFullPath(next);
                     at++;
+                    break;
+                case "--scene" when next is not null:
+                    options.MainScene = next;
+                    at++;
+                    break;
+                case "--overlay" when next is not null:
+                    options.OverlayRoot = Path.GetFullPath(next);
+                    at++;
+                    break;
+                case "--supervised":
+                    options.Supervised = true;
                     break;
                 case "--plugin" when next is not null:
                     options.Plugins = [.. options.Plugins, next];
@@ -186,18 +209,20 @@ public class GameApplication : IDisposable
         var display = project.Settings<DisplaySettings>();
         var title = options.Title ?? (settings.Name.Length > 0 ? settings.Name : UntitledGame);
         QuitOnClose = settings.QuitOnClose;
-        MainScene = project.MainScene;
+        MainScene = options.MainScene ?? project.MainScene;
         InputActions = project.Settings<InputSettings>().Actions;
         project.Settings<TouchSettings>().ApplyTo(Input);
         FramePacer.MaxFramesPerSecond.SetDefault(settings.MaxFps);
         GraphicsDevice.VerticalSync.SetDefault(display.VsyncMode != VsyncMode.Disabled);
-        Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot);
+        Files = new GameFiles(root, options.UserRoot ?? GameFiles.DefaultUserRoot(settings.UserFolder.Length > 0 ? settings.UserFolder : title), options.ProgramRoot, overlayRoot: options.OverlayRoot);
         Resources = new ResourceManager(Files);
         _capturePath = options.CapturePath;
         if (options.StatsPath is not null) _stats = new FrameStats(options.StatsPath, _frameLimit ?? StatsFramesExpected);
+        _supervised = options.Supervised;
         // The plugins start last, so their services find the window and the GPU.
         try
         {
+            if (_supervised) Supervise();
             SettingsProblems = CVars.LoadFrom(Files);
             // Before the settings are noted as loaded, so this run's choice is not saved as the player's.
             if (options.VerticalSync is { } waits) GraphicsDevice.VerticalSync.Value = waits;
@@ -263,6 +288,21 @@ public class GameApplication : IDisposable
             throw;
         }
         Opened?.Invoke(this);
+    }
+
+    /// <summary>A world of the game's to be looked at and not played, as an editor shows a scene: the plugins that are on
+    /// have put their modules and systems in it as in a state's, and it has a clock and an input of its own.
+    /// <see cref="GameWorld.Look"/> is its frame. Whoever makes it disposes it, before the application.
+    /// <code>
+    /// using var world = application.MakeStillWorld();
+    /// Scene.Load(world, text, new SceneLoadOptions { Files = application.Files, Resources = application.Resources, WithoutCode = true, Problems = problems });
+    /// world.Look();
+    /// </code></summary>
+    public GameWorld MakeStillWorld()
+    {
+        var world = new GameWorld(new FrameTime(0));
+        Plugins.AddSystemsTo(world);
+        return world;
     }
 
     /// <summary>What a game is called when neither its program nor its project says.</summary>
@@ -434,7 +474,7 @@ public class GameApplication : IDisposable
     private void Stopped(Exception failure)
     {
         Log.Error($"The game stopped: {failure}");
-        if (Window is not { } window || Graphics is not { } graphics || _diagnostics is null || _frameLimit is not null || _capturePath is not null
+        if (_supervised || Window is not { } window || Graphics is not { } graphics || _diagnostics is null || _frameLimit is not null || _capturePath is not null
             || ConsoleWindow.OutlivesGame)
             return;
         const int WaitMilliseconds = 100;
@@ -567,6 +607,20 @@ public class GameApplication : IDisposable
         if (_capturePath is not null) Graphics?.SaveCapture(_capturePath);
     }
 
+    /// <summary>The log told as JSON, and the lines of the input taken as commands of the next frame.</summary>
+    private void Supervise()
+    {
+        ConsoleWindow.Rebind();
+        Log.TellAsJson();
+        new Thread(() =>
+        {
+            using var input = new StreamReader(System.Console.OpenStandardInput());
+            while (input.ReadLine() is { } line) _commands.Enqueue(line);
+        }) { IsBackground = true, Name = "commands from the input" }.Start();
+    }
+
+    private readonly bool _supervised;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commands = new();
     private readonly int? _frameLimit;
     private readonly string? _capturePath;
     private readonly FrameStats? _stats;
@@ -608,6 +662,7 @@ public class GameApplication : IDisposable
         _frameStarted = now;
         FrameCount++;
         FrameStarting?.Invoke();
+        while (_commands.TryDequeue(out var command)) Console.Execute(command);
         Input.BeginFrame();
         // A minimised game wakes for the window's events, or a few times a second to carry on; one paced elsewhere
         // keeps that pace.

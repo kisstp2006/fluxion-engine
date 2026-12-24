@@ -216,6 +216,28 @@ public sealed class GameWorld : IDisposable, IScriptCurrent<GameWorld>
         }
     }
 
+    /// <summary>A frame of a world that is looked at and not played, as an editor shows it: time goes on by
+    /// <paramref name="seconds"/> (nought stands still), and only the systems marked <see cref="RunsStillAttribute"/> run.
+    /// No script, no physics, no sound and no fixed step.</summary>
+    public void Look(float seconds = 0)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var outer = _running;
+        _running = this;
+        try
+        {
+            Schedule.BeginFrame();
+            Time.Pass(seconds);
+            for (var phase = Phase.Input; phase < Phase.Shutdown; phase++) Schedule.Run(phase, this, still: true);
+            Tree.Sweep();
+            foreach (var module in _modules) module.OnFrameEnd();
+        }
+        finally
+        {
+            _running = outer;
+        }
+    }
+
     private void Frame()
     {
         if (!_started)

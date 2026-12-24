@@ -104,6 +104,12 @@ public static class Log
         }
     }
 
+    /// <summary>The console is told in JSON from here on: see <see cref="JsonLogWriter"/>.</summary>
+    internal static void TellAsJson()
+    {
+        lock (Gate) _writers = [new JsonLogWriter(), .. _writers.Where(writer => writer is not (ConsoleLogWriter or JsonLogWriter))];
+    }
+
     /// <summary>Starts a group, ended when what this gives is disposed.</summary>
     public static LogGroup Group(string name)
     {

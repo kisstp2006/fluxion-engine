@@ -92,6 +92,14 @@ public sealed class FrameTime : IScriptCurrent<FrameTime>
         }
     }
 
+    /// <summary>A frame of exactly this length, whatever the clock says, that owes no fixed steps: a still world's.</summary>
+    internal void Pass(float seconds)
+    {
+        UnscaledDelta = Delta = seconds;
+        Elapsed += seconds;
+        Frame++;
+    }
+
     /// <summary>Takes one whole fixed step out of the accumulator, if there is one.</summary>
     public bool TakeFixedStep()
     {
