@@ -17,6 +17,8 @@ public enum SceneProblemKind
     MissingEntity,
     /// <summary>A script whose constructor threw: its text is kept.</summary>
     FailedScript,
+    /// <summary>A message or a method that a connection names and no code here has, or something the method does not take.</summary>
+    UnknownCall,
 }
 
 /// <summary>A fault of a scene that opened all the same: <see cref="SceneLoadOptions.Problems"/> lists them.</summary>

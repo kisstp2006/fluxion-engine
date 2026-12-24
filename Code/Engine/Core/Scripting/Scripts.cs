@@ -47,6 +47,9 @@ public sealed partial class Scripts : WorldModule
     /// <summary>The world's structure when every script's <see cref="Script.Inactive"/> was last asked.</summary>
     private ulong _activeAt = ulong.MaxValue;
 
+    /// <summary>Called once, when all that were added are started: calls that waited for it.</summary>
+    internal Action? WhenStarted { get; set; }
+
     /// <summary>How many scripts are on entities.</summary>
     public int Count { get; private set; }
 
@@ -170,6 +173,10 @@ public sealed partial class Scripts : WorldModule
         }
         _current = null;
         _starting.Clear();
+        // What a scene has called of them, now that they are started.
+        var whenStarted = WhenStarted;
+        WhenStarted = null;
+        whenStarted?.Invoke();
     }
 
     /// <summary>Each event of the frame, in order: to each <c>OnInput</c> until one takes it; then, if none did and the

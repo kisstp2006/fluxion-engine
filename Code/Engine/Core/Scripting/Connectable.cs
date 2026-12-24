@@ -53,7 +53,7 @@ public delegate void ScriptAnswerCall(Script script, ScriptAnswerArgs args);
 /// <summary>A method of a script a scene may have called, one marked <see cref="ConnectableAttribute"/>: written down at
 /// compile time, so nothing is asked by reflection.</summary>
 /// <param name="parameters">What it takes. A default is a bool or a number (an enum's as its integer), a text, or 0 for no
-/// entity; null where it must be given.</param>
+/// entity and for a struct with nothing in it; null where it must be given.</param>
 public sealed class ScriptAnswer(string name, string? doc, ApiParameter[] parameters, ScriptAnswerCall call)
 {
     public string Name { get; } = name;
