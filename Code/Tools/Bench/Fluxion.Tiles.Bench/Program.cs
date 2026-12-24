@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // What tile maps cost: cells painted and read, a chunk's solid tiles made into its body again, and a headless frame
 // with a screen of tiles beside one without; and headless frames of maps larger than the screen, of sprites under
-// parents and of much text. Each case is the best of several runs. dotnet publish -c Release, then run the exe pinned
-// to one core; "frames" after it runs the last three alone.
+// parents and of much text; and how long the physics takes to go over colliders that hang from bodies at rest. Each case
+// is the best of several runs. dotnet publish -c Release, then run the exe pinned to one core; "frames" after it runs
+// those three alone, "colliders" the last.
 using System.Diagnostics;
+using System.Numerics;
 using Fluxion.Core.Application;
 using Fluxion.Core.World;
 using Fluxion.Plugins.Physics2D;
@@ -17,6 +19,7 @@ const int Runs = 5, WarmUpFrames = 200, FrameRuns = 200, MeasuredFrames = 50;
 const int LargeWidth = 1920, LargeHeight = 1080, LargeLayers = 3, CellsAround = TileChunk.Side * 4;
 const int Parents = 2_000, SpritesUnderEach = 10, Labels = 100, LettersInEach = 50;
 const int LargeRuns = 100, LargeFrames = 10;
+const int CollidersUnderEach = 4, Syncs = 1000;
 // Two whole tiles and a ramp, and a picture that is no more than that.
 const string TileSetText = """
     {
@@ -94,6 +97,34 @@ void LargeFramesOfAll()
     });
 }
 
+// Bodies that nothing moves, each with colliders a link below it: how long the physics takes to go over them.
+void HangingColliders()
+{
+    using var application = Headless();
+    application.SetState(new Empty());
+    var world = application.State!.World;
+    for (var body = 0; body < Parents; body++)
+    {
+        var at = world.Spawn(Transform2D.At(body % 50 * 200, body / 50 * 200), new RigidBody2D { GravityScale = 0 });
+        for (var one = 0; one < CollidersUnderEach; one++) world.Spawn(Transform2D.At(one * TilePixels, 0), new Collider2D { Extents = new Vector2(TilePixels / 2f) }).SetParent(at);
+    }
+    var physics = world.ModuleOrAdd<PhysicsWorld2D>();
+    var times = new double[Syncs];
+    for (var sync = 0; sync < Syncs; sync++)
+    {
+        var started = Stopwatch.GetTimestamp();
+        physics.Sync();
+        times[sync] = Stopwatch.GetElapsedTime(started).TotalMicroseconds;
+    }
+    Array.Sort(times);
+    Console.WriteLine($"{Parents * CollidersUnderEach} colliders under bodies gone over:   {times[0],8:F1} us  ({times[Syncs / 2]:F1} in the middle)");
+}
+
+if (args is ["colliders"])
+{
+    HangingColliders();
+    return 0;
+}
 if (args is ["frames"])
 {
     LargeFramesOfAll();
@@ -176,6 +207,7 @@ Console.WriteLine($"a headless frame, no tiles:                {emptyFrame,8:F1}
 Console.WriteLine($"a headless frame, {ScreenTiles} tiles on screen:   {tiledFrame,8:F1} ns  ({(tiledFrame - emptyFrame) / ScreenTiles:F1} ns a tile)");
 Console.WriteLine($"and as many behind them, found after them: {layeredFrame,8:F1} ns  ({(layeredFrame - emptyFrame) / (2 * ScreenTiles):F1} ns a tile)");
 LargeFramesOfAll();
+HangingColliders();
 return 0;
 
 internal sealed class Empty : GameState;
