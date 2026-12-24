@@ -8,6 +8,6 @@ public sealed class Quit : Script
 
     protected override void OnUpdate(float delta)
     {
-        if (Input.Actions[Action].JustPressed) GameState.Running?.Application.RequestQuit();
+        if (Input.Actions[Action].JustPressed) Application.RequestQuit();
     }
 }
