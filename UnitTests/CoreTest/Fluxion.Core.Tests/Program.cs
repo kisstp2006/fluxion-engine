@@ -424,6 +424,7 @@ internal static partial class Program
         EveryFieldOfAScript();
         FormerNamesClaimedTwice();
         FaultsListed();
+        WrongScriptsPlayed();
         ReadWithoutCode();
         MarkedMethods();
         PartsPointedAt();
