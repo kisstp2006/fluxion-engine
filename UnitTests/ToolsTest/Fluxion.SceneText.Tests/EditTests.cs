@@ -22,6 +22,7 @@ static class EditTests
         MovesNotesAlong();
         KeepsEachNote();
         LeavesNotesSetApart();
+        LeavesNothingBehind();
         KeepsMadeUpKeysApart();
         KeepsWhatHasNoLetters();
         KeepsHistory();
@@ -41,6 +42,41 @@ static class EditTests
             edit.Set(LampKey, "SpotLight3D/intensity", "501");
             edit.Set(LampKey, "SpotLight3D/intensity", "502");
         }, ("\"intensity\": 500", "\"intensity\": 502"));
+    }
+
+    /// <summary>What comes and goes again, as a difference that is put back, leaves every byte: comments, and what shares a line.</summary>
+    private static void LeavesNothingBehind()
+    {
+        const string Desk = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        foreach (var entity in new[]
+        {
+            """
+            { "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Desk", "instance": "uid://desk" }
+            """,
+            """
+            { "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "name": "Desk", "instance": "uid://desk", // by the door
+              "Transform3D": {}
+            }
+            """,
+            """
+            {
+              "uuid": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "name": "Desk", /* a desk */ "instance": "uid://desk", // by the door
+              // where it stands
+              "Transform3D": {}, "Sprite": {} // the last
+            }
+            """,
+        })
+            foreach (var part in new[] { "enabled", "groups", "removed", "changes", "scripts", "PointLight3D" })
+            {
+                var text = $$"""{ "fluxion_scene": 3, "entities": [ {{entity}} ] }""".Replace("\r", "");
+                var file = Read(text);
+                using var edit = file.Edit("there and back");
+                edit.Set(new(Desk), part, "[]");
+                Expect.True(file.Entities[0].Json(part) == "[]", part + " is there");
+                edit.Remove(new(Desk), part);
+                Expect.Text(file, text, part + " came and went");
+            }
     }
 
     private static void ChangesInsideInstances()

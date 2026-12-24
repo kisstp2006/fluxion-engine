@@ -115,6 +115,8 @@ internal static class SceneGaps
         }
         else if (hasNext || marksBefore.LineBreak >= 0)
         {
+            // A comment that stood behind the item is all there is between the two then.
+            if (marksAfter.HasComment && !marksBefore.HasComment && marksBefore.LineBreak < 0) return WithCommas(after.ToArray(), hasPrevious ? 1 : 0);
             var notes = marksBefore.Notes;
             var indentEnd = notes < 0 ? before.Length : notes + before[notes..].IndexOfAnyExcept(Blanks);
             left = [.. before[..indentEnd], .. marksAfter.HasComment ? after : []];
