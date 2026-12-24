@@ -34,7 +34,7 @@ public static class ModelScenes
     public static ModelSpawning SpawnInSteps(GameWorld world, ModelResource model, string name)
     {
         var root = RootOf(world, model);
-        return new ModelSpawning(root, model, Fill(world, model, root, name));
+        return new ModelSpawning(root, model, Make(world, model, root, name));
     }
 
     private static Entity RootOf(GameWorld world, ModelResource model)

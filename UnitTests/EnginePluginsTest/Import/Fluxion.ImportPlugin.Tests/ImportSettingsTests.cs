@@ -165,6 +165,40 @@ static class ImportSettingsTests
         check(making.Root.IsAlive && world.FindByName("Another").Id == making.Root.Id, "one on its way into a world is made whole though the model changes");
         resources.Release(handle);
         check(resources.Get(mesh) is null, "and all of it goes with the last who holds it");
+
+        // One that has made nothing yet holds it too, and one broken off does not hold it any more.
+        handle = resources.Load<ModelResource>(Name);
+        mesh = resources.Get(handle)!.DrawnMeshes[0];
+        var waiting = ModelScenes.SpawnInSteps(world, resources.Get(handle)!, "Waiting");
+        Bring("""{ "scale": 2 }""");
+        while (!waiting.Continue(TimeSpan.FromMilliseconds(1))) { }
+        check(waiting.Root.Children.Count > 0, "one not begun yet is made whole though the model changes");
+        resources.Release(handle);
+        foreach (var isBegun in new[] { false, true })
+            foreach (var isDisposed in new[] { false, true })
+            {
+                handle = resources.Load<ModelResource>(Name);
+                mesh = resources.Get(handle)!.DrawnMeshes[0];
+                var read = resources.Get(handle)!.Model;
+                var broken = ModelScenes.SpawnInSteps(world, resources.Get(handle)!, "Broken off");
+                if (isBegun)
+                    while (broken.Root.Children.Count == 0) broken.Continue(TimeSpan.Zero);
+                resources.Release(handle);
+                if (isDisposed) broken.Dispose();
+                broken.Root.Despawn();
+                check(broken.Continue(TimeSpan.Zero) && broken.Finished, "one whose root is gone is done with");
+                broken.Dispose();
+                var isFreed = false;
+                try
+                {
+                    _ = read.Meshes;
+                }
+                catch (ObjectDisposedException)
+                {
+                    isFreed = true;
+                }
+                check(isFreed && resources.Get(mesh) is null, $"a model whose spawn was broken off is freed: begun {isBegun}, disposed {isDisposed}");
+            }
     }
 
     private static void Trial(string[] files, Action<bool, string> check)
