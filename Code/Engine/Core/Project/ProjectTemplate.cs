@@ -156,7 +156,8 @@ public static class ProjectTemplate
             WriteText(path + AssetDatabase.UidExtension, id);
             return id;
         }
-        foreach (var path in files.Keys.Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+        // Those a scene names have one wherever they are, as a scene that others are made of.
+        foreach (var path in files.Keys.Where(p => (p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || ids.ContainsKey(p))
                  && !p.EndsWith(AssetDatabase.UidExtension, StringComparison.OrdinalIgnoreCase)).ToArray())
             if (!files.ContainsKey(path + AssetDatabase.UidExtension)) AddId(path);
         var application = new JsonObject { ["name"] = title };
