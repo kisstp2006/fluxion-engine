@@ -240,7 +240,6 @@ internal sealed class DistanceFields3D : IDisposable
     public GraphResource MeshFieldsResource => _gMeshFields;
     public GraphResource MaterialsResource => _gMaterials;
     public GraphResource MeshSurfacesResource => _gMeshSurfaces;
-    public GraphResource MeshDistancesResource => _gMeshDistances;
 
     /// <summary>Binds the GI block for the compose passes: set by the renderer that owns this.</summary>
     public Action<CommandList>? BindBlock;
