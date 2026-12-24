@@ -84,10 +84,15 @@ public sealed class LoadedLayer
     internal SceneLayer Said;
     internal bool WasNear;
     internal float MadeShare;
-    internal LayerFiles? Files;
+    internal FilesOnTheirWay? Files;
     internal IEnumerator<float>? Steps;
     internal List<EntityId> Made = [];
     internal HeldResources Held = new();
+    /// <summary>Whether the scene it is of is not all there yet: until then it neither comes nor goes.</summary>
+    internal bool IsHeldBack;
+
+    /// <summary>Its scene is there, and its entity as the scene has it.</summary>
+    internal void LetComeAndGo() => (IsHeldBack, IsOn, WasOn) = (false, Entity.Enabled, Entity.Enabled);
 }
 
 /// <summary>Where the box of a layer stands in the world.</summary>

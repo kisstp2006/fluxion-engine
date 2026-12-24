@@ -73,7 +73,7 @@ public sealed partial class SceneReader
 
     /// <summary>What hangs in a part of an instance that is there by now, or in a layer that is there from the start, is made with
     /// the scene; the rest waits for its layer.</summary>
-    private void MakeHungThatCan(int root, EntityId[] places)
+    private IEnumerable<float> MakeHungThatCan(int root, EntityId[] places)
     {
         var waiting = _hung.Keys.ToList();
         for (var made = true; made;)
@@ -84,8 +84,9 @@ public sealed partial class SceneReader
                 var parent = EntityOf(_found[top].Parent);
                 if (parent.IsNone || IsLeftOut(parent, places)) continue;
                 foreach (var index in _hung[top])
-                    if (MakeOne(index, index == root, places) is { } steps)
-                        foreach (var _ in steps) { }
+                    if (MakeOne(index, index == root, places) is not { } steps) yield return 0;
+                    else
+                        foreach (var step in steps) yield return step;
                 waiting.Remove(top);
                 made = true;
             }
@@ -102,25 +103,23 @@ public sealed partial class SceneReader
     private bool IsLeftOut(int index) => MakesLater && _layers.TryGetValue(index, out var layer) && layer is { IsLeftOut: true, IsInstance: true };
 
     /// <summary>What hangs from a layer that is a scene file of its own, unless it is to come later.</summary>
-    private void MakeLayerScenes(EntityId[] places, List<(int Index, List<EntityId> Made)> made)
+    private IEnumerable<float> MakeLayerScenes(EntityId[] places, List<(int Index, List<EntityId> Made)> made)
     {
         foreach (var (index, layer) in _layers)
         {
             if (layer.Scene is not { } path || layer.IsInstance || places[index].IsNone || MakesLater && layer.IsLeftOut) continue;
             _entityIndex = _found[index].Index;
-            var before = _spawned.Count;
-            try
+            var (before, entities) = (_spawned.Count, new List<EntityId>());
+            var steps = Noted(index, ReadLayerScene(path, places[index], entities));
+            var isMade = true;
+            foreach (var step in !ListsProblems ? steps : Unless(steps, wrong =>
             {
-                var entities = new List<EntityId>();
-                foreach (var _ in Noted(index, ReadLayerScene(path, places[index], entities))) { }
-                made.Add((index, entities));
-            }
-            catch (Exception wrong) when (ListsProblems)
-            {
+                isMade = false;
                 LetGoOf(World, _spawned, before);
                 _entity = World.Tree.UuidOrNew(places[index]);
                 AddProblem(PlaceOf(Scene.LayerKey), wrong.Message, SceneProblemKind.MissingFile);
-            }
+            })) yield return step;
+            if (isMade) made.Add((index, entities));
         }
     }
 
@@ -133,7 +132,7 @@ public sealed partial class SceneReader
         var first = _spawned.Count;
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within) { _links = _links, _missingParts = _missingParts };
+            var inner = new SceneReader(World, _options, path, _spawned, _within) { _links = _links, _missingParts = _missingParts, _hiding = _hiding, Scenes = Scenes };
             foreach (var step in inner.ReadText(BytesOf(files, path), layer)) yield return step;
             made.AddRange(inner.Roots);
         }
@@ -168,6 +167,7 @@ public sealed partial class SceneReader
             if (!text.ComesAndGoes || places[index].IsNone) continue;
             var layer = new LoadedLayer(World.EntityOf(places[index]), _scope, TextOf(index)) { FileUuid = _found[index].Uuid, SceneFile = text.IsInstance ? null : text.Scene };
             layers.Add(layer, _options, isHere: !text.IsLeftOut, made.Find(each => each.Index == index).Made ?? [], _held.GetValueOrDefault(index));
+            _hiding?.Add(layer);
         }
     }
 
@@ -192,7 +192,7 @@ public sealed partial class SceneReader
         while (NextField(ref json))
             if (IsOfOutline(json.GetString()!)) ReadKey(ref json, buffer, entity, instance: false, ref on);
             else json.Skip();
-        if (on is { } given) World.Tree.SetEnabled(entity, given);
+        if (on is { } given) Switch(entity, given);
     }
 
     /// <summary>Whether a key of a layer's object is there while the layer is away.</summary>
@@ -201,9 +201,9 @@ public sealed partial class SceneReader
 
     // ---- A layer that comes ------------------------------------------------------------------------
 
-    /// <summary>Makes a layer from its text, an entity or a few a step, and what hangs in it: under its entity, which is there. The
-    /// links in it are put in <paramref name="links"/>.</summary>
-    internal static IEnumerable<float> MakeLayer(LoadedLayer layer, SceneLoadOptions options, List<SceneLink> links)
+    /// <summary>Makes a layer from its text, an entity or a few a step, and what hangs in it: under its entity, which is there. Its
+    /// <paramref name="scenes"/> are read already, and the links in it are put in <paramref name="links"/>.</summary>
+    internal static IEnumerable<float> MakeLayer(LoadedLayer layer, SceneLoadOptions options, IReadOnlyDictionary<string, byte[]>? scenes, List<SceneLink> links)
     {
         var (world, scope, entity) = (layer.Entity.World, layer.Scope, layer.Entity.Id);
         if (layer.SceneFile is { } file)
@@ -225,7 +225,7 @@ public sealed partial class SceneReader
             }
 
         SceneReader Reading(EntityId into = default) =>
-            new(world, options, scope.Source, layer.Made, [scope.Source], scope.Instance, into, scope) { _isLayerComing = true, _links = links, _missingParts = [] };
+            new(world, options, scope.Source, layer.Made, [scope.Source], scope.Instance, into, scope) { _isLayerComing = true, _links = links, _missingParts = [], Scenes = scenes };
 
         IEnumerable<float> ReadParts(string text, EntityId into)
         {

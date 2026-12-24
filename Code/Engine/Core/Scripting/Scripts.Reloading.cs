@@ -54,6 +54,7 @@ public sealed partial class Scripts
         if (takenOff)
             foreach (var entity in _byEntity.Where(pair => pair.Value.Count == 0).Select(pair => pair.Key).ToList()) _byEntity.Remove(entity);
         SwapAll(_starting, reload);
+        SwapAll(_heldBack, reload);
         SwapAll(_stopping, reload);
         HookAgain();
         EndWaitsOf(reload);

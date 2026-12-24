@@ -48,10 +48,7 @@ public sealed class ScenePreload
     /// <summary>Takes in more of what has been read, for about <paramref name="time"/>.</summary>
     internal void Update(IReadOnlyList<ISceneReadier> readiers, TimeSpan time)
     {
-        var contents = _named!.Contents;
-        contents.AllRead = _named.Current is null;
-        _readied = 1;
-        foreach (var readier in readiers) _readied = Math.Min(_readied, readier.Ready(contents, time));
-        Finished = contents.AllRead && _readied >= 1;
+        _readied = _named!.Ready(readiers, time);
+        Finished = _named.Contents.AllRead && _readied >= 1;
     }
 }

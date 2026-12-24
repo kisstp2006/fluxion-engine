@@ -19,9 +19,9 @@ namespace Fluxion.Plugins.Scripting;
 
 /// <summary>Describes the components and scripts of the code loaded now. A script's defaults are a new one's, so one of
 /// each is made: <paramref name="making"/> is told its name first, for whoever waits to know which never came back, and
-/// one named in <paramref name="faults"/> is not made again. One that cannot be made has the defaults it had among
+/// null once it is described; one named in <paramref name="faults"/> is not made again. One that cannot be made has the defaults it had among
 /// <paramref name="former"/>; <paramref name="placeOf"/> says where a type, or a member of it, is declared.</summary>
-internal sealed partial class CodeDescriber(Action<string>? making = null, IReadOnlyDictionary<string, string>? faults = null,
+internal sealed partial class CodeDescriber(Action<string?>? making = null, IReadOnlyDictionary<string, string>? faults = null,
     IReadOnlyList<PartDescription>? former = null, Func<Type, string?, CodePlace?>? placeOf = null)
 {
     private const string Reflects = "A description is made of code loaded at run time, which only a build run by the JIT does.";
@@ -82,8 +82,11 @@ internal sealed partial class CodeDescriber(Action<string>? making = null, IRead
                 fault = $"its constructor threw {cause.GetType().Name}: {cause.Message}";
             }
         }
+        // The time a constructor may take is over; giving fields to the script calls the game's setters, which have as long again.
+        if (made is not null) making?.Invoke(script.Name);
         var part = Part(script.Name, script.Type, script.Hints,
             [.. script.Fields.Select(field => Describe(script.Type, field.Name, field.Member, field.ValueType, field.Hints, defaults, defaults is null ? null : Given, snakeCase: false))]);
+        making?.Invoke(null);
         part = part with { IsScript = true, Hears = HeardBy(script.Type), Raises = RaisedBy(script.Type), Sends = SentBy(script.Type), Answers = AnswersOf(script), Fault = fault, CanCreate = script.CanCreate };
         return fault is null || !script.CanCreate ? part : WithFormerDefaults(part);
 

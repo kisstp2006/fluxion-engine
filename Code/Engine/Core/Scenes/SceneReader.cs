@@ -79,6 +79,9 @@ public sealed partial class SceneReader
     private readonly EntityId _into;
     /// <summary>The parts that scripts of this scene and of those in it point at and that were not there; null where nobody asks.</summary>
     private List<MissingPart>? _missingParts;
+    /// <summary>What keeps the scene from the rest of the world until all of it is there; null where nothing of the world runs
+    /// before that.</summary>
+    private HiddenParts? _hiding;
     /// <summary>The place of the change being read among an instance's changes; -1 for none.</summary>
     private int _change = -1;
 
@@ -100,40 +103,59 @@ public sealed partial class SceneReader
     /// <summary>Whether what is wrong is listed and passed over, rather than thrown.</summary>
     internal bool ListsProblems => _problems is not null;
 
+    /// <summary>The scenes it is made of that are read already, by the paths they are named by.</summary>
+    internal IReadOnlyDictionary<string, byte[]>? Scenes { get; set; }
+
     /// <summary>The entities that hang from nothing in the scene, and all the scene made, an instance's parts with their
     /// steps from its root.</summary>
-    private List<EntityId> Roots { get; } = [];
+    internal List<EntityId> Roots { get; } = [];
     private List<InstancePart> Parts { get; } = [];
 
     private unsafe ReadOnlySpan<byte> Whole => new(_whole, _length);
 
-    internal static unsafe List<EntityId> Read(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions options, string source)
+    /// <summary>A scene to be read into <paramref name="world"/> step by step, from a text that is held in place until it is.</summary>
+    internal static unsafe SceneOpening Open(GameWorld world, byte* whole, int length, SceneLoadOptions options, string source, FilesOnTheirWay? files)
+    {
+        var reader = ReaderOf(world, options, source);
+        reader.PointAt(whole, length);
+        return new(world, reader, reader.MakeOpened(null, options.Parent), files);
+    }
+
+    /// <summary>The same from a text of its own, over many frames: what it makes is hidden from what runs in the world meanwhile.</summary>
+    internal static SceneOpening Open(GameWorld world, byte[] json, SceneLoadOptions options, string source, FilesOnTheirWay? files)
+    {
+        var reader = ReaderOf(world, options, source);
+        if (!options.WithoutCode) reader._hiding = new HiddenParts(world);
+        return new(world, reader, reader.MakeOpened(json, options.Parent), files);
+    }
+
+    private static SceneReader ReaderOf(GameWorld world, SceneLoadOptions options, string source)
     {
         if (options.WithoutCode) world.ModuleOrAdd<SceneKept>().WithoutCode = true;
-        var spawned = new List<EntityId>();
-        var reader = new SceneReader(world, options, source, spawned, [source], options.Instance) { _links = options is { LayersByDistance: true, Problems: null } ? [] : null, _missingParts = [] };
-        try
-        {
-            fixed (byte* whole = json)
-            {
-                reader.PointAt(whole, json.Length);
-                reader.FindAll();
-                foreach (var _ in reader.MakeAll(options.Parent)) { }
-                reader.SayMissingParts();
-            }
-            if (reader._links is { Count: > 0 } links && world.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
-            return reader.Roots;
-        }
-        catch
-        {
-            LetGoOf(world, spawned, 0);
-            throw;
-        }
-        finally
-        {
-            reader.PointAt(null, 0);
-        }
+        return new(world, options, source, [], [source], options.Instance) { _links = options is { LayersByDistance: true, Problems: null } ? [] : null, _missingParts = [] };
     }
+
+    /// <summary>Reads the scene opened, and not one inside it.</summary>
+    /// <param name="json">Its text; null where the reader points at it already.</param>
+    private IEnumerable<float> MakeOpened(byte[]? json, EntityId parent)
+    {
+        if (json is null)
+            foreach (var step in FindAll()) yield return step;
+        foreach (var step in json is null ? MakeAll(parent) : ReadText(json, parent)) yield return step;
+        SayMissingParts();
+        if (_links is { Count: > 0 } links && World.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
+    }
+
+    /// <summary>Has the world see what was made.</summary>
+    internal void Show() => _hiding?.Show();
+
+    /// <summary>Destroys all that was made, where the scene is not finished.</summary>
+    internal void LetGoOfAll()
+    {
+        LetGoOf(World, _spawned, 0);
+        _hiding?.Forget();
+    }
+
 
     /// <summary>Makes an instance of the file at <paramref name="path"/> as it is before anything is changed in it, for a writer
     /// to compare with: under an entity of its own, where no name is taken, and destroying that lets it go. Throws when the
@@ -227,7 +249,8 @@ public sealed partial class SceneReader
         var held = GCHandle.Alloc(json, GCHandleType.Pinned);
         try
         {
-            FindAllIn(held, json.Length);
+            HoldText(held, json.Length);
+            foreach (var step in FindAll()) yield return step;
             foreach (var step in MakeAll(parent)) yield return step;
         }
         finally
@@ -237,11 +260,7 @@ public sealed partial class SceneReader
         }
     }
 
-    private unsafe void FindAllIn(GCHandle held, int length)
-    {
-        PointAt((byte*)held.AddrOfPinnedObject(), length);
-        FindAll();
-    }
+    private unsafe void HoldText(GCHandle held, int length) => PointAt((byte*)held.AddrOfPinnedObject(), length);
 
     private unsafe void LetGoOfText() => PointAt(null, 0);
 
@@ -256,26 +275,50 @@ public sealed partial class SceneReader
         public List<InstancePart> Parts = [];
     }
 
-    /// <summary>The first reading: the whole text checked, and where each entity is.</summary>
-    private void FindAll()
+    /// <summary>So many entities are found a step: a large scene's text takes a frame or more to read through.</summary>
+    private const int MostFoundAStep = 1000;
+
+    /// <summary>How far the first reading is: what a reader of the rest of the text begins with.</summary>
+    private struct FindingPlace
     {
+        public int Start;
+        public JsonReaderState State;
+        public bool IsBegun, IsInEntities;
+        public int Entity;
+    }
+
+    /// <summary>The first reading: the whole text checked, and where each entity is.</summary>
+    private IEnumerable<float> FindAll()
+    {
+        var place = new FindingPlace { State = new JsonReaderState(Options) };
+        while (FindMore(ref place)) yield return 0;
+    }
+
+    /// <summary>Goes on with the first reading; false at the end of the text.</summary>
+    private bool FindMore(ref FindingPlace place)
+    {
+        _entityStart = place.Start;
+        var json = new Utf8JsonReader(Whole[place.Start..], isFinalBlock: true, place.State);
         try
         {
-            var json = new Utf8JsonReader(Whole, Options);
-            if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
-            var header = json;
-            if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
-                throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
-            if (!header.TryGetInt32(out var given) || given != Scene.Version)
-                throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
-            while (NextField(ref json))
+            if (!place.IsBegun) CheckHeader(ref json);
+            place.IsBegun = true;
+            while (place.IsInEntities || NextField(ref json))
             {
-                if (json.ValueTextEquals(EntitiesKey))
+                if (place.IsInEntities || json.ValueTextEquals(EntitiesKey))
                 {
-                    json.Read();
-                    FindEntities(ref json, _found);
+                    if (!place.IsInEntities)
+                    {
+                        json.Read();
+                        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
+                    }
+                    place.IsInEntities = FindEntities(ref json, ref place);
+                    if (!place.IsInEntities) continue;
+                    place.Start += (int)json.BytesConsumed;
+                    place.State = json.CurrentState;
+                    return true;
                 }
-                else if (json.ValueTextEquals(AssetsKey))
+                if (json.ValueTextEquals(AssetsKey))
                 {
                     json.Read();
                     ReadAssets(ref json);
@@ -289,11 +332,22 @@ public sealed partial class SceneReader
             }
             // What follows the scene's object, which is nothing: the reader throws at anything else.
             json.Read();
+            return false;
         }
         catch (JsonException wrong)
         {
             throw new SceneException($"{_source}: {wrong.Message}");
         }
+    }
+
+    private void CheckHeader(ref Utf8JsonReader json)
+    {
+        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
+        var header = json;
+        if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
+            throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
+        if (!header.TryGetInt32(out var given) || given != Scene.Version)
+            throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
     }
 
     /// <summary>The second reading: every entity is made, with the UUID the file gives it, and then each is read. An instance's
@@ -314,9 +368,11 @@ public sealed partial class SceneReader
             else
                 foreach (var _ in making) yield return index / steps;
         }
-        if (_hung.Count > 0) MakeHungThatCan(root, places);
+        if (_hung.Count > 0)
+            foreach (var _ in MakeHungThatCan(root, places)) yield return count / steps;
         var layerScenes = new List<(int Index, List<EntityId> Made)>();
-        if (_layers.Count > 0) MakeLayerScenes(places, layerScenes);
+        if (_layers.Count > 0)
+            foreach (var _ in MakeLayerScenes(places, layerScenes)) yield return count / steps;
         if (root >= 0) _scope.Root = places[root];
         var rootsHangFrom = root < 0 ? parent : places[root];
         for (var index = 0; index < count; index++)
@@ -349,9 +405,7 @@ public sealed partial class SceneReader
     private IEnumerable<float> MakeInstanceAt(int index, string path, Uuid wanted, EntityId into, bool isRoot, EntityId[] places)
     {
         var made = new InstanceMade { Root = into };
-        if (ListsProblems) ReadInstanceOrNone(path, wanted, made);
-        else
-            foreach (var step in ReadInstance(path, wanted, made)) yield return step;
+        foreach (var step in ListsProblems ? ReadInstanceOrNone(path, wanted, made) : ReadInstance(path, wanted, made)) yield return step;
         places[index] = made.Root;
         var fileUuid = _found[index].Uuid;
         AddParts(made.Parts, fileUuid, isRoot);
@@ -392,12 +446,18 @@ public sealed partial class SceneReader
             : throw new SceneException($"{_source}: a scene made as an instance has one root, which the rest of it hangs from, and this has {roots.Count}");
     }
 
-    /// <summary>The first reading of the entities: each one's start, UUID, parent and source, the rest passed over.</summary>
-    private void FindEntities(ref Utf8JsonReader json, List<Found> found)
+    /// <summary>The first reading of some of the entities: each one's start, UUID, parent and source, the rest passed over; false at the
+    /// end of the list.</summary>
+    private bool FindEntities(ref Utf8JsonReader json, ref FindingPlace place)
     {
-        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
-        for (var index = 0; NextItem(ref json); index++)
+        for (var most = place.Entity + MostFoundAStep; place.Entity < most; place.Entity++)
         {
+            if (!NextItem(ref json))
+            {
+                _entityIndex = -1;
+                return false;
+            }
+            var index = place.Entity;
             _entityIndex = index;
             _entity = default;
             if (json.TokenType != JsonTokenType.StartObject)
@@ -408,7 +468,7 @@ public sealed partial class SceneReader
                 json.Skip();
                 continue;
             }
-            var entity = new Found { Index = index, Start = (int)json.TokenStartIndex };
+            var entity = new Found { Index = index, Start = place.Start + (int)json.TokenStartIndex };
             while (NextField(ref json))
             {
                 if (!ListsProblems)
@@ -427,10 +487,10 @@ public sealed partial class SceneReader
                 }
                 _entity = entity.Uuid;
             }
-            entity.End = (int)json.BytesConsumed;
-            found.Add(entity);
+            entity.End = place.Start + (int)json.BytesConsumed;
+            _found.Add(entity);
         }
-        _entityIndex = -1;
+        return true;
     }
 
     /// <summary>Takes what the first reading finds of an entity from the key the reader is at.</summary>
@@ -459,20 +519,17 @@ public sealed partial class SceneReader
     {
         var entity = World.Entities.Spawn();
         _spawned.Add(entity);
+        _hiding?.Add(entity);
         if (uuid.IsNil || !World.Tree.TrySetUuid(entity, uuid)) World.Tree.UuidOrNew(entity);
         return entity;
     }
 
     /// <summary>The instance, or an empty entity in its place where its scene is not there or cannot be read, which is
     /// said, and is written back as the instance it is.</summary>
-    private EntityId ReadInstanceOrNone(string path, Uuid uuid, InstanceMade made)
+    private IEnumerable<float> ReadInstanceOrNone(string path, Uuid uuid, InstanceMade made)
     {
         var (before, into) = (_spawned.Count, made.Root);
-        try
-        {
-            foreach (var _ in ReadInstance(path, uuid, made)) { }
-        }
-        catch (Exception wrong)
+        return Unless(ReadInstance(path, uuid, made), wrong =>
         {
             LetGoOf(World, _spawned, before);
             _entity = uuid;
@@ -480,9 +537,28 @@ public sealed partial class SceneReader
             AddProblem(PlaceOf(Scene.InstanceKey), wrong.Message.StartsWith(here, StringComparison.Ordinal) ? wrong.Message[here.Length..] : wrong.Message, SceneProblemKind.MissingFile);
             (made.Root, made.Parts) = (into.IsNone ? SpawnEmpty(uuid) : into, []);
             World.ModuleOrAdd<SceneKept>().MarkInstance(made.Root, path, made.Parts);
-        }
-        return made.Root;
+        });
     }
+
+    /// <summary>The steps up to one that throws, which <paramref name="otherwise"/> is done in place of.</summary>
+    private static IEnumerable<float> Unless(IEnumerable<float> steps, Action<Exception> otherwise)
+    {
+        using var each = steps.GetEnumerator();
+        while (true)
+        {
+            try
+            {
+                if (!each.MoveNext()) yield break;
+            }
+            catch (Exception wrong)
+            {
+                otherwise(wrong);
+                yield break;
+            }
+            yield return each.Current;
+        }
+    }
+
 
     /// <summary>The assets the scene names by path, each under its path with its <c>uid</c>.</summary>
     private void ReadAssets(ref Utf8JsonReader json)
@@ -517,7 +593,7 @@ public sealed partial class SceneReader
             throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links, _missingParts = _missingParts };
+            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links, _missingParts = _missingParts, _hiding = _hiding, Scenes = Scenes };
             foreach (var step in inner.ReadText(BytesOf(files, path), default)) yield return step;
             (made.Root, made.Parts) = (inner.Roots[0], inner.Parts);
             World.ModuleOrAdd<SceneKept>().MarkInstance(made.Root, path, made.Parts);
@@ -532,7 +608,7 @@ public sealed partial class SceneReader
     {
         try
         {
-            return _options.Scenes?.GetValueOrDefault(path) ?? files.ReadBytes(path);
+            return Scenes?.GetValueOrDefault(path) ?? files.ReadBytes(path);
         }
         catch (Exception missing) when (missing is IOException or Fluxion.Vfs.VfsException or KeyNotFoundException)
         {
@@ -647,7 +723,13 @@ public sealed partial class SceneReader
         if (on is not { } given) return;
         // A layer on its way is hidden until all of it is there.
         if (World.TryGetModule<SceneLayers>(out var layers) && layers.IsHiding(entity)) layers.WhenShown(entity, given);
-        else World.Tree.SetEnabled(entity, given);
+        else Switch(entity, given);
+    }
+
+    /// <summary>Has the entity on or off, or keeps that for when the scene is shown.</summary>
+    private void Switch(EntityId entity, bool on)
+    {
+        if (_hiding?.Switch(entity, on) != true) World.Tree.SetEnabled(entity, on);
     }
 
     /// <summary>Reads the value of the entity's key <paramref name="json"/> is at, which is put in

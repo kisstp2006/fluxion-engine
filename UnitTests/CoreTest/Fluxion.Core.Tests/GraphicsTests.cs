@@ -214,6 +214,28 @@ internal static partial class Program
             Check(load(0, key, &found, &size) == 1 && new ReadOnlySpan<byte>((void*)found, (int)size).SequenceEqual(pipelines),
                   "and are read back from there");
             release(0, found);
+
+            // As many as a renderer has: the file itself is the memory, and newer ones take its place while it is held.
+            const int Many = 3 << 20;
+            byte[] first = new byte[Many], second = new byte[Many + 1];
+            (first[Many - 1], second[Many]) = (1, 2);
+            fixed (byte* bytes = first) store(0, key, bytes, Many);
+            Check(load(0, key, &found, &size) == 1 && new ReadOnlySpan<byte>((void*)found, (int)size).SequenceEqual(first), "many are on disk before they are asked for again");
+            fixed (byte* bytes = second) store(0, key, bytes, Many + 1);
+            nint newer;
+            Check(load(0, key, &newer, &size) == 1 && new ReadOnlySpan<byte>((void*)newer, (int)size).SequenceEqual(second), "newer ones are kept while the older are held");
+            Check(new ReadOnlySpan<byte>((void*)found, Many).SequenceEqual(first), "which stay as they were");
+            Check(Directory.GetFiles(folder).Length == 1, "and no other file is left: " + string.Join(", ", Directory.GetFiles(folder)));
+            release(0, found);
+            release(0, newer);
+            var most = ShaderCache.MostKeptPipelines;
+            ShaderCache.MostKeptPipelines = Many;
+            Check(load(0, key, &found, &size) == 0, "a file that has grown too large is not used");
+            ShaderCache.MostKeptPipelines = most;
+            fixed (byte* bytes = pipelines) store(0, key, bytes, (nuint)pipelines.Length);
+            Check(load(0, key, &found, &size) == 1 && (int)size == pipelines.Length && Directory.GetFiles(folder) is [var last] && new FileInfo(last).Length == pipelines.Length,
+                  "and what is begun anew takes its place");
+            release(0, found);
         }
         finally
         {
