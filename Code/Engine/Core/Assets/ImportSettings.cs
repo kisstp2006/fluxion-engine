@@ -52,7 +52,7 @@ public sealed class ImportSettingsDescriptor(Type type, string kind, string[] en
     public object Create() => create();
 
     /// <summary>The keys <paramref name="json"/> has, into <paramref name="settings"/>; the others stay as they are.
-    /// <paramref name="file"/> is named where a value is wrong.</summary>
+    /// <paramref name="file"/> is named where a value is wrong; it is empty where values are only tried, and nothing is said then.</summary>
     public void Read(object settings, JsonElement json, string file) => read(settings, json, file);
 
     /// <summary>Every field as a JSON object: of a new one (<see cref="Create"/>), what each is where no file says.</summary>
@@ -108,6 +108,8 @@ public static class ImportSettingsCatalog
         [.. All.Where(settings => settings.Endings.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))];
 
     /// <summary>Says that <paramref name="file"/> has a value there that the setting cannot be: for the generated code.</summary>
-    public static void PassedOver(string file, string key, JsonElement value) =>
-        Log.Warning($"{file}: {key} cannot be {SettingsValues.Shortened(value.GetRawText())}, and is left as it was");
+    public static void PassedOver(string file, string key, JsonElement value)
+    {
+        if (file.Length > 0) Log.Warning($"{file}: {key} cannot be {SettingsValues.Shortened(value.GetRawText())}, and is left as it was");
+    }
 }
