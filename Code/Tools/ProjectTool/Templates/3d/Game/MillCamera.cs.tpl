@@ -11,7 +11,7 @@ public sealed class MillCamera : Script
     /// <summary>What it turns round.</summary>
     public Component<Transform3D> Around;
     /// <summary>How fast it turns.</summary>
-    [Range(0, 6), Unit("°/s")] public float Speed = 1;
+    [Range(0, 2 * MathF.PI), Unit("°/s")] public float Speed = float.DegreesToRadians(60);
     /// <summary>How fast it zooms.</summary>
     [Range(0, 20), Unit("m/s")] public float ZoomSpeed = 4;
     /// <summary>How much of the valley it shows from top to bottom when it is nearest.</summary>

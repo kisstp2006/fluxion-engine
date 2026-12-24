@@ -71,6 +71,7 @@ public class GameApplication : IDisposable
             _settingsAsLoaded = CVars.Save();
             _bindingsAsLoaded = Input.Actions.Player.Write();
             if (!IsGuest) ConsoleWindow.Start(options.ShowConsole);
+            if (_supervisor is { } joined) ConsoleWindow.Echo((level, line) => joined.Write(new LogEntry(level, line, 0)));
             if (options.LogToFile ?? (options.Backend != Backend.None && !IsGuest && _frameLimit is null && _capturePath is null)) StartLogFile();
             Log.AddWriter(_forwarder = new ConsoleLogForwarder(Console));
             Log.AddWriter(Errors);
@@ -291,6 +292,7 @@ public class GameApplication : IDisposable
     {
         if (_supervisor is null) return;
         Log.RemoveWriter(_supervisor);
+        ConsoleWindow.Echo(null);
         _supervisor.Dispose();
     }
 

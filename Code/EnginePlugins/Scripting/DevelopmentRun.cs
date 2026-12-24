@@ -289,7 +289,7 @@ public sealed class DevelopmentRun : IDisposable
             if (_application?.Files.Assets is { } assets) assets.Take(new AssetDatabase(assets.ProjectRoot, assets.OverlayRoot).List());
             foreach (var (project, compiler) in _compilers)
                 if (ProjectCompiler.EndingsTaken(File.ReadAllText(project)) is { Count: > 0 } endings)
-                    compiler.TakeFiles(null, [.. GameCode.FilesIn(ProjectFolder, endings).Select(file => file.FullName)]);
+                    compiler.TakeFiles(null, [.. GameCode.FilesIn(ProjectFolder, endings.Contains).Select(file => file.FullName)]);
         }
         catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
         {
