@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
 namespace Fluxion.Core.Threading;
@@ -36,7 +37,7 @@ public sealed class WorkInTurns : IDisposable
     public bool Continue(TimeSpan time)
     {
         if (Finished) return DoneOrThrown();
-        _until = time == Timeout.InfiniteTimeSpan ? long.MaxValue : Environment.TickCount64 + (long)time.TotalMilliseconds;
+        _until = time == Timeout.InfiniteTimeSpan ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
         if (_thread is null)
         {
             _thread = new Thread(Run) { IsBackground = true, Name = "work in turns" };
@@ -61,7 +62,7 @@ public sealed class WorkInTurns : IDisposable
     /// <summary>Said by work that can be held here: returns at once while there is time left, and outside of such work.</summary>
     public static void MayPause()
     {
-        if (_here is { } here && Environment.TickCount64 >= here._until) Pause();
+        if (_here is { } here && Stopwatch.GetTimestamp() >= here._until) Pause();
     }
 
     /// <summary>Said by work that can do nothing more just now, as it waits for others: held until <see cref="Continue"/> is

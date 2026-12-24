@@ -64,19 +64,22 @@ internal sealed class ShaderLibrary3D(Device device)
         Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><paramref name="work"/> done for every index up to <paramref name="count"/>, in order, on threads of their own,
-    /// one a core, that leave the cores to the game's where it runs beside.</summary>
+    /// a core left out for the game's. They are as important as any other: less so, they would not even begin while other programs keep
+    /// the cores busy, and who waits for them would stand still for as long.</summary>
     internal static void OnOwnThreads(int count, Action<int> work)
     {
         var next = -1;
-        var threads = new Thread[Math.Min(Environment.ProcessorCount, count)];
+        var threads = new Thread[Math.Min(Math.Max(Environment.ProcessorCount - 1, 1), count)];
         for (var thread = 0; thread < threads.Length; thread++)
         {
             threads[thread] = new Thread(() =>
             {
                 for (var index = Interlocked.Increment(ref next); index < count; index = Interlocked.Increment(ref next)) work(index);
-            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "shader compiler" };
+            }) { IsBackground = true, Name = "shader compiler" };
             threads[thread].Start();
         }
+        // Work that can be held lets the window go on meanwhile.
+        while (Array.Exists(threads, thread => thread.IsAlive) && WorkInTurns.Pause()) { }
         foreach (var thread in threads) thread.Join();
     }
 
