@@ -17,6 +17,8 @@ internal sealed class GpuScene : IDisposable
 {
     private const int FirstInstances = 1024, NoMesh = -1;
     private const float EvenScaleTolerance = 1e-3f;
+    /// <summary>The revision of a bent instance none of whose poses are in its vertices.</summary>
+    private const int NeverBent = int.MinValue;
     /// <summary>A work item's meshlets: a wave's lanes.</summary>
     internal const uint RunLength = 32;
     /// <summary>Where an instance's flags keep its toon character, plus one (types.fxs's instance_character).</summary>
@@ -202,7 +204,7 @@ internal sealed class GpuScene : IDisposable
         _due.Clear();
         for (var at = _waiting.Count - 1; at >= 0; at--)
             if (!_slots[_waiting[at]].Waiting) _waiting.RemoveAt(at);
-        Bend(deformations);
+        Bend(deformations, HasDecals(world.Entities));
         if (_materials.CutOutsMove) RestyleMovingCutOuts();
         Settle();
     }
@@ -538,7 +540,7 @@ internal sealed class GpuScene : IDisposable
         ref var kept = ref _slots[slot];
         (kept.Bent, kept.BentMesh) = (true, entry);
         var rooms = kept.Rooms ??= new GpuRooms();
-        kept.Revision = int.MinValue;
+        kept.Revision = NeverBent;
         kept.RegionA = rooms.Take(_pool.Vertices, entry.Mesh.VertexCount);
         kept.RegionB = rooms.Take(_pool.Vertices, entry.Mesh.VertexCount);
         kept.BoneBase = rooms.Take(Bones, Math.Max(entry.JointCount, 1));
@@ -557,8 +559,9 @@ internal sealed class GpuScene : IDisposable
     }
 
     /// <summary>The bent instances whose bones or weights were written since: their vertices bent into the other copy,
-    /// their bounds worked out again; those that stopped, their last copy made their previous too.</summary>
-    private void Bend(Deformations3D? deformations)
+    /// their bounds worked out again; those that stopped, their last copy made their previous too. Hidden ones are left as
+    /// they are, but where a decal may be <paramref name="stamped"/> on them as they are bent.</summary>
+    private void Bend(Deformations3D? deformations, bool stamped)
     {
         foreach (var slot in _bent)
         {
@@ -576,7 +579,13 @@ internal sealed class GpuScene : IDisposable
                 }
                 continue;
             }
-            var first = kept.Revision == int.MinValue;
+            if (gpu.Layers == 0 && !stamped)
+            {
+                // Nothing reads the vertices of what is hidden: it is bent as if for the first time once it is shown.
+                kept.Revision = NeverBent;
+                continue;
+            }
+            var first = kept.Revision == NeverBent;
             kept.Revision = deformation.Revision;
             kept.BentFrame = _frame;
             kept.UsingB = !kept.UsingB;
@@ -619,6 +628,13 @@ internal sealed class GpuScene : IDisposable
             gpu.Sphere = WorldSphere(kept.LocalSphere, kept.World, scale);
             Instances.Changed(slot, 1);
         }
+    }
+
+    private static bool HasDecals(Ecs.World entities)
+    {
+        foreach (var chunk in entities.Query<Decal3D>())
+            if (chunk.Entities.Length > 0) return true;
+        return false;
     }
 
     /// <summary>A bent mesh's sphere in its own space: around each joint's vertices where the joint carries them, or the
