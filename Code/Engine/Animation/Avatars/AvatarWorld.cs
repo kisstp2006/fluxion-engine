@@ -322,10 +322,13 @@ public sealed partial class AvatarWorld : WorldModule
     {
         var made = room[..Math.Min(set.Count, room.Length)];
         set.MadeOf(weights, made);
+        // Nearly every bind of a face is of one mesh: looked for again only where the path is another.
+        string? path = null;
+        ref var morphs = ref Unsafe.NullRef<MorphWeights3D>();
         for (var at = 0; at < made.Length; at++)
             foreach (var bind in set.Expressions[at].Morphs)
             {
-                ref var morphs = ref MorphsAt(root, bind.Path);
+                if (bind.Path != path) morphs = ref MorphsAt(root, path = bind.Path);
                 if (!Unsafe.IsNullRef(ref morphs) && (uint)bind.Index < MorphWeights3D.MaxMorphs) morphs.Weights[bind.Index] = 0;
             }
         for (var at = 0; at < made.Length; at++)
@@ -333,7 +336,7 @@ public sealed partial class AvatarWorld : WorldModule
             if (made[at] == 0) continue;
             foreach (var bind in set.Expressions[at].Morphs)
             {
-                ref var morphs = ref MorphsAt(root, bind.Path);
+                if (bind.Path != path) morphs = ref MorphsAt(root, path = bind.Path);
                 if (Unsafe.IsNullRef(ref morphs) || (uint)bind.Index >= MorphWeights3D.MaxMorphs) continue;
                 morphs.Weights[bind.Index] = MathF.Min(morphs.Weights[bind.Index] + made[at] * bind.Weight, 1);
             }
