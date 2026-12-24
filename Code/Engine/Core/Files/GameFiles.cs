@@ -198,6 +198,33 @@ public sealed class GameFiles : IDisposable
         }
     }
 
+    /// <summary>The names of the files in a folder, not those in folders within it, sorted: none where there is no such
+    /// folder.</summary>
+    public IReadOnlyList<string> ListFiles(string folder)
+    {
+        folder = folder.TrimEnd('/') is var trimmed && trimmed.EndsWith(':') ? folder : trimmed;
+        lock (_guard)
+        {
+            var inside = Inside(folder, writing: false, out var system);
+            var found = system ? Directory.Exists(folder) ? Directory.GetFiles(folder) : []
+                : inside is null ? [] : _files.List(inside + "/*");
+            return [.. found.Select(file => Path.GetFileName(file)).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+    }
+
+    /// <summary>Takes the file away, for good; false where there is none. What can be written can be deleted.</summary>
+    public bool Delete(string path)
+    {
+        lock (_guard)
+        {
+            var inside = Inside(path, writing: false, out var system);
+            if (system ? !File.Exists(path) : inside is null || !_files.Exists(inside)) return false;
+            if (system) File.Delete(path);
+            else _files.Remove(inside!);
+            return true;
+        }
+    }
+
     public void WriteText(string path, string text) => WriteBytes(path, Encoding.UTF8.GetBytes(text));
 
     public void Dispose()
