@@ -65,7 +65,8 @@ internal sealed class WorkerProcess : IDisposable
     }
 
     /// <summary>Gives <paramref name="heard"/> each line until the program ends, or ends it when the game's code in it does
-    /// not go on: a script's constructor for <paramref name="patience"/>, the loading for longer.</summary>
+    /// not go on: a script's constructor for <paramref name="patience"/>, the loading for longer. Time in which a busy computer let
+    /// the program do nothing is no fault of the code, so only what it worked counts, or a time that is long for any computer.</summary>
     public Ending Hear(TimeSpan patience, Action<WorkerLine> heard)
     {
         // Loading takes the engine's modules and the game's initializers: longer than one script.
@@ -74,13 +75,14 @@ internal sealed class WorkerProcess : IDisposable
         while (true)
         {
             var line = _program.StandardOutput.ReadLineAsync();
+            var before = Worked();
             var wait = last switch
             {
                 { Says: WorkerSays.Making, Name: not null } => patience,
                 { Says: WorkerSays.Loading } => patience * LoadingPatience,
                 _ => Timeout.InfiniteTimeSpan,
             };
-            if (!line.Wait(wait))
+            if (!line.Wait(wait) && !GoesOnLater(line, before + wait, patience))
             {
                 Kill();
                 _program.WaitForExit();
@@ -93,6 +95,31 @@ internal sealed class WorkerProcess : IDisposable
         }
         _program.WaitForExit();
         return new(last, Hung: false, _program.ExitCode);
+    }
+
+    /// <summary>Waits on for a program that had no answer in time, while it has not worked for that long.</summary>
+    /// <returns>Whether it answered.</returns>
+    private bool GoesOnLater(Task<string?> line, TimeSpan mostWorked, TimeSpan patience)
+    {
+        const int Longer = 5, Looks = 4;
+        for (var waited = Stopwatch.StartNew(); waited.Elapsed < patience * Longer && Worked() < mostWorked;)
+            if (line.Wait(patience / Looks)) return true;
+        return line.IsCompleted;
+    }
+
+    /// <summary>The time processors have worked for it.</summary>
+    private TimeSpan Worked()
+    {
+        try
+        {
+            _program.Refresh();
+            return _program.TotalProcessorTime;
+        }
+        catch (InvalidOperationException)
+        {
+            // It ended, and its last line comes at once.
+            return TimeSpan.Zero;
+        }
     }
 
     /// <summary>A line of the program's, or null for what the game's code printed past it.</summary>

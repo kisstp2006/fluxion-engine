@@ -30,6 +30,8 @@ const string EndlessCode = "namespace Meadow; public sealed class Endless : Scri
 const string BadCode = EndlessCode + "\n" + """
     public sealed class Deep : Script { public Deep() => Down(1); static int Down(int depth) => Down(depth + 1) + depth; }
     public sealed class Leaves : Script { public Leaves() => Environment.Exit(0); }
+    // Longer than a tool waits for one that works, as where the computer has no time for it.
+    public sealed class Slow : Script { public Slow() => Thread.Sleep(3500); }
     public sealed class Refuses : Script { public Refuses() => throw new InvalidOperationException("no luck"); }
     """;
 const int Saves = 5;
@@ -44,8 +46,6 @@ var checks = 0;
 var watch = Stopwatch.StartNew();
 // Only a worker that hangs is waited for so long: a busy computer takes minutes for a first start.
 var waitAtMost = TimeSpan.FromMinutes(10);
-// A constructor that overflows the stack tells each call before it ends, which takes a busy computer longer than a tool waits.
-var patience = TimeSpan.FromSeconds(8);
 var work = Directory.CreateTempSubdirectory("Égi út ");
 try
 {
@@ -58,7 +58,7 @@ try
     ClosedWhileItBuilds(byItsTool: true);
     ClosedWhileItBuilds(byItsTool: false);
     EndsWithItsStarter(root);
-    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }))
+    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
     {
         if (Environment.GetEnvironmentVariable("FLUXION_TEST_SHOW") is not null) worker.Changed += () => Said($"{worker.State} {string.Join(", ", worker.Problems)}");
         Constructors(worker);
@@ -74,7 +74,7 @@ try
         LaterEnd(worker);
         ProjectFile(worker);
     }
-    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }))
+    using (var worker = CodeWorker.Start(root, new CodeWorkerOptions()))
         Check(Part(worker, "Meadow.Guard").Fields.Count == 2, "another worker knows at once what the last one knew");
     Console.WriteLine($"Fluxion code worker: {checks} checks passed");
 
@@ -85,6 +85,7 @@ try
         Check(Part(worker, "Meadow.Guard") is { IsScript: true, OfTheGame: true, Doc: "Walks to and fro.", Fault: null, Raises: [{ Name: "Noticed" }], Fields: [{ Key: "Speed", Default: "3" }, { Key: "Mood", Default: "\"alert\"" }] }, "a script is described: " + JsonSerializer.Serialize(Part(worker, "Meadow.Guard")));
         Check(Part(worker, "Meadow.Post") is { IsScript: false, OfTheGame: true } && Part(worker, "Transform3D") is { OfTheGame: false }, "a component, and the engine's");
         Check(Part(worker, "Meadow.Endless") is { Fault: "its constructor did not return", Fields: [{ Key: "Kept", Default: null }] }, "one that never returns: " + Part(worker, "Meadow.Endless").Fault);
+        Check(Part(worker, "Meadow.Slow").Fault is null, "one that comes back late and was not at work meanwhile: " + Part(worker, "Meadow.Slow").Fault);
         Check(Part(worker, "Meadow.Deep").Fault == "ended the program", "one that overflows the stack: " + Part(worker, "Meadow.Deep").Fault);
         Check(Part(worker, "Meadow.Leaves").Fault == "ended the program", "one that ends the program: " + Part(worker, "Meadow.Leaves").Fault);
         Check(Part(worker, "Meadow.Refuses").Fault == "its constructor threw InvalidOperationException: no luck", "one that throws: " + Part(worker, "Meadow.Refuses").Fault);
@@ -279,7 +280,7 @@ finally
 void ClosedWhileItBuilds(bool byItsTool)
 {
     var root = NewGame(byItsTool ? "Closed" : "Ended");
-    using var worker = byItsTool ? CodeWorker.Start(root, new CodeWorkerOptions { Patience = patience }) : null;
+    using var worker = byItsTool ? CodeWorker.Start(root, new CodeWorkerOptions()) : null;
     using var tool = byItsTool ? null : Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [AsTool, root]) { UseShellExecute = false })!;
     while (!Directory.Exists(Path.Combine(root, ".fluxion", "code", "Game", "obj"))) Thread.Sleep(10);
     var closed = Stopwatch.StartNew();
