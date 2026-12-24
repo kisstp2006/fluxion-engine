@@ -7,6 +7,7 @@ using Fluxion.Core.Resources;
 using Fluxion.Core.Spatial;
 using Fluxion.Core.Time;
 using Fluxion.Core.World;
+using Fluxion.Renderer2D;
 using Fluxion.Renderer3D;
 using Fluxion.Rhi;
 
@@ -312,17 +313,31 @@ static class EditorView
     {
         var folder = Path.Combine(Path.GetTempPath(), "fluxion-3d-when-asked");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"plugins":{"enabled":["Renderer3D"]},"rendering_3d":{"made_when_asked":true}}""");
+        File.WriteAllText(Path.Combine(folder, "project.fluxion"), """{"fluxion_project":2,"plugins":{"enabled":["Renderer2D","Renderer3D"]},"rendering_3d":{"made_when_asked":true}}""");
         using var application = new Fluxion.Core.Application.GameApplication(new Fluxion.Core.Application.GameApplicationOptions
         {
             Backend = Fluxion.Platform.Backend.None, GraphicsBackend = backend, CapturePath = Path.Combine(folder, "frame.png"),
-            Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer3D"], ShowConsole = false,
+            Width = 64, Height = 64, ProjectRoot = folder, UserRoot = Path.Combine(folder, "user"), Plugins = ["Renderer2D", "Renderer3D"], ShowConsole = false,
         });
         application.RunFrame();
         var service = application.Plugins.Service<Graphics3D>();
         check(service.MadeRenderer is null, $"{path}: a renderer made when asked for is not there before");
         check(service.Renderer is { } made && ReferenceEquals(service.MadeRenderer, made) && ReferenceEquals(service.Renderer, made), $"{path}: and is made once, as it is asked for");
         application.RunFrame();
+
+        // A world no state made, readied by the plugins as one of the game's is.
+        var world = new GameWorld(new FrameTime(1f / 60));
+        application.Plugins.AddSystemsTo(world);
+        var label = world.Spawn(new Transform3D(), new Text3D());
+        label.SetText("Hello");
+        var view = new ViewCamera3D { Placed = Transform3D.At(0, 0, 2) };
+        var met = new List<Picked3D>();
+        service.Picker.PickAt(world, view, new Vector2(Width, Height) / 2, Width, Height, met);
+        check(met is [{ Distance: > 1.9f and < 2.1f }] && met[0].Entity == label, $"{path}: a label of any world is met where its words are");
+        var box = service.Picker.BoundsOf(label)!.Value.Upright;
+        check(box.High.X - box.Low.X > box.High.Y - box.Low.Y && box.Low.X < 0, $"{path}: and its box is as wide as they are {box}");
+        service.Picker.PickAt(world, view, new Vector2(2, 2), Width, Height, met);
+        check(met.Count == 0, $"{path}: and nowhere else");
     }
 
     private static (int R, int G, int B) Middle(byte[] pixels) => Pictures.At(pixels, Width, ((int)Width / 2, (int)Height / 2));
