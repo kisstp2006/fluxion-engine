@@ -85,7 +85,9 @@ public sealed class SceneSaveOptions
 ///     { "uuid": "…", "path": "Arm/Mug", "deleted": true } ] }
 /// </code>
 /// What is hung in an instance is an entity like any other, whose parent is the part. A change to a part that is gone is
-/// kept.</para></summary>
+/// kept.</para>
+/// <para><c>"locked": true</c> beside an entity's name is for the tools: a click in their view passes it over; and <c>"icon"</c> names the
+/// sign it has in their lists. A game takes no notice, and both are written back as they were.</para></summary>
 public static class Scene
 {
     public const int Version = 3;
@@ -94,6 +96,9 @@ public static class Scene
     internal const string ParentKey = "parent";
     internal const string NameKey = "name";
     internal const string EnabledKey = "enabled";
+    /// <summary>What a tool has written for itself: that a click does not take the entity in its view, and the sign it stands for in its
+    /// lists. A game has no use for them.</summary>
+    internal const string LockedKey = "locked", IconKey = "icon";
     internal const string GroupsKey = "groups";
     internal const string InstanceKey = "instance";
     internal const string RemovedKey = "removed";

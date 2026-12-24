@@ -24,12 +24,19 @@ public sealed class AssetDatabase
     /// <summary>What a build makes.</summary>
     private static readonly string[] BuiltFolders = ["bin", "obj", "zig-out", "zig-pkg"];
 
-    private readonly Dictionary<AssetId, string> _pathById = [];
-    private readonly Dictionary<string, AssetId> _idByPath = new(StringComparer.Ordinal);
+    /// <summary>What is known of the files. A search through the project fills new ones and puts them in place of these, so that whoever asks
+    /// meanwhile is not kept waiting.</summary>
+    private Dictionary<AssetId, string> _pathById = [];
+    private Dictionary<string, AssetId> _idByPath = new(StringComparer.Ordinal);
     /// <summary>Parts an importer added; kept through a rescan, and found at their file's path wherever it moves.</summary>
     private readonly Dictionary<AssetId, (AssetId Owner, string Name)> _parts = [];
     private readonly Lock _guard = new();
+    /// <summary>Held while the project is gone through: one does, and others who need what comes of it wait. It is taken before
+    /// <see cref="_guard"/>, never after.</summary>
+    private readonly Lock _search = new();
     private bool _scanned;
+    /// <summary>What was done to the files here while the project is gone through, which may have missed it; null while it is not.</summary>
+    private List<Action>? _meanwhile;
 
     /// <param name="overlayRoot">A folder laid over the project's, whose files stand before those of the same path.</param>
     public AssetDatabase(string projectRoot, string? overlayRoot = null)
@@ -46,20 +53,17 @@ public sealed class AssetDatabase
     {
         get
         {
-            lock (_guard)
-            {
-                if (!_scanned) ScanAll();
-                return _pathById.Count;
-            }
+            NeedAll();
+            lock (_guard) return _pathById.Count;
         }
     }
 
     /// <summary>Every asset with its path from the project's root, in the order of the paths.</summary>
     public IReadOnlyList<(AssetId Id, string Path)> List()
     {
+        NeedAll();
         lock (_guard)
         {
-            if (!_scanned) ScanAll();
             return [.. _pathById.Select(asset => (asset.Key, asset.Value)).OrderBy(asset => asset.Value, StringComparer.OrdinalIgnoreCase)];
         }
     }
@@ -68,20 +72,45 @@ public sealed class AssetDatabase
     /// engine.</summary>
     public void Rescan()
     {
-        lock (_guard) ScanAll();
+        lock (_search) ScanAll();
+    }
+
+    /// <summary>Goes through the project where that was not done yet.</summary>
+    private void NeedAll()
+    {
+        if (IsKnown()) return;
+        lock (_search)
+            if (!IsKnown()) ScanAll();
+
+        bool IsKnown()
+        {
+            lock (_guard) return _scanned;
+        }
     }
 
     /// <summary>Takes over what another has found already, a tool that follows the files itself, in place of reading every
     /// <c>.uid</c> file. Paths are from the project's root; of two with one id the first counts.</summary>
-    public void Take(IReadOnlyList<(AssetId Id, string Path)> all)
+    /// <param name="isWhole">False for what was known the last time: it is gone by until something is asked for that is not in it, and the
+    /// project is gone through then.</param>
+    public void Take(IReadOnlyList<(AssetId Id, string Path)> all, bool isWhole = true)
     {
-        lock (_guard)
-        {
-            _pathById.Clear();
-            _idByPath.Clear();
-            _scanned = true;
-            foreach (var (id, path) in all) Remember(id, path);
-        }
+        lock (_guard) Fill(all, isWhole);
+    }
+
+    /// <summary>Takes over what another database of the same project knows now, without a search and without waiting for one: two of one
+    /// program, as a tool's own and its engine's, need not both read every <c>.uid</c> file.</summary>
+    public void TakeFrom(AssetDatabase other)
+    {
+        IReadOnlyList<(AssetId, string)> all;
+        bool isWhole;
+        lock (other._guard) (all, isWhole) = ([.. other._pathById.Select(asset => (asset.Key, asset.Value))], other._scanned);
+        if (all.Count > 0 || isWhole) Take(all, isWhole);
+    }
+
+    private void Fill(IReadOnlyList<(AssetId Id, string Path)> all, bool isWhole)
+    {
+        (_pathById, _idByPath, _scanned) = (new(all.Count), new(all.Count, StringComparer.Ordinal), isWhole);
+        foreach (var (id, path) in all) Remember(id, path);
     }
 
     /// <summary>Follows a file or a folder that was moved with the <c>.uid</c> files in it, without looking at the disc. Where that
@@ -91,7 +120,12 @@ public sealed class AssetDatabase
         var (before, now) = (Plain(from), Plain(to));
         lock (_guard)
         {
-            if (!_scanned) return;
+            _meanwhile?.Add(Follow);
+            if (_scanned) Follow();
+        }
+
+        void Follow()
+        {
             var moved = _pathById.Where(asset => asset.Value.Equals(before, StringComparison.OrdinalIgnoreCase) || asset.Value.StartsWith(before + Separator, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var (id, path) in moved)
             {
@@ -114,25 +148,32 @@ public sealed class AssetDatabase
         lock (_guard)
         {
             relative = relative.Replace(Path.DirectorySeparatorChar, Separator);
+            _meanwhile?.Add(() => TryAdd(relative));
             if (_scanned && !relative.Split(Separator).SkipLast(1).Any(IsPassedOver) && File.Exists(Path.Combine(ProjectRoot, relative)) && ReadId(Path.Combine(ProjectRoot, relative + UidExtension)) is { } id) Remember(id, relative);
         }
     }
 
     private void ScanAll()
     {
-        _pathById.Clear();
-        _idByPath.Clear();
-        _scanned = true;
-        if (OverlayRoot is { } overlay && Directory.Exists(overlay)) Scan(overlay, overlay);
-        Scan(ProjectRoot, ProjectRoot);
+        lock (_guard) _meanwhile = [];
+        var found = new List<(AssetId Id, string Path)>();
+        if (OverlayRoot is { } overlay && Directory.Exists(overlay)) Scan(overlay, overlay, found);
+        Scan(ProjectRoot, ProjectRoot, found);
+        lock (_guard)
+        {
+            var meanwhile = _meanwhile;
+            _meanwhile = null;
+            Fill(found, isWhole: true);
+            foreach (var again in meanwhile!) again();
+        }
     }
 
-    private void Scan(string root, string folder)
+    private static void Scan(string root, string folder, List<(AssetId Id, string Path)> found)
     {
         foreach (var file in Directory.EnumerateFiles(folder, "*" + UidExtension))
         {
             var asset = file[..^UidExtension.Length];
-            if (File.Exists(asset) && ReadId(file) is { } id) Remember(id, Path.GetRelativePath(root, asset).Replace(Path.DirectorySeparatorChar, Separator));
+            if (File.Exists(asset) && ReadId(file) is { } id) found.Add((id, Path.GetRelativePath(root, asset).Replace(Path.DirectorySeparatorChar, Separator)));
         }
         foreach (var inner in Directory.EnumerateDirectories(folder))
         {
@@ -140,7 +181,7 @@ public sealed class AssetDatabase
             if (IsPassedOver(name)) continue;
             try
             {
-                Scan(root, inner);
+                Scan(root, inner, found);
             }
             catch (Exception gone) when (gone is IOException or UnauthorizedAccessException)
             {
@@ -178,22 +219,18 @@ public sealed class AssetDatabase
 
     /// <summary>The asset's path from the project's root, <c>art/hero.png</c>, or a part's,
     /// <c>models/robot.glb#animations</c>; null for an id no file has.</summary>
-    public string? RelativePathOf(AssetId id)
-    {
-        lock (_guard)
-        {
-            if (_parts.TryGetValue(id, out var part))
-                return FilePathOf(part.Owner) is { } owner ? owner + PartSeparator + part.Name : null;
-            return FilePathOf(id);
-        }
-    }
+    public string? RelativePathOf(AssetId id) =>
+        TryGetPart(id, out var owner, out var name) ? FilePathOf(owner) is { } path ? path + PartSeparator + name : null : FilePathOf(id);
 
     private string? FilePathOf(AssetId id)
     {
-        if (_pathById.TryGetValue(id, out var relative)) return relative;
-        if (_scanned) return null;
-        ScanAll();
-        return _pathById.GetValueOrDefault(id);
+        lock (_guard)
+        {
+            if (_pathById.TryGetValue(id, out var relative)) return relative;
+            if (_scanned) return null;
+        }
+        NeedAll();
+        lock (_guard) return _pathById.GetValueOrDefault(id);
     }
 
     /// <summary>Keeps a part of <paramref name="owner"/> an importer made, and gives its id: the same for the same
@@ -251,9 +288,7 @@ public sealed class AssetDatabase
     /// <summary>Where the asset is on the disc, while the project is a folder; a shipped pack has no such place.</summary>
     public string? FileSystemPathOf(AssetId id)
     {
-        string? relative;
-        lock (_guard) relative = _parts.ContainsKey(id) ? null : FilePathOf(id);
-        if (relative is null) return null;
+        if (TryGetPart(id, out _, out _) || FilePathOf(id) is not { } relative) return null;
         var native = relative.Replace(Separator, Path.DirectorySeparatorChar);
         return OverlayRoot is { } overlay && Path.Combine(overlay, native) is var laidOver && File.Exists(laidOver) ? laidOver : Path.Combine(ProjectRoot, native);
     }
@@ -264,20 +299,20 @@ public sealed class AssetDatabase
     {
         var relative = WithoutScheme(path);
         var split = relative.IndexOf(PartSeparator);
-        lock (_guard)
-        {
-            if (split < 0) return TryFindFileId(relative, out id);
-            id = TryFindFileId(relative[..split], out var owner) ? owner.Part(relative[(split + 1)..]) : AssetId.None;
-            return _parts.ContainsKey(id);
-        }
+        if (split < 0) return TryFindFileId(relative, out id);
+        id = TryFindFileId(relative[..split], out var owner) ? owner.Part(relative[(split + 1)..]) : AssetId.None;
+        lock (_guard) return _parts.ContainsKey(id);
     }
 
     private bool TryFindFileId(string relative, out AssetId id)
     {
-        if (_idByPath.TryGetValue(relative, out id)) return true;
-        if (_scanned) return false;
-        ScanAll();
-        return _idByPath.TryGetValue(relative, out id);
+        lock (_guard)
+        {
+            if (_idByPath.TryGetValue(relative, out id)) return true;
+            if (_scanned) return false;
+        }
+        NeedAll();
+        lock (_guard) return _idByPath.TryGetValue(relative, out id);
     }
 
     /// <summary>The asset's id, made and written into a new <c>.uid</c> file beside it when it has none: an author's
@@ -291,7 +326,11 @@ public sealed class AssetDatabase
         var id = new AssetId(Uuid.Random());
         // One line: the id and a line end.
         File.WriteAllText(file + UidExtension, id + "\n");
-        lock (_guard) Remember(id, relative);
+        lock (_guard)
+        {
+            _meanwhile?.Add(() => Remember(id, relative));
+            Remember(id, relative);
+        }
         return id;
     }
 }

@@ -124,6 +124,14 @@ public sealed partial class AssetIndex
         }
     }
 
+    /// <summary>The id a file had when it was read, which its <c>.uid</c> file still says while that was not changed since; null where it has
+    /// to be read. So whoever goes through the project itself opens only the few that are others.</summary>
+    /// <param name="uidChanged">The last change of the <c>.uid</c> file, in universal time.</param>
+    public AssetId? IdWhen(string path, DateTime uidChanged)
+    {
+        lock (_guard) return _entries.TryGetValue(Inside(path), out var entry) && entry.Uid is { IsThere: true, IsUnsure: false } uid && uid.Changed == uidChanged ? entry.Id : null;
+    }
+
     public IndexedFile? Find(string path)
     {
         lock (_guard) return _entries.TryGetValue(Inside(path), out var entry) && entry.File.IsThere ? Shown(entry) : null;
