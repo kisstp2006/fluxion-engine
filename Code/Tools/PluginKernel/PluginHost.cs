@@ -34,6 +34,7 @@ public sealed class PluginHost : IDisposable
     private readonly Lock _turn = new();
     private PluginChoices _choices;
     private RowTable? _rows;
+    private Words? _words;
     private int _depth;
     private bool _unsettled = true, _changed;
 
@@ -66,6 +67,15 @@ public sealed class PluginHost : IDisposable
             lock (_turn) return [.. _problems];
         }
     }
+
+    /// <summary>The words of the plugins that are on, in the language asked for.</summary>
+    public Words Words => InTurn(() =>
+    {
+        if (_words is not null) return _words;
+        _words = Words.Of(Order, _options.Language, _options.UsersWords);
+        foreach (var problem in _words.Problems) NoteOnce(problem.PluginId, problem.Doing, problem.Fault);
+        return _words;
+    });
 
     /// <summary>The program's own way to what the plugins give.</summary>
     public IEditorContext Context => _program;
@@ -223,7 +233,7 @@ public sealed class PluginHost : IDisposable
 
     private bool RowsChanged()
     {
-        _rows = null;
+        (_rows, _words) = (null, null);
         return _changed = true;
     }
 

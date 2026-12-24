@@ -11,6 +11,7 @@ using Fluxion.Plugins.Kernel.Tests.Shared;
     ("order", OrderTests.Run),
     ("rows", HostTests.Run),
     ("faults", FaultTests.Run),
+    ("words", WordsTests.Run),
     ("speed", SpeedTests.Run),
 ];
 bool Wanted(string name) => args.Length == 0 || name.StartsWith(args[0], StringComparison.Ordinal);
