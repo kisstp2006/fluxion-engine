@@ -100,5 +100,12 @@ public sealed class ModelResource : IDisposable
         foreach (var name in PartNames()) assets.AddPart(owner, name);
     }
 
-    public void Dispose() => Model.Dispose();
+    /// <summary>What was kept of it beside it, its meshes, pictures, materials and clips: let go with it.</summary>
+    internal HeldResources Parts { get; } = new();
+
+    public void Dispose()
+    {
+        Parts.LetGo();
+        Model.Dispose();
+    }
 }
