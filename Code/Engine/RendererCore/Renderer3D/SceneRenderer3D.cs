@@ -817,6 +817,14 @@ public sealed partial class SceneRenderer3D : RenderLayer, IDisposable
         }
     }
 
+    /// <summary>Whether the depth of what is seen is kept beside each picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>,
+    /// for a tool to hide its own lines behind the world.</summary>
+    public bool DepthWanted { get; set; }
+
+    /// <summary>That depth, as large as the last picture and with near things at the greater numbers; none until one was drawn
+    /// with it wanted. The renderer makes another one for another size.</summary>
+    public Texture PictureDepth => _overlayDepth;
+
     private readonly GraphicsDevice _graphics;
     /// <summary>Whether the frame goes into a picture of <see cref="Render(GameWorld, ViewCamera3D, in RenderTarget)"/>, which
     /// nothing else is drawn over.</summary>
