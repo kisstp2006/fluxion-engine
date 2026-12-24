@@ -86,7 +86,12 @@ internal static partial class Program
         List<string> Until(string end)
         {
             var said = new List<string>();
-            while (said.Count == 0 || !said[^1].Contains(end)) said.Add(heard.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).Result ?? throw new Exception("the log ended: " + string.Join('\n', said)));
+            while (said.Count == 0 || !said[^1].Contains(end))
+            {
+                var line = heard.ReadLineAsync();
+                Check(line.Wait(TimeSpan.FromSeconds(20)) && line.Result is not null, $"nothing with \"{end}\" is heard: " + string.Join('\n', said));
+                said.Add(line.Result!);
+            }
             return said;
         }
         System.Console.Write("one ");
