@@ -116,6 +116,20 @@ using (var application = NewApplication("Renderer2D", "UI"))
         Go();
         Check(!plain.AsSpan().SequenceEqual(graphics.ReadPixels()) && subtitles.Lines.Count == 2, "a game may draw them itself");
         subtitles.Draws = true;
+        // How high the letters of the speaker's red name are, in pixels.
+        int LettersHeight()
+        {
+            var pixels = graphics.ReadPixels();
+            var rows = Enumerable.Range(0, pixels.Length / 4).Where(pixel => pixels[pixel * 4] > 200 && pixels[pixel * 4 + 1] < 40).Select(pixel => pixel / (int)graphics.Width).ToArray();
+            return rows.Length == 0 ? 0 : rows[^1] - rows[0] + 1;
+        }
+        Go();
+        var onScreen = LettersHeight();
+        application.Plugins.Settings<UISettings>().LeastHeadsetFontSize = 44;
+        graphics.DrawFlatApart(graphics.Width, graphics.Height);
+        Go();
+        Check(onScreen > 0 && LettersHeight() > onScreen * 1.7f, $"in a headset they are no smaller than the interface's letters: {onScreen} and {LettersHeight()} pixels");
+        graphics.DrawFlatInWindow();
     }
     subtitles.PlayerLevel = SubtitleLevel.Off;
     Go();
