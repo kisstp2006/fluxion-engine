@@ -7,7 +7,9 @@ using Fluxion.Core.Plugins;
 using Fluxion.Core.Resources;
 using Fluxion.Core.Scenes;
 using Fluxion.Core.Spatial;
+using Fluxion.Core.Threading;
 using Fluxion.Core.World;
+using Fluxion.Import;
 using Fluxion.Renderer3D;
 
 namespace Fluxion.Plugins.Import;
@@ -33,15 +35,26 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
 {
     private const char Folder = '/';
 
+    /// <summary>A model is read again when its file changes or how it is brought in; its parts, which are named in it, with it.</summary>
+    public override bool Reloads(string part) => part.Length == 0;
+
     protected override ModelResource Decode(byte[] bytes, string path)
     {
-        var settings = files.TryReadBytes(path + ModelImportSettings.Extension, out var json)
-            ? ModelImportSettings.Parse(json) : new ModelImportSettings();
+        var settings = ImportFile.Read<ModelImportSettings>(files, path);
         var folder = path.LastIndexOf(Folder) is var slash and >= 0 ? path[..(slash + 1)] : "";
-        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn);
+        var given = new (string Name, Picture Picture)?[0];
+        bool[] GiveTo(ImportedModel read)
+        {
+            given = drawn && pictures is not null && settings.Textures.Length > 0 ? PicturesFor(read, settings, pictures, path) : new (string, Picture)?[read.Images.Count];
+            return Array.ConvertAll(given, picture => picture is not null);
+        }
+        var model = ModelImporter.Import(bytes, settings, uri => ReadBeside(folder, uri), path, forRenderer: drawn, pictures?.Limits ?? default, GiveTo,
+            ClipsOf(settings, path));
         if (!drawn) return model;
-        if (pictures is not null && settings.Materials.Count > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
-        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, given => given.Read));
+        if (pictures is not null && settings.Materials.Length > 0) model.GivenMaterials = GivenTo(model.Model, settings, pictures, path);
+        if (settings.Shading == ModelShading.Toon && model.Model.Materials.Count(IsMoreThanToonShows) is > 0 and var count)
+            Log.Warning($"{path}: drawn as toon, the metal, the coat and what goes through {count} of its materials do not show");
+        model.Drawing = ModelMeshes3D.Prepare(model.Model, Array.ConvertAll(model.GivenMaterials, material => material.Read), settings.Shading, given);
         renderer?.Ready(model.Drawing);
         model.Renderer = renderer;
         // The renderer keeps its own of every picture: the importer's are given back.
@@ -49,14 +62,48 @@ public sealed class ModelLoader(GameFiles files, ResourceManager resources, bool
         return model;
     }
 
+    private static bool IsMoreThanToonShows(ModelMaterial material) =>
+        !material.HasMtoon && (material.Pbr.Metallic > 0 || (material.Pbr.Extensions & (MaterialExtensions.Clearcoat | MaterialExtensions.Transmission | MaterialExtensions.Iridescence)) != 0);
+
+    /// <summary>The <c>.anim</c> library the settings give the model instead of its own; null for its own.</summary>
+    private string? ClipsOf(ModelImportSettings settings, string path)
+    {
+        if (settings.Animations.Length == 0) return null;
+        if (files.TryReadText(settings.Animations, out var text)) return text;
+        Log.Warning($"{path}: the animations {settings.Animations} its import gives it are not there, and it plays its own");
+        return null;
+    }
+
+    /// <summary>The picture files the settings give in the places of the model's own pictures, by the names they are kept by, so
+    /// that every model given one shares it; none for its own.</summary>
+    private (string Name, Picture Picture)?[] PicturesFor(ImportedModel model, ModelImportSettings settings, PictureFiles pictures, string path)
+    {
+        var given = new (string Name, Picture Picture)?[model.Images.Count];
+        var uses = ModelMeshes3D.UsesOf(model);
+        Parallel.For(0, given.Length, BackgroundWork.SharedAlike, image =>
+        {
+            if (settings.PictureFor(model.Images[image].Name, image) is not { } named) return;
+            var file = files.Assets.PathOf(named) ?? named;
+            try
+            {
+                given[image] = (PictureFiles.NameOf(file, uses[image]), pictures.Read(file, uses[image]));
+            }
+            catch (Exception problem) when (problem is IOException or Fluxion.Image.ImageException or Fluxion.Vfs.VfsException)
+            {
+                Log.Warning($"{path}: the picture {file} its import gives it is left out, and its own is drawn: {problem.Message}");
+            }
+        });
+        return given;
+    }
+
     /// <summary>The material files the settings give the model's materials, read here with their pictures so that the
     /// game's thread finds them ready.</summary>
-    private (string? Path, MaterialFile? Read)[] GivenTo(Fluxion.Import.ImportedModel model, ModelImportSettings settings, PictureFiles pictures, string path)
+    private (string? Path, MaterialFile? Read)[] GivenTo(ImportedModel model, ModelImportSettings settings, PictureFiles pictures, string path)
     {
         var given = new (string? Path, MaterialFile? Read)[model.Materials.Count];
         for (var material = 0; material < given.Length; material++)
         {
-            if (!settings.Materials.TryGetValue(model.Materials[material].Name, out var named)) continue;
+            if (settings.MaterialFor(model.Materials[material].Name) is not { } named) continue;
             if (files.TryReadBytes(named, out var bytes)) given[material] = (named, MaterialFile.Read(bytes, named, pictures, files));
             else Log.Warning($"{path}: the material {named} its import gives {model.Materials[material].Name} is not there");
         }

@@ -19,7 +19,7 @@ public readonly record struct PictureLimits(int MaxSize = 0, bool Uncompressed =
     public static PictureLimits Of(RenderingSettings settings) => new(settings.TextureMaxSize, !settings.TextureCompression);
 
     /// <summary>What a picture is kept at that says this of itself.</summary>
-    internal PictureLimits With(PictureCompression compression, int maxSize) =>
+    public PictureLimits With(PictureCompression compression, int maxSize) =>
         new(maxSize > 0 ? maxSize : MaxSize, compression == PictureCompression.Project ? Uncompressed : compression == PictureCompression.Uncompressed);
 }
 
@@ -41,7 +41,8 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
 
     private readonly ConcurrentDictionary<(string Path, PictureUse Use, PictureFilter Filter), WeakReference<Lazy<Picture>>> _read = new();
 
-    internal PictureLimits Limits => limits;
+    /// <summary>What the project says of every picture.</summary>
+    public PictureLimits Limits => limits;
 
     /// <summary>The picture at <paramref name="path"/> read as <paramref name="use"/> says; throws for a file that is not
     /// there or cannot be decoded. <paramref name="filter"/> is what the material says, which goes before the picture's own
@@ -79,7 +80,7 @@ public sealed class PictureFiles(GameFiles files, PictureLimits limits = default
         var made = PictureCache.Of(bytes, MadeAs(bytes, use, asked), () => Made(bytes, name, use, sampling, asked));
         return new Picture(made.Width, made.Height, made.Format, made.Levels)
         {
-            Name = name, Sampling = sampling, Source = ForArray ? bytes : null,
+            Name = name, Sampling = sampling, IsOfFile = true, Source = ForArray ? bytes : null,
             Layer = ForArray ? PictureCache.Of(bytes, MaterialTable.LayerName, () => MaterialTable.LayerOf(bytes, name)).Levels : null,
         };
     }

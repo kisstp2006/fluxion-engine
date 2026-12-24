@@ -154,7 +154,7 @@ internal static class AnimatorCharacterTests
         Directory.CreateDirectory(models);
         File.Copy(Path.Combine(AppContext.BaseDirectory, "animated.fbx"), Path.Combine(models, "person.fbx"), overwrite: true);
         File.WriteAllText(Path.Combine(models, "person.fbx.uid"), PersonUid);
-        File.WriteAllText(Path.Combine(models, "person.fbx" + ModelImportSettings.Extension),
+        File.WriteAllText(Path.Combine(models, "person.fbx" + ImportFile.Extension),
             """{ "humanoid_bones": { "hips": "Root", "spine": "Mid", "chest": "Tip" } }""");
         var (application, world) = Apps.QuarterSecondApp();
         var model = application.Resources.Get(application.Resources.Load<ModelResource>(AssetId.Parse(PersonUid)))!;

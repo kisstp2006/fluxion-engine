@@ -217,6 +217,8 @@ public sealed class Picture
     internal GpuPlaces Places;
     /// <summary>It as a layer of the materials' picture array, where it was made ahead (<see cref="SceneRenderer3D.Ready"/>).</summary>
     internal byte[][]? Layer { get; set; }
+    /// <summary>Whether it was read from a file of its own, which says how it is read between its texels.</summary>
+    internal bool IsOfFile { get; init; }
     /// <summary>What read it from its file, kept as long as it is (<see cref="PictureFiles"/>).</summary>
     internal object? Reading { get; set; }
     /// <summary>Told when the last who loaded it lets it go.</summary>

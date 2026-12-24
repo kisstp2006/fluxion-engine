@@ -55,6 +55,9 @@ public sealed class ModelResource : IDisposable
     /// <summary>Whether its meshes keep light from what is behind them, as its <c>.import</c> says.</summary>
     public bool CastShadow { get; internal init; } = true;
 
+    /// <summary>What light does with its materials, as its <c>.import</c> says.</summary>
+    public ModelShading Shading { get; internal init; }
+
     /// <summary>The material files its materials are drawn with, by its materials' places, none for its own; and those
     /// files read with their pictures on the loading thread, until the materials are made.</summary>
     internal (string? Path, MaterialFile? Read)[] GivenMaterials { get; set; } = [];
@@ -103,8 +106,22 @@ public sealed class ModelResource : IDisposable
     /// <summary>What was kept of it beside it, its meshes, pictures, materials and clips: let go with it.</summary>
     internal HeldResources Parts { get; } = new();
 
+    /// <summary>How many are making entities of it, some of them over many frames: it is freed once the last is done, though
+    /// another took its place.</summary>
+    private int _makers;
+    private bool _isLetGo;
+
+    internal void BeginMaking() => _makers++;
+
+    internal void EndMaking()
+    {
+        if (--_makers == 0 && _isLetGo) Dispose();
+    }
+
     public void Dispose()
     {
+        _isLetGo = true;
+        if (_makers > 0) return;
         Parts.LetGo();
         Model.Dispose();
     }
