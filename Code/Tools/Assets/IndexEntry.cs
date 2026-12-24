@@ -24,6 +24,8 @@ internal sealed record IndexEntry(string Path)
     public AssetId Id { get; init; }
     /// <summary>What was read in the file; for one that is gone, what it was.</summary>
     public UInt128 Content { get; init; }
+    /// <summary>As <see cref="ReadFile.Sample"/>; what it was, for one that is gone.</summary>
+    public UInt128 Sample { get; init; }
     public bool IsData { get; init; }
     public AssetName[] Names { get; init; } = [];
     public AssetName[] ImportNames { get; init; } = [];

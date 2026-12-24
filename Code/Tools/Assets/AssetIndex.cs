@@ -264,11 +264,11 @@ public sealed partial class AssetIndex
         bool IsFolder(AssetName name) => name.Kind == UseKind.Path && (name.Text.Length == 0 || Directory.Exists(WholePath(name.Text)));
     }
 
-    /// <summary>Whether a file that came is the one that went: it came no earlier, and is the same by its size and by its time
-    /// or its text.</summary>
+    /// <summary>Whether a file that came is the one that went: it came no earlier and has the same text, or for one that is
+    /// no text the same size, time and pieces.</summary>
     private static bool IsMoved(IndexEntry gone, IndexEntry file) =>
         gone.Last.IsThere && gone.Last.Size > 0 && file.Since >= gone.Since && file.File.Size == gone.Last.Size
-        && (file.File.Time == gone.Last.Time || gone.Content != 0 && file.Content == gone.Content);
+        && file.Content == gone.Content && file.Sample == gone.Sample && (gone.Content != 0 || gone.Sample != 0 && file.File.Time == gone.Last.Time);
 
     /// <summary>Puts right what <see cref="Problems"/> told: a copy gets an id of its own, and a <c>.uid</c> file goes to where its
     /// asset is now, with the import settings. A problem that is another by now is passed over. For an id nobody knows the owner of,
