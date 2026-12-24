@@ -20,6 +20,12 @@ public abstract class SceneBeside(string key)
     /// <summary>Reads the key's value, from the token <paramref name="json"/> is at to the one it ends at.</summary>
     public abstract void Read(SceneReader reader, EntityId entity, ref Utf8JsonReader json);
 
+    /// <summary>Reads only some of the value's fields, as after a brush changed a few chunks of a large tile map; the others stay as
+    /// they are.</summary>
+    /// <param name="order">All the fields the value has now, in their order, where some came or went; null where none did.</param>
+    /// <returns>Whether it is done; false for one that can only be read whole.</returns>
+    public virtual bool ReadSome(SceneReader reader, EntityId entity, ref Utf8JsonReader json, IReadOnlyList<string>? order) => false;
+
     public static void Add(SceneBeside beside)
     {
         lock (Guard) _all = [.. _all.Where(held => held.Key != beside.Key), beside];
