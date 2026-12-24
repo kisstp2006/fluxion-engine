@@ -137,27 +137,11 @@ internal sealed class ProbeStir3D
 
     private void LookAtLights(GameWorld world)
     {
-        foreach (var chunk in world.Entities.Query<Transform3D, DirectionalLight3D>())
-        {
-            var lights = chunk.Column<DirectionalLight3D>(1);
-            for (var row = 0; row < lights.Length; row++) Look(world, null, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, PointLight3D>())
-        {
-            var lights = chunk.Column<PointLight3D>(1);
-            for (var row = 0; row < lights.Length; row++) Look(world, lights[row].Range, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, SpotLight3D>())
-        {
-            var lights = chunk.Column<SpotLight3D>(1);
-            for (var row = 0; row < lights.Length; row++) Look(world, lights[row].Range, lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
-        }
-        foreach (var chunk in world.Entities.Query<Transform3D, AreaLight3D>())
-        {
-            var lights = chunk.Column<AreaLight3D>(1);
-            for (var row = 0; row < lights.Length; row++)
-                Look(world, lights[row].Range + MathF.Max(lights[row].Width, lights[row].Height), lights[row], chunk.Entities[row], chunk.Column<Transform3D>(0)[row]);
-        }
+        var transforms = world.ModuleOrAdd<Transforms3D>();
+        LookAt<DirectionalLight3D>(world, transforms, static _ => null);
+        LookAt<PointLight3D>(world, transforms, static light => light.Range);
+        LookAt<SpotLight3D>(world, transforms, static light => light.Range);
+        LookAt<AreaLight3D>(world, transforms, static light => light.Range + MathF.Max(light.Width, light.Height));
         foreach (var (entity, light) in _lights)
         {
             if (light.Seen == _frame) continue;
@@ -169,12 +153,24 @@ internal sealed class ProbeStir3D
         _gone.Clear();
     }
 
-    /// <summary>Whether a light, reaching so far (everywhere for a sun), is as it was the frame before.</summary>
-    private void Look<T>(GameWorld world, float? range, T settings, EntityId entity, in Transform3D local) where T : struct
+    /// <summary>Every light of a kind, reaching as far as <paramref name="reach"/> says: everywhere for none.</summary>
+    private void LookAt<TLight>(GameWorld world, Transforms3D transforms, Func<TLight, float?> reach) where TLight : unmanaged
     {
-        if (!world.ModuleOrAdd<Transforms3D>().TryResolve(entity, local, world.Time.Alpha, out var at)) return;
+        foreach (var chunk in world.Entities.Query<Transform3D, TLight>())
+        {
+            var places = chunk.Column<Transform3D>(0);
+            var lights = chunk.Column<TLight>(1);
+            var entities = chunk.Entities;
+            for (var row = 0; row < lights.Length; row++)
+                if (transforms.TryResolve(entities[row], places[row], world.Time.Alpha, out var at)) Look(reach(lights[row]), lights[row], entities[row], at);
+        }
+    }
+
+    /// <summary>Whether a light, reaching so far (everywhere for a sun), is as it was the frame before.</summary>
+    private void Look<TLight>(float? range, TLight settings, EntityId entity, in Transform3D at) where TLight : unmanaged
+    {
         var hash = new HashCode();
-        hash.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(ref settings)));
+        hash.AddBytes(MemoryMarshal.AsBytes(new ReadOnlySpan<TLight>(ref settings)));
         hash.Add(at.Position);
         hash.Add(at.Rotation);
         var print = hash.ToHashCode();
