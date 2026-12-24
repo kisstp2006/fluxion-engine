@@ -90,7 +90,7 @@ public sealed partial class SceneReader
         _within = within;
         _problems = options.Problems;
         _isInside = within.Count > 1;
-        (_instance, _into, _scope) = (instance, into, scope ?? new SceneScope(instance));
+        (_instance, _into, _scope) = (instance, into, scope ?? new SceneScope(instance) { Source = source });
     }
 
     public GameWorld World { get; }
@@ -109,7 +109,7 @@ public sealed partial class SceneReader
     {
         if (options.WithoutCode) world.ModuleOrAdd<SceneKept>().WithoutCode = true;
         var spawned = new List<EntityId>();
-        var reader = new SceneReader(world, options, source, spawned, [source], options.Instance);
+        var reader = new SceneReader(world, options, source, spawned, [source], options.Instance) { _links = options is { LayersByDistance: true, Problems: null } ? [] : null };
         try
         {
             fixed (byte* whole = json)
@@ -118,6 +118,7 @@ public sealed partial class SceneReader
                 reader.FindAll();
                 foreach (var _ in reader.MakeAll(options.Parent)) { }
             }
+            if (reader._links is { Count: > 0 } links && world.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
             return reader.Roots;
         }
         catch
@@ -265,39 +266,59 @@ public sealed partial class SceneReader
     {
         var count = _found.Count;
         var steps = 2f * count;
-        var root = _instance is null ? -1 : RootOf(UuidsInFile());
+        var root = _instance is null || _isLayerComing ? -1 : RootOf(UuidsInFile());
         if (_instance is null && ListsProblems) UuidsInFile();
+        FindLayers(root);
         var places = new EntityId[count];
         for (var index = 0; index < count; index++)
         {
-            var (fileUuid, isRoot) = (_found[index].Uuid, index == root);
-            _entityIndex = _found[index].Index;
-            var into = isRoot ? _into : default;
-            var wanted = WorldUuidOf(fileUuid, isRoot);
-            if (_found[index].Instance is { } path)
-            {
-                if (wanted.IsNil) wanted = EntityTree.NewUuid();
-                var made = new InstanceMade { Root = into };
-                if (ListsProblems) ReadInstanceOrNone(path, wanted, made);
-                else
-                    foreach (var _ in ReadInstance(path, wanted, made)) yield return index / steps;
-                places[index] = made.Root;
-                AddParts(made.Parts, fileUuid, isRoot);
-            }
+            if (_isHung.Contains(index)) continue;
+            if (MakeOne(index, index == root, places) is not { } making) yield return index / steps;
             else
-            {
-                places[index] = into.IsNone ? SpawnEmpty(wanted) : into;
-                if (_instance is not null) Parts.Add(new(places[index], isRoot ? null : InstanceSteps.Of(fileUuid, null)));
-                yield return index / steps;
-            }
-            if (!fileUuid.IsNil) _scope.Entities[fileUuid] = places[index];
+                foreach (var _ in making) yield return index / steps;
         }
+        if (_hung.Count > 0) MakeHungThatCan(root, places);
+        var layerScenes = new List<(int Index, List<EntityId> Made)>();
+        if (_layers.Count > 0) MakeLayerScenes(places, layerScenes);
+        if (root >= 0) _scope.Root = places[root];
+        var rootsHangFrom = root < 0 ? parent : places[root];
         for (var index = 0; index < count; index++)
         {
-            if (!ReadEntityAt(index, places[index], root < 0 ? parent : index == root ? default : places[root])) Roots.Add(places[index]);
+            if (places[index].IsNone) continue;
+            var hangsFrom = index == root ? default : rootsHangFrom;
+            var hangs = IsLeftOut(index) ? ReadOutline(index, places[index], hangsFrom) : ReadEntityAt(index, places[index], hangsFrom);
+            if (!hangs) Roots.Add(places[index]);
             yield return (count + index) / steps;
         }
         _entityIndex = -1;
+        if (_layers.Count > 0) HandOverLayers(places, layerScenes);
+    }
+
+    /// <summary>Makes the entity at <paramref name="index"/> with its UUID and nothing else, at once; an instance step by step, by
+    /// what this gives.</summary>
+    private IEnumerable<float>? MakeOne(int index, bool isRoot, EntityId[] places)
+    {
+        _entityIndex = _found[index].Index;
+        var fileUuid = _found[index].Uuid;
+        var into = isRoot || _isLayerComing && index == 0 ? _into : default;
+        var wanted = WorldUuidOf(fileUuid, isRoot);
+        if (_found[index].Instance is { } path && !IsLeftOut(index)) return Noted(index, MakeInstanceAt(index, path, wanted.IsNil ? EntityTree.NewUuid() : wanted, into, isRoot, places));
+        places[index] = into.IsNone ? SpawnEmpty(wanted) : into;
+        if (_instance is not null) Parts.Add(new(places[index], isRoot ? null : InstanceSteps.Of(fileUuid, null)));
+        if (!fileUuid.IsNil) _scope.Entities[fileUuid] = places[index];
+        return null;
+    }
+
+    private IEnumerable<float> MakeInstanceAt(int index, string path, Uuid wanted, EntityId into, bool isRoot, EntityId[] places)
+    {
+        var made = new InstanceMade { Root = into };
+        if (ListsProblems) ReadInstanceOrNone(path, wanted, made);
+        else
+            foreach (var step in ReadInstance(path, wanted, made)) yield return step;
+        places[index] = made.Root;
+        var fileUuid = _found[index].Uuid;
+        AddParts(made.Parts, fileUuid, isRoot);
+        if (!fileUuid.IsNil) _scope.Entities[fileUuid] = made.Root;
     }
 
     private Uuid WorldUuidOf(Uuid fileUuid, bool isRoot) =>
@@ -459,7 +480,7 @@ public sealed partial class SceneReader
             throw new SceneException($"{_source}: \"{path}\" is an instance of itself, and would never end");
         try
         {
-            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root);
+            var inner = new SceneReader(World, _options, path, _spawned, _within, uuid, made.Root) { _links = _links };
             foreach (var step in inner.ReadText(BytesOf(files, path), default)) yield return step;
             (made.Root, made.Parts) = (inner.Roots[0], inner.Parts);
             World.ModuleOrAdd<SceneKept>().MarkInstance(made.Root, path, made.Parts);
@@ -474,7 +495,7 @@ public sealed partial class SceneReader
     {
         try
         {
-            return files.ReadBytes(path);
+            return _options.Scenes?.GetValueOrDefault(path) ?? files.ReadBytes(path);
         }
         catch (Exception missing) when (missing is IOException or Fluxion.Vfs.VfsException or KeyNotFoundException)
         {
@@ -585,13 +606,17 @@ public sealed partial class SceneReader
             }
             (_component, _item, _nested) = ("", -1, "");
         }
-        if (on is { } given) World.Tree.SetEnabled(entity, given);
+        if (on is not { } given) return;
+        // A layer on its way is hidden until all of it is there.
+        if (World.TryGetModule<SceneLayers>(out var layers) && layers.IsHiding(entity)) layers.WhenShown(entity, given);
+        else World.Tree.SetEnabled(entity, given);
     }
 
     /// <summary>Reads the value of the entity's key <paramref name="json"/> is at, which is put in
     /// <paramref name="buffer"/> when it fits.</summary>
     private void ReadKey(ref Utf8JsonReader json, scoped Span<char> buffer, EntityId entity, bool instance, ref bool? on)
     {
+        _seen.Clear();
         ReadOnlySpan<char> name = json.ValueSpan.Length <= buffer.Length ? buffer[..json.CopyString(buffer)] : json.GetString();
         json.Read();
         switch (name)
@@ -721,7 +746,9 @@ public sealed partial class SceneReader
         {
             if (!ListsProblems)
             {
+                var start = json.TokenStartIndex;
                 ReadField(ref json, type, script);
+                if (HasSeenLinks) KeepLink(on.Id, null, script, start, in json);
                 continue;
             }
             var field = json;
@@ -1103,6 +1130,7 @@ public sealed partial class SceneReader
     {
         if (json.TokenType == JsonTokenType.Null) return default;
         var uuid = UuidOf(ref json, key);
+        if (_links is not null && !uuid.IsNil) _seen.Add(uuid);
         var entity = EntityOf(uuid);
         if (entity.IsNone && !uuid.IsNil && ListsProblems) AddProblem(PlaceOf(key), $"no entity here has the UUID {uuid}", SceneProblemKind.MissingEntity);
         return entity;

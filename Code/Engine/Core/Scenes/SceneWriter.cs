@@ -50,6 +50,7 @@ public sealed partial class SceneWriter
     {
         World.Tree.PlaceTheRest();
         _scripts = World.TryGetModule<Scripts>(out var scripts) ? scripts : null;
+        _layers = World.TryGetModule<SceneLayers>(out var layers) ? layers : null;
         if (World.TryGetModule<SceneKept>(out var kept))
         {
             _kept = kept;
@@ -63,6 +64,7 @@ public sealed partial class SceneWriter
         finally
         {
             foreach (var holder in _holders) World.Tree.Destroy(holder);
+            _held.LetGo();
         }
     }
 
@@ -80,6 +82,7 @@ public sealed partial class SceneWriter
                 if (!_holders.Contains(root.Id)) WriteBranch(root.Id, writeParent: false);
             }
         else WriteBranch(_options.Root, writeParent: false);
+        WriteHungAway();
         Json.WriteEndArray();
         Json.WriteEndObject();
         Json.Flush();
@@ -87,9 +90,11 @@ public sealed partial class SceneWriter
 
     private void WriteBranch(EntityId entity, bool writeParent)
     {
+        if (_layers?.IsHalfMade(entity) == true) return;
         if (_kept?.IsInsideInstance(entity) != true)
         {
-            if (_kept?.InstanceOf(entity) is { } path && _templates.TryGetValue(path, out var template) && !template.IsNone) WriteInstance(entity, writeParent, path, template);
+            if (_layers?.AwayAt(entity) is { SceneFile: null, Scope.Instance: null } away) WriteAway(entity, writeParent, away);
+            else if (_kept?.InstanceOf(entity) is { } path && _templates.TryGetValue(path, out var template) && !template.IsNone) WriteInstance(entity, writeParent, path, template);
             else WriteEntity(entity, writeParent);
         }
         foreach (var child in World.Tree.ChildrenOf(entity)) WriteBranch(child.Id, writeParent: true);
@@ -122,7 +127,8 @@ public sealed partial class SceneWriter
         foreach (var (component, disabled) in _written)
         {
             Json.WritePropertyName(component.Name);
-            component.Write(this, entity, disabled);
+            if (HasEmptyLinks(entity, component.Name, null)) Filled(Captured(() => component.Write(this, entity, disabled), all: WritesAll), entity, component.Name, null).WriteTo(Json);
+            else component.Write(this, entity, disabled);
         }
         foreach (var beside in SceneBeside.All) beside.Write(this, entity);
         WriteScripts(entity);
@@ -163,7 +169,9 @@ public sealed partial class SceneWriter
         Json.WriteStartArray(ScriptsKey);
         if (scripts is not null)
             foreach (var script in scripts)
-                if (Writable(script)) WriteScript(script);
+                if (!Writable(script)) continue;
+                else if (HasEmptyLinks(entity, null, script)) Filled(Captured(() => WriteScript(script), all: WritesAll), entity, null, script).WriteTo(Json);
+                else WriteScript(script);
         foreach (var json in unknown) Json.WriteRawValue(json, skipInputValidation: true);
         Json.WriteEndArray();
     }

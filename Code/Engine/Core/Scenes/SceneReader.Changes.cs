@@ -104,7 +104,10 @@ public sealed partial class SceneReader
         var part = uuid.IsNil ? default : EntityOf(uuid);
         if (part.IsNone || part == root || !kept.IsInsideInstance(part) || !World.Tree.IsDescendantOf(part, root))
         {
-            kept.KeepChange(root, RawText(ref json));
+            var text = RawText(ref json);
+            kept.KeepChange(root, text);
+            // The part may be in a layer that is away, and is changed when it comes.
+            if (World.TryGetModule<SceneLayers>(out var layers) && layers.TakeChange(root, uuid, text, _scope)) return;
             // A part that is gone and was to be deleted leaves nothing to say.
             if (isDeleted) return;
             var gone = $"the instance has no part {(path.Length > 0 ? path : uuid.ToString())}, and what the scene changes in it is kept and does nothing";

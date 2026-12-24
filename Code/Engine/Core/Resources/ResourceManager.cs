@@ -183,8 +183,6 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         }
     }
 
-    internal bool IsKind(string path) => _kinds.ContainsKey(Path.GetExtension(KeyOf(path)));
-
     /// <summary>Loads the file <paramref name="key"/> is a part of, for its parts to be found.</summary>
     private bool TryLoadWhole(string key)
     {
@@ -223,6 +221,10 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
     public Handle<T> Load<T>(AssetId id) where T : class => Load<T>(id.ToString());
 
+    /// <summary>What takes note of each resource held from now on; null for nothing. Reading a part of a scene sets it, to let go of
+    /// what the part held when it goes.</summary>
+    internal HeldResources? Noting { get; set; }
+
     /// <summary>The resource at <paramref name="path"/>, read and made now if it is not yet: one already loading in
     /// the background is finished now. A file that cannot be had gives a handle in <see cref="ResourceState.Failed"/>.</summary>
     public Handle<T> Load<T>(string path) where T : class
@@ -234,11 +236,17 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         {
             store.At(slot).Holders++;
             FinishNow(store, slot);
-            return store.HandleAt(slot);
+            return Noted(store.HandleAt(slot));
         }
         slot = store.Open(key, IdOfKey(key));
         LoadNow(store, slot);
-        return store.HandleAt(slot);
+        return Noted(store.HandleAt(slot));
+    }
+
+    private Handle<T> Noted<T>(Handle<T> handle) where T : class
+    {
+        Noting?.Add(this, handle);
+        return handle;
     }
 
     /// <summary>The resource at <paramref name="path"/>, made of <paramref name="decoded"/> where it is not here yet: what its
@@ -261,7 +269,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             {
                 store.Fail(slot, failure.Message);
             }
-        return store.HandleAt(slot);
+        return Noted(store.HandleAt(slot));
     }
 
     /// <summary>One loading in the background waited for and made: read here where no loading thread has begun it.</summary>
@@ -303,7 +311,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         else slot = store.Open(key, IdOfKey(key));
         ref var entry = ref store.At(slot);
         (entry.Resource, entry.State, entry.Error) = (resource, ResourceState.Ready, null);
-        return store.HandleAt(slot);
+        return Noted(store.HandleAt(slot));
     }
 
     public Handle<T> LoadAsync<T>(AssetId id) where T : class => LoadAsync<T>(id.ToString());
@@ -320,7 +328,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
         if (store.TryFind(key, out var slot) || TryLoadWhole(key) && store.TryFind(key, out slot))
         {
             store.At(slot).Holders++;
-            return store.HandleAt(slot);
+            return Noted(store.HandleAt(slot));
         }
         slot = store.Open(key, IdOfKey(key));
         if (_pending == 0)
@@ -329,7 +337,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             _failed = 0;
         }
         _pending++;
-        var handle = store.HandleAt(slot);
+        var handle = Noted(store.HandleAt(slot));
         var decoding = new Decoding<T>(this, store, handle, key);
         store.At(slot).Decoding = decoding;
         BackgroundWork.Run(decoding.Execute);
@@ -385,7 +393,7 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
     /// <summary>One user fewer: the last lets the resource go, and every handle of it then finds nothing.</summary>
     public void Release<T>(Handle<T> handle) where T : class
     {
-        if (StoreOrNull<T>() is not { } store || store.SlotOf(handle) is not (var slot and >= 0)) return;
+        if (_disposed || StoreOrNull<T>() is not { } store || store.SlotOf(handle) is not (var slot and >= 0)) return;
         if (--store.At(slot).Holders == 0) store.Close(slot);
     }
 
@@ -408,6 +416,9 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
 
         /// <summary>Lets go of what was held of it while it was read, where another holds it by now.</summary>
         public abstract void LetGoIfShared();
+
+        /// <summary>Lets go of what was held of it, whether another holds it or not.</summary>
+        public abstract void LetGo();
     }
 
     private sealed class LoadingFile<T>(ResourceManager owner, Handle<T> handle, bool held) : LoadingFile where T : class
@@ -427,6 +438,12 @@ public sealed class ResourceManager : IDisposable, IScriptCurrent<ResourceManage
             if (!held || store.SlotOf(handle) is not (var slot and >= 0) || store.At(slot).Holders < 2) return;
             held = false;
             owner.Release(handle);
+        }
+
+        public override void LetGo()
+        {
+            if (held) owner.Release(handle);
+            held = false;
         }
     }
 

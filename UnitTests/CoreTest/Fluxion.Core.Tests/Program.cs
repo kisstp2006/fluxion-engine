@@ -377,6 +377,7 @@ internal static partial class Program
         ScenesWrittenAndRead();
         OldScenesRead();
         ChangesInsideInstances();
+        LayersComeAndGo();
         NewProjects();
         GraphicsCaptured();
         FlatLayersApart();

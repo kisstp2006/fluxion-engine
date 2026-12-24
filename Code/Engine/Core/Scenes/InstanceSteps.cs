@@ -26,6 +26,9 @@ internal sealed class InstanceSteps(byte[] step, InstanceSteps? next)
         return instance;
     }
 
+    /// <summary>These steps, and then <paramref name="inner"/>.</summary>
+    public InstanceSteps Then(InstanceSteps? inner) => new(Step, Next?.Then(inner) ?? inner);
+
     private byte[] Step { get; } = step;
     private InstanceSteps? Next { get; } = next;
 }

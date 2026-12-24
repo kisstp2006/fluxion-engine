@@ -27,6 +27,13 @@ public sealed class SceneLoadOptions
     /// <summary>Runs none of the game's code: no script is made, and no component of code that can be unloaded is put on.
     /// Their text is kept, in order, and written back; whether the game has them is not asked.</summary>
     public bool WithoutCode { get; init; }
+    /// <summary>Leaves out each <see cref="SceneLayer"/> that is made when a viewpoint is near, for the world's <see cref="SceneLayers"/>
+    /// to make: how a <see cref="Application.GameState"/> opens a scene. Without it, as a tool reads one, all layers are there.</summary>
+    public bool LayersByDistance { get; init; }
+    /// <summary>What takes in the files of a layer before it is made.</summary>
+    internal IReadOnlyList<ISceneReadier> Readiers { get; init; } = [];
+    /// <summary>Scenes that are read already, by the paths they are named by.</summary>
+    internal IReadOnlyDictionary<string, byte[]>? Scenes { get; init; }
 }
 
 /// <summary>How a scene is written.</summary>
@@ -91,6 +98,8 @@ public static class Scene
     internal const string ChangesKey = "changes";
     internal const string PathKey = "path";
     internal const string DeletedKey = "deleted";
+    internal const string LayerKey = "SceneLayer";
+    internal const string LayerSceneKey = "scene";
     internal const string ScriptsKey = "scripts";
     /// <summary>A legacy scene's component naming a <c>.flux</c> script asset, read through <see cref="SceneScriptSources"/>.</summary>
     internal const string LegacyScriptKey = "Script";
@@ -102,7 +111,7 @@ public static class Scene
     public static IReadOnlyList<Entity> Load(GameWorld world, ReadOnlySpan<byte> json, SceneLoadOptions? options = null, string source = "scene")
     {
         options ??= new SceneLoadOptions();
-        var files = options is { Files: { } project, Resources: { } resources } ? new SceneFiles(json, project, resources) : null;
+        var files = options is { Files: { } project, Resources: { } resources } ? new SceneFiles(json, project, resources, options.LayersByDistance) : null;
         files?.Finish();
         var roots = SceneReader.Read(world, json, options, source);
         files?.LetGo();
@@ -202,6 +211,30 @@ public sealed class SceneKept : WorldModule
             if (entity != root) _insideInstances[entity] = new(root, steps);
     }
 
+    /// <summary>Marks what a layer's own scene file made below <paramref name="layer"/>: it is of that file, and not written with the scene
+    /// that has the layer.</summary>
+    internal void MarkLayer(EntityId layer, List<EntityId> made)
+    {
+        foreach (var entity in made) _insideInstances[entity] = new(layer, null);
+    }
+
+    /// <summary>Marks parts that a layer in the instance <paramref name="root"/> brought, their steps counted from that root: they are
+    /// parts of the outermost instance around it.</summary>
+    internal void MarkLate(EntityId root, List<InstancePart> parts)
+    {
+        var isInside = TryPlaceOf(root, out var place);
+        foreach (var (entity, steps) in parts)
+            _insideInstances[entity] = isInside ? new(place.Entity, place.Steps?.Then(steps) ?? steps) : new(root, steps);
+    }
+
+    /// <summary>Forgets everything kept of an entity that stays.</summary>
+    internal void Forget(EntityId entity)
+    {
+        _unknown.Remove(entity);
+        _unknownScripts.Remove(entity);
+        _lostChanges.Remove(entity);
+    }
+
     /// <summary>Forgets what was kept of a script.</summary>
     internal void DropScript(EntityId entity, string json)
     {
@@ -213,6 +246,12 @@ public sealed class SceneKept : WorldModule
     {
         if (!_lostChanges.TryGetValue(root, out var kept)) _lostChanges[root] = kept = [];
         kept.Add(json);
+    }
+
+    /// <summary>Forgets such a change: its part has come.</summary>
+    internal void DropChange(EntityId root, string json)
+    {
+        if (_lostChanges.TryGetValue(root, out var kept)) kept.Remove(json);
     }
 
     /// <summary>The changes a scene makes in an instance to parts the instance no longer has, each as its JSON.</summary>
