@@ -139,7 +139,8 @@ public sealed partial class SceneReader
     /// <param name="json">Its text; null where the reader points at it already.</param>
     private IEnumerable<float> MakeOpened(byte[]? json, EntityId parent)
     {
-        if (json is null) FindAll();
+        if (json is null)
+            foreach (var step in FindAll()) yield return step;
         foreach (var step in json is null ? MakeAll(parent) : ReadText(json, parent)) yield return step;
         SayMissingParts();
         if (_links is { Count: > 0 } links && World.TryGetModule<SceneLayers>(out var layers)) layers.Take(links);
@@ -248,7 +249,8 @@ public sealed partial class SceneReader
         var held = GCHandle.Alloc(json, GCHandleType.Pinned);
         try
         {
-            FindAllIn(held, json.Length);
+            HoldText(held, json.Length);
+            foreach (var step in FindAll()) yield return step;
             foreach (var step in MakeAll(parent)) yield return step;
         }
         finally
@@ -258,11 +260,7 @@ public sealed partial class SceneReader
         }
     }
 
-    private unsafe void FindAllIn(GCHandle held, int length)
-    {
-        PointAt((byte*)held.AddrOfPinnedObject(), length);
-        FindAll();
-    }
+    private unsafe void HoldText(GCHandle held, int length) => PointAt((byte*)held.AddrOfPinnedObject(), length);
 
     private unsafe void LetGoOfText() => PointAt(null, 0);
 
@@ -277,26 +275,50 @@ public sealed partial class SceneReader
         public List<InstancePart> Parts = [];
     }
 
-    /// <summary>The first reading: the whole text checked, and where each entity is.</summary>
-    private void FindAll()
+    /// <summary>So many entities are found a step: a large scene's text takes a frame or more to read through.</summary>
+    private const int MostFoundAStep = 1000;
+
+    /// <summary>How far the first reading is: what a reader of the rest of the text begins with.</summary>
+    private struct FindingPlace
     {
+        public int Start;
+        public JsonReaderState State;
+        public bool IsBegun, IsInEntities;
+        public int Entity;
+    }
+
+    /// <summary>The first reading: the whole text checked, and where each entity is.</summary>
+    private IEnumerable<float> FindAll()
+    {
+        var place = new FindingPlace { State = new JsonReaderState(Options) };
+        while (FindMore(ref place)) yield return 0;
+    }
+
+    /// <summary>Goes on with the first reading; false at the end of the text.</summary>
+    private bool FindMore(ref FindingPlace place)
+    {
+        _entityStart = place.Start;
+        var json = new Utf8JsonReader(Whole[place.Start..], isFinalBlock: true, place.State);
         try
         {
-            var json = new Utf8JsonReader(Whole, Options);
-            if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
-            var header = json;
-            if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
-                throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
-            if (!header.TryGetInt32(out var given) || given != Scene.Version)
-                throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
-            while (NextField(ref json))
+            if (!place.IsBegun) CheckHeader(ref json);
+            place.IsBegun = true;
+            while (place.IsInEntities || NextField(ref json))
             {
-                if (json.ValueTextEquals(EntitiesKey))
+                if (place.IsInEntities || json.ValueTextEquals(EntitiesKey))
                 {
-                    json.Read();
-                    FindEntities(ref json, _found);
+                    if (!place.IsInEntities)
+                    {
+                        json.Read();
+                        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
+                    }
+                    place.IsInEntities = FindEntities(ref json, ref place);
+                    if (!place.IsInEntities) continue;
+                    place.Start += (int)json.BytesConsumed;
+                    place.State = json.CurrentState;
+                    return true;
                 }
-                else if (json.ValueTextEquals(AssetsKey))
+                if (json.ValueTextEquals(AssetsKey))
                 {
                     json.Read();
                     ReadAssets(ref json);
@@ -310,11 +332,22 @@ public sealed partial class SceneReader
             }
             // What follows the scene's object, which is nothing: the reader throws at anything else.
             json.Read();
+            return false;
         }
         catch (JsonException wrong)
         {
             throw new SceneException($"{_source}: {wrong.Message}");
         }
+    }
+
+    private void CheckHeader(ref Utf8JsonReader json)
+    {
+        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw Wrong("", "a scene, which is an object");
+        var header = json;
+        if (!Find(ref header, "fluxion_scene"u8) || header.TokenType != JsonTokenType.Number)
+            throw Wrong("", $"a scene, which says \"{Scene.Header}\": {Scene.Version}");
+        if (!header.TryGetInt32(out var given) || given != Scene.Version)
+            throw new SceneException($"{_source} is a scene of version {Encoding.UTF8.GetString(header.ValueSpan)}, and this reads version {Scene.Version}");
     }
 
     /// <summary>The second reading: every entity is made, with the UUID the file gives it, and then each is read. An instance's
@@ -413,12 +446,18 @@ public sealed partial class SceneReader
             : throw new SceneException($"{_source}: a scene made as an instance has one root, which the rest of it hangs from, and this has {roots.Count}");
     }
 
-    /// <summary>The first reading of the entities: each one's start, UUID, parent and source, the rest passed over.</summary>
-    private void FindEntities(ref Utf8JsonReader json, List<Found> found)
+    /// <summary>The first reading of some of the entities: each one's start, UUID, parent and source, the rest passed over; false at the
+    /// end of the list.</summary>
+    private bool FindEntities(ref Utf8JsonReader json, ref FindingPlace place)
     {
-        if (json.TokenType != JsonTokenType.StartArray) throw Wrong("", "the entities, which are a list");
-        for (var index = 0; NextItem(ref json); index++)
+        for (var most = place.Entity + MostFoundAStep; place.Entity < most; place.Entity++)
         {
+            if (!NextItem(ref json))
+            {
+                _entityIndex = -1;
+                return false;
+            }
+            var index = place.Entity;
             _entityIndex = index;
             _entity = default;
             if (json.TokenType != JsonTokenType.StartObject)
@@ -429,7 +468,7 @@ public sealed partial class SceneReader
                 json.Skip();
                 continue;
             }
-            var entity = new Found { Index = index, Start = (int)json.TokenStartIndex };
+            var entity = new Found { Index = index, Start = place.Start + (int)json.TokenStartIndex };
             while (NextField(ref json))
             {
                 if (!ListsProblems)
@@ -448,10 +487,10 @@ public sealed partial class SceneReader
                 }
                 _entity = entity.Uuid;
             }
-            entity.End = (int)json.BytesConsumed;
-            found.Add(entity);
+            entity.End = place.Start + (int)json.BytesConsumed;
+            _found.Add(entity);
         }
-        _entityIndex = -1;
+        return true;
     }
 
     /// <summary>Takes what the first reading finds of an entity from the key the reader is at.</summary>
