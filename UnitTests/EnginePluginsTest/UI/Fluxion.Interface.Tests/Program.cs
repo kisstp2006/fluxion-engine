@@ -257,6 +257,7 @@ if (args.Length > 1)
     application.RunFrame();
 }
 application.Graphics.SaveCapture(picture);
+LetterWeightTests.Run(application);
 ViewTests.Run(application, Path.GetDirectoryName(picture)!);
 StretchTests.Run(folder);
 ControlShaderTests.Run(Path.GetDirectoryName(picture)!);
