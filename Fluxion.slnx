@@ -37,6 +37,7 @@
   </Folder>
   <Folder Name="/Tools/">
     <Project Path="Code/Tools/AreaLobeFitter/Fluxion.AreaLobeFitter.csproj" />
+    <Project Path="Code/Tools/Assets/Fluxion.Assets.csproj" />
     <Project Path="Code/Tools/ComparePictures/Fluxion.ComparePictures.csproj" />
     <Project Path="Code/Tools/Export/Fluxion.Export.csproj" />
     <Project Path="Code/Tools/Generators/Fluxion.Core.Generators.csproj" />
@@ -50,6 +51,7 @@
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="UnitTests/EnginePluginsTest/Audio/Fluxion.Sound.Tests/Fluxion.Sound.Tests.csproj" />
+    <Project Path="UnitTests/ToolsTest/Fluxion.Assets.Tests/Fluxion.Assets.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.CodeDescription.Tests/Fluxion.CodeDescription.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.CodeWorker.Tests/Fluxion.CodeWorker.Tests.csproj" />
     <Project Path="UnitTests/ToolsTest/Fluxion.Export.Tests/Fluxion.Export.Tests.csproj" />
