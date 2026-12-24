@@ -123,6 +123,12 @@ public sealed class RenderingSettings
     public Fluxion.Rhi.Backend Backend = Fluxion.Rhi.Backend.Auto;
     /// <summary>What a frame starts from.</summary>
     public Color ClearColor = Color.Black;
+    /// <summary>The longest side a surface in 3D keeps a picture at, halved until it fits, where its <c>.import</c> does not say:
+    /// nought keeps every picture as large as its file.</summary>
+    public int TextureMaxSize;
+    /// <summary>Whether surfaces in 3D keep their pictures compressed, in a quarter of the memory, where a picture's
+    /// <c>.import</c> does not say.</summary>
+    public bool TextureCompression = true;
 }
 
 /// <summary>The fixed steps physics and the fixed systems run at.</summary>
