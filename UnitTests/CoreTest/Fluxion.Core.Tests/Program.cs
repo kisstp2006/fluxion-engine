@@ -430,6 +430,8 @@ internal static partial class Program
         ConnectionsKept();
         OldConnectionsKept();
         ConnectionsInInstances();
+        ConnectionsOfLayers();
+        ConnectionsFollow();
         ConnectionsAllocateNothing();
         FaultsListed();
         WrongScriptsPlayed();
