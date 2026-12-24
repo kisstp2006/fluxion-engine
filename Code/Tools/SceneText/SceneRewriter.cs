@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace Fluxion.SceneText;
+
+/// <summary>Changes one value in an entity's text, and leaves every byte it need not touch. What is added looks like
+/// what stands beside it.</summary>
+internal readonly struct SceneRewriter(string newLine)
+{
+    /// <summary>When more items than this come or go at once, a value is written anew as a whole: putting them in one by
+    /// one would take long.</summary>
+    private const int MostItemsMoved = 64;
+    /// <summary>A value nested deeper could make a file too deep to be read again.</summary>
+    private const int MostNesting = 32;
+    private const char LineBreak = '\n', CarriageReturn = '\r';
+
+    /// <summary>The order the engine writes an entity in, where a new part finds its place: the components stand together
+    /// behind the last of these, and the scripts behind them.</summary>
+    private static readonly string[] FirstParts = [SceneSyntax.Uuid, SceneSyntax.Parent, SceneSyntax.Name, "enabled", "groups", SceneSyntax.Instance, "removed"];
+    private const string LastPart = "scripts";
+
+    private readonly byte[] _newLine = Encoding.UTF8.GetBytes(newLine);
+
+    /// <summary>The bytes of one JSON value, without what may stand around it.</summary>
+    public static byte[] ValueOf(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        try
+        {
+            var reader = new Utf8JsonReader(bytes, SceneSyntax.Reading with { MaxDepth = MostNesting });
+            reader.Read();
+            var (start, end) = SceneSyntax.SkipValue(ref reader);
+            // Throws when anything but a comment follows.
+            reader.Read();
+            return bytes[start..end];
+        }
+        catch (JsonException wrong)
+        {
+            throw new ArgumentException($"{json} is not a value in JSON, where a text has quotes: {SceneSyntax.ReasonOf(wrong)}", wrong);
+        }
+    }
+
+    /// <summary>Gives the value at a path in the entity's object at <paramref name="start"/>. What is missing on the way is
+    /// made; the number behind a list's last item adds one.</summary>
+    public byte[] Set(byte[] text, int start, string path, byte[] value)
+    {
+        var names = SceneSyntax.Split(path);
+        for (var depth = 0; ; depth++)
+        {
+            var name = names[depth];
+            var items = SceneSyntax.ItemsAt(text, start) ?? throw new ArgumentException($"{path}: {names[depth - 1]} is a single value, with nothing inside");
+            if (items.IndexOf(name) is >= 0 and var index)
+            {
+                start = items.All[index].ValueStart;
+                if (depth == names.Length - 1) return Replace(text, start, items.All[index].ValueEnd, value);
+                continue;
+            }
+            if (items.IsList && name != $"{items.All.Count}") throw new ArgumentException($"{path}: the list has {items.All.Count} items, and no {name}");
+            for (var inner = names.Length - 1; inner > depth; inner--)
+            {
+                if (int.TryParse(names[inner], out _)) throw new ArgumentException($"{path}: there is no list {names[inner - 1]} yet; give the whole list");
+                value = [.. "{ "u8, .. Key(names[inner]), .. ": "u8, .. value, .. " }"u8];
+            }
+            return Add(text, items, name, value, depth == 0 ? PlaceOfPart(items, name) : items.All.Count);
+        }
+    }
+
+    /// <summary>Takes away the field or item at a path; the text as it is when there is none. An object keeps its brackets,
+    /// as an empty component is one with every field at its default.</summary>
+    public static byte[] Remove(byte[] text, int start, string path)
+    {
+        var names = SceneSyntax.Split(path);
+        if (names.Length > 1)
+        {
+            if (!SceneSyntax.TryFind(text, start, names.AsSpan(..^1), out var holder)) return text;
+            start = holder.ValueStart;
+        }
+        while (SceneSyntax.ItemsAt(text, start) is { } items && items.IndexOf(names[^1]) is >= 0 and var index)
+        {
+            text = RemoveAt(text, items, index);
+            // A key may be there twice, but the next item of a list only takes the number.
+            if (items.IsList) break;
+        }
+        return text;
+    }
+
+    /// <summary>Gives a value's lines the indent of the place they come to, and the file's line breaks.</summary>
+    public byte[] Fit(byte[] value, ReadOnlySpan<byte> indent)
+    {
+        var lines = Encoding.UTF8.GetString(value).Split(LineBreak);
+        if (lines.Length == 1) return value;
+        // The last line, which only closes the value, says how far in it stood where it came from.
+        var from = lines[^1][..^lines[^1].TrimStart().Length];
+        var fitted = new List<byte>(Encoding.UTF8.GetBytes(lines[0].TrimEnd(CarriageReturn)));
+        foreach (var line in lines.AsSpan(1))
+        {
+            fitted.AddRange(_newLine);
+            fitted.AddRange(indent);
+            fitted.AddRange(Encoding.UTF8.GetBytes((line.StartsWith(from, StringComparison.Ordinal) ? line[from.Length..] : line.TrimStart()).TrimEnd(CarriageReturn)));
+        }
+        return [.. fitted];
+    }
+
+    /// <summary>Puts a value in the place of another. Of two objects or lists only what differs is changed, so that a
+    /// colour on four lines with a new red is one line changed.</summary>
+    private byte[] Replace(byte[] text, int start, int end, byte[] value)
+    {
+        if (SceneSyntax.Same(text.AsMemory(start..end), value)) return text;
+        var (old, given) = (SceneSyntax.ItemsAt(text, start), SceneSyntax.ItemsAt(value, 0));
+        if (old is null || given is null || old.IsList != given.IsList || !IsNear(old, given))
+            return [.. text[..start], .. Fit(value, IndentAt(text, start)), .. text[end..]];
+        // From the last, so that the places of those before stay right.
+        for (var index = old.All.Count - 1; index >= 0; index--)
+        {
+            var item = old.All[index];
+            if (given.IndexOf(item.Name) is >= 0 and var same)
+                text = Replace(text, item.ValueStart, item.ValueEnd, value[given.All[same].ValueStart..given.All[same].ValueEnd]);
+            else text = RemoveAt(text, SceneSyntax.ItemsAt(text, start)!, index);
+        }
+        foreach (var item in given.All.Where(item => old.IndexOf(item.Name) < 0))
+        {
+            var items = SceneSyntax.ItemsAt(text, start)!;
+            text = Add(text, items, item.Name, value[item.ValueStart..item.ValueEnd], items.All.Count);
+        }
+        return text;
+    }
+
+    /// <summary>Whether two objects or lists share something, and so little comes or goes that it is done one by one.</summary>
+    private static bool IsNear(SceneItems old, SceneItems given)
+    {
+        var names = old.All.Select(item => item.Name).ToHashSet();
+        var shared = given.All.Count(item => names.Contains(item.Name));
+        return shared > 0 && old.All.Count - shared + given.All.Count - shared <= MostItemsMoved;
+    }
+
+    private byte[] Add(byte[] text, SceneItems items, string name, byte[] value, int index)
+    {
+        var (count, start) = (items.All.Count, items.EndBefore(index));
+        var gap = text.AsSpan(start..items.StartOf(index));
+        // The first item may stand on the line of the bracket, so where there is another, that one shows the way.
+        var neighbour = index > 1 || index == count ? index - 1 : index;
+        var separator = count == 0 ? " "u8 : SceneGaps.SeparatorOf(text.AsSpan(items.EndBefore(neighbour)..items.StartOf(neighbour)));
+        var (before, after) = SceneGaps.ForNewItem(gap, separator, index > 0, index < count);
+        if (gap.IsEmpty && count == 0) after = [(byte)' '];
+        var indent = SceneGaps.HasLineBreak(separator) ? SceneGaps.IndentOf(separator) : IndentAt(text, start);
+        byte[] key = items.IsList ? [] : [.. Key(name), .. count == 0 ? ": "u8 : ColonOf(text, items.All[neighbour])];
+        return [.. text[..start], .. before, .. key, .. Fit(value, indent), .. after, .. text[items.StartOf(index)..]];
+    }
+
+    private static byte[] RemoveAt(byte[] text, SceneItems items, int index)
+    {
+        var (start, end) = (items.EndBefore(index), items.StartOf(index + 1));
+        var item = items.All[index];
+        var gap = SceneGaps.WithoutItem(text.AsSpan(start..item.Start), text.AsSpan(item.ValueEnd..end), index > 0, index + 1 < items.All.Count);
+        return [.. text[..start], .. gap, .. text[end..]];
+    }
+
+    /// <summary>Where a new part of an entity comes: behind the last of its kind, else behind what the engine writes before it.</summary>
+    private static int PlaceOfPart(SceneItems items, string name)
+    {
+        var rank = RankOf(name);
+        var same = items.All.FindLastIndex(item => RankOf(item.Name) == rank);
+        return (same >= 0 ? same : items.All.FindLastIndex(item => RankOf(item.Name) < rank)) + 1;
+
+        static int RankOf(string name)
+        {
+            var first = Array.IndexOf(FirstParts, name);
+            return first >= 0 ? first : FirstParts.Length + (name == LastPart ? 1 : 0);
+        }
+    }
+
+    private static byte[] Key(string name) => [(byte)'"', .. JsonEncodedText.Encode(name, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).EncodedUtf8Bytes, (byte)'"'];
+
+    /// <summary>The colon as it is written beside, with the spaces about it.</summary>
+    private static ReadOnlySpan<byte> ColonOf(byte[] text, SceneItem item)
+    {
+        var colon = text.AsSpan(item.KeyEnd..item.ValueStart);
+        return colon.IndexOfAnyExcept(" :"u8) < 0 ? colon : ": "u8;
+    }
+
+    /// <summary>The indent of the line a place is on.</summary>
+    public static ReadOnlySpan<byte> IndentAt(ReadOnlySpan<byte> text, int place)
+    {
+        var line = text[(text[..place].LastIndexOf((byte)LineBreak) + 1)..];
+        return line[..Math.Max(line.IndexOfAnyExcept(" \t"u8), 0)];
+    }
+}
