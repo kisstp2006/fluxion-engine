@@ -106,8 +106,8 @@ internal sealed class ShadowCasters
     /// <summary>How many frames an instance stands still before its shadow is kept.</summary>
     public const int StillAfterFrames = 30;
 
-    private bool[] _moving = new bool[1024];
     private Vector4[] _stillSpheres = new Vector4[1024];
+    /// <summary>A bit for each slot that moves.</summary>
     private uint[] _bits = new uint[32];
     private int _layout = -1;
     /// <summary>The scene's frame these were last brought up to: a view may draw fewer frames than the scene has.</summary>
@@ -142,10 +142,9 @@ internal sealed class ShadowCasters
         BitsChanged = false;
         var count = scene.Count;
         Words = Math.Max(SlotBits.IntsFor(count), 1);
-        if (count > _moving.Length || Words > _bits.Length)
+        if (count > _stillSpheres.Length || Words > _bits.Length)
         {
-            var size = Math.Max(count, _moving.Length * 2);
-            Array.Resize(ref _moving, size);
+            var size = Math.Max(count, _stillSpheres.Length * 2);
             Array.Resize(ref _stillSpheres, size);
             Array.Resize(ref _bits, Math.Max(SlotBits.IntsFor(size), Words));
         }
@@ -162,7 +161,6 @@ internal sealed class ShadowCasters
             for (var slot = 0; slot < count; slot++)
             {
                 var moving = frame - scene.ChangedFrame(slot) < StillAfterFrames;
-                _moving[slot] = moving;
                 _stillSpheres[slot] = moving ? default : scene.Instances[slot].Sphere;
                 if (!moving) continue;
                 Moving.Add(slot);
@@ -174,7 +172,7 @@ internal sealed class ShadowCasters
         foreach (var slot in _moved) Start(slot, count);
         // A still caster shown, hidden or restyled in place: its shadow drawn again where it stands.
         foreach (var slot in _restyled)
-            if (slot < count && !_moving[slot] && scene.Instances[slot].Sphere.W > 0) Changed.Add(scene.Instances[slot].Sphere);
+            if (slot < count && !_bits.Has(slot) && scene.Instances[slot].Sphere.W > 0) Changed.Add(scene.Instances[slot].Sphere);
         for (var at = Moving.Count - 1; at >= 0; at--)
         {
             var slot = Moving[at];
@@ -182,7 +180,6 @@ internal sealed class ShadowCasters
             Moving[at] = Moving[^1];
             Moving.RemoveAt(Moving.Count - 1);
             if (slot >= count) continue;
-            _moving[slot] = false;
             _bits.Set(slot, false);
             BitsChanged = true;
             var sphere = scene.Instances[slot].Sphere;
@@ -193,8 +190,7 @@ internal sealed class ShadowCasters
 
     private void Start(int slot, int count)
     {
-        if (slot >= count || _moving[slot]) return;
-        _moving[slot] = true;
+        if (slot >= count || _bits.Has(slot)) return;
         _bits.Set(slot, true);
         BitsChanged = true;
         Moving.Add(slot);
