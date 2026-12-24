@@ -42,6 +42,8 @@ public sealed partial class Scripts : WorldModule
 
     private readonly HookList _fixed = new(), _update = new(), _input = new(), _unhandled = new(), _stop = new();
     private readonly List<Script> _starting = [], _stopping = [];
+    /// <summary>Those of a scene that is not all there yet: they start once it is.</summary>
+    private readonly List<Script> _heldBack = [];
     private readonly Dictionary<EntityId, List<Script>> _byEntity = [];
     private long _added;
     /// <summary>The world's structure when every script's <see cref="Script.Inactive"/> was last asked.</summary>
@@ -85,7 +87,7 @@ public sealed partial class Scripts : WorldModule
             World.Tree.Scripted(entity.Id);
         }
         onEntity.Add(script);
-        _starting.Add(script);
+        (World.Tree.IsHidden(entity.Id) ? _heldBack : _starting).Add(script);
         Count++;
         return script;
     }
@@ -111,7 +113,7 @@ public sealed partial class Scripts : WorldModule
         TScript? first = null;
         foreach (var onEntity in _byEntity.Values)
             foreach (var script in onEntity)
-                if (script is TScript found && !script.Stopped && (first is null || script.Order < first.Order)) first = found;
+                if (script is TScript found && !script.Stopped && !World.Tree.IsHidden(script.Entity.Id) && (first is null || script.Order < first.Order)) first = found;
         return first;
     }
 
@@ -121,7 +123,7 @@ public sealed partial class Scripts : WorldModule
         var all = new List<TScript>();
         foreach (var onEntity in _byEntity.Values)
             foreach (var script in onEntity)
-                if (script is TScript found && !script.Stopped) all.Add(found);
+                if (script is TScript found && !script.Stopped && !World.Tree.IsHidden(script.Entity.Id)) all.Add(found);
         all.Sort(static (one, other) => one.Order.CompareTo(other.Order));
         return all;
     }
@@ -142,6 +144,14 @@ public sealed partial class Scripts : WorldModule
             script.Stopped = true;
             _stopping.Add(script);
         }
+    }
+
+    /// <summary>Has the scripts start whose scene is all there by now, or was let go.</summary>
+    internal void LetStart()
+    {
+        for (var at = 0; at < _heldBack.Count; at++)
+            if (!World.Tree.IsHidden(_heldBack[at].Entity.Id)) _starting.Add(_heldBack[at]);
+        _heldBack.RemoveAll(script => !World.Tree.IsHidden(script.Entity.Id));
     }
 
     /// <summary>Starts what was added since, in the order it was added: its messages connected, then its
